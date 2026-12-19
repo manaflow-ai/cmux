@@ -325,6 +325,36 @@ class WrapperTest(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         self.assertIn("test_overlay", out.split("adds failures the base lacks", 1)[-1])
 
+    def test_shared_base_cache_reuses_one_worktree_across_runs(self):
+        cache = Path(tempfile.mkdtemp(prefix="nro-cache."))
+        self.addCleanup(shutil.rmtree, cache, True)
+        overlay = {"scripts/ci/finding": "FAIL: test_overlay (m.C)\n"}
+        env = {"GITHUB_ACTIONS": "true", "NEW_RED_ONLY_BASE_CACHE": str(cache)}
+        d = Path(tempfile.mkdtemp(prefix="nro-shared."))
+        self.addCleanup(shutil.rmtree, d, True)
+        git(d, "init", "-q")
+        (d / "out.txt").write_text("FAIL: test_a (m.C)\n")
+        (d / "run.sh").write_text("#!/usr/bin/env bash\ncat out.txt; [ -f scripts/ci/finding ] && cat scripts/ci/finding; exit 1\n")
+        git(d, "add", "-A")
+        git(d, "commit", "-q", "-m", "base")
+        git(d, "commit", "-q", "--allow-empty", "-m", "head")
+        for rel, body in overlay.items():
+            f = d / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(body)
+        base_sha = subprocess.check_output(["git", "rev-parse", "HEAD^1"], cwd=d, text=True).strip()
+        try:
+            for step in ("step-one", "step-two"):
+                p = subprocess.run(["bash", str(WRAPPER), step, "--", "bash", "run.sh"], cwd=d,
+                                   capture_output=True, text=True, env={**ENV, **env}, stdin=subprocess.DEVNULL)
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertIn("laid the head's cmux-infra overlay (1 file(s)", p.stdout + p.stderr)
+            self.assertTrue((cache / f"{base_sha}.tree").is_dir())
+            self.assertTrue((cache / f"{base_sha}.ready").is_file())
+        finally:
+            subprocess.run(["git", "-C", str(d), "worktree", "remove", "--force", str(cache / f"{base_sha}.tree")],
+                           capture_output=True, check=False)
+
     def test_fixing_one_of_two_reds_passes(self):
         self.assertEqual(self.run_pair("FAIL: test_a (m.C)\nFAIL: test_b (m.C)\n", "FAIL: test_a (m.C)\n")[0], 0)
 

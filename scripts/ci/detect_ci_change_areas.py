@@ -426,9 +426,8 @@ def _build_name_index(root: str) -> Optional[_NameIndex]:
     import pickle
     import select
 
-    sparse = subprocess.run(["git", "-C", root, "config", "--bool", "core.sparseCheckout"], capture_output=True, text=True,
-                            env=_git_env())
-    if sparse.stdout.strip() == "true":
+    if subprocess.run(["git", "-C", root, "config", "--bool", "core.sparseCheckout"], capture_output=True, text=True,
+                      env=_git_env()).stdout.strip() == "true":
         return None
     listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "-s", "-t"], capture_output=True, env=_git_env())
     if listed.returncode != 0 or not hasattr(os, "fork"):
@@ -440,8 +439,6 @@ def _build_name_index(root: str) -> Optional[_NameIndex]:
         meta, _, path = entry.partition(b"\t")
         tag, mode = meta.split(b" ")[:2]
         if tag == b"S":
-            # `git grep` reads a skip-worktree entry from its blob, which the index does not: a sparse
-            # tree (ci.yml's `changes` job, even widened) greps as before.
             return None
         if mode in (b"100644", b"100755"):  # links and submodules are not read, as by `git grep`
             paths.append(path.decode("utf-8", errors="surrogateescape"))
@@ -1175,6 +1172,7 @@ def _nothing_imports_test(
     namers = _files_naming(root, stem)
     if namers is None:
         return False
+    _prefetch_naming(root, [Path(n).stem for n in namers if n.startswith("scripts/") and n.endswith((".sh", ".bash", ".zsh"))])
     for namer in namers:
         if namer == test or namer in _TEST_PATH_LISTS or referrer_role(namer) in ("documentation", "data"):
             continue
@@ -1352,6 +1350,7 @@ def _ci_helper_areas(
         referrers = _files_naming(root, token)
         if referrers is None:
             return every_area(f"could not search for {token}")
+        _prefetch_naming(root, [q for r in referrers if referrer_role(r) == "test" and not is_guard_only_test(r, test_references) and is_unrouted_test(r, test_references) for q in (r, Path(r).stem)] + list(tokens))
         for referrer in referrers:
             if referrer.startswith(".github/workflows/") and referrer in routed:
                 # One workflow can name several tokens of the same chain.
@@ -1507,10 +1506,11 @@ def _ci_helper_areas(
                     module_tokens.add(Path(referrer).stem)
                     continue
                 if is_unrouted_test(referrer, test_references):
-                    _prefetch_naming(root, [referrer, *tokens])
+                    _prefetch_naming(root, [referrer, Path(referrer).stem, *tokens])
                     runners = _files_naming(root, referrer)
                     if runners is None:
                         return every_area(f"could not search for {referrer}")
+                    _prefetch_naming(root, [Path(r).stem for r in runners if r.startswith("tests/") and is_unrouted_test(r, test_references)] + [Path(referrer).stem, *tokens])
                     # The test itself, documentation and a Python test that
                     # names it only in a comment or docstring do not run it
                     # (docs/ci/cmux-next-tiers.md and a route test naming its

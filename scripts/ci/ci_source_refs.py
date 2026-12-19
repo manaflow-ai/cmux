@@ -36,7 +36,7 @@ _WALKABLE_SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs
 _COMMENT_RE = re.compile(r"(?m)(?:^[ \t]*#(?![{!]).*$|[ \t]+#(?![{!]).*$)")
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=512)
 def _without_comments(text: str) -> str:
     """`text` without `#` comments, which name helpers without running them.
 
@@ -47,7 +47,7 @@ def _without_comments(text: str) -> str:
     return _COMMENT_RE.sub("", text)
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=2048)
 def _parsed_python(text: str) -> Optional[tuple[ast.AST, tuple[ast.AST, ...]]]:
     """A Python source's tree and its nodes in ast.walk() order, or None when it does not parse. The helper walk asks
     several questions of each referrer it reads: one parse and one walk serve them all, SyntaxWarning-free (after cmux-infra#6733 it parsed

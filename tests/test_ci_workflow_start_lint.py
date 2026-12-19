@@ -159,6 +159,51 @@ class LintWork(unittest.TestCase):
             self.assertEqual(lint.main(["--actionlint", "fake"]), 0)
             self.assertEqual(calls, ["archive", "lint"])
 
+    def test_base_tree_excludes_unrelated_github_dirs_and_untouched_workflows(self):
+        root = Path(tempfile.mkdtemp(prefix="workflow-start-lint-basetree-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=env)
+        for rel, body in {
+            ".github/workflows/target.yml": "name: t\non: push\njobs: {}\n",
+            ".github/workflows/other.yml": "name: o\non: push\njobs: {}\n",
+            ".github/workflows/caller.yml": "name: c\non: push\njobs:\n  j:\n    uses: ./.github/workflows/other.yml\n",
+            ".github/actions/act/action.yml": "name: a\n",
+            ".github/actionlint.yaml": "self-hosted-runner: {}\n",
+            ".github/nightly-step-coverage.d/huge.json": "{}\n",
+            ".github/chrome-layer-gallery/img.png": "png\n",
+        }.items():
+            f = root / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(body, encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)
+        subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=root, check=True, env=env)
+        (root / ".github/workflows/target.yml").write_text("name: t2\non: push\njobs: {}\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)
+        subprocess.run(["git", "commit", "-q", "-m", "head"], cwd=root, check=True, env=env)
+
+        from unittest.mock import patch
+        with patch.object(lint, "ROOT", root):
+            # Target calls no local reusable workflow: only target.yml + actions + actionlint.yaml are archived.
+            into1 = Path(tempfile.mkdtemp(prefix="workflow-start-lint-out1-"))
+            self.addCleanup(shutil.rmtree, into1, True)
+            self.assertTrue(lint.base_tree("HEAD^1", into1, [".github/workflows/target.yml"]))
+            self.assertTrue((into1 / ".github/workflows/target.yml").is_file())
+            self.assertTrue((into1 / ".github/actions/act/action.yml").is_file())
+            self.assertTrue((into1 / ".github/actionlint.yaml").is_file())
+            self.assertFalse((into1 / ".github/workflows/other.yml").exists())
+            self.assertFalse((into1 / ".github/nightly-step-coverage.d").exists())
+            self.assertFalse((into1 / ".github/chrome-layer-gallery").exists())
+
+            # Caller references ./.github/workflows/: all workflows archived, still excluding unrelated dirs.
+            into2 = Path(tempfile.mkdtemp(prefix="workflow-start-lint-out2-"))
+            self.addCleanup(shutil.rmtree, into2, True)
+            self.assertTrue(lint.base_tree("HEAD^1", into2, [".github/workflows/caller.yml"]))
+            self.assertTrue((into2 / ".github/workflows/caller.yml").is_file())
+            self.assertTrue((into2 / ".github/workflows/other.yml").is_file())
+            self.assertFalse((into2 / ".github/nightly-step-coverage.d").exists())
+
     def test_dirty_head_still_compares_base_multiplicity(self):
         from unittest.mock import patch
 

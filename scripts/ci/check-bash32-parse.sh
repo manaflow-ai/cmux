@@ -122,17 +122,24 @@ fi
 if [ -s "$work/present" ]; then
   tr '\n' '\0' <"$work/present" | xargs -0 grep -m1 -HE '^# bash32-parse: skip \(.+\)' -- >"$work/skips" || true
   # Not bash: a #! that names zsh, ksh or fish. Not run under macOS bash: the Linux VM images.
-  while IFS= read -r script; do
-    case "$script" in
-      web/services/vms/images/*)
-        echo "$script:(the Linux VM images; a line added here rebakes the devbox image)" >>"$work/skips"; continue ;;
-    esac
-    first=""
-    IFS= read -r first 2>/dev/null <"$script" || true
-    case "$first" in
-      '#!'*zsh*|'#!'*ksh*|'#!'*fish*) echo "$script:(not bash: ${first%%[[:space:]]})" >>"$work/skips" ;;
-    esac
-  done <"$work/present"
+  python3 -I -c '
+import sys
+for raw in open(sys.argv[1], encoding="utf-8"):
+    s = raw.rstrip("\n")
+    if not s:
+        continue
+    if s.startswith("web/services/vms/images/"):
+        print(f"{s}:(the Linux VM images; a line added here rebakes the devbox image)")
+        continue
+    try:
+        with open(s, "r", encoding="utf-8", errors="replace") as f:
+            first = f.readline().rstrip("\r\n")
+    except OSError:
+        continue
+    if first.startswith("#!") and any(sh in first for sh in ("zsh", "ksh", "fish")):
+        tok = first.split()[0] if first.split() else first
+        print(f"{s}:(not bash: {tok})")
+' "$work/present" >>"$work/skips"
 fi
 while IFS= read -r skip; do
   echo "Skipped ${skip%%:*}: ${skip#*:}"
@@ -167,10 +174,10 @@ done <"$work/check"
 # serially took 66-77 s on macOS builders. `bash -n` never parses a $( ... ) body: bash 3.2 parses it again only when
 # it runs, and that parse ends a bare case pattern (`arm64|aarch64)`) or misreads a heredoc with an apostrophe
 # (cmux#78446). bash32_comsub_check.py has the bash under test parse both `-n` and every body, with nothing run.
+parse_pid=""
 if [ "$parse" = 1 ] && [ -s "$work/check" ]; then
-  if ! python3 -I "$SELF_DIR/bash32_comsub_check.py" --bash "$PARSE_BASH" --check-syntax --files-from "$work/check"; then
-    failed=1
-  fi
+  python3 -I "$SELF_DIR/bash32_comsub_check.py" --bash "$PARSE_BASH" --check-syntax --files-from "$work/check" &
+  parse_pid=$!
 fi
 
 if [ "$every" = 1 ]; then
@@ -328,7 +335,28 @@ END { if (nbody) flush() }
 AWK
   : >"$work/bash4"
   if [ -s "$work/check" ]; then
-    tr '\n' '\0' <"$work/check" | xargs -0 awk -f "$work/bash4.awk" >"$work/bash4"
+    n_files="$(wc -l <"$work/check" | tr -d ' ')"
+    n_jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)"
+    [ "$n_jobs" -gt 8 ] && n_jobs=8
+    if [ "$n_files" -ge 100 ] && [ "$n_jobs" -gt 1 ]; then
+      chunk_lines=$(( (n_files + n_jobs - 1) / n_jobs ))
+      mkdir -p "$work/chunks" "$work/bash4_parts"
+      split -l "$chunk_lines" "$work/check" "$work/chunks/part."
+      awk_pids=""
+      idx=0
+      for part in "$work/chunks"/part.*; do
+        [ -f "$part" ] || continue
+        idx=$((idx + 1))
+        (tr '\n' '\0' <"$part" | xargs -0 awk -f "$work/bash4.awk" >"$work/bash4_parts/$idx") &
+        awk_pids="$awk_pids $!"
+      done
+      for pid in $awk_pids; do
+        wait "$pid" || failed=1
+      done
+      cat "$work/bash4_parts"/* >"$work/bash4"
+    else
+      tr '\n' '\0' <"$work/check" | xargs -0 awk -f "$work/bash4.awk" >"$work/bash4"
+    fi
   fi
   if [ -s "$work/bash4" ]; then
     while IFS= read -r found; do
@@ -340,6 +368,12 @@ AWK
     echo "Each line above fails when a Mac job runs it: macOS /bin/bash is 3.2. Rewrite it for bash 3.2 (a while-read" >&2
     echo "loop for mapfile, tr for a case change, 2>&1 | for |&). A script no Mac runs: a line '# bash32-parse: skip" >&2
     echo "(WHY)'; a line only Linux reaches: end it with '# bash32-parse: ok (WHY)'." >&2
+    failed=1
+  fi
+fi
+
+if [ -n "$parse_pid" ]; then
+  if ! wait "$parse_pid"; then
     failed=1
   fi
 fi

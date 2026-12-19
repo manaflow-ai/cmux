@@ -22,12 +22,12 @@ archive="$work/bash-$version.tar.gz"
 # Blacksmith runners time out connecting to the gnu.org hosts (2026-10-21), so
 # the kernel.org and Berkeley GNU mirrors come first; the SHA-256 pin is the check.
 for url in \
-  "https://mirrors.kernel.org/gnu/bash/bash-$version.tar.gz" \
   "https://mirrors.ocf.berkeley.edu/gnu/bash/bash-$version.tar.gz" \
   "https://ftpmirror.gnu.org/bash/bash-$version.tar.gz" \
+  "https://mirrors.kernel.org/gnu/bash/bash-$version.tar.gz" \
   "https://ftp.gnu.org/gnu/bash/bash-$version.tar.gz"; do
-  if curl --proto '=https' --fail --silent --show-error --location --connect-timeout 10 --max-time 120 \
-    --retry 3 --retry-delay 2 --output "$archive" "$url"; then
+  if curl --proto '=https' --fail --silent --show-error --location --connect-timeout 5 --max-time 45 \
+    --retry 1 --retry-delay 1 --output "$archive" "$url"; then
     break
   fi
   echo "::warning::could not download $url" >&2
@@ -44,7 +44,7 @@ cd "$work/bash-$version"
 # support/mksignames) compile with CFLAGS_FOR_BUILD, not CFLAGS: without the same
 # flags there, a cold build on GCC 15 fails in mkbuiltins.c ("too many arguments
 # to function 'xmalloc'"), and only a warm cache hid it.
-flags="-O2 -std=gnu89 -fcommon -w"
+flags="-O0 -std=gnu89 -fcommon -w"
 CFLAGS="$flags" CFLAGS_FOR_BUILD="$flags" ./configure --quiet --prefix="$dest" \
   --without-bash-malloc --disable-readline --disable-history >/dev/null
 # One job: bash 3.2's Makefile is not parallel-safe. Under -j96 its rules

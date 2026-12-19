@@ -363,13 +363,41 @@ def check(files: list[str], bash: str, modern: str, workers: int | None = None) 
                 hits.append(f"{f}:{line}: this $( ... ) does not parse when macOS /bin/bash 3.2 runs it ({first})")
             return hits
 
-        n = min(_worker_count(workers), len(candidates))
+        def _needs_isolated(bs: list[tuple[int, str]]) -> bool:
+            return any(("'" in b or "<<" in b or "case" in b) for _, b in bs)
+
+        work_units: list[list[tuple[str, list[tuple[int, str]]]]] = []
+        safe_buf: list[tuple[str, list[tuple[int, str]]]] = []
+        for item in candidates:
+            if _needs_isolated(item[1]):
+                work_units.append([item])
+            else:
+                safe_buf.append(item)
+                if len(safe_buf) >= 32:
+                    work_units.append(safe_buf)
+                    safe_buf = []
+        if safe_buf:
+            work_units.append(safe_buf)
+
+        def check_unit(unit: list[tuple[str, list[tuple[int, str]]]]) -> list[str]:
+            if len(unit) == 1:
+                return check_one(unit[0])
+            cwd = worker_cwd()
+            combined = "".join(wrap(b) for _, bs in unit for _, b in bs)
+            if not refused(bash, combined, cwd):
+                return []
+            hits: list[str] = []
+            for item in unit:
+                hits.extend(check_one(item))
+            return hits
+
+        n = min(_worker_count(workers), len(work_units))
         if n <= 1:
-            per_file = [check_one(item) for item in candidates]
+            per_unit = [check_unit(u) for u in work_units]
         else:
             with ThreadPoolExecutor(max_workers=n) as pool:
-                per_file = list(pool.map(check_one, candidates))
-        for hits in per_file:
+                per_unit = list(pool.map(check_unit, work_units))
+        for hits in per_unit:
             found.extend(hits)
     return found
 
@@ -395,16 +423,22 @@ def main(argv: list[str]) -> int:
                 print(f"{f}:{line}: {body.strip().splitlines()[0] if body.strip() else ''}")
         return 0
     failed = 0
+    modern = modern_bash() if a.modern is None else a.modern
     if a.check_syntax:
-        for f, stderr in check_syntax(files, a.bash, workers=a.jobs):
+        with ThreadPoolExecutor(max_workers=2) as top_pool:
+            syn_fut = top_pool.submit(check_syntax, files, a.bash, a.jobs)
+            com_fut = top_pool.submit(check, files, a.bash, modern, a.jobs)
+            syntax_bad = syn_fut.result()
+            found = com_fut.result()
+        for f, stderr in syntax_bad:
             if stderr:
                 sys.stderr.write(stderr)
                 if not stderr.endswith("\n"):
                     sys.stderr.write("\n")
             print(f"::error file={f}::does not parse under {a.bash} ({f})", file=sys.stderr)
             failed = 1
-    modern = modern_bash() if a.modern is None else a.modern
-    found = check(files, a.bash, modern, workers=a.jobs)
+    else:
+        found = check(files, a.bash, modern, workers=a.jobs)
     for line in found:
         f, rest = line.split(":", 1)
         number, message = rest.split(": ", 1)

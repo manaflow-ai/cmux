@@ -1543,6 +1543,11 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
     with tempfile.TemporaryDirectory(prefix="ci-tools-", dir=os.environ.get("RUNNER_TEMP") or None,
                                      ignore_cleanup_errors=True) as tools:
         env = step_env(os.environ, tools)
+        base_cache: Path | None = None
+        if not env.get("NEW_RED_ONLY_BASE_CACHE") and env.get("NEW_RED_ONLY_SHARED_BASE", "1") != "0":
+            base_cache = Path(tools) / "new-red-only-base"
+            base_cache.mkdir(exist_ok=True)
+            env["NEW_RED_ONLY_BASE_CACHE"] = str(base_cache)
         if named_step is None:
             env.pop("CI_STEP_NAMED", None)
         else:
@@ -1712,6 +1717,11 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             if remote_pool is not None:
                 results += [f.result() for f in remote_runs]
                 remote_pool.shutdown()
+        if base_cache is not None and base_cache.is_dir():
+            for wt_dir in base_cache.glob("*.tree"):
+                subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(wt_dir)],
+                               capture_output=True, check=False)
+            subprocess.run(["git", "-C", str(root), "worktree", "prune"], capture_output=True, check=False)
     if store is not None:
         for r in results:
             key = keys.get(r.step.name)

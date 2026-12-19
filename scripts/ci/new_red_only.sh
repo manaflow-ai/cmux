@@ -226,36 +226,135 @@ if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
   left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
   (( left >= 10 )) || base_unknown "had no time left in the step (${left} s)"
 fi
-tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
-cleanup() { git worktree remove --force "$tree" >/dev/null 2>&1 || true; clean_output; }
+lay_base_overlay() {
+  local target="$1"
+  local overlay_msg_file="${2:-}"
+  # The base runs the same cmux-infra overlay as the head. In a GitHub job, ci.yml lays cmux-infra's scripts/ci and
+  # tests over the commit (the ci-infra-overlay-* and ci-infra-tests-* artifacts): files that differ from HEAD or are
+  # not tracked. The pull request's own change is committed, so none of these is it. A bare worktree of the base ran
+  # the base's older committed copies instead, and every difference read as the change's red: cmux#81253 (run
+  # 48980740060, 2026-12-12) changed no scripts/ci file, yet tests/test_ci_no_bare_urlopen.py and
+  # tests/test_ci_sparse_checkout_imports.py passed on the base and failed on the head, with the overlay alone.
+  if [[ -n "${CMUX_CI_STABLE_ROOT:-}" && "${CMUX_LAND_GATE_WORKTREE:-}" == "$(pwd -P)" ]]; then
+    # The path ties the overlay to the routed worktree, including when a guard creates a nested fixture checkout.
+    # A staged test can match the candidate or the base independently. Resolve against the fresh base tree.
+    python3 -IB "$CMUX_CI_STABLE_ROOT/scripts/ci/staged_tests.py" overlay --root "$CMUX_CI_STABLE_ROOT" --tree "$target" ||
+      base_unknown "could not lay the ci-stable scripts and tests"
+  elif [[ -n "${CMUX_LAND_GATE_CI_OVERLAY:-}" ]]; then
+    mkdir -p "$target/scripts/ci" && cp -pR "$CMUX_LAND_GATE_CI_OVERLAY/." "$target/scripts/ci/" ||
+      base_unknown "could not lay the fleet land-gate CI overlay"
+    [[ -n "$overlay_msg_file" ]] && printf '%s\n' "laid the fleet land-gate CI overlay on the base" > "$overlay_msg_file"
+    echo "$name: laid the fleet land-gate CI overlay on the base"
+  elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    local laid=0
+    laid="$(python3 -I -c '
+import os, shutil, subprocess, sys
+tree = sys.argv[1]
+paths = set()
+for cmd in (
+    ["git", "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--", "scripts/ci", "tests"],
+    ["git", "ls-files", "-z", "-o", "--exclude-standard", "--", "scripts/ci", "tests"],
+):
+    out = subprocess.run(cmd, capture_output=True, check=False).stdout
+    for raw in out.split(bytes([0])):
+        if raw:
+            paths.add(os.fsdecode(raw))
+laid = 0
+for p in sorted(paths):
+    if not os.path.isfile(p):
+        continue
+    dst = os.path.join(tree, p)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copy2(p, dst)
+    laid += 1
+print(laid)
+' "$target")"
+    if (( laid > 0 )); then
+      local msg="laid the head's cmux-infra overlay ($laid file(s) under scripts/ci and tests) on the base"
+      [[ -n "$overlay_msg_file" ]] && printf '%s\n' "$msg" > "$overlay_msg_file"
+      echo "$name: $msg"
+    fi
+  fi
+}
+
+shared_tree_used=false
+held_shared_lock=""
+held_shared_tree=""
+tree=""
+cleanup() {
+  if [[ -n "$held_shared_lock" ]]; then
+    if [[ -n "$held_shared_tree" && ! -f "${held_shared_tree%.tree}.ready" ]]; then
+      git worktree remove --force "$held_shared_tree" >/dev/null 2>&1 || rm -rf "$held_shared_tree" >/dev/null 2>&1 || true
+    fi
+    rmdir "$held_shared_lock" >/dev/null 2>&1 || true
+  fi
+  if [[ "$shared_tree_used" != true && -n "$tree" ]]; then
+    git worktree remove --force "$tree" >/dev/null 2>&1 || true
+  fi
+  clean_output
+}
 trap cleanup EXIT
-if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
-  echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
-  exit "$rc"
+
+if [[ -n "${NEW_RED_ONLY_BASE_CACHE:-}" && -d "${NEW_RED_ONLY_BASE_CACHE}" && -w "${NEW_RED_ONLY_BASE_CACHE}" && "${NEW_RED_ONLY_SHARED_BASE:-1}" != 0 ]]; then
+  shared_tree="$NEW_RED_ONLY_BASE_CACHE/$base.tree"
+  shared_ready="$NEW_RED_ONLY_BASE_CACHE/$base.ready"
+  shared_lock="$NEW_RED_ONLY_BASE_CACHE/$base.lock"
+  while true; do
+    if [[ -f "$shared_ready" && -d "$shared_tree" ]]; then
+      shared_tree_used=true
+      tree="$shared_tree"
+      if [[ -s "$shared_ready" ]]; then
+        echo "$name: $(cat "$shared_ready")"
+      fi
+      break
+    fi
+    if mkdir "$shared_lock" 2>/dev/null; then
+      held_shared_lock="$shared_lock"
+      held_shared_tree="$shared_tree"
+      if [[ -f "$shared_ready" && -d "$shared_tree" ]]; then
+        rmdir "$shared_lock" 2>/dev/null || true
+        held_shared_lock=""
+        held_shared_tree=""
+        shared_tree_used=true
+        tree="$shared_tree"
+        if [[ -s "$shared_ready" ]]; then
+          echo "$name: $(cat "$shared_ready")"
+        fi
+        break
+      fi
+      rm -rf "$shared_tree" 2>/dev/null || true
+      if ! git worktree add --detach "$shared_tree" "$base" >/dev/null 2>&1; then
+        rmdir "$shared_lock" 2>/dev/null || true
+        held_shared_lock=""
+        held_shared_tree=""
+        echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
+        exit "$rc"
+      fi
+      : > "$shared_ready.tmp"
+      lay_base_overlay "$shared_tree" "$shared_ready.tmp"
+      mv "$shared_ready.tmp" "$shared_ready"
+      rmdir "$shared_lock" 2>/dev/null || true
+      held_shared_lock=""
+      held_shared_tree=""
+      shared_tree_used=true
+      tree="$shared_tree"
+      break
+    fi
+    if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
+      left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
+      (( left >= 10 )) || base_unknown "had no time left waiting for the shared base worktree (${left} s)"
+    fi
+    sleep 0.2
+  done
+else
+  tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
+  if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
+    echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
+    exit "$rc"
+  fi
+  lay_base_overlay "$tree"
 fi
-# The base runs the same cmux-infra overlay as the head. In a GitHub job, ci.yml lays cmux-infra's scripts/ci and
-# tests over the commit (the ci-infra-overlay-* and ci-infra-tests-* artifacts): files that differ from HEAD or are
-# not tracked. The pull request's own change is committed, so none of these is it. A bare worktree of the base ran
-# the base's older committed copies instead, and every difference read as the change's red: cmux#81253 (run
-# 48980740060, 2026-12-12) changed no scripts/ci file, yet tests/test_ci_no_bare_urlopen.py and
-# tests/test_ci_sparse_checkout_imports.py passed on the base and failed on the head, with the overlay alone.
-if [[ -n "${CMUX_CI_STABLE_ROOT:-}" && "${CMUX_LAND_GATE_WORKTREE:-}" == "$(pwd -P)" ]]; then
-  # The path ties the overlay to the routed worktree, including when a guard creates a nested fixture checkout.
-  # A staged test can match the candidate or the base independently. Resolve against the fresh base tree.
-  python3 -IB "$CMUX_CI_STABLE_ROOT/scripts/ci/staged_tests.py" overlay --root "$CMUX_CI_STABLE_ROOT" --tree "$tree" ||
-    base_unknown "could not lay the ci-stable scripts and tests"
-elif [[ -n "${CMUX_LAND_GATE_CI_OVERLAY:-}" ]]; then
-  mkdir -p "$tree/scripts/ci" && cp -pR "$CMUX_LAND_GATE_CI_OVERLAY/." "$tree/scripts/ci/" ||
-    base_unknown "could not lay the fleet land-gate CI overlay"
-  echo "$name: laid the fleet land-gate CI overlay on the base"
-elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-  laid=0
-  while IFS= read -r -d '' p; do
-    [[ -f "$p" ]] || continue
-    mkdir -p "$tree/$(dirname "$p")" && cp -p "$p" "$tree/$p" && laid=$((laid + 1))
-  done < <(git diff -z --name-only --diff-filter=d HEAD -- scripts/ci tests; git ls-files -z -o --exclude-standard -- scripts/ci tests)
-  (( laid == 0 )) || echo "$name: laid the head's cmux-infra overlay ($laid file(s) under scripts/ci and tests) on the base"
-fi
+export PYTHONDONTWRITEBYTECODE=1
 echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
 # The base run reads what the head run read: a changed-files guard (tests/guard_delta.py) takes its paths from the
 # base's diff to this head, so a change to a rule file scans the whole tree on both sides. Without it the base run

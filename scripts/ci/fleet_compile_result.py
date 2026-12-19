@@ -188,6 +188,9 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
             # in 2400 s (tip check running))" and went red after 40 min with nothing compiled.
             return ("pending" if running else "none"), f"no verdict in {wait} s ({last})"
         hold = int(min(max(left - 30, 1), HOLD_MAX))
+        if queued_max and not (seen_record and queued_since is None):
+            q_left = queued_max if queued_since is None else max(1, int(queued_max - (now() - queued_since)))
+            hold = min(hold, max(1, q_left))
         asked = now()
         timeout = min(hold + 15, left) if busy_deadline < deadline else hold + 15
         got = fetch(f"{base}&wait={hold}", timeout)
@@ -265,7 +268,10 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
                     return "none", f"results service down ({last})"
                 last = f"results service down ({last})"
                 wait_next = min(gap * 2 ** min(int((now() - down_since) // max(gap, 1)), 2), 120)
-        sleep(min(wait_next, max(min(deadline, busy_deadline) - now(), 0)))
+        cap = min(deadline, busy_deadline)
+        if queued_max and queued_since is not None:
+            cap = min(cap, queued_since + queued_max)
+        sleep(min(wait_next, max(cap - now(), 0)))
 
 
 def main(argv=None):

@@ -225,6 +225,26 @@ class Reader(unittest.TestCase):
         self.assertEqual(seen["job_id"], "fleet-7")
         self.assertIn("phase=scheme-debug", urls[0])
 
+    def test_queued_max_caps_long_poll_hold_and_sleep(self):
+        clock = [0.0]
+        waits = []
+        def fake_fetch(url, timeout):
+            import urllib.parse
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+            w = int(qs["wait"][0])
+            waits.append(w)
+            clock[0] += w
+            return 200, {"sha": "a" * 40, "repo": "manaflow-ai/cmux", "recipe_version": reader.RECIPE, "configuration": "fast-static-checks", "state": "queued"}, None
+        def fake_sleep(dt):
+            clock[0] += dt
+        word, why = reader.read("a" * 40, "manaflow-ai/cmux", pr="1", wait=360, no_record=0,
+                                phase="fast-static-checks", fetch=fake_fetch, now=lambda: clock[0],
+                                sleep=fake_sleep, queued_max=30)
+        self.assertEqual(word, "none")
+        self.assertIn("queued", why)
+        self.assertEqual(waits, [30], f"expected single 30 s hold, got waits={waits}")
+        self.assertLessEqual(clock[0], 30.0)
+
     def test_job_out_is_written_even_without_a_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "job"

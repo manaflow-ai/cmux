@@ -139,15 +139,58 @@ def new_findings(head: list[dict], base: list[dict]) -> list[dict]:
     return added
 
 
-def base_tree(rev: str, into: Path) -> bool:
-    """Write REV's .github/ under INTO (a git repository, so actionlint finds its project); False when REV has none."""
+ACTIONLINT_PATHS = (".github/workflows", ".github/actions", ".github/actionlint.yaml", ".github/actionlint.yml")
+
+
+def _base_archive_paths(rev: str, listed: set[str], files: list[str] | None) -> list[str]:
+    """Paths under .github/ actionlint needs from REV, skipping unrelated trees (e.g. nightly-step-coverage.d)."""
+    paths: list[str] = [p for p in (".github/actionlint.yaml", ".github/actionlint.yml") if p in listed]
+    if any(p.startswith(".github/actions/") for p in listed):
+        paths.append(".github/actions")
+    if not any(p.startswith(WORKFLOWS) for p in listed):
+        return paths
+    if files is None:
+        paths.append(".github/workflows")
+        return paths
+    # If any targeted workflow references a local reusable workflow (./.github/workflows/) at HEAD or in the diff
+    # from REV, archive .github/workflows so actionlint can resolve every callee; otherwise archive only the target
+    # workflow files themselves so a blobless partial clone fetches no untouched blobs.
+    needs_all_workflows = False
+    for rel in files:
+        head_file = ROOT / rel
+        if head_file.is_file():
+            try:
+                if "./.github/workflows/" in head_file.read_text(encoding="utf-8", errors="replace"):
+                    needs_all_workflows = True
+                    break
+            except OSError:
+                needs_all_workflows = True
+                break
+    if not needs_all_workflows and files:
+        diff = subprocess.run(["git", "diff", "--no-ext-diff", rev, "HEAD", "--", *files], cwd=ROOT,
+                              capture_output=True, text=True, check=False)
+        if diff.returncode != 0 or "./.github/workflows/" in diff.stdout:
+            needs_all_workflows = True
+    if needs_all_workflows:
+        paths.append(".github/workflows")
+    else:
+        paths.extend(p for p in files if p in listed)
+    return paths
+
+
+def base_tree(rev: str, into: Path, files: list[str] | None = None) -> bool:
+    """Write REV's actionlint-relevant .github/ paths under INTO (a git repository, so actionlint finds its project);
+    False when REV has none."""
     subprocess.run(["git", "init", "-q", str(into)], check=True)
-    listed = subprocess.run(["git", "ls-tree", "-r", "--name-only", rev, "--", ".github"], cwd=ROOT,
-                            capture_output=True, text=True, check=True).stdout.split()
+    listed = set(subprocess.run(["git", "ls-tree", "-r", "--name-only", rev, "--", *ACTIONLINT_PATHS], cwd=ROOT,
+                                capture_output=True, text=True, check=True).stdout.split())
     if not listed:
         return False
-    archive = subprocess.run(["git", "archive", "--format=tar", rev, ".github"], cwd=ROOT, capture_output=True,
-                             check=True).stdout
+    archive_paths = _base_archive_paths(rev, listed, files)
+    if not archive_paths:
+        return False
+    archive = subprocess.run(["git", "archive", "--format=tar", rev, "--", *archive_paths], cwd=ROOT,
+                             capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", str(into)], input=archive, check=True)
     return True
 
@@ -181,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
             # findings, so it needs neither the base archive nor base actionlint.
             # This avoids a promisor fetch for BASE's .github in a partial clone.
             if head and has_base is None:
-                has_base = base_tree(args.base, base_root)
+                has_base = base_tree(args.base, base_root, files)
             base = findings(args.actionlint, base_root, files) if head and has_base else []
     except (RuntimeError, subprocess.SubprocessError, OSError, json.JSONDecodeError) as err:
         print(f"workflow_start_lint: could not lint: {err}", file=sys.stderr)
