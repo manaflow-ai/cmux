@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50456733656",
+  "recorded_at": "2026-12-19T07:09:11Z",
+  "reason": "cmux-tui f82c9dd927d5 changes the image's cmux-tui (pinned 2ac4940535f3)",
+  "dry_run": false,
+  "cmux_tui": "f82c9dd927d55b8d91943a5e2198e2a16921e9c0",
+  "fixes": [
+    {
+      "sha": "f82c9dd927d55b8d91943a5e2198e2a16921e9c0",
+      "mergedAt": "2026-12-18T22:39:50-08:00",
+      "subject": "fix(chief): keep live corrections ordered across agent handoffs and Stop (#86502)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T07:09:11Z",
+    "snapshot_id": "sh-72447572b2cf49ff9d529741eeaa1852",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50456733656): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "42625c718c202b9c1d727a9f15d264f7a44c9553",
+    "image": "cloud-native-auto-f82c9dd9-50456733656-1",
+    "revision": "ci-50456733656-1",
+    "at": "2026-12-19T07:09:11Z"
+  },
+  "rolled_back": false
+}
