@@ -36,18 +36,17 @@ struct NativeBrowserProblemCopy: Equatable {
     /// it can't, the other action takes the capsule.
     init(_ problem: BrowserTabModel.Problem, macName: String, canMirror: Bool) {
         let file = problem.url.lastPathComponent
-        let actions: [Action]
+        let card: (symbol: String, title: String, message: String, actions: [Action])
         if let failure = problem.macFile {
-            (symbol, title, message, actions) = Self.macFile(failure, file: file, macName: macName)
+            card = Self.macFile(failure, file: file, macName: macName)
         } else {
             let label = WorkspaceTabsSource.addressLabel(problem.url)
-            symbol = NativeBrowserPage.symbol(problem)
-            title = NativeBrowserPage.title(problem, label: label, macName: macName)
-            message = NativeBrowserPage.detail(problem, macName: macName)
             // A page only the Mac opens, or one iOS refuses (plain http): no Try Again.
-            actions = problem.isMacOnly || problem.isInsecure ? [.mirror] : [.retry, .mirror]
+            card = (NativeBrowserPage.symbol(problem), NativeBrowserPage.title(problem, label: label, macName: macName),
+                    NativeBrowserPage.detail(problem, macName: macName),
+                    problem.isMacOnly || problem.isInsecure ? [.mirror] : [.retry, .mirror])
         }
-        self.init(symbol: symbol, title: title, message: message, actions: actions, canMirror: canMirror)
+        self.init(symbol: card.symbol, title: card.title, message: card.message, actions: card.actions, canMirror: canMirror)
     }
 
     /// The card while the phone reads the Mac's file.
