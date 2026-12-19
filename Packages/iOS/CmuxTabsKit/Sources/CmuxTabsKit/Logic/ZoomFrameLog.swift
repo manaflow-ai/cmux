@@ -56,7 +56,12 @@ struct ZoomFrameLog: Equatable, Sendable {
 
     mutating func frame(at time: Double) {
         guard let last else { return }
-        intervals.append(max(0, time - last))
+        // A display link's first callback can carry the frame the display showed before the tap
+        // (the simulator sends one at once when the screen had been still: 300 ms old, 2026-12-14).
+        // It is no frame of this zoom: logged, it read as a first frame of 0 ms and a second of
+        // the stale frame's age plus the real wait (421 ms for a real 136).
+        guard time > last else { return }
+        intervals.append(time - last)
         self.last = time
     }
 

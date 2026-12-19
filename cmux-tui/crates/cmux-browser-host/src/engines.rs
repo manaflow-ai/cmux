@@ -105,6 +105,16 @@ impl HostEngines {
         self.provider_changed.notify_all();
     }
 
+    /// Whether the app's provider is connected now.
+    #[cfg(unix)]
+    fn app_connected(&self) -> bool {
+        self.provider
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|provider| provider.closed_reason().is_none())
+    }
+
     #[cfg(unix)]
     fn provider(
         &self,
@@ -175,6 +185,18 @@ fn unavailable(engine: &str, reason: &str) -> DriverError {
 }
 
 impl crate::host::Engines for HostEngines {
+    /// `cef` (the app's tabs, either engine: a claimed tab is driven on its
+    /// own) for a named session while the app is connected, else headless.
+    /// No wait: with no app (a Cloud machine, CI), `auto` stays headless.
+    fn auto_engine(&self, named: bool) -> &'static str {
+        #[cfg(unix)]
+        if named && self.app_connected() {
+            return "cef";
+        }
+        let _ = named;
+        "headless"
+    }
+
     fn driver(
         &self,
         engine: &str,
@@ -182,6 +204,8 @@ impl crate::host::Engines for HostEngines {
         session: &crate::host::SessionContext,
     ) -> Result<Arc<dyn Driver>, DriverError> {
         match engine {
+            // Host::open resolved `auto` already (auto_engine); a direct
+            // caller's `auto` is headless.
             "auto" | "headless" => self.headless(events, session),
             "cef" | "webkit" => self.provider(engine, events, session),
             other => Err(DriverError::invalid(format!(

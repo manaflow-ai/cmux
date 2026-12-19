@@ -128,20 +128,23 @@ pub(crate) const TURN_SCOPED_ENV: [&str; 18] = [
 pub const CHIEF_TOOL_SCOPE_ENV: [&str; 4] =
     ["CMUX_MCP_TOOLS", "CMUX_CHIEF_ENGINE", "CMUX_MCP_UPSTREAMS", "ACPMUX_AGENT_TOOL_SERVERS"];
 
-/// The keys of [`CHIEF_TOOL_SCOPE_ENV`] a process started as `daemon run` (`args`, after the
-/// program name and any `acp` prefix the caller stripped) holds in `env`, which it must drop
-/// before it serves; none for any other command (`cmux mcp serve` reads `CMUX_MCP_TOOLS` on
-/// purpose).
+/// Return the Chief tool scope and Codex suggestion override to drop before
+/// `daemon run` serves. Other commands keep them. In particular, `cmux mcp serve`
+/// reads `CMUX_MCP_TOOLS` on purpose. The caller strips the program name and
+/// any `acp` prefix from `args`.
 pub fn daemon_start_scrub(
     args: &[std::ffi::OsString],
     env: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Vec<std::ffi::OsString> {
-    let is = |i: usize, word: &str| args.get(i).is_some_and(|a| a.as_os_str() == word);
-    if !(is(0, "daemon") && is(1, "run")) {
+    if !crate::daemon_priority::is_daemon_run(args) {
         return Vec::new();
     }
     env.into_iter()
-        .filter(|k| CHIEF_TOOL_SCOPE_ENV.iter().any(|only| k.as_os_str() == *only))
+        .filter(|k| {
+            CHIEF_TOOL_SCOPE_ENV.iter().any(|only| k.as_os_str() == *only)
+                // Drop the override before the login shell supplies the person's own value.
+                || k.to_str().is_some_and(is_chief_suggestion_override)
+        })
         .collect()
 }
 
@@ -171,11 +174,23 @@ pub fn is_git_process_key(key: &str) -> bool {
     git || key.starts_with("LANE_GIT_GUARD_")
 }
 
-/// Whether `key` belongs to the daemon starter's turn, session or process alone: the
-/// prompt-cache switches (`is_prompt_cache_key`), `TURN_SCOPED_ENV` and the starter's git
-/// context (`is_git_process_key`).
+/// A shared terminal owner or daemon can start in a Chief shell. Detect
+/// the preset's opt-out before either drops its cache key. A person's own
+/// export outside Chief survives, including one with a custom cache key.
+fn is_chief_suggestion_override(key: &str) -> bool {
+    key == super::chief_builtins::CODEX_SUGGESTIONS_ENV
+        && std::env::var_os(key).is_some_and(|v| v == "false")
+        && std::env::var("CODEX_PROMPT_CACHE_KEY")
+            .is_ok_and(|key| super::chief_builtins::is_chief_codex_cache_key(&key))
+}
+
+/// Check whether `key` belongs to the starter's turn, session or process.
+/// Collect the matches before removing any keys so the Chief marker remains visible.
 pub fn is_caller_scoped_key(key: &str) -> bool {
-    is_prompt_cache_key(key) || TURN_SCOPED_ENV.contains(&key) || is_git_process_key(key)
+    is_prompt_cache_key(key)
+        || TURN_SCOPED_ENV.contains(&key)
+        || is_git_process_key(key)
+        || is_chief_suggestion_override(key)
 }
 
 /// The caller-scoped keys in this process's own environment

@@ -66,9 +66,9 @@ extension WorkspacesList {
             if creator.canArrange(ws), offered("arrange") { children.append(arrangeMenu(ws, inbox: inbox)) }
             var manage: [UIMenuElement] = []
             if let new = newWorkspaceMenu(ws) { manage.append(new) }
-            if offered("rename") { manage.append(action("Rename", "pencil") { startRename(ws) }) }
+            if offered("rename") { manage.append(action("Rename", WorkspaceActionCopy.renameSymbol) { startRename(ws) }) }
             if creator.canDuplicate(ws), offered("duplicate") {
-                manage.append(action(WorkspaceCreator.duplicateTitle, "plus.square.on.square") { creator.duplicate(ws) })
+                manage.append(action(WorkspaceCreator.duplicateTitle, WorkspaceActionCopy.duplicateSymbol) { creator.duplicate(ws) })
                 // Only a workspace with a page: without one it is the same as Duplicate Workspace.
                 if ws.tabStubs.contains(where: { $0.kind == .browser }) {
                     manage.append(action(WorkspaceCreator.duplicateTerminalsOnlyTitle, "terminal") {
@@ -77,7 +77,7 @@ extension WorkspacesList {
                 }
             }
             // Close Workspace is never hidden: the row's swipe has it too, but a menu keeps one way out.
-            manage.append(action("Close Workspace", "xmark", destructive: true) { confirmClose(ws) })
+            manage.append(action(WorkspaceActionCopy.closeTitle, WorkspaceActionCopy.closeSymbol, destructive: true) { confirmClose(ws) })
             if offered("bulkClose"), let bulk = bulkCloseMenu(ws, inbox: inbox) { manage.append(bulk) }
             children.append(UIMenu(options: .displayInline, children: manage))
         }
@@ -91,11 +91,18 @@ extension WorkspacesList {
     private func arrangeMenu(_ ws: Workspace, inbox: WorkspaceInbox) -> UIMenu {
         let order = inbox.macOrder(of: ws)
         var items: [UIMenuElement] = [
-            action(ws.isPinned ? "Unpin Workspace" : "Pin Workspace", ws.isPinned ? "pin.slash" : "pin") {
+            action(WorkspaceActionCopy.pinTitle(pinned: ws.isPinnedAnywhere), WorkspaceActionCopy.pinSymbol(pinned: ws.isPinnedAnywhere)) {
                 theme.haptics.selection()
-                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setPinned(ws, !ws.isPinned) }
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setPinned(ws, !ws.isPinnedAnywhere) }
             },
         ]
+        // Archive / Unarchive Workspace, beside Pin as in the Mac's row menu.
+        if creator.canArchive(ws) {
+            items.append(action(WorkspaceActionCopy.archiveTitle(archived: ws.isArchived), WorkspaceActionCopy.archiveSymbol(archived: ws.isArchived)) {
+                theme.haptics.selection()
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setArchived(ws, !ws.isArchived) }
+            })
+        }
         let colors = WorkspaceColor.allCases.map { color in
             WorkspaceColor(stored: ws.colorHex) == color
                 ? action(color.title, "checkmark") { creator.setColor(ws, color) }
@@ -199,11 +206,11 @@ extension WorkspacesList {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(ws, in: group) }
             }
         }
-        let newGroup = action("Move Workspace to New Group", "folder.badge.plus") { startNewGroup(ws) }
+        let newGroup = action(WorkspaceActionCopy.moveToNewGroupTitle, WorkspaceActionCopy.moveToNewGroupSymbol) { startNewGroup(ws) }
         move.append(choices.isEmpty ? newGroup : UIMenu(options: .displayInline, children: [newGroup]))
-        var items: [UIMenuElement] = [UIMenu(title: "Move Workspace to Group…", image: UIImage(systemName: "folder.badge.questionmark"), children: move)]
+        var items: [UIMenuElement] = [UIMenu(title: WorkspaceActionCopy.moveToGroupTitle, image: UIImage(systemName: WorkspaceActionCopy.moveToGroupSymbol), children: move)]
         if ws.group != nil {
-            items.append(action("Remove Workspace from Group", "folder.badge.minus") {
+            items.append(action(WorkspaceActionCopy.removeFromGroupTitle, WorkspaceActionCopy.removeFromGroupSymbol) {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(ws, in: nil) }
             })
         }

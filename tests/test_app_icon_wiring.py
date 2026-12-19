@@ -28,6 +28,10 @@ LAUNCH_MARK = ROOT / "cmux-next-ios/scripts/generate-launch-mark.swift"
 PROMO = ROOT / "cmux-next-ios/scripts/make_subscription_promo.py"
 EXPORT = ROOT / "cmux-next-ios/scripts/app-icon/export-app-icon.sh"
 STABLE_IDENTITY = ROOT / "scripts/ci/stable-next-identity.sh"
+PINNED = ROOT / "cmux-next-ios/AppIcons"
+SETTINGS = ROOT / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings"
+CHOICE = SETTINGS / "AppIconChoice.swift"
+PREVIEWS = SETTINGS / "Resources/AppIconPreviews.xcassets"
 
 
 def layer_images(layer: dict) -> list[str]:
@@ -115,6 +119,50 @@ class AppIconWiringTests(unittest.TestCase):
     def test_iphone_app_ships_the_shared_icon(self) -> None:
         self.assertRegex(IOS_PROJECT.read_text(), r"- path: \.\./AppIcon\.icon\n\s+buildPhase: resources")
         self.assertFalse((ROOT / "cmux-next-ios/AppIcon.icon").exists())
+
+    def test_iphone_alternate_icons_match_the_picker(self) -> None:
+        # Settings > App Icon (AppIconChoice.swift) offers each alternate project.yml compiles, in its order.
+        project = IOS_PROJECT.read_text()
+        names = re.search(r"ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: (.+)", project).group(1).split()
+        cases = re.findall(r'^\s+case \w+ = "(AppIcon[^"]*)"', CHOICE.read_text(), re.M)
+        self.assertEqual(cases[0], "AppIcon", "Automatic is the primary icon")
+        self.assertEqual(cases[1:], names)
+        for name in names:
+            self.assertTrue((PINNED / f"{name}.icon/icon.json").is_file(), f"AppIcons/{name}.icon is missing")
+            self.assertRegex(project, rf"- path: AppIcons/{re.escape(name)}\.icon\n\s+buildPhase: resources",
+                             f"{name}.icon is not in the app's resources")
+        for name in ["AppIcon", *names]:
+            preview = PREVIEWS / f"AppIconPreview-{name}.imageset"
+            self.assertTrue((preview / "light.png").is_file() and (preview / "dark.png").is_file(), name)
+
+    def test_pinned_icons_hold_one_look_in_every_appearance(self) -> None:
+        base = json.loads((ICON / "icon.json").read_text())
+        for name, specular in (("AppIcon-Light", True), ("AppIcon-Dark", False)):
+            doc = json.loads((PINNED / f"{name}.icon/icon.json").read_text())
+            fills = doc["fill-specializations"]
+            self.assertNotIn("fill", doc, name)
+            self.assertEqual({f.get("appearance") for f in fills}, {None, "dark"}, name)
+            self.assertEqual(fills[0]["value"], fills[1]["value"], f"{name}'s dark fill differs from its light one")
+            chevron = next(g for g in doc["groups"] if g["name"] == "Chevron")
+            self.assertEqual([s["value"] for s in chevron["specular-specializations"]], [specular, specular], name)
+            self.assertEqual([g["layers"] for g in doc["groups"]], [g["layers"] for g in base["groups"]], name)
+            # Every image the icon names (its tinted and clear layers too) is AppIcon.icon's own.
+            for layer in sorted(set(re.findall(r'"([^"/]+\.png)"', json.dumps(doc)))):
+                pinned = PINNED / f"{name}.icon/Assets" / layer
+                self.assertTrue(pinned.is_file(), f"{name}.icon names {layer} but has no Assets/{layer}")
+                self.assertEqual(pinned.read_bytes(), (ICON / "Assets" / layer).read_bytes(), f"{name}: {layer}")
+        self.assertEqual((PINNED / "AppIcon-Mono.icon/icon.json").read_bytes(),
+                         (ROOT / "design/AppIcon-Mono.icon/icon.json").read_bytes())
+
+    def test_tinted_and_clear_icons_are_one_flat_look(self) -> None:
+        # export-app-icon.sh flat_look: ictool's rendition as one flat layer over its edge colour.
+        for name in ("AppIcon-Tinted", "AppIcon-TintedDark", "AppIcon-Clear", "AppIcon-ClearDark"):
+            doc = json.loads((PINNED / f"{name}.icon/icon.json").read_text())
+            self.assertIn("solid", doc["fill"], name)
+            (group,) = doc["groups"]
+            (layer,) = group["layers"]
+            self.assertEqual((layer["image-name"], layer["glass"], group["specular"]), ("look.png", False, False), name)
+            self.assertTrue((PINNED / f"{name}.icon/Assets/look.png").is_file(), name)
 
     def test_artwork_readers_point_at_the_flat_artwork(self) -> None:
         self.assertTrue(ARTWORK.is_file())

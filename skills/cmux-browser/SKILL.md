@@ -29,13 +29,21 @@ storage, downloads, history and incognito tabs. Reach it in this order:
 Which host a call reaches: the browser host of the daemon your session
 belongs to (`CMUX_TUI_SOCKET`; a Chief's agents name it through the Chief
 home's `state/app-daemon.sock` link). Only that host reaches the app's own
-tabs (`engine: "cef"`, `tabs.list({ all: true })`). When a call answers
-`engine_unavailable: ... not connected` or `tabs.list({ all: true })` is
-empty while the person's tabs are open, the app's tabs are still driven in
-the background with the per-tab commands below (`cmux browser <tab_…>
-snapshot|click|type|upload ...`). Never switch the person's window, workspace
-or tab to reach a cmux tab, and never use Computer Use on the cmux window for
-a web page: report the error with the socket it names instead.
+tabs. A session opened with no engine (`auto`) is on the app's tabs whenever
+the app is connected, so `tabs.list({ all: true })` lists the person's tabs,
+splits and signed-in pages, and `tabs.use("tab_…")` drives one in place, with
+the agent cursor. In an agent chat the `cmux` MCP server names your session
+for you (`agent-<chat id>`); elsewhere pass a `session` name of your own (the
+shared `default` session stays headless). Pass `engine: "headless"` only for
+a separate browser the person never sees.
+
+The per-tab commands below (`cmux browser <tab_…> snapshot|click|type|upload
+...`) are for one quick action, not a fallback: when `tabs.list({ all: true })`
+is empty while the person's tabs are open, the session is a headless one from
+before (`browser_repl_close` it and call again) or the call reached a host no
+app dials (`engine_unavailable: ... not connected`): report that with the
+socket it names. Never switch the person's window, workspace or tab to reach a
+cmux tab, and never use Computer Use on the cmux window for a web page.
 
 Read [references/repl-guide.md](references/repl-guide.md) (the REPL's own
 guide) before the first call. What it gives you that the per-tab commands

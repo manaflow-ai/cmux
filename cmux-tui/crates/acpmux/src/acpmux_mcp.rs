@@ -47,18 +47,7 @@ pub use crate::acpmux_mcp_names::{SERVER_NAME, SESSION_ENV};
 /// The daemon's outbox (`server/outbox.rs`) goes on delivering after that, retrying a peer that
 /// is down and across a restart; nothing in this server waits on it.
 const STATUS_WAIT: Duration = Duration::from_secs(5);
-/// What every chat with this server is told about background work: the Codex steer (its
-/// unified exec background terminals end when the agent hibernates, and only the whole feature
-/// can be turned off), and Claude Code's, behind the PreToolUse hook (`bg_hook.rs`).
-const BG_STEER: &str = "Start long-running commands (dev servers, watchers, long builds or tests) \
-with bg_start, not your own background shell, which ends when this chat hibernates after 2 idle \
-minutes; bg_output reads it later.";
-/// How every chat with the background tools is asked to pace its work: the reads and searches a
-/// task already needs go out as one batch, and a bg_start task runs while the agent goes on.
-/// Some chats did read early and concurrently and others went one call at a time on the same
-/// model (Leo, 2026-11-04); the harness prompts allow both, so cmux says which it wants.
-const PARALLEL_STEER: &str = "Run the reads and searches you know you need as one batch of \
-independent tool calls, and keep working while a bg_start task runs.";
+
 /// Most replies `last` returns.
 const MAX_LAST: u64 = 20;
 /// How many sessions `ls` lists unless asked for another `limit`, and the most it lists: a fleet
@@ -350,25 +339,14 @@ fn allowed(all: Value, allow: Option<&str>) -> Value {
     Value::Array(all.as_array().into_iter().flatten().filter(|t| keep(t)).cloned().collect())
 }
 
-/// The server's instructions: the background and parallel steers where the background tools are
-/// listed, and the GitHub one where `github_status` is.
+/// The server's instructions for its discoverable tools.
 fn instructions(tools: &Value) -> Option<String> {
     let mut parts = Vec::new();
-    if crate::mcp_hint::names(tools).any(|n| bg::TOOLS.contains(&n)) {
-        parts.push(BG_STEER);
-        parts.push(PARALLEL_STEER);
-    }
     if crate::mcp_hint::names(tools).any(|n| n == crate::github_status::TOOL) {
         parts.push(crate::github_status::STEER);
     }
-    if crate::mcp_hint::names(tools).any(|n| n == wrap_up::NAME) {
-        parts.push(wrap_up::STEER);
-    }
     if crate::mcp_hint::names(tools).any(|n| n == settings_ask::NAME) {
         parts.push(settings_ask::STEER);
-    }
-    if crate::mcp_hint::names(tools).any(|n| n == who_else::NAME) {
-        parts.push(who_else::STEER);
     }
     if crate::mcp_hint::names(tools).any(|n| goal::TOOLS.contains(&n)) {
         parts.push(goal::STEER);
@@ -1160,8 +1138,6 @@ fn ls_result(all: &Value, args: &Value) -> Value {
         .collect();
     ok(lines.join("\n"), json!({"sessions": slim, "more": more}))
 }
-#[cfg(all(test, acpmux_tests_rest))]
-mod mcp_args_tests;
 #[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "acpmux_mcp_restart_tests.rs"]
 mod restart_tests;

@@ -107,7 +107,7 @@ final class AppControl {
         }])
         service.router.register(SettingsControl.methods(services: services))
         service.router.register(services.cmuxRemoteActions.controlMethods())
-        service.router.register(TerminalLinkOpenControl.methods(services: services))
+        service.router.register(TerminalLinkOpenControl.methods(services: services, router: service.router))
         // `chat.composer.get`: what the composer of the chat that last took files from another app holds.
         service.router.register(services.externalOpen.chatAttach.controlMethods { [weak services] in services?.windows.active?.focusedPane?.shownChat })
         // `chat.capture.toChat`: Capture Screenshot to Chat's path through the system's pick; a region is refused as person-only.

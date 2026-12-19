@@ -248,7 +248,7 @@ use Entry::{Action as A, Choices as C, Separator as S};
 pub const ESSENTIALS: &[(&str, Essentials)] = &[
     // The app shows one Chief action above Restore, based on sidebar visibility.
     ("sidebarBackground", Essentials {
-        top: &[Entry::Folder("group", Vec::new()), Entry::Folder("sort", Vec::new())],
+        top: &[A("newWorkspaceGroup"), Entry::Folder("group", Vec::new()), Entry::Folder("sort", Vec::new())],
         group: &[],
         close: &[],
         tail: &["workspace.restoreArchived"],
@@ -276,8 +276,7 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
     // dumpster (`more: Some(&[])`). Connected Devices… shows only while another device views the
     // tab's terminal; Add Tab to Group ends with New Tab Group via `CHOICE_TRAILERS`.
     ("tab", Essentials {
-        top: &[A("newTab.toRight"),
-               S,
+        top: &[A("newTab.toRight"), A("palette.forkAgentConversation"),
                A("duplicateTab"), A("reloadTab"), A("renameTab"),
                A("palette.toggleTabPin"), A("toggleTabAudioMute"), A("terminal.connectedDevices")],
         group: &[A("tabGroup.create"), C("tabGroup.addTab"), A("tabGroup.removeTab"), A("tab.moveToNewWindow")],

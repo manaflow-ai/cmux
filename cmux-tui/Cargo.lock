@@ -296,6 +296,7 @@ dependencies = [
  "syntect",
  "tokio",
  "unicode-width",
+ "url",
  "uuid",
 ]
 
@@ -2600,6 +2601,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-install-import"
+version = "0.1.0"
+dependencies = [
+ "cmux-agent-pane-policy",
+ "cmux-config",
+ "plist",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "cmux-intent"
 version = "0.1.0"
 dependencies = [
@@ -2920,7 +2933,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "subtle",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -3822,6 +3834,7 @@ dependencies = [
  "cmux-host",
  "cmux-host-budget",
  "cmux-install-check",
+ "cmux-install-import",
  "cmux-intent",
  "cmux-json",
  "cmux-layout-reducer",
@@ -4165,6 +4178,7 @@ dependencies = [
  "cmux-host",
  "cmux-host-budget",
  "cmux-install-check",
+ "cmux-install-import",
  "cmux-intent",
  "cmux-json",
  "cmux-layout-reducer",

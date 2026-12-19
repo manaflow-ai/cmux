@@ -1,3 +1,4 @@
+import CmuxMobileAgentChat
 import CmuxMobileChief
 import CmuxMobileFeed
 import CmuxMobileModel
@@ -60,6 +61,8 @@ public struct AccountSignOut {
                     MacHomeFeed.shared.discardForSignOut()
                     AgentChatsMemory.shared.removeAll()
                     AgentTranscriptCache.standard.removeAll()
+                    // Each chat's grid card as last drawn (Caches).
+                    AgentCardPictureStore.standard.removeAll()
                     // Each Mac's chat list kept for the next launch's follow.
                     AcpmuxListDisk.standard.removeAll()
                     #if os(iOS)

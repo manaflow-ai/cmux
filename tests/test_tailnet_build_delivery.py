@@ -218,7 +218,7 @@ class ShippedAcpmuxCarriesItsFeaturesTests(unittest.TestCase):
         for path in scripts:
             lines = path.read_text().splitlines()
             for n, line in enumerate(lines, 1):
-                if not re.search(r"-p acpmux --bin acpmux\b", line):
+                if not re.search(r"-p acpmux(-standalone)? --bin acpmux(-standalone)?\b", line):
                     continue
                 found.add(path.name)
                 text = line + (lines[n] if line.rstrip().endswith("\\") and n < len(lines) else "")

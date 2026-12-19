@@ -87,10 +87,27 @@ impl Hub {
 
     /// The running subagents quiet past the bound end (`aged_out`), checked at most once a minute
     /// per chat, or now when `force`.
-    pub(super) fn sweep_aged_subagents(&self, session: &Session, force: bool) {
-        if !self.has_antigravity_subagent_tailer(session) {
-            self.reconcile_antigravity_subagents(session);
+    pub(super) fn sweep_aged_subagents(self: &Arc<Self>, session: &Arc<Session>, force: bool) {
+        if !self.has_antigravity_subagent_tailer(session)
+            && session.read_meta(super::stream::is_antigravity_meta)
+            && !session
+                .subagents
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .running_antigravity_children()
+                .is_empty()
+        {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                self.spawn_antigravity_reconcile_and_sweep(handle, session, force);
+                return;
+            }
+            let homes = self.antigravity_homes_for_sync(session);
+            self.reconcile_antigravity_subagents_in(session, &homes);
         }
+        self.finish_sweep_aged_subagents(session, force);
+    }
+
+    pub(super) fn finish_sweep_aged_subagents(&self, session: &Session, force: bool) {
         let ended = session
             .subagents
             .lock()

@@ -362,10 +362,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.settings = settings
         services.settings = settings
         services.onboarding.classicFolderDefaults = .standard
+        let classicUpgrade = services.environment.classicUpgrade
         services.onboarding.importClassicSettings = { [weak services] in
             GhosttyRuntime.shared.reloadConfig()
             var failure: (any Error)?
-            do { try await settings.importClassicConfig(marker: .standard) } catch { failure = error }
+            do { try await settings.importClassicConfig(marker: .standard, preserveNextSidebarRowDefaults: classicUpgrade) } catch { failure = error }
             do { try await settings.importClassicDefaults(marker: .standard) } catch { failure = failure ?? error }
             do { try await services?.paletteUsage.importClassicHistory() } catch { failure = failure ?? error }
             if let failure { throw failure }
@@ -522,7 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the incognito close confirmation, saves windows, and for End stops
     /// the local daemon. `kill` never gets here.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        services?.quit.shouldTerminate(sender) ?? .terminateNow
+        services?.onboarding.noteQuitDuringDemo(); return services?.quit.shouldTerminate(sender) ?? .terminateNow
     }
 
     /// Chromium's `CommandDispatcher` asks NSApp.delegate (in Chrome, its `AppController`) to

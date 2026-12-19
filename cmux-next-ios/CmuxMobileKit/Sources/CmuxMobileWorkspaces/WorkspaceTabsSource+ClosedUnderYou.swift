@@ -169,6 +169,7 @@ extension WorkspaceTabsSource {
         browsers[id] = nil
         streamed.drop(tab: id)
         native.drop(tab: id, macID: macID)
+        if kind == .agent || kind == nil { dropCardPicture(id, macID: macID) }
         return draft
     }
 

@@ -35,7 +35,8 @@ import UIKit
         var workspace = try #require(AppStore.mock().workspaces.first { !$0.macID.isEmpty })
         workspace.tabs = (0..<count).map { WorkspaceTab(id: "term-\($0)", kind: .terminal, title: "zsh \($0)") }
         for (index, tab) in workspace.tabs.enumerated() {
-            store.save(try jpeg(index), for: TerminalFrameKey(accountID: account, macID: workspace.macID, surfaceID: tab.id))
+            store.save(try jpeg(index), for: TerminalFrameKey(accountID: account, macID: workspace.macID, surfaceID: tab.id),
+                       stamp: content.frameStamp(macID: workspace.macID))
         }
         return (content, workspace, store)
     }

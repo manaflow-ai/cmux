@@ -530,15 +530,52 @@ pub(super) fn with_route_hint(mut error: Value, socket: &std::path::Path) -> Val
 /// session, so the app draws the session's lease in that agent's presence
 /// colour and opens its tabs in the agent's own workspace, never the focused
 /// one. The agent cannot name either.
-fn with_caller_terminal(method: &str, mut params: Value) -> Value {
+fn with_caller_terminal(method: &str, params: Value) -> Value {
+    with_caller_identity(method, params, |name| std::env::var(name).ok())
+}
+
+/// [`with_caller_terminal`] on the environment `env`. A call that names no
+/// session also gets the agent's own session (`agent-<agent session id>`)
+/// when the server runs for an agent chat: the shared `default` session
+/// never drives the person's tabs, so an agent that named none got a headless
+/// browser with no tab of the app in `tabs.list({ all: true })`
+/// (2026-12-16).
+pub(super) fn with_caller_identity(
+    method: &str,
+    mut params: Value,
+    env: impl Fn(&str) -> Option<String>,
+) -> Value {
     let opens = matches!(method, "browser.repl.open" | "browser.repl.eval" | "browser.repl.reset");
-    let Some(fields) = params.as_object_mut().filter(|_| opens) else { return params };
+    let sessioned = opens || method == "browser.repl.close";
+    let Some(fields) = params.as_object_mut().filter(|_| sessioned) else { return params };
+    if !fields.contains_key("session")
+        && let Some(session) = agent_repl_session(&env)
+    {
+        fields.insert("session".into(), Value::String(session));
+    }
+    if !opens {
+        return params;
+    }
     for (key, name) in [("terminal", "CMUX_TUI_TERMINAL_ID"), ("workspace", "CMUX_WORKSPACE_ID")] {
-        if let Some(value) = std::env::var(name).ok().filter(|id| !id.is_empty()) {
+        if let Some(value) = env(name).filter(|id| !id.is_empty()) {
             fields.insert(key.into(), Value::String(value));
         }
     }
     params
+}
+
+/// The REPL session of the agent chat this server serves, from its agent
+/// session id (letters, digits, `_`, `.`, `-` kept; at most 64 characters).
+fn agent_repl_session(env: &impl Fn(&str) -> Option<String>) -> Option<String> {
+    let id = ["CMUX_AGENT_SESSION_ID", "ACPMUX_SESSION_ID"]
+        .iter()
+        .find_map(|name| env(name).filter(|id| !id.trim().is_empty()))?;
+    let kept: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "_.-".contains(*c))
+        .take(64 - "agent-".len())
+        .collect();
+    (!kept.is_empty()).then(|| format!("agent-{kept}"))
 }
 
 /// One request to the browser host: `{id, method, params, origin: "mcp"}`
