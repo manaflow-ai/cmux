@@ -29,6 +29,7 @@ import argparse
 import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -126,11 +127,17 @@ def ghostty_idle(out_dir: str, ghostty_app: str | None) -> dict:
             return {"mw": round(mw, 3), "cpu_pct": round(cpu, 3), "wakeups_per_s": round(wakeups, 2),
                     "processes": len(start), "version": version, "seconds": round(elapsed, 1)}
         finally:
-            proc.terminate()  # the PID this script started
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)  # its own group (start_new_session): its children too
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                pass
             try:
                 proc.wait(10)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+                except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                    pass
 
 
 def main(argv: list[str] | None = None) -> int:

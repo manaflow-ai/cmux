@@ -791,11 +791,17 @@ def ghostty_burst(opts, app, grid, writer, payload, scratch, i, limit, out):
         try:
             proc.wait(15)  # it quits once its last window closes
         except subprocess.TimeoutExpired:
-            proc.terminate()  # the PID this script started
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)  # its own group (start_new_session): its children too
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                pass
             try:
                 proc.wait(10)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+                except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                    pass
         log.close()
     return res
 

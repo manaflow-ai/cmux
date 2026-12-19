@@ -23,6 +23,7 @@ cloud-journey's --model stub setup, for a chat that moves: no real model and no 
 import base64
 import json
 import os
+import signal
 import re
 import secrets
 import subprocess
@@ -105,11 +106,18 @@ def local(home: Path, logdir: Path) -> int:
             break
         if p.poll() is not None:
             print(f"stub exited {p.returncode}", file=sys.stderr)
+            try:
+                os.killpg(p.pid, signal.SIGKILL)  # what the exited stub left in its own group
+            except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+                pass
             return 1
         time.sleep(0.1)
     else:
         print("stub not ready in 10 s", file=sys.stderr)
-        p.kill()
+        try:
+            os.killpg(p.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+        except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+            pass
         return 1
     port = str(json.loads(ready.read_text())["port"])
     (home / "auth.json").write_text(auth_json())
@@ -118,7 +126,10 @@ def local(home: Path, logdir: Path) -> int:
                        text=True, capture_output=True)
     if "stub-ready" not in r.stdout:
         print(f"config: {r.stdout[-200:]} {r.stderr[-200:]}", file=sys.stderr)
-        p.kill()
+        try:
+            os.killpg(p.pid, signal.SIGKILL)  # its own group (start_new_session): its children too
+        except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+            pass
         return 1
     own_sqlite_home(home / "config.toml")
     print(f"port {port} pid {p.pid}")

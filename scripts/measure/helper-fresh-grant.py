@@ -579,19 +579,18 @@ class Run:
                 except OSError:
                     pass
         for p in self.started:
-            if p.poll() is None:
-                try:
-                    os.killpg(p.pid, signal.SIGTERM)
-                except OSError:
-                    pass
+            # Each one's own group, whatever its leader's state: a child of an exited leader goes too.
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except OSError:
+                pass
         # Each one ends on its SIGTERM; what is left after 5 s gets SIGKILL below.
         wait_for(lambda: all(p.poll() is not None for p in self.started), 5, step=0.1)
         for p in self.started:
-            if p.poll() is None:
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except OSError:
-                    pass
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
         self.report["revoke_at_end"] = self.revoke()
 
     def main(self) -> int:

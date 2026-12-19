@@ -399,7 +399,6 @@ def run_build(root, argv, cwd, what, log_lock):
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             stop_tree(proc.pid)
-            proc.kill()
             proc.wait()
         return proc.returncode or 1, time.monotonic() - started, refusals
     return proc.wait(), time.monotonic() - started, refusals

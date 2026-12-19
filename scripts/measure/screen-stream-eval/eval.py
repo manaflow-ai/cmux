@@ -443,12 +443,13 @@ def _stop_group(proc) -> None:
     import os
     import signal
     import subprocess
+    # The group whatever its leader's state: a child of an exited leader goes too. ProcessLookupError: the group is
+    # empty.
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        if proc.poll() is not None:
-            return
         try:
             os.killpg(proc.pid, sig)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):  # EPERM: only zombies left (macOS)
+            proc.wait()
             return
         try:
             proc.wait(5)
