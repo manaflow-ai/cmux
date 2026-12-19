@@ -344,6 +344,7 @@ impl Hub {
                     && snap.tool_uses == 0
                     && snap.action.is_none()
                     && snap.model.is_none()
+                    && snap.parent_messages.is_empty()
                     && snap.state == ChildState::Running
                 {
                     continue;
@@ -594,6 +595,28 @@ fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
     if let Some(model) = &delta.snapshot.model {
         update.insert("model".into(), json!(model));
     }
+    if !delta.snapshot.parent_messages.is_empty() {
+        let msgs: Vec<Value> = delta
+            .snapshot
+            .parent_messages
+            .iter()
+            .map(|m| {
+                let id = if m.call_index == 0 {
+                    format!("{}:{}", delta.subagent_id, m.step)
+                } else {
+                    format!("{}:{}:{}", delta.subagent_id, m.step, m.call_index)
+                };
+                let mut obj = serde_json::Map::new();
+                obj.insert("id".into(), json!(id));
+                if let Some(at) = m.at_ms {
+                    obj.insert("at".into(), json!(at));
+                }
+                obj.insert("text".into(), json!(m.text));
+                Value::Object(obj)
+            })
+            .collect();
+        update.insert("parentMessages".into(), Value::Array(msgs));
+    }
     match &delta.snapshot.state {
         ChildState::Running => {
             update.insert("sessionUpdate".into(), json!("subagent_progress"));
@@ -614,6 +637,9 @@ fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
         ChildState::Completed => {
             update.insert("sessionUpdate".into(), json!("subagent_state_update"));
             update.insert("state".into(), json!("completed"));
+            if let Some(ended_at) = delta.snapshot.last_activity_ms {
+                update.insert("endedAt".into(), json!(ended_at));
+            }
             if let Some(last) = &delta.snapshot.last_message {
                 update.insert("lastMessage".into(), json!(last));
             }
@@ -625,6 +651,9 @@ fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
         ChildState::Failed(err) => {
             update.insert("sessionUpdate".into(), json!("subagent_state_update"));
             update.insert("state".into(), json!("failed"));
+            if let Some(ended_at) = delta.snapshot.last_activity_ms {
+                update.insert("endedAt".into(), json!(ended_at));
+            }
             if let Some(err) = err {
                 update.insert("error".into(), json!(err));
             }
@@ -633,6 +662,9 @@ fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
         ChildState::Cancelled => {
             update.insert("sessionUpdate".into(), json!("subagent_state_update"));
             update.insert("state".into(), json!("cancelled"));
+            if let Some(ended_at) = delta.snapshot.last_activity_ms {
+                update.insert("endedAt".into(), json!(ended_at));
+            }
             ("subagent_state_update", Value::Object(update))
         }
     }

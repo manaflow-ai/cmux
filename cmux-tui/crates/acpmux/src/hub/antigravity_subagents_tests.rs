@@ -681,3 +681,85 @@ async fn reconcile_antigravity_subagents_finds_isolated_home_brain_and_settles_f
         );
     }
 }
+
+#[tokio::test]
+async fn poll_forwards_ended_at_and_parent_messages_to_subagent_meta()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home = std::env::temp_dir().join(format!("acpmux-agy-parent-msgs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let logs = home.join("brain").join(CHILD_CID).join(".system_generated/logs");
+    std::fs::create_dir_all(&logs)?;
+    let transcript = logs.join("transcript.jsonl");
+
+    let hub = agy_hub(&home)?;
+    let session = hub.resolve("chat-agy")?;
+    {
+        let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        tree.set_own(Some(PARENT_CID));
+        let mut params = json!({
+            "sessionId": "chat-agy",
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": CALL_ID,
+                "name": "invoke_subagent",
+                "status": "completed",
+                "rawInput": {"Role": "Storage Host Audit", "TypeName": "self", "Prompt": "Audit"},
+                "rawOutput": {"conversationId": CHILD_CID}
+            }
+        });
+        tree.annotate_live(&mut params, true);
+    }
+
+    {
+        let mut f = std::fs::File::create(&transcript)?;
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-18T10:00:10Z",
+                "tool_calls": [
+                    {"name": "send_message", "args": {"Recipient": format!("\"{PARENT_CID}\""), "Message": "\"Storage audit complete.\""}}
+                ]
+            })
+        )?;
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "step_index": 2,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-18T10:00:12Z",
+                "content": "Sent report."
+            })
+        )?;
+        f.flush()?;
+    }
+
+    let mut tails = HashMap::new();
+    let keep = hub.poll_antigravity_subagents(&session, &mut tails).await;
+    assert!(!keep, "completed child stops polling");
+
+    let mut events = Vec::new();
+    hub.store.scan("chat-agy", 0, &mut |e| {
+        events.push(e);
+        true
+    })?;
+    let done = events
+        .iter()
+        .find(|e| e.kind == "subagent_state_update")
+        .ok_or("expected subagent_state_update record")?;
+    let sub = done
+        .msg
+        .pointer("/params/_meta/acpmux/subagents/0")
+        .ok_or("expected annotated subagent")?;
+    assert_eq!(sub["state"], "completed");
+    assert!(sub["endedAt"].as_u64().is_some(), "expected endedAt on completion: {sub}");
+    assert_eq!(sub["parentMessages"][0]["text"], "Storage audit complete.");
+    assert_eq!(sub["parentMessages"][0]["id"], format!("{CALL_ID}:1"));
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
