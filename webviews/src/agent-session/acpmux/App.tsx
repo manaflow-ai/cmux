@@ -421,7 +421,11 @@ import { useSummaryCard, useSummaryColumn } from "./summary/cardState";
 import { chatHasSummaryContent } from "./summary/summaryContent";
 import { createWorkflowAdapter, workflowDetailRequest } from "./summary/foldWorkflows";
 import { workflowPaneId, workflowPaneRequest, type SubagentTranscriptRequest } from "./summary/workflowTranscript";
-import { useSubagentTranscript, useWorkflowTranscript } from "./summary/useWorkflowTranscript";
+import {
+  shouldPullSubagentTranscript,
+  useSubagentTranscript,
+  useWorkflowTranscript,
+} from "./summary/useWorkflowTranscript";
 import { SubagentViewCorner } from "./subagents/SubagentViewCorner";
 import { releaseReaderScroll, useHeldWhileScrolling } from "./summary/heldWhileScrolling";
 import type { WorkflowAgent, WorkflowSummary } from "./summary/workflow";
@@ -3026,15 +3030,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     chatFamilyOrHarness.startsWith("antigravity_") ||
     chatFamilyOrHarness.startsWith("agy-") ||
     chatFamilyOrHarness.startsWith("agy_");
-  const subagentPullsTranscript = Boolean(
-    subagentView &&
-    !workflowRequest &&
-    isAntigravityChat &&
-    selectedSubagent &&
-    selectedSubagent.kind !== "workflow" &&
-    selectedSubagent.agentId &&
-    !snapshot.subagentViews?.[subagentView]?.length,
-  );
+  const subagentPullsTranscript = shouldPullSubagentTranscript({
+    paneId: subagentView,
+    isWorkflowRequest: Boolean(workflowRequest),
+    canPullTranscript: isAntigravityChat && Boolean(shownSessionId),
+    kind: selectedSubagent?.kind,
+    agentId: selectedSubagent?.agentId,
+  });
   const awaitingAntigravityAgentId = Boolean(
     subagentView &&
     !workflowRequest &&
@@ -3052,6 +3054,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     selectedSubagent,
     readWorkflowAgent,
     snapshot.connection,
+    subagentView ? snapshot.subagentViews?.[subagentView]?.length : undefined,
   );
   const pulledTranscript = workflowTranscript.rows
     ? workflowTranscript

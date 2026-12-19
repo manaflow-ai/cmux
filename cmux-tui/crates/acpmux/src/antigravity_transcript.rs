@@ -161,6 +161,17 @@ impl TranscriptTail {
                     self.open_tasks.remove(&done_task);
                     // Background task wakeup: child is actively running again.
                     self.snapshot.state = ChildState::Running;
+                } else if is_still_running_task_notice(content) {
+                    // NotificationTimeoutSeconds wakeup while a background task is still running.
+                    self.snapshot.state = ChildState::Running;
+                } else if kind == "SYSTEM_MESSAGE"
+                    && extract_message_sender(content)
+                        .is_some_and(|sender| parent_id.is_some_and(|p| sender != p))
+                {
+                    // Message from a child/peer subagent (not a new prompt from parent): keep
+                    // `used_async_waiter` set so waiting on remaining dependents stays Running.
+                    self.sent_to_parent = false;
+                    self.snapshot.state = ChildState::Running;
                 } else {
                     // Initial prompt or follow-up message from parent/user resets completion.
                     self.sent_to_parent = false;
@@ -238,6 +249,9 @@ impl TranscriptTail {
                             }
                         } else if matches!(name, "invoke_subagent" | "schedule" | "run_workflow") {
                             self.used_async_waiter = true;
+                            // Launching async work supersedes any prior/same-batch progress update
+                            // sent to parent so the subagent stays Running while waiting on it.
+                            self.sent_to_parent = false;
                         }
                     }
                 }
@@ -551,6 +565,13 @@ fn extract_running_task_id(content: &str) -> Option<String> {
     let (_, rest) = content.split_once("task id: ")?;
     let id = rest.lines().next()?.trim();
     (!id.is_empty()).then(|| id.to_owned())
+}
+
+fn is_still_running_task_notice(content: &str) -> bool {
+    content.split_once("Task id \"").is_some_and(|(_, rest)| {
+        rest.split_once('"')
+            .is_some_and(|(id, after)| !id.is_empty() && after.starts_with(" is still running"))
+    })
 }
 
 fn extract_finished_task_id(content: &str) -> Option<String> {

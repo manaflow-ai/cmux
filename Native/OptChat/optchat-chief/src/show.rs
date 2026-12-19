@@ -9,6 +9,8 @@
 //! "After work" rule); the host only finds the candidates, with no I/O.
 //! `show.afterReport` (default on) turns the block off.
 
+use crate::prompt::SHELL_CLI;
+
 /// The most items of one kind a block lists: a report that names more is a
 /// list, and the Chief opens one or two anyway.
 const MAX_EACH: usize = 3;
@@ -110,7 +112,7 @@ fn block_in_new_workspace(shown: &Shown) -> String {
     let mut lines = vec![
         "<show>".to_owned(),
         format!(
-            "Done work to show (show.afterReport): open the one or two most useful in one new workspace named for the work, made once with `cmux --json workspace create --name \"<2-5 word title>\" --cwd <its repo or folder>` ({ws} from its answer), as new tabs, without moving focus; link it in your reply ([title](cmux://workspace/ws_…), or a tab in it). Never Home's column or the dock; show nothing if none helps."
+            "Done work to show (show.afterReport): open the one or two most useful in one new workspace named for the work, made once with `{SHELL_CLI} --json workspace create --name \"<2-5 word title>\" --cwd <its repo or folder>` ({ws} from its answer), as new tabs, without moving focus; link it in your reply ([title](cmux://workspace/ws_…), or a tab in it). Never Home's column or the dock; show nothing if none helps."
         ),
     ];
     push_items(&mut lines, shown, ws, "its pane");
@@ -141,24 +143,24 @@ fn push_items(lines: &mut Vec<String>, shown: &Shown, ws: &str, file_pane: &str)
     for (old, new) in &shown.ranges {
         match &shown.repo {
             Some(repo) => lines.push(format!(
-                "- diff {old}..{new}: cmux --json tab create browser --workspace {ws} --url https://github.com/{repo}/compare/{old}...{new}{}",
+                "- diff {old}..{new}: {SHELL_CLI} --json tab create browser --workspace {ws} --url https://github.com/{repo}/compare/{old}...{new}{}",
                 checked(ws, "diff")
             )),
             None => lines.push(format!(
-                "- diff {old}..{new}: cmux --json tab create terminal --workspace {ws}{} with `git log -p {old}..{new}` in the repo",
+                "- diff {old}..{new}: {SHELL_CLI} --json tab create terminal --workspace {ws}{} with `git log -p {old}..{new}` in the repo",
                 checked(ws, "diff")
             )),
         }
     }
     for page in &shown.pages {
         lines.push(format!(
-            "- page {page}: cmux --json tab create browser --workspace {ws} --url {page}{}",
+            "- page {page}: {SHELL_CLI} --json tab create browser --workspace {ws} --url {page}{}",
             checked(ws, "page")
         ));
     }
     for file in &shown.files {
         lines.push(format!(
-            "- file {file}: cmux action run file.open --target <{file_pane}: cmux pane list --workspace {ws}> --path {} --where tab",
+            "- file {file}: {SHELL_CLI} action run file.open --target <{file_pane}: {SHELL_CLI} pane list --workspace {ws}> --path {} --where tab",
             shell_quote(file)
         ));
     }

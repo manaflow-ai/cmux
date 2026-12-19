@@ -275,7 +275,7 @@ extension WindowOverlayHost {
 
     /// Where an overlay of `size` goes, clamped inside `bounds` (8 pt inset).
     nonisolated static func origin(for size: NSSize, options: OverlayOptions, in bounds: NSRect) -> NSPoint {
-        if options.kind == .attached, let anchor = options.anchor { return anchor.origin }
+        if options.kind == .attached || options.pinsToAnchor, let anchor = options.anchor { return anchor.origin }
         let inset: CGFloat = 8
         var origin: NSPoint
         switch (options.kind, options.anchor) {

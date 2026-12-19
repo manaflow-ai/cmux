@@ -241,7 +241,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                     .contentShape(.capsule)
             }
             .buttonStyle(.cmuxPressGlass)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
             .accessibilityIdentifier("feed.newPill")
             .padding(.top, 8)
             .transition(.offset(y: -12).combined(with: .opacity))
@@ -441,7 +441,7 @@ private struct DoneUndoBar: View {
                 }
                 .padding(.horizontal, 18)
                 .frame(height: 44)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
                 // Swipe down or sideways to dismiss (it came from the bottom); a tap is Undo's.
                 .cmuxMobileDismissibleToast(entry: .bottom, announcement: "Marked done", tapDismisses: false) {
                     if store.lastDoneID == id { withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { store.clearDone() } }

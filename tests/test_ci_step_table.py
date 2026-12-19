@@ -3310,12 +3310,12 @@ class MacJobTest(unittest.TestCase):
                       "swift-isolation-typecheck"}
         own_files = {"head-compile-verdicts-macos", "proof-video-frame-timing"}
         own_inputs = {"ci-target-graph"}
-        # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
-        # catalogs (globs), and it asks for no Swift tier (no build).
-        own_catalog = {"ios-stable-assets-car"}
+        # The stable Assets.car check (#72876), measure Swift probe typecheck, and CmuxVNC Apple integration
+        # tests run on a Mac routed by their own files/globs, with no fast-tier Swift build setup.
+        own_catalog = {"cmux-vnc", "ios-stable-assets-car", "measure-swift-typecheck"}
         self.assertEqual(sorted(step.name for step in steps),
-                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car", "mac-fast-tier",
-                          "proof-video-frame-timing"])
+                         ["ci-target-graph", "cmux-vnc", "head-compile-verdicts-macos", "ios-stable-assets-car",
+                          "mac-fast-tier", "measure-swift-typecheck", "proof-video-frame-timing"])
         for step in [step for step in named if step.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
@@ -3428,6 +3428,22 @@ class MacJobTest(unittest.TestCase):
         text = json.dumps(placement)
         self.assertNotIn("'swift-canary daemon-test generated-files'", text)
         self.assertNotIn("'fast-tier daemon-test generated-files'", text)
+
+    def test_measure_swift_typecheck_and_cmux_vnc_step_migration(self) -> None:
+        table = ci_steps.load()
+        for name, probe_path in (
+            ("measure-swift-typecheck", "scripts/measure/probe.swift"),
+            ("cmux-vnc", "Packages/Shared/CmuxVNC/Sources/CmuxVNC/Client.swift"),
+        ):
+            with self.subTest(step=name):
+                step = table.steps[name]
+                self.assertEqual(step.job, "mac")
+                self.assertIn(name, ci_steps.route(table, [probe_path], pr_scope=True).get("mac", []))
+                self.assertNotIn(name, ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("mac", []))
+                wf = yaml.safe_load((ROOT / ".github" / "workflows" / f"{name}.yml").read_text(encoding="utf-8"))
+                on = wf.get("on", wf.get(True))
+                self.assertIn("feat-cmux-next", on["pull_request"].get("branches-ignore", []))
+                self.assertIn("workflow_dispatch", on)
 
 
 class RepositoryAdvisoryStepsTest(unittest.TestCase):

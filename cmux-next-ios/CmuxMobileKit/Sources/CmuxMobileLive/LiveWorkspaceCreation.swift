@@ -32,12 +32,24 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// Each workspace's newest Mark as Read / Unread: an older read stops once a newer one is made.
     var readMarks: [String: Int] = [:]
     /// What a new agent tab the phone opened unbound starts with on its first send (the picks
-    /// of New Agent Chat With…, the folder New Agent Chat chose), by tab id; taken by
+    /// of a started chat's agent picker, the folder New Agent Chat chose), by tab id; taken by
     /// ``startAppTab(tabID:macID:cwd:homeConfirmed:)``.
-    var pendingTabStarts: [String: (start: AgentChatStart, cwd: String?)] = [:]
-    /// Every whole catalog this Mac answered (``agentCatalog(on:)``: New Task, the agent chooser, a
-    /// new chat's picker): the coordinator keeps the last one, so a new chat's picker shows it at once.
+    var pendingTabStarts: [String: (start: AgentChatStart, cwd: String?, warm: PrewarmHandle?)] = [:]
+    /// Every whole catalog this Mac answered (``agentCatalog(on:)``: New Task, a chat's agent picker,
+    /// a new chat's picker): the coordinator keeps the last one, so a new chat's picker shows it at once.
     var catalogRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
+    /// Each Mac's newest catalog this connection read (``agentCatalog(on:models:)``), which carries what
+    /// its New Tab picked last (acpmux `lastPicks`): New Agent Chat's plain tap opens in its last started
+    /// folder (``options(on:)``) and a start fills what nobody picked from it (``macsLastCatalog(_:)``).
+    var lastCatalogs: [String: AgentCatalog] = [:]
+    /// The catalog this phone kept for a Mac (``AgentCatalogCache``): read until this connection reads one,
+    /// so the first New Agent Chat after a relaunch opens where the Mac's last did.
+    var keptCatalog: (@MainActor (_ macID: String) -> AgentCatalog?)?
+
+    /// The Mac's newest catalog: this connection's read, else the one this phone kept.
+    func macsLastCatalog(_ macID: String) -> AgentCatalog? {
+        lastCatalogs[macID] ?? keptCatalog?(macID)
+    }
     /// Creates whose answers were lost with the link, by creation key: the workspace key the Mac
     /// may hold with no tab (LiveKeyedCreation.swift `settleLater`). A Retry claims its entry.
     var unsettledCreations: [String: String] = [:]
@@ -100,7 +112,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         // agent entry ("", the Mac's default agent) is New Agent Chat in a folder.
         WorkspaceCreationOptions(directories: true, agents: canStartAgents ? [""] : [], browser: true,
                                  cloneFromGit: false, tapUsesLastDirectory: false,
-                                 agentsInAnyFolder: canStartAgents && supportsAppTabStart(on: macID))
+                                 agentsInAnyFolder: canStartAgents && supportsAppTabStart(on: macID),
+                                 lastChatFolder: macsLastCatalog(macID)?.lastPicks?.startedFolder)
     }
 
     /// The Mac's New Agent Chat over Home: a new workspace whose only tab is the
@@ -537,6 +550,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         }
         let models = await modelsReply
         let catalog = AgentCatalog(harnesses: harnesses, models: models)
+        lastCatalogs[macID] = catalog
         if models != nil { catalogRead?(macID, catalog) }
         return catalog
     }
@@ -578,10 +592,20 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
                 // starts the chat (``startAppTab``) with these picks.
                 var agent: [String: Any] = [:]
                 if let harness = start.harness, !harness.isEmpty { agent["harness"] = harness }
-                reply = try await client.request("new-conversation-tab", params: ["pane": pane, "agent_session": agent])
+                let cwd = workspace.tabs.lazy.compactMap { self.sync.tree?.directories[$0.id] }.first
+                // Its agent starts warming now, beside the tab's create: by the first Send it is up.
+                let warm = prewarmAgent(start, cwd: cwd, macID: workspace.macID)
+                do {
+                    reply = try await client.request("new-conversation-tab", params: ["pane": pane, "agent_session": agent])
+                } catch {
+                    releasePrewarm(warm)
+                    throw error
+                }
                 if let surface = ((try? WorkspaceSync.check(reply))?["data"] as? [String: Any])?["surface"] as? Int {
-                    let cwd = workspace.tabs.lazy.compactMap { self.sync.tree?.directories[$0.id] }.first
-                    pendingTabStarts[DaemonTree.tabID(surface: surface)] = (start, cwd)
+                    pendingTabStarts[DaemonTree.tabID(surface: surface)] = (start, cwd, warm)
+                } else {
+                    // No tab to start the chat in: nothing will take the warm agent.
+                    releasePrewarm(warm)
                 }
             case .agent(let start):
                 let (harness, session) = try await startAgentSession(start, in: workspace)
@@ -594,14 +618,95 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
                 throw WorkspaceCreationError("The Mac didn't say which tab it opened")
             }
             let id = DaemonTree.tabID(surface: surface)
+            TabLaunchTrace.shared.markLatest(kind: Self.traceKind(kind), "mac_created")
+            // The Mac's change event usually lands before its reply: a tree that already lists the
+            // tab binds it now, without a whole list-workspaces round trip after the create.
+            if let tree = sync.tree, let tab = Self.listed(id, in: workspace.id, tree: tree) {
+                return tab
+            }
             let tree = try await sync.listNow()
-            guard let tab = tree.workspaces.first(where: { $0.id == workspace.id })?.tabs.first(where: { $0.id == id })
-                ?? tree.workspaces.tab(id: id) else {
+            guard let tab = Self.listed(id, in: workspace.id, tree: tree) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return tab
         } catch let error as DaemonReplyError {
             throw WorkspaceCreationError(error.message)
+        }
+    }
+
+    /// A tab the Mac's list has: in its workspace first, else anywhere (a move raced the create).
+    static func listed(_ id: String, in workspaceID: String, tree: DaemonTree) -> WorkspaceTab? {
+        tree.workspaces.first(where: { $0.id == workspaceID })?.tabs.first(where: { $0.id == id })
+            ?? tree.workspaces.tab(id: id)
+    }
+
+    /// A new chat's agent starts warming at the New Tab pick, as the Mac's New Tab page warms one
+    /// while the person types (webviews `newChatPrewarm.ts`): acpmux's session pool starts an agent
+    /// of exactly this harness, model and folder (`_acpmux/prewarm`, `immediate`), and the first
+    /// message's start (``startAppTab``, the daemon's `session/new`) takes it, waiting for it when
+    /// it is still starting. Without it, that start spawned the agent host, the harness and its
+    /// tool servers only after Send: 2-4 s the person watched. The pool bounds the cost (one
+    /// hinted agent per harness, idle exit). Never awaited; a Mac that declines (an older acpmux,
+    /// Full access off, the pool off, a folder it may not warm in) starts the chat cold as before.
+    ///
+    /// The agent warmed is the one the first message will start: what nobody picked is filled from
+    /// the Mac's last picks as ``startAppTab`` fills it (``AgentChatStart/fillingMacsLastPicks``),
+    /// since the pool's key includes harness and model. Returns the hint, which
+    /// ``releasePrewarm(_:)`` takes back after it was sent.
+    @discardableResult
+    func prewarmAgent(_ start: AgentChatStart, cwd: String?, macID: String) -> PrewarmHandle? {
+        guard let cwd = Self.absoluteFolder(cwd), let acpmux else { return nil }
+        let warm = start.fillingMacsLastPicks(catalog: macsLastCatalog(macID), folder: cwd, tabHarness: start.harness).start
+        return Task { @MainActor in
+            // The folder as the start will name it: the daemon's start replaces it with
+            // `acp.trust.get`'s `cwd` (links resolved), and the pool matches folders exactly, so a
+            // folder reached through a link (`/tmp`, a linked project) warmed under its shell path
+            // would never be taken.
+            let params = Self.prewarmParams(warm, cwd: await acpmux.resolvedFolder(cwd) ?? cwd)
+            let answer: String
+            do {
+                let reply = try await acpmux.request("_acpmux/prewarm", .object(params), timeout: .seconds(10))
+                answer = (try? JSONEncoder().encode(reply)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            } catch {
+                answer = "declined: \(UserFacingError.message(error))"
+            }
+            TabLaunchTrace.shared.markLatest(kind: "agent", "prewarm", detail: answer)
+            return params
+        }
+    }
+
+    /// Takes ``prewarmAgent(_:cwd:macID:)``'s hint back (the chat closed unsent), as the Mac's New Tab
+    /// page does (`NewChatPrewarm.abandon`): the warm agent ends unless another chat wants it.
+    /// It waits for that hint to be sent first, so a create that fails at once never sends the
+    /// release ahead of the hint (which would leave the agent warm), and names exactly what was warmed.
+    func releasePrewarm(_ warm: PrewarmHandle?) {
+        guard let warm, let acpmux else { return }
+        Task { @MainActor in
+            guard var params = await warm.value else { return }
+            params["immediate"] = nil
+            params["release"] = .bool(true)
+            _ = try? await acpmux.request("_acpmux/prewarm", .object(params), timeout: .seconds(10))
+        }
+    }
+
+    /// A sent ``prewarmAgent(_:cwd:macID:)`` hint: its request once sent.
+    typealias PrewarmHandle = Task<[String: JSONValue]?, Never>
+
+    /// ``prewarmAgent(_:cwd:macID:)``'s request: what the daemon's start will name, so the warm agent's
+    /// pool key is the start's (harness, model, folder); no harness is acpmux's default agent.
+    nonisolated static func prewarmParams(_ start: AgentChatStart, cwd: String) -> [String: JSONValue] {
+        var params: [String: JSONValue] = ["cwd": .string(cwd), "immediate": .bool(true)]
+        if let harness = start.harness, !harness.isEmpty { params["harness"] = .string(harness) }
+        if let model = start.model, !model.isEmpty { params["model"] = .string(model) }
+        return params
+    }
+
+    /// The kind a ``TabLaunchTrace`` launch of `kind` names.
+    static func traceKind(_ kind: NewTabKind) -> String {
+        switch kind {
+        case .terminal: "terminal"
+        case .browser: "browser"
+        case .agent: "agent"
         }
     }
 
@@ -668,6 +773,11 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     func startAgentSession(_ start: AgentChatStart, cwd: String, macID: String) async throws -> (harness: String, session: String) {
         guard let acpmux = await readyAgents() else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
         let catalog = try await agentCatalog(on: macID, models: start.model != nil)
+        // The mode nobody picked: the Mac's last for the agent, set quietly (``startsInMode``).
+        let filledMode = catalog.resolve(start, folder: cwd).flatMap { resolved in
+            AgentChatStart(harness: resolved.harness.id, model: resolved.model, mode: start.mode)
+                .fillingMacsLastPicks(catalog: catalog, folder: cwd).mode
+        }
         guard let (choice, model) = catalog.resolve(start, folder: cwd) else {
             if let id = start.harness, let reason = catalog.harness(id)?.unavailableReason {
                 throw WorkspaceCreationError(reason, isForPerson: true)
@@ -729,6 +839,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
             _ = try await acpmux.request(method, params, timeout: .seconds(20))
         }
         refused += settingsRefused
+        if let filledMode { await Self.startsInMode(filledMode, session: session, acpmux: acpmux) }
         acpmux.noteStartedHere(session)
         acpmux.noteRefusedPicks(refused, session: session)
         return (choice.id, session)
@@ -738,10 +849,13 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// agent, and no policy, so the Mac's start level (the person's default permission mode)
     /// decides. The phone forces no asking policy of its own (T45, Aziz: "Everything
     /// should be allowed by default"); the mode the person picked follows (``applyStartSettings``).
+    /// `openedForPerson`: the person's chat, as the Mac pane's, so it takes the warm agent the Mac
+    /// keeps for its next chat (the phone's link proves no person to acpmux; without it the chat
+    /// was a script's and always started cold).
     nonisolated static func sessionNewParams(cwd: String, harness: String) -> JSONValue {
         .object([
             "cwd": .string(cwd), "mcpServers": .array([]),
-            "_meta": .object(["acpmux": .object(["harness": .string(harness)])]),
+            "_meta": .object(["acpmux": .object(["harness": .string(harness), "openedForPerson": .bool(true)])]),
         ])
     }
 
@@ -858,6 +972,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         let terminals = await terminalsEnded(byClosing: [tab.id], on: client)
         do {
             try WorkspaceSync.check(await client.request("close-surface", params: ["surface": surface]))
+            // A chat closed before its first message: the agent warmed for it goes back now.
+            if let unstarted = pendingTabStarts.removeValue(forKey: tab.id) { releasePrewarm(unstarted.warm) }
             await end(terminals, on: client)
             _ = try? await sync.listNow()
         } catch let error as DaemonReplyError {
@@ -1635,12 +1751,23 @@ extension LiveWorkspaceCreationBackend {
         guard canManage(on: macID), let client = sync.daemon, let surface = sync.tree?.surfaces[tabID] else { return .offline }
         if Self.predatesAppTabStart(daemonCapabilities(macID)) { return .unsupported }
         let pending = pendingTabStarts[tabID]
-        let start = Self.merged(picks, over: pending?.start)
         let folder = pending?.cwd ?? Self.absoluteFolder(cwd) ?? sync.tree?.directories[tabID]
         // The Mac's own record of the tab's agent, never the phone's stand-in name for a tab with
         // none ("agent", DaemonTree), which no harness is called.
-        let harness = start?.harness ?? sync.tree?.agentTabs[tabID]?.harness
+        let tabHarness = sync.tree?.agentTabs[tabID]?.harness
+        // What nobody picked (the composer, the New Tab) comes from the Mac's last New Tab picks, as the
+        // picker showed them; the mode filled so is set quietly (``startsInMode``).
+        var start = Self.merged(picks, over: pending?.start)
+        var filledMode: String?
+        if macsLastCatalog(macID)?.lastPicks != nil {
+            let filled = (start ?? AgentChatStart()).fillingMacsLastPicks(catalog: macsLastCatalog(macID), folder: folder,
+                                                                          tabHarness: tabHarness)
+            if filled.start != AgentChatStart() { start = filled.start }
+            filledMode = filled.mode
+        }
+        let harness = start?.harness ?? tabHarness
         let model = start?.model
+        TabLaunchTrace.shared.mark(tabID, "start_asked")
         let reply: Data
         do {
             // Each try sends params of its own (a request takes the dictionary it is sent).
@@ -1656,6 +1783,10 @@ extension LiveWorkspaceCreationBackend {
         }
         let result = try Self.appTabStartResult(reply, cwd: folder, bound: sync.tree?.agentTabs[tabID]?.session,
                                                 mac: link.target?.name)
+        if TabLaunchTrace.shared.follows(tabID) {
+            if case .bound(let session) = result { TabLaunchTrace.shared.alias(session, to: tabID) }
+            TabLaunchTrace.shared.mark(tabID, "start_reply", detail: Self.startTimings(reply))
+        }
         if case .bound(let session) = result {
             pendingTabStarts[tabID] = nil
             // Before the first message goes: the effort, mode and options picked (the model went
@@ -1679,9 +1810,26 @@ extension LiveWorkspaceCreationBackend {
                 }
                 acpmux.noteRefusedPicks(refused, session: session)
             }
+            if let filledMode, let acpmux { await Self.startsInMode(filledMode, session: session, acpmux: acpmux) }
             acpmux?.noteStartedHere(session)
         }
         return result
+    }
+
+    /// Moves a new chat to `mode`, the Mac's last pick for its agent that nobody picked here, before its
+    /// first prompt. A refusal (a phone whose Full access is off may not set every mode) leaves the
+    /// Mac's own start mode and says nothing on the chat: the person asked for nothing.
+    static func startsInMode(_ mode: String, session: String, acpmux: AcpmuxHub) async {
+        _ = try? await acpmux.request("session/set_mode", .object(["sessionId": .string(session), "modeId": .string(mode)]),
+                                      timeout: .seconds(20))
+    }
+
+    /// The daemon's `timings_ms` of an `agent-session-start` answer, as one JSON line (nil: none).
+    static func startTimings(_ reply: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+              let timings = (object["data"] as? [String: Any])?["timings_ms"],
+              let data = try? JSONSerialization.data(withJSONObject: timings, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     /// The pauses before the start is asked again while the Mac has not issued this iPhone its
@@ -1882,11 +2030,25 @@ extension LiveWorkspaceCreationBackend {
         do {
             var agent: [String: String] = [:]
             if let harness = start.harness, !harness.isEmpty { agent["harness"] = harness }
+            // Its agent warms while the workspace is made and the person types (``prewarmAgent``).
+            let warm = prewarmAgent(start, cwd: cwd, macID: request.macID)
             // Keyed: sent again over a link that came back, the Mac answers with what it made.
-            let (key, surface) = try await createKeyedChatWorkspace(name: placeholder.title, creationKey: request.creationKey,
-                                                                    agentSession: agent, macID: request.macID,
-                                                                    client: client, deadline: deadline)
-            if let surface { pendingTabStarts[DaemonTree.tabID(surface: surface)] = (start, cwd) }
+            let made: (key: String, surface: Int?)
+            do {
+                made = try await createKeyedChatWorkspace(name: placeholder.title, creationKey: request.creationKey,
+                                                          agentSession: agent, macID: request.macID,
+                                                          client: client, deadline: deadline)
+            } catch {
+                releasePrewarm(warm)
+                throw error
+            }
+            let (key, surface) = made
+            if let surface {
+                pendingTabStarts[DaemonTree.tabID(surface: surface)] = (start, cwd, warm)
+            } else {
+                // No tab to start the chat in: nothing will take the warm agent.
+                releasePrewarm(warm)
+            }
             if let workspace = try await listedWorkspace(key, macID: request.macID, deadline: deadline) {
                 finishCreation(request.creationKey)
                 return workspace

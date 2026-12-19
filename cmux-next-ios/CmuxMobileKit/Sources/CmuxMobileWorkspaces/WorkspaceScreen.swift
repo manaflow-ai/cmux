@@ -253,12 +253,6 @@ public struct WorkspaceScreen: View {
             // composer field read `workspace.<id>` instead of `chat.composer.field`.
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("workspace.\(source.workspaceID)")
-            // New Agent Chat With…: the Mac's agents and models.
-            .sheet(isPresented: Binding(get: { source.choosingAgent }, set: { source.choosingAgent = $0 })) {
-                AgentChooser(load: { [source] in try await source.agentCatalog() },
-                             start: { [source] start in source.startAgentChat(start) })
-                    .presentationDetents([.medium, .large])
-            }
             // + › Screen Sharing: the account's Macs; this workspace's Mac connects at once.
             .sheet(isPresented: Binding(get: { source.showingScreenSharing }, set: { source.showingScreenSharing = $0 })) {
                 if let screenSharing {
@@ -326,7 +320,8 @@ public struct WorkspaceScreen: View {
             }
     }
 
-    /// The tabs screen. Pushed on a stack, it is built from the display frame after the push's first
+    /// The tabs screen. On a tab's page the strip's middle chip carries the workspace's name under the
+    /// tab's title (`WorkspaceStripName`). Pushed on a stack, it is built from the display frame after the push's first
     /// (`PageAfterPushFrame`): that frame carries the destination's controller, the transition and the
     /// bar's morph into Back and Tabs, which this screen's own modifiers keep making.
     @ViewBuilder private var tabs: some View {
@@ -336,10 +331,12 @@ public struct WorkspaceScreen: View {
             PageAfterPushFrame {
                 TabsView(source: source, isShowingOverview: $showsGrid, overviewRequest: overviewRequest)
                     .tabsKitTheme(kitTheme)
+                    .tabsKitStripSubtitle { WorkspaceStripName(source: source) }
             }
         } else {
             TabsView(source: source, isShowingOverview: $showsGrid, overviewRequest: overviewRequest)
                 .tabsKitTheme(kitTheme)
+                .tabsKitStripSubtitle { WorkspaceStripName(source: source) }
         }
     }
 
@@ -371,7 +368,7 @@ public struct WorkspaceScreen: View {
             .foregroundStyle(theme.colors.label.color)
             .padding(.horizontal, 16)
             .frame(minHeight: 40)
-            .glassEffect(.regular, in: .capsule)
+            .cmuxMobileGlassEffect(.regular, in: .capsule)
             .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.updatesFrequently)
@@ -388,7 +385,7 @@ public struct WorkspaceScreen: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(minHeight: 40)
-            .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+            .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
             .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .accessibilityElement(children: .combine)
             .cmuxMobileDismissibleToast(entry: placement.entry, announcement: text) {
@@ -425,7 +422,6 @@ public struct WorkspaceScreen: View {
         case .close(let id): Task { _ = await source.close(id) }
         case .exit: source.exit()
         case .palette(let shown): source.palette = shown ? .actions : nil
-        case .agentChooser(let shown): source.choosingAgent = shown
         case .agentChats(let shown): source.showsAgentChats = shown
         case .chatFace(let id, let chat): source.swapTerminalChat(id, to: chat ? .chat : .terminal)
         case .rename(let id, let shown): source.renamingTab = shown ? source.workspaceTab(id) : nil
@@ -453,8 +449,6 @@ public final class WorkspaceDemoDirector {
         case exit
         /// The command palette's sheet, open or closed.
         case palette(Bool)
-        /// New Agent Chat With…'s sheet, open or closed.
-        case agentChooser(Bool)
         /// The Chats list pushed over the workspace, or popped.
         case agentChats(Bool)
         /// A Claude Code or Codex terminal tab's chat face (true) or terminal face.
@@ -527,10 +521,9 @@ struct WorkspaceHostBar: ViewModifier {
                         }
                     }
                     if showTitle {
-                        ToolbarItem(placement: .principal) {
+                        CmuxMobileToolbarItem(placement: .principal, hidden: true) {
                             WorkspaceGridTitle(source: source, shown: true)
                         }
-                        .sharedBackgroundVisibility(.hidden)
                     }
                     if showsGrid && !source.isSelectingTabs {
                         // The grid's More is the bar's own item, so a pop from the grid morphs it into
@@ -646,7 +639,7 @@ struct WorkspaceGridHeader: View {
                         .contentShape(.circle)
                 }
                 .buttonStyle(.cmuxPressGlass)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel(splitDetail?.toggleLabel ?? "Workspaces")
                 Spacer()
             }
@@ -659,11 +652,30 @@ struct WorkspaceGridHeader: View {
         .background {
             // Up to the window's top edge, so the corner is the window's and the row's top is
             // the reader's height less the row.
+            cornerReader
+        }
+    }
+
+    @ViewBuilder
+    private var cornerReader: some View {
+        if #available(iOS 26.0, *) {
             GeometryReader { window in
-                let corner = metrics.cornerToClear(window.containerCornerInsets.topLeading, room: cornerRoom)
                 Color.clear
-                    .onChange(of: metrics.topLeading(rowY: window.size.height - metrics.overviewTopControl, corner: corner),
+                    .onChange(of: metrics.topLeading(
+                        rowY: window.size.height - metrics.overviewTopControl,
+                        corner: metrics.cornerToClear(window.containerCornerInsets.topLeading, room: cornerRoom)),
                               initial: true) { _, x in
+                        backX = x
+                    }
+                    .onLeadingCornerRoomChange { cornerRoom = $0 }
+            }
+            .ignoresSafeArea()
+        } else {
+            GeometryReader { window in
+                Color.clear
+                    .onChange(of: metrics.topLeading(
+                        rowY: window.size.height - metrics.overviewTopControl,
+                        corner: .zero), initial: true) { _, x in
                         backX = x
                     }
                     .onLeadingCornerRoomChange { cornerRoom = $0 }
