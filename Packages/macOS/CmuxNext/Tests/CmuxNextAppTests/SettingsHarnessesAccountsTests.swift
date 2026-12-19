@@ -138,6 +138,68 @@ import Testing
         #expect(SettingsHarnesses.usageLimits(Data(#"{"id":"x","usageLimits":null,"skipped":"keychain"}"#.utf8)) == .null)
     }
 
+    /// The same replies Settings receives from account/usage. No service names or real credentials.
+    @Test func claudeRowsShowOnlyTheirOwnCurrentUsage() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let rows = Data("""
+        {"accounts":[
+          {"id":"studio","family":"claude","home":"/fixture/studio","signedIn":true},
+          {"id":"claude-login","family":"claude","builtin":true,"signedIn":true}
+        ]}
+        """.utf8)
+        let now = Int(Date().timeIntervalSince1970)
+        func reply(_ id: String, _ session: Int, _ weekly: Int, _ reset: Int, _ metadata: String) -> Data {
+            Data("""
+            {"id":"\(id)",\(metadata),"usageLimits":{"windows":[
+              {"id":"session","usedPercent":\(session),"windowMins":300,"resetsAt":\(reset)},
+              {"id":"weekly","usedPercent":\(weekly),"windowMins":10080,"resetsAt":\(now + 300000)}
+            ]}}
+            """.utf8)
+        }
+        let current = #""updatedAt":\#(now * 1000)"#
+        let personal = reply("claude-login", 16, 45, now + 6000, current)
+        let studio = reply("studio", 34, 12, now + 14400, current)
+        let kept = reply("studio", 87, 32, now + 2100, #""kept":true,"updatedAt":1"#)
+        let answer = OSAllocatedUnfairLock(initialState: studio)
+        let harnesses = SettingsHarnesses(environment: { environment }, fetch: { _ in [] },
+            fetchHealth: { _, _ in nil }, openTerminal: { _ in false },
+            accountsCall: { _, method, params in
+                if method == .accounts { return rows }
+                guard method == .accountUsage else { return Data("{}".utf8) }
+                switch params["id"] as? String {
+                case "claude-login": return personal
+                case "studio": return params["keptOnly"] as? Bool == true ? kept : answer.withLock { $0 }
+                default: return Data("{}".utf8)
+                }
+            })
+        func usage(_ id: String) -> JSONValue? {
+            harnesses.state["accounts"]?.arrayValue?.first { $0["id"] == .string(id) }?["usage"]
+        }
+        await harnesses.refresh()
+        #expect(usage("studio") == SettingsHarnesses.usageLimits(studio))
+        #expect(usage("claude-login") == SettingsHarnesses.usageLimits(personal))
+
+        // Failed reads can return old windows from memory, disk, or a chat with no observation time.
+        // A reply for another login and a successful empty read must also clear the old meters.
+        for unavailable in [
+            reply("studio", 87, 32, now + 2100, #""stale":true,"updatedAt":\#(now * 1000)"#),
+            kept, reply("studio", 87, 32, now + 2100, #""updatedAt":1"#),
+            reply("studio", 87, 32, now + 2100, #""plan":"pro""#),
+            personal, Data(#"{"id":"studio","usageLimits":null}"#.utf8),
+        ] {
+            answer.withLock { $0 = unavailable }
+            await harnesses.refresh()
+            #expect(usage("studio") == .null)
+            #expect(usage("claude-login") == SettingsHarnesses.usageLimits(personal))
+        }
+        let resumed = reply("studio", 68, 14, now + 14400, current)
+        answer.withLock { $0 = resumed }
+        await harnesses.refresh()
+        #expect(usage("studio") == SettingsHarnesses.usageLimits(resumed))
+    }
+
     /// An API-key Codex account has no plan limits (acpmux refuses the read): it is never asked. A
     /// signed-in Claude login is (acpmux answers from its chats' saved limits); a signed-out one is not.
     @Test func anApiKeyCodexAccountsUsageIsNotRead() throws {
