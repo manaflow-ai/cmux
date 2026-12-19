@@ -96,7 +96,7 @@ public struct BrowserSignInDemoRoot: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(minHeight: 40)
-            .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+            .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("browser.signin.toast")
             .padding(.horizontal, 20)

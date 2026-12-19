@@ -967,6 +967,185 @@ body {
   white-space: pre-wrap;
 }
 
+.md-diagram-zoom {
+  display: none;
+  position: absolute;
+  top: var(--ds-space-2);
+  right: var(--ds-space-2);
+  z-index: 1;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--cmux-md-border-color);
+  border-radius: var(--ds-radius-control);
+  color: var(--page-text-2);
+  background: var(--page-elevated);
+  cursor: default;
+  opacity: 0;
+}
+.md-code-diagram:has(.md-diagram[data-state="rendered"]) .md-diagram-zoom {
+  display: inline-flex;
+}
+.md-code-diagram:hover .md-diagram-zoom,
+.md-code-diagram:has([data-popup-open]) .md-diagram-zoom,
+.md-code-diagram:focus-within .md-diagram-zoom,
+.md-diagram-zoom:focus-visible {
+  opacity: 1;
+}
+.md-diagram-zoom:hover {
+  color: var(--page-text);
+  background: var(--page-hover);
+}
+.md-diagram-zoom:focus-visible {
+  outline: 2px solid var(--page-accent);
+}
+.md-diagram-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-modal);
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--page-text);
+  outline: none;
+  --ui-popup-open: 0s;
+  --ui-dialog-open: 0s;
+}
+.md-diagram-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-overlay);
+  background: var(--lightbox-scrim, rgb(0 0 0 / 45%));
+  --ui-popup-open: 0s;
+  --ui-dialog-open: 0s;
+}
+.md-diagram-lightbox[data-starting-style],
+.md-diagram-lightbox-backdrop[data-starting-style] {
+  opacity: 1;
+  scale: none;
+}
+.md-diagram-lightbox-body {
+  position: absolute;
+  inset: 0;
+}
+.md-diagram-lightbox-bar {
+  position: absolute;
+  z-index: var(--layer-raised);
+  top: var(--ds-space-3);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--ds-space-1);
+  max-width: calc(100% - 2 * var(--ds-space-4));
+  box-sizing: border-box;
+  padding: 4px 4px 4px var(--ds-space-3);
+  border-radius: calc(var(--ds-radius-control) + 4px);
+  box-shadow: var(--ui-popup-shadow, 0 4px 16px rgb(0 0 0 / 25%));
+  font-size: var(--text-control);
+}
+.md-diagram-lightbox-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-right: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.md-diagram-lightbox-action {
+  all: unset;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ds-radius-control);
+  color: var(--page-text-2);
+  cursor: default;
+}
+.md-diagram-lightbox-action:hover {
+  color: var(--page-text);
+  background: var(--page-hover);
+}
+.md-diagram-lightbox-action:focus-visible {
+  outline: 2px solid var(--page-accent);
+}
+.md-diagram-lightbox-action:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.md-diagram-lightbox-zoom {
+  width: auto;
+  min-width: 44px;
+  padding: 0 var(--ds-space-2);
+  font-size: var(--text-detail);
+  font-variant-numeric: tabular-nums;
+}
+.md-diagram-lightbox-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ds-space-56) var(--ds-space-56) var(--ds-space-5);
+  box-sizing: border-box;
+  overflow: hidden;
+  touch-action: none;
+}
+.md-diagram-lightbox-stage.is-zoomed {
+  cursor: grab;
+}
+.md-diagram-lightbox-stage.is-zoomed:active {
+  cursor: grabbing;
+}
+.md-diagram-lightbox-card {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--ds-space-5);
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--cmux-md-border-color);
+  border-radius: 8px; /* concentric-allow: diagram canvas holds no buttons */
+  background: var(--cmux-surface-solid, var(--page-elevated, Canvas));
+  transform-origin: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.md-diagram-lightbox-card svg {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+}
+.md-diagram-lightbox-card svg.ondine {
+  --ondine-fg: var(--page-text);
+  --ondine-bg: var(--cmux-surface-solid, var(--page-elevated, Canvas));
+  --ondine-muted: var(--page-text-2);
+  --ondine-line: var(--page-text-2);
+  --ondine-border: var(--page-text-2);
+  --ondine-surface-alt: color-mix(in srgb, var(--page-text) 8%, var(--cmux-surface-solid, var(--page-elevated, Canvas)));
+}
+.md-diagram-lightbox-stage:not(.is-zoomed) .md-diagram-lightbox-card {
+  cursor: zoom-in;
+}
+
 /* Raw blocks: front matter (folded), HTML (preview, source when editing), definitions. */
 .md-raw {
   border-radius: var(--cmux-md-code-radius);

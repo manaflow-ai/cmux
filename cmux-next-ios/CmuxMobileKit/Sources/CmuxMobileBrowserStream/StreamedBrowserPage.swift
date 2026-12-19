@@ -96,7 +96,7 @@ public struct StreamedBrowserPage: View {
                         .contentShape(.circle)
                 }
                 .buttonStyle(.cmuxPressGlass)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
                 .padding(.trailing, controls.side)
                 .padding(.bottom, controls.lift(bottomInset: insets.bottom))
                 .transition(.opacity)
@@ -184,7 +184,7 @@ public struct StreamedBrowserPage: View {
                 .multilineTextAlignment(.center)
             if let url = model.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
                 Button("Open in Safari") { openURL(url) }
-                    .buttonStyle(.glass)
+                    .cmuxMobileGlassButtonStyle()
                     .accessibilityIdentifier("browser.openInSafari")
             }
         }
@@ -202,11 +202,11 @@ public struct StreamedBrowserPage: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Button("Reopen") { model.reopen() }
-                .buttonStyle(.glass)
+                .cmuxMobileGlassButtonStyle()
                 .accessibilityIdentifier("browser.reopen")
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 18))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -220,7 +220,7 @@ public struct StreamedBrowserPage: View {
                 .padding(.horizontal, 14).padding(.vertical, 10)
         }
         .buttonStyle(.cmuxPressGlass)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
+        .cmuxMobileGlassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
         .padding(.horizontal, 16).padding(.top, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityIdentifier("browser.refused")
@@ -232,7 +232,7 @@ public struct StreamedBrowserPage: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
+            .cmuxMobileGlassEffect(.regular, in: .capsule)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

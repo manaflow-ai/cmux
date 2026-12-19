@@ -36,7 +36,10 @@ final class SuggestionRowView: NSView {
     var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)?
     /// The page whose icon shows (or loads) now, and the load.
     private var faviconURL: URL?
+    private var faviconFetched = false
     private(set) var faviconTask: Task<Void, Never>?
+    /// Called when this highlighted row finishes loading its site icon so the bar chip updates in sync.
+    var onFaviconLoaded: (() -> Void)?
     /// True while the row draws a site icon instead of its kind glyph.
     private(set) var showsFavicon = false
 
@@ -89,22 +92,27 @@ final class SuggestionRowView: NSView {
         case .switchToTab: .omnibarSwitchtab
         case .answer: .omnibarAnswer
         }
-        let page = Self.showsSiteIcon(suggestion) ? suggestion.url : nil
-        if page != faviconURL {
-            // Another page: its glyph until its icon arrives.
-            faviconURL = page
+        let request = Self.siteIconRequest(suggestion)
+        let page = request?.url
+        let needsUpgradeFetch = request?.fetching == true && !faviconFetched && !showsFavicon
+        if page != faviconURL || needsUpgradeFetch {
             faviconTask?.cancel()
             faviconTask = nil
-            showsFavicon = false
-            iconKind = nil
-            if let page, let source = faviconSource {
-                // The typed address shows only an icon its site already has: its host may be half typed (never fetched).
-                let fetching = suggestion.kind != .navigate
-                // task-owner: this row; cancelled when the row shows another page.
+            if page != faviconURL {
+                // Another page: its glyph until its icon arrives.
+                faviconURL = page
+                showsFavicon = false
+                iconKind = nil
+                faviconFetched = false
+            }
+            if let request, let source = faviconSource {
+                faviconFetched = request.fetching
+                // task-owner: this row; cancelled when the row shows another page or upgrades to fetch.
                 faviconTask = Task { [weak self] in
-                    let image = await source(page, fetching)
-                    guard !Task.isCancelled, let self, self.faviconURL == page, let image else { return }
-                    self.showFavicon(image)
+                    let image = await source(request.url, request.fetching)
+                    guard !Task.isCancelled, let self, self.faviconURL == page else { return }
+                    self.faviconTask = nil
+                    if let image { self.showFavicon(image) }
                 }
             }
         }
@@ -170,6 +178,13 @@ final class SuggestionRowView: NSView {
         return scheme == "http" || scheme == "https"
     }
 
+    /// The site icon a suggestion asks for, wherever it is drawn (its row, and the bar's chip while it is highlighted:
+    /// `AddressBarView`), so the two never differ: its page, and whether a miss may fetch it. The typed address shows
+    /// only an icon its site already has: its host may be half typed (never fetched). Nil: the kind glyph.
+    static func siteIconRequest(_ suggestion: BrowserSuggestion) -> (url: URL, fetching: Bool)? {
+        showsSiteIcon(suggestion) ? (suggestion.url, suggestion.kind != .navigate) : nil
+    }
+
     private func showFavicon(_ image: NSImage) {
         let sized = image.copy() as? NSImage ?? image
         let side = OmnibarStyle.iconSide
@@ -177,6 +192,7 @@ final class SuggestionRowView: NSView {
         showsFavicon = true
         iconKind = nil
         icon.image = sized
+        if isHighlighted { onFaviconLoaded?() }
     }
 
     override func layout() {

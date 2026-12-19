@@ -15,7 +15,7 @@
 //!   connection, and is refused a field the person did not allow.
 //!
 //! - (the default Chief, hq-6d decision 2026-10-14) a real host that starts
-//!   while the daemon is away serves zoom and date only, and gets its
+//!   while the daemon is away withholds grant-dependent tools, and gets its
 //!   record's grant when the daemon comes up and the link connects;
 //! - (S5 gap 3) a Chief with a self-edit grant reads of `chief profile` in
 //!   its launcher prompt (AGENTS.md).
@@ -24,6 +24,7 @@
 //! profile_daemon -- --ignored`.
 
 mod common;
+mod live_grants;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -145,6 +146,10 @@ impl Daemon {
     /// A daemon in `dir` listening on `socket` (a path a host already uses).
     fn start_at(dir: tempfile::TempDir, socket: PathBuf) -> Daemon {
         let status = cli(dir.path())
+            .env(
+                "CMUX_NEXT_DEBUG_TUNABLES_FILE",
+                live_grants::multiple_chiefs(dir.path()),
+            )
             .arg("--socket")
             .arg(&socket)
             .args(["daemon", "ensure"])
@@ -370,21 +375,8 @@ fn a_chief_gets_its_profile_its_granted_tools_and_edits_only_what_the_person_all
     let mut mcp = Mcp::start(&mcp_args);
     assert_eq!(
         mcp.names(),
-        [
-            "zoom",
-            "date",
-            "tell",
-            "profile",
-            "version",
-            "mcp",
-            "react",
-            "reply",
-            "send",
-            "transcript",
-            "stop",
-            "sleep"
-        ],
-        "only the granted tools, and profile; react, reply, send, stop and sleep always"
+        live_grants::expected_tools(&["tell", "control", "profile"]),
+        "tell grants control and self-edit grants profile, without granting spawn or chiefs"
     );
     let (refused, why) = mcp.call("spawn", json!({"tasks": ["build it"]}));
     assert!(
@@ -399,6 +391,13 @@ fn a_chief_gets_its_profile_its_granted_tools_and_edits_only_what_the_person_all
     assert!(
         direct.is_err_and(|e| e.contains("not given")),
         "the socket refuses spawn"
+    );
+    // Calling a hidden tool by name must still enforce the underlying
+    // grant. This socket has no orchestrator to provision a workspace.
+    let (refused, why) = mcp.call("cloud_workspace", json!({"title": "Denied workspace"}));
+    assert!(
+        refused && why.contains("not given") && why.contains("spawn"),
+        "cloud_workspace requires spawn: {why}"
     );
 
     // profile: read, change an allowed field, refuse another, set the picture.
@@ -504,12 +503,12 @@ fn start_host_with(
 
 /// hq-6d decision (2026-10-14): the default Chief no longer fails open. A
 /// host that cannot read its record at start (the daemon is away) serves
-/// zoom and date only; when the daemon comes up and the link connects, it
+/// no grant-dependent tools. When the daemon comes up and the link connects, it
 /// reads the record and serves the record's grant. A Chief whose record is
 /// absent (registry present) keeps every tool (the S5 test above).
 #[test]
 #[ignore = "needs CMUX_TUI_BIN"]
-fn the_default_chief_serves_only_zoom_and_date_until_it_reads_its_record() {
+fn the_default_chief_withholds_granted_tools_until_it_reads_its_record() {
     let dir = tempfile::Builder::new()
         .prefix("ocd")
         .tempdir_in("/tmp")
@@ -533,24 +532,18 @@ fn the_default_chief_serves_only_zoom_and_date_until_it_reads_its_record() {
     let mut mcp = Mcp::start(&mcp_args);
     assert_eq!(
         mcp.names(),
-        [
-            "zoom",
-            "date",
-            "version",
-            "mcp",
-            "react",
-            "reply",
-            "send",
-            "transcript",
-            "stop",
-            "sleep"
-        ],
-        "the daemon is away: the default Chief's grant is not known, so it gets zoom and date only (and its own react and reply)"
+        live_grants::expected_tools(&[]),
+        "the grant is unknown while the daemon is away"
     );
     let (refused, why) = mcp.call("tell", json!({"id": "a1", "message": "x"}));
     assert!(
         refused && why.contains("not given"),
         "tell is refused while the grant is not known: {why}"
+    );
+    let (refused, why) = mcp.call("control", json!({"action": "status"}));
+    assert!(
+        refused && why.contains("not given") && why.contains("tell"),
+        "control requires tell even before the record arrives: {why}"
     );
 
     // The daemon comes up; the person narrows the default Chief's tools; the
@@ -569,23 +562,14 @@ fn the_default_chief_serves_only_zoom_and_date_until_it_reads_its_record() {
     );
     let record = &updated["value"];
     assert_eq!(record["tools"], json!(["tell"]), "{updated}");
-    let mut expected = vec!["zoom", "date", "tell"];
+    let mut granted = vec!["tell", "control"];
     if record["self_edit"]
         .as_array()
         .is_some_and(|a| !a.is_empty())
     {
-        expected.push("profile");
+        granted.push("profile");
     }
-    expected.extend([
-        "version",
-        "mcp",
-        "react",
-        "reply",
-        "send",
-        "transcript",
-        "stop",
-        "sleep",
-    ]);
+    let expected = live_grants::expected_tools(&granted);
     let minted = me.token_file(dir.path(), "agent_mux");
     std::fs::rename(&minted, &token).unwrap();
     wait_until(

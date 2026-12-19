@@ -198,7 +198,7 @@ extension KeyRouter {
     func browserTab(_ tab: any BrowserTab, devToolsKeyEquivalent event: NSEvent) -> BrowserKeyDisposition {
         guard !decided.contains(event), let resolved = registry.resolveShortcut(for: event), Self.devToolsActions.contains(resolved.id),
               let devTools = tab as? any BrowserDevToolsHosting else { return .passToPage }
-        guard ChromeBrowserPolicy.developerToolsDisabled(services?.settings.managedPolicy ?? [:]) == false else {
+        guard ChromeBrowserPolicy.developerToolsDisabled(services?.settings?.managedPolicy ?? [:]) == false else {
             return .handledByHost
         }
         switch resolved.id.rawValue {
