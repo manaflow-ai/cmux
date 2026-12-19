@@ -321,8 +321,9 @@ public final class RemoteLayerHelperRuntime {
         processHelloSent = false
         guard !stopped, (!surfaces.isEmpty || background) else { return }
         let delay = restartBackoff.next()
-        Task.detached { [weak self] in
+        Task.detached(priority: .utility) { [weak self] in
             do {
+                // wakeup-allow: the detached supervisor sleeps off the main actor before restarting a crashed helper.
                 try await ContinuousClock().sleep(for: delay)
                 WakeupLedger.shared.record("remote-layer.helper.restart", reason: "backoff")
             } catch { return }
