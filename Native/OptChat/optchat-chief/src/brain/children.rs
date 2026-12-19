@@ -33,6 +33,7 @@ impl Brain {
                 }
                 self.agents_up = true;
                 self.idle_misses.clear();
+                self.adopted_tools.clear();
                 self.reap_closed_compactor_sessions(&sessions);
                 self.reap_idle_turn_sessions(&sessions);
                 self.reconcile_spawns(&sessions);
@@ -381,7 +382,8 @@ impl Brain {
     /// deadline can replace a text reply. A command must first finish.
     pub(super) fn adopt_orphans(&mut self, force: bool) {
         self.orphan_retry = None;
-        self.adopted_turn = None;
+        let previously_active = self.adopted_turn.take();
+        let mut prior_tools = std::mem::take(&mut self.adopted_tools);
         if self.state.orphans.is_empty() {
             self.orphan_wait = None;
             return;
@@ -401,14 +403,34 @@ impl Brain {
         let mut running = false;
         let mut follow = Vec::new();
         for orphan in orphans {
+            let mut prior = prior_tools.remove(&orphan.session);
             let status = if orphan.owner_stopped {
                 Ok(None)
             } else {
-                self.agents
-                    .recovery_session(&orphan.session)
-                    .map(|s| s.map(|s| s.status))
+                self.agents.recovery_session(&orphan.session).map(|s| {
+                    s.map(|s| {
+                        if let Some(seq) = s.last_seq
+                            && prior.as_ref().is_some_and(|fold| fold.seq() > seq)
+                        {
+                            prior = None;
+                        }
+                        s.status
+                    })
+                })
             };
-            let idle_session = matches!(status, Ok(Some(SessionStatus::Idle)));
+            let idle_session = matches!(
+                status,
+                Ok(Some(
+                    SessionStatus::Idle | SessionStatus::Ready | SessionStatus::Closed
+                ))
+            );
+            let current_conversation = self
+                .state
+                .orphan_conversations
+                .get(&orphan.session)
+                .is_none_or(|c| Some(c) == self.state.conversation.as_ref());
+            let was_active =
+                previously_active.as_ref() == Some(&orphan.session) && !orphan.owner_stopped;
             let idle = idle_session
                 && self.state.resumes.is_empty()
                 && !self.state.moved_reports.contains_key(&orphan.session);
@@ -416,7 +438,8 @@ impl Brain {
             let was_running = matches!(&status,Ok(Some(s)) if busy(*s));
             let still_runs = match status {
                 Ok(Some(s)) if busy(s) && force => {
-                    crate::turn::busy_tool(&*self.agents, &orphan.session)
+                    let fold = prior.get_or_insert_with(Default::default);
+                    crate::turn::busy_tool(&*self.agents, &orphan.session, fold)
                 }
                 result => result.map(|s| s.is_some_and(busy)),
             }
@@ -427,17 +450,22 @@ impl Brain {
                 true
             });
             if still_runs {
+                if let Some(previous) = prior {
+                    self.adopted_tools.insert(orphan.session.clone(), previous);
+                }
                 (self.log)(&format!(
                     "orphan turn session {} still runs (the next acpmux adopted it); no turn starts until it ends",
                     orphan.session
                 ));
                 running = true;
-                if self
-                    .state
-                    .orphan_conversations
-                    .get(&orphan.session)
-                    .is_none_or(|c| Some(c) == self.state.conversation.as_ref())
-                {
+                // Tool completion need not change Running to Idle.
+                // A queued correction should yield at the next text,
+                // not wait for the whole reply or the orphan deadline.
+                if force {
+                    self.orphan_retry =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                }
+                if current_conversation {
                     self.adopted_turn = Some(orphan.session.clone());
                 }
                 self.state.orphans.push(orphan);
@@ -458,12 +486,7 @@ impl Brain {
             ) {
                 Ok(crate::turn::Adoption::Running) => {
                     running = true;
-                    if self
-                        .state
-                        .orphan_conversations
-                        .get(&orphan.session)
-                        .is_none_or(|c| Some(c) == self.state.conversation.as_ref())
-                    {
+                    if current_conversation {
                         self.adopted_turn = Some(orphan.session.clone());
                     }
                     // A revision can advance without another status change.
@@ -498,6 +521,10 @@ impl Brain {
                     self.state.orphans.push(orphan);
                 }
                 Ok(crate::turn::Adoption::Deferred) => {
+                    if current_conversation && (was_running || was_active) {
+                        running = true;
+                        self.adopted_turn = Some(orphan.session.clone());
+                    }
                     self.orphan_retry =
                         Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                     self.state.orphans.push(orphan);
@@ -519,11 +546,18 @@ impl Brain {
                     // Keep it on disk and retry on a session change or
                     // reconnect. A running command, a pending resume or
                     // an unconfirmed Stop still blocks replacement.
-                    if idle {
+                    // Keep Stop aimed at a live session through an
+                    // unreadable page or an unavailable close guard.
+                    let preserve = was_running || was_active;
+                    if preserve && current_conversation {
+                        running = true;
+                        self.adopted_turn = Some(orphan.session.clone());
+                    }
+                    if idle && !preserve {
                         self.idle_misses
                             .insert(orphan.session.clone(), misses.saturating_add(1));
                     }
-                    if !idle || misses == 0 {
+                    if preserve || !idle || misses == 0 {
                         self.orphan_retry =
                             Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                     }

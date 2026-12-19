@@ -202,6 +202,21 @@ fn serve_with_history(
                                 json!({"_meta":{"acpmux":{"features":["stopIfIdle","cancelTextAtRevision"]}}}),
                             ));
                         }
+                        "session/cancel"
+                            if unknown.contains(&"text-only") && deferred_answer.is_some() =>
+                        {
+                            // The snapshot from the last history read is
+                            // already obsolete when this reaches the daemon.
+                            if events.len() == 4 {
+                                events = turn_events("interrupt-text");
+                                send(
+                                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32030,"message":"tool started"}}),
+                                );
+                            } else {
+                                send(reply(json!({"accepted":true})));
+                            }
+                            send(deferred_answer.take().unwrap());
+                        }
                         "session/cancel" if unknown.contains(&"text-only") => {
                             send(
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32030,"message":"revision moved"}}),
@@ -294,6 +309,14 @@ fn serve_with_history(
                                 .unwrap()
                                 .to_owned();
                             events = turn_events(&prompt_id);
+                            if prompt_id == "interrupt-text" {
+                                events.truncate(4);
+                                deferred_answer = Some(reply(json!({"stopReason":"end_turn"})));
+                                send(
+                                    json!({"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"s-1","seq":4,"dir":"in","kind":"agent_thought_chunk"}}),
+                                );
+                                continue;
+                            }
                             // One notification wakes the reader. No further
                             // signal can rescue a missed interrupt retry.
                             let notify = if prompt_id.starts_with("exit-") {
@@ -480,6 +503,14 @@ fn serve_with_history(
                         "_acpmux/events" => {
                             let after = req["params"]["afterSeq"].as_u64().unwrap();
                             let prompt = events.first().map(|e| &e["msg"]["promptId"]);
+                            if prompt.is_some_and(|p| p == "interrupt-text") {
+                                let page: Vec<_> = events
+                                    .iter()
+                                    .filter(|e| e["seq"].as_u64().unwrap() > after)
+                                    .collect();
+                                send(reply(json!({"events":page})));
+                                continue;
+                            }
                             if prompt.is_some_and(|p| p == "stop-page") {
                                 if after < 7 {
                                     send(reply(
@@ -2879,5 +2910,52 @@ fn an_adopted_text_interrupt_never_falls_back_to_a_plain_cancel() {
             );
         }
         assert!(!calls.iter().any(|c| c["method"] == "_acpmux/kill"));
+    }
+}
+
+#[test]
+fn an_adopted_live_receiver_fences_a_command_after_its_last_snapshot() {
+    for idle in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("adopt.sock");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        serve_with(
+            UnixListener::bind(&socket).unwrap(),
+            calls.clone(),
+            false,
+            &["text-only"],
+        );
+        let port = Acpmux::new(socket, None, Vec::new());
+        connect(&port);
+        let chat = common::open_chat(&dir.path().join("chat"));
+        let interrupt = Interrupt::new();
+        let mut start = paged_start(dir.path(), "interrupt-text");
+        if idle {
+            start.idle_limit = Some(Duration::from_millis(80));
+        }
+        let result = turn::run(
+            &*port,
+            &chat,
+            &start,
+            &interrupt,
+            &|_| {},
+            &|_, seq| {
+                if seq == 4 && !idle {
+                    interrupt.request_resumable();
+                }
+            },
+            &optchat_chief::trace::Trace::off(),
+        );
+        let calls = calls.lock().unwrap();
+        let stops: Vec<_> = calls
+            .iter()
+            .filter(|r| r["method"] == "session/cancel")
+            .collect();
+        assert_eq!(stops.len(), 1, "idle={idle}");
+        assert_eq!(
+            stops[0]["params"]["_meta"]["acpmux"]["ifTextAtRevision"], 4,
+            "idle={idle}"
+        );
+        assert!(result.no_replay);
     }
 }

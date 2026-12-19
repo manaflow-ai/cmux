@@ -621,6 +621,7 @@ pub struct Agents {
     pub lose_always: bool,
     /// `events` fails with this error while set.
     pub events_error: Option<String>,
+    pub history_reads: Vec<(String, u64)>,
     /// Sessions whose turn was cancelled, in order.
     pub cancels: Vec<String>,
     /// Sessions whose running background processes were ended
@@ -1108,6 +1109,7 @@ impl AgentPort for FakeAgents {
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         let successor = {
             let mut a = self.inner.lock().unwrap();
+            a.history_reads.push((session.to_owned(), after));
             if let Some((id, n, _)) = &mut a.before_second_read
                 && id == session
             {

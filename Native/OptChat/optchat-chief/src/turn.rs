@@ -1212,8 +1212,17 @@ pub fn run_with_drafts(
                     start.key
                 ));
             }
-            if let Err(e) = agents.cancel(&session) {
-                log(&format!("turn {}: interrupting: {e}", start.key));
+            let attempt = if interrupt.is_hard() {
+                agents.cancel(&session).map(|()| true)
+            } else {
+                agents.cancel_text(&session, fold.seq(), handoff_until.is_none())
+            };
+            match attempt {
+                Err(e) => log(&format!("turn {}: interrupting: {e}", start.key)),
+                Ok(false) => {
+                    stream_due = Some(Instant::now() + crate::draft::STREAM_GAP);
+                }
+                Ok(true) => {}
             }
             last_cancel = Some(Instant::now());
         }
@@ -1255,8 +1264,18 @@ pub fn run_with_drafts(
             && idle_at.is_some_and(|at| Instant::now() >= at)
             && deadline.is_none_or(|by| Instant::now() < by)
         {
+            let cancelled = agents.cancel_text(&session, fold.seq(), handoff_until.is_none());
+            if matches!(cancelled, Ok(false)) {
+                // Another tool or an approval can win after the final
+                // read. Keep the receiver, re-read, and give it a full
+                // idle interval. Never retry a prompt on this refusal.
+                last_event.set(Instant::now());
+                if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
+                    break;
+                }
+                continue;
+            }
             timed_out = true;
-            let cancelled = agents.cancel(&session);
             let fetched = fetch(&mut fold);
             // An idle retry gets a fresh prompt id. Never issue it after
             // a handoff, or if cancellation or the final read was lost.

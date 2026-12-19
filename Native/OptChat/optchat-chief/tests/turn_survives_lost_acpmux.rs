@@ -1524,3 +1524,140 @@ fn an_adopted_legacy_idle_session_must_not_deadlock_an_owner_resume() {
     h.settle_posts();
     assert!(h.agents.inner.lock().unwrap().ended.contains(&session));
 }
+
+fn queued_after_handoff(status: &str, legacy: bool, live_tool: bool) -> (Harness, String) {
+    let mut h = Harness::new(cut_first_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "publish once");
+    h.step_to_prompts(1);
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    drain(&mut h, Duration::from_millis(250));
+    if live_tool {
+        h.agents.append_events(&session, still_writing());
+    }
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert(session.clone(), status.into());
+        a.legacy_close = legacy;
+    }
+    h.connect();
+    h.say("user_local", "change to green");
+    (h, session)
+}
+
+#[test]
+fn an_adopted_legacy_ready_or_closed_session_cannot_hold_the_queue() {
+    for status in ["ready", "closed"] {
+        let (mut h, session) = queued_after_handoff(status, true, false);
+        drain(&mut h, Duration::from_millis(400));
+        let a = h.agents.inner.lock().unwrap();
+        assert!(!a.ended.contains(&session));
+        assert_eq!(a.prompts.len(), 2, "{status} blocked the next message");
+    }
+}
+
+#[test]
+fn an_adopted_legacy_command_needs_its_exit_before_ready_can_resume() {
+    for status in ["idle", "ready"] {
+        let (mut h, session) = queued_after_handoff(status, true, true);
+        drain(&mut h, Duration::from_millis(350));
+        assert_eq!(
+            h.agents.inner.lock().unwrap().prompts.len(),
+            1,
+            "assumed a command had exited"
+        );
+        // Repeat the full check with only the durable prefix left.
+        h.connect();
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+        h.agents.append_events(
+            &session,
+            vec![
+                update(
+                    "tool_call_update",
+                    json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{}}),
+            ],
+        );
+        h.connect();
+        drain(&mut h, Duration::from_millis(350));
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
+        assert_eq!(h.log().iter().filter(|(_, t)| t == "PUB-968").count(), 1);
+    }
+}
+
+#[test]
+fn an_adopted_legacy_text_correction_preserves_the_target_of_an_explicit_stop() {
+    let (mut h, session) = queued_after_handoff("running", true, false);
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    drain(&mut h, Duration::from_millis(350));
+    assert!(h.agents.inner.lock().unwrap().cancels.contains(&session));
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
+    assert!(prompt_text(&h, 1).contains("change to green"));
+}
+
+#[test]
+fn an_adopted_command_yields_at_its_exit_without_waiting_for_idle() {
+    let (mut h, session) = queued_after_handoff("running", false, true);
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+    h.agents.append_events(
+        &session,
+        vec![
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+            ),
+            update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"still thinking"}}),
+            ),
+        ],
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    while h.agents.inner.lock().unwrap().prompts.len() == 1 {
+        assert!(Instant::now() < until, "correction waited past the exit");
+        if let Some(at) = h.brain.next_timer()
+            && at <= Instant::now()
+        {
+            h.brain.on_timer()
+        }
+        h.poll_step();
+    }
+    h.settle_posts();
+    assert!(h.agents.inner.lock().unwrap().cancels.contains(&session));
+    assert_eq!(h.log().iter().filter(|(_, t)| t == "PUB-968").count(), 1);
+}
+
+#[test]
+fn an_adopted_command_does_not_reread_the_entire_log_for_each_correction() {
+    let (mut h, session) = queued_after_handoff("running", false, true);
+    let through = {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.history_reads.clear();
+        a.events[&session].last().unwrap().seq
+    };
+    h.say("user_local", "make the logo green too");
+    h.say("user_local", "keep the original background");
+    drain(&mut h, Duration::from_millis(150));
+    let a = h.agents.inner.lock().unwrap();
+    let reads: Vec<_> = a
+        .history_reads
+        .iter()
+        .filter(|(s, _)| s == &session)
+        .collect();
+    assert!(!reads.is_empty(), "no recheck");
+    assert!(
+        reads.iter().all(|(_, after)| *after >= through),
+        "replayed the same prefix: {reads:?}"
+    );
+    assert!(a.cancels.is_empty());
+    assert_eq!(a.prompts.len(), 1);
+}

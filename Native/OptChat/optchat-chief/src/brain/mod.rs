@@ -1313,6 +1313,9 @@ pub struct Brain {
     refused_in_row: u32,
     /// Session to which the main conversation's Stop can be delivered.
     adopted_turn: Option<String>,
+    /// Read through a live command once per connection. These cursors are
+    /// never used to commit output or authorize an interrupt.
+    adopted_tools: HashMap<String, Box<crate::fold::TurnFold>>,
     /// A confirmed idle session with a missing receipt gets an immediate
     /// adoption and a timed retry before it can wait for the next link.
     idle_misses: HashMap<String, u8>,
@@ -1535,6 +1538,7 @@ impl Brain {
             refused_in_row: 0,
             resume_at: None,
             adopted_turn: None,
+            adopted_tools: HashMap::new(),
             idle_misses: HashMap::new(),
             orphan_wait: None,
             orphan_retry: None,

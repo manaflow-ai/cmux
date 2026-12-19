@@ -109,18 +109,21 @@ pub(super) fn append_folded(
 /// An adopted turn cannot accept steering. A correction can take over
 /// from text generation but should leave an in-flight command alone.
 /// The last committed fold can lag an entire command or its successor.
-pub(crate) fn busy_tool(agents: &dyn AgentPort, session: &str) -> Result<bool, String> {
+pub(crate) fn busy_tool(
+    agents: &dyn AgentPort,
+    session: &str,
+    fold: &mut TurnFold,
+) -> Result<bool, String> {
     use std::time::{Duration, Instant};
-    let mut fold = TurnFold::after(0);
     agents.visit_event_pages(
         session,
-        0,
+        fold.seq(),
         Some(Instant::now() + Duration::from_secs(2)),
         &|| true,
         &mut |page| {
             for event in page {
                 if event.valid && event.dir == "mux" && event.kind == "turn_started" {
-                    fold = TurnFold::after(event.seq.saturating_sub(1));
+                    *fold = TurnFold::after(event.seq.saturating_sub(1));
                 }
                 fold.apply_history(&event);
             }
@@ -227,7 +230,16 @@ pub(crate) fn adopt_with_reports(
         match agents.end_moved_if_idle(&orphan.session, revision) {
             Ok(true) => {}
             Ok(false) => return Ok(Adoption::Running),
-            Err(e) if e == crate::acpmux::NO_CONDITIONAL_CLOSE => return Ok(Adoption::Deferred),
+            Err(e) if e == crate::acpmux::NO_CONDITIONAL_CLOSE => {
+                // The legacy summary can briefly read Ready during
+                // adoption. A saved cursor can also be past the only
+                // tool-start event. Rebuild from the start before
+                // releasing another turn on a daemon without a guard.
+                if was_running || busy_tool(agents, &orphan.session, &mut TurnFold::new())? {
+                    return Ok(Adoption::Running);
+                }
+                return Ok(Adoption::Deferred);
+            }
             Err(e) => return Err(e),
         }
     } else if let Err(e) = agents.end_session(&orphan.session)
@@ -293,6 +305,7 @@ fn fold_orphan(
         .into_iter()
         .chain(pending.reply)
         .chain(pending.completed)
+        .chain(pending.moved)
         .min();
     let mut prefix = replay.map(TurnFold::after);
     let mut saved = pending;

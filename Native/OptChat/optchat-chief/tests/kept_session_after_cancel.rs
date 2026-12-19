@@ -1491,3 +1491,64 @@ fn a_moved_report_with_a_system_trigger_after_restart_consumes_only_final_ids() 
     assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
     assert!(h.brain.state().moved_reports.is_empty());
 }
+
+#[test]
+fn a_moved_report_split_at_the_durable_cursor_stays_out_of_the_foreground() {
+    let (mut h, mut input) = move_before_registration(false, &["t0"]);
+    if let Input::TurnEnded {
+        ref mut outcome, ..
+    } = input
+    {
+        let k = outcome.kept.take().unwrap();
+        outcome.orphan = Some(optchat_chief::turn::Orphan {
+            session: k.session,
+            after: k.after,
+            owner_stopped: false,
+        });
+    }
+    h.brain
+        .step(Input::from(optchat_chief::acpmux::AgentEvent::Down));
+    h.brain.step(input);
+    moved_process(&h, "t0", "exited");
+    let start = h.agents.inner.lock().unwrap().events["s1"]
+        .last()
+        .unwrap()
+        .seq;
+    let bracket = |state: &str| serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":state,"id":"bracket","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"t0"},"quiet":false,"reason":"result"}});
+    let say = |text: &str| {
+        update(
+            "agent_message_chunk",
+            serde_json::json!({"content":{"type":"text","text":text}}),
+        )
+    };
+    h.agents.append_events(
+        "s1",
+        vec![
+            bracket("started"),
+            say("Missed the "),
+            say("foreground receipt."),
+            bracket("ended"),
+        ],
+    );
+    // A process crash after persisting the first half of a report.
+    h.chat
+        .put_state(&[
+            optchat_chief::state::fold_write("s1", start + 2),
+            ("fold-moved/s1".to_owned(), Some(start.to_string())),
+        ])
+        .unwrap();
+    h.brain
+        .step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
+            Vec::new(),
+        )));
+    reported(&mut h, "Missed the foreground receipt.");
+    assert!(
+        !h.log()
+            .iter()
+            .any(|(_, text)| text == "foreground receipt."),
+        "{:?}",
+        h.log()
+    );
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+}

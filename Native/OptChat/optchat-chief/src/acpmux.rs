@@ -373,6 +373,17 @@ pub trait AgentPort: Send + Sync {
     fn interrupt_text(&self, _session: &str, _revision: u64) -> Result<(), String> {
         Ok(())
     }
+    /// The live receiver has a stream on the same connection as the
+    /// original request. A busy result is never a cancellation receipt.
+    /// Stand-ins implement one fixed transport. Network ports override
+    /// this and bind the operation to the negotiated connection.
+    fn cancel_text(&self, session: &str, revision: u64, original: bool) -> Result<bool, String> {
+        if original {
+            self.cancel(session).map(|()| true)
+        } else {
+            self.interrupt_text(session, revision).map(|()| false)
+        }
+    }
     /// A session's id by name.
     fn find(&self, name: &str) -> Result<Option<String>, String>;
     /// The names of every session this daemon holds (`_acpmux/sessions`).
@@ -1175,6 +1186,7 @@ pub use prompt::UNCONFIRMED;
 
 /// A running prompt's signals.
 struct TurnRoute {
+    origin: std::sync::Weak<RpcClient>,
     tx: Sender<TurnSignal>,
     /// The harness streamed output in this prompt already.
     spoke: bool,
@@ -1981,25 +1993,50 @@ impl AgentPort for Acpmux {
     }
 
     fn interrupt_text(&self, session: &str, revision: u64) -> Result<(), String> {
-        let client = self
+        self.cancel_text(session, revision, false).map(|_| ())
+    }
+
+    fn cancel_text(&self, session: &str, revision: u64, original: bool) -> Result<bool, String> {
+        // Never use a new client for an operation checked on an older
+        // one. Only the original live request on a legacy connection
+        // can use its legacy cancellation protocol.
+        let (client, guarded) = self
             .client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .filter(|link| link.stop_if_idle && link.interrupt_text)
-            .map(|link| link.rpc.clone());
-        let Some(client) = client else { return Ok(()) };
-        // Never forward a guarded interrupt to a connection other
-        // than the one that negotiated both conditions.
+            .map(|link| (link.rpc.clone(), link.stop_if_idle && link.interrupt_text))
+            .ok_or("acpmux is not connected")?;
+        if !guarded {
+            if !original
+                || !self
+                    .turns
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(session)
+                    .is_some_and(|turn| turn.origin.ptr_eq(&Arc::downgrade(&client)))
+            {
+                return Ok(false);
+            }
+            return client
+                .request_within(
+                    "session/cancel",
+                    json!({"sessionId":session}),
+                    Duration::from_secs(2),
+                )
+                .map(|_| true)
+                .map_err(|e| format!("cancel: {e}"));
+        }
         match client.request_within(
             "session/cancel",
             json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":revision}}}),
             Duration::from_secs(2),
         ) {
-            Ok(_)
-            | Err(RpcError::Remote {
+            Ok(reply) if reply["accepted"] == true => Ok(true),
+            Ok(_) => Err("text interrupt not acknowledged".to_owned()),
+            Err(RpcError::Remote {
                 code: Some(-32030), ..
-            }) => Ok(()),
+            }) => Ok(false),
             Err(e) => Err(format!("interrupting text generation: {e}")),
         }
     }
@@ -2389,6 +2426,7 @@ mod background_route_tests {
         let turns = Mutex::new(HashMap::from([(
             "s1".to_string(),
             TurnRoute {
+                origin: std::sync::Weak::new(),
                 tx,
                 spoke: true,
                 follow: None,

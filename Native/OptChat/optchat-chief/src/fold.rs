@@ -246,6 +246,9 @@ impl TurnFold {
             self.talk = prior.talk;
             self.talk_after = prior.talk_after;
         }
+        if self.moved_after.is_some() {
+            self.in_background_turn = prior.in_background_turn;
+        }
         self.completed_after = prior.completed_after;
         self.tools = prior
             .tools

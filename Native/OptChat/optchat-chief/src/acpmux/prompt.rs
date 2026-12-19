@@ -109,6 +109,7 @@ impl Acpmux {
             routes.insert(
                 session.to_owned(),
                 TurnRoute {
+                    origin: Arc::downgrade(&client),
                     tx: signals.clone(),
                     spoke: false,
                     follow: follow.then_some(tx),
