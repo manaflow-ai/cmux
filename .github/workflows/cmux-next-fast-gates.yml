@@ -1186,6 +1186,23 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Reused elastic workspaces with another sparse list trip actions/checkout ("Path ... not uptodate")
+      # and fall back to checking out all ~85k files (~25 s instead of ~2 s). Drop .git and seed the mirror.
+      - name: Drop a reused workspace's repository
+        if: ${{ runner.environment == 'self-hosted' && !startsWith(runner.name, 'cmux-runner-pool-') }}
+        run: &seed-reader-mirror |
+          rm -rf "$GITHUB_WORKSPACE/.git"
+          m="${CMUX_GIT_MIRROR:-/var/lib/cmux-git/cmux.git}"
+          [ "$GITHUB_REPOSITORY" = manaflow-ai/cmux ] && [ -e "$m/cmux-ready" ] && [ -d "$m/objects" ] || exit 0
+          git init -q "$GITHUB_WORKSPACE" && g=(git -C "$GITHUB_WORKSPACE") &&
+            "${g[@]}" config remote.origin.url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" &&
+            "${g[@]}" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' &&
+            printf '%s\n' "$m/objects" > "$GITHUB_WORKSPACE/.git/objects/info/alternates" &&
+            seed="$(GIT_AUTHOR_NAME=cmux-runner-pool GIT_AUTHOR_EMAIL=pool@cmux.invalid GIT_AUTHOR_DATE='1700000000 +0000' \
+              GIT_COMMITTER_NAME=cmux-runner-pool GIT_COMMITTER_EMAIL=pool@cmux.invalid GIT_COMMITTER_DATE='1700000000 +0000' \
+              "${g[@]}" commit-tree "$("${g[@]}" hash-object -w -t tree /dev/null)" -m 'cmux-runner-pool: empty seed HEAD')" &&
+            "${g[@]}" update-ref --no-deref HEAD "$seed" ||
+            rm -rf "$GITHUB_WORKSPACE/.git"
       - name: Checkout the reader
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 3
@@ -1295,6 +1312,9 @@ jobs:
       contents: read
       pull-requests: read
     steps:
+      - name: Drop a reused workspace's repository
+        if: ${{ runner.environment == 'self-hosted' && !startsWith(runner.name, 'cmux-runner-pool-') }}
+        run: *seed-reader-mirror
       - name: Checkout the reader
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 3

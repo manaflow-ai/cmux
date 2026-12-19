@@ -280,22 +280,39 @@ jobs:
             done
             return 1
           }
-          # GitHub can leave an open PR with no refs/pull/N/head (refs/pull/N/merge only): every fetch of it failed
-          # "couldn't find remote ref refs/pull/78672/head" on all three tries and on a rerun (run 48388177307,
-          # 5 of 9097 open PRs on 2026-12-09). The head is then fetched by its commit, the head this event names.
-          pr_src="refs/pull/$PR/head"
-          timeout 60 git ls-remote --exit-code -q origin "$pr_src" > /dev/null 2>&1 || pr_src="$HEAD_SHA"
-          fetch_retry 600 -q --no-tags --filter=blob:none --shallow-since="$since" origin \
-            "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+$pr_src:refs/remotes/pr/head"
-          # The checkout's depth-1 fetch marks the base tip shallow, and --shallow-since does not deepen a tip
-          # the clone already has: #43862's head then shared no history with it, and the plan failed at
-          # `git merge-base` (5 of 9 looks, 2026-11-15T18:2xZ). Deepen until they meet, doubling each time: the
-          # branch takes about 700 commits a day, and 200 to 25600 reaches past the 45 days fetched above.
-          for depth in 200 400 800 1600 3200 6400 12800 25600; do
-            git merge-base refs/remotes/pr/head "refs/remotes/origin/$BASE_REF" > /dev/null 2>&1 && break
-            fetch_retry 120 -q --no-tags --filter=blob:none --deepen="$depth" origin \
+          # actions/checkout already checked out refs/heads/$BASE_REF into HEAD. On mirror-backed runners, the
+          # checkout is unshallow with /var/lib/cmux-git/cmux.git as an alternate: reuse HEAD as origin/$BASE_REF
+          # and fetch only HEAD_SHA by 40-hex SHA so cmux-git-shim's local mirror fast-path (0 network) or a small
+          # delta fetch against base_tip_sha runs instead of a 7-day --shallow-since pack (~30-45 s, which also
+          # wrote .git/shallow and forced an ~8 s shallow-with-mirror workspace wipe on the next job). Fall back
+          # to the bounded --shallow-since / --deepen path whenever the clone is shallow or merge-base is missing.
+          base_tip_sha="$(git rev-parse HEAD)"
+          git update-ref "refs/remotes/origin/$BASE_REF" "$base_tip_sha"
+          if [[ ! -s "$(git rev-parse --git-dir)/shallow" ]]; then
+            if git cat-file -e "$HEAD_SHA^{commit}^{tree}" 2>/dev/null; then
+              git update-ref refs/remotes/pr/head "$HEAD_SHA"
+            else
+              fetch_retry 120 -q --no-tags --filter=blob:none origin "+$HEAD_SHA:refs/remotes/pr/head" || true
+            fi
+          fi
+          if ! git merge-base refs/remotes/pr/head "refs/remotes/origin/$BASE_REF" > /dev/null 2>&1; then
+            # GitHub can leave an open PR with no refs/pull/N/head (refs/pull/N/merge only): every fetch of it failed
+            # "couldn't find remote ref refs/pull/78672/head" on all three tries and on a rerun (run 48388177307,
+            # 5 of 9097 open PRs on 2026-12-09). The head is then fetched by its commit, the head this event names.
+            pr_src="refs/pull/$PR/head"
+            timeout 60 git ls-remote --exit-code -q origin "$pr_src" > /dev/null 2>&1 || pr_src="$HEAD_SHA"
+            fetch_retry 600 -q --no-tags --filter=blob:none --shallow-since="$since" origin \
               "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+$pr_src:refs/remotes/pr/head"
-          done
+            # The checkout's depth-1 fetch marks the base tip shallow, and --shallow-since does not deepen a tip
+            # the clone already has: #43862's head then shared no history with it, and the plan failed at
+            # `git merge-base` (5 of 9 looks, 2026-11-15T18:2xZ). Deepen until they meet, doubling each time: the
+            # branch takes about 700 commits a day, and 200 to 25600 reaches past the 45 days fetched above.
+            for depth in 200 400 800 1600 3200 6400 12800 25600; do
+              git merge-base refs/remotes/pr/head "refs/remotes/origin/$BASE_REF" > /dev/null 2>&1 && break
+              fetch_retry 120 -q --no-tags --filter=blob:none --deepen="$depth" origin \
+                "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+$pr_src:refs/remotes/pr/head"
+            done
+          fi
           if [[ "$MERGED" != true && "$(git rev-parse refs/remotes/pr/head)" != "$HEAD_SHA" ]]; then
             echo "eligible=false" >> "$GITHUB_OUTPUT"
             echo "hot verify: #$PR moved past ${HEAD_SHA:0:12}; its own run plans it" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1495,7 +1512,7 @@ jobs:
       # reds, rerun green). The cmux-bot App's own hour, minted here, is the spare that needs no push.
       - name: Mint the cmux-bot spare token
         id: status-spare-token
-        if: ${{ always() && vars.CMUX_BOT_APP_ID != '' }}
+        if: ${{ always() && !cancelled() && vars.CMUX_BOT_APP_ID != '' && steps.check.outputs.ok == 'true' && inputs.kind != 'merge' && (steps.result.outcome == 'failure' || steps.result.outputs.tar == 'false' || steps.stage.outcome == 'failure' || steps.stage.outputs.again == 'true' || steps.stage.outputs.needs_build == 'true') }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0

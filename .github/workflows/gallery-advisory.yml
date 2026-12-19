@@ -267,10 +267,6 @@ jobs:
             scripts/ci/toolchain-archives.sha256
             scripts/ci/r2-cache.sh
             scripts/ci/lan_cache_fetch.py
-            scripts/ci/toolchain-r2.sh
-            scripts/ci/toolchain-archives.sha256
-            scripts/ci/r2-cache.sh
-            scripts/ci/lan_cache_fetch.py
             /.gitmodules
           persist-credentials: false
 
@@ -370,37 +366,62 @@ jobs:
             exit 0
           fi
 
-          # Pair the default dark/light themes at one compact width. The cap is
-          # intentional: the manifests list every touched state; the sample
-          # below picks the 16 most relevant.
-          bun scripts/gallery/manifest.ts --entries "$ids" --themes pair --widths narrow \
-            --frame component --out "$RUNNER_TEMP/head-all.json"
+          # Each gallery build peaks at several GiB. Two at once, with their bun installs and the browser
+          # setup, are more than an 8 GiB runner holds: on every Namespace 4x8 overflow runner the kernel
+          # killed the head build (exit 137) and the receipt rendered no frame (2026-12-07: cmux#76688),
+          # while a 16 GiB runner passed. Read the smaller of MemTotal and the job's cgroup limit: under
+          # GALLERY_PARALLEL_MIN_GIB the parts and renders run one after another.
+          mem_kib=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null || true)
+          mem_kib=${mem_kib:-0}
+          for limit_file in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+            limit=$(cat "$limit_file" 2>/dev/null || true)
+            case "$limit" in
+              ''|max|*[!0-9]*) ;;
+              *) [ $(( limit / 1024 )) -lt "$mem_kib" ] && mem_kib=$(( limit / 1024 )) ;;
+            esac
+          done
+          mem_gib=$(( mem_kib / 1048576 ))
+          cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+          GALLERY_PARALLEL_MIN_GIB=14
+          if [ "$mem_gib" -ge "$GALLERY_PARALLEL_MIN_GIB" ]; then
+            one_at_a_time=
+            echo "gallery: ${mem_gib} GiB of memory (${cpus} CPUs); manifests, builds and browser setup run in parallel"
+          else
+            one_at_a_time=1
+            echo "gallery: ${mem_gib} GiB of memory, under ${GALLERY_PARALLEL_MIN_GIB}; the builds, the browser setup and the renders run one after another"
+          fi
 
-          # The head build, the base build and the browser setup share nothing, so they run at
-          # once on a runner with the memory for it (below) instead of one after another: in series they were ~2.4,
-          # ~1.7 and ~0.4 minutes of a 7-minute job (#41952, 2026-11-12). Each logs to its own
-          # file, printed in a group when it ends; the step waits for all three before it goes on.
-          head_build() {
+          # Prepare the manifests BEFORE building so we select the <=16 sampled states first and pass
+          # CMUX_GALLERY_ENTRIES + CMUX_GALLERY_FRAME_ONLY to both builds instead of compiling all ~960
+          # gallery entries and ~1,700 diff-worker Shiki chunks twice.
+          head_manifest() {
             cd "$GITHUB_WORKSPACE/webviews"
-            CMUX_GALLERY_OUT_DIR="$RUNNER_TEMP/gallery-head" bun run gallery:build
+            bun scripts/gallery/manifest.ts --entries "$ids" --themes pair --widths narrow \
+              --frame component --out "$RUNNER_TEMP/head-all.json"
           }
-          base_build() {
+          base_prep() {
             # Only what a gallery build reads, as the checkout above: the whole tree was ~47,000
             # files to write for one build.
-            git worktree add -f -f -q --no-checkout --detach "$RUNNER_TEMP/base" "$base_sha"
+            git -C "$GITHUB_WORKSPACE" worktree add -f -f -q --no-checkout --detach "$RUNNER_TEMP/base" "$base_sha"
             # The patterns file actions/checkout wrote, not `git sparse-checkout list`: on a reused
             # runner a `core.sparseCheckout=false` an earlier job left in config.worktree masks
             # checkout's `true`, and `list` then exits 128 "this worktree is not sparse" (cmux#46599
             # job 140195097506; hq docs/handbook/sparse-checkout-left-on-a-reused-runner.md).
-            git -C "$RUNNER_TEMP/base" sparse-checkout set --no-cone --stdin < "$(git rev-parse --git-path info/sparse-checkout)"
+            git -C "$RUNNER_TEMP/base" sparse-checkout set --no-cone --stdin < "$(git -C "$GITHUB_WORKSPACE" rev-parse --git-path info/sparse-checkout)"
             git -C "$RUNNER_TEMP/base" checkout -q --detach "$base_sha"
             if [ -f "$RUNNER_TEMP/base/webviews/vite.config.gallery.ts" ] && [ -f "$RUNNER_TEMP/base/webviews/scripts/gallery/manifest.ts" ]; then
               cd "$RUNNER_TEMP/base/webviews"
-              bun install --frozen-lockfile
+              # Reuse head's installed node_modules via hardlinks when lockfile and package.json match
+              # (saves ~18 s of redundant bun install); fall back to bun install whenever they differ.
+              if git -C "$GITHUB_WORKSPACE" diff --quiet "$base_sha" HEAD -- bun.lock webviews/package.json 2>/dev/null \
+                && cp -al "$GITHUB_WORKSPACE/webviews/node_modules" "$RUNNER_TEMP/base/webviews/node_modules" 2>/dev/null; then
+                echo "base_prep: reused webviews/node_modules via hardlinks (lockfile unchanged)"
+              else
+                rm -rf "$RUNNER_TEMP/base/webviews/node_modules"
+                bun install --frozen-lockfile
+              fi
               bun scripts/gallery/manifest.ts --entries "$ids" --themes pair --widths narrow \
                 --frame component --out "$RUNNER_TEMP/base-all.json"
-              # A translation the base lacked (a later push added it) must not fail the base build.
-              CMUX_STRINGS_BEST_EFFORT=1 CMUX_GALLERY_OUT_DIR="$RUNNER_TEMP/gallery-base" bun run gallery:build
             else
               echo '[]' > "$RUNNER_TEMP/base-all.json"
             fi
@@ -412,38 +433,94 @@ jobs:
             # The Mac's UI face on Linux: Inter, not DejaVu Sans (pin-browser-test-font.sh, as gallery-health).
             "$GITHUB_WORKSPACE/scripts/ci/pin-browser-test-font.sh"
           }
-          # Each gallery build peaks at several GiB (rolldown over ~8,000 modules). Two at once, with their
-          # bun installs and the browser setup, are more than an 8 GiB runner holds: on every Namespace 4x8
-          # overflow runner the kernel killed the head build (exit 137) and the receipt rendered no frame
-          # (2026-12-07: cmux#76688 run 47885453326, and runs 47821188677, 47822590631, 47827202985,
-          # 47835954306, 47887267921), while a 16 GiB Blacksmith 4vcpu runner passed (run 47838973232).
-          # The overflow runner is whatever CI_OVERFLOW_LINUX names, so the job reads the memory it got: the
-          # smaller of MemTotal and the job's cgroup limit (a container's MemTotal is its host's). Under
-          # GALLERY_PARALLEL_MIN_GIB the parts run one after another, a part after a failed one is skipped,
-          # and the two renders below run one after another too.
-          mem_kib=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null || true)
-          mem_kib=${mem_kib:-0}
-          for limit_file in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
-            limit=$(cat "$limit_file" 2>/dev/null || true)
-            case "$limit" in
-              ''|max|*[!0-9]*) ;;
-              *) [ $(( limit / 1024 )) -lt "$mem_kib" ] && mem_kib=$(( limit / 1024 )) ;;
-            esac
-          done
-          mem_gib=$(( mem_kib / 1048576 ))
-          GALLERY_PARALLEL_MIN_GIB=14
-          if [ "$mem_gib" -ge "$GALLERY_PARALLEL_MIN_GIB" ]; then
-            one_at_a_time=
-            echo "gallery: ${mem_gib} GiB of memory; the builds and the browser setup run at once"
-          else
-            one_at_a_time=1
-            echo "gallery: ${mem_gib} GiB of memory, under ${GALLERY_PARALLEL_MIN_GIB}; the builds, the browser setup and the renders run one after another"
+
+          declare -A prep_rc=()
+          first_failed=
+          # Start browser_setup right away in parallel mode so it overlaps with manifests AND builds.
+          pid_browser_setup=
+          if [ -z "$one_at_a_time" ]; then
+            ( set -euo pipefail; browser_setup ) > "$RUNNER_TEMP/browser_setup.log" 2>&1 &
+            pid_browser_setup=$!
           fi
+          for part in head_manifest base_prep; do
+            if [ -n "$one_at_a_time" ] && [ -n "$first_failed" ]; then
+              echo "skipped: $first_failed failed first" > "$RUNNER_TEMP/$part.log"
+              prep_rc[$part]=skipped
+              continue
+            fi
+            ( set -euo pipefail; "$part" ) > "$RUNNER_TEMP/$part.log" 2>&1 &
+            eval "pid_$part=\$!"
+            if [ -n "$one_at_a_time" ]; then
+              rc=0
+              wait "$(eval echo "\$pid_$part")" || rc=$?
+              prep_rc[$part]=$rc
+              [ "$rc" = 0 ] || first_failed=$part
+            fi
+          done
+          failed=
+          for part in head_manifest base_prep; do
+            rc=${prep_rc[$part]:-}
+            if [ -z "$rc" ]; then
+              rc=0
+              pid_var="pid_$part"
+              wait "${!pid_var}" || rc=$?
+            fi
+            echo "::group::$part (exit $rc)"
+            cat "$RUNNER_TEMP/$part.log"
+            echo "::endgroup::"
+            [ "$rc" = 0 ] || failed="$failed $part"
+          done
+          if [ -n "$failed" ]; then
+            [ -n "$pid_browser_setup" ] && wait "$pid_browser_setup" || true
+            echo "::error::gallery advisory:$failed failed; see its group above" >&2
+            exit 1
+          fi
+
+          # The sample: touched.ts's ranking (the changed component's own states,
+          # then a gallery that names it, importers by hops, the same folder, a
+          # shared stylesheet, a broad change), or the PR body's `Gallery:` line.
+          # The base renders the sampled states it has, including ones the PR removes.
+          python3 "$select" select --touched "$RUNNER_TEMP/touched.json" \
+            --head-all "$RUNNER_TEMP/head-all.json" --base-all "$RUNNER_TEMP/base-all.json" \
+            --cap 16 --out-dir "$RUNNER_TEMP"
+          cp "$RUNNER_TEMP/selection.json" "$evidence/selection.json"
+
+          head_count=$(jq length "$RUNNER_TEMP/head.json")
+          base_count=$(jq length "$RUNNER_TEMP/base.json")
+          head_entries=$(jq -r '[.[].params.entry // empty] | unique | join(",")' "$RUNNER_TEMP/head.json")
+          base_entries=$(jq -r '[.[].params.entry // empty] | unique | join(",")' "$RUNNER_TEMP/base.json")
+          head_frame_only=0
+          [ "$head_count" -gt 0 ] && jq -e 'all(.[]; .path_or_url == "frame.html")' "$RUNNER_TEMP/head.json" >/dev/null 2>&1 && head_frame_only=1
+          base_frame_only=0
+          [ "$base_count" -gt 0 ] && jq -e 'all(.[]; .path_or_url == "frame.html")' "$RUNNER_TEMP/base.json" >/dev/null 2>&1 && base_frame_only=1
+          echo "gallery: building subset head=[${head_entries:-none}] (frame_only=$head_frame_only) base=[${base_entries:-none}] (frame_only=$base_frame_only)"
+
+          head_build() {
+            if [ "$head_count" = 0 ]; then
+              echo "gallery: no head states selected; skipping head build"
+              return 0
+            fi
+            cd "$GITHUB_WORKSPACE/webviews"
+            CMUX_GALLERY_ENTRIES="$head_entries" CMUX_GALLERY_FRAME_ONLY="$head_frame_only" \
+              CMUX_GALLERY_OUT_DIR="$RUNNER_TEMP/gallery-head" bun run gallery:build
+          }
+          base_build() {
+            if [ "$base_count" = 0 ] || [ ! -f "$RUNNER_TEMP/base/webviews/vite.config.gallery.ts" ]; then
+              echo "gallery: no base states selected; skipping base build"
+              return 0
+            fi
+            cd "$RUNNER_TEMP/base/webviews"
+            # A translation the base lacked (a later push added it) must not fail the base build.
+            CMUX_STRINGS_BEST_EFFORT=1 CMUX_GALLERY_ENTRIES="$base_entries" CMUX_GALLERY_FRAME_ONLY="$base_frame_only" \
+              CMUX_GALLERY_OUT_DIR="$RUNNER_TEMP/gallery-base" bun run gallery:build
+          }
           # A part runs in the background and is waited for (never `( ... ) || rc=$?`, which turns off
           # set -e inside the part). In one-at-a-time mode each is waited for before the next starts.
           declare -A part_rc=()
           first_failed=
-          for part in head_build base_build browser_setup; do
+          build_parts=(head_build base_build)
+          [ -n "$one_at_a_time" ] && build_parts+=(browser_setup)
+          for part in "${build_parts[@]}"; do
             if [ -n "$one_at_a_time" ] && [ -n "$first_failed" ]; then
               echo "skipped: $first_failed failed first" > "$RUNNER_TEMP/$part.log"
               part_rc[$part]=skipped
@@ -476,21 +553,15 @@ jobs:
             exit 1
           fi
 
-          # The sample: touched.ts's ranking (the changed component's own states,
-          # then a gallery that names it, importers by hops, the same folder, a
-          # shared stylesheet, a broad change), or the PR body's `Gallery:` line.
-          # The base renders the sampled states it has, including ones the PR removes.
-          python3 "$select" select --touched "$RUNNER_TEMP/touched.json" \
-            --head-all "$RUNNER_TEMP/head-all.json" --base-all "$RUNNER_TEMP/base-all.json" \
-            --cap 16 --out-dir "$RUNNER_TEMP"
-          cp "$RUNNER_TEMP/selection.json" "$evidence/selection.json"
-
           cd "$GITHUB_WORKSPACE/scripts/gallery-matrix"
+          render_concurrency=4
+          if [ -z "$one_at_a_time" ] && [ "$mem_gib" -ge 28 ] && [ "$cpus" -ge 8 ]; then
+            render_concurrency=8
+          fi
           # Each stage renders its own states: a state the PR adds has no base
           # variant to render (the base reports it not ready), and one it removes
-          # has no head variant. Both stages render at once, four cases each: one
-          # at a time they were ~1 s a case, 64 cases in a row (#41952). Under
-          # GALLERY_PARALLEL_MIN_GIB (above) the head render starts when the base one ends.
+          # has no head variant. Both stages render at once on runners with >=14 GiB;
+          # under GALLERY_PARALLEL_MIN_GIB the head render starts when the base one ends.
           render_stage() {
             local stage=$1 gallery="$RUNNER_TEMP/gallery-$1" out="$evidence/$1"
             mkdir -p "$out"
@@ -505,7 +576,7 @@ jobs:
               # images and results.json are still written and pr.ts reports the
               # failure, so only a missing results.json ends the receipt.
               bun runner.ts --manifest "$RUNNER_TEMP/$stage.json" --gallery-dir "$gallery" \
-                --output-dir "$out" --engines chromium --shard-count 1 --shard-index 0 --concurrency 4 \
+                --output-dir "$out" --engines chromium --shard-count 1 --shard-index 0 --concurrency "$render_concurrency" \
                 || echo "::warning::the $stage render exited $? (a failed play check or an unready state); see results.json"
             else
               echo "Missing $stage gallery build; advisory capture failed." >&2
