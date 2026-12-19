@@ -469,6 +469,7 @@ impl Mux {
             delta,
             changed_screens,
             selection_resync,
+            presentation_changed: None,
         })
     }
 

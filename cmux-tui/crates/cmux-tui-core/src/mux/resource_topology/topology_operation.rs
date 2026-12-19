@@ -644,6 +644,10 @@ impl Mux {
         // `create_terminal_in_workspace_impl` and its hosted binding, `effect_add_terminal_tab`, and the
         // browser creates of `effect_execution`. A coarse `tree-changed` on top made every delta
         // client read the whole tree again for each create: O(session) per create (#32408).
+        // A tab or pane close sends its exact deltas too (`finish_resource_close`): tab-closed,
+        // pane-closed, screen-closed or workspace-closed, the selection the close moved in its
+        // workspace, that workspace's own fields when they changed, and the layout of its screen.
+        // The coarse event made every delta client read the whole tree for each Cmd-W.
         if !matches!(
             operation,
             ResourceOperation::WorkspaceCreate
@@ -651,6 +655,8 @@ impl Mux {
                 | ResourceOperation::TabCreateBrowser
                 | ResourceOperation::WorkspaceRun
                 | ResourceOperation::PaneRun
+                | ResourceOperation::TabClose
+                | ResourceOperation::PaneClose
         ) {
             self.emit(MuxEvent::TreeChanged);
         }
