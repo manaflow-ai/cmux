@@ -18,6 +18,17 @@ struct ContentPagingHandlers {
     var ended: (_ translation: CGFloat, _ velocity: CGFloat) -> Void = { _, _ in }
     /// The system took the touch (an alert, the app leaving): the page springs back.
     var cancelled: () -> Void = {}
+    /// A finger went down at `point` on `touch`: may holding it there start a scrub along the
+    /// bottom bar (`BarNavigator.Style.scrub`)? Asked once per touch.
+    var holdAllows: (_ point: CGPoint, _ touch: UITouch) -> Bool = { _, _ in false }
+    /// The held finger: `.began` once held still long enough, `.changed` as it slides (its travel
+    /// from where the hold began, points), `.ended` when it lifts, `.cancelled` when the system took it.
+    var held: (_ phase: HoldPhase, _ translation: CGFloat) -> Void = { _, _ in }
+
+    /// The pan went onto the screen's view controller's view (nil: off it).
+    var attached: (_ anchor: UIView?) -> Void = { _ in }
+
+    enum HoldPhase { case began, changed, ended, cancelled }
 }
 
 /// The page swipe's pan: a UIKit recognizer on the screen's view controller's view, so it sees
@@ -68,6 +79,9 @@ struct ContentPagingInstaller: UIViewRepresentable {
 final class ContentPager: NSObject, UIGestureRecognizerDelegate {
     var handlers: ContentPagingHandlers
     private let pan = UIPanGestureRecognizer()
+    /// Holding the bottom bar still, then sliding: a scrub through the tabs (`BarNavigator`).
+    private let hold = UILongPressGestureRecognizer()
+    private var holdStart: CGPoint = .zero
     private weak var anchor: UIView?
     /// The touch the pan is deciding about: the touch, the view under it and when it went down.
     private weak var trackedTouch: UITouch?
@@ -81,7 +95,15 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
         pan.delegate = self
         pan.maximumNumberOfTouches = 1
         pan.name = ContentPager.name
+        hold.addTarget(self, action: #selector(holding(_:)))
+        hold.delegate = self
+        hold.minimumPressDuration = BarNavigator.holdDuration
+        // Held still: a finger that moves this far first was a swipe or a scroll, not a hold.
+        hold.allowableMovement = 8
+        hold.name = ContentPager.holdName
     }
+
+    static let holdName = "tabs.barScrub"
 
     /// The recognizer's name, for the gesture probes and the page's own delegates.
     static let name = "tabs.contentPaging"
@@ -94,11 +116,15 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
         }
         guard pan.view !== host else { return }
         pan.view?.removeGestureRecognizer(pan)
+        hold.view?.removeGestureRecognizer(hold)
         host.addGestureRecognizer(pan)
+        host.addGestureRecognizer(hold)
+        handlers.attached(anchor)
     }
 
     func detach() {
         pan.view?.removeGestureRecognizer(pan)
+        hold.view?.removeGestureRecognizer(hold)
     }
 
     /// The view of the view controller that shows the screen: an ancestor of every page view.
@@ -114,6 +140,12 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
     // MARK: Delegate
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if recognizer === hold {
+            guard let anchor, anchor.window != nil else { return false }
+            let point = touch.location(in: anchor)
+            // Text keeps its own hold (the caret's loupe, a selection), as it keeps its drags.
+            return anchor.bounds.contains(point) && !Self.isText(touch.view) && handlers.holdAllows(point, touch)
+        }
         guard recognizer === pan, let anchor, anchor.window != nil else { return false }
         let point = touch.location(in: anchor)
         guard anchor.bounds.contains(point), !Self.editsText(touch.view), handlers.allows(point, touch) else { return false }
@@ -124,6 +156,8 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        // The hold was allowed when its touch went down (`shouldReceive`).
+        if recognizer === hold { return true }
         guard recognizer === pan, let anchor else { return true }
         let moved = pan.translation(in: anchor)
         let motion = moved == .zero ? pan.velocity(in: anchor) : moved
@@ -187,6 +221,24 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
 
     // MARK: Moves
 
+    @objc private func holding(_ recognizer: UILongPressGestureRecognizer) {
+        guard let anchor else { return }
+        let point = recognizer.location(in: anchor)
+        switch recognizer.state {
+        case .began:
+            holdStart = point
+            handlers.held(.began, 0)
+        case .changed:
+            handlers.held(.changed, point.x - holdStart.x)
+        case .ended:
+            handlers.held(.ended, point.x - holdStart.x)
+        case .cancelled, .failed:
+            handlers.held(.cancelled, 0)
+        default:
+            break
+        }
+    }
+
     @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
         guard let anchor else { return }
         let translation = recognizer.translation(in: anchor).x
@@ -213,6 +265,17 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
     private static func isAncestor(_ ancestor: UIView, of view: UIView?, below host: UIView?) -> Bool {
         guard let view, view.isDescendant(of: ancestor) else { return false }
         return host.map { ancestor !== $0 && ancestor.isDescendant(of: $0) } ?? true
+    }
+
+    /// Any text view or field under the finger, edited or not: a hold there is the text's (it
+    /// starts editing, places the caret, selects a word).
+    static func isText(_ view: UIView?) -> Bool {
+        var current = view
+        while let candidate = current {
+            if candidate is UITextField || candidate is UITextView { return true }
+            current = candidate.superview
+        }
+        return false
     }
 
     /// Text being edited, or a single-line field (it scrolls its own text sideways), keeps its touch:

@@ -15,6 +15,15 @@ enum TabsKitDevSwitch {
     /// `on`: a sideways swipe on the page itself moves to the tab beside it (`ContentPaging`), as
     /// the strip's drag does. `off`: only the strip, the bar and the grid switch tabs.
     static let contentPagingKey = "devswitch.tabs.contentPaging"
+    /// `on`: a swipe that comes while a page swipe's landing runs catches the page where it is and
+    /// moves it at once (`PageSettle`). `off`: the swipe is refused until the landing ends.
+    static let interruptPagingKey = "devswitch.tabs.interruptPaging"
+    /// Where a page swipe starts (`ContentPaging.Surface`): `page` anywhere on the tab, `bar` only
+    /// on its bottom bar (Safari's address bar swipe).
+    static let pagingSurfaceKey = "devswitch.tabs.pagingSurface"
+    /// The bottom bar's own tab controls (`BarNavigator.Style`): `off`, `dots`, `counter`,
+    /// `chevrons` or `scrub`.
+    static let barNavigatorKey = "devswitch.tabs.barNav"
 
     /// `on`: a live page beside the one on screen stops following its stream change by change
     /// (`TabsKitContentContext.isOffScreen`), and a tab's dock still keeps its wait when the tab's

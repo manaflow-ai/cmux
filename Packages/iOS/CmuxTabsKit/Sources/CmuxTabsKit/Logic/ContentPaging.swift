@@ -100,6 +100,69 @@ enum ContentPaging {
         return Double(min(cap, max(0, unit)))
     }
 
+    // MARK: A landing caught by the next swipe
+
+    /// The page's offset when a swipe caught a landing at `base` (its offset from tab `index`
+    /// then) and the finger has since moved `translation`: 1:1 across as many tabs as the finger
+    /// goes (rapid swipes run through the row as a paging scroll view does), rubber-banded past
+    /// the first and the last tab.
+    static func caughtOffset(base: CGFloat, translation: CGFloat, index: Int, count: Int, width: CGFloat) -> CGFloat {
+        guard width > 0, count > 0 else { return 0 }
+        let raw = base + translation
+        // Offset 0 is tab `index`; the first tab sits `index` pages to the trailing side, the last
+        // `count - 1 - index` to the leading side.
+        let first = CGFloat(index) * width
+        let last = -CGFloat(count - 1 - index) * width
+        if raw > first { return first + rubberBand(raw - first, dimension: width) }
+        if raw < last { return last - rubberBand(last - raw, dimension: width) }
+        return raw
+    }
+
+    /// The tab a caught swipe settles on when the finger lifts with the row at fractional page
+    /// `position`, moving at `velocity` (points per second, negative toward the leading edge), the
+    /// landing it caught having headed to `heading`. A fling goes one tab past where the landing
+    /// was heading (each of three quick flicks moves one tab, wherever the page was when the
+    /// next one caught it), or further when the finger itself dragged the row past that tab;
+    /// a fling against the landing's direction goes back one from its tab. A slow release settles
+    /// on the nearest tab.
+    static func caughtTarget(position: CGFloat, heading: Int, count: Int, velocity: CGFloat) -> Int {
+        guard count > 0 else { return 0 }
+        let target: Int
+        if abs(velocity) >= flingVelocity {
+            // A hair of slack so a row resting exactly on a tab does not count as past it.
+            if velocity < 0 {
+                target = max(heading + 1, Int((position - 0.02).rounded(.up)))
+            } else {
+                target = min(heading - 1, Int((position + 0.02).rounded(.down)))
+            }
+        } else {
+            target = Int(position.rounded())
+        }
+        return min(count - 1, max(0, target))
+    }
+
+    // MARK: Where a swipe may start
+
+    /// Where on a tab a page swipe starts (`TabsKitDevSwitch.pagingSurfaceKey`): anywhere TabsKit
+    /// and the client allow (`page`), or only on its bottom bar (`bar`: the composer row, the key
+    /// row's dock, the web page's address row), as Safari's address bar swipes between tabs while
+    /// the page keeps every sideways drag of its own.
+    enum Surface: String, Sendable, CaseIterable {
+        case page
+        case bar
+
+        init(switchValue: String) { self = Surface(rawValue: switchValue) ?? .page }
+    }
+
+    /// Whether a touch may start a page swipe on `surface`, `onBar` being whether it went down on
+    /// the tab's bottom bar.
+    static func surfaceAllows(_ surface: Surface, onBar: Bool) -> Bool {
+        switch surface {
+        case .page: true
+        case .bar: onBar
+        }
+    }
+
     // MARK: Who owns the touch
 
     /// A drag that is more sideways than up or down (as UIKit's scroll views decide which axis a

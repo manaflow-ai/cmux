@@ -214,6 +214,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// page keeps its own sideways drags the kit cannot see: a web page (its carousels, maps and
     /// sliders), a screen streamed from elsewhere, a key row. Default true.
     func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool
+    /// The bottom bar `tab`'s page draws itself, in `window`'s coordinates, when it has one (a
+    /// terminal's composer dock; a tab's row above the toolbar, `accessory(for:context:)`, is its
+    /// bar already). A sideways swipe on it pages on every tab kind, and the bar's tab controls
+    /// (`BarNavigator`) sit on its top edge. Nil: none.
+    func bottomBarFrame(for tab: TabsKitTab, in window: UIWindow?) -> CGRect?
     /// Whether the page of `id` can still zoom out (a web page zoomed in past its smallest zoom,
     /// `TabsKitPageZoom.canZoomOut`). Read when the fingers of a pinch come down: a page that can
     /// keeps the whole pinch (Safari's rule), so only a new pinch at its smallest zoom opens the
@@ -283,6 +288,7 @@ extension TabsDataSource {
     public func newTabUnavailable() {}
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] { tabs }
     public func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool { true }
+    public func bottomBarFrame(for tab: TabsKitTab, in window: UIWindow?) -> CGRect? { nil }
     public func contentCanZoomOut(_ id: TabsKitTab.ID) -> Bool { false }
 }
 
@@ -300,15 +306,22 @@ public struct TabsKitPagingTouch {
     /// The finger is on the tab's row above the toolbar (`accessory(for:context:)`, a web page's
     /// address row), not on its page.
     public var isOnAccessory: Bool
+    /// The finger is on the tab's bottom bar: its row above the toolbar, or the bar its page draws
+    /// itself (`TabsDataSource.bottomBarFrame`, a terminal's composer dock). A swipe there pages on
+    /// every tab kind, as Safari's address bar swipes between tabs.
+    public var isOnBottomBar: Bool
 
-    public init(tab: TabsKitTab, location: CGPoint, window: UIWindow?, view: UIView?, isOnAccessory: Bool) {
+    public init(tab: TabsKitTab, location: CGPoint, window: UIWindow?, view: UIView?, isOnAccessory: Bool,
+                isOnBottomBar: Bool? = nil) {
         self.tab = tab
         self.location = location
         self.window = window
         self.view = view
         self.isOnAccessory = isOnAccessory
+        self.isOnBottomBar = isOnBottomBar ?? isOnAccessory
     }
 }
+
 
 extension EnvironmentValues {
     /// The page size a tab's card content is laid out at when the kit scales the full page into

@@ -72,5 +72,8 @@ extension DevSwitches {
         .composeGlyphs,
         .tabsWorkspacesIcon,
         .tabsChiefMark,
+        .tabsInterruptPaging,
+        .tabsPagingSurface,
+        .tabsBarNavigator,
     ]
 }

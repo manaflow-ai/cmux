@@ -763,6 +763,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // A rightward swipe on the key bar scrolls it or moves the joystick;
         // it never swipes back to the workspaces (R4-1).
         NavigationPopExclusion.shared.exclude(keyBarClip)
+        // The key row and the composer are this page's bottom bar: a sideways swipe on the composer's
+        // row moves to the tab beside it, as on a chat's composer or a web page's address row, and the
+        // bar's tab controls sit on its top edge (TabsKit `bottomBarFrame`). The key row keeps its
+        // own drags (above).
+        PageBottomBar.shared.mark(keyBarClip)
+        PageBottomBar.shared.mark(composer.view)
         keyBarClip.translatesAutoresizingMaskIntoConstraints = false
         bottomStack.translatesAutoresizingMaskIntoConstraints = false
         // The terminal background under the whole bottom chrome, from the

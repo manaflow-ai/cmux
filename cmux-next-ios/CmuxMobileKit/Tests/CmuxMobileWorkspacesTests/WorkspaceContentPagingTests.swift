@@ -13,25 +13,25 @@ import Testing
 @Suite struct WorkspaceContentPagingTests {
     @Test func terminalAndAgentChatPageFromTheirContent() {
         for kind: WorkspaceTab.Kind in [.terminal, .agent] {
-            #expect(WorkspaceContentPaging.allows(kind: kind, onAccessory: false, inKeptRegion: false), "\(kind)")
-            #expect(WorkspaceContentPaging.allows(kind: kind, onAccessory: true, inKeptRegion: false), "\(kind)")
+            #expect(WorkspaceContentPaging.allows(kind: kind, onBottomBar: false, inKeptRegion: false), "\(kind)")
+            #expect(WorkspaceContentPaging.allows(kind: kind, onBottomBar: true, inKeptRegion: false), "\(kind)")
         }
         // Screen Sharing and a tab still connecting (no Mac tab kind).
-        #expect(WorkspaceContentPaging.allows(kind: nil, onAccessory: false, inKeptRegion: false))
+        #expect(WorkspaceContentPaging.allows(kind: nil, onBottomBar: false, inKeptRegion: false))
     }
 
     @Test func webPageAndSimulatorKeepTheirDragsAndPageFromTheBottomRow() {
         for kind: WorkspaceTab.Kind in [.browser, .simulator] {
-            #expect(!WorkspaceContentPaging.allows(kind: kind, onAccessory: false, inKeptRegion: false), "\(kind)")
-            #expect(WorkspaceContentPaging.allows(kind: kind, onAccessory: true, inKeptRegion: false), "\(kind)")
+            #expect(!WorkspaceContentPaging.allows(kind: kind, onBottomBar: false, inKeptRegion: false), "\(kind)")
+            #expect(WorkspaceContentPaging.allows(kind: kind, onBottomBar: true, inKeptRegion: false), "\(kind)")
         }
     }
 
     /// The key row and the joystick (`NavigationPopExclusion`) keep their drags on every kind.
     @Test func keyRowNeverPages() {
         for kind: WorkspaceTab.Kind? in [.terminal, .agent, .browser, .simulator, nil] {
-            for onAccessory in [false, true] {
-                #expect(!WorkspaceContentPaging.allows(kind: kind, onAccessory: onAccessory, inKeptRegion: true))
+            for onBottomBar in [false, true] {
+                #expect(!WorkspaceContentPaging.allows(kind: kind, onBottomBar: onBottomBar, inKeptRegion: true))
             }
         }
     }
