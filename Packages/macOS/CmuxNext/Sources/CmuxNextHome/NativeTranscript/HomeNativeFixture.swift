@@ -64,6 +64,7 @@ public final class HomeNativeFixture {
     public convenience init(playground: (style: HomeAgentFoldStyle, expanded: Bool, team: Bool)) {
         self.init()
         self.playground = playground
+        self.store.showsAgentMessageRows = true
     }
     #endif
 

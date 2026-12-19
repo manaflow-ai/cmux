@@ -549,19 +549,27 @@ fn direct_refusal(direct: &[String], why: impl Fn(&str) -> String) -> String {
     format!("not started: {list}. Do it yourself now{tools}; no helper and no workspace.")
 }
 
-fn starting_status(plan: &SpawnPlan) -> String {
+fn starting_status(plan: &SpawnPlan, tasks: &[String]) -> String {
+    let title = |id: &str| {
+        plan.ids
+            .iter()
+            .position(|candidate| candidate == id)
+            .and_then(|index| tasks.get(index))
+            .map(|task| crate::workspaces::title(task))
+            .unwrap_or_else(|| "work".to_owned())
+    };
     let queued = if plan.queued.is_empty() {
         String::new()
     } else {
         format!(
             " Queued {} (#{} in line) for a free slot.",
-            plan.queued.join(", "),
+            plan.queued.iter().map(|id| title(id)).collect::<Vec<_>>().join(", "),
             plan.queued_ahead + 1
         )
     };
     format!(
-        "Starting {}.{queued} The host will report each subagent start or failure; the start lines (machine, directory) follow as a note. Each one's report reaches you as a message, \"[id] report\", when it finishes; never wait or poll for them.",
-        plan.ids.join(", ")
+        "Starting {}.{queued} The host reports only each workspace or tab title and link. Each report reaches Chief as internal context; name it to the user by its work title and link, never its internal id. Never wait or poll for reports.",
+        plan.ids.iter().map(|id| title(id)).collect::<Vec<_>>().join(", ")
     )
 }
 
@@ -1487,25 +1495,28 @@ impl Spawner {
                 let place = workspaces.place();
                 // a313: the real ws_ id, so the CLI can list, move and pin it.
                 let located = workspaces.locate(&key);
+                let tab_id = workspaces.locate_tab(&key);
                 self.trace.emit(
                     "subagent.workspace",
                     json!({"id": id, "spawn": spawn, "workspace": key, "name": name, "group": group, "place": place, "ms": open_began.elapsed().as_millis() as u64,
-                        "ws": located.as_ref().map(|r| r.id.clone()), "session": located.as_ref().map(|r| r.session.clone())}),
+                        "ws": located.as_ref().map(|r| r.id.clone()), "tab": tab_id, "session": located.as_ref().map(|r| r.session.clone())}),
                 );
-                // No link here: the posted reply links every mention (link_subagents), so
-                // the memory keeps the plain id, not a 70-character URL per mention.
                 let mut note = format!("workspace \"{name}\" in {place}");
+                let link_label = crate::workspaces::escape_link_text(&name);
                 if let Some(r) = &located {
                     note.push_str(&format!(
-                        " (id {}; `{}` moves it to the top)",
+                        " (link `[{link_label}](cmux://workspace/{})`; `{}` moves it to the top)",
                         r.id,
                         r.move_to_top()
                     ));
                 }
+                if let Some(tab) = &tab_id {
+                    note.push_str(&format!(" (tab `[{link_label}](cmux://tab/{tab})`)"));
+                }
                 note.push_str(&match (ask, made.in_chief_group()) {
                     (true, _) => "; in the sidebar because it asks before it acts".to_owned(),
                     (false, true) => format!(
-                        "; in the collapsed \"{}\" sidebar group because {}; the user finds it there or by search, and control(action: \"show\", id: \"{id}\") moves it to the top of the sidebar",
+                        "; in the collapsed \"{}\" sidebar group because {}; the user finds it there or by search",
                         crate::action_lifetime::CHIEF_GROUP,
                         route.why
                     ),
@@ -1516,6 +1527,7 @@ impl Spawner {
                     key,
                     name,
                     ws: located.map(|r| r.id),
+                    tab: tab_id,
                 });
                 Ok(note)
             }
@@ -2097,6 +2109,7 @@ impl Spawner {
         // The answer keeps the tasks' order.
         let start_task = |k: usize| {
             let (id, task) = (&plan.ids[k], &tasks[k]);
+            let title = crate::workspaces::title(task);
             let mut started = Vec::new();
             let mut placed: Vec<(String, Option<String>)> = Vec::new();
             let mut lines = Vec::new();
@@ -2113,7 +2126,7 @@ impl Spawner {
                 let place_note = format!(" ({})", plan.placements[k].line());
                 if let Some(e) = &refused {
                     (self.log)(&format!("subagent {id} did not start: {e}"));
-                    lines.push(format!("- {id}: did not start ({e}){place_note}"));
+                    lines.push(format!("- {title}: did not start ({e}){place_note}"));
                     if plan.queued.contains(id) {
                         break 'task;
                     }
@@ -2132,7 +2145,7 @@ impl Spawner {
                                     id: id.clone(),
                                     error: error.clone(),
                                 });
-                                lines.push(format!("- {id}: did not start ({error}){place_note}"));
+                                lines.push(format!("- {title}: did not start ({error}){place_note}"));
                                 break 'task;
                             }
                         };
@@ -2182,7 +2195,7 @@ impl Spawner {
                         }
                     };
                     lines.push(format!(
-                        "- {id}: queued, #{line_no} in line ({cap}; {how}){place_note}{login_note}"
+                        "- {title}: queued, #{line_no} in line ({cap}; {how}){place_note}{login_note}"
                     ));
                     break 'task;
                 }
@@ -2299,7 +2312,7 @@ impl Spawner {
                     Ok(note) => {
                         started.push(id.clone());
                         placed.push((id.clone(), sub_peer.clone()));
-                        lines.push(format!("- {id}: {note}{here_note}"));
+                        lines.push(format!("- {title}: {note}{here_note}"));
                     }
                     Err(e) => {
                         (self.log)(&format!("subagent {id} did not start: {e}"));
@@ -2307,7 +2320,7 @@ impl Spawner {
                             id: id.clone(),
                             error: e.clone(),
                         });
-                        lines.push(format!("- {id}: did not start ({e}){here_note}"));
+                        lines.push(format!("- {title}: did not start ({e}){here_note}"));
                     }
                 }
             }
@@ -2377,7 +2390,7 @@ impl Spawner {
             .map(|n| format!("\nDirectory: {n}."))
             .unwrap_or_default();
         Ok(format!(
-            "{}{head}{dir_note}\n{}\nTell the user only what these lines say about workspaces. Write the user text this turn (your reply or send) that says in a line each what you started: Home shows each one only as a chip beside your words, and a spawn turn with no text gets a [no text] note. Name each one by its work (\"the Shift+Enter fix\"), not its id: its chip already links its chat. Each one's report reaches you as a message, \"[id] report\", when it finishes; never wait or poll for them. tell(id, message) sends one more instructions.",
+            "{}{head}{dir_note}\n{}\nTell the user only what these lines say about workspaces. Write one line for each thing you started, naming it by its short workspace or tab title with its cmux://workspace/ws_… or cmux://tab/tab_… link. Do not mention synthetic chips or internal ids. A report reaches Chief as internal context. tell(id, message) sends one more instruction.",
             routed_note.map(|n| format!("{n}\n")).unwrap_or_default(),
             lines.join("\n")
         ))
@@ -2609,7 +2622,7 @@ impl Orchestrator for Spawner {
                 view,
             );
         }
-        let status = starting_status(&plan);
+        let status = starting_status(&plan, &tasks);
         let worker = self.clone();
         let plan_for_failure = plan.clone();
         let plan_on_thread_error = plan.clone();
@@ -3142,9 +3155,10 @@ mod tests {
             sizes: vec![None, None],
             placements: Vec::new(),
         };
-        let started = starting_status(&plan);
+        let tasks = vec!["Title: New Tab layout shift".into(), "Title: Fix login".into()];
+        let started = starting_status(&plan, &tasks);
         assert!(
-            started.starts_with("Starting a1, a2. Queued a2 (#1 in line)"),
+            started.starts_with("Starting New Tab layout shift, Fix login. Queued Fix login (#1 in line)"),
             "{started}"
         );
         assert!(started.contains("never wait or poll"), "{started}");
