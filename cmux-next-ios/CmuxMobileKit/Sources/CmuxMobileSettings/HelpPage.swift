@@ -48,10 +48,6 @@ struct HelpPage: View {
                 LinkRow("Help center", symbol: "questionmark.circle", url: "https://cmux.com/next/docs")
                 // The Mac's Help links (menu bar and Help menu).
                 LinkRow("Troubleshooting and Support", symbol: "lifepreserver", url: "https://cmux.com/support")
-                // The new-issue page, not the Mac's prefilled bug report form: that form requires a macOS
-                // version, a Mac chip and an install method, none of which an iPhone report has.
-                LinkRow("Send feedback", symbol: "envelope", url: "https://github.com/manaflow-ai/cmux/issues/new")
-                    .accessibilityIdentifier("settings.sendFeedback")
             }
             Section {
                 DiagnosticsSharingRow()

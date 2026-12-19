@@ -728,6 +728,118 @@
         "ko": {"stringUnit": {"state": "translated", "value": "열린 탭을 포함해 모든 브라우저 탭에 적용됩니다. \"Open on %@\" 또는 \"Mirror from Mac\"으로 옮긴 탭은 그대로 유지됩니다."}},
         "ja": {"stringUnit": {"state": "translated", "value": "開いているタブを含め、すべてのブラウザタブに適用されます。「Open on %@」または「Mirror from Mac」で移したタブはそのままです。"}}
       }
+    },
+    "mobile.feedback.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Send feedback"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Feedback senden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoyer des commentaires"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إرسال ملاحظات"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Enviar comentarios"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "傳送回饋"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "发送反馈"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "피드백 보내기"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フィードバックを送信"}}
+      }
+    },
+    "mobile.feedback.replyEmail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Reply email"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Antwort-E-Mail"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "E-mail de réponse"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "بريد الرد الإلكتروني"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Correo de respuesta"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "回覆電子郵件"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "回复邮箱"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "답장 이메일"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "返信用メール"}}
+      }
+    },
+    "mobile.feedback.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Tell us what you think"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Was denkst du?"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Dites-nous ce que vous en pensez"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أخبرنا برأيك"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cuéntanos qué piensas"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "告訴我們你的想法"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "告诉我们你的想法"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "의견을 들려주세요"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ご意見をお聞かせください"}}
+      }
+    },
+    "mobile.feedback.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your feedback is sent to cmux with this app’s version."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Feedback wird zusammen mit der Version dieser App an cmux gesendet."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vos commentaires sont envoyés à cmux avec la version de cette app."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تُرسل ملاحظاتك إلى cmux مع إصدار هذا التطبيق."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tus comentarios se envían a cmux con la versión de esta app."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的回饋會連同此 App 的版本傳送給 cmux。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的反馈会连同此 App 的版本发送给 cmux。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "피드백은 이 앱의 버전 정보와 함께 cmux로 전송됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フィードバックはこのアプリのバージョンとともに cmux に送信されます。"}}
+      }
+    },
+    "mobile.feedback.sending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sending…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Wird gesendet…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoi…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ الإرسال…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Enviando…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在傳送…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在发送…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "보내는 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "送信中…"}}
+      }
+    },
+    "mobile.feedback.sent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Feedback sent. Thanks for helping improve cmux."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Feedback gesendet. Danke, dass du cmux verbesserst."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Commentaires envoyés. Merci de contribuer à améliorer cmux."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم إرسال الملاحظات. شكرًا لمساعدتك في تحسين cmux."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Comentarios enviados. Gracias por ayudar a mejorar cmux."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "回饋已傳送。感謝你協助改善 cmux。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "反馈已发送。感谢你帮助改进 cmux。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "피드백을 보냈습니다. cmux 개선에 도움을 주셔서 감사합니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フィードバックを送信しました。cmux の改善にご協力いただきありがとうございます。"}}
+      }
+    },
+    "mobile.feedback.error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t send feedback. Check your connection and try again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Feedback konnte nicht gesendet werden. Prüfe deine Verbindung und versuche es erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible d’envoyer les commentaires. Vérifiez votre connexion et réessayez."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر إرسال الملاحظات. تحقّق من اتصالك وحاول مجددًا."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se pudieron enviar los comentarios. Comprueba la conexión y vuelve a intentarlo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法傳送回饋。請檢查連線後再試一次。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法发送反馈。请检查连接后重试。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "피드백을 보내지 못했습니다. 연결을 확인하고 다시 시도하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フィードバックを送信できませんでした。接続を確認してもう一度お試しください。"}}
+      }
+    },
+    "mobile.feedback.send": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Send feedback"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Feedback senden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoyer des commentaires"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إرسال ملاحظات"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Enviar comentarios"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "傳送回饋"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "发送反馈"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "피드백 보내기"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フィードバックを送信"}}
+      }
     }
   },
   "version": "1.0"

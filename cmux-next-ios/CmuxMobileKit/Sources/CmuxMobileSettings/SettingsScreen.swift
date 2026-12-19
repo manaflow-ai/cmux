@@ -201,7 +201,14 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                 }
                 Section {
-                    // Help, Troubleshooting and Support, Send feedback, Diagnostics and Copy Logs: one nested page.
+                    FeedbackComposer(email: auth.user?.email)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 12, trailing: 16))
+                        .listRowBackground(Color.clear)
+                } header: {
+                    Text(String(localized: "mobile.feedback.title", defaultValue: "Send feedback", bundle: .module))
+                }
+                Section {
+                    // Help, Troubleshooting and Support, Diagnostics and Copy Logs: one nested page.
                     NavigationLink(value: SettingsRoute.help) {
                         tileLabel("Help", SettingsSearchIndex.help)
                     }
