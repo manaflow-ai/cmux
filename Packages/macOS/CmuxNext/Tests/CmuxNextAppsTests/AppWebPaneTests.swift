@@ -110,6 +110,7 @@ struct AppWebPaneTests {
     /// A custom web pane gets the documented global before its own page code runs. The call still
     /// takes the page's app namespace and returns the supervisor's value unchanged.
     @Test func aWebPaneExposesTheDocumentedCmuxCallGlobal() async throws {
+        #expect(AppWebPaneProvider.globalCallScript.contains("let nextID = \(AppWebPaneProvider.globalCallFirstID)"))
         let package = try Self.package(entry: "index.html")
         defer { try? FileManager.default.removeItem(at: package) }
         let transport = Transport()
