@@ -262,7 +262,8 @@ struct RemoteLayerPaneFencesTests {
 
     @Test func aSessionSendsFencedSizesToAHelperThatNamesAFenceServiceAndPlacesItsPicture() async throws {
         let launcher = RemoteLayerPaneSessionTests.StandInLauncher()
-        let session = RemoteLayerPaneSession(source: RemoteLayerPaneSessionTests.source, launcher: launcher)
+        // A manual clock: a fence's 50 ms answer deadline cannot lapse while a busy test host runs the stand-in helper.
+        let session = RemoteLayerPaneSession(source: RemoteLayerPaneSessionTests.source, launcher: launcher, clock: ManualClock())
         let window = RemoteLayerPaneSessionTests.host(session)
         try await RemoteLayerPaneSessionTests.until { launcher.helpers.count == 1 }
         let helper = try #require(launcher.helpers.first)
