@@ -13,29 +13,20 @@ import { fieldGrowthMotion, type FieldGrowthArm } from "./fieldGrowth.experiment
 // field lays out at its natural height (markdownField.css: auto, up to its cap); when an edit
 // changes that height, this draws the field from the height it showed to the new one on the snap
 // spring, at rest in 60 ms (fieldGrowth.experiment.ts arms; Leo 2026-11-23: "one good motion and
-// feeling nigh instant"). It starts in the edit's own task, before the frame's layout and
-// observers, so the first frame still draws the old height, and tells the transcript
-// (fieldGrowthEvent.ts): it takes the end height into its room in one render and moves its rows
-// home on the same curve and clock, on the compositor, with no render per frame.
+// feeling nigh instant"). A tile starts in the edit, a line in the field's resize observer.
+// The transcript reserves the end height once and derives its offset from the height the
+// field actually draws in each layout, with no render per frame (fieldGrowthEvent.ts).
 //
-// Where the text rides: on the field's bottom edge, which never moves (the dock grows upward from it,
-// and the controls stand on it: composerLocation.css). Every line, the caret's and each attachment's
-// tile is drawn at its final place on the screen from the move's first frame, and only the top edge
-// glides, uncovering the top line as it rises or covering it as it falls (Leo 2026-11-22: "the caret
-// gets shot down past the composer as it goes" and "deleting attachments make the composer
-// AND the text jump in a layout shift instead of a smooth motion"). A growth holds the text's
-// end on the bottom edge by its scroll (`holdBottom`). Its top used to ride the moving top edge
-// instead: the new line, and the caret on it, came in below the field's bottom for the spring's
-// length (11 px out for two frames in Chromium, composer-caret-frames.browser.test.ts). A shrink
-// rides the top edge: what is left of the text sits above what went (a deleted line, a removed
-// attachment), so it moves with the top edge on the spring, and the field never shows less than
-// its text meanwhile. Padding the shrink's top to hold the bottom edge instead drew all of the
-// text that is left one removed height down in the first frame (25 px for an attachment,
-// composer-geometry-stable.test.ts).
+// The dock grows up from a fixed bottom edge (composerLocation.css). Keep the last line
+// and its caret on that edge as the field opens. Anchoring them to the top instead put the
+// new caret outside the field for two frames (composer-caret-frames.browser.test.ts).
+// When a line or an attachment goes away, keep the surviving text on the moving top edge.
+// Aligning it to the bottom immediately would drop it by the removed height on the first
+// frame (composer-geometry-stable.test.ts).
 // A growth that reaches the field's cap keeps the caret in view on every frame (caretInView.ts).
 //
 // A field whose top edge stays put instead (New Tab's, which grows downward from a fixed top:
-// `--acpmux-field-grows: down` in newtab/screen.css) holds its text on that top edge (`holdTop`), so
+// `--acpmux-field-grows: down` in newtab/screen.css) holds its text on that top edge (`holdText`), so
 // its text never moves on the screen either.
 //
 // A move to a height the text fits draws no scrollbar thumb (scrollers.ts SETTLING_SCROLLER_ATTRIBUTE):
@@ -76,56 +67,40 @@ function tileArm(arm: FieldGrowthArm): FieldGrowthArm {
 }
 
 type Motion = {
-  /** The running animation; replaced, at the same time on the same curve, when an edit keeps its end. */
   animation: Animation;
-  keyframes: Keyframe[];
-  timing: KeyframeAnimationOptions;
   /** The height it lands on (px). */
   to: number;
   /** When it lands (performance.now). */
   end: number;
   /** The caret stays in view on each frame (caretInView); else the text keeps its end on the bottom edge. */
   reveal: boolean;
-  /** The text holds the field's top edge (a shrink, New Tab's growth), else its bottom. */
-  holdsTop: boolean;
   /** An attachment's move (`tileArm`); a retarget keeps its curve. */
   tile: boolean;
   /** The text's own size changes while it moves (a rewrap): retarget. */
   observer: ResizeObserver | undefined;
   /** Stops watching the motion gate (`watchMotionGate`). */
   unwatch: () => void;
-  /** Stops holding the text on its edge (`holdBottom`, `holdTop`); nothing for a reveal. */
+  /** Stops holding the text on its edge (`holdText`); nothing for a reveal. */
   release: () => void;
   /** Another clock plays it (a send's collapse claimed by the transcript): a same-end call leaves it. */
   ridden?: boolean;
 };
 
-/** While a growth holds the text's end on the field's bottom edge, keeps the field scrolled to its
- *  end. As the field grows the engine clamps its scroll by as much, so the text's end stays put; the
- *  engine's own caret reveal at each key typed while the field still moves (ProseMirror's
- *  handleScrollToSelection is held off, the engine's is not) cannot scroll it elsewhere: a scroll
- *  event runs in the frame's steps before paint, so the reset lands in the frame it would have
- *  drawn. Mid-move the text fits the height it lands on, so the person's own scroll has nowhere to
- *  go. */
-function holdBottom(field: HTMLElement): () => void {
-  const hold = () => {
-    const end = field.scrollHeight - field.clientHeight;
-    if (Math.abs(field.scrollTop - end) > 0.5) field.scrollTop = end;
+/** The field's height is the only animation. While the draft fits its destination, clip it to
+ *  the moving field and let layout pin it to the fixed edge. A second animation on the editor,
+ *  even given the same startTime, could start a frame late in WebKit. Clipping also prevents the
+ *  browser's caret reveal from scrolling the shorter box between frames. */
+function holdText(field: HTMLElement, top: boolean): () => void {
+  const reset = () => {
+    if (field.scrollTop) field.scrollTop = 0;
   };
-  hold();
-  field.addEventListener("scroll", hold, { passive: true });
-  return () => field.removeEventListener("scroll", hold);
-}
-
-/** While a growth on a field that grows downward holds its text on the fixed top edge, keeps the
- *  field scrolled to its top (the engine's caret reveal in the shorter box would scroll it). */
-function holdTop(field: HTMLElement): () => void {
-  const hold = () => {
-    if (field.scrollTop !== 0) field.scrollTop = 0;
+  reset();
+  field.addEventListener("scroll", reset);
+  field.setAttribute("data-growth-edge", top ? "top" : "bottom");
+  return () => {
+    field.removeEventListener("scroll", reset);
+    field.removeAttribute("data-growth-edge");
   };
-  hold();
-  field.addEventListener("scroll", hold, { passive: true });
-  return () => field.removeEventListener("scroll", hold);
 }
 
 /** Calls `still` when the motion gate of `field`'s page leaves full motion while a growth runs: the
@@ -152,11 +127,21 @@ function watchMotionGate(field: HTMLElement, still: () => void): () => void {
 /** The motion running on each field (`.acpmux-md-field`), read by caretInView. */
 const moving = new WeakMap<HTMLElement, Motion>();
 
-/** Whether `scroller`'s move holds its text on the bottom edge now: the caret's own reveal waits for
+/** Whether layout holds the text on an edge of `scroller`: the caret's own reveal waits for
  *  it to land (the text is already where it lands). */
 export function growthHoldsText(scroller: HTMLElement): boolean {
   const motion = moving.get(scroller);
   return motion !== undefined && !motion.reveal;
+}
+
+/** Puts back the effect `follow` took off `animation` to read the field's natural height, on the clock
+ *  it ran on. An animation with no effect is finished: it holds its current time and drops its start
+ *  time, so given its effect back it played on from a new start resolved a frame later. Each same-end
+ *  call mid-move (a tile's render, a key on the same line) drew one still frame: the composer rose
+ *  15.9 px, held a frame, then rose 85 px more (oneMotion.ts `restart`, composer-moves-as-one). */
+function reattach(animation: Animation, effect: AnimationEffect | null, startTime: CSSNumberish | null): void {
+  animation.effect = effect;
+  if (startTime !== null && animation.startTime !== startTime) animation.startTime = startTime;
 }
 
 /** Keyframes and timing of a move from `from` to `to` px on `arm`, over at most `remaining` ms. */
@@ -167,9 +152,14 @@ function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?:
     // The spring sampled as height keyframes (linearly interpolated), so every engine runs it the
     // same, with no `linear()` easing (WebKit before Safari 17.2 has none).
     const { durationMs, progress } = springCurve(spring);
+    // Do not leave a subpixel tail between two painted frames. WebKit can sample the last spring
+    // segment just before its final keyframe, paint a still frame, then paint the remaining tail as
+    // a second move. Holding the target for the final fifth of the sampled curve keeps the last
+    // visible step part of the same motion while preserving the spring's settled endpoint.
+    const settled = progress.map((value, index) => (index >= progress.length - 5 ? 1 : value));
     return {
-      progress,
-      keyframes: progress.map((value) => frame(from + (to - from) * value)),
+      progress: settled,
+      keyframes: settled.map((value) => frame(from + (to - from) * value)),
       // A retarget keeps the motion's end, but never runs longer than the arm's own move.
       duration: remaining === undefined ? durationMs : Math.max(remaining, Math.min(MOTION_MS.quick, durationMs)),
       easing: "linear",
@@ -194,11 +184,33 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // ends in the rAF of the frame after it: a later resize (a window rewrap) is not an edit's growth.
       let editWaitingForResize = false;
       let editWait = 0;
+      // Several ProseMirror transactions can arrive while the field is still moving. Defer
+      // text-only retargets until the next frame so an active animation never gets replaced twice
+      // before the browser paints. Attachments and outside values stay synchronous because their
+      // first-frame geometry belongs to their own transaction.
+      let movingRetargetWait = 0;
+      let movingRetargetGeneration = 0;
       const endEditWait = () => {
         editWaitingForResize = false;
         if (scroller) markGrowthPending(scroller, false);
         if (editWait) cancelAnimationFrame(editWait);
         editWait = 0;
+      };
+      const deferMovingRetarget = () => {
+        const seen = ++movingRetargetGeneration;
+        if (movingRetargetWait || typeof requestAnimationFrame !== "function") return;
+        movingRetargetWait = requestAnimationFrame(() => {
+          movingRetargetWait = 0;
+          if (seen !== movingRetargetGeneration) {
+            deferMovingRetarget();
+            return;
+          }
+          const field = scroller;
+          // The old move may have landed before this frame. The edit was observed while it was
+          // running, so the rest observer intentionally ignored it. Re-read once even when the
+          // animation has just gone away so the final target cannot be lost.
+          if (field) follow(undefined, false);
+        });
       };
       // The height the field last drew at rest, kept as it changes for any reason (a rewrap, the
       // window's cap) by the field's own observer, which delivers after the edit that changes it.
@@ -266,7 +278,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           const measured = entry?.target === field ? field.getBoundingClientRect().height : undefined;
           if (editWaitingForResize && measured !== undefined) {
             endEditWait();
-            follow(measured);
+            follow(measured, false, true);
           } else if (measured !== undefined) {
             shown = measured;
           }
@@ -312,6 +324,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
       const land = (field: HTMLElement) => {
         const motion = moving.get(field);
         if (!motion) return;
+        dropHold();
         moving.delete(field);
         unsettle(field);
         motion.observer?.disconnect();
@@ -319,11 +332,11 @@ export function fieldGrowth(external: () => boolean): Plugin {
         motion.release();
         motion.animation.cancel();
       };
-      /** Runs `motion` as `animation`, and lets the field rest when it ends. */
-      const run = (field: HTMLElement, motion: Motion, animation: Animation) => {
-        motion.animation = animation;
+      const run = (field: HTMLElement, motion: Motion) => {
+        const { animation } = motion;
         const done = () => {
-          if (moving.get(field) !== motion || motion.animation !== animation) return;
+          if (moving.get(field) !== motion) return;
+          dropHold();
           moving.delete(field);
           unsettle(field);
           motion.observer?.disconnect();
@@ -344,24 +357,42 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // serializes a length to six significant digits ("237.3828125px" reads "237.383px"), so a string
       // compare never matched a mid-motion height and the field kept it for good, tall and empty after a
       // long paste was cleared (cmux#75373).
-      let held: { field: HTMLElement; height: string; frame: number } | undefined;
+      let held: { field: HTMLElement; height: string; prior: string; frame: number } | undefined;
       /** Drops the one-frame hold now, unless something else set the field's height since. */
       const dropHold = () => {
         const hold = held;
         if (!hold) return;
         held = undefined;
         cancelAnimationFrame(hold.frame);
-        if (hold.field.style.height === hold.height) hold.field.style.removeProperty("height");
+        if (hold.field.style.height === hold.height) hold.field.style.height = hold.prior;
       };
       const holdFirstFrame = (field: HTMLElement, height: number) => {
         dropHold();
+        const prior = field.style.height;
         field.style.height = `${height}px`;
-        held = { field, height: field.style.height, frame: requestAnimationFrame(dropHold) };
+        held = { field, prior, height: field.style.height, frame: requestAnimationFrame(dropHold) };
+      };
+      /**
+       * Reads the field's natural box height without taking the running effect off it. The scroll
+       * height is independent of the animated client height, and the max-height clamp is the only
+       * other limit on this box. This is used to recognize an unchanged target before the precise
+       * detach-and-measure path. Detaching an unchanged effect can leave WebKit or Chromium with a
+       * still painted frame when it is reattached, which is a second motion to the one-motion judge.
+       */
+      const naturalHeight = (field: HTMLElement): number => {
+        const maxHeight = Number.parseFloat(getComputedStyle(field).maxHeight);
+        const contentHeight = field.scrollHeight;
+        return Number.isFinite(maxHeight) ? Math.min(contentHeight, maxHeight) : contentHeight;
       };
       const follow = (measuredTo?: number, tile = false, afterLayout = false) => {
         const field = scroller;
         if (!field) return;
         const running = moving.get(field);
+        // A retarget replaces the running effect before the next paint. Holding the field's
+        // current height here would add a visible still frame between the old and new effects
+        // (the attachment path's second shape read), which the one-motion judge correctly sees
+        // as a restart. The hold remains for a move first started by a post-layout observer.
+        const retargeting = running !== undefined;
         // Where the field is drawn now: mid-motion, the motion's height this frame.
         const from = running ? field.getBoundingClientRect().height : shown;
         // A hold from an earlier call is drawn in `from`; every read of the field's natural height below
@@ -369,20 +400,32 @@ export function fieldGrowth(external: () => boolean): Plugin {
         dropHold();
         // Its natural height, with no motion on it. Taller for that read, the field would clamp its
         // scroll to the taller box's end: the scroll it draws with is kept.
-        if (running?.ridden) {
-          // A collapse the transcript plays on the send's clock: a call that ends where it lands (a second
-          // transaction of the clear) leaves it riding. Replayed on its own clock it drew the tall field
-          // again during the rows' glide and collapsed after them. Read with its effect off, kept paused.
-          const effect = running.animation.effect;
-          running.animation.effect = null;
-          const natural = measuredTo ?? field.getBoundingClientRect().height;
-          running.animation.effect = effect;
-          if (Math.abs(natural - running.to) < 0.5) return;
-        }
-        const started = running?.animation.startTime ?? null;
         const scrolled = field.scrollTop;
-        running?.animation.cancel();
+        const outside = external();
+        const full = arm !== "instant" && motionMode(field.ownerDocument) === "full";
+        const moves = full && !outside;
+        // A running animation already owns this target. Keep its effect attached when the independent
+        // scroll-height read agrees, since removing and restoring the effect can cost one painted
+        // frame even when no retarget is needed. The precise read below is reserved for a changed
+        // target, where a new animation must start from the height drawn on this frame.
+        if (running && measuredTo === undefined) {
+          const target = naturalHeight(field);
+          if ((running.ridden || moves) && Math.abs(target - running.to) < 0.5) {
+            shown = target;
+            field.scrollTop = running.reveal ? scrolled : 0;
+            return;
+          }
+        }
+        // Measure with the effect detached. A second keystroke on the same line must leave the
+        // original Animation intact, including its listeners and the transcript following it.
+        const effect = running?.animation.effect;
+        const startTime = running?.animation.startTime ?? null;
+        if (running) running.animation.effect = null;
         const to = measuredTo ?? field.getBoundingClientRect().height;
+        if (running?.ridden && Math.abs(to - running.to) < 0.5) {
+          reattach(running.animation, effect ?? null, startTime);
+          return;
+        }
         shown = to;
         // The rects include the composer's density zoom; line height and keyframes are in its CSS pixels. Unscaled, a
         // zoomed composer (every density but Default) animated toward the wrong height and jumped at the end.
@@ -391,20 +434,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const scale = cssHeight > 0 && to > 0 ? to / cssHeight : 1;
         // Read before the same-end path: an edit after motion went off (or a value set from outside)
         // lands a running growth instead of playing it on.
-        const outside = external();
-        const full = arm !== "instant" && motionMode(field.ownerDocument) === "full";
-        const moves = full && !outside;
         if (running && moves && Math.abs(to - running.to) < 0.5) {
-          // The same end (a second edit on the same line, the text's observer's first call): the
-          // motion goes on where it was, on the same curve and clock. A started animation given its
-          // start time runs from the next frame; left pending it would hold a frame still.
-          const again = field.animate(running.keyframes, running.timing);
-          if (started !== null) again.startTime = started;
-          // A reveal keeps the scroll it drew with; a growth that holds the text's end keeps it at the
-          // end (`holdBottom` runs on the scroll this sets); a shrink or a downward growth, its top.
-          field.scrollTop = running.reveal ? scrolled : running.holdsTop ? 0 : field.scrollHeight - field.clientHeight;
-          run(field, running, again);
-          if (afterLayout) holdFirstFrame(field, from / scale);
+          reattach(running.animation, effect ?? null, startTime);
+          field.scrollTop = running.reveal ? scrolled : 0;
+          if (afterLayout && !retargeting) holdFirstFrame(field, from / scale);
           return;
         }
         if (running) land(field);
@@ -433,9 +466,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         );
         const timing = { duration, easing };
         const animation = field.animate(keyframes, timing);
-        // Started now on the document's clock, not left pending: WebKit holds a pending animation a
-        // few frames, which the rows' move (VirtualTranscript) would run ahead of. A retarget moves
-        // on in the next frame from where the field is drawn.
+        // Retarget from the drawn height on this frame of the document timeline.
         const timeline = field.ownerDocument.timeline?.currentTime;
         if (typeof timeline === "number") animation.startTime = timeline;
         if (running && reveal) field.scrollTop = scrolled;
@@ -462,18 +493,13 @@ export function fieldGrowth(external: () => boolean): Plugin {
             : undefined;
         const motion: Motion = {
           animation,
-          keyframes,
-          timing,
           to,
           end: now + duration,
           reveal,
-          holdsTop,
           tile: tileMove,
           observer,
           unwatch: watchMotionGate(field, () => land(field)),
-          // The text fits the height it lands on: a growth holds its end on the bottom edge by the scroll,
-          // which reaches 0 as the field lands; a shrink (and New Tab's growth) holds it on the top.
-          release: reveal ? () => {} : holdsTop ? holdTop(field) : holdBottom(field),
+          release: reveal ? () => {} : holdText(field, holdsTop),
         };
         moving.set(field, motion);
         // Read at the end height above: the text fits the field it lands on, so no thumb meanwhile.
@@ -481,13 +507,14 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // A mark the edit's own frame left (the draft a line over the motion's height, composerScrollLane.ts
         // flashThumbOnLength, told before this) is the motion's too: the draft fits where it lands.
         if (!capped) unmarkScrolling(field);
-        run(field, motion, animation);
-        if (afterLayout) holdFirstFrame(field, from / scale);
+        run(field, motion);
+        if (afterLayout && !retargeting) holdFirstFrame(field, from / scale);
         observer?.observe(view.dom);
-        // The transcript takes the end height into its room now and moves its rows on this curve.
+        // Give the dock both endpoints and the identity of the animation it follows.
         let claimed = !outside;
         if (outside) motion.ridden = true;
         const detail: FieldGrowthDetail = {
+          from,
           to,
           easing,
           duration,
@@ -521,14 +548,16 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // Keep the synchronous path for engines without ResizeObserver; the observer is the
           // signal that makes the deferred path safe on supported engines.
           const immediate =
-            newTile ||
-            external() ||
-            moving.has(scroller!) ||
-            restObserver === undefined ||
-            typeof requestAnimationFrame !== "function";
+            newTile || external() || restObserver === undefined || typeof requestAnimationFrame !== "function";
           if (immediate) {
             endEditWait();
             follow(undefined, newTile);
+            observeTiles();
+            return;
+          }
+          if (moving.has(scroller!)) {
+            endEditWait();
+            deferMovingRetarget();
             observeTiles();
             return;
           }
@@ -548,6 +577,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
           view.dom.removeEventListener(TILE_SHAPE_EVENT, shaped);
           tileObserver?.disconnect();
           tileMutations?.disconnect();
+          if (movingRetargetWait) cancelAnimationFrame(movingRetargetWait);
+          movingRetargetWait = 0;
+          movingRetargetGeneration++;
           endEditWait();
           restObserver?.disconnect();
           dropHold();
