@@ -223,6 +223,43 @@ fn a_no_is_reused_for_a_burst_only_so_a_name_that_starts_resolving_routes_the_ne
     assert_eq!(hung.reused("coderouter.cmux.internal", now + Duration::from_secs(11)), None);
 }
 
+/// A machine the provider gave no edge rule (`CMUX_EDGE_RULE='none'`) asks for its route once and
+/// answers at once; unset, `pending` or a rule keeps the wait (production move-to-cloud probe
+/// 2026-12-04: 20 s of a 22.8 s first reply waited for a rule that was never coming).
+#[test]
+fn a_machine_told_no_rule_is_coming_does_not_wait_for_one() {
+    let env = "export ANTHROPIC_API_KEY='x'\nexport CMUX_EDGE_RULE='none'\n";
+    assert!(edge_rule_refused(env));
+    assert!(!edge_rule_refused("export CMUX_EDGE_RULE='pending'\n"));
+    assert!(!edge_rule_refused("export CMUX_EDGE_RULE='gateway'\n"));
+    assert!(!edge_rule_refused("export OTHER='none'\n"));
+    assert!(!edge_rule_refused(""));
+    assert!(!edge_rule_refused("CMUX_EDGE_RULE=none\n"));
+    // The newest declaration wins.
+    assert!(!edge_rule_refused("export CMUX_EDGE_RULE='none'\nexport CMUX_EDGE_RULE='gateway'\n"));
+
+    assert_eq!(wait_unless_refused(ROUTE_WAIT, true), Duration::ZERO);
+    assert_eq!(wait_unless_refused(ROUTE_WAIT, false), ROUTE_WAIT);
+
+    // Refused: one lookup, no sleep.
+    use std::cell::Cell;
+    let hosts = vec!["coderouter.cmux.internal".to_owned()];
+    let asked = Cell::new(0);
+    let slept = Cell::new(false);
+    assert!(!arrives_within(
+        &hosts,
+        wait_unless_refused(ROUTE_WAIT, true),
+        |_| {
+            asked.set(asked.get() + 1);
+            false
+        },
+        |_| slept.set(true),
+        || Duration::ZERO
+    ));
+    assert_eq!(asked.get(), 1);
+    assert!(!slept.get());
+}
+
 /// The young machine's route wait is spent once per machine: a turn that fails after it waits for
 /// what is left, then none (app-chat-production 2026-11-27: the moved chat's "has no model route"
 /// took 20.8 s, a fresh 20 s wait minutes after the machine's route was first found missing).
