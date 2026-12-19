@@ -203,6 +203,27 @@ for name, given, known in (("content", WANTED_CONTENTS, CONTENTS), ("transition"
         raise SystemExit(f"split-scale: unknown {name} {bad}; use {','.join(known)}")
 if any(s not in (1, 4, 9) for s in SPLITS):
     raise SystemExit("split-scale: --splits takes 1, 4 and 9 (a 1 x 1, 2 x 2 or 3 x 3 grid)")
+def arm_tunables(arm_name, arm_env, mkdtemp=tempfile.mkdtemp):
+    """`tunable.KEY=VALUE` in an arm is a Debug Settings value, not an env var: the arm's build reads it from its own
+    debug-tunables.json (CMUX_NEXT_DEBUG_TUNABLES_FILE, the file bench_power.py writes), e.g.
+    snapclose:tunable.motion.pane.variant=snap. A value that is not JSON is a string. Returns the arm's env."""
+    env, tunables = {}, {}
+    for name, raw in arm_env.items():
+        if not name.startswith("tunable."):
+            env[name] = raw
+            continue
+        try:
+            tunables[name[len("tunable."):]] = json.loads(raw)
+        except ValueError:
+            tunables[name[len("tunable."):]] = raw
+    if tunables:
+        path = os.path.join(mkdtemp(prefix=f"split-scale-{arm_name}-"), "debug-tunables.json")
+        with open(path, "w") as f:
+            json.dump({"version": 1, "values": tunables}, f)
+        env["CMUX_NEXT_DEBUG_TUNABLES_FILE"] = path
+    return env
+
+
 DIAG_ARMS = []
 DIAG_SCOPES = {}  # arm name -> (cell, transitions) when the arm names its own; else --diag-cell/--diag-transitions
 for spec in opts.diag_arm:
@@ -219,6 +240,7 @@ for spec in opts.diag_arm:
         arm_env[name.strip()] = value
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", arm_name) or arm_name == "control" or not arm_env:
         parser.error(f"--diag-arm {spec!r}: a name ([A-Za-z0-9_.-], not 'control') and at least one ENV=VALUE")
+    arm_env = arm_tunables(arm_name, arm_env)
     DIAG_ARMS.append((arm_name, arm_env))
 DIAG_CELL = re.fullmatch(r"s([149])-([a-z]+)-w(\d+)", opts.diag_cell)
 DIAG_TRANSITIONS = [t.strip() for t in opts.diag_transitions.split(",") if t.strip()]
