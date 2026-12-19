@@ -69,10 +69,12 @@ nonisolated extension ScreenRecording {
     }
 
     func makeFilter(content: SCShareableContent, windowNumber: CGWindowID, excluded: Set<CGWindowID>) throws -> SCContentFilter {
-        guard let target = content.windows.first(where: { $0.windowID == windowNumber }) else {
-            throw Failure(description: "ScreenCaptureKit lists no window \(windowNumber) of this process")
+        guard let displayID = options.display else {
+            guard let target = content.windows.first(where: { $0.windowID == windowNumber }) else {
+                throw Failure(description: "ScreenCaptureKit lists no window \(windowNumber) of this process")
+            }
+            return SCContentFilter(desktopIndependentWindow: target)
         }
-        guard let displayID = options.display else { return SCContentFilter(desktopIndependentWindow: target) }
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw Failure(description: "ScreenCaptureKit lists no display \(displayID) for this process (\(content.displays.count) listed)")
         }
@@ -82,15 +84,19 @@ nonisolated extension ScreenRecording {
                                    exceptingWindows: content.windows.filter { excluded.contains($0.windowID) })
         }
         let own = content.windows.filter { ($0.isOnScreen ? $0.frame.intersects(display.frame) : true) && !excluded.contains($0.windowID) }
-        return SCContentFilter(display: display, including: own.isEmpty ? [target] : own)
+        if !own.isEmpty { return SCContentFilter(display: display, including: own) }
+        guard let target = content.windows.first(where: { $0.windowID == windowNumber }) else {
+            throw Failure(description: "ScreenCaptureKit lists no window \(windowNumber) of this process")
+        }
+        return SCContentFilter(display: display, including: [target])
     }
 
-    /// Per-frame security gate on `queue`: drops any frame while a newly excluded window is not yet in the stream filter.
-    func allowFrameWithCurrentExclusions() -> Bool {
+    /// Per-frame security gate on `queue`: drops frames while a newly excluded window is unapplied or queued before the updated filter took effect.
+    func allowFrameWithCurrentExclusions(at frameTime: Double) -> Bool {
         let current = CaptureExcludedWindows().windowIDs
-        let applied = state.withLock { $0.appliedExcluded }
+        let (applied, appliedAt) = state.withLock { ($0.appliedExcluded, $0.exclusionAppliedAt) }
         if current != applied { refreshExclusionsIfNeeded() }
-        return current.isSubset(of: applied)
+        return current.isSubset(of: applied) && frameTime >= appliedAt
     }
 
     func refreshExclusionsIfNeeded() {
@@ -123,8 +129,14 @@ nonisolated extension ScreenRecording {
                 let _: Bool = try await self.deadline("update the capture filter") { done in
                     handed.value.updateContentFilter(filter.value) { error in done(error.map { .failure($0) } ?? .success(true)) }
                 }
-                self.state.withLock { $0.appliedExcluded = targetExcluded }
-            } catch {}
+                let appliedAt = Double(mach_absolute_time()) * Self.secondsPerTick
+                self.state.withLock { s in
+                    if !targetExcluded.isSubset(of: s.appliedExcluded) { s.exclusionAppliedAt = appliedAt }
+                    s.appliedExcluded = targetExcluded
+                }
+            } catch {
+                self.state.withLock { $0.writeError = "filter: \(error)" }
+            }
         }
     }
 

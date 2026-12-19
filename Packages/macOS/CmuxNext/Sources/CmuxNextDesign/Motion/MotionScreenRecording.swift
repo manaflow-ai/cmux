@@ -71,6 +71,8 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         var stopError: String?
         /// Window IDs excluded in the stream's currently applied SCContentFilter.
         var appliedExcluded: Set<CGWindowID> = []
+        /// Host time (seconds) when the latest stricter SCContentFilter finished applying; frames older than this are dropped.
+        var exclusionAppliedAt: Double = 0
         /// Target window ID for rebuilding the display filter on exclusion changes.
         var targetWindow: CGWindowID = 0
         /// Coalesces concurrent updateContentFilter refreshes without timers or sleeps.
@@ -100,7 +102,7 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
     // concurrency-allow: held only to put or take the stream; no ScreenCaptureKit call runs under it.
     let streamSlot = Mutex<Handed<SCStream>?>(nil)
 
-    private static let secondsPerTick: Double = {
+    static let secondsPerTick: Double = {
         var info = mach_timebase_info_data_t()
         mach_timebase_info(&info)
         return Double(info.numer) / Double(info.denom) / 1e9
@@ -224,7 +226,7 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
             }
             return
         }
-        if options.display != nil, !allowFrameWithCurrentExclusions() {
+        if options.display != nil, !allowFrameWithCurrentExclusions(at: time) {
             state.withLock { state in
                 guard !state.ending else { return }
                 state.frames.append(Frame(time: time, status: "excluded", inMovie: false))
