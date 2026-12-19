@@ -327,13 +327,16 @@ final class ContentPagingUITests: XCTestCase {
         let draft = "echo page swipe stays in the field"
         field.typeText(draft)
         pause(0.6)
+        // What the field holds (a draft kept for the tab from an earlier run comes back with it).
+        let typed = field.value as? String ?? ""
         let editY = field.frame.midY
         mark(look, "dock-editing")
         drag(app, from: 0.7, to: 0.3, y: editY, velocity: 600, hold: 0.2)
         pause(1.0)
         let text = field.value as? String ?? ""
-        check(look, "dock-editing", isActive(app, "t-strip-zsh", title: "zsh") && keyboardUp(app) && text == draft,
-              state(app) + " keyboard=\(keyboardUp(app)) text=\(text == draft)", app)
+        let kept = text == typed && text.contains(draft)
+        check(look, "dock-editing", isActive(app, "t-strip-zsh", title: "zsh") && keyboardUp(app) && kept,
+              state(app) + " keyboard=\(keyboardUp(app)) text-kept=\(kept)", app)
         app.terminate()
     }
 
