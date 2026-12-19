@@ -268,8 +268,11 @@ public final class ChromiumWarmup {
         // about:blank placeholder and a frozen spare page, each with its renderer) for nothing. Once a
         // cmux page opened, the pages' own store keeps a spare window for the next page (CEFSpareWindow).
         let webSpare = Self.makesSpare(webTabsOpen: webTabsOpen(), webTabIntent: webTabIntent)
+        // With Chromium as the launch default, every cmux page will use the pages' store. Reserve this
+        // path before the profile exists, so the first page can join a spare made at this idle moment.
+        let pageSpare = Self.makesPageSpare(reason: reason)
         spareDeferred = !webSpare
-        guard webSpare || engine.wantsPageSpareWindow else { return }
+        guard webSpare || pageSpare || engine.wantsPageSpareWindow else { return }
         waitForIdle { [weak self] in
             guard let self else { return }
             // A page being made builds its own window: the spare waits until the pages settle
@@ -282,6 +285,10 @@ public final class ChromiumWarmup {
             }
             // One window per idle moment: the pages' spare first (a cmux page opens more often than a
             // web tab's pane); its window coming up asks for the next idle moment (`onSpareWindowNeeded`).
+            if pageSpare {
+                _ = engine.cmuxPageProfile()
+                if engine.preparePageSpareWindow() { return }
+            }
             if engine.wantsPageSpareWindow, engine.preparePageSpareWindow() { return }
             if webSpare { engine.prepareSpareWindow() }
         }
@@ -300,6 +307,9 @@ public final class ChromiumWarmup {
     /// Reasons that mean a web tab, not just Chromium: launch with Chromium as the default engine starts
     /// Chromium for agent chats and cmux pages too, so it alone makes no spare.
     nonisolated static func signalsWebTab(_ reason: Reason) -> Bool { reason != .launch }
+
+    /// Chromium's launch default means cmux pages are likely before any page has registered its profile.
+    nonisolated static func makesPageSpare(reason: Reason?) -> Bool { reason == .launch }
 
     /// Whether the spare window and its page are worth making now: a web tab is open, or one is likely.
     nonisolated static func makesSpare(webTabsOpen: Bool, webTabIntent: Bool) -> Bool { webTabsOpen || webTabIntent }
