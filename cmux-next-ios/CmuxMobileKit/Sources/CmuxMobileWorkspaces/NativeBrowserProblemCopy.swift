@@ -6,6 +6,7 @@ import SwiftUI
 /// symbol, a short title that says what happened, one sentence that says where (the Mac named
 /// once), and the action that helps most first. A pure function of the problem, so each
 /// reason's words are checked in tests (`NativeBrowserProblemCopyTests`).
+@MainActor
 struct NativeBrowserProblemCopy: Equatable {
     var symbol: String
     var title: String
