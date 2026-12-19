@@ -1564,6 +1564,7 @@ impl Brain {
             self.settings.brains.mark_ran(&harness);
         }
         if outcome.cancelled
+            || outcome.no_replay
             || outcome.error.as_deref() == Some(crate::acpmux::UNCONFIRMED)
             || outcome.reply.is_some()
             || outcome.orphan.is_some()
@@ -2136,6 +2137,9 @@ pub(super) fn cut_kind(outcome: &TurnOutcome) -> Option<Cut> {
     // Its words, not the numbers of the process detail after them (a pid of
     // 15023 or "ran 502 s" is no HTTP status).
     let error = crate::turn::error_head(outcome.error.as_deref()?);
+    if outcome.no_replay {
+        return None;
+    }
     if outcome.orphan.is_some() {
         return (error == crate::turn::CONNECTION_LOST).then_some(Cut::Link);
     }

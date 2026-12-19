@@ -64,3 +64,11 @@ fn an_uncertain_result_never_starts_an_automatic_replay() {
         }
     }
 }
+
+#[test]
+fn a_recovered_tool_failure_preserves_its_reason_without_another_cut() {
+    let mut outcome = failed("API Error: 503");
+    assert_eq!(cut_kind(&outcome), Some(Cut::Upstream));
+    outcome.no_replay = true;
+    assert_eq!(cut_kind(&outcome), None);
+}

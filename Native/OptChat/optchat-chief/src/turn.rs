@@ -499,6 +499,9 @@ pub struct TurnOutcome {
     /// not start, or its system prompt was not set): nothing ran, so running it again repeats nothing. Set only where that
     /// holds; any other failure keeps false and is never rerun for it.
     pub unstarted: bool,
+    /// A tool ran across a history gap. Even a confirmed failure (for
+    /// example, the model hitting a limit) cannot safely replay the prompt.
+    pub no_replay: bool,
 }
 
 /// The error of a turn whose acpmux connection was lost while it ran.
@@ -1086,6 +1089,7 @@ pub fn run_with_drafts(
     let mut answer_failed = false;
     let mut unconfirmed = false;
     let mut acknowledged_cancel = false;
+    let mut recorded_failure = false;
     let mut handoff_until = None;
     let mut carry_by = None;
     // When the fold ended on `turn_end` with the prompt's answer still to
@@ -1299,13 +1303,13 @@ pub fn run_with_drafts(
             TurnSignal::Changed | TurnSignal::Noted => {
                 stream_due = None;
                 // Coalescing above gives already queued receipts priority.
-                // An active tool is exempt from idle cancellation. Do
-                // not turn it into a restart orphan: a queued correction
-                // may force-close one. Keep the prompt waiter and the
-                // Stop watcher, and bound each fresh read separately.
+                // The unread tail can hold an approval or a successor
+                // to the last completed tool. Do not send a partially
+                // read job to forced adoption on a queued correction.
+                // Keep listening for Done and Stop. The wall limit and
+                // the individual read deadlines still apply.
                 if recover_by.get().is_some_and(|by| Instant::now() >= by)
-                    && fold.tool_running()
-                    && !fold.awaits_permission()
+                    && (fold.saw_tool() || interrupt.is_set())
                     && !interrupt.is_hard()
                     && last_cancel.is_none()
                     && deadline.is_none_or(|by| Instant::now() < by)
@@ -1412,6 +1416,7 @@ pub fn run_with_drafts(
                 if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));
                 }
+                recorded_failure = fold.ended().is_some_and(|e| e.error.is_some());
                 let error = receipt::error(answer, fetched);
                 unconfirmed |= error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
                 answer_failed |= unconfirmed;
@@ -1444,14 +1449,21 @@ pub fn run_with_drafts(
     // carried turn. A retryable error does not prove an earlier
     // tool had no effects. Never replay it after a history gap.
     let recorded = fold.ended().and_then(|e| e.error.as_deref());
-    if history_gap.get()
-        && fold.saw_tool()
-        && (answer_failed || recorded.is_some())
-        && !acknowledged_cancel
-        && !is_cancelled(recorded)
-        && !interrupt.is_set()
-    {
-        unconfirmed = true;
+    let no_replay = history_gap.get() && fold.saw_tool();
+    // A transport failure leaves the result in doubt. Preserve
+    // confirmed model errors and their recovery instructions, even
+    // when a harness reports its quota only in the RPC response.
+    if no_replay && !acknowledged_cancel && !is_cancelled(recorded) && !interrupt.is_set() {
+        use crate::auto_resume::{StopKind, classify_error};
+        unconfirmed |= match recorded {
+            None => answer_failed,
+            Some(e) if e == CONNECTION_LOST || is_connection_error(e) => true,
+            Some(e) if answer_failed && !recorded_failure => matches!(
+                classify_error(error_head(e)),
+                StopKind::Transient(_) | StopKind::Network(_)
+            ),
+            Some(_) => false,
+        };
     }
     // When no exit can be recovered, save the output we did see
     // before retiring the session. A live orphan can still complete,
@@ -1618,6 +1630,7 @@ pub fn run_with_drafts(
         done_draft,
         cancelled,
         unstarted: false,
+        no_replay,
         error,
         orphan,
         harness: Some(Box::new(admitted)),
@@ -1816,6 +1829,9 @@ pub fn run_after_capacity_waits(
     let mut waited = Duration::ZERO;
     let mut attempt = 0u32;
     loop {
+        if outcome.no_replay {
+            return outcome;
+        }
         let error = outcome.error.clone().unwrap_or_default();
         let Some(wait) = transient_retry_after(&error, attempt) else {
             return outcome;

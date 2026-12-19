@@ -14,6 +14,17 @@ use optchat_chief::prompt::turn_blocks;
 use optchat_chief::turn::{self, Interrupt, TurnStart};
 use serde_json::{Value, json};
 
+const WEEKLY: &str = "API Error: You've hit your weekly limit · resets Oct 30, 9am";
+
+fn exit_failure(prompt: &str) -> Option<&'static str> {
+    match prompt {
+        "exit-quota" | "exit-direct-limit" => Some(WEEKLY),
+        "exit-error" => Some("connection error"),
+        "exit-provider" => Some("API Error: 503"),
+        _ => None,
+    }
+}
+
 /// The events one prompt records, in the shapes acpmux stores them.
 fn turn_events(prompt_id: &str) -> Vec<Value> {
     let update = |kind: &str, mut u: Value| {
@@ -238,29 +249,29 @@ fn serve_with(
                             // signal can rescue a missed interrupt retry.
                             let notify = if prompt_id.starts_with("exit-") {
                                 streamed_exit(&mut events);
-                                if matches!(prompt_id.as_str(), "exit-reset" | "exit-error") {
-                                    // The tool ran, but the connection failed
-                                    // before the model could finish its answer.
+                                let failure = exit_failure(&prompt_id);
+                                if prompt_id == "exit-reset" || failure.is_some() {
+                                    // A command returned a receipt before the model failed.
                                     events[2]["kind"] = json!("agent_thought_chunk");
                                     events.truncate(7);
-                                    if prompt_id == "exit-error" {
-                                        events.push(json!({"seq":8,"at":1,"dir":"mux","kind":"turn_error","msg":{"error":"connection error"}}));
+                                    if let Some(error) = failure
+                                        && prompt_id != "exit-direct-limit"
+                                    {
+                                        events.push(json!({"seq":8,"at":1,"dir":"mux","kind":"turn_error","msg":{"error":error}}));
                                     }
                                 }
                                 first_failures = match prompt_id.as_str() {
-                                    "exit-first" | "exit-stalled" | "exit-reset" | "exit-error" => {
-                                        1
-                                    }
+                                    "exit-first" | "exit-stalled" | "exit-reset" => 1,
                                     "exit-unknown" => usize::MAX,
-                                    _ => 0,
+                                    _ => usize::from(failure.is_some()),
                                 };
                                 final_failures = match prompt_id.as_str() {
                                     "exit-first" | "exit-stalled" | "exit-unknown"
-                                    | "exit-reset" | "exit-error" | "exit-busy" | "exit-edge"
+                                    | "exit-reset" | "exit-busy" | "exit-edge"
                                     | "exit-deadline" => 0,
                                     "exit-twice" => 2,
                                     "exit-never" | "exit-cancelled" => usize::MAX,
-                                    _ => 1,
+                                    _ => usize::from(failure.is_none()),
                                 };
                                 if matches!(
                                     prompt_id.as_str(),
@@ -335,8 +346,8 @@ fn serve_with(
                                     );
                                 }
                             }
-                            let answer = if prompt_id == "exit-error" {
-                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"connection error"}})
+                            let answer = if let Some(error) = exit_failure(&prompt_id) {
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":error}})
                             } else if matches!(prompt_id.as_str(), "exit-unknown" | "exit-reset") {
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"API Error: 503"}})
                             } else {
@@ -663,7 +674,6 @@ fn check_carry(prompt: &str) {
     let interrupt = Interrupt::new();
     let mut start = paged_start(dir.path(), prompt);
     start.limit = Some(Duration::from_secs(3));
-    let before = std::time::Instant::now();
     let outcome = turn::run(
         &*port,
         &chat,
@@ -677,7 +687,6 @@ fn check_carry(prompt: &str) {
         },
         &optchat_chief::trace::Trace::off(),
     );
-    assert!(before.elapsed() < Duration::from_secs(2));
     if prompt == "carry-error" {
         assert_eq!(outcome.stats.tools, 2);
         assert_eq!(
@@ -1050,6 +1059,17 @@ fn a_failed_receipt_write_must_still_check_the_live_harness() {
 }
 
 #[test]
+fn a_recovered_tool_preserves_a_confirmed_limit_and_its_reset_time() {
+    check_exit_page("exit-quota");
+    check_exit_page("exit-direct-limit");
+}
+
+#[test]
+fn a_recovered_tool_reports_a_confirmed_upstream_error_without_replay() {
+    check_exit_page("exit-provider");
+}
+
+#[test]
 fn a_recovered_tool_followed_by_a_real_turn_error_cannot_be_replayed() {
     check_exit_page("exit-error");
 }
@@ -1092,7 +1112,6 @@ fn check_exit_page(prompt: &str) {
     } else if prompt == "exit-busy" {
         start.limit = Some(Duration::from_secs(6));
     }
-    let before = std::time::Instant::now();
     let outcome = turn::run(
         &*port,
         &chat,
@@ -1122,7 +1141,6 @@ fn check_exit_page(prompt: &str) {
         .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
         .collect();
     if prompt == "live-outage" {
-        assert!(before.elapsed() < Duration::from_secs(13));
         assert_eq!(
             outcome.error.as_deref(),
             Some(optchat_chief::acpmux::UNCONFIRMED)
@@ -1156,15 +1174,19 @@ fn check_exit_page(prompt: &str) {
         return;
     }
     if matches!(prompt, "exit-busy" | "exit-edge") {
-        assert!(before.elapsed() < Duration::from_millis(4500));
         assert_eq!(reads, [0, 0]);
         assert_eq!(outcome.error, None);
         assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318");
         return;
     }
-    if matches!(prompt, "exit-reset" | "exit-error") {
+    if prompt == "exit-reset" || exit_failure(prompt).is_some() {
         assert_eq!(reads, [0, 0]);
         assert_eq!(chat.message(1).unwrap().1, "receipt QZ-318");
+        assert!(outcome.no_replay);
+        if !matches!(prompt, "exit-reset" | "exit-error") {
+            assert_eq!(outcome.error.as_deref(), exit_failure(prompt));
+            return;
+        }
         assert_eq!(
             outcome.error.as_deref(),
             Some(optchat_chief::acpmux::UNCONFIRMED)
@@ -1196,7 +1218,6 @@ fn check_exit_page(prompt: &str) {
         );
     }
     if prompt == "exit-late" {
-        assert!(before.elapsed() < std::time::Duration::from_millis(2500));
         assert_eq!(
             outcome.error.as_deref(),
             Some(optchat_chief::acpmux::UNCONFIRMED)

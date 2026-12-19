@@ -1073,6 +1073,20 @@ fn a_failed_receipt_write_stops_the_host_for_clean_recovery() {
 
 #[test]
 fn a_correction_waits_for_a_known_live_tool_across_a_history_outage() {
+    check_blind_correction(false, false);
+}
+
+#[test]
+fn a_correction_waits_for_a_hidden_approval_during_a_history_outage() {
+    check_blind_correction(true, false);
+}
+
+#[test]
+fn a_correction_waits_for_a_hidden_successor_during_a_history_outage() {
+    check_blind_correction(false, true);
+}
+
+fn check_blind_correction(permission: bool, successor: bool) {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = settings(dir.path());
     cfg.turn_idle_limit = Some(Duration::from_millis(300));
@@ -1110,11 +1124,33 @@ fn a_correction_waits_for_a_known_live_tool_across_a_history_outage() {
         assert!(Instant::now() < end);
         drain(&mut h, Duration::from_millis(10));
     }
+    // The approval or the start of the second job is on the
+    // unread side of the cursor when the owner corrects the task.
+    if permission || successor {
+        let first = if permission {
+            json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"p9","request":{"toolCall":{"toolCallId":"update"}}}})
+        } else {
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"update","status":"completed","rawOutput":"first done"}),
+            )
+        };
+        h.agents.push_events("s1", vec![first]);
+        while optchat_chief::state::folded(&h.chat, "s1") < 3 {
+            assert!(Instant::now() < end);
+            drain(&mut h, Duration::from_millis(10));
+        }
+    }
     {
         let mut a = h.agents.inner.lock().unwrap();
         a.events_error = Some("history temporarily unavailable".into());
         a.steering = true;
         a.steer_refused = true;
+    }
+    if permission {
+        h.agents.append_events("s1",vec![json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"p9","outcome":{"outcome":"selected","optionId":"yes"}}})]);
+    } else if successor {
+        h.agents.append_events("s1",vec![update("tool_call", json!({"toolCallId":"second","title":"Bash","status":"in_progress","rawInput":{"command":"perform-second-once"}}))]);
     }
     h.say("user_local", "change the report, wait for the job");
     h.agents.push_events("s1", vec![]);
@@ -1144,7 +1180,7 @@ fn a_correction_waits_for_a_known_live_tool_across_a_history_outage() {
         vec![
             update(
                 "tool_call_update",
-                json!({"toolCallId":"update","status":"completed","rawOutput":"job-421"}),
+                json!({"toolCallId":if successor {"second"} else {"update"},"status":"completed","rawOutput":"job-421"}),
             ),
             json!({"dir":"mux","kind":"turn_end","msg":{}}),
         ],
@@ -1152,10 +1188,12 @@ fn a_correction_waits_for_a_known_live_tool_across_a_history_outage() {
     h.agents.hold(false);
     h.agents.release();
     h.settle();
-    assert!(
+    assert_eq!(
         h.log()
             .iter()
-            .any(|(k, v)| k == "echo" && v.contains("job-421"))
+            .filter(|(k, v)| k == "echo" && v.contains("job-421"))
+            .count(),
+        1
     );
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
     assert!(prompt_text(&h, 1).contains("change the report"));
