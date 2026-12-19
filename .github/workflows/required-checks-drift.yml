@@ -29,6 +29,8 @@ on:
       - tests/test_ci_required_checks_drift.py
       - .github/workflows/required-checks-drift.yml
   pull_request:
+    # feat-cmux-next PRs run through ci/steps.d/required-checks-drift.toml (land_gate); other bases still run here.
+    branches-ignore: [feat-cmux-next]
     paths:
       - scripts/ci/required_status_checks.py
       - tests/test_ci_required_checks_drift.py
