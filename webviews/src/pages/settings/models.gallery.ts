@@ -123,6 +123,7 @@ export default settingsPageEntry({
     "pages/settings/components/ModelProviderPicker.tsx#ModelProviderPicker",
     "pages/settings/components/ModelConnectionDialog.tsx#ModelConnectionDialog",
     "pages/settings/components/ModelsCard.tsx#CloudModelsCard",
+    "pages/settings/components/ProviderUsageOverview.tsx#ProviderUsageOverview",
     "pages/settings/components/ChatGPTDevicePanel.tsx#ChatGPTDeviceForm",
     "pages/settings/components/ChatGPTDevicePanel.tsx#ChatGPTBrowserForm",
     "pages/settings/components/ClaudeSetupTokenForm.tsx#ClaudeSetupTokenForm",
@@ -157,6 +158,21 @@ export default settingsPageEntry({
         ],
       },
       note: "Each account's plan and its 5-hour and weekly usage, with the time until each resets; amber from 80%.",
+      steps: [shown],
+    },
+    "usage-mixed": {
+      ...page,
+      models: mockModels.macLogins,
+      harnesses: {
+        loading: false,
+        problem: null,
+        harnesses: [],
+        accounts: [
+          usageAccount("codex-login", "codex", "ChatGPT (Codex CLI login)", "pro", 51, 14),
+          usageAccount("claude-login", "claude", "Claude Code login", "max", 82, 37),
+        ],
+      },
+      note: "Multiple provider accounts with synthetic weekly data and explicit unavailable states for providers without a native quota.",
       steps: [shown],
     },
     "chatgpt-pending": variant(

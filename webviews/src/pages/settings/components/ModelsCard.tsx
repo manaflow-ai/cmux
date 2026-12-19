@@ -37,6 +37,7 @@ import {
 } from "./modelConnections";
 import { rememberAccountEmails } from "../../shared/accountLabels";
 import { buildProviderStacks, stackRouteForCatalogId, type StackItem, type StackLoginMethodId } from "./modelStacks";
+import { ProviderUsageOverview } from "./ProviderUsageOverview";
 
 type Selection = (SetupSelection | RowAction) & { returnTo?: HTMLElement };
 type SetupVisit = { request: string; ids: Set<string>; connected: boolean };
@@ -543,6 +544,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               />
             </div>
           )}
+          {available && !cloud && stacks.length > 0 && <ProviderUsageOverview stacks={stacks} nowMs={now} />}
           {available &&
             !cloud &&
             stacks.map((stack) => (
