@@ -43,6 +43,20 @@ nonisolated struct CloudProxyRefusalTests {
         #expect(!linkDown.isEmpty)
     }
 
+    /// Leo, 2026-11-22: "vacuous decisions like that should be just done". A machine away or a stopped link comes
+    /// back by itself, so its page loads itself again instead of asking for a reload; a cause only the person can
+    /// fix (nothing listening on the port) does not reload.
+    @Test func aPageThatComesBackByItselfReloadsItself() {
+        let page = { (failure: LoopbackTunnelFailure) in
+            String(decoding: ProxyErrorPage(host: "localhost", port: 3000, machine: "Cloud", failure: failure).response(),
+                   as: UTF8.self)
+        }
+        #expect(page(.unavailable("x")).contains("location.reload()"))
+        #expect(page(.linkDown).contains("location.reload()"))
+        #expect(!page(.refused).contains("<script"))
+        #expect(!page(.portNotAllowed).contains("<script"))
+    }
+
     @Test func aProxyThatIsNotRunningIsLinkDownNotAMachineThatIsGone() async {
         // Port 1 on loopback: nothing listens, as after the bridge's proxy process ended.
         let opener = CloudProxyLoopbackOpener(proxyPort: 1, credential: ProxyCredential(username: "v2.m_1", password: "s"))
