@@ -78,28 +78,28 @@ import os
     /// manages the account and no team is active (cmux is off for it there).
     /// The rule is cmux-home-rules' `cloud.gh_lease_backend_team`.
     public nonisolated static func backendTeam(stackProjectID: String, userID: String?, stackTeamID: String?, managed: Bool) -> String? {
-        let request = Rules.TeamRequest(stackProjectId: stackProjectID, userId: userID, stackTeamId: stackTeamID, managed: managed)
-        return (try? HomeRules.call("cloud.gh_lease_backend_team", request) as Rules.TeamReply)?.team
+        let request = HomeRules.GhLeaseTeamRequest(stackProjectId: stackProjectID, userId: userID, stackTeamId: stackTeamID, managed: managed)
+        return (try? HomeRules.call("cloud.gh_lease_backend_team", request) as HomeRules.GhLeaseTeamReply)?.team
     }
 
     /// Whether the install's own token is minted for `team` (`cloud.gh_lease_own_token`).
     nonisolated static func ownTokenServes(_ token: String, team: String) -> Bool {
-        (try? HomeRules.call("cloud.gh_lease_own_token", Rules.TokenRequest(token: token, user: nil, team: team)) as Rules.ServesReply)?.serves ?? false
+        (try? HomeRules.call("cloud.gh_lease_own_token", HomeRules.GhLeaseTokenRequest(token: token, team: team)) as HomeRules.GhLeaseServesReply)?.serves ?? false
     }
 
     /// The account the lease last followed. The first one seen always counts, signed out
     /// included, so a daemon that kept a lease from the app's last run has it cleared.
     public nonisolated struct Account {
-        private var last: Rules.Claims?
+        private var last: HomeRules.GhLeaseClaims?
 
         public init() {}
 
         /// Whether `user` in `team` differs from the last one (and is now the last);
         /// `cloud.gh_lease_account_changed`.
         public mutating func changed(user: String?, team: String?) -> Bool {
-            let request = Rules.AccountRequest(last: last, user: user, team: team)
-            guard let reply = try? HomeRules.call("cloud.gh_lease_account_changed", request) as Rules.AccountReply else {
-                last = Rules.Claims(user: user, team: team)
+            let request = HomeRules.GhLeaseAccountRequest(last: last, user: user, team: team)
+            guard let reply = try? HomeRules.call("cloud.gh_lease_account_changed", request) as HomeRules.GhLeaseAccountReply else {
+                last = HomeRules.GhLeaseClaims(user: user, team: team)
                 return true
             }
             last = reply.last
@@ -121,7 +121,7 @@ import os
         self.user = user
         self.team = team
         generation += 1
-        seq = Self.timing("cloud.gh_lease_account_seq", Rules.TimingRequest(nowMs: Self.nowMs(), seq: seq, held: nil))?.seq
+        seq = Self.timing("cloud.gh_lease_account_seq", HomeRules.GhLeaseTimingRequest(nowMs: Self.nowMs(), seq: seq))?.seq
             ?? max(seq + 1, UInt64(Self.nowMs()))
         failures = 0
         fenced = false
@@ -173,7 +173,7 @@ import os
             // An earlier account change's call never goes again past a later one's.
             guard generation == self.generation else { return false }
             let held = (reply["seq"] as? NSNumber)?.uint64Value
-            seq = Self.timing("cloud.gh_lease_stale_seq", Rules.TimingRequest(seq: seq, held: held))?.seq ?? max(seq, held ?? seq) + 1
+            seq = Self.timing("cloud.gh_lease_stale_seq", HomeRules.GhLeaseTimingRequest(seq: seq, held: held))?.seq ?? max(seq, held ?? seq) + 1
             params["seq"] = seq
         }
         return false
@@ -225,10 +225,10 @@ import os
             let token = try await tokens(team)
             // The install identity follows the account in an observer of its own: a token still
             // of the user (or team) before is never lent for this one.
-            let fits = try? HomeRules.call("cloud.gh_lease_token_fits", Rules.TokenRequest(token: token, user: user, team: team)) as Rules.FitsReply
+            let fits = try? HomeRules.call("cloud.gh_lease_token_fits", HomeRules.GhLeaseTokenRequest(token: token, user: user, team: team)) as HomeRules.GhLeaseFitsReply
             guard fits?.fits == true else { throw Failure.otherAccount }
             let now = Self.nowMs()
-            let expiresAtMs = (try? HomeRules.call("cloud.gh_lease_expires_at", Rules.TokenRequest(token: token, user: nil, team: nil, nowMs: now)) as Rules.ExpiresReply)?.expiresAtMs
+            let expiresAtMs = (try? HomeRules.call("cloud.gh_lease_expires_at", HomeRules.GhLeaseTokenRequest(token: token, nowMs: now)) as HomeRules.GhLeaseExpiresReply)?.expiresAtMs
                 ?? HomeCloudLease.fallbackExpiry(now: Date())
             guard generation == self.generation else { return }
             let params: [String: Any] = [
@@ -237,7 +237,7 @@ import os
             guard await take(params, generation) else { throw Failure.noDaemon }
             guard generation == self.generation else { return }
             failures = 0
-            let secs = Self.timing("cloud.gh_lease_renew_wait", Rules.TimingRequest(expiresAtMs: expiresAtMs, nowMs: Self.nowMs(), held: nil))?.waitSecs ?? 10
+            let secs = Self.timing("cloud.gh_lease_renew_wait", HomeRules.GhLeaseTimingRequest(expiresAtMs: expiresAtMs, nowMs: Self.nowMs()))?.waitSecs ?? 10
             wait = .milliseconds(Int64(secs * 1000))
         } catch {
             // A superseded change's failure is not the current one's.
@@ -253,14 +253,14 @@ import os
     /// account and team it is for, never trusted as a credential.
     /// The rule is cmux-home-rules' `cloud.gh_lease_claims`.
     public nonisolated static func claims(ofToken token: String) -> (user: String?, team: String?) {
-        let claims = try? HomeRules.call("cloud.gh_lease_claims", Rules.TokenRequest(token: token, user: nil, team: nil)) as Rules.Claims
+        let claims = try? HomeRules.call("cloud.gh_lease_claims", HomeRules.GhLeaseTokenRequest(token: token)) as HomeRules.GhLeaseClaims
         return (claims?.user, claims?.team)
     }
 
     /// The wait after this failure in a row (the last delay repeats), counting it
     /// (`cloud.gh_lease_retry_delay`).
     private func retryWait() -> Duration {
-        let reply = Self.timing("cloud.gh_lease_retry_delay", Rules.TimingRequest(failures: failures, held: nil))
+        let reply = Self.timing("cloud.gh_lease_retry_delay", HomeRules.GhLeaseTimingRequest(failures: failures))
         failures = reply?.failures ?? failures + 1
         let fallback = Self.retryDelays[min(failures - 1, Self.retryDelays.count - 1)]
         return reply?.waitSecs.map { .milliseconds(Int64($0 * 1000)) } ?? fallback
@@ -268,30 +268,8 @@ import os
 
     private nonisolated static func nowMs() -> Double { Date().timeIntervalSince1970 * 1000 }
 
-    private nonisolated static func timing(_ op: String, _ request: Rules.TimingRequest) -> Rules.TimingReply? {
+    private nonisolated static func timing(_ op: String, _ request: HomeRules.GhLeaseTimingRequest) -> HomeRules.GhLeaseTimingReply? {
         try? HomeRules.call(op, request)
-    }
-
-    /// The wire shapes of the `cloud.gh_lease_*` ops.
-    public nonisolated enum Rules {
-        public nonisolated struct Claims: Codable, Sendable, Equatable {
-            public var user: String?
-            public var team: String?
-        }
-        nonisolated struct TeamRequest: Encodable { let stackProjectId: String, userId: String?, stackTeamId: String?, managed: Bool }
-        nonisolated struct TeamReply: Decodable { let team: String? }
-        nonisolated struct TokenRequest: Encodable {
-            var token: String, user: String?, team: String?, nowMs: Double = 0
-        }
-        nonisolated struct ServesReply: Decodable { let serves: Bool }
-        nonisolated struct FitsReply: Decodable { let fits: Bool }
-        nonisolated struct ExpiresReply: Decodable { let expiresAtMs: UInt64 }
-        nonisolated struct AccountRequest: Encodable { let last: Claims?, user: String?, team: String? }
-        nonisolated struct AccountReply: Decodable { let changed: Bool, last: Claims }
-        nonisolated struct TimingRequest: Encodable {
-            var expiresAtMs: UInt64 = 0, nowMs: Double = 0, failures: Int = 0, seq: UInt64 = 0, held: UInt64?
-        }
-        nonisolated struct TimingReply: Decodable { let waitSecs: Double?, failures: Int?, seq: UInt64? }
     }
 
     /// `_acpmux/github_app_lease` on a checked connection; the daemon's reply.

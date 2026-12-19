@@ -116,7 +116,7 @@ fn renewal_and_retry_waits() {
     assert_eq!((0..6).map(retry_delay_secs).collect::<Vec<_>>(), [5, 15, 60, 300, 300, 300]);
     assert_eq!(
         op("gh_lease_retry_delay", json!({"failures": 1})),
-        json!({"waitSecs": 15, "failures": 2})
+        json!({"waitSecs": 15.0, "failures": 2})
     );
     let exp = token(json!({"exp": 1_700_000_600u64}));
     assert_eq!(expires_at_ms(&exp, now), 1_700_000_600_000);
