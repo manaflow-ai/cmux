@@ -42,12 +42,23 @@ final class MetalChatTranscript {
         list.isHidden = true
         view.translatesAutoresizingMaskIntoConstraints = false
         container.insertSubview(view, aboveSubview: list)
+        // A chat shorter than the screen sits on the composer, as the UIKit list's does: the view is as tall as its
+        // content, up to the open area.
+        let fit = view.heightAnchor.constraint(equalToConstant: 0)
+        fit.priority = .defaultHigh
+        transcript.fit = fit
         NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: area.topAnchor),
+            view.topAnchor.constraint(greaterThanOrEqualTo: area.topAnchor),
             view.bottomAnchor.constraint(equalTo: area.bottomAnchor, constant: -ChatTranscriptController.contentGap),
             view.leadingAnchor.constraint(equalTo: container.safeAreaLayoutGuide.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: container.safeAreaLayoutGuide.trailingAnchor),
+            fit,
         ])
+        let drawn = view.surface.onFrame
+        view.surface.onFrame = { [weak transcript] in
+            drawn?()
+            MainActor.assumeIsolated { transcript?.fitHeight() }
+        }
         transcript.reload()
         transcript.observe()
         return transcript
@@ -59,6 +70,15 @@ final class MetalChatTranscript {
         self.surface = surface
         builder = ChatTranscriptBuilder(diffs: store.diffs)
         view.onOpenLink = { url in UIApplication.shared.open(url) }
+    }
+
+    private var fit: NSLayoutConstraint?
+
+    /// The view's height follows the content's (the open area caps it).
+    private func fitHeight() {
+        guard let fit else { return }
+        let total = CGFloat(view.surface.document.totalHeight)
+        if abs(fit.constant - total) > 0.5 { fit.constant = total }
     }
 
     /// The tab's session was replaced: the new store's rows, from the bottom.
@@ -122,7 +142,7 @@ final class MetalChatTranscript {
 
     /// Gives the view the change from `shown` to `items`.
     private func apply(_ items: [TranscriptItem]) {
-        defer { shown = items }
+        defer { shown = items; fitHeight() }
         let old = shown
         guard !old.isEmpty, !items.isEmpty else {
             if !(old.isEmpty && items.isEmpty) { view.setItems(items) }

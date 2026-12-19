@@ -67,7 +67,7 @@ enum MetalChatRows {
                     let markdown = messages[messageID] ?? ""
                     let key = "m-\(messageID)"
                     emit(key, .message(markdown, row.gap)) {
-                        TranscriptItem(id: PhoneChatRowID(rowID: key, style: .answer, gap: row.gap).id, role: .assistant,
+                        TranscriptItem(id: PhoneChatRowID(rowID: key, style: .answer, gap: row.gap, flags: "c").id, role: .assistant,
                                        kind: .text, string: markdown)
                     }
                 case .prompt(_, let attachments, _, _), .incoming(_, let attachments, _):
@@ -191,7 +191,12 @@ enum MetalChatRows {
             return line(r, label, "ellipsis", gap: gap, status: .running)
         case .editedFiles(let changes):
             let count = changes.files.count
-            return row(r, .files, "\(count) file\(count == 1 ? "" : "s") changed\t+\(changes.additions)\t\u{2212}\(changes.deletions)", gap: gap)
+            let files = changes.files.map { file in
+                [file.status == .added ? "a" : "m", file.fileName, file.directory, "+\(file.additions)", "\u{2212}\(file.deletions)"]
+                    .joined(separator: "\t")
+            }
+            return row(r, .files, "\(count) file\(count == 1 ? "" : "s") changed\t+\(changes.additions)\t\u{2212}\(changes.deletions)",
+                       gap: gap, text: files.joined(separator: "\n"))
         case .stopped:
             return line(r, "Stopped", "stop.circle", gap: gap)
         case .failed(_, let error):

@@ -155,7 +155,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         case .thought: return first ? gap + 32 : (item.status == .running ? ceil(bytes / (width / 7.5) + 1) * Double(subheadlineLine) : 0)
         case .tool, .group, .line, .worked:
             return block.kind == .toolHeader ? gap + 32 : (block.kind == .toolLine ? Double(footnoteLine) : 0)
-        case .files: return block.kind == .toolHeader ? gap + 48 : 0
+        case .files: return block.kind == .toolHeader ? gap + 48 : (block.kind == .toolLine ? 44 : 0)
         case .actions: return block.kind == .toolHeader ? gap + 44 : 0
         case .edit:
             if block.kind == .toolHeader { return gap + 44 }
@@ -202,6 +202,18 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         mutating func add(_ layout: TextLayout, selectable: Bool = true) {
             glyphs += layout.glyphs
             rects += layout.rects
+            // Links are underlined, as UIKit's `ChatInlineText` draws them.
+            for (range, _) in layout.linkRanges {
+                for line in layout.lines {
+                    let start = max(range.location, line.range.location)
+                    let end = min(range.location + range.length, line.range.location + line.range.length)
+                    guard start < end else { continue }
+                    let x0 = CTLineGetOffsetForStringIndex(line.line, start, nil)
+                    let x1 = CTLineGetOffsetForStringIndex(line.line, end, nil)
+                    rects.append(PlacedRect(rect: CGRect(x: line.origin.x + x0, y: line.origin.y + 1.5, width: max(0, x1 - x0), height: 1),
+                                            color: ColorRole.text.rawValue))
+                }
+            }
             guard selectable else { return }
             let base = (text as NSString).length
             for var line in layout.lines {
@@ -227,10 +239,25 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         }
     }
 
-    private func builder(_ text: String, _ font: CTFont, _ color: ColorIndex, kern: CGFloat? = nil) -> DisplayBuilder {
+    private func builder(_ text: String, _ font: CTFont, _ color: ColorIndex) -> DisplayBuilder {
         var builder = DisplayBuilder()
-        builder.append(text, font: font, color: color, kern: kern)
+        builder.append(text, font: font, color: color)
         return builder
+    }
+
+    /// `text`, then `gap` points of room: CoreText's kern spaces every character of its run, so it goes on the last.
+    private func append(_ b: inout DisplayBuilder, _ text: String, _ font: CTFont, _ color: ColorIndex, gap: CGFloat) {
+        guard let last = text.last else { return }
+        let head = String(text.dropLast())
+        if !head.isEmpty { b.append(head, font: font, color: color) }
+        b.append(String(last), font: font, color: color, kern: gap)
+    }
+
+    /// UIKit's counts: `+N` and `−M` in footnote medium digits, 4 pt apart.
+    private func appendCounts(_ b: inout DisplayBuilder, _ added: String, _ removed: String) {
+        let digits = UIFont.monospacedDigitSystemFont(ofSize: CTFontGetSize(footnote), weight: .medium) as CTFont
+        if !added.isEmpty { append(&b, added, digits, Color.added, gap: 4) }
+        if !removed.isEmpty { b.append(removed, font: digits, color: Color.removed) }
     }
 
     private func measure(_ text: String, _ font: CTFont) -> CGFloat {
@@ -278,13 +305,18 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         if last { corners |= 12 }
         let frame = CGRect(x: x, y: y, width: width, height: height)
         guard let border else {
-            out.back.append(PlacedRect(rect: frame, color: fill, radius: Float(radius), corners: corners))
+            let overlap: CGFloat = first ? 0 : 1
+            out.back.append(PlacedRect(rect: CGRect(x: x, y: y - overlap, width: width, height: height + overlap), color: fill,
+                                       radius: Float(radius), corners: corners))
             return
         }
         let inset: CGFloat = 0.5
         out.back.append(PlacedRect(rect: frame, color: border, radius: Float(radius), corners: corners))
-        let inner = CGRect(x: x + inset, y: y + (first ? inset : 0), width: width - 2 * inset,
-                           height: height - (first ? inset : 0) - (last ? inset : 0))
+        // A slice's fill reaches 1 pt into the slice above: each rect's edges are antialiased, and two half-covered
+        // edges meeting showed the border through as a line between every slice.
+        let overlap: CGFloat = first ? 0 : 1
+        let inner = CGRect(x: x + inset, y: y + (first ? inset : 0) - overlap, width: width - 2 * inset,
+                           height: height - (first ? inset : 0) - (last ? inset : 0) + overlap)
         out.back.append(PlacedRect(rect: inner, color: fill,
                                    radius: Float(radius - inset), corners: corners))
     }
@@ -446,7 +478,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
             case .table:
                 table(bytes, range, top: gapAbove, &out)
             case .codeLine:
-                codeLine(bytes, range, block, top: gapAbove, &out)
+                codeLine(bytes, range, block, top: gapAbove, capped: row.flags.contains("c"), &out)
             case .image:
                 image(block, item, row, &out)
             case .toolHeader, .toolLine, .toolMore, .diffLine:
@@ -545,10 +577,37 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
     /// One line of a code fence, in its card: a 40 pt header (glyph, language, copy) over the fence's first line,
     /// SF Mono 13 with UIKit's 0.46 em line spacing, 16 pt in, unwrapped (cut at the card's edge).
     private func codeLine(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, _ block: Block, top: CGFloat,
-                          _ out: inout Out) {
-        let firstLine = block.flags.contains(.firstInGroup), lastLine = block.flags.contains(.lastInGroup)
+                          capped cap: Bool, _ out: inout Out) {
+        let firstLine = block.flags.contains(.firstInGroup)
+        var lastLine = block.flags.contains(.lastInGroup)
         let language = CodeLanguage(rawValue: block.meta) ?? .plain
         let cardTop: CGFloat = firstLine ? top : 0
+        // UIKit caps a fence past 480 pt with "Show all N lines": the lines past the cap take no room, and the line
+        // at the cap is the card's foot.
+        if cap, !firstLine {
+            let shown = Int((codeCapHeight - 44 - 48) / codePitch)
+            // UIKit's test: the fence's lines at 1.46 em plus 20 pt past 480 pt.
+            let fits = Int((codeCapHeight - 20) / (codeSize * 1.46))
+            let index = Self.codeIndex(bytes, range.lowerBound, limit: fits) ?? Int.max
+            let total = index == Int.max ? Int.max : index + 1 + Self.linesAfter(bytes, range.upperBound, limit: fits + 1)
+            if total > fits {
+                if index > shown { out.height = 0; return }
+                if index == shown {
+                    let all = index + 1 + Self.linesAfter(bytes, range.upperBound, limit: Int.max)
+                    let foot = codeCapHeight - 44 - CGFloat(shown) * codePitch
+                    var label = TextLayoutEngine.layout(builder("Show all \(all) lines", subheadlineSemibold, Color.label),
+                                                        fonts: out.context.fonts, left: 0, top: foot - 48, width: out.width,
+                                                        lineHeight: .fixed(48), wrap: false)
+                    label.offset(dx: out.left + (out.width - label.maxLineWidth) / 2, dy: 0)
+                    out.add(label, selectable: false)
+                    cardSlice(&out, x: out.left, y: 0, width: out.width, height: foot, first: false, last: true,
+                              fill: Color.codeBackground, border: Color.border, radius: 20)
+                    out.height = foot
+                    return
+                }
+                if index == shown - 1 { lastLine = false }
+            }
+        }
         var y: CGFloat = cardTop
         let x = out.left, width = out.width
         if firstLine {
@@ -586,6 +645,49 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         cardSlice(&out, x: x, y: cardTop, width: width, height: bottom - cardTop, first: firstLine, last: lastLine,
                   fill: Color.codeBackground, border: Color.border, radius: 20)
         out.height = bottom
+    }
+
+    /// UIKit's code card cap: 480 pt in all.
+    private let codeCapHeight: CGFloat = 480
+    private var codePitch: CGFloat { monoLine + codeSize * 0.46 }
+
+    /// This code line's index in its fence, counting back to the opening fence; nil past `limit` + 1 lines.
+    static func codeIndex(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, limit: Int) -> Int? {
+        var count = 0
+        var lineEnd = start - 1 // the newline before this line
+        while lineEnd > 0 {
+            var lineStart = lineEnd
+            while lineStart > 0, bytes[lineStart - 1] != 10 { lineStart -= 1 }
+            var i = lineStart
+            while i < lineEnd, bytes[i] == 32 { i += 1 }
+            if i + 2 < lineEnd + 1, i + 2 < bytes.count,
+               (bytes[i] == UInt8(ascii: "`") && bytes[i + 1] == UInt8(ascii: "`") && bytes[i + 2] == UInt8(ascii: "`"))
+                || (bytes[i] == UInt8(ascii: "~") && bytes[i + 1] == UInt8(ascii: "~") && bytes[i + 2] == UInt8(ascii: "~")) {
+                return count
+            }
+            count += 1
+            if count > limit { return nil }
+            lineEnd = lineStart - 1
+        }
+        return nil
+    }
+
+    /// The code lines after `end` up to the closing fence, counting no further than `limit`.
+    static func linesAfter(_ bytes: UnsafeBufferPointer<UInt8>, _ end: Int, limit: Int) -> Int {
+        var count = 0
+        var i = end + 1
+        while i < bytes.count, count < limit {
+            var j = i
+            while j < bytes.count, bytes[j] == 32 { j += 1 }
+            if j + 2 < bytes.count, (bytes[j] == UInt8(ascii: "`") && bytes[j + 1] == UInt8(ascii: "`") && bytes[j + 2] == UInt8(ascii: "`"))
+                || (bytes[j] == UInt8(ascii: "~") && bytes[j + 1] == UInt8(ascii: "~") && bytes[j + 2] == UInt8(ascii: "~")) {
+                return count
+            }
+            count += 1
+            while i < bytes.count, bytes[i] != 10 { i += 1 }
+            i += 1
+        }
+        return count
     }
 
     // MARK: Quiet lines: the session line, thoughts, tool rows
@@ -633,7 +735,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         let available = max(0, right - textX)
         let verbText = truncated(verb, verbFont, available)
         var b = DisplayBuilder()
-        b.append(verbText, font: verbFont, color: verbColor, kern: object == nil ? nil : 8)
+        if object == nil { b.append(verbText, font: verbFont, color: verbColor) } else { append(&b, verbText, verbFont, verbColor, gap: 8) }
         if let object, !object.isEmpty {
             let left = available - measure(verbText, verbFont) - 8
             let cut = truncated(object, mono15, left)
@@ -694,25 +796,31 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
                     out.height = top + 36.5
                 }
             case .files:
+                // UIKit's edited-files card: a 48 pt header (glyph, "N files changed", counts, Review, chevron), a
+                // hairline from 16 pt, then a 44 pt row per file.
                 let height: CGFloat = 48
-                cardSlice(&out, x: out.left, y: top, width: out.width, height: height, first: true, last: true,
+                let last = block.flags.contains(.lastInItem)
+                cardSlice(&out, x: out.left, y: top, width: out.width, height: height + (last ? 0 : 1.0 / 3), first: true, last: last,
                           fill: Color.card, border: nil, radius: 20)
                 out.icons.append(PlacedIcon(rect: CGRect(x: out.left + 16, y: top + 16, width: 16, height: 16),
                                             name: "plus.forwardslash.minus", color: Color.label))
                 var b = DisplayBuilder()
-                b.append(parts.first ?? "", font: subheadlineSemibold, color: Color.label, kern: 8)
-                if parts.count > 1 { b.append(parts[1], font: footnoteMedium, color: Color.added, kern: 4) }
-                if parts.count > 2 { b.append(parts[2], font: footnoteMedium, color: Color.removed) }
+                append(&b, parts.first ?? "", subheadlineSemibold, Color.label, gap: 8)
+                appendCounts(&b, parts.count > 1 ? parts[1] : "", parts.count > 2 ? parts[2] : "")
                 let layout = TextLayoutEngine.layout(b, fonts: out.context.fonts, left: out.left + 40, top: top, width: out.width - 120,
                                                      lineHeight: .fixed(height), wrap: false)
                 out.add(layout)
-                var review = TextLayoutEngine.layout(builder("Review", subheadline, Color.secondary), fonts: out.context.fonts,
+                var review = TextLayoutEngine.layout(builder("Review", subheadlineSemibold, Color.label), fonts: out.context.fonts,
                                                      left: 0, top: top, width: 100, lineHeight: .fixed(height), wrap: false)
-                review.offset(dx: out.left + out.width - 16 - 13 - review.maxLineWidth, dy: 0)
+                review.offset(dx: out.left + out.width - 16 - 9 - 8 - review.maxLineWidth, dy: 0)
                 out.add(review, selectable: false)
                 out.icons.append(PlacedIcon(rect: CGRect(x: out.left + out.width - 16 - 9, y: top + 18.5, width: 9, height: 11),
                                             name: "chevron.right", color: Color.tertiary))
-                out.height = top + height
+                if !last {
+                    out.back.append(PlacedRect(rect: CGRect(x: out.left + 16, y: top + height, width: out.width - 16, height: 1.0 / 3),
+                                               color: Color.separator))
+                }
+                out.height = top + height + (last ? 0 : 1.0 / 3)
             default:
                 let icon = failed ? "exclamationmark.triangle.fill" : (row.symbol ?? (row.style == .group ? "square.stack.3d.down.right" : "puzzlepiece.extension"))
                 let verb = parts.first ?? ""
@@ -724,6 +832,8 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
                           chevron: chevron, running: running)
                 out.height = top + 32
             }
+        case .toolLine where row.style == .files:
+            fileRow(block, item, &out)
         case .toolLine:
             // A failure's words (or a fixture tool's output): under the row, quiet.
             let range = Int(block.start)..<min(Int(block.end), item.text.count)
@@ -770,6 +880,56 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         out.height = top + target
     }
 
+    /// One file of the edited-files card (text line `a|m\tname\tfolder\t+N\t−M`): its glyph, the name in SF Mono,
+    /// the folder in tertiary footnote, the counts at the trailing edge; 44 pt.
+    private func fileRow(_ block: Block, _ item: TranscriptItem, _ out: inout Out) {
+        let range = Int(block.start)..<min(Int(block.end), item.text.count)
+        let parts = String(decoding: item.text[range], as: UTF8.self).components(separatedBy: "\t")
+        let rowHeight: CGFloat = 44
+        let last = block.flags.contains(.lastInItem)
+        cardSlice(&out, x: out.left, y: 0, width: out.width, height: rowHeight, first: false, last: last,
+                  fill: Color.card, border: nil, radius: 20)
+        out.icons.append(PlacedIcon(rect: CGRect(x: out.left + 16 + 2, y: (rowHeight - 15) / 2, width: 14, height: 15),
+                                    name: parts.first == "a" ? "doc.badge.plus" : "doc.text", color: Color.secondary))
+        var counts = DisplayBuilder()
+        appendCounts(&counts, parts.count > 3 ? parts[3] : "", parts.count > 4 ? parts[4] : "")
+        var countLayout = TextLayoutEngine.layout(counts, fonts: out.context.fonts, left: 0, top: 0, width: 120,
+                                                  lineHeight: .fixed(rowHeight), wrap: false)
+        countLayout.offset(dx: out.left + out.width - 16 - countLayout.maxLineWidth, dy: 0)
+        out.add(countLayout, selectable: false)
+        let nameX = out.left + 16 + 18 + 10
+        let available = out.width - 16 - countLayout.maxLineWidth - 4 - 10 - (nameX - out.left)
+        let name = parts.count > 1 ? parts[1] : ""
+        let folder = parts.count > 2 ? parts[2] : ""
+        let nameWidth = min(measure(name, mono15), folder.isEmpty ? available : max(0, available - 10 - 36))
+        var b = DisplayBuilder()
+        let shownName = truncated(name, mono15, nameWidth)
+        if folder.isEmpty {
+            b.append(shownName, font: mono15, color: Color.label)
+        } else {
+            append(&b, shownName, mono15, Color.label, gap: 10)
+            let room = available - measure(shownName, mono15) - 10
+            b.append(Self.truncatedHead(folder, footnote, room, measure), font: footnote, color: Color.tertiary)
+        }
+        let layout = TextLayoutEngine.layout(b, fonts: out.context.fonts, left: nameX, top: 0, width: available + 40,
+                                             lineHeight: .fixed(rowHeight), wrap: false)
+        out.add(layout)
+        out.height = rowHeight
+    }
+
+    /// `text` cut from its head with an ellipsis to fit `width` (a folder's path keeps its end).
+    private static func truncatedHead(_ text: String, _ font: CTFont, _ width: CGFloat,
+                                      _ measure: (String, CTFont) -> CGFloat) -> String {
+        if measure(text, font) <= width { return text }
+        var low = 0, high = text.count
+        while low < high {
+            let mid = (low + high) / 2
+            let candidate = "\u{2026}" + String(text.suffix(text.count - mid))
+            if measure(candidate, font) <= width { high = mid } else { low = mid + 1 }
+        }
+        return low >= text.count ? "" : "\u{2026}" + String(text.suffix(text.count - low))
+    }
+
     // MARK: An edit: one card per file
 
     /// The card's header (44 pt: pencil or new-file glyph, "Edited", the file's name in SF Mono, the counts, the open
@@ -786,13 +946,12 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
             out.icons.append(PlacedIcon(rect: CGRect(x: x + 16, y: top + 15, width: 14, height: 14),
                                         name: created ? "doc.badge.plus" : "pencil", color: Color.secondary))
             var b = DisplayBuilder()
-            b.append(parts.first ?? "Edited", font: footnoteMedium, color: Color.secondary, kern: 6)
+            append(&b, parts.first ?? "Edited", footnoteMedium, Color.secondary, gap: 6)
             let name = parts.count > 1 ? (parts[1] as NSString).lastPathComponent : ""
             let countsWidth: CGFloat = 80
             let nameRoom = width - 16 - 20 - measure(parts.first ?? "Edited", footnoteMedium) - 6 - countsWidth - 34
-            b.append(truncated(name, monoMedium, nameRoom), font: monoMedium, color: Color.label, kern: 6)
-            if parts.count > 2, !parts[2].isEmpty { b.append(parts[2], font: footnoteMedium, color: Color.added, kern: 4) }
-            if parts.count > 3, !parts[3].isEmpty { b.append(parts[3], font: footnoteMedium, color: Color.removed) }
+            append(&b, truncated(name, monoMedium, nameRoom), monoMedium, Color.label, gap: 6)
+            appendCounts(&b, parts.count > 2 ? parts[2] : "", parts.count > 3 ? parts[3] : "")
             let layout = TextLayoutEngine.layout(b, fonts: out.context.fonts, left: x + 36, top: top, width: width - 60,
                                                  lineHeight: .fixed(44), wrap: false)
             out.add(layout)
