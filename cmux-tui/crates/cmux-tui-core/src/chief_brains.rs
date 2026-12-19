@@ -99,6 +99,9 @@ pub struct AppValues {
     pub acpmux_bin: Option<PathBuf>,
     /// `MUX_HARNESS`.
     pub harness: Option<String>,
+    /// Explicit review choices made by the launcher of this owner.
+    pub memory_review: Option<String>,
+    pub memory_review_model: Option<String>,
 }
 
 static TAKEN: OnceLock<Option<String>> = OnceLock::new();
@@ -254,6 +257,8 @@ pub fn brain_environment(
         ("CMUX_BUNDLED_CLI_PATH", app.bundled_cli.as_ref().map(|p| p.display().to_string())),
         ("ACPMUX_BIN", app.acpmux_bin.as_ref().map(|p| p.display().to_string())),
         ("MUX_HARNESS", app.harness.clone()),
+        ("OPTCHAT_MEMORY_REVIEW", app.memory_review.clone()),
+        ("OPTCHAT_MEMORY_REVIEW_MODEL", app.memory_review_model.clone()),
     ];
     for (key, value) in optional {
         if let Some(value) = value.filter(|v| !v.is_empty()) {
