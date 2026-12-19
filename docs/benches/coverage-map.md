@@ -223,11 +223,14 @@ whether it fails on a number.
 | `AgentPaneTransportBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBench.swift` | `CMUX_PANE_TRANSPORT_BENCH` | no |
 | `AgentPaneTransportBenchParse` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBenchParse.swift` | `CMUX_PANE_TRANSPORT_BENCH` | no |
 | `AgentPaneTransportBudgets` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift` | none | per-unit budget at 10n and a 3x flat-cost ratio on four transport paths |
+| `AgentWatchBulkReplacePerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentWatchBulkReplacePerfTests.swift` | none | no (field equivalence, batching and observation signals) |
 | `BrowserChromeMemoryBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeMemoryBench.swift` | none | no |
 | `BrowserChromeSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserChromeSwitchBench.swift` | none | one render per switch |
+| `BrowserNewTabPage120HzBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserNewTabPage120HzBenchTests.swift` | none | yes: New Tab URL checks and display text stay under their 120 Hz budgets |
 | `CEFFasterThanRealTimeBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/CEFFasterThanRealTimeBench.swift` | none | yes: counts (120 geometry frames, 200 tab activations, no repeated background shim IPC), a virtual-clock pump over 1,000x real time, and the suite under 5 s |
 | `ChangingBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/ChangingBytesTests.swift` | none | yes |
 | `ChatTailJSONPathBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/ChatTailJSONPathBench.swift` | `CMUX_CHAT_TAIL_BENCH` | after faster than before |
+| `ChiefBenchLongHistoryUITests` | `cmux-next-ios/UITests/ChiefBenchUITests.swift` | none | no (scroll through long messages from the server, then from local history after relaunch) |
 | `ChiefBenchPressureUITests` | `cmux-next-ios/UITests/ChiefBenchUITests.swift` | none | no (Chief pressure UI bench, `scripts/chief-bench.py`) |
 | `ChiefBenchTopTapUITests` | `cmux-next-ios/UITests/ChiefBenchUITests.swift` | none | no (Chief status-bar top-tap UI bench, `scripts/chief-bench.py`) |
 | `ChiefBenchUITests` | `cmux-next-ios/UITests/ChiefBenchUITests.swift` | none | no (Chief conversation UI bench, `scripts/chief-bench.py`) |
@@ -257,7 +260,9 @@ whether it fails on a number.
 | `MacScreenHomeConstraintPassTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeConstraintPassTests.swift` | none | yes: the Screen Sharing home's display-cycle constraint pass averages under 250 ms over 5 resizes and 5 rebuilds and under 5 ms over 50 quiet passes, at 50-400 device rows (hq#40963, #69176) |
 | `MacScreenHomeManyHostsPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeManyHostsPerfTests.swift` | none | none (prints build, presence and permission storm ms at 150 hosts, #67572) |
 | `MainTaskRecordBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/MainTaskRecordBench.swift` | `CMUX_MAIN_TASK_RECORD_BENCH` | no |
+| `MetalPresenter120HzBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextRemoteViewTests/MetalPresenter120HzBenchTests.swift` | none | yes: steady-state 1080p YUV encode stays under the 8.33 ms 120 Hz frame budget |
 | `Native120HzScrollSmoothnessBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/Native120HzScrollSmoothnessBenchTests.swift` | none | yes: tab strip, vertical tab list, canvas hover and sidebar scroll p95 under 8.33 ms (120 Hz); cached Mac Screen labels p95 under 0.5 ms |
+| `NewTabPageAnswersBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/NewTabPageAnswersBench.swift` | none | yes: repeated New Tab answers avoid bridge calls at sidebar scale |
 | `OmnibarOpenTabsPerKeyBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OmnibarOpenTabsPerKeyTests.swift` | `CMUX_OMNIBAR_TABS_BENCH` | no |
 | `OmnibarOpenTabsPerKeyTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OmnibarOpenTabsPerKeyTests.swift` | none | yes: a count |
 | `OmniboxPhaseABenchmarkTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/OmniboxPhaseABenchmarkTests.swift` | none | p99 under 8-10 ms |
@@ -271,6 +276,7 @@ whether it fails on a number.
 | `PersonalSidebarOrderCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PersonalSidebarOrderCostTests.swift` | none | no |
 | `PhoneViewBytesTests` | `Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/PhoneViewBytesTests.swift` | `CMUX_VNC_PHONE_BYTES` | no |
 | `RemoteDecodeRangeBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextRemoteViewTests/RemoteDecodeRangeBenchTests.swift` | `CMUX_RD_DECODE_BENCH` | no |
+| `RemoteDecode120HzHotPathBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextRemoteViewTests/RemoteDecode120HzHotPathBenchTests.swift` | none | yes: direct Annex-B preparation and hardware decode stay under the 8.33 ms 120 Hz frame budget |
 | `SentryScrubCostBench` | `Packages/Shared/CmuxSentryTelemetry/Tests/CmuxSentryScrubbingTests/SentryScrubCostBench.swift` | `CMUX_SENTRY_SCRUB_BENCH` | no |
 | `SidebarBridgeBytesPerRowTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarBridgeBytesPerRowTests.swift` | none (`cmux-next-sidebar-bench.yml` by path) | yes: bytes sent per row ≤ 2 KB on a remap and a tick at 1,104 rows × 5 Chiefs, 160 KB |
 | `SidebarChiefLagTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChiefLagTests.swift` | none | yes |
@@ -300,6 +306,7 @@ whether it fails on a number.
 | `TerminalLaunchFrameKeeperBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TerminalLaunchFrameKeeperBenchTests.swift` | `CMUX_KEEP_FRAMES_BENCH` | no |
 | `TerminalPredictionLatencyTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextTerminalTests/TerminalPredictionLatencyTests.swift` | none | yes |
 | `WorkspaceListApplyBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/WorkspaceListApplyBenchTests.swift` | `CMUX_LIST_APPLY_BENCH` | no (prints the Workspaces list apply median at 1,500, 2,500 and 5,000 workspaces, #78799) |
+| `WorkspaceAutoNameNewTabBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextWorkspaceNamingTests/WorkspaceAutoNameNewTabBenchTests.swift` | none | yes: cached New Tab naming stays under the 120 Hz budget |
 | `WorkspacesCachePerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/WorkspacesCachePerfTests.swift` | none | no |
 | `WorkspaceSyncPerformanceTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/WorkspaceSyncPerformanceTests.swift` | none | no |
 | `AgentWatchBulkReplacePerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentWatchBulkReplacePerfTests.swift` | none | no |
@@ -344,7 +351,9 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | glob | area | on PR |
 |---|---|---|
 | `webviews/bench/god-length-curve.bench.ts` | god chat length curve, 1k-100k turns | no |
+| `webviews/bench/artifact-version-lookup.bench.ts` | artifact version lookup | no |
 | `webviews/bench/chat-*.bench.ts` | agent chat open, switch, scroll, 100k flat | chat-open: report only |
+| `webviews/bench/fast-hotpaths*.bench.ts` | fast web hot paths | no |
 | `webviews/bench/thread-rail-hover.bench.ts` | thread rail hover sweep on a 1,000-prompt chat (RFD 0199 section 1) | no |
 | `webviews/bench/transcript-*.bench.ts` | transcript scroll, resize, replay, turn end | no |
 | `webviews/bench/million-event-chat.bench.ts` | 1M-event chat | no |
@@ -375,6 +384,7 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/browser-sidebar-search-keystroke.bench.tsx` | browser sidebar search, per-keystroke main-thread cost | no |
 | `webviews/bench/search-field-keystroke.bench.ts` | page search fields, one real key at a time against one 120 Hz frame (busy p95 8 ms on an Apple-silicon Mac): Settings (`webviews/src/pages/settings`), Keyboard Shortcuts, History, Passwords, Bookmarks; perf-hot `settings-search-key` | no |
 | `webviews/bench/new-tab-*.bench.ts*` | new tab | no |
+| `webviews/bench/older-page-scale.bench.ts` | older page scale | no |
 | `webviews/bench/*-visible-only.bench.ts` | page virtualization | no |
 | `webviews/bench/apps-catalog-*.bench.ts` | apps catalog | no |
 | `webviews/bench/glass-*.bench.ts` | glass surfaces | no |
