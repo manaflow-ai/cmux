@@ -150,6 +150,14 @@ struct Call {
 }
 
 impl Superseded {
+    /// Whether `rec`'s call has an update at or after `rec`, in what the read passed since its
+    /// last prompt, that carries the call's output (`content`): so `rec`'s output so far is in it.
+    pub fn holds_output(&self, rec: &EventRecord) -> bool {
+        call_of(rec)
+            .and_then(|(key, _)| self.calls.get(&key))
+            .is_some_and(|call| call.fields.contains("content"))
+    }
+
     /// Reads `rec`, the next older record of the read, which stays at `slot` of the read; its
     /// content goes when a newer update of its call replaces it. Returns the slot of a newer
     /// record that `rec` makes moot: an update of the same call newer ones cover, kept only while

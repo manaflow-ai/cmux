@@ -20,7 +20,7 @@ pub(super) async fn dispatch(
     crate::qos::off_worker(|| handle(hub, method, params, caller))
 }
 
-pub(super) fn handle(
+pub(in crate::server) fn handle(
     hub: &Arc<Hub>,
     m: &str,
     params: &Value,
@@ -86,7 +86,10 @@ pub(super) fn handle(
         // record's size and seq, and is read whole on the person's tap (`hub/tool_output_cut.rs`).
         .cutting_tool_output(tool_output_max(params))
         // The phone's pages: a streamed reply's chunks go joined (`hub/chunk_join.rs`).
-        .joining_chunks(joins_chunks(params));
+        .joining_chunks(joins_chunks(params))
+        // The phone's history: the page without what no reader draws (`hub/lean.rs`).
+        .leaning(leans(params));
+    let lean = filter.is_lean();
     // After a hard stop the log runs ahead of the saved session until the chat's log loads: a
     // client reading the records it missed (its own cursor, a lag's resync) asks past the saved
     // `lastSeq`, and was refused as `cursor_future`, so its hole stayed.
@@ -177,7 +180,7 @@ pub(super) fn handle(
                 && hub.page_log_stamp(&s.id) == Some(*stamp)
         });
         let mut reply = json!({
-            "events": values(&s.id, page.events),
+            "events": page_values(&s.id, page.events, lean),
             "hasMore": page.has_more,
             "lastSeq": last,
             "pageThrough": through,
@@ -187,6 +190,9 @@ pub(super) fn handle(
         });
         if turn_opener && let Some(object) = reply.as_object_mut() {
             object.insert("turnOpener".to_owned(), json!(opener));
+        }
+        if lean {
+            reply["lean"] = json!(true);
         }
         if let Some((key, stamp)) = keep {
             hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
@@ -232,7 +238,7 @@ pub(super) fn handle(
             && hub.page_log_stamp(&s.id) == Some(*stamp)
     });
     let mut reply = json!({
-        "events": values(&s.id, page.events),
+        "events": page_values(&s.id, page.events, lean),
         "hasMore": page.has_more,
         "lastSeq": last,
         "pageThrough": through,
@@ -245,6 +251,10 @@ pub(super) fn handle(
     });
     if let Some(seen) = seen_seq {
         reply["seenSeq"] = json!(seen);
+    }
+    // Says the records are lean: a daemon before `lean` sends them whole and says nothing.
+    if lean {
+        reply["lean"] = json!(true);
     }
     if turn_opener && let Some(object) = reply.as_object_mut() {
         object.insert("turnOpener".to_owned(), json!(opener));
@@ -272,6 +282,11 @@ pub(super) fn window_cursor(v: &Value) -> Result<u64, RpcError> {
 /// `joinChunks`: a newest-first page joins each run of a streamed reply's chunks into one record.
 pub(super) fn joins_chunks(params: &Value) -> bool {
     params.get("joinChunks").and_then(Value::as_bool) == Some(true)
+}
+
+/// `lean`: a page without what no reader draws (`hub/lean.rs`).
+pub(super) fn leans(params: &Value) -> bool {
+    params.get("lean").and_then(Value::as_bool) == Some(true)
 }
 
 /// `toolOutputMaxBytes`: the most bytes a tool call record goes whole with (none: every one).
@@ -306,6 +321,32 @@ pub(super) fn values(session_id: &str, records: Vec<crate::store::EventRecord>) 
     records.into_iter().map(|r| into_event_value(session_id, r)).collect()
 }
 
+/// A page's records: as [`values`], or lean without the `sessionId` each repeats (the page's,
+/// named in its ask).
+fn page_values(
+    session_id: &str,
+    records: Vec<crate::store::EventRecord>,
+    lean: bool,
+) -> Vec<Value> {
+    if !lean {
+        return values(session_id, records);
+    }
+    records
+        .into_iter()
+        .map(|r| {
+            let mut value = into_event_value(session_id, r);
+            if let Some(object) = value.as_object_mut() {
+                object.remove("sessionId");
+            }
+            value
+        })
+        .collect()
+}
+
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "events_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "events_lean_tests.rs"]
+mod lean_tests;

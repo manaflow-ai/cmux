@@ -153,6 +153,9 @@ pub struct EventFilter {
     /// A durable watch's `match` text (`_acpmux/events` `match`): a stub of a reply chunk says
     /// whether its whole text held it, since the stub no longer holds that text.
     pattern: Option<String>,
+    /// The page as the phone draws it, without what no reader draws (`_acpmux/events` `lean`,
+    /// `hub/lean.rs`). Pages only; a live stream ignores it.
+    lean: bool,
 }
 
 impl EventFilter {
@@ -209,6 +212,17 @@ impl EventFilter {
     pub fn cutting_tool_output(mut self, bytes: Option<usize>) -> Self {
         self.tool_output_max = bytes.filter(|b| *b > 0);
         self
+    }
+
+    /// The page without what no reader draws (``lean``).
+    pub fn leaning(mut self, on: bool) -> Self {
+        self.lean = on;
+        self
+    }
+
+    /// Whether the page goes lean (``lean``).
+    pub fn is_lean(&self) -> bool {
+        self.lean
     }
 
     /// A newest-first page joins each run of streamed chunks into one record (``chunk_join``).
@@ -415,12 +429,59 @@ impl std::io::Write for ByteCounter {
 }
 
 /// About what a record adds to a page's JSON: the record as written, escapes and all, plus the
-/// `sessionId` the page adds. Uses a zero-allocation counting writer instead of allocating a
-/// serialized String per candidate record.
+/// `sessionId` the page adds. Its envelope goes through a zero-allocation counting writer, its
+/// `msg` through [`json_bytes`]: written out only to be counted, a page's records were most of
+/// its read after the log's own parse (2026-12-18: a long Codex chat read back whole, 578 of
+/// 3,206 samples in this count's escaping).
 pub(super) fn record_bytes(rec: &EventRecord) -> usize {
+    let envelope = EventRecord {
+        seq: rec.seq,
+        at: rec.at,
+        dir: rec.dir.clone(),
+        kind: rec.kind.clone(),
+        msg: Value::Null,
+        host_seq: rec.host_seq,
+    };
     let mut counter = ByteCounter(0);
-    let len = if serde_json::to_writer(&mut counter, rec).is_ok() { counter.0 } else { 0 };
-    len + 120
+    let len = if serde_json::to_writer(&mut counter, &envelope).is_ok() { counter.0 } else { 0 };
+    // `null` stands where the `msg` goes.
+    len - 4 + json_bytes(&rec.msg) + 120
+}
+
+/// The bytes of `value` as `serde_json` writes it compactly, counted without writing it.
+pub(super) fn json_bytes(value: &Value) -> usize {
+    match value {
+        Value::Null => 4,
+        Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(n) => {
+            let mut counter = ByteCounter(0);
+            if serde_json::to_writer(&mut counter, n).is_ok() { counter.0 } else { 0 }
+        }
+        Value::String(s) => string_bytes(s),
+        Value::Array(items) => {
+            2 + items.len().saturating_sub(1) + items.iter().map(json_bytes).sum::<usize>()
+        }
+        Value::Object(map) => {
+            2 + map.len().saturating_sub(1)
+                + map.iter().map(|(k, v)| string_bytes(k) + 1 + json_bytes(v)).sum::<usize>()
+        }
+    }
+}
+
+/// A JSON string's bytes as `serde_json` escapes it: `"` and `\` and the short control escapes
+/// (`\b \f \n \r \t`) take two bytes, every other control byte six (`\u00XX`), the rest one.
+fn string_bytes(s: &str) -> usize {
+    let extra: usize = s
+        .as_bytes()
+        .iter()
+        .map(|&b| match b {
+            b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 1,
+            0..=0x1f => 5,
+            _ => 0,
+        })
+        .sum();
+    s.len() + 2 + extra
 }
 
 /// The most JSON one page holds when the caller names no `maxBytes`, and the most it may
@@ -796,6 +857,9 @@ impl Hub {
                 first_match.get_or_insert(rec.seq);
                 let mut rec = rec;
                 self.display_logged(session.as_deref(), &mut rec);
+                if filter.lean && !super::lean::trim(&mut rec) {
+                    return true;
+                }
                 let (rec, rec_bytes) = filter.shape(rec, None, over);
                 if full(rec_bytes, found) {
                     page.has_more = true;
@@ -831,6 +895,8 @@ impl Hub {
             filter.surely_skips(dir, kind) && !(omit && crate::store::starts_prompt(dir, kind))
         };
         let mut superseded = omit.then(crate::store::Superseded::default);
+        // A lean page's records a newer one in it replaces whole (`hub/lean.rs`).
+        let mut newest = super::lean::Newest::default();
         // A page of prompts, the queue or turn results reads the log's copies of those kinds
         // where they are good, segment by segment, newest first: read back from the end, a page
         // of a chat's last 16 prompts walked its whole log when it had fewer, and every open asks
@@ -862,6 +928,11 @@ impl Hub {
             let mut rec = rec;
             if matches {
                 self.display_logged(session.as_deref(), &mut rec);
+                // What a lean page leaves out takes no slot and no part of the fold: it folds to
+                // nothing, or newer records of the page replace it.
+                if filter.lean && (!super::lean::trim(&mut rec) || newest.replaced(&rec)) {
+                    return true;
+                }
             }
             // Its bytes, once its superseded content is out: whether it goes out whole.
             let mut sized = None;
@@ -880,6 +951,15 @@ impl Hub {
             };
             if !matches {
                 return true;
+            }
+            // A lean page's increment goes once a newer update of its call holds the output.
+            let newer_output =
+                filter.lean && superseded.as_ref().is_some_and(|s| s.holds_output(&rec));
+            if filter.lean
+                && superseded.is_some()
+                && super::lean::after_fold(&mut rec, newer_output)
+            {
+                sized = None;
             }
             let (mut rec, rec_bytes) = filter.shape(rec, sized, over);
             // A chunk of the stream the record after it goes on with joins it, within what the
