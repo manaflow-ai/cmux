@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50523180519",
+  "recorded_at": "2026-12-19T18:45:53Z",
+  "reason": "cmux-tui 4ed868fec5d8 changes the image's cmux-tui (pinned 88028f14ff4e)",
+  "dry_run": false,
+  "cmux_tui": "4ed868fec5d87bccfd4d15bab5d326fc72a68772",
+  "fixes": [
+    {
+      "sha": "da1b5b7a4ce0babd7cf4284a12c1c4f5f9510bd7",
+      "mergedAt": "2026-12-19T09:39:34-08:00",
+      "subject": "Fix duplicate project instructions in Chief’s Pi sessions (#87016)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T18:45:53Z",
+    "snapshot_id": "sh-7d3f0f3dc89441faa31d9d7d710f2dcd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50523180519): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cfb1bed7384f531100f47a500ffb90e1f4c37cef",
+    "image": "cloud-native-auto-4ed868fe-50523180519-1",
+    "revision": "ci-50523180519-1",
+    "at": "2026-12-19T18:45:53Z"
+  },
+  "rolled_back": false
+}
