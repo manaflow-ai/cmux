@@ -237,13 +237,50 @@ fn cmd_i_from_a_script_is_not_the_docked_chats() {
 }
 
 #[test]
-fn a_drop_into_the_chat_dock_never_splits_and_a_workspace_drop_skips_it() {
-    assert_eq!(drop_split(true, true), DropSplit::RefusedChatDock);
-    assert_eq!(drop_split(true, false), DropSplit::Split);
-    assert_eq!(drop_split(false, false), DropSplit::Measure);
+fn a_drop_outside_the_chat_dock_splits_and_a_workspace_drop_skips_the_dock() {
+    let outside = DropIntoDock::default();
+    assert_eq!(drop_split(true, outside), DropSplit::Split);
+    assert_eq!(drop_split(false, outside), DropSplit::Measure);
     assert_eq!(drop_pane(&[true, false, false]), Some(1));
     assert_eq!(drop_pane(&[true]), Some(0));
     assert_eq!(drop_pane(&[]), None);
+}
+
+/// https://github.com/manaflow-ai/cmux/issues/78918: a chat tab (a fork in the dock's pane)
+/// dragged to the bottom of the docked chat was refused ("The agent chat can't be split.").
+#[test]
+fn a_drop_under_the_docked_chat_grows_the_dock_and_any_other_edge_opens_a_column_after_it() {
+    let closed = DropIntoDock {
+        into_chat_dock: true,
+        below_chat_edge: true,
+        drop_grows_dock: true,
+        ..Default::default()
+    };
+    let dock = DropIntoDock { dock_open: true, ..closed };
+    assert_eq!(drop_split(true, dock), DropSplit::Split);
+    assert_eq!(drop_split(false, dock), DropSplit::MeasureInDock);
+    // Left, right, or above the chat: the chat stays the dock's top pane, so the tab goes beside the dock.
+    let beside = DropIntoDock { below_chat_edge: false, ..dock };
+    assert_eq!(drop_split(true, beside), DropSplit::ColumnAfterDock);
+    assert_eq!(drop_split(false, beside), DropSplit::ColumnAfterDock);
+    // A daemon that refuses a dropped tab growing the dock: the column beside it, never a refusal.
+    let older = DropIntoDock { drop_grows_dock: false, ..dock };
+    assert_eq!(drop_split(true, older), DropSplit::ColumnAfterDock);
+}
+
+#[test]
+fn a_drop_into_homes_pinned_dock_or_a_zoomed_dock_is_still_refused() {
+    let pinned = DropIntoDock {
+        into_chat_dock: true,
+        below_chat_edge: true,
+        drop_grows_dock: true,
+        ..Default::default()
+    };
+    assert_eq!(drop_split(true, pinned), DropSplit::RefusedChatDock);
+    assert_eq!(
+        drop_split(false, DropIntoDock { below_chat_edge: false, ..pinned }),
+        DropSplit::RefusedChatDock
+    );
 }
 
 fn pane(id: &str, focused_at: u64) -> ChatPane {

@@ -28,8 +28,8 @@ enum TabGroupMoves {
                            emptying: PaneModel? = nil, transaction: ClientTransactionID, completion: @escaping Completion) {
         guard let daemon = owner(of: group, target: pane, services: services),
               !refusesIncognitoCrossing(group, to: pane, services: services) else { return completion(false) }
-        let decision = ChatDockRules.dropSplit(roomDecided: roomDecided, intoChatDock: ChatDockRules.isChatDock(pane, services: services)) {
-            services.splitRoom(for: pane, edge: edge)
+        let decision = ChatDockRules.dropSplit(into: pane, edge: edge, roomDecided: roomDecided, group: true, services: services) { growsChatDock in
+            services.splitRoom(for: pane, edge: edge, growsChatDock: growsChatDock)
         }
         switch decision {
         case .split:

@@ -61,6 +61,8 @@ import Testing
         #expect(rules.moveToSplit(WindowRules.MoveToSplitFacts(direction: nil, group: false, tabsInPane: 2, chatDock: true, chat: true, dockColumn: true))?.decision == "columnAfterDock")
         #expect(rules.moveToSplit(WindowRules.MoveToSplitFacts(direction: nil, group: false, tabsInPane: 1, chatDock: true, chat: true, dockColumn: true))?.decision == "refuse")
         #expect(rules.moveToSplit(WindowRules.MoveToSplitFacts(direction: "down", group: false, tabsInPane: 2, chatDock: true, chat: true, dockColumn: true))?.decision == "refuse")
+        // #78918: a dock that takes a pane below (dock-column-drop-split-v1) grows by a moved-down tab.
+        #expect(rules.moveToSplit(WindowRules.MoveToSplitFacts(direction: "down", group: false, tabsInPane: 2, chatDock: true, chat: true, dockColumn: true, growsDock: true))?.decision == "split")
         #expect(rules.moveToSplit(WindowRules.MoveToSplitFacts(direction: nil, group: false, tabsInPane: 2, chatDock: true, chat: false, dockColumn: true))?.decision == "refuse")
         #expect(rules.groupCollapse(nil, current: false) == true)
         #expect(rules.restartRefusal(pty: true, dead: false, failed: false).refusal == "tabNotDead")

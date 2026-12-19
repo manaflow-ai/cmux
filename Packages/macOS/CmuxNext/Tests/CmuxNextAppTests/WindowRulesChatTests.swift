@@ -27,6 +27,24 @@ import Testing
         #expect(read.chatDock && read.takesOnlyChats && read.refusesMove)
     }
 
+    /// https://github.com/manaflow-ai/cmux/issues/78918: a chat tab dragged to the bottom of the docked chat (a fork in
+    /// the dock's pane) was refused ("The agent chat can't be split."). The facts a drop sends come from the pane's read.
+    @Test func aDropUnderTheDockedChatGrowsTheDockAndBesideItOpensAColumn() throws {
+        let columns = [WindowRules.ChatColumn(panes: ["chat", "below"], dock: Self.chatDock), WindowRules.ChatColumn(panes: ["page"], dock: nil)]
+        let chat = try #require(WindowRules().chatColumn(pane: "chat", columns: columns), "the FFI did not answer")
+        let below = try #require(WindowRules().chatColumn(pane: "below", columns: columns), "the FFI did not answer")
+        #expect(!chat.belowChat && below.belowChat && chat.splitsDown)
+        let rules = WindowRules()
+        #expect(rules.dropSplit(roomDecided: true, intoChatDock: chat.chatDock, dockOpen: chat.splitsDown, belowChatEdge: true, dropGrowsDock: true) == .split)
+        #expect(rules.dropSplit(roomDecided: false, intoChatDock: chat.chatDock, dockOpen: chat.splitsDown, belowChatEdge: true, dropGrowsDock: true) == .measureInDock)
+        #expect(rules.dropSplit(roomDecided: true, intoChatDock: chat.chatDock, dockOpen: chat.splitsDown, belowChatEdge: false, dropGrowsDock: true) == .columnAfterDock)
+        // A daemon without dock-column-drop-split-v1: beside the dock, never a refusal.
+        #expect(rules.dropSplit(roomDecided: true, intoChatDock: true, dockOpen: true, belowChatEdge: true, dropGrowsDock: false) == .columnAfterDock)
+        // Home's pinned dock still refuses.
+        #expect(rules.dropSplit(roomDecided: true, intoChatDock: true, dockOpen: false, belowChatEdge: true, dropGrowsDock: true) == .refusedChatDock)
+        #expect(rules.dropSplit(roomDecided: true, intoChatDock: false, dockOpen: false, belowChatEdge: false, dropGrowsDock: false) == .split)
+    }
+
     /// A chat alone on its screen docks when the first tool opens; Cmd-I there focuses it.
     @Test func aLoneChatDocksAndCmdIFocusesIt() throws {
         let columns = [WindowRules.ChatColumn(panes: ["c"], dock: nil, loneChat: true)]
