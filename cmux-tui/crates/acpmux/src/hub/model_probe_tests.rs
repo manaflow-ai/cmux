@@ -808,18 +808,6 @@ async fn an_updated_agy_whose_probe_failed_is_probed_again_once() {
     assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per update");
 }
 
-/// The picker's reason for an Antigravity CLI too old for `agy acp` names its version and
-/// `agy update`, not the error its missing subcommand gave; a newer or unknown one keeps it.
-#[test]
-fn an_agy_older_than_its_acp_server_says_to_update() {
-    let hint = super::agy_too_old("antigravity", Some("1.4.12")).unwrap();
-    assert!(hint.contains("1.4.12") && hint.contains("agy update"), "{hint}");
-    assert_eq!(super::agy_too_old("antigravity", Some("1.5.0")), None);
-    assert_eq!(super::agy_too_old("antigravity", Some("1.5.24")), None);
-    assert_eq!(super::agy_too_old("antigravity", None), None);
-    assert_eq!(super::agy_too_old("gemini", Some("0.9.0")), None);
-}
-
 /// Signing into an ACP harness or switching accounts on disk (creating or modifying its auth file)
 /// turns its cached model list stale immediately and claims it for one re-probe.
 #[tokio::test]

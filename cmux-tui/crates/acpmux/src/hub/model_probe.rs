@@ -902,19 +902,6 @@ impl Hub {
         changed
     }
 
-    /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
-    /// [`AGY_ACP_SINCE`] has no `agy acp` at all, so the reason is the version and the update,
-    /// not the error its missing subcommand gave. The Antigravity tab otherwise falls back to the
-    /// legacy Gemini CLI route (Default / Auto Edit / YOLO modes, no reasoning level) with nothing
-    /// saying why (#74400).
-    pub(super) fn explain_probe_failure(&self, name: &str, error: String) -> String {
-        let row = self.health.rows().into_iter().find(|row| row.id == name);
-        match row.as_ref().and_then(|row| agy_too_old(name, row.version.as_deref())) {
-            Some(hint) => format!("{hint} ({error})"),
-            None => error,
-        }
-    }
-
     /// Stale-while-revalidate for ACP harnesses (Antigravity/Gemini, Gemini CLI, OpenCode, Grok,
     /// etc.), mirroring `revalidate_live_models`:
     /// - by age (`LIVE_MAX_AGE`): catches server-side model rollouts and keychain sign-ins;
@@ -972,26 +959,6 @@ pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
     } else {
         crate::background_cli::Asker::Background
     }
-}
-
-/// The first Antigravity CLI with `agy acp`, the ACP server acpmux runs (its changelog, 1.5.0:
-/// "Added `acp` to `agy --help`"). An older `agy` cannot list models or start a chat.
-pub(super) const AGY_ACP_SINCE: &str = "1.5.0";
-
-/// The hint for an Antigravity harness (`antigravity`) whose installed `agy` (`version`, as its
-/// `--version` printed it) predates [`AGY_ACP_SINCE`].
-pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String> {
-    if harness != "antigravity" {
-        return None;
-    }
-    let version = version?.split_whitespace().next()?;
-    (crate::harness_health::probe::compare_versions(version, AGY_ACP_SINCE)
-        == Some(std::cmp::Ordering::Less))
-    .then(|| {
-        format!(
-            "Antigravity CLI {version} is too old for cmux: `agy acp` needs {AGY_ACP_SINCE} or newer. Update it with `agy update`"
-        )
-    })
 }
 
 /// The longest a kept list's background probe waits after startup for the list's first read
