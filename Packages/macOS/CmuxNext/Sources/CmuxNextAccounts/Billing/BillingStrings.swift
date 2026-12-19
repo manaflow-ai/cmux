@@ -1,3 +1,4 @@
+import CmuxNextCloud
 package import Foundation
 
 /// User-facing messages of the `billing.*` control methods (`cmux billing`).
@@ -28,16 +29,9 @@ extension BillingStrings {
     package static var welcomeStart: String { String(localized: "billing.welcome.start", defaultValue: "New Cloud Workspace", table: "Billing", bundle: .localizedModule) }
     package static var welcomeLater: String { String(localized: "billing.welcome.later", defaultValue: "Later", table: "Billing", bundle: .localizedModule) }
 
-    /// The plan's product name (a brand name, the same in every language).
+    /// The plan's product name (a brand name, the same in every language): ``CloudPlanName/product(_:)``, so a classic
+    /// Founders or Plus (`go`) subscriber reads their own plan, never "cmux Pro".
     package static func planName(_ plan: String) -> String {
-        switch plan {
-        case "max": "cmux Max"
-        case "next_plus": "cmux NEXT Plus"
-        case "next_pro": "cmux NEXT Pro"
-        case "next_max": "cmux NEXT Max"
-        case "team": "cmux Team"
-        case "go": "cmux Plus"
-        default: "cmux Pro"
-        }
+        CloudPlanName.product(plan)
     }
 }

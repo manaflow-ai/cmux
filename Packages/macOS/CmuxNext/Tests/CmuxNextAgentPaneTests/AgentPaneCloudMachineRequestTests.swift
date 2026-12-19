@@ -38,13 +38,28 @@ struct AgentPaneCloudMachineRequestTests {
         let value = try #require(reply["value"] as? [String: Any])
         #expect(value["signedIn"] as? Bool == true && value["loaded"] as? Bool == true)
         let rows = try #require(value["machines"] as? [[String: String]])
-        #expect(rows == [["id": "vm-1", "name": "build box", "stage": "paused"],
-                         ["id": "vm-2", "name": "gpu", "stage": "ready", "cloudRegistryId": "registry-gpu"]])
+        #expect(rows == [["id": "vm-1", "name": "build box", "stage": "paused", "provider": "cloud-v2"],
+                         ["id": "vm-2", "name": "gpu", "stage": "ready", "cloudRegistryId": "registry-gpu", "provider": "cloud-v2"]])
         #expect(JSONSerialization.isValidJSONObject(reply))
         // Reading the list is not the person touching the page.
         let model = AgentPaneModel(host: NoHost())
         _ = await model.respond(to: .cloudMachine(.list))
         #expect(!model.userTouched)
+    }
+
+    /// Each row names where its machine lives (`provider`), so another provider's rows (classic Cloud VMs) can sit
+    /// in the same list; only a Cloud v2 machine hosts a chat of the Cloud bridge (New Cloud Workspace's pick).
+    @Test func eachRowNamesItsProvider() async throws {
+        #expect(AgentPaneCloudMachines.Provider(argument: nil) == .cloudV2)
+        #expect(AgentPaneCloudMachines.Provider(argument: " Cloud ") == .cloudV2)
+        #expect(AgentPaneCloudMachines.Provider(argument: "v2") == .cloudV2)
+        #expect(AgentPaneCloudMachines.Provider(argument: "gcp") == nil)
+        #expect(AgentPaneCloudMachines.Provider.allCases.filter(\.hostsCloudChats) == [.cloudV2])
+        let machines = AgentPaneCloudMachines()
+        machines.list = { .init(signedIn: true, loaded: true, machines: [.init(id: "m_1", name: "paint", stage: "creating")]) }
+        let value = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        let rows = try #require(value["machines"] as? [[String: Any]])
+        #expect(rows.first?["provider"] as? String == "cloud-v2")
     }
 
     @Test func aSignedOutAccountListsNothing() async throws {

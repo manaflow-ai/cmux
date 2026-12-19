@@ -158,6 +158,18 @@ extension NewTabPage {
             if docksChat, let pane { MainPaneLayout.dockChat(of: pane, keeping: surface, focus: true, services: services) }
         }
         if request.kind == .terminal, request.run, command(request.text) == nil { return }
+        // A composer-selected classic VM names its stable machine id. Open a remote-terminal tab on that daemon,
+        // preserving the current pane as the home for placement and focus.
+        if let machineID = request.cloudTerminalMachineID,
+           let machine = services.machines.daemon(machine: machineID), machine !== pane.daemon,
+           request.kind == .terminal {
+            let typing: String? = request.run ? (command(request.text) ?? nil) : (request.text.isEmpty ? nil : request.text)
+            if let failure = services.remoteTerminals.openTerminal(on: machine, in: pane.pane, home: pane.daemon, cwd: cwd, typing: typing) {
+                services.registry.refuse(failure: failure)
+            }
+            if !keep { closingPage(key, in: pane)() }
+            return
+        }
         if request.cloudTerminal != nil || request.splitsForSetup {
             return Self.openBeside(key, with: request, cwd: cwd, from: pane, closesPage: false)
         }

@@ -19,6 +19,7 @@ rustls.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 cmux-json.workspace = true
+cmux-remote-protocol.workspace = true
 sha2.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["time", "rt"] }

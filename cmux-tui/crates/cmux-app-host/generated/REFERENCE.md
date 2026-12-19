@@ -582,6 +582,7 @@ Ops no app may call:
 - `cloud.allotment.set`
 - `cloud.artifacts.read`
 - `cloud.billing.checkout`
+- `cloud.classic.vm`
 - `cloud.environment.boot`
 - `cloud.environment.build`
 - `cloud.environment.delete`

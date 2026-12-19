@@ -2371,9 +2371,13 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextCloudUI",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
+                // New Cloud Workspace's first chat seed and the machine list's rows (CloudV2MachineActions).
+                "CmuxNextAgentPane",
                 "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
+                // CloudStrings: New Cloud Machine's confirmation and refusals (CloudV2MachineActions).
+                "CmuxNextDaemonService",
                 "CmuxNextDesign",
                 "CmuxNextPages",
                 "CmuxNextPalette",
@@ -2387,6 +2391,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextCloudUITests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
+                "CmuxNextAgentPane",
                 "CmuxNextCloud",
                 "CmuxNextCloudUI",
                 "CmuxNextCompat",
