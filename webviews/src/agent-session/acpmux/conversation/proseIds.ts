@@ -46,54 +46,55 @@ type IdKind = {
 // transcript names its repository.
 const NO_REPOSITORY = "-/-";
 
+const EMPTY_PROSE_IDS: ProseId[] = [];
+
 const ID_KINDS: readonly IdKind[] = [
   {
     // `owner/repo#N`, `hq#N`, `#N`: a pull request address, so the chip opens the pull request card
     // (an issue redirects there). Only `owner/repo#N` is whole in a URL's text; `?repo=cmux#3` is not.
-    find: (text, { repository, github }) =>
-      github === false
-        ? []
-        : githubReferences(text, repository ?? NO_REPOSITORY, "pull", true).map((ref) => ({
-            ...ref,
-            kind: "reference",
-          })),
+    find: (text, { repository, github }) => {
+      if (github === false) return EMPTY_PROSE_IDS;
+      const refs = githubReferences(text, repository ?? NO_REPOSITORY, "pull", true);
+      return refs.length ? refs.map((ref) => ({ ...ref, kind: "reference" })) : EMPTY_PROSE_IDS;
+    },
     inLinks: (id) => id.kind === "reference" && !id.bare && id.text.includes("/"),
   },
   {
     // A child helper/subagent id (full UUID or unique >=7-char hex prefix) takes priority over
     // bare GitHub commit SHA auto-linking so running helpers open inside cmux instead of GitHub.
-    find: (text, { helpers }) =>
-      helpers?.targets.length
-        ? helperReferences(text, helpers).map((ref) => ({ ...ref, kind: "helper", href: "" }))
-        : [],
+    find: (text, { helpers }) => {
+      if (!helpers?.targets.length) return EMPTY_PROSE_IDS;
+      const refs = helperReferences(text, helpers);
+      return refs.length ? refs.map((ref) => ({ ...ref, kind: "helper", href: "" })) : EMPTY_PROSE_IDS;
+    },
     inLinks: () => false,
   },
   {
     // `abc1234`, `owner/repo@abc1234`: the commit's GitHub page.
-    find: (text, { repository, quietCommits, github }, before) =>
-      github === false
-        ? []
-        : (quietCommits
-            ? quietCommitReferences(
-                text,
-                before.filter((id) => id.kind === "reference"),
-                repository,
-              )
-            : commitReferences(text, repository)
-          ).map((commit) => ({ ...commit, kind: "commit", quiet: Boolean(quietCommits) })),
+    find: (text, { repository, quietCommits, github }, before) => {
+      if (github === false) return EMPTY_PROSE_IDS;
+      const commits = quietCommits
+        ? quietCommitReferences(
+            text,
+            before.filter((id) => id.kind === "reference"),
+            repository,
+          )
+        : commitReferences(text, repository);
+      return commits.length
+        ? commits.map((commit) => ({ ...commit, kind: "commit", quiet: Boolean(quietCommits) }))
+        : EMPTY_PROSE_IDS;
+    },
     inLinks: () => false,
   },
   {
     // `build 4270949510401`, `nightly 4270949510401`, `run 42709495104`: the run's page. A run is
     // the repository's the nearest reference before it names (`cmux#1 failed in run N`), else the
     // chat's.
-    find: (text, { repository, github }, before) =>
-      github === false
-        ? []
-        : runReferences(text, (at) => repositoryBefore(at, before) ?? repository).map((run) => ({
-            ...run,
-            kind: "run",
-          })),
+    find: (text, { repository, github }, before) => {
+      if (github === false) return EMPTY_PROSE_IDS;
+      const runs = runReferences(text, (at) => repositoryBefore(at, before) ?? repository);
+      return runs.length ? runs.map((run) => ({ ...run, kind: "run" })) : EMPTY_PROSE_IDS;
+    },
     inLinks: () => false,
   },
 ];
@@ -101,8 +102,14 @@ const ID_KINDS: readonly IdKind[] = [
 /** The ids in `text` to link, in reading order, none overlapping another and none inside a URL or
  * a path (unless its kind is whole there). */
 export function proseIds(text: string, options: ProseIdOptions = {}): ProseId[] {
-  const found: ProseId[] = [];
-  for (const kind of ID_KINDS) found.push(...kind.find(text, options, found));
+  let found: ProseId[] | undefined;
+  for (const kind of ID_KINDS) {
+    const items = kind.find(text, options, found ?? EMPTY_PROSE_IDS);
+    if (!items.length) continue;
+    if (!found) found = [...items];
+    else found.push(...items);
+  }
+  if (!found) return EMPTY_PROSE_IDS;
   const loose = found.filter((id) => !ID_KINDS.some((kind) => kind.inLinks(id)));
   const spans = loose.length ? textLinks(text) : [];
   const outside = (id: ProseId) => !spans.some((span) => id.start < span.end && span.start < id.end);

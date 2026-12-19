@@ -2070,9 +2070,18 @@ img.cv-user__image {
 .cv-table {
   border-collapse: collapse;
   font-size: var(--cv-table-size, calc(var(--cv-font-size) * 0.875));
+  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
   letter-spacing: var(--cv-table-tracking, 0px);
   line-height: var(--cv-table-line-height, calc(var(--cv-font-size) * 23 / 14));
   width: auto;
+}
+/* Inline code inside tables scales with the table's smaller text (0.875x) instead of staying at
+   prose's 13px, and uses tighter pill padding and radius so numeric pills (`20×`, `<4s`, `$0`,
+   `10% → 0.5%`) sit cleanly beside surrounding punctuation without looking oversized. */
+.cv-table .cv-code {
+  font-size: calc(var(--cv-code-size, calc(var(--cv-font-size) * 13 / 14)) * 0.875);
+  padding: calc(var(--ds-space-fixed-1) * 0.25) calc(var(--ds-space-fixed-1) * 0.75);
+  border-radius: var(--ds-radius-sm);
 }
 .cv-table th,
 .cv-table td {
@@ -3785,10 +3794,15 @@ body {
   :root:not([data-status-indicators="static"]):not([data-cmux-motion="off"]):not([data-cmux-motion="reduced"])
     .cv-tool.is-live
     .cv-row-shimmer {
-    /* A still clip: the band moves inside it, so the words' box (ToolRow's cut-label check) never grows. */
+    /* A still clip: the band moves inside it, so the words' box (ToolRow's cut-label check) never grows.
+       Inherit padding with border-box sizing so expanded is-whole-open rows (which add padding-block
+       to align line 1 with the icon) keep the lit overlay on the exact same baseline instead of
+       ghosting above the title. */
     display: block;
     position: absolute;
     inset: 0;
+    box-sizing: border-box;
+    padding: inherit;
     overflow: hidden;
     pointer-events: none;
     user-select: none;

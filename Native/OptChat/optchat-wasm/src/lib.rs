@@ -382,6 +382,8 @@ impl OptChat {
             #[serde(default)]
             unbuilt: Vec<(u32, u64)>,
             #[serde(default)]
+            previews: Vec<(u32, u64)>,
+            #[serde(default)]
             cuts: Vec<u64>,
             #[serde(default)]
             starts: Vec<u64>,
@@ -398,7 +400,12 @@ impl OptChat {
         } else {
             let f: FrozenJson = serde_json::from_str(frozen)
                 .map_err(|e| JsError::new(&format!("frozen view is not JSON: {e}")))?;
-            for (l, _) in f.parts.iter().chain(f.unbuilt.iter()) {
+            for (l, _) in f
+                .parts
+                .iter()
+                .chain(f.unbuilt.iter())
+                .chain(f.previews.iter())
+            {
                 level(*l)?;
             }
             let ids = |v: &[(u32, u64)]| {
@@ -415,6 +422,7 @@ impl OptChat {
                     parts,
                     front: f.front,
                     unbuilt: ids(&f.unbuilt),
+                    previews: ids(&f.previews),
                     cuts: f.cuts.clone(),
                     starts: f.starts.clone(),
                 })
@@ -428,6 +436,7 @@ impl OptChat {
                 parts: t.frozen.parts.iter().map(|p| (p.l, p.i)).collect(),
                 front: t.frozen.front,
                 unbuilt: t.frozen.unbuilt.iter().map(|p| (p.l, p.i)).collect(),
+                previews: t.frozen.previews.iter().map(|p| (p.l, p.i)).collect(),
                 cuts: t.frozen.cuts.clone(),
                 starts: t.frozen.starts.clone(),
             },

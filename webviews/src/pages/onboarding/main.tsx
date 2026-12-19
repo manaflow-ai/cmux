@@ -49,17 +49,17 @@ if (root && document.documentElement.dataset.cmuxPage === "onboarding") {
     client && probe && typeof probe === "object" && (probe as { setupModal?: boolean }).setupModal === true;
   if (!isSetup) ready();
   if (client && isSetup) {
-    const { SetupModalApp } = await import("./setupModal/SetupModalApp");
-    const reactRoot = createRoot(root);
-    reactRoot.render(
+    const [{ SetupModalApp }, table] = await Promise.all([import("./setupModal/SetupModalApp"), loadStrings()]);
+    renderLocalized(createRoot(root), table, (strings) => (
       <UiProvider container={root} dir="ltr">
         <SetupModalApp
+          strings={strings}
           client={client}
           initial={probe as import("./setupModal/types").SetupModalPayload}
           onReady={ready}
         />
-      </UiProvider>,
-    );
+      </UiProvider>
+    ));
   } else if (client && probe && typeof probe === "object" && (probe as { immersive?: boolean }).immersive === true) {
     const reactRoot = createRoot(root);
     const drawImmersive = (strings: Strings) => (

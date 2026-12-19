@@ -1,6 +1,6 @@
-//! Resolve only a literal OpenCode OpenAI-compatible provider from the
+//! Resolve only a literal OpenCode or Pi OpenAI-compatible provider from the
 //! user's global config. A provider with its own resolution rules stays
-//! with OpenCode. Never combine an endpoint from one file with credentials
+//! with its harness. Never combine an endpoint from one file with credentials
 //! from another or read a project's configuration.
 
 use std::collections::BTreeMap;
@@ -21,28 +21,62 @@ pub(super) struct Provider {
 }
 
 impl Provider {
-    pub(super) fn load(
-        owner: &super::AcpmuxCompactor,
-        model: &str,
-    ) -> Result<Option<Self>, super::ModelError> {
+    /// Both the picker and the worker require the actual launcher to use
+    /// this global profile. An explicit API pick bypasses extensions only.
+    pub(super) fn admitted(
+        port: &dyn crate::acpmux::AgentPort,
+        work: &Path,
+        harness: &str,
+        direct: bool,
+    ) -> Result<Option<PathBuf>, super::ModelError> {
+        match harness {
+            "pi" => return pi::admitted(port, work, direct),
+            "opencode" => {}
+            _ => return Ok(None),
+        }
         let Some((home, dir, data)) = directories() else {
             return Ok(None);
         };
-        if owner.model().as_deref() != Some(model)
-            || !owner
-                .port
+        if !dir.join("opencode.json").is_file()
+            || !global_only(work, &home, &data).unwrap_or(false)
+            || (!direct && !plain_plugins(&dir, &home, work).unwrap_or(false))
+            || !port
                 .allows_opencode_compaction(&home, &dir, &data)
                 .map_err(|_| {
                     super::ModelError::new("OpenCode compactor network error contacting acpmux")
                 })?
-            || !global_only(&owner.spec.work, &home, &data).unwrap_or(false)
         {
             return Ok(None);
         }
-        Ok(Self::read(&dir, model))
+        Ok(Some(dir))
+    }
+
+    pub(super) fn from_profile(harness: &str, dir: &Path, model: &str) -> Option<Self> {
+        match harness {
+            "pi" => pi::read(dir, model),
+            "opencode" => Self::read(dir, model),
+            _ => None,
+        }
+    }
+
+    pub(super) fn load(
+        owner: &super::AcpmuxCompactor,
+        model: &str,
+    ) -> Result<Option<Self>, super::ModelError> {
+        if owner.model().as_deref() != Some(model) {
+            return Ok(None);
+        }
+        let harness = &owner.spec.harness;
+        let direct = model.strip_prefix("direct:");
+        let dir = Self::admitted(&*owner.port, &owner.spec.work, harness, direct.is_some())?;
+        Ok(dir.and_then(|dir| Self::from_profile(harness, &dir, direct.unwrap_or(model))))
     }
 
     fn read(dir: &Path, model: &str) -> Option<Self> {
+        Self::parse(&Self::config(dir)?, model)
+    }
+
+    fn config(dir: &Path) -> Option<Value> {
         if !dir.is_absolute()
             || dir.join("opencode.jsonc").try_exists().ok()?
             || dir.join("config.json").try_exists().ok()?
@@ -50,8 +84,7 @@ impl Provider {
             return None;
         }
         let file = std::fs::read(dir.join("opencode.json")).ok()?;
-        let config: Value = serde_json::from_slice(&file).ok()?;
-        Self::parse(&config, model)
+        serde_json::from_slice(&file).ok()
     }
 
     fn parse(config: &Value, model: &str) -> Option<Self> {
@@ -87,6 +120,11 @@ impl Provider {
             return None;
         }
         let options: Self = serde_json::from_value(provider["options"].clone()).ok()?;
+        options.checked()
+    }
+
+    fn checked(self) -> Option<Self> {
+        let options = self;
         let url = url::Url::parse(&options.base).ok()?;
         if !literal(&options.base)
             || url.scheme() != "https"
@@ -205,8 +243,65 @@ fn unmodified(cwd: &Path, home: &Path, managed: &Path, data: &Path) -> Option<bo
     .ok()
 }
 
+// An explicit API pick names opencode.json itself. A normal OpenCode
+// route must honor plugins, which can change authentication at runtime.
+fn plain_plugins(dir: &Path, home: &Path, work: &Path) -> Option<bool> {
+    let file = std::fs::read(dir.join("opencode.json")).ok()?;
+    let config: Value = serde_json::from_slice(&file).ok()?;
+    for name in ["plugin", "plugins"] {
+        if let Some(list) = config.get(name)
+            && !list.as_array()?.is_empty()
+        {
+            return Some(false);
+        }
+        let cwd = work.join("shared");
+        let roots = [dir.to_owned(), home.join(".opencode")]
+            .into_iter()
+            .chain(cwd.ancestors().map(|p| p.join(".opencode")));
+        for root in roots {
+            let path = root.join(name);
+            if path.try_exists().ok()? && std::fs::read_dir(path).ok()?.next().is_some() {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
 fn literal(s: &str) -> bool {
     !s.is_empty() && !s.contains(['{', '}', '$']) && !s.chars().any(char::is_control)
+}
+
+/// A turn uses its own project directory and the real OpenCode launcher,
+/// even when the summary worker is pinned elsewhere. Only the display name
+/// and allowlisted model ID leave this module.
+pub(crate) fn opencode_turn_models(
+    port: &dyn crate::acpmux::AgentPort,
+    session: &Path,
+) -> Vec<(&'static str, String)> {
+    let Ok(Some(dir)) = Provider::admitted(port, session, "opencode", true) else {
+        return Vec::new();
+    };
+    turn_models(&dir)
+}
+
+fn turn_models(dir: &Path) -> Vec<(&'static str, String)> {
+    let Some(config) = Provider::config(dir) else {
+        return Vec::new();
+    };
+    super::MORPH_MODELS
+        .into_iter()
+        .filter_map(|(model, fallback, _)| {
+            Provider::parse(&config, model)?;
+            let id = model.strip_prefix("morph-ultra/")?;
+            let name = config["provider"]["morph-ultra"]["models"][id]["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| s.len() <= 128 && literal(s))
+                .unwrap_or(fallback);
+            Some((model, name.to_owned()))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -233,10 +328,32 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("opencode.json"), config().to_string()).unwrap();
         assert!(Provider::read(dir.path(), MODEL).is_some());
+        assert_eq!(turn_models(dir.path()), [(MODEL, "Flash".to_owned())]);
         assert!(Provider::read(dir.path(), "morph-ultra/morph-kimik31").is_none());
         assert!(Provider::read(dir.path(), "other/morph-dsv41flash").is_none());
         std::fs::write(dir.path().join("opencode.jsonc"), "{}").unwrap();
         assert!(Provider::read(dir.path(), MODEL).is_none());
+        assert!(turn_models(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn ordinary_routes_honor_project_plugins_without_a_config_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::write(dir.join("opencode.json"), config().to_string()).unwrap();
+        let check = || plain_plugins(dir, dir, &dir.join("work"));
+        assert_eq!(check(), Some(true));
+        for path in [
+            "work/shared/.opencode/plugins/account.js",
+            "work/.opencode/plugin/token.ts",
+            ".opencode/plugins/account.js",
+        ] {
+            let file = dir.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "").unwrap();
+            assert_eq!(check(), Some(false));
+            std::fs::remove_file(file).unwrap();
+        }
     }
 
     #[test]
@@ -260,6 +377,12 @@ mod tests {
         assert_eq!(check(), None);
         db.execute("CREATE TABLE account_state(active_org_id TEXT)", [])
             .unwrap();
+        assert_eq!(check(), Some(true));
+        // Even a valid unchanged profile can be unavailable to one read.
+        // Keep it ineligible until a fresh check can see the account.
+        db.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert_eq!(check(), None);
+        db.execute_batch("ROLLBACK").unwrap();
         assert_eq!(check(), Some(true));
         db.execute("INSERT INTO account_state VALUES ('org')", [])
             .unwrap();
@@ -303,3 +426,5 @@ mod tests {
         }
     }
 }
+
+mod pi;
