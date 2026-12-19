@@ -7,6 +7,7 @@
 //! run.
 
 mod launchd;
+pub(crate) mod startup;
 mod systemd;
 
 use std::collections::BTreeMap;
@@ -723,15 +724,13 @@ impl Services<'_> {
         }
     }
 
-    /// The unit or plist files at this layout's paths that cmux did not
-    /// write (a hand-written `cmux-server.service`, a symlink to one), and
-    /// a `cmux-server.service` systemd loads from another place (a package,
-    /// `/etc/systemd/user`, a generator): install refuses them and
-    /// uninstall stops, disables and removes nothing.
-    /// An error (nothing changes) when systemd loads one of these units
-    /// from another file, runs it as a transient or generated unit, or
-    /// cannot say where it loads it from.
+    /// Files cmux did not write, including symlinks. An unknown, foreign,
+    /// transient or generated service source is an error before any change.
     pub fn foreign_units(&self) -> Result<Vec<PathBuf>> {
+        self.check_units(false)
+    }
+
+    fn check_units(&self, installing: bool) -> Result<Vec<PathBuf>> {
         let record = self.read_record()?;
         let mut foreign = Vec::new();
         for (path, rendered) in self.unit_files()? {
@@ -747,13 +746,12 @@ impl Services<'_> {
         }
         match self.layout.service {
             ServiceKind::SystemdUser { .. } | ServiceKind::SystemdSystem { .. } => {
-                systemd::check_sources(self).map_err(|e| outcome(e, "nothing was changed"))?;
+                systemd::check_sources(self, installing && foreign.is_empty())
             }
-            ServiceKind::LaunchAgent { .. } => {
-                launchd::check_source(self).map_err(|e| outcome(e, "nothing was changed"))?;
-            }
-            _ => {}
+            ServiceKind::LaunchAgent { .. } => launchd::check_source(self),
+            _ => Ok(()),
         }
+        .map_err(|e| outcome(e, "nothing was changed"))?;
         Ok(foreign)
     }
 
@@ -855,7 +853,7 @@ impl Services<'_> {
     /// unit, and no directory it writes to (units, LaunchAgent log) that
     /// another account can write to or that is not this account's.
     pub fn preflight(&self) -> Result<()> {
-        if let Some(path) = self.foreign_units()?.first() {
+        if let Some(path) = self.check_units(true)?.first() {
             return Err(Error::rejected(format!(
                 "{} was not written by cmux, so cmux leaves it alone. Move it away (or remove it), then run `cmux server install` again",
                 path.display()
