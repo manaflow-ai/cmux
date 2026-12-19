@@ -126,6 +126,28 @@ struct FirstLaunchClassicUpgradeTests {
         }
     }
 
+    @Test func earlierV2UpgradeGetsTheSidebarOfferWithoutReplayingTheWelcome() async throws {
+        try await withTempDefaults("already-on-v2") { defaults in
+            // The first v2 launch predates the welcome.
+            defaults.set(true, forKey: FirstLaunchOnboarding.classicUpgradeKey)
+            defaults.set(true, forKey: FirstLaunchOnboarding.finishedKey)
+            let store = FirstLaunchOnboarding(defaults: defaults)
+            let launch = LaunchIdentity(bundleID: "com.cmuxterm.app", tag: nil, socketPath: "/tmp/test.sock")
+            @MainActor func action(background: Bool = false) -> FirstLaunchOnboarding.LaunchAction {
+                FirstLaunchOnboarding.resolveAtLaunch(build: launch.build, steps: .standard,
+                    hasExistingInstall: store.hasPriorInstall(hasVersionRecord: true), noActivate: background, defaults: defaults)
+            }
+
+            #expect(action() == .none, "wait for the original restore to finish")
+            store.recordClassicRestored()
+            #expect(action(background: true) == .none)
+            #expect(action() == .sidebarNotice)
+            #expect(!store.classicWelcomePending && !store.classicRestorePending)
+            store.markSetupModalFinished()
+            #expect(action() == .none)
+        }
+    }
+
     @Test func classicUpgradeOnlyRunsAcrossThePreTwoToTwoTransition() async throws {
         let classic = try classicSessionsFolder(["session-com.cmuxterm.app.json"])
         defer { try? FileManager.default.removeItem(at: classic) }
