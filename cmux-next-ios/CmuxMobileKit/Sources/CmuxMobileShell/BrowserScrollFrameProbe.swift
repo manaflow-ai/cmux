@@ -83,9 +83,10 @@ final class BrowserScrollFrameProbe {
         }
     }
 
+    @MainActor
     private final class Ticker: NSObject {
         static let shared = Ticker()
-        @MainActor @objc func tick(_ link: CADisplayLink) { BrowserScrollFrameProbe.shared.tick(link) }
+        @objc func tick(_ link: CADisplayLink) { BrowserScrollFrameProbe.shared.tick(link) }
     }
 }
 
