@@ -89,7 +89,7 @@ import { carryInline, recordedPromptParts, restoreInline } from "./inlinePrompt"
 import { fitPromptBudget, promptBudgetFor, uploadsToFit } from "./promptBudget";
 import type { SendPrompt, SendUploadResult } from "./sendUploads";
 import { liftInlineImages } from "./inlineImages";
-import { primeSentImages, withSentShapes } from "./conversation/imageEntries";
+import { loadSentImage, primeSentImages, sentImageEntry, withSentShapes } from "./conversation/imageEntries";
 import { resentAttachments } from "./pastedText";
 import { withoutFrames } from "./composer/videoPrompt";
 import { isBehindSend, sendBehind, settleAllBehindSend } from "./composer/sendBehind";
@@ -981,6 +981,12 @@ const OLDER_PAGES_PER_ASK = 1;
 /// The most big pages (OLDER_PAGE_BYTES) an older ask reads to bring a cut turn whole (`fetchOlder`):
 /// past it the turn draws a page at a time, as any other.
 const CUT_TURN_PAGES = 8;
+/// While actively scrolling up inside a very large cut turn (e.g. multi-MB steered turn), publish
+/// after at most this many 2 MiB pages so the viewport never stalls behind 8 sequential round trips.
+const CUT_TURN_RISING_PAGES = 2;
+/// Maximum uncached prompt images prefetched per older page, and concurrent attachment reads.
+const PROMPT_IMAGE_PREFETCH_LIMIT = 12;
+const PROMPT_IMAGE_PREFETCH_CONCURRENCY = 2;
 /// Older Claude Code turns: acpmux pages them before `native_history`'s `before`
 /// (transcript byte offset; hub/native_history.rs).
 const NATIVE_HISTORY_KIND = "native_history";
@@ -18736,6 +18742,7 @@ export class AcpmuxDirectClient {
     // page's commit and the frame budget's 12 frames).
     const inFlight = this.loadingOlder;
     if (inFlight) {
+      if (rising || through !== undefined) this.risingWhileLoadingEpoch = this.olderPagingEpoch;
       const generation = this.selectionGeneration;
       const pagingEpoch = this.olderPagingEpoch;
       const next = () =>
@@ -18783,6 +18790,9 @@ export class AcpmuxDirectClient {
   }
   /// Read-ahead pages (`readOlderAhead`) by `beforeSeq`, keyed by `olderKey`.
   private olderAhead?: { key: string; pages: Map<number, Promise<any>> };
+  /// Set to `olderPagingEpoch` when upward scroll or warm-up arrives while a rest page is in flight,
+  /// so `fetchOlder` immediately starts `readOlderAhead` once that page lands.
+  private risingWhileLoadingEpoch = -1;
   /// Records an older page read but didn't land (`fetchOlder` keeps whole turns): `before` = oldest
   /// seq read, `from` = held first seq. The next ask lands them, never rereading.
   private olderCarry?: { key: string; before: number; from: number; events: EventRecord[] };
@@ -18849,9 +18859,25 @@ export class AcpmuxDirectClient {
   private pagesByTurnWindow(): boolean {
     return composerSettingsSnapshot().boundedChatWindow && this.capabilities?.has(TURN_WINDOW_CAPABILITY) === true;
   }
-  /// After an older read, reads OLDER_AHEAD_PAGES ahead for `olderPage`; failed pages are
+  /// Proactively warms `pages` older pages into `olderAhead` in memory (no fold, emit, or React
+  /// work) once the view has filled its resting headroom, so the first fast upward fling hits a
+  /// warm in-memory page in <1 ms instead of stalling on the first daemon round trip.
+  warmOlderAhead(pages = 2): void {
+    const sessionId = this.selectedSessionId;
+    if (!sessionId || this.chatRows.holds(sessionId)) return;
+    if (this.historyExhausted || !this.firstSeq || this.firstSeq <= 1) return;
+    if (!this.canPageOlder()) return;
+    if (this.loadingOlder) {
+      this.risingWhileLoadingEpoch = this.olderPagingEpoch;
+      return;
+    }
+    const key = this.olderKey(sessionId, this.olderPagingEpoch);
+    if (this.olderAhead?.key === key && this.olderAhead.pages.size >= pages) return;
+    this.readOlderAhead(this.olderPagingEpoch, pages);
+  }
+  /// After an older read, reads `maxPages` ahead for `olderPage`; failed pages are
   /// reread on ask.
-  private readOlderAhead(pagingEpoch: number): void {
+  private readOlderAhead(pagingEpoch: number, maxPages = OLDER_AHEAD_PAGES): void {
     const sessionId = this.selectedSessionId;
     if (!sessionId || this.historyExhausted || !this.firstSeq || this.firstSeq <= 1 || !this.canPageOlder(pagingEpoch))
       return;
@@ -18864,7 +18890,7 @@ export class AcpmuxDirectClient {
     // Past carried records (`olderCarry`).
     let before = this.olderCarryFor(sessionId, pagingEpoch)?.before ?? this.firstSeq;
     void (async () => {
-      for (let read = 0; read < OLDER_AHEAD_PAGES; read++) {
+      for (let read = 0; read < maxPages; read++) {
         if (this.olderAhead !== ahead || !this.canPageOlder(pagingEpoch)) return;
         const asked = before;
         const page = previous?.get(asked) ?? this.olderPage(sessionId, asked, pagingEpoch);
@@ -18947,6 +18973,7 @@ export class AcpmuxDirectClient {
   private cancelOlderPaging(): void {
     this.olderPagingEpoch += 1;
     this.olderAhead = undefined;
+    this.risingWhileLoadingEpoch = -1;
     this.olderDelay.cancel();
     this.olderRetryAt = 0;
   }
@@ -19036,6 +19063,7 @@ export class AcpmuxDirectClient {
       else this.rebuildKeepingLiveState();
       this.historyExhausted = false;
       this.emit("history");
+      this.prefetchPromptImages(page, sessionId, generation);
     };
     let more = true;
     let before = carried?.before ?? this.firstSeq;
@@ -19058,9 +19086,10 @@ export class AcpmuxDirectClient {
     // Only under drawn rows: the open's read before its first paint (no transcript tail yet) waits on
     // this ask, and must not wait on a whole turn.
     const cutAt = through === undefined && !carried && this.hasTranscriptTail() ? this.cutTurnOpener() : undefined;
+    const cutPageLimit = rising ? CUT_TURN_RISING_PAGES : CUT_TURN_PAGES;
     if (cutAt !== undefined && before > cutAt) {
       const read: EventRecord[][] = [];
-      for (let pages = 0; more && before > cutAt && pages < CUT_TURN_PAGES; pages++) {
+      for (let pages = 0; more && before > cutAt && pages < cutPageLimit; pages++) {
         if (!this.canPageOlder(pagingEpoch)) return;
         // Bounded at the prompt: the read holds the cut turn alone, never older turns.
         const result = await this.typed("_acpmux/events", {
@@ -19103,10 +19132,47 @@ export class AcpmuxDirectClient {
     }
     this.historyExhausted = !more || (this.firstSeq ?? 1) <= 1;
     if (this.historyExhausted) this.emit("history");
+    const promotedRising = this.risingWhileLoadingEpoch === pagingEpoch;
+    if (promotedRising) this.risingWhileLoadingEpoch = -1;
+    // Start reading ahead before shedding/waiting so daemon I/O overlaps with React commit.
+    if ((reading || promotedRising) && !this.historyExhausted) this.readOlderAhead(pagingEpoch);
     // Older pages in: shed newest far below.
     this.shedNewerHeld();
-    // Read ahead only while reading: idle chats skip 4 MiB.
-    if (reading) this.readOlderAhead(pagingEpoch);
+  }
+
+  /// Warms uncached prompt images in newly prepended older pages (newest-first, bounded) so image
+  /// bubbles are already fetched and decoded before scrolling into view (no grey placeholders).
+  private prefetchPromptImages(page: readonly EventRecord[], sessionId: string, generation: number): void {
+    if (this.closed || this.socket?.readyState !== WebSocket.OPEN) return;
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (let index = page.length - 1; index >= 0 && ids.length < PROMPT_IMAGE_PREFETCH_LIMIT; index -= 1) {
+      const event = page[index]!;
+      if (event.dir !== "mux" || event.kind !== "user_message") continue;
+      const images = event.msg?.images;
+      if (!Array.isArray(images)) continue;
+      for (const image of images) {
+        if (!image || typeof image !== "object") continue;
+        const id = (image as { id?: unknown }).id;
+        const src = (image as { src?: unknown }).src;
+        if (typeof id !== "string" || !id || typeof src === "string" || seen.has(id) || sentImageEntry(id)) continue;
+        seen.add(id);
+        ids.push(id);
+        if (ids.length >= PROMPT_IMAGE_PREFETCH_LIMIT) break;
+      }
+    }
+    if (ids.length === 0) return;
+    let cursor = 0;
+    const runWorker = async () => {
+      while (cursor < ids.length) {
+        if (this.closed || this.selectionGeneration !== generation || this.selectedSessionId !== sessionId) return;
+        const id = ids[cursor++]!;
+        if (sentImageEntry(id)) continue;
+        await loadSentImage(id, (key) => this.promptImage(key)).catch(() => undefined);
+      }
+    };
+    const workers = Math.min(PROMPT_IMAGE_PREFETCH_CONCURRENCY, ids.length);
+    for (let w = 0; w < workers; w += 1) void runWorker();
   }
 
   /// Pages older turns from the Claude Code transcript past `nativeBefore`, numbered below 1

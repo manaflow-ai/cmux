@@ -27,6 +27,9 @@ type AskClock = {
 export type OlderView = {
   /// The owner's ask. Undefined: older history cannot load, or nothing is there to ask (a chat not connected).
   ask: ((rising: boolean, fill: boolean) => PromiseLike<unknown> | void) | undefined;
+  /// Optional silent prefetch into the client's read-ahead buffer once resting headroom is full
+  /// (or to promote an in-flight rest read when upward scroll starts). Does not commit rows.
+  warm?: () => void;
   /// How far the view's top lies under the first loaded row's top, in px.
   under: number;
   viewHeight: number;
@@ -52,6 +55,12 @@ export class OlderAsk {
   /// The reader's travel, summed: their speed is read from their own steps, not from the offsets the
   /// engine writes as rows over the view are measured.
   private travel = 0;
+  /// Stays true once an upward scroll starts paging older history so a page taking longer than
+  /// `SCROLL_GAP_MS` (150 ms) never downgrades continuation asks to 256 KiB rest pages without
+  /// `readOlderAhead`. Cleared on downward scroll, leaving the top headroom, or chat switch.
+  private activeRising = false;
+  /// Key for which `warm` was last nudged, avoiding redundant calls on unchanged headroom.
+  private warmedKey: string | undefined;
 
   /// `recheck`: checks the view as it is now, with no move of the reader's.
   constructor(
@@ -74,12 +83,15 @@ export class OlderAsk {
     this.serial += 1;
     this.asked = undefined;
     this.busy = false;
+    this.activeRising = false;
+    this.warmedKey = undefined;
     this.clock.cancelTimer(this.again);
     this.again = undefined;
   }
 
   /// The reader moved the view by `delta` px.
   scrolled(delta: number) {
+    if (delta > 0.5) this.activeRising = false;
     this.travel += delta;
     this.ahead.scrolled(this.travel, this.clock.now());
   }
@@ -88,6 +100,7 @@ export class OlderAsk {
   /// (`atTop`) it moves nothing and no scroll event follows: the page is asked for again, unless a read is out.
   wheeledUp(pixels: number, atTop: boolean) {
     this.ahead.wheeledUp(this.clock.now(), pixels);
+    if (pixels > 0) this.activeRising = true;
     if (atTop && !this.busy) this.asked = undefined;
   }
 
@@ -99,7 +112,14 @@ export class OlderAsk {
     if (!ask) return this.forget();
     const now = this.clock.now();
     if (view.under >= this.ahead.ahead(OLDER_VIEWPORTS * view.viewHeight, view.viewHeight, now)) {
-      if (!this.busy) this.asked = undefined;
+      if (!this.busy) {
+        this.asked = undefined;
+        if (this.warmedKey !== view.key) {
+          this.warmedKey = view.key;
+          view.warm?.();
+        }
+      }
+      this.activeRising = false;
       // A chat drawn far from its first row has no ask of its open to hold back: a later one (a jump
       // to a window of the chat) asks at once.
       this.painted = true;
@@ -110,13 +130,19 @@ export class OlderAsk {
     // ask at once, so no blank band waits a frame, and so does the reader's own move.
     if (byReader || view.fill) this.painted = true;
     if (!this.painted) return this.checkAfterPaint();
+    const rising = up || this.ahead.rising(now) || this.activeRising;
+    if (rising) this.activeRising = true;
     const key = view.key;
-    if (this.busy || this.asked === key) return;
+    if (this.busy) {
+      if (rising) view.warm?.();
+      return;
+    }
+    if (this.asked === key) return;
     this.asked = key;
     this.clock.cancelTimer(this.again);
     this.again = undefined;
     const serial = (this.serial += 1);
-    const read = ask(up || this.ahead.rising(now), view.fill);
+    const read = ask(rising, view.fill);
     if (!read || typeof read.then !== "function") return;
     this.busy = true;
     const settled = (landed: boolean) => {

@@ -596,6 +596,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     noOlderTurns = false,
     canLoadNewer = false,
     onLoadOlder,
+    onWarmOlder,
     onLoadNewer,
     onReturnToLatest,
     historyFrom,
@@ -1751,6 +1752,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       olderAsk.check(
         {
           ask: canLoadOlder && onLoadOlder ? (rising, isFill) => onLoadOlder(isFill, rising, isFill) : undefined,
+          warm: canLoadOlder ? onWarmOlder : undefined,
           under,
           viewHeight: viewH,
           fill,
@@ -1760,7 +1762,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         up,
       );
     },
-    [olderAsk, canLoadOlder, onLoadOlder, historyFrom, box.height, origin, newerRoomPx],
+    [olderAsk, canLoadOlder, onLoadOlder, onWarmOlder, historyFrom, box.height, origin, newerRoomPx],
   );
   useLayoutEffect(() => {
     olderAskBox.setRetry(checkOlder);
@@ -3001,6 +3003,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const viewH = clientH > 0 ? clientH : lastClientSizeRef.current.h;
       if (px < 0) {
         scrollIntentDirRef.current = "up";
+        scrollLeadRef.current = { delta: px, at: performance.now() };
         readerDownAtRef.current = undefined;
         upwardWheelPxRef.current += -px;
         const top = el.scrollTop;
@@ -3313,6 +3316,30 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     });
   });
 
+  // After initial open settles on screen, warm up to 4 viewports above the viewport (capped in row
+  // count) so the very first fast upward trackpad fling lands on already-mounted DOM rows (0 blank
+  // frame 0) without adding any mount work to cold-open / chat-switch first paint.
+  const [warmedSession, setWarmedSession] = useState<string | undefined>(undefined);
+  const upwardWarmReady = !released && !pendingScroll && warmedSession === (sessionId ?? "__local__");
+  useEffect(() => {
+    if (released || pendingScroll) return;
+    const key = sessionId ?? "__local__";
+    if (warmedSession === key) return;
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    const rafId = requestAnimationFrame(() => {
+      if (cancelled) return;
+      timerId = setTimeout(() => {
+        if (!cancelled) setWarmedSession(key);
+      }, 0);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (timerId !== undefined) clearTimeout(timerId);
+    };
+  }, [released, pendingScroll, sessionId, warmedSession]);
+
   // Compute mounted ranges: while positioning is pending (initial open or chat switch), project
   // target-window rows directly so the first commit mounts latest/openAt rows, never top rows.
   const mountedRanges = useMemo(() => {
@@ -3325,7 +3352,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       return projectWindow(virtualizer.measurementsCache, rows, openAt, contentStart, totalSize, box.height).range;
     }
     const visible = rangesOfVirtualItems(virtualItems);
-    const scrollTop = (virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0) - contentStart;
+    const rawOffset = virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0;
+    // Clamp transient wheel overshoot into unloaded `olderRoomPx` so top loaded rows stay mounted
+    // instead of unmounting and remounting when `syncScrollVisuals` restores `floor`.
+    const olderFloor = !draggingThumbRef.current ? Math.max(0, olderRoomPx - holdOffset) : 0;
+    const scrollTop = Math.max(olderFloor, rawOffset) - contentStart;
     const recentDelta = performance.now() - scrollLeadRef.current.at <= 120 ? scrollLeadRef.current.delta : 0;
     const warm = scrollWarmWindow(
       placedLayout.geometry,
@@ -3335,6 +3366,21 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       scrollWarmWindowRef.current,
     );
     scrollWarmWindowRef.current = warm;
+    // Pre-warm above the viewport once settled (or immediately on a fast upward fling) so a first
+    // fling step of 1,500-3,000 px never jumps past the 1-viewport rest overscan into blank space.
+    const fastFlingUp = recentDelta < -box.height * 0.5;
+    if ((upwardWarmReady || fastFlingUp) && box.height > 0 && placedLayout.geometry.count > 0) {
+      const abovePx = fastFlingUp
+        ? Math.min(3.5 * box.height, Math.max(3 * box.height, Math.abs(recentDelta) * 1.4))
+        : 3.25 * box.height;
+      const bandTop = Math.max(olderFloor - contentStart, scrollTop - abovePx);
+      const targetFirst = Math.max(0, placedLayout.geometry.upperBoundTop(bandTop) - 1);
+      const capFirst = Math.max(0, warm.first - (fastFlingUp ? 28 : 24));
+      const preFirst = Math.max(capFirst, targetFirst);
+      if (preFirst < warm.first) {
+        return mergeMountedRanges([...visible, { first: preFirst, last: warm.last }]);
+      }
+    }
     return mergeMountedRanges([...visible, warm]);
   }, [
     released,
@@ -3347,6 +3393,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     box.height,
     virtualItems,
     virtualizer.scrollOffset,
+    olderRoomPx,
+    holdOffset,
+    upwardWarmReady,
     placedLayout,
   ]);
 
