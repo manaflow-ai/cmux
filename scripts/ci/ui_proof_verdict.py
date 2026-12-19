@@ -1176,10 +1176,53 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         "verdict": "pass" if all(r["result"] == "pass" for r in runs) else "fail",
         "timing": timing, "tool": "scripts/cmux-next/hot-verify.py look --record",
     }
+    cov = _proof_coverage(receipt, captures, runs)
+    if cov is not None:
+        record["coverage"] = cov
     bad = proof_record.problems(record)
     if bad:
         raise ValueError("; ".join(bad))
     return record
+
+
+def _load_proof_relevance():
+    """Optional proof-relevance helper from scripts/cmux-next/proof_relevance.py (None in sparse jobs)."""
+    cmux_next = HERE.parent / "cmux-next"
+    if not (cmux_next / "proof_relevance.py").is_file():
+        return None
+    if str(cmux_next) not in sys.path:
+        sys.path.insert(0, str(cmux_next))
+    try:
+        import proof_relevance  # noqa: PLC0415
+    except ImportError:
+        return None
+    return proof_relevance
+
+
+def _proof_coverage(receipt: dict, captures: list[dict], runs: list[dict]) -> dict | None:
+    """Advisory proof-relevance coverage (None when unavailable or receipt has no plan.changed)."""
+    plan = receipt.get("plan") if isinstance(receipt, dict) else None
+    if not isinstance(plan, dict) or not isinstance(plan.get("changed"), list):
+        return None
+    mod = _load_proof_relevance()
+    return mod.analyze_proof(None, receipt, captures, runs) if mod is not None else None
+
+
+def _coverage_line(record: dict) -> str:
+    cov = record.get("coverage")
+    if not isinstance(cov, dict):
+        return ""
+    mod = _load_proof_relevance()
+    if mod is not None:
+        line = mod.format_coverage_markdown(cov)
+        return f"\n\n{line}" if line else ""
+    status = str(cov.get("status") or "")
+    if status in ("", "unknown", "no-visual-changes"):
+        return ""
+    summary_text = str(cov.get("summary") or "").strip()
+    badge = f"**{status}**" if status in ("unchanged-generic-smoke", "generic-fallback") else f"`{status}`"
+    line = f"Proof coverage: {badge} — {summary_text}" if summary_text else f"Proof coverage: {badge}"
+    return f"\n\n{line}"
 
 
 def summary(record: dict) -> str:
@@ -1202,7 +1245,7 @@ def summary(record: dict) -> str:
                   f"{(record.get('baseline') or {}).get('sha', '')[:12]}, {v['changed']} changed")
     return (f"**UI proof** ({record['suite']}) at `{record['head_sha'][:12]}`: {head}\n\n{counts}"
             f"{', video' if v['video'] else ''}.{' (' + unverified + ')' if unverified else ''}\n\n"
-            f"| capture | vs NIGHTLY | pixels changed |\n|---|---|---|\n{rows}")
+            f"| capture | vs NIGHTLY | pixels changed |\n|---|---|---|\n{rows}{_coverage_line(record)}")
 
 
 # --- GitHub ---------------------------------------------------------------------------------------------------------
