@@ -106,7 +106,7 @@ public enum RemoteLayerHelperDoctor {
             return .init(path: path, checks: checks)
         }
 
-        let probe = DoctorProbe(handle: handle)
+        let probe = RemoteLayerHelperDoctorProbe(handle: handle)
         var stopped = false
         defer {
             probe.close()
@@ -114,11 +114,11 @@ public enum RemoteLayerHelperDoctor {
             // contains this pid, so a late cleanup cannot signal a recycled pid.
             if !stopped, launcher.running.current.contains(handle.pid) { Darwin.kill(handle.pid, SIGKILL) }
         }
-        let launcherExit = ExitWaiter(launcher: launcher, pid: handle.pid)
+        let launcherExit = RemoteLayerHelperDoctorExitWaiter(launcher: launcher, pid: handle.pid)
         defer { launcherExit.cancel() }
-        await probe.send(.hello(.init(geometry: .init(width: 320, height: 200, screenX: 0, screenY: 0, scale: 1),
-                                  appearance: .init(dark: false, background: "#ffffff", foreground: "#000000", accent: "#007aff"),
-                                  focused: true, active: true, canvas: false)))
+        probe.send(.hello(.init(geometry: .init(width: 320, height: 200, screenX: 0, screenY: 0, scale: 1),
+                             appearance: .init(dark: false, background: "#ffffff", foreground: "#000000", accent: "#007aff"),
+                             focused: true, active: true, canvas: false)))
 
         let handshake = await probe.handshake(timeout: handshakeTimeout)
         let ready = handshake.ready
@@ -143,7 +143,7 @@ public enum RemoteLayerHelperDoctor {
         let sizes: [(Double, Double)] = [(320, 200), (640, 360), (1280, 720)]
         for (width, height) in sizes {
             let before = probe.messageCount
-            let sent = await probe.send(.geometry(.init(width: width, height: height, screenX: 0, screenY: 0, scale: 1)))
+            let sent = probe.send(.geometry(.init(width: width, height: height, screenX: 0, screenY: 0, scale: 1)))
             let resized = sent && await probe.wait({ message in
                 guard case .resized(let value) = message else { return false }
                 return value.width == width && value.height == height
@@ -162,8 +162,8 @@ public enum RemoteLayerHelperDoctor {
                 Self.sendFence(outbox, number: UInt64(fence))
             } ?? false
             let before = probe.messageCount
-            let sent = sentFence && await probe.send(.geometry(.init(width: 320 + Double(fence * 16), height: 200 + Double(fence * 8),
-                                                                     screenX: 0, screenY: 0, scale: 1, fence: UInt64(fence))))
+            let sent = sentFence && probe.send(.geometry(.init(width: 320 + Double(fence * 16), height: 200 + Double(fence * 8),
+                                                              screenX: 0, screenY: 0, scale: 1, fence: UInt64(fence))))
             let answered = sent && await probe.wait({ message in
                 switch message {
                 case .resized(let value): return value.fence == UInt64(fence)
@@ -180,7 +180,7 @@ public enum RemoteLayerHelperDoctor {
         var statePassed = true
         for state in [RemoteLayerMessage.focus(.init(focused: false)), .focus(.init(focused: true)),
                       .activation(.init(active: false)), .activation(.init(active: true))] {
-            let sent = await probe.send(state)
+            let sent = probe.send(state)
             statePassed = statePassed && sent
             let ping = await probe.roundTrip(.ping(.init(seq: nextSequence)), sequence: nextSequence, timeout: responseTimeout)
             nextSequence += 1
@@ -191,7 +191,7 @@ public enum RemoteLayerHelperDoctor {
                             hint: statePassed ? nil : "Handle focus and activation on the helper's main run loop without blocking it."))
 
         let usageBefore = ProcessUsage.sample(handle.pid)
-        try? await Task.sleep(for: idleSampleDuration)
+        await RemoteLayerHelperDoctorDeadline(owner: "cmux.remote-layer.doctor.idle").wait(idleSampleDuration)
         let usageAfter = ProcessUsage.sample(handle.pid)
         if let usageBefore, let usageAfter {
             let cpu = usageAfter.cpuShare(since: usageBefore)
@@ -206,7 +206,7 @@ public enum RemoteLayerHelperDoctor {
                                 hint: "Keep the helper alive while idle so cmux can measure its resource use."))
         }
 
-        await probe.send(.quit)
+        probe.send(.quit)
         var exited = await launcherExit.wait(timeout: responseTimeout)
         if exited == nil {
             if launcher.running.current.contains(handle.pid) { Darwin.kill(handle.pid, SIGKILL) }
@@ -226,72 +226,6 @@ public enum RemoteLayerHelperDoctor {
         return await run(path: path)
     }
 
-    private final class DoctorProbe: @unchecked Sendable {
-        private let state = Mutex<[RemoteLayerMessage]>([])
-        private let channel: RemoteLayerChannel
-
-        init(handle: RemoteLayerHelperHandle) {
-            channel = RemoteLayerChannel(fd: handle.fd, queue: DispatchQueue(label: "cmux.remote-layer.doctor"),
-                                         onMessage: { [state] message in state.withLock { $0.append(message) } },
-                                         onClose: { _ in })
-        }
-
-        var messages: [RemoteLayerMessage] { state.withLock { $0 } }
-        var messageCount: Int { state.withLock { $0.count } }
-
-        var readyDetails: String {
-            guard let ready = readyMessage else { return "no ready" }
-            return ready.fenceInbox == nil ? "ready" : "ready with fence inbox"
-        }
-
-        var readyFenceInbox: String? { readyMessage?.fenceInbox }
-
-        private var readyMessage: RemoteLayerMessage.Ready? {
-            messages.compactMap { message -> RemoteLayerMessage.Ready? in
-                if case .ready(let value) = message { return value }
-                return nil
-            }.first
-        }
-
-        @discardableResult func send(_ message: RemoteLayerMessage) async -> Bool { channel.send(message) }
-
-        func wait(_ predicate: @escaping @Sendable (RemoteLayerMessage) -> Bool, timeout: Duration, after: Int = 0) async -> Bool {
-            let deadline = ContinuousClock.now + timeout
-            while ContinuousClock.now < deadline {
-                if messages.dropFirst(after).contains(where: predicate) { return true }
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-            return messages.dropFirst(after).contains(where: predicate)
-        }
-
-        func handshake(timeout: Duration) async -> (ready: Bool, context: Bool) {
-            let deadline = ContinuousClock.now + timeout
-            while ContinuousClock.now < deadline {
-                let current = messages
-                let ready = current.contains { if case .ready = $0 { return true }; return false }
-                let context = current.contains { if case .context(let value) = $0 { return value.id != 0 }; return false }
-                if ready && context { return (true, true) }
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-            let current = messages
-            return (
-                current.contains { if case .ready = $0 { return true }; return false },
-                current.contains { if case .context(let value) = $0 { return value.id != 0 }; return false }
-            )
-        }
-
-        func roundTrip(_ message: RemoteLayerMessage, sequence: UInt64, timeout: Duration) async -> Bool {
-            let before = messageCount
-            guard await send(message) else { return false }
-            return await wait({ message in
-                if case .ack(let ack) = message { return ack.seq >= sequence }
-                return false
-            }, timeout: timeout, after: before)
-        }
-
-        func close() { channel.close() }
-    }
-
     private static func sendFence(_ outbox: RemoteLayerFenceOutbox, number: UInt64) -> Bool {
         var port: mach_port_t = MACH_PORT_NULL
         guard mach_port_allocate(mach_task_self_, MACH_PORT_RIGHT_RECEIVE, &port) == KERN_SUCCESS else { return false }
@@ -305,35 +239,4 @@ public enum RemoteLayerHelperDoctor {
         return sent
     }
 
-    private final class ExitWaiter: @unchecked Sendable {
-        private let continuation: AsyncStream<RemoteLayerHelperExit>.Continuation
-        private let stream: AsyncStream<RemoteLayerHelperExit>
-
-        init(launcher: RemoteLayerHelperLauncher, pid: pid_t) {
-            (stream, continuation) = AsyncStream.makeStream(of: RemoteLayerHelperExit.self,
-                                                            bufferingPolicy: .bufferingNewest(1))
-            launcher.watchExit(of: pid) { [continuation] exit in
-                continuation.yield(exit)
-                continuation.finish()
-            }
-        }
-
-        func wait(timeout: Duration) async -> RemoteLayerHelperExit? {
-            await withTaskGroup(of: RemoteLayerHelperExit?.self) { group in
-                group.addTask { [stream] in
-                    for await exit in stream { return exit }
-                    return nil
-                }
-                group.addTask {
-                    try? await Task.sleep(for: timeout)
-                    return nil
-                }
-                let result = await group.next() ?? nil
-                group.cancelAll()
-                return result
-            }
-        }
-
-        func cancel() { continuation.finish() }
-    }
 }
