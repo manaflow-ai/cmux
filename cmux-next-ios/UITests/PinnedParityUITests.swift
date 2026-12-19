@@ -61,15 +61,16 @@ final class PinnedParityUITests: XCTestCase {
         pause(1, "unpinned")
         shot(app, "pinned-parity-\(appearance)-2-unpinned-in-group")
 
-        // Pin it again from the phone: it is pinned inside Ship, so it lists in Pinned at once, last.
+        // Pin it again from the phone: it is pinned inside Ship, so it lists in Pinned at once, at its Mac
+        // place (Ship's pins come before Docs').
         choose(app, on: row(app, "ws-ios"), "Pin Workspace")
-        expectPinned(app, ["ws-release", "ws-design", "ws-blog", "ws-ios"], "Pin lists cmux-next-ios in Pinned at once")
+        expectPinned(app, ["ws-release", "ws-design", "ws-ios", "ws-blog"], "Pin lists cmux-next-ios in Pinned at once")
         pause(1, "pinned")
         shot(app, "pinned-parity-\(appearance)-3-pinned-again")
 
         // Unpin a band row (ungrouped): it leaves Pinned.
         choose(app, on: row(app, "ws-release"), "Unpin Workspace")
-        expectPinned(app, ["ws-design", "ws-blog", "ws-ios"], "Unpin takes release 0.64 out of Pinned")
+        expectPinned(app, ["ws-design", "ws-ios", "ws-blog"], "Unpin takes release 0.64 out of Pinned")
         pause(1.5, "end")
         shot(app, "pinned-parity-\(appearance)-4-unpinned-band-row")
     }

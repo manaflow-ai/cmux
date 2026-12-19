@@ -64,7 +64,7 @@ import Testing
     }
 
     /// Pin from the phone marks a grouped row pinned in its group at once (before the Mac's echo): it
-    /// shows in Pinned right away, last, as the Mac puts a new pin.
+    /// shows in Pinned right away, last until the Mac's echo gives it its display place.
     @Test func aPhonePinInAGroupShowsInPinnedAtOnce() throws {
         let inbox = try inbox { list in
             if let i = list.firstIndex(where: { $0.id == "other" }) { list[i].isPinnedInGroup = true }
