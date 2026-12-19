@@ -1087,7 +1087,15 @@ impl Hub {
                             }
                             continue;
                         }
-                        let answer = child.await_response(id.clone()).await;
+                        // After Antigravity's early end_turn the latest
+                        // unanswered handoff is the active prompt. Other
+                        // adapters still own the original prompt.
+                        let answer =
+                            if handoff && work.steers.last().is_some_and(|(last, _)| last == id) {
+                                child.await_prompt_response(id.clone()).await
+                            } else {
+                                child.await_response(id.clone()).await
+                            };
                         let answer = self.unread_steer_runs_next(session, prompt, answer, codex);
                         if rx.is_some() {
                             steer_answers.push(answer);

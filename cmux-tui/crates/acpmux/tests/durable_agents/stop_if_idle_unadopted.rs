@@ -551,6 +551,9 @@ async fn a_text_interrupt_prevents_auth_failover_from_replaying_the_prompt() {
 async fn check_end_after_interrupt(tag: &str, text: &str, adopt: bool, stop: bool) {
     let mut daemon = Daemon::new(tag, "approve-all");
     daemon.sigterm();
+    if stop {
+        daemon.key = Some(PROVEN_KEY.to_owned());
+    }
     let mut config = json!({"harnesses":{"fake":{"argv":["python3",FAKE]}},"defaultHarness":"fake","permissionPolicy":"approve-all","autoResumeDelaysMs":[10000]});
     if text == "auth-fail-on-cancel" {
         config["harnesses"]["fake"]["fallback"] = json!("fake-fallback");
@@ -572,6 +575,7 @@ async fn check_end_after_interrupt(tag: &str, text: &str, adopt: bool, stop: boo
     daemon.wait_event(&session, "streaming text", |e| chunk(e, "running"));
     let mut client = daemon.rpc().await;
     if stop {
+        prove(&mut client).await;
         client.call("session/cancel", json!({"sessionId":session})).await;
     } else {
         let start = std::time::Instant::now();

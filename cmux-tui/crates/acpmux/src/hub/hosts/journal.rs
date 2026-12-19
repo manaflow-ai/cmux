@@ -420,10 +420,10 @@ impl OpenWork {
             use super::super::stop_cause::{StopCause, note_interrupt};
             let cause = if self.stop_requested {
                 StopCause::RestoredStop
-            } else if self.stopped {
-                StopCause::Requested
-            } else {
+            } else if self.yielded {
                 StopCause::TextYield
+            } else {
+                StopCause::Requested
             };
             note_interrupt(session, turn, cause);
         }
@@ -766,8 +766,14 @@ impl WorkFold {
                 });
                 work.stopped |= work.stop_requested;
             }
-            ("out", kind) if current && work.turn.is_some() && method::is_session_cancel(kind) => {
-                work.yielded = e.host_seq.is_some()
+            ("out", kind)
+                if current
+                    && work.turn.is_some()
+                    && crate::hub::stop_cause::is_session_cancel(kind) =>
+            {
+                // An internal retry may write another bare cancel.
+                // Only a durable person Stop supersedes the yield receipt.
+                work.yielded |= e.host_seq.is_some()
                     && work.turn.as_ref().is_some_and(|t| {
                         e.msg.pointer("/params/_meta/acpmux/yieldedTurn").and_then(Value::as_str)
                             == Some(t.1.as_str())
@@ -960,7 +966,7 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
                     && (matches!(
                         head.kind,
                         method::SESSION_PROMPT | crate::protocol::SESSION_STEERING
-                    ) || method::is_session_cancel(head.kind))))
+                    ) || crate::hub::stop_cause::is_session_cancel(head.kind))))
         }
         "in" => {
             // An open turn's records: the model's signs of work, its tools, steers' answers.

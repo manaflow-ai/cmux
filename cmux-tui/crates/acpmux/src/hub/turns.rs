@@ -1240,14 +1240,7 @@ impl Hub {
             Self::drain_inbound(session).await;
             let stderr =
                 session.stderr_tail.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
-            let dead_limit = e.message.starts_with("agent process closed")
-                && is_limit_error(&stderr)
-                && !super::turn_errors::is_usage_limit_error(&stderr)
-                && !super::turn_errors::is_gateway_error(&stderr);
-            let mut target = if ((is_limit_error(&e.message)
-                && !super::turn_errors::is_usage_limit_error(&e.message)
-                && !super::turn_errors::is_gateway_error(&e.message))
-                || dead_limit)
+            let mut target = if super::turn_errors::auth_fallback(&e.message, &stderr)
                 && session.stops.load(Ordering::SeqCst) == stops
                 // A guarded yield ends this prompt without advancing the ordinary
                 // Stop counter. It must not be sent to another account either.

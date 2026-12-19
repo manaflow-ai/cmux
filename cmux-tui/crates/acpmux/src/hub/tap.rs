@@ -463,7 +463,7 @@ impl Hub {
                         .1;
                 }
                 (Direction::Out, Message::Notification { method, params })
-                    if crate::rpc::method::is_session_cancel(method) =>
+                    if crate::hub::stop_cause::is_session_cancel(method) =>
                 {
                     // This marker exists only in the hosted tap, in the same
                     // stream as the response. Never attribute it to the next

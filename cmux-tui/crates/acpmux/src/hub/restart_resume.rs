@@ -533,7 +533,7 @@ impl Hub {
                     | "turn_stop_requested"
                     | "auto_resume_scheduled"
             ) || (head.dir == "out"
-                && crate::rpc::method::is_session_cancel(kind));
+                && crate::hub::stop_cause::is_session_cancel(kind));
             if !needs_record {
                 return true;
             }
@@ -587,7 +587,7 @@ impl Hub {
                 // Only the host's receipt for this exact turn prevents replay.
                 kind if started
                     && e.dir == "out"
-                    && crate::rpc::method::is_session_cancel(kind)
+                    && crate::hub::stop_cause::is_session_cancel(kind)
                     && e.host_seq.is_some()
                     && e.msg
                         .pointer("/params/_meta/acpmux/yieldedTurn")

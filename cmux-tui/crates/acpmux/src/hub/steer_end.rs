@@ -214,13 +214,14 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         } else {
             method::SESSION_PROMPT
         };
-        let send = async {
-            if confirm_written {
-                child.request_with_confirmed_hook(method, params, fence, callback).await
-            } else {
-                child.request_with_hook(method, params, fence, callback).await
-            }
-        };
+        let send = child.request_for_prompt(
+            method,
+            params,
+            fence,
+            confirm_written,
+            handoff_steer && steer,
+            callback,
+        );
         if !extension_steer {
             return send.await;
         }

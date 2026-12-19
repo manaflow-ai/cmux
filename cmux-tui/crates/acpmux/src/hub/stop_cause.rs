@@ -159,3 +159,9 @@ impl Hub {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "stop_cause_tests.rs"]
 mod tests;
+
+/// Classify a recorded notification without producing a cancellation.
+/// Both the live tap and journal replay must recognize the same frames.
+pub(super) fn is_session_cancel(method: &str) -> bool {
+    method == crate::rpc::method::SESSION_CANCEL
+}

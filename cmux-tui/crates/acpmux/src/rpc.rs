@@ -417,13 +417,6 @@ pub mod method {
     pub const SESSION_DELETE: &str = "session/delete";
     pub const SESSION_PROMPT: &str = "session/prompt";
     pub const SESSION_CANCEL: &str = "session/cancel";
-
-    /// Classify a recorded notification without producing a cancellation.
-    /// Both the live tap and journal replay must recognize the same frames.
-    pub(crate) fn is_session_cancel(method: &str) -> bool {
-        method == SESSION_CANCEL
-    }
-
     /// Each named session's dot glyph, a pure function of its id (`server/requests/signature.rs`):
     /// `{sessionIds}` (at most 512) to `{signatures: {<id>: Glyph}}`.
     pub const SESSION_SIGNATURE: &str = "session/signature";

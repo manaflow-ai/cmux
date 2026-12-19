@@ -474,3 +474,41 @@ async fn text_takeover_refuses_incomplete_replay_and_a_tool_waiting_for_publicat
     hub.kill(&s, true).await.unwrap();
     let _ = tokio::time::timeout(WAIT, run).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_text_interrupt_does_not_claim_that_claude_persisted_a_disconnect() {
+    use crate::hub::stop_cause::{StopCause, note_interrupt};
+    let (hub, s) = chat().await;
+    {
+        let mut meta = s.meta.lock().unwrap();
+        meta.claude_unstored = true;
+        meta.claude_unstored_work = true;
+    }
+    let run = prompt(&hub, &s, "net-fail-on-cancel");
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if s.child.lock().await.as_ref().is_some()
+                && let Some(turn) = s.turn()
+                && turn.turn_seq > 0
+                && Hub::revision(&s) > turn.turn_seq + 1
+            {
+                note_interrupt(&s, &turn.turn_id, StopCause::TextYield);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let child = s.child.lock().await.clone().unwrap();
+    let sid = s.meta().agent_session_id.unwrap();
+    let _ = child.notify("session/cancel", json!({"sessionId":sid})).await;
+    let answer = tokio::time::timeout(WAIT, run).await.unwrap().unwrap().unwrap();
+    let meta = s.meta();
+    hub.shutdown_all().await;
+    assert_eq!(answer.get("stopReason"), Some(&json!("cancelled")));
+    assert!(
+        meta.claude_unstored && meta.claude_unstored_work,
+        "disconnect was treated as a stored turn"
+    );
+}

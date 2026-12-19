@@ -180,6 +180,12 @@ impl Rpc {
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Value {
+        let v = self.reply(method, params).await;
+        assert!(v.get("error").is_none(), "{method} failed: {v}");
+        v["result"].clone()
+    }
+
+    async fn reply(&mut self, method: &str, params: Value) -> Value {
         let id = self.send(method, params).await;
         loop {
             let line = tokio::time::timeout(Duration::from_secs(30), self.lines.next_line())
@@ -189,8 +195,7 @@ impl Rpc {
                 .expect("daemon closed the socket");
             let v: Value = serde_json::from_str(&line).unwrap();
             if v.get("id") == Some(&json!(id)) {
-                assert!(v.get("error").is_none(), "{method} failed: {v}");
-                return v["result"].clone();
+                return v;
             }
         }
     }
@@ -543,4 +548,72 @@ async fn antigravity_graceful_takeover_after_steer_handoff_keeps_turn_open() {
         bg.is_empty(),
         "reply after graceful takeover must stay inside the turn, not open background_turn: {bg:#?}"
     );
+}
+
+#[tokio::test]
+async fn guarded_yield_reaches_the_latest_antigravity_prompt() {
+    yield_after_handoff(false).await;
+}
+
+#[tokio::test]
+async fn guarded_yield_reaches_the_latest_antigravity_prompt_on_adoption() {
+    yield_after_handoff(true).await;
+}
+
+async fn yield_after_handoff(restart: bool) {
+    let mut daemon = agy_daemon(if restart { "agy-yield-re" } else { "agy-yield" });
+    let session = new_session(&daemon).await;
+    let mut base = daemon.rpc().await;
+    base.send(
+        "session/prompt",
+        json!({"sessionId":session,"prompt":[{"type":"text","text":"go"}]}),
+    )
+    .await;
+    daemon.wait_event(&session, "initial reply", |e| chunk(e, "working"));
+    let mut steer = daemon.rpc().await;
+    steer
+        .send(
+            "session/prompt",
+            json!({"sessionId":session,"prompt":[{"type":"text","text":"new direction"}],
+        "_meta":{"acpmux":{"steer":true,"promptId":"p-yield"}}}),
+        )
+        .await;
+    let early = daemon.wait_event(&session, "initial response", |e| {
+        e["dir"] == "in"
+            && e["kind"] == "response"
+            && e["msg"].pointer("/result/stopReason").and_then(Value::as_str) == Some("end_turn")
+    });
+    daemon.wait_event(&session, "replacement reply", |e| {
+        chunk(e, "working") && e["seq"].as_u64() > early["seq"].as_u64()
+    });
+    if restart {
+        daemon.sigkill();
+        drop((base, steer));
+        daemon.start();
+        daemon.wait_event(&session, "host_adopted", |e| e["kind"] == "host_adopted");
+        until_turn_restored(&daemon, &session).await;
+    }
+    let mut agent = daemon.rpc().await;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let info = agent.call("_acpmux/info", json!({"sessionId":session})).await;
+        let reply = agent
+            .reply(
+                "session/cancel",
+                json!({"sessionId":session,
+            "_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}}),
+            )
+            .await;
+        if reply.get("error").is_none() {
+            break;
+        }
+        assert_eq!(reply["error"]["code"], -32030, "{reply}");
+        assert!(Instant::now() < deadline, "latest text could not yield: {reply}");
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    let results = wait_turn_result(&daemon, &session);
+    assert_eq!(results.len(), 1, "{results:?}");
+    let ends = kind_events(&daemon, &session, "turn_end");
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert!(ends[0].to_string().contains("cancelled"), "{ends:?}");
 }

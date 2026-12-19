@@ -101,3 +101,61 @@ async fn a_text_interrupt_adopts_a_stop_before_the_cancel_reached_the_host() {
         assert_eq!(work.stopped, turn == "t0");
     }
 }
+
+#[tokio::test]
+async fn a_text_interrupt_adopts_the_receipt_across_internal_cancels() {
+    use crate::hub::stop_cause::{StopCause, settles};
+    for bare_first in [false, true] {
+        for explicit in [false, true] {
+            let mut log = hosted_log_of(0, 0);
+            for bare in [bare_first, !bare_first] {
+                let params = if bare {
+                    json!({"sessionId":"own"})
+                } else {
+                    json!({"sessionId":"own","_meta":{"acpmux":{"yieldedTurn":"t0"}}})
+                };
+                log.push(
+                    "out",
+                    "session/cancel",
+                    json!({"jsonrpc":"2.0","method":"session/cancel","params":params}),
+                    true,
+                );
+            }
+            if explicit {
+                log.push("mux", "turn_stop_requested", json!({"turnId":"t0"}), false);
+            }
+            let (hub, root) = hub_with(1, &log).await;
+            let session = hub.resolve("chat0").unwrap();
+            let work = hub.open_work(&session, "inc");
+            // Adoption installs the exact live turn before restoring
+            // its cause. Stale receipts do not apply to another turn.
+            *session.turn.lock().unwrap() = Some(crate::hub::TurnInfo {
+                trigger: false,
+                started_at: 1,
+                client: "cli".into(),
+                prompt_preview: "go".into(),
+                masked_preview: "go".into(),
+                turn_id: "t0".into(),
+                prompt_id: "p0".into(),
+                turn_seq: work.turn.as_ref().unwrap().0,
+                control: crate::hub::Control::Web,
+                doing: Default::default(),
+                notice: false,
+                persons: false,
+                accepted: true,
+                device: None,
+            });
+            work.restore_interrupt(&session, "t0");
+            let settled = settles(&session, "t0");
+            let cause = hub.take_stop_cause(&session, "t0", false);
+            *session.turn.lock().unwrap() = None;
+            hub.shutdown_all().await;
+            let _ = std::fs::remove_dir_all(&root);
+            assert!(settled, "{cause:?}, bare_first={bare_first}, explicit={explicit}");
+            assert_eq!(
+                cause,
+                if explicit { StopCause::RestoredStop } else { StopCause::TextYield }
+            );
+        }
+    }
+}

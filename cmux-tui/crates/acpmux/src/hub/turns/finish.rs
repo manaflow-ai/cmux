@@ -4,6 +4,21 @@
 use super::*;
 
 impl Hub {
+    fn note_turn_failure(self: &Arc<Self>, session: &Arc<Session>, e: &RpcError, signed_out: bool) {
+        // Drop any prewarmed processes for this harness so a retry after re-signing in
+        // (including on macOS Keychain, which the pool auth fingerprint cannot observe)
+        // never picks up a process warmed under the expired session.
+        if signed_out || crate::recovery::auth_kind(&e.message).is_some() {
+            let harness = session.read_meta(|m| m.harness.clone());
+            self.pool_evict_harness(&harness);
+            // The account the chat ran on shows `expired` on every surface
+            // (`account_lifecycle.rs`), not only in this chat.
+            let kind = crate::recovery::auth_kind(&e.message)
+                .unwrap_or(crate::recovery::kind::AUTH_SIGNED_OUT);
+            self.note_account_auth(session, Some((kind.to_owned(), e.message.clone())));
+        }
+    }
+
     /// Settle a turn once its `session/prompt` answered (or failed), also one recovered from an
     /// adopted agent host: `turn_end`/`turn_error`, `turn_result` and the session status.
     pub(in crate::hub) async fn finish_turn(
@@ -61,6 +76,9 @@ impl Hub {
                 }
             }
         }
+        // A synthetic cancellation settles the caller. It is not evidence
+        // of persistence or a working account on the original harness.
+        let original_failure = result.as_ref().err().cloned();
         if take_if_turn(&session.stop_restart, turn_id) && result.is_err() {
             result = Ok(super::cancel::forced_answer(true));
         }
@@ -104,7 +122,7 @@ impl Hub {
             }
         }
         // A turn Claude answered is in its store: a respawn resumes it.
-        if result.is_ok() {
+        if original_failure.is_none() {
             let was_unstored = {
                 let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
                 m.claude_unstored_work = false;
@@ -113,7 +131,7 @@ impl Hub {
             if was_unstored {
                 self.save_meta(session);
             }
-        } else if let Err(e) = &result
+        } else if let Some(e) = &original_failure
             && session.read_meta(|m| m.claude_unstored)
             && self.unstored_turn_worked(session, &e.message)
         {
@@ -414,21 +432,12 @@ impl Hub {
                 Some(&session.read_meta(|m| m.cwd.clone())),
                 dead && !signed_out,
             );
-            // Drop any prewarmed processes for this harness so a retry after re-signing in
-            // (including on macOS Keychain, which the pool auth fingerprint cannot observe)
-            // never picks up a process warmed under the expired session.
-            if signed_out || crate::recovery::auth_kind(&e.message).is_some() {
-                let harness = session.read_meta(|m| m.harness.clone());
-                self.pool_evict_harness(&harness);
-                // The account the chat ran on shows `expired` on every surface
-                // (`account_lifecycle.rs`), not only in this chat.
-                let kind = crate::recovery::auth_kind(&e.message)
-                    .unwrap_or(crate::recovery::kind::AUTH_SIGNED_OUT);
-                self.note_account_auth(session, Some((kind.to_owned(), e.message.clone())));
-            }
+            self.note_turn_failure(session, e, signed_out);
             // After the agent's own reason: its fallback could not take the turn, and why.
             super::fallback_start::say_fallback(e);
-        } else if crate::account_lifecycle::Registry::global().any_expired() {
+        } else if let Some(failure) = original_failure.as_ref() {
+            self.note_turn_failure(session, failure, false);
+        } else if !interrupted && crate::account_lifecycle::Registry::global().any_expired() {
             // A turn that worked clears its account's refusal.
             self.note_account_auth(session, None);
         }
