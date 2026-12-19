@@ -122,3 +122,49 @@ test("without CMUX_VITE_TRANSFORM_CACHE the compiler writes no cache", async () 
   expect(await compile(undefined)).toContain("const $ = _c(");
   expect(entries()).toHaveLength(before);
 });
+
+test("concurrent dev-server transforms emit React Compiler output with sourcemaps and close cleanly", async () => {
+  const batchDir = path.join(scratch, "parallel-serve");
+  const batchCache = path.join(scratch, "parallel-serve-cache");
+  fs.mkdirSync(batchDir, { recursive: true });
+  const names = ["One.tsx", "Two.tsx", "Three.tsx", "Four.tsx"];
+  for (const name of names) {
+    const comp = name.replace(/\.tsx$/, "");
+    fs.writeFileSync(
+      path.join(batchDir, name),
+      `export function ${comp}({ label }: { label: string }) { return <div>{label}</div>; }\n`,
+    );
+  }
+  process.env.CMUX_VITE_TRANSFORM_CACHE = batchCache;
+  const server = await createServer({
+    configFile: false,
+    root: batchDir,
+    cacheDir: path.join(scratch, "vite-parallel"),
+    plugins: reactWithCompiler(),
+    server: { middlewareMode: true, hmr: false, ws: false, preTransformRequests: false },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    logLevel: "error",
+  });
+  try {
+    const results = await Promise.all(names.map((name) => server.transformRequest(`/${name}`)));
+    for (const res of results) {
+      expect(res?.code).toContain("const $ = _c(");
+      expect(res?.map).toBeTruthy();
+    }
+    const cachedFiles = fs
+      .readdirSync(batchCache, { recursive: true })
+      .filter((entry) => String(entry).endsWith(".json"));
+    expect(cachedFiles).toHaveLength(names.length);
+    for (const entry of cachedFiles) {
+      const payload = JSON.parse(fs.readFileSync(path.join(batchCache, String(entry)), "utf8")) as {
+        code: string;
+        map: { mappings?: string } | null;
+      };
+      expect(payload.code).toContain("const $ = _c(");
+      expect(typeof payload.map?.mappings).toBe("string");
+      expect((payload.map?.mappings?.length ?? 0) > 0).toBe(true);
+    }
+  } finally {
+    await server.close();
+  }
+});
