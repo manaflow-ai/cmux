@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50498473846",
+  "recorded_at": "2026-12-19T14:34:10Z",
+  "reason": "cmux-tui a453951f7150 changes the image's cmux-tui (pinned 73b49fada203)",
+  "dry_run": false,
+  "cmux_tui": "a453951f715067bf7aeca0cca92c8df724379995",
+  "fixes": [
+    {
+      "sha": "a453951f715067bf7aeca0cca92c8df724379995",
+      "mergedAt": "2026-12-19T06:08:10-08:00",
+      "subject": "fix(customize): improve wrap-up try-on UX, unblock PR install, and wire keep/revert for code try-ons (#86796)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T14:34:10Z",
+    "snapshot_id": "sh-4ceb109f0f854d45a570160430eaa8d1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50498473846): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "667d5e5b52187085138e71e4b15980e77110844d",
+    "image": "cloud-native-auto-a453951f-50498473846-1",
+    "revision": "ci-50498473846-1",
+    "at": "2026-12-19T14:34:10Z"
+  },
+  "rolled_back": false
+}
