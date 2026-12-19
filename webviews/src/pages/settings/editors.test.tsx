@@ -15,6 +15,7 @@ const restore = installDom();
 afterAll(() => restore());
 const { changeValue, click, fire, ops, renderPage, resetRow, rowElement, run, settle } = await import("./testing");
 const { isDuration } = await import("./editors/DurationEditor");
+const { isVisualChoiceKey } = await import("./editors/visualChoiceKeys");
 const DISCRETE_NUMBER_KEYS: ReadonlySet<string> = new Set(["terminal.fontSize", "editor.fontSize", "editor.tabSize"]);
 const { ROW_LEVELS } = await import("./rowLevelsData");
 const { PHASE1_CARDS, PHASE1_PAGES } = await import("./phase1Overhaul");
@@ -41,7 +42,8 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
       if (row.key === "tabs.newTabTemplate")
         return has('[data-work-style-picker] input[type="radio"]', 2) ? null : "no work style picker";
       if (row.key === "appearance.accent") return has("[data-accent-swatches]") ? null : "no accent swatches";
-      if (row.key === "appearance.mode") return has("[data-mode-select] select") ? null : "no mode menu";
+      if (isVisualChoiceKey(row.key))
+        return has("[data-visual-choice]") && has('input[type="radio"]', choices) ? null : "no visual choice picker";
       const unsetOption = row.default === null && row.key !== "appearance.backgroundBlur" ? 1 : 0;
       return has("select") && has("option", choices + unsetOption) ? null : "no menu";
     }
@@ -222,9 +224,10 @@ describe("editors", () => {
     page = await renderPage({ path: "/settings/appearance?focus=appearance.background" });
     const material = rowElement(page.container, "appearance.backgroundBlur");
     expect(material.querySelector('input[type="range"]')).toBeNull();
-    const values = [...material.querySelectorAll("option")].map((option) => option.getAttribute("value"));
+    const values = [...material.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map((input) => input.value);
     expect(values).toEqual(["frosted", "glass", "glass-clear", "none"]);
-    await changeValue(material.querySelector("select")!, "glass-clear");
+    const clear = material.querySelector<HTMLInputElement>('input[type="radio"][value="glass-clear"]')!;
+    await click(clear);
     expect(ops(page.provider, "cmux.settings.set")).toEqual([
       { key: "appearance.backgroundBlur", value: "glass-clear" },
     ]);
