@@ -269,7 +269,8 @@ class WebValidationTests(unittest.TestCase):
             "web-production-build": "web/bun.lock",
             "web-tests": "web/bun.lock",
             "web-instant-navigation": "web/bun.lock",
-            "diff-sidecar-check": "webviews/bun.lock",
+            # diff-sidecar-check is pure Rust (cargo fmt/clippy/test + generate_types diff) and
+            # does not require Bun install/cache steps.
             "web-db-migrations": "web/bun.lock",
         }
         for job, lockfile in expected.items():
