@@ -18,6 +18,9 @@ import Foundation
 /// - `block_patches`: list blocks drawn again in place with every height kept (a pinned workspace's status or progress).
 /// - `main_ns`: main-thread time spent in the measured paths, nanoseconds.
 /// - `order_builds`: `SidebarModel.workspaceOrder` builds (one per structural change at most, never per query).
+/// - `group_status_reads`: member states read to choose a group header's status mark (`SidebarGroup.headerRollUp`,
+///   and `loadingActivity` where a caller still asks it alone): one read of each member per header configure,
+///   however many answers the header draws from them (the mark, the working and unread pair, its spinner).
 /// - `mirror_ns`: main-thread time in `SidebarMirror` calls (request encode, the Rust call, reading the reply), nanoseconds.
 /// - `row_invalidations`: listed rows whose observed content changed (`SidebarRowFeed`): one change in one workspace
 ///   marks that workspace's row only, never every row (TYPING UNDER LOAD F6).
@@ -64,6 +67,8 @@ nonisolated enum SidebarPerfCounters {
     enum Counter: String, CaseIterable, Sendable {
         case rebuilds
         case sectionSets = "section_sets"
+        /// Member states read for a group header's status mark.
+        case groupStatusReads = "group_status_reads"
         case listReloads = "list_reloads"
         /// A group's fold drawn by splicing its rows (`SidebarListView.foldGroup`), no list reload.
         case groupFolds = "group_folds"
