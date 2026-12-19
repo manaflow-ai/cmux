@@ -118,8 +118,8 @@ extension RemoteTerminalService {
         } else {
             controller?.newTerminalSize ?? servicesSinglePaneTerminalSize(services)
         }
-        guard let work = machine.openRemoteTerminal(
-            in: pane.handle, home: home, name: name, cwd: cwd, size: targetSize, direction: direction,
+        guard let work = RemoteTerminalCreation.start(
+            on: machine, in: pane.handle, home: home, name: name, cwd: cwd, size: targetSize, direction: direction,
             tabName: tabName, title: RemoteStrings.terminalOn(name), command: command, typing: typing,
             ratio: ratio, keepFocus: keepFocus, missingTerminal: RemoteStrings.machineHasNoTerminal,
             remember: { [weak self] in self?.remember($0, resource: $1) }, placed: placed, finished: finished

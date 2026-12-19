@@ -466,7 +466,7 @@ public final class DaemonService {
                     // A permanent failure: wait for an event only, then try again. An incompatible daemon
                     // waits for an explicit reconnect when following a link; a blocked endpoint (SSH
                     // auth, host key, install) keeps waking on events (activation, the link's state).
-                    let explicit = followsLink && Self.needsExplicitReconnect(startupFailure.withLock { $0 })
+                    let explicit = followsLink && DaemonError.needsExplicitReconnect(startupFailure.withLock { $0 })
                     guard await Self.awaitRetry(wake, clock: clock, explicit: explicit, requests: requests) else { return }
                     continue
                 }
@@ -495,7 +495,7 @@ public final class DaemonService {
                 // Ended for good: only an event can change that (an explicit reconnect for an
                 // incompatible daemon when following a link; the link's own wakes would retry it forever).
                 let endedBy = await connection.endedBy
-                let explicit = followsLink && Self.needsExplicitReconnect(endedBy)
+                let explicit = followsLink && DaemonError.needsExplicitReconnect(endedBy)
                 wake.rebaseline()
                 guard await Self.awaitRetry(wake, clock: clock, explicit: explicit, requests: requests) else { return }
             }

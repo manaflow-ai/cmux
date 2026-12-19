@@ -1,21 +1,21 @@
 public import CmuxNextActions
 public import CmuxNextDaemon
 
-extension DaemonService {
+@MainActor package enum RemoteTerminalCreation {
     /// Snapshot both links before returning any work. During SSH redial the
     /// surviving socket can queue creates that steal focus after recovery.
     /// The terminal runs on this daemon and only its reference belongs to home.
-    package func openRemoteTerminal(in paneHandle: PaneID, home: DaemonService, name: String,
+    package static func start(on machine: DaemonService, in paneHandle: PaneID, home: DaemonService, name: String,
                                     cwd: String?, size targetSize: CellSize?, direction: SplitDirection?,
                                     tabName: String?, title: String, command: String?, typing: String?,
                                     ratio: Double?, keepFocus: Bool, missingTerminal: String,
                                     remember: @escaping @MainActor (RemoteTerminalRef, ResourceID) -> Void,
                                     placed: (@MainActor (SurfaceID) -> Void)?,
                                     finished: (@MainActor (SurfaceID?) -> Void)?) -> ActionWork? {
-        guard let machineConnection = creationConnection, let homeConnection = home.creationConnection,
-              let session = identity?.sessionID else { return nil }
-        let detached = supports(DaemonCapability.detachedTerminals.rawValue)
-        let existing = store.workspaces.first { $0.key != nil }?.key
+        guard let machineConnection = machine.creationConnection, let homeConnection = home.creationConnection,
+              let session = machine.identity?.sessionID else { return nil }
+        let detached = machine.supports(DaemonCapability.detachedTerminals.rawValue)
+        let existing = machine.store.workspaces.first { $0.key != nil }?.key
         // task-owner: returned to the action registry, which awaits terminal placement and typing.
         return Task {
             var createdSurface: SurfaceID?; defer { finished?(createdSurface) }

@@ -26,6 +26,18 @@ final class SSHMachineSession {
         DaemonObservationKey(startup: startup, attemptID: attemptID)
     }
 
+    /// The machine in the list for `destination`'s host, user and port: the same user and port
+    /// (a part left out matches only a saved entry that left it out too, so `host` never picks
+    /// `root@host` or `host:2222`); host names compare without case. The default session wins.
+    static func existing(_ destination: SSHDestination, among sessions: [SSHMachineSession]) -> SSHMachineSession? {
+        let matches = sessions.filter { session in
+            let saved = session.host.destination
+            return saved.host.caseInsensitiveCompare(destination.host) == .orderedSame
+                && saved.user == destination.user && saved.port == destination.port
+        }
+        return matches.first { $0.host.session == RemoteSessionName.defaultName } ?? matches.first
+    }
+
     /// Its route and name; Add Machine may rename it (`SSHHost.named`), never reroute it.
     var host: SSHHost
     @ObservationIgnored var isMarkingHostGroup = false

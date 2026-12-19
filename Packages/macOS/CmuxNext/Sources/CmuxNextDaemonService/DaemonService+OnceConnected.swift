@@ -2,7 +2,7 @@ public import CmuxNextActions
 public import CmuxNextDaemon
 import CmuxNextCompat
 
-extension DaemonService {
+extension DaemonError {
     /// The failures that only an explicit reconnect retries for a link-following service: an
     /// incompatible daemon answers the same until someone updates it.
     nonisolated static func needsExplicitReconnect(_ failure: DaemonError?) -> Bool {
@@ -11,7 +11,9 @@ extension DaemonService {
         default: false
         }
     }
+}
 
+extension DaemonService {
     /// Existing shells keep their socket during carrier recovery. A new
     /// creation must not queue on that socket and steal focus when it returns.
     public var creationConnection: DaemonConnection? { carrierRedialing() ? nil : connection }
