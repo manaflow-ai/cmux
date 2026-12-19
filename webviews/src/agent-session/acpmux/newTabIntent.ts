@@ -122,6 +122,10 @@ export function newTabURL(input: string, home?: string, commands?: ReadonlySet<s
   if (namesCommand(trimmed, commands)) return undefined;
   const text = removingWrapBreaks(trimmed);
   if (text === undefined) return undefined;
+  // `~/.local/bin/yab help me get rid of all but the first space`: a sentence after an address is a
+  // prompt, never one long `file:///…yab%20help%20me…` (user 2026-12-04). `leadingAddress` offers the
+  // address itself under Ask.
+  if (proseAfterAddress(text)) return undefined;
   const file = fileURL(text, home, commands);
   if (file !== undefined) return file;
   if (/\s/u.test(text)) return encodingSpaces(text);
@@ -172,6 +176,70 @@ function removingWrapBreaks(text: string): string | undefined {
   if (after < 0 || authorityStart + after >= firstBreak) return undefined;
   const compacted = text.replace(/[\n\r\t]/g, "");
   return /\s/u.test(compacted) ? undefined : compacted;
+}
+
+/// Words a sentence has and a file or folder name almost never does. A spaced name that holds one
+/// ("help me fix", "look at the build") is prose. The Swift `NewTabIntent.proseWords` is the same list.
+const PROSE_WORDS = new Set([
+  "a", "all", "an", "and", "are", "but", "can", "could", "do", "does", "fix", "for", "from", "get",
+  "help", "how", "i", "if", "is", "it", "me", "my", "not", "of", "or", "please", "should", "so",
+  "the", "this", "to", "we", "what", "when", "why", "with", "would", "you", "your",
+]); // prettier-ignore
+
+/// The part of `text` where a typed space is a file name's or a sentence's, or undefined when the
+/// text is no path or address with a space there: all of a path (`/x`, `~/x`), an `http(s)` or
+/// `file` URL's path (a space in its query or fragment is the query's: `?q=a b`).
+function spacedPath(text: string): string | undefined {
+  if (text.startsWith("/") || text.startsWith("~/")) return text;
+  const scheme = explicitScheme(text);
+  if (scheme !== "http" && scheme !== "https" && scheme !== "file") return undefined;
+  const delimiter = text.indexOf("://");
+  if (delimiter < 0) return undefined;
+  const start = delimiter + 3;
+  const pathAt = text.slice(start).search(/[/?#]/u);
+  if (pathAt < 0 || text[start + pathAt] !== "/") return undefined;
+  const path = text.slice(start + pathAt);
+  const queryAt = path.search(/[?#]/u);
+  return queryAt < 0 ? path : path.slice(0, queryAt);
+}
+
+/// Whether `text` is an address (a path, an `http(s)` or `file` URL) with a sentence after it:
+/// `~/.local/bin/yab help me get rid of all but the first space`, `https://github.com/a/b fix this`.
+/// Its first space starts the sentence unless what follows reads as more of a name: one word
+/// (`https://example.com/a path`), a later folder (`~/My Folder/x`), words that each start with a
+/// capital or digit (`Application Support`), or a file name with an extension and no sentence word
+/// (`CleanShot 2026-12-04 at 10.03.01 PM.mp4`). A
+/// flag (`--help`), a shell operator (`|`, `>`) or a sentence word (`fix the build`) after the space is
+/// never a name.
+export function proseAfterAddress(text: string): boolean {
+  const path = spacedPath(text);
+  if (path === undefined) return false;
+  const space = path.search(/\s/u);
+  if (space < 0) return false;
+  const words = path.slice(space).trim().split(/\s+/u).filter(Boolean);
+  if (!words.length) return false;
+  if (words.some((word) => /^(?:-{1,2}[\p{L}\p{N}]|[|&<>;]{1,2}$)/u.test(word))) return true;
+  if (words.some((word) => PROSE_WORDS.has(word.toLowerCase().replace(/[.,!?:;]+$/u, "")))) return true;
+  if (words.length === 1 || words.some((word) => word.includes("/"))) return false;
+  if (words.every((word) => !/^\p{Ll}/u.test(word))) return false;
+  return !/\.[\p{N}]*\p{L}[\p{L}\p{N}]{0,7}$/u.test(words[words.length - 1]!);
+}
+
+/// The address a sentence starts with, offered under Ask (`~/.local/bin/yab help me …` offers
+/// `~/.local/bin/yab`): the first word of text that is a prompt, when that word alone is an address.
+/// A `/word` with no second `/` is a slash command, never a folder under `/`.
+export function leadingAddress(
+  input: string,
+  options: NewTabIntentOptions = {},
+): { url: string; text: string } | undefined {
+  const trimmed = input.trim();
+  const space = trimmed.search(/\s/u);
+  if (space <= 0 || /[\n\r]/u.test(trimmed)) return undefined;
+  const word = trimmed.slice(0, space);
+  if (word.startsWith("/") && !word.slice(1).includes("/")) return undefined;
+  if (classifyNewTabInput(trimmed, options).kind !== "prompt") return undefined;
+  const intent = classifyNewTabInput(word, options);
+  return intent.kind === "url" ? { url: intent.url, text: word } : undefined;
 }
 
 /// `/resume <id>`, `/model opus`: a slash command with its arguments, whose first word has no

@@ -14,7 +14,7 @@ import {
   type OmnibarRow,
 } from "../omnibar";
 import { activityTime, listed, normalizedSessionEntry, sessionMark, type AcpmuxSessionEntry } from "../sessionList";
-import { classifyNewTabInput, TERMINAL_PREFIX, type NewTabIntent } from "../newTabIntent";
+import { classifyNewTabInput, leadingAddress, TERMINAL_PREFIX, type NewTabIntent } from "../newTabIntent";
 import { resumeReference } from "../resumeCommand";
 import { commandLikeness, isMultiline } from "./commandIntent";
 import { type Translate, translate } from "../i18n";
@@ -295,8 +295,13 @@ function typedRows(
       (row) => row.type !== "action" || !replaced.has(row.id),
     ),
   ].slice(0, MAX_ACTION_ROWS);
-  const search: ScreenRow[] =
-    intent.kind === "url" && intent.url.startsWith("file:") ? [] : [{ type: "search", text: query }];
+  // A sentence that starts with an address (`~/.local/bin/yab help me …`, `github.com is down`) asks;
+  // the address alone is a row under Ask, never the sentence URL-encoded into one (user 2026-12-04).
+  const leading = intent.kind === "prompt" ? leadingAddress(query, context.home ? { home: context.home } : {}) : undefined;
+  const aside: ScreenRow[] = leading ? [{ type: "open", url: leading.url, text: leading.text }] : [];
+  // A local file or a sentence about one is nothing to search the web for.
+  const local = (intent.kind === "url" ? intent.url : leading?.url)?.startsWith("file:") ?? false;
+  const search: ScreenRow[] = local ? [] : [{ type: "search", text: query }];
   const open: ScreenRow[] = intent.kind === "url" ? [{ type: "open", url: intent.url, text: query }] : [];
   const completed = completions(query, context.omnibar);
   const found = suggestions([...open, ...completed, ...matches(query, context.omnibar)], context.omnibar);
@@ -325,11 +330,15 @@ function typedRows(
           : [top, ...ask]
         : ask;
   const runLeads = (likeness === "command" || likeness === "agent") && !named.length && !(top && !addressTop);
-  const head = runLeads
+  const ordered = runLeads
     ? [...run, ...lead]
     : named.length
       ? [...named, ...run, ...lead]
       : [...lead.slice(0, 1), ...run, ...lead.slice(1)];
+  // The address a sentence starts with goes right under Ask (under the lead with no agent to ask).
+  const askAt = ordered.findIndex((row) => row.type === "ask");
+  const asideAt = askAt < 0 ? ordered.length : askAt + 1;
+  const head = [...ordered.slice(0, asideAt), ...aside, ...ordered.slice(asideAt)];
   // The rows below share what is left of MAX_SUGGESTIONS (search counts): one per section in turn so
   // no section pushes out the others, each in its own order. Tabs, workspaces and pages share one cap.
   const kept = ranked(rest, context.omnibar.uses).slice(0, cap);
@@ -493,11 +502,17 @@ export function pairingLinkRefused(text: string): boolean {
 function matches(query: string, omnibar: OmnibarContext): ScreenRow[] {
   // Tabs, workspaces and pages compete for rows (no chat, folder or command). A blank-page tab or
   // visit is nowhere to go (it showed as "about:blank workspace-N").
+  // The filtered lists are kept per host list (foldedTexts), so omnibarRows' folded texts are read
+  // again on the next key instead of made again.
   const navigable: OmnibarContext = {
     ...EMPTY_OMNIBAR,
-    tabs: omnibar.tabs.filter((tab) => !blankPage(tab.title) && !blankPage(tab.detail)),
+    tabs: foldedTexts(omnibar.tabs, "navigableTabs", (tabs) =>
+      tabs.filter((tab) => !blankPage(tab.title) && !blankPage(tab.detail)),
+    ),
     workspaces: omnibar.workspaces,
-    history: omnibar.history.filter((entry) => !blankPage(entry.url)),
+    history: foldedTexts(omnibar.history, "navigableHistory", (history) =>
+      history.filter((entry) => !blankPage(entry.url)),
+    ),
   };
   return omnibarRows(query, "browser", navigable)
     .filter((row) => query.length >= SUBSTRING_MATCH_LENGTH || matchScore(query, ...matchTexts(row)) >= 2)
@@ -515,8 +530,12 @@ function matchTexts(row: OmnibarRow): (string | undefined)[] {
 function completions(query: string, omnibar: OmnibarContext): ScreenRow[] {
   if (query.length < MIN_COMPLETION_LENGTH || /\s/.test(query)) return [];
   const needle = bareAddress(query.toLowerCase());
+  // Each visited page's address parsed once per list, not on every key (a URL parse per page per key).
+  const addresses = foldedTexts(omnibar.history, "completionAddress", (history) =>
+    history.map((entry) => (/^https?:/i.test(entry.url) ? canonicalAddress(entry.url).toLowerCase() : undefined)),
+  );
   const visited = omnibar.history
-    .filter((entry) => /^https?:/i.test(entry.url) && canonicalAddress(entry.url).toLowerCase().startsWith(needle))
+    .filter((_, index) => addresses[index]?.startsWith(needle) ?? false)
     .map((entry) => historyRow(entry));
   const sites = TOP_SITES.filter((site) => site.startsWith(needle)).map((site): ScreenRow => ({
     type: "open",
@@ -543,6 +562,20 @@ function bareAddress(url: string): string {
 /// by and rows show. Scheme, `www.`, fragment, trailing slash and tracking or one-off token
 /// parameters go; parameters naming the page stay.
 export function canonicalAddress(url: string): string {
+  // Pure on its text, and a key reads the same tabs' and pages' addresses again: one URL parse per
+  // address, not one per address per key. The memo is dropped whole past its cap.
+  const known = canonicalMemo.get(url);
+  if (known !== undefined) return known;
+  if (canonicalMemo.size >= CANONICAL_MEMO_CAP) canonicalMemo.clear();
+  const made = parseCanonicalAddress(url);
+  canonicalMemo.set(url, made);
+  return made;
+}
+
+const CANONICAL_MEMO_CAP = 4096;
+const canonicalMemo = new Map<string, string>();
+
+function parseCanonicalAddress(url: string): string {
   const text = url.trim();
   let parsed: URL;
   try {
@@ -596,11 +629,15 @@ export function cleanTitle(title: string, url: string): string {
 
 /// One row per page and per tab or workspace, the first staying; a page an open tab shows is that tab.
 function suggestions(rows: ScreenRow[], omnibar: OmnibarContext): ScreenRow[] {
-  const tabs = new Map<string, ScreenRow>();
-  for (const tab of omnibar.tabs) {
-    const row = tabRow(tab);
-    if (row.url && !tabs.has(row.url)) tabs.set(row.url, row);
-  }
+  // The open tabs by page, made once per tab list, not on every key.
+  const tabs = foldedTexts(omnibar.tabs, "tabsByAddress", (list) => {
+    const byAddress = new Map<string, ScreenRow>();
+    for (const tab of list) {
+      const row = tabRow(tab);
+      if (row.url && !byAddress.has(row.url)) byAddress.set(row.url, row);
+    }
+    return byAddress;
+  });
   const seen = new Set<string>();
   return rows
     .map((row) => (row.type === "open" || row.type === "history" ? (tabs.get(canonicalAddress(row.url)) ?? row) : row))
@@ -667,7 +704,12 @@ function historyRow(entry: OmnibarContext["history"][number]): ScreenRow {
 function screenRow(row: OmnibarRow, omnibar: OmnibarContext): ScreenRow[] {
   switch (row.type) {
     case "tab": {
-      const tab = omnibar.tabs.find((candidate) => candidate.id === row.id);
+      const byID = foldedTexts(omnibar.tabs, "tabsByID", (list) => {
+        const map = new Map<string, OmnibarContext["tabs"][number]>();
+        for (const tab of list) if (!map.has(tab.id)) map.set(tab.id, tab);
+        return map;
+      });
+      const tab = byID.get(row.id);
       return tab ? [tabRow(tab)] : [];
     }
     case "workspace":
