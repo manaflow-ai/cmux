@@ -105,7 +105,7 @@ nonisolated extension AgentChatPullRequestReader {
 
     /// Probes the github.com pull requests at `urls` (others are left out), one `gh api graphql`
     /// per ``batchSize``. `checks` names the ones whose head rollup is asked too.
-    func probe(_ urls: [String], checks: Set<String>) async -> ProbeResult {
+    func probe(_ urls: [String], checks: Set<String>, lane: Lane = .background) async -> ProbeResult {
         let targets = urls.compactMap(Target.init(url:))
         var result = ProbeResult(probes: [:], rate: nil)
         for start in stride(from: 0, to: targets.count, by: Self.batchSize) {
@@ -113,7 +113,7 @@ nonisolated extension AgentChatPullRequestReader {
             let batch = Array(targets[start..<min(start + Self.batchSize, targets.count)])
             let query = Self.probeQuery(batch.map { (target: $0, checks: checks.contains($0.url)) })
             let arguments = ["api", "graphql", "--hostname", "github.com", "-f", "query=" + query]
-            guard let data = await run(arguments, in: nil, anyExit: true, kind: .probe) else { continue }
+            guard let data = await run(arguments, in: nil, anyExit: true, kind: .probe, lane: lane) else { continue }
             result.probes.merge(Self.probes(fromGraphQL: data, batch)) { $1 }
             result.rate = Self.rateLimit(fromGraphQL: data) ?? result.rate
         }

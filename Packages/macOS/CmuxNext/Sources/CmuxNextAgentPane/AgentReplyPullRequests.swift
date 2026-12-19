@@ -37,6 +37,8 @@ public final class AgentReplyPullRequests {
         /// When a page last registered this link or a card asked for it, for riding along in a
         /// probe (``interest``).
         var asked: ContinuousClock.Instant?
+        /// When a card last read this link itself (``stale(_:card:)``).
+        var cardTried: ContinuousClock.Instant?
     }
 
     /// The clock the cache reads, injectable so a test runs half an hour in a moment.
@@ -53,30 +55,6 @@ public final class AgentReplyPullRequests {
         case legacy
     }
 
-    /// The last rate limit GitHub reported, and what it allows.
-    ///
-    /// The GraphQL limit is points per hour (5,000 for a user), shared with everything else the
-    /// user runs against GitHub: their own `gh`, scripts, agents. The cache is a background reader
-    /// and must give way first. Under ``softFloor(_:)`` (a tenth of the limit, at least 500 points)
-    /// it stops prefetching (``register(_:)`` and the ride-along of a probe), so only a card the
-    /// person opens reads, and at most once per its freshness. Under ``hardFloor`` it reads nothing
-    /// and serves its cache until `resetAt`, leaving the last points to the user's own work. A
-    /// limit past its `resetAt` says nothing: the points have refilled.
-    nonisolated struct Budget: Equatable, Sendable {
-        static let hardFloor = 100
-
-        var last: AgentChatPullRequestReader.RateLimit?
-
-        static func softFloor(_ limit: Int) -> Int { max(limit / 10, 500) }
-
-        /// Whether a read may run at `date`: a `background` one (a prefetch), or a card's own.
-        func allows(background: Bool, at date: Date) -> Bool {
-            guard let last, date < last.resetAt else { return true }
-            if last.remaining < Self.hardFloor { return false }
-            return !background || last.remaining >= Self.softFloor(last.limit)
-        }
-    }
-
     /// The App's one cache: every chat's cards read through it.
     public static let shared = AgentReplyPullRequests()
     /// The most links kept; the stalest goes first.
@@ -89,8 +67,8 @@ public final class AgentReplyPullRequests {
     /// (``AgentPaneReplyRequest/maximumInspect``). A smaller number was a bound on the page rather
     /// than on the reply — the links past it were read when a card opened them, one read each,
     /// which is the per-card call this cache exists to avoid. Covering the request instead costs
-    /// one more batched read (64 links at ``AgentChatPullRequestReader/batchSize`` 50 is two): two
-    /// calls to GitHub for a page full of pull requests, against up to forty-eight.
+    /// batched reads (one probe of up to ``AgentChatPullRequestReader/batchSize`` 50 for held links,
+    /// full reads ``AgentChatPullRequestReader/readBatchSize`` at a time), never one call per card.
     static let maximumRegistered = AgentPaneReplyRequest.maximumInspect
     /// How long a merged or closed pull request's answer stays fresh: an hour. What the card shows
     /// of one (title, state, lines, labels, checks) rarely changes after it settles, and when it
@@ -112,6 +90,10 @@ public final class AgentReplyPullRequests {
     private(set) var budget = Budget()
     private var entries: [URL: Entry] = [:]
     private var inflight: [URL: Task<Void, Never>] = [:]
+    /// Links in a background batch not sent yet (``readFully(_:lane:)``), which a card may take.
+    private var queued: Set<URL> = []
+    /// Every refresh still running, for ``idle()``, including one whose links a card took over.
+    private var refreshes: [UUID: Task<Void, Never>] = [:]
     /// This Mac's chat folders by the GitHub repository their `origin` names (lowercased
     /// `owner/name`), most recent first: where a pull request's commits may already be, so its diff
     /// is read from them before GitHub (``folders(of:)``).
@@ -188,8 +170,13 @@ public final class AgentReplyPullRequests {
     /// request is re-read after `freshness`, a merged or closed one after ``settledFreshness``;
     /// one that has never answered waits `retry`, so a rate limit is not met with another call a
     /// minute later.
-    private func stale(_ url: URL) -> Bool {
+    /// A `card` with no answer counts only its own reads against `retry`: a failed prefetch (a
+    /// 504, a timeout) must not leave the card the person opened empty for five minutes.
+    private func stale(_ url: URL, card: Bool = false) -> Bool {
         guard let entry = entries[url], let tried = entry.tried else { return true }
+        if card, rules == .current, entry.pullRequest == nil {
+            return entry.cardTried.map { now.instant() - $0 >= retry } ?? true
+        }
         let wait = entry.pullRequest.map { ["merged", "closed", "not_planned"].contains($0.state) ? settled : freshness } ?? retry
         return now.instant() - tried >= wait
     }
@@ -197,31 +184,45 @@ public final class AgentReplyPullRequests {
     /// The read running for `url`, a new one when it is stale and the budget allows a card's read,
     /// else nil. Every other stale link a page asked for lately rides along while the budget
     /// allows a prefetch: a probe of fifty costs GitHub what a probe of one does.
+    /// Its caller waits for `url`, so `url` goes on the card lane; with no answer yet it is read
+    /// alone, taken out of a background batch not yet sent, so it is read once and at once.
     private func startRead(_ url: URL) -> Task<Void, Never>? {
-        if let task = inflight[url] { return task }
-        guard stale(url) else { return nil }
+        let cold = entries[url]?.pullRequest == nil
+        if let task = inflight[url] {
+            guard rules == .current, cold, queued.contains(url), budget.allows(background: false, at: now.date()) else { return task }
+            queued.remove(url)
+            return refresh([url], lane: .card)
+        }
+        guard stale(url, card: true) else { return nil }
         guard rules == .current else { return refresh([url]) }
         let date = now.date()
         guard budget.allows(background: false, at: date) else { return nil }
-        var wanted = [url]
+        var others: [URL] = []
         if budget.allows(background: true, at: date) {
             let instant = now.instant()
-            for (other, entry) in entries where wanted.count < AgentChatPullRequestReader.batchSize && other != url
+            for (other, entry) in entries where others.count + 1 < AgentChatPullRequestReader.batchSize && other != url
                 && inflight[other] == nil && entry.pullRequest != nil && entry.asked.map({ instant - $0 < Self.interest }) == true
                 && stale(other) && AgentChatPullRequestReader.Target(url: other.absoluteString) != nil {
-                wanted.append(other)
+                others.append(other)
             }
         }
-        return refresh(wanted)
+        guard cold else { return refresh([url] + others, lane: .card) }
+        // The ride-alongs have answers to show meanwhile; their probe is a prefetch.
+        refresh(others)
+        return refresh([url], lane: .card)
     }
 
     /// One task that brings `urls` up to date, every one of them in flight on it; nil for none.
     /// Under ``Rules/current``, a link with an answer on github.com is probed first and fully read
     /// only when it changed; the rest are read at once.
     @discardableResult
-    private func refresh(_ urls: [URL]) -> Task<Void, Never>? {
+    private func refresh(_ urls: [URL], lane: AgentChatPullRequestReader.Lane = .background) -> Task<Void, Never>? {
         guard !urls.isEmpty else { return nil }
         let reader = reader
+        if lane == .card {
+            let instant = now.instant()
+            for url in urls { entries[url, default: Entry(touched: instant)].cardTried = instant }
+        }
         var probed: [URL] = []
         var checks: Set<String> = []
         var full: [URL] = []
@@ -235,29 +236,54 @@ public final class AgentReplyPullRequests {
             if ["open", "draft"].contains(held.state) { checks.insert(url.absoluteString) }
         }
         let toProbe = probed, toCheck = checks, toRead = full
-        // task-owner: one refresh for a request's links; a card opened meanwhile shares it.
+        if lane == .background { queued.formUnion(full) }
+        let id = UUID()
+        // task-owner: one refresh for a request's links; a card opened meanwhile shares it, or
+        // takes its link out of a batch not yet sent (startRead).
         let task = Task { [weak self] in
+            defer { self?.refreshes[id] = nil }
             var fullReads = toRead
             if !toProbe.isEmpty {
                 let began = self?.now.date() ?? Date()
-                let result = await reader.probe(toProbe.map(\.absoluteString), checks: toCheck)
+                let result = await reader.probe(toProbe.map(\.absoluteString), checks: toCheck, lane: lane)
                 guard let self else { return }
-                fullReads += self.settle(toProbe, by: result, began: began)
+                let changed = self.settle(toProbe, by: result, began: began)
+                if lane == .background { self.queued.formUnion(changed) }
+                fullReads += changed
             }
             guard !fullReads.isEmpty, let self else { return }
-            let began = self.now.date()
-            // The probe may have brought the budget under the floor: the changed links wait for it
-            // to refill, counted as tried, instead of spending what is left (review of #37571).
-            guard self.budget.allows(background: false, at: began) else {
-                self.absorb([:], for: fullReads, began: began)
-                return
-            }
-            let batch = await reader.readBatch(urls: fullReads.map(\.absoluteString))
-            self.note(batch.rate)
-            self.absorb(batch.answers, for: fullReads, began: began)
+            await self.readFully(fullReads, lane: lane)
         }
+        refreshes[id] = task
         for url in urls { inflight[url] = task }
         return task
+    }
+
+    /// The full reads of `urls`, ``AgentChatPullRequestReader/readBatchSize`` at a time, one after
+    /// another (the quota is spent at a pace), each batch recorded as it lands so the first cards
+    /// fill in seconds. On the background lane a link a card took meanwhile is left to the card,
+    /// and the next batch is made of the links still left, so a taken link costs no call.
+    private func readFully(_ urls: [URL], lane: AgentChatPullRequestReader.Lane) async {
+        let size = AgentChatPullRequestReader.readBatchSize
+        var left = urls
+        // Each pass reads up to `size` of the links left, so this many passes read them all.
+        for _ in stride(from: 0, to: urls.count, by: size) {
+            left = left.filter { lane == .card || self.queued.contains($0) }
+            guard !left.isEmpty else { return }
+            let batch = Array(left.prefix(size))
+            let began = now.date()
+            // A probe or the batch before may have brought the budget under the floor: the links
+            // left wait for it to refill, counted as tried (review of #37571).
+            guard budget.allows(background: false, at: began) else {
+                left.forEach { queued.remove($0) }
+                return absorb([:], for: left, began: began)
+            }
+            left.removeFirst(batch.count)
+            batch.forEach { queued.remove($0) }
+            let read = await reader.readBatch(urls: batch.map(\.absoluteString), lane: lane)
+            note(read.rate)
+            absorb(read.answers, for: batch, began: began)
+        }
     }
 
     /// What a probe found: a link whose answer still holds is fresh again from now, a link the
@@ -347,7 +373,7 @@ public final class AgentReplyPullRequests {
 
     /// Waits until no read runs, for the tests.
     func idle() async {
-        while let task = inflight.values.first { await task.value }
+        while let task = inflight.values.first ?? refreshes.values.first { await task.value }
     }
 
     /// Drops the stalest links until at most ``maximumKept`` are kept; one being read stays. Every

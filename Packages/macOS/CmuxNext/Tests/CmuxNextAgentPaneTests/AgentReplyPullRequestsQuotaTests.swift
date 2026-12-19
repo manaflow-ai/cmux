@@ -153,15 +153,17 @@ struct AgentReplyPullRequestsQuotaTests {
 
     /// The before-and-after number for the quota work. Before: every stale hover was its own full
     /// read, and merged and closed pull requests went stale every minute like open ones — 15
-    /// registrations at one read each plus 15 rounds of 10 hover reads, 165 calls. After: one
-    /// batched read to start, then one probe a minute for the 16 open links (29), and a full read
-    /// only for the three that changed — 33 calls, a fifth of the old.
+    /// registrations at six reads each (a full read asks for five) plus 15 rounds of 10 hover
+    /// reads, 240 calls. After: the ten cards opened before the first read landed read their own
+    /// links at once (10) while the prefetch reads the other 20 (4), then one probe a minute for the
+    /// 16 open links (29), and a full read only for the three that changed — 46 calls, under a
+    /// fifth of the old.
     @Test func aChatsCallsBeforeAndAfter() async {
         let before = await Self.simulateChat(.legacy)
         let after = await Self.simulateChat(.current)
-        #expect(before == .init(reads: 165, probes: 0, views: 0))
-        #expect(after == .init(reads: 4, probes: 29, views: 0))
-        #expect(after.total * 5 == before.total)
+        #expect(before == .init(reads: 240, probes: 0, views: 0))
+        #expect(after == .init(reads: 17, probes: 29, views: 0))
+        #expect(after.total * 5 < before.total)
     }
 
     // MARK: - Freshness and the probe
@@ -472,5 +474,97 @@ struct AgentReplyPullRequestsQuotaTests {
         _ = avatars.image(login: "octocat", address: address)
         await avatars.loaded("octocat")
         #expect(fetches.withLock { $0 } == 2)
+    }
+
+    // MARK: - A card's wait (Leo 2026-12-16: "ours is frequently kinda slow")
+
+    /// Opens when released, for a read that must still be running while a card asks.
+    actor Gate {
+        private var open = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        func wait() async {
+            guard !open else { return }
+            await withCheckedContinuation { waiting.append($0) }
+        }
+
+        func release() {
+            open = true
+            for continuation in waiting { continuation.resume() }
+            waiting = []
+        }
+    }
+
+    /// A transcript's prefetch reads its links ``AgentChatPullRequestReader/readBatchSize`` per
+    /// call, never fifty in one query GitHub cannot finish in time, and each batch's answers land
+    /// as it returns.
+    @Test func aPrefetchReadsInBatchesGitHubCanFinish() async {
+        let numbers = Array(1...12)
+        let github = FakeGitHub(Dictionary(uniqueKeysWithValues: numbers.map { ($0, Pull(state: "OPEN")) }))
+        let time = FakeTime()
+        let cache = Self.cache(github, time)
+        cache.register(numbers.map(Self.url))
+        await cache.idle()
+        #expect(await github.log == [Call(probe: false, numbers: [1, 2, 3, 4, 5]), Call(probe: false, numbers: [6, 7, 8, 9, 10]),
+                                     Call(probe: false, numbers: [11, 12])])
+        #expect(numbers.allSatisfy { cache.answer(Self.url($0), read: false).pullRequest != nil })
+    }
+
+    /// A card for a link with no answer that is still waiting its turn in a prefetch takes it out
+    /// of the queue and reads it alone at once, while the batch ahead of it is still out; the
+    /// prefetch does not read it again.
+    @Test func aCardDoesNotWaitBehindThePrefetch() async {
+        let numbers = Array(1...12)
+        let github = FakeGitHub(Dictionary(uniqueKeysWithValues: numbers.map { ($0, Pull(state: "OPEN")) }))
+        let gate = Gate()
+        var reader = AgentChatPullRequestReader()
+        // The first batch (with #1) hangs until released, as a slow GitHub read does.
+        reader.runner = { arguments, _ in
+            if arguments.contains(where: { $0.contains("issueOrPullRequest(number: 1) ") }) { await gate.wait() }
+            return await github.answer(arguments)
+        }
+        let time = FakeTime()
+        let cache = AgentReplyPullRequests(reader: reader, settled: AgentReplyPullRequests.settledFreshness, now: time.now,
+                                           avatars: AgentReplyAvatars(fetch: { _ in nil }))
+        cache.register(numbers.map(Self.url))
+        #expect(cache.answer(Self.url(11)).reading)
+        // The card's own read lands while the first batch is still out.
+        #expect(await cache.read(Self.url(11))?.number == 11)
+        #expect(cache.answer(Self.url(1), read: false).pullRequest == nil)
+        await gate.release()
+        await cache.idle()
+        let log = await github.log
+        #expect(log.filter { $0.numbers.contains(11) } == [Call(probe: false, numbers: [11])])
+        #expect(log.count == 4)
+        #expect(numbers.allSatisfy { cache.answer(Self.url($0), read: false).pullRequest != nil })
+    }
+
+    /// A prefetch that failed (GitHub's 504 on a query it could not finish) does not leave a card
+    /// empty for the five minutes of `retry`: the card reads its link itself, once per `retry`.
+    @Test func aCardReadsALinkWhosePrefetchFailed() async {
+        let github = FakeGitHub([1: Pull(state: "OPEN")])
+        let failures = OSAllocatedUnfairLock(initialState: 1)
+        var reader = AgentChatPullRequestReader()
+        reader.runner = { arguments, _ in
+            if failures.withLock({ left in defer { left = max(0, left - 1) }; return left > 0 }) { return nil }
+            return await github.answer(arguments)
+        }
+        let calls = AgentChatPullRequestReader.Calls()
+        reader.calls = calls
+        let time = FakeTime()
+        let cache = AgentReplyPullRequests(reader: reader, settled: AgentReplyPullRequests.settledFreshness, now: time.now,
+                                           avatars: AgentReplyAvatars(fetch: { _ in nil }))
+        cache.register([Self.url(1)])
+        await cache.idle()
+        #expect(cache.answer(Self.url(1), read: false).pullRequest == nil)
+        // A second prefetch waits out `retry`.
+        cache.register([Self.url(1)])
+        await cache.idle()
+        #expect(calls.counts.total == 1)
+        // The card does not.
+        _ = cache.answer(Self.url(1))
+        await cache.idle()
+        #expect(calls.counts.total == 2)
+        #expect(cache.answer(Self.url(1), read: false).pullRequest?.number == 1)
     }
 }

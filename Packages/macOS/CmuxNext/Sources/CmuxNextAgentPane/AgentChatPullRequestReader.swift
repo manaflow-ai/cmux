@@ -39,6 +39,24 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
         queue.qualityOfService = .utility
         return queue
     }()
+    /// A hover card's own reads run here, beside ``queue``, never behind it: folder headers and a
+    /// transcript's prefetch fill ``queue`` with reads of up to `timeout` each, and the card the
+    /// person is looking at must not wait for them (Leo 2026-12-16: "ours is frequently kinda slow").
+    /// One per reader, so the cache that owns the reader owns its card lane.
+    let cardQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "pull-request-card"
+        queue.maxConcurrentOperationCount = 2
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    /// Which queue a read waits in: ``queue`` for the background (folder headers, a transcript's
+    /// prefetch), ``cardQueue`` for a card the person opened.
+    nonisolated enum Lane: Sendable {
+        case background
+        case card
+    }
 
     public func read(in folder: String) async -> AgentPanePullRequest? {
         await read(arguments: ["pr", "view", "--json", AgentPanePullRequest.fields], in: folder, kind: .view)
@@ -78,7 +96,7 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
     }
 
     /// ``read(urls:)``'s answers, with the rate limit the last GraphQL read reported.
-    func readBatch(urls: [String]) async -> Batch {
+    func readBatch(urls: [String], lane: Lane = .background) async -> Batch {
         var targets: [Target] = []
         var others: [String] = []
         for url in urls {
@@ -86,15 +104,15 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
         }
         var answers: [String: AgentPanePullRequest?] = [:]
         var rate: RateLimit?
-        for start in stride(from: 0, to: targets.count, by: Self.batchSize) {
+        for start in stride(from: 0, to: targets.count, by: Self.readBatchSize) {
             // GitHub's points left are under the floor: the next batch would spend what the user's
             // own gh needs (review of #37571 at 664acfbe). The links it held count as tried.
             if let rate, rate.remaining < AgentReplyPullRequests.Budget.hardFloor { break }
-            let batch = Array(targets[start..<min(start + Self.batchSize, targets.count)])
+            let batch = Array(targets[start..<min(start + Self.readBatchSize, targets.count)])
             // A missing pull request fails the read but leaves the others' data: read it anyway.
             // github.com explicitly: a GH_HOST the App passes on names the user's Enterprise host.
             let arguments = ["api", "graphql", "--hostname", "github.com", "-f", "query=" + Self.query(batch)]
-            guard let data = await run(arguments, in: nil, anyExit: true, kind: .read) else { continue }
+            guard let data = await run(arguments, in: nil, anyExit: true, kind: .read, lane: lane) else { continue }
             answers.merge(Self.pullRequests(fromGraphQL: data, batch)) { $1 }
             rate = Self.rateLimit(fromGraphQL: data) ?? rate
         }
@@ -108,8 +126,18 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
         return Batch(answers: answers, rate: rate)
     }
 
-    /// The most pull requests one GraphQL read asks for.
+    /// The most pull requests one GraphQL probe or branch find asks for.
     static let batchSize = 50
+
+    /// The most pull requests one full read (``query(_:)``) asks for. A full read carries each pull
+    /// request's files and its head's and base tip's checks (up to a hundred of each), and GitHub
+    /// answers a query it cannot finish in about ten seconds with a 502 or 504 and no data at all.
+    /// Measured on manaflow-ai/cmux pull requests (about a hundred checks each), 2026-12-16: 3 in
+    /// 2.3 s, 5 in 4.2 s, 8 in 5.4-6.4 s, 10 in 6.5-9.6 s, and 25 or 50 failed with a 504 on every
+    /// try, so a transcript's prefetch of fifty links read nothing and every card it was for sat
+    /// on its skeleton until gh gave up. Five stays well inside GitHub's limit; the probe, which
+    /// reads no checks or files, keeps ``batchSize`` (50 in 6.6 s).
+    static let readBatchSize = 5
 
     /// One pull request a GraphQL read asks for.
     struct Target: Equatable {
@@ -255,7 +283,7 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
 
     /// gh's output for `arguments`, on the queue; nil when gh is missing, fails (unless `anyExit`)
     /// or does not answer in time. Counted as a `kind` call to GitHub once gh runs.
-    func run(_ arguments: [String], in folder: String?, anyExit: Bool, kind: Calls.Kind) async -> Data? {
+    func run(_ arguments: [String], in folder: String?, anyExit: Bool, kind: Calls.Kind, lane: Lane = .background) async -> Data? {
         if let runner {
             calls?.count(kind)
             return await runner(arguments, folder)
@@ -264,7 +292,7 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
         calls?.count(kind)
         let timeout = timeout, environment = Self.environment(environment)
         return await withCheckedContinuation { continuation in
-            Self.queue.addOperation {
+            (lane == .card ? cardQueue : Self.queue).addOperation {
                 continuation.resume(returning: Self.run(gh, arguments: arguments, in: folder, environment: environment,
                                                         timeout: timeout, anyExit: anyExit))
             }

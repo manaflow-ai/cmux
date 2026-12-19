@@ -200,6 +200,11 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   never a pool thread, so the forced quit's last draft write runs with the pool full; CmuxHomeCore, shared with iOS),
   `cmux.chief.movedMarker` (the Chief home's `state/moved.json` vnode watch, utility, serial: event delivery only,
   it blocks on nothing; one re-arm per folder change; ChiefMovedMarkerAttachment)
+- Pull request hover cards: `pull-request-card` (AgentChatPullRequestReader, user-initiated, two wide, one per
+  reader, so one for the app's AgentReplyPullRequests cache: a card's own `gh api graphql` read, beside the
+  utility `header-pull-request` queue the folder headers and a transcript's prefetch batches fill; each read blocks
+  only its operation for at most the reader's 30 s timeout, never the main thread; a card asks only for the link it
+  shows, and a link already being read shares that read, so at most the cards a person opens wait here)
 - Page tab titles: `cmux.page-tab-titles` (PageTabDocumentTitles, utility, serial: reads the first 16 KB of a
   Markdown file a restored tab names, to name it for its title; it blocks only on that read of a regular file on
   disk (never a pipe, a device or a cloud file not downloaded); one read per path at a time, the main thread only

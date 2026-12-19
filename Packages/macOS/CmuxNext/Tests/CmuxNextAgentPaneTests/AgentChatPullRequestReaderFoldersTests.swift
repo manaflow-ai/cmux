@@ -60,9 +60,9 @@ struct AgentChatPullRequestReaderFoldersTests {
     }
 
     /// The before-and-after: one sidebar refresh of 40 folders and 10 pull request links. Before,
-    /// 40 `gh pr view` and one batched read: 41 calls on the login. After: one branch find and one
-    /// read for the folders, one read for the links: 3.
-    @Test func fortyFoldersAndTenLinksTakeThreeCallsNotFortyOne() async {
+    /// 40 `gh pr view` and the links' batched reads (two of five): 42 calls on the login. After:
+    /// one branch find, the folders' 40 pull requests in reads of five (8), the links in two: 11.
+    @Test func fortyFoldersAndTenLinksTakeElevenCallsNotFortyTwo() async {
         let folders = (1...40).map { "/src/lanes/l\($0)" }
         let urls = (101...110).map { "https://github.com/o/r/pull/\($0)" }
 
@@ -70,14 +70,14 @@ struct AgentChatPullRequestReaderFoldersTests {
         let old = Self.reader(before)
         for folder in folders { _ = await old.read(in: folder) }
         _ = await old.read(urls: urls)
-        #expect(before.counts.total == 41)
+        #expect(before.counts.total == 42)
 
         let after = AgentChatPullRequestReader.Calls()
         let new = Self.reader(after)
         let answers = await new.read(folders: folders)
         _ = await new.read(urls: urls)
-        #expect(after.counts == .init(reads: 2, probes: 0, views: 0, diffs: 0, branches: 1))
-        #expect(after.counts.total == 3)
+        #expect(after.counts == .init(reads: 10, probes: 0, views: 0, diffs: 0, branches: 1))
+        #expect(after.counts.total == 11)
         #expect(answers.count == 40)
         #expect(answers["/src/lanes/l1"]??.number == 1)
         #expect(answers["/src/lanes/l40"]??.number == 40)
