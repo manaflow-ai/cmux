@@ -2541,6 +2541,7 @@ jobs:
           python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
           python3 tests/test_cmux_tui_tree_loop_completion_gate.py
           python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py
+          python3 tests/test_crash_gate_split.py
           python3 tests/test_fast_gates_queued_max.py
           python3 tests/test_fast_tier_cargo_key.py
           python3 tests/test_guard_base_lays_tests_over_tests.py

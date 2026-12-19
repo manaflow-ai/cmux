@@ -6019,13 +6019,14 @@ jobs:
     permissions:
       actions: read
       contents: read
+      id-token: write
       # Why: note-296
       statuses: write
     # Why: note-72
     timeout-minutes: 60
     # Why: note-364
     outputs:
-      crash_gate: ${{ steps.crash-gate.outcome }}
+      crash_app: ${{ steps.crash-app.outcome == 'success' && format('cmux-next-crash-app-{0}-{1}-{2}', github.event.pull_request.head.sha || github.sha, github.run_id, github.run_attempt) || '' }}
     env:
       # Why: 2026-11-24-cmux-scheme-compile-1.md
       CMUX_SCHEME_FLEET_JOB: ${{ inputs.dev_daily != true && needs.cmux-scheme-compile-fleet.outputs.verdict == 'pass' && needs.cmux-scheme-compile-fleet.outputs.job_id || '' }}
@@ -6493,22 +6494,24 @@ jobs:
           overwrite: true
 
       # Why: note-77
-      - name: Crash ends the app
-        id: crash-gate
+      - name: Pack the app for the crash gate
+        id: crash-pack
         if: ${{ !cancelled() && inputs.dev_daily != true && env.CMUX_NEXT_DERIVED_DATA != '' }}
         continue-on-error: true
         timeout-minutes: 10
-        run: bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-crash-ends-the-app.sh
-
-      - name: Upload the crash gate samples
-        if: ${{ always() && steps.crash-gate.outcome == 'failure' }}
+        env:
+          FULL_CI: ${{ vars.CI_FULL_CI_ONE_SHOT || '1' }}
+        run: bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-crash-ends-the-app.sh pack
+      - name: Hand the app to the crash gate
+        id: crash-app
+        if: ${{ !cancelled() && steps.crash-pack.outputs.pack == 'true' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: ./.github/actions/r2-artifact/upload
         with:
-          name: cmux-next-crash-gate-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/crash-gate/out
-          if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          name: cmux-next-crash-app-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 1  # retention-class: handoff
+          if-no-files-found: error
+          path: ${{ runner.temp }}/crash-gate/app.tgz
 
       # Why: note-78
       - name: Package the trusted cmux-next dogfood artifact
@@ -6569,39 +6572,49 @@ jobs:
 
   # Why: note-326
   crash-ends-app:
-    needs: [cmux-scheme-compile]
+    needs: [cmux-scheme-compile, macos-placement]
     if: ${{ !cancelled() && (inputs.dev_daily != true && needs.cmux-scheme-compile.result != 'skipped') && !(vars.CI_CMUX_NEXT_AT_LAND == '1' && github.base_ref == 'feat-cmux-next' && github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ready-to-land')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next crash ends the app
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/crash-ends-app'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 3
-    permissions: {}
+    runs-on: ${{ needs.cmux-scheme-compile.outputs.crash_app && (github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.macos-placement.outputs.gui_runner || 'mac-gui') || 'ubuntu-24.04' }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: "scripts/ci\nscripts/cmux-next\n.github/actions/ci-infra-lay\n.github/actions/r2-artifact"
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - name: Take the app the compile built
+        if: ${{ needs.cmux-scheme-compile.outputs.crash_app != '' }}
+        timeout-minutes: 5
+        uses: ./.github/actions/r2-artifact/download
+        with:
+          name: ${{ needs.cmux-scheme-compile.outputs.crash_app }}
+          path: ${{ runner.temp }}/crash-gate
+      - name: Crash ends the app
+        id: crash-gate
+        if: ${{ needs.cmux-scheme-compile.outputs.crash_app != '' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-crash-ends-the-app.sh gate
+      - name: Upload the crash gate samples
+        if: ${{ always() && steps.crash-gate.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-next-crash-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/crash-gate/out
+          if-no-files-found: ignore
+          retention-days: 3  # retention-class: report
       - name: Read the crash gate result
         env:
-          OUTCOME: ${{ needs.cmux-scheme-compile.outputs.crash_gate }}
+          OUTCOME: ${{ steps.crash-gate.outcome }}
           COMPILE: ${{ needs.cmux-scheme-compile.result }}
-        run: |
-          superseded_push() {  # scripts/ci/needs_verdict.py SUPERSEDED_RULE, copied verbatim (tests/test_needs_verdict.py)
-            local what=$1 head bound=()
-            [[ "${GITHUB_EVENT_NAME:-}" == push && -n "${GITHUB_SHA:-}" && -n "${GITHUB_REF:-}" ]] || return 1
-            if command -v timeout >/dev/null; then bound=(timeout 20); fi  # a Mac runner may have none
-            head="$(${bound[@]+"${bound[@]}"} git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 ls-remote \
-              "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}.git" "$GITHUB_REF" 2>/dev/null \
-              | awk 'NR==1{print $1}')" || head=""
-            [[ -n "$head" && "$head" != "$GITHUB_SHA" ]] || return 1
-            echo "::notice title=$what: superseded::not judged at $GITHUB_SHA: a newer push ($head) replaced its waiting job, and that push's run carries the verdict"
-          }
-          case "$OUTCOME" in
-            success) echo "crash gate: every deliberate crash ended the app in time" ;;
-            failure) echo "::error::crash gate: red; the cause (a crash froze the app, or no app to test) is in the cmux-scheme-compile log, step Crash ends the app"; exit 1 ;;
-            *)
-              if [[ "$COMPILE" == success ]]; then
-                echo "::error::crash gate: the scheme compile succeeded but the gate step did not run (outcome '${OUTCOME:-none}')"; exit 1
-              fi
-              if [[ $COMPILE == cancelled ]] && superseded_push "crash gate"; then exit 0; fi
-              [[ $COMPILE == failure ]] || { echo "::error::no verdict: crash gate: compile ${COMPILE:-none}"; exit 3; }
-              echo "crash gate: not run, the scheme compile ended $COMPILE before it" ;;
-          esac
+          FULL_CI: ${{ vars.CI_FULL_CI_ONE_SHOT || '1' }}
+        run: bash scripts/cmux-next/crash-result.sh
+
   # Why: 2026-11-24-crash-ends-app-1.md, note-80
 
   # Why: note-352
