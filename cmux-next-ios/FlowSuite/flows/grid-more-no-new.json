@@ -1,0 +1,18 @@
+{
+  "id": "grid-more-no-new",
+  "title": "The tab grid's More has no New entry (the bottom bar's (+) on the same screen offers New Agent Chat, New Terminal and New Browser Tab), and every New Agent Chat row that remains, in (+) and in the New Workspace panel, draws its icon in light and dark",
+  "source": ["regression:grid-more-no-new"],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspaceGridMenuTests"
+  ],
+  "ui": ["GridMoreNoNewUITests", "GridWorkspaceMenuUITests", "NewAgentChatOnlyUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceGridMenu.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+WorkspaceMenu.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsKitMenuRows.swift",
+    "cmux-next-ios/UITests/GridMoreNoNewUITests.swift"
+  ]
+}
