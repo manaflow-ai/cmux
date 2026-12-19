@@ -402,12 +402,26 @@ def references(workflow_dirs: Iterable[Path]) -> Reads:
                         _, line = first_line([paths[name]], re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(label)}(?![A-Za-z0-9_.-])"))
                         reads.lines.append((rel, line, label))
                 if NIGHTLY_MARKER in name.lower():
-                    nightly_reads(reads, name, job_id, rel, paths[name], resolved)
+                    nightly_reads(reads, nightly_home(documents, name, wj), job_id, rel, paths[name], resolved)
                 if resolved.matrix_audit is None:
                     for term in sorted(t for t in resolved.runs_on_unresolved if not settled(t)):
                         _, line = first_line([paths[name]], re.compile(r"^\s*runs-on\s*:"))
                         reads.unsettled.append((where, rel, line, term))
     return reads
+
+
+def nightly_home(documents: dict, name: str, wj) -> str:
+    """The nightly workflow a job runs as part of: NAME itself, or for a reusable workflow a nightly workflow calls
+    (nightly-build-app.yml), that caller. Its inputs resolve to the caller's needs.*, and its labels ran in the caller
+    before the job moved, so findings are keyed by the caller and a move adds none."""
+    for caller, document in documents.items():
+        if caller == name or NIGHTLY_MARKER not in caller.lower():
+            continue
+        for job in wj.jobs(document).values():
+            uses = str(job.get("uses") or "") if isinstance(job, dict) else ""
+            if uses.split("@", 1)[0] == f"./{WORKFLOWS}/{name}":
+                return caller
+    return name
 
 
 def nightly_reads(reads: Reads, name: str, job_id: str, rel: str, path: Path, resolved) -> None:

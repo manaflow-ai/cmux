@@ -64,6 +64,9 @@ DIGEST_MESSAGE = re.compile(
     r"^variant=(\S+) artifact=(\S+) sha256=([0-9a-f]{64}) publish=(true|false) fast=(true|false)$"
 )
 BUILD_JOB = "build-nightly-app"
+# nightly.yml calls build-nightly-app from nightly-build-app.yml (a reusable workflow), so the jobs API names it
+# "build-nightly-app / build-nightly-app"; runs from before that split name it "build-nightly-app".
+BUILD_JOB_NAMES = (BUILD_JOB, f"{BUILD_JOB} / {BUILD_JOB}")
 TARBALL = "cmux-prepared-app.tar.gz"
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 PER_PAGE = 100
@@ -247,7 +250,7 @@ def prepare_jobs(gh: GitHub, repo: str, run: dict) -> tuple[dict[str, dict], dic
             str(job.get("name", "")) == PREPARE_JOB or PREPARE_JOB_NAME.match(str(job.get("name", "")))
             for job in jobs
         )
-        if not has_prepare and any(job.get("name") == BUILD_JOB and job.get("conclusion") == "success" for job in jobs):
+        if not has_prepare and any(job.get("name") in BUILD_JOB_NAMES and job.get("conclusion") == "success" for job in jobs):
             fail(f"source run built an app ({BUILD_JOB} passed) but has no {PREPARE_JOB} job")
         raise Skipped("source run prepared no app (no successful prepare-nightly-variant job)")
     primaries: dict[str, dict] = {}

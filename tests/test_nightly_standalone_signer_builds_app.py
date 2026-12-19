@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import cmux_next_expr  # noqa: E402
 import workflow_jobs  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 JOB = "nightly-next-one"
@@ -154,7 +155,7 @@ class NightlyStandaloneSignerBuildsAppTest(unittest.TestCase):
         self.assertTrue(_runs(inject_lic, hit))
 
     def test_only_the_prebuilt_signer_skips_the_tree_dispatch_mint(self):
-        jobs = workflow_jobs.jobs(WORKFLOW)
+        jobs = workflow_jobs.jobs(nightly_source())
         for name in (JOB, "nightly-next-build", "nightly-next-prebuild", "build-nightly-app"):
             steps = {s.get("id"): s for s in jobs[name]["steps"] if isinstance(s, dict)}
             for prebuilt in ("", "0", "1"):

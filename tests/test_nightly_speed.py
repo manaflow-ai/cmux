@@ -135,6 +135,16 @@ class Record(unittest.TestCase):
         self.assertEqual({k: r["stages"][k] for k in want}, want)
         self.assertEqual(r["runners"], {"build": "ultra1", "sign": "cmux15", "publish": "cmux15"})
 
+    def test_the_called_build_job_is_found_under_its_jobs_api_name(self):
+        # nightly.yml calls build-nightly-app from nightly-build-app.yml, so the jobs API names it
+        # "build-nightly-app / build-nightly-app" (cmux#82665); runs from before the split keep the plain name.
+        for name in ("build-nightly-app", "build-nightly-app / build-nightly-app"):
+            with self.subTest(name=name):
+                job = {"name": name, "conclusion": "success"}
+                self.assertIs(ns.find_job([{"name": "build-nightly-app-helper", "conclusion": "success"}, job],
+                                          "build-nightly-app"), job)
+        self.assertIsNone(ns.find_job([{"name": "other / build-nightly-app", "conclusion": "success"}], "build-nightly-app"))
+
     def test_queue_and_hook_by_host(self):
         r = fixture_record()
         jobs, queue, hook, longest = r["hosts"]["cmux15"]

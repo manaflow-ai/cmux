@@ -212,6 +212,12 @@ class DedicatedRefusal(unittest.TestCase):
         self.assertEqual(picker.refusal(DEDICATED, later, NOW), "")
         self.assertEqual(picker.refusal(DEDICATED, None, NOW), "")
 
+    def test_a_refusal_of_the_called_build_job_holds_the_builder_off(self) -> None:
+        # nightly.yml calls build-nightly-app from nightly-build-app.yml, so the jobs API names it
+        # "build-nightly-app / build-nightly-app" (cmux#82665).
+        job = picker.latest_admission(DEDICATED, [admission_job("failure", 5, name="build-nightly-app / build-nightly-app")])
+        self.assertIn("refused run 40614043040", picker.refusal(DEDICATED, job, NOW))
+
     def test_only_the_builders_own_build_job_counts(self) -> None:
         for job in (admission_job("failure", 5, label=SIDE), admission_job("failure", 5, name="signer-app"),
                     admission_job("", 5)):

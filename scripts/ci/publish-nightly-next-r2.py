@@ -824,7 +824,7 @@ def compiled_artifact_source(build: int) -> str | None:
             run.get("path") == ".github/workflows/nightly.yml" and
             run.get("head_branch") == "nightly-next" and run.get("event") in {"push", "workflow_dispatch"}):
         raise RuntimeError("compiled-source run is not the exact protected nightly producer")
-    jobs = [job for job in job_list.get("jobs", []) if job.get("name") == "build-nightly-app" and
+    jobs = [job for job in job_list.get("jobs", []) if job.get("name") in ("build-nightly-app", "build-nightly-app / build-nightly-app") and
             job.get("run_attempt") == attempt and job.get("conclusion") == "success"]
     if len(jobs) != 1 or not jobs[0].get("started_at") or not jobs[0].get("completed_at"):
         raise RuntimeError("compiled-source build has no unique successful producer attempt")

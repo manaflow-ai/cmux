@@ -30,6 +30,7 @@ import signing_runner  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -61,7 +62,7 @@ def workflow() -> dict:
     # inline_scripts(): decide's github-script is read back from scripts/ci/nightly-steps/decide.cjs.
     sys.path.insert(0, str(ROOT / "tests"))
     from nightly_workflow_text import inline_scripts
-    return yaml.safe_load(inline_scripts(WORKFLOW.read_text(encoding="utf-8")))
+    return yaml.safe_load(inline_scripts(nightly_source()))
 
 
 def run_body(step: dict) -> str:
@@ -82,6 +83,40 @@ def run_body(step: dict) -> str:
 
 def one_line(value) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+class NightlyBuildReusableContractTests(unittest.TestCase):
+    def test_caller_and_callee_preserve_raw_workflow_interface(self) -> None:
+        # Re-inlining checks the job body, but can discard the Actions call boundary.
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        caller_text = WORKFLOW.read_text(encoding="utf-8")
+        caller_workflow = yaml.load(caller_text, Loader=loader)
+        reusable_path = WORKFLOW.with_name("nightly-build-app.yml")
+        reusable = yaml.load(reusable_path.read_text(encoding="utf-8"), Loader=loader)
+        caller = caller_workflow["jobs"]["build-nightly-app"]
+        job = reusable["jobs"]["build-nightly-app"]
+        trigger = reusable.get("on", reusable.get(True))["workflow_call"]
+
+        self.assertEqual(caller["uses"], "./.github/workflows/nightly-build-app.yml")
+        self.assertEqual(set(caller["with"]), set(trigger["inputs"]))
+        self.assertIsInstance(caller["secrets"], dict)  # Never inherit unrelated caller secrets.
+        self.assertEqual(set(caller["secrets"]), set(trigger["secrets"]))
+        cache_secrets = {"CI_CACHE_R2_ACCESS_KEY_ID", "CI_CACHE_R2_ACCOUNT_ID", "CI_CACHE_R2_SECRET_ACCESS_KEY"}
+        for name, expression in caller["secrets"].items():
+            if name in cache_secrets:
+                expected = "${{ github.ref == 'refs/heads/feat-cmux-next' && secrets." + name + " || '' }}"
+            else:
+                expected = "${{ secrets." + name + " }}"
+            self.assertEqual(expression, expected, name)
+        self.assertEqual(caller["permissions"], job["permissions"])
+        self.assertEqual(caller_workflow["env"], reusable["env"])
+
+        outputs = trigger["outputs"]
+        self.assertEqual(set(outputs), set(job["outputs"]))
+        used = set(re.findall(r"needs\.build-nightly-app\.outputs\.([a-zA-Z_0-9]+)", caller_text))
+        self.assertLessEqual(used, set(outputs))
+        for name, declaration in outputs.items():
+            self.assertEqual(declaration["value"], "${{ jobs.build-nightly-app.outputs." + name + " }}", name)
 
 
 class NightlyNextOneJobTests(unittest.TestCase):

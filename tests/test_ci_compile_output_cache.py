@@ -240,7 +240,8 @@ p=pathlib.Path(os.environ['COUNT']); p.write_text(json.dumps({'environment':dict
     def test_workflows_forward_input_manifest_paths_with_helper(self):
         keys = ("CMUX_COMPILE_CACHE_HELPER", "CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST",
                 "CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST")
-        for name, count in (("nightly-pr-build.yml", 1), ("nightly-golden-compile.yml", 1), ("nightly.yml", 5)):
+        for name, count in (("nightly-pr-build.yml", 1), ("nightly-golden-compile.yml", 1), ("nightly.yml", 4),
+                            ("nightly-build-app.yml", 2)):
             text = (ROOT / ".github/workflows" / name).read_text()
             for key in keys:
                 self.assertEqual(text.count(key + ": ${{ vars." + key + " }}"), count, (name, key))

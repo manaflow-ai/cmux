@@ -448,9 +448,15 @@ check_sentry_cli_install_portability() {
     exit 1
   fi
 
-  for file in "$ROOT_DIR/.github/workflows/nightly.yml" "$ROOT_DIR/.github/workflows/release.yml"; do
+  # nightly.yml's app build (and its dSYM upload) lives in nightly-build-app.yml; read the expanded nightly text.
+  local nightly_text
+  nightly_text="$(mktemp)"
+  python3 "$ROOT_DIR/tests/nightly_workflow_text.py" > "$nightly_text"
+  for file in "$nightly_text" "$ROOT_DIR/.github/workflows/release.yml"; do
+    local file_name
+    file_name="$([ "$file" = "$nightly_text" ] && echo nightly.yml || basename "$file")"
     if grep -Fq 'brew install getsentry/tools/sentry-cli' "$file"; then
-      echo "FAIL: $(basename "$file") must not require Homebrew for sentry-cli on self-hosted signing runners"
+      echo "FAIL: $file_name must not require Homebrew for sentry-cli on self-hosted signing runners"
       exit 1
     fi
 
@@ -486,7 +492,7 @@ check_sentry_cli_install_portability() {
       in_step && /"\$SENTRY_CLI" debug-files upload --include-sources/ { saw_upload=1 }
       END { exit !(saw_helper && saw_upload) }
     ' "$file"; then
-      echo "FAIL: $(basename "$file") must install sentry-cli through scripts/ensure-sentry-cli.sh before dSYM upload"
+      echo "FAIL: $file_name must install sentry-cli through scripts/ensure-sentry-cli.sh before dSYM upload"
       exit 1
     fi
   done
@@ -1585,11 +1591,12 @@ PYTHON
   # last fallback: nightly.yml may end a runner value on exactly this tail (the builder tail
   # `vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}` ends
   # with it too). It is removed only at the very end of a nightly.yml line; a bare 'mac-nightly-only'
-  # elsewhere on the line, without the vars term, or in another workflow stays refused.
+  # elsewhere on the line, without the vars term, or in another workflow stays refused. nightly-build-app.yml
+  # (workflow_call only, called only by nightly.yml) holds nightly.yml's moved app build and counts as nightly.yml here.
   local nightly_only_tail="vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"
   strip_nightly_only_tail() {
     local workflow="$1" text="$2"
-    if [[ "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" && "$text" == *"$nightly_only_tail" ]]; then
+    if [[ ( "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" || "$workflow" == "$ROOT_DIR/.github/workflows/nightly-build-app.yml" ) && "$text" == *"$nightly_only_tail" ]]; then
       text="${text%"$nightly_only_tail"}}}"
     fi
     printf '%s\n' "$text"
@@ -1616,7 +1623,7 @@ PYTHON
   local signer_tail="|| 'glaeda-trusted-next-signing' }}"
   strip_signer_tail() {
     local workflow="$1" text="$2"
-    if [[ "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" && "$text" == *"$signer_tail" ]]; then
+    if [[ ( "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" || "$workflow" == "$ROOT_DIR/.github/workflows/nightly-build-app.yml" ) && "$text" == *"$signer_tail" ]]; then
       text="${text%"$signer_tail"}}}"
     fi
     printf '%s\n' "$text"
@@ -1692,6 +1699,13 @@ PYTHON
     elif [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly-classic-handoff.yml" ]]; then
       # Ignore only the repository comparison; scan both runner choices.
       content="${content/"$next_repository_guard"/}"
+    fi
+    # nightly-build-app.yml is nightly.yml's app build moved into a reusable workflow (workflow_call only, called
+    # only by nightly.yml). Its picks arrive as inputs from nightly.yml's own guarded selectors, so its lines keep
+    # only their repository identity predicates (a trust predicate, never a runner label) to strip; any label
+    # literal left after that, other than the nightly-only tail above, stays refused.
+    if [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly-build-app.yml" ]]; then
+      content="${content//"$next_repository_guard"/}"
     fi
     # A pull request workflow keeps the exemption only while its fork pull
     # request branch comes first on the line; base autofix runs on push only.

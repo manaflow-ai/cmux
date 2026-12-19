@@ -26,6 +26,7 @@ from nightly_workflow_text import nightly_text  # noqa: E402  (moved nightly-ste
 from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+import yaml  # noqa: E402  (the reusable callee and the expanded sign step are read as YAML)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "gh_budget_wait.sh"

@@ -18,7 +18,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
+from nightly_workflow_text import expand as nightly_expand, inline_moved_jobs  # noqa: E402  (moved step scripts and build-nightly-app back inline)
 import workflow_jobs  # noqa: E402
 from workflow_jobs import environment_spec  # noqa: E402
 
@@ -49,7 +49,7 @@ from test_nightly_next_signer_admission import MemoryStore, admission  # noqa: E
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_FILE = Path(os.environ.get('NIGHTLY_WORKFLOW_FILE', ROOT / '.github/workflows/nightly.yml'))
-DOC = workflow_jobs.document(nightly_expand(WORKFLOW_FILE.read_text()))
+DOC = workflow_jobs.document(nightly_expand(inline_moved_jobs(WORKFLOW_FILE.read_text())))
 # The nightly signer jobs: the JIT nightly label on every attempt (a fork: hosted Ubuntu), never Blacksmith.
 SIGNER_JOBS = ('signer-build', 'signer-app', 'signer-dmg')
 # They and the cmux NIGHTLY-identity copy's release-signer jobs (all on the signer route itself)
@@ -679,7 +679,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         self.assertEqual(helper(**{'vars.CI_NIGHTLY_ONLY_RUNNER': NIGHTLY_ONLY, 'github.run_attempt': 2,
                                    'needs.decide.outputs.track': 'nightly-next'}), NIGHTLY_SLOT)
         self.assertEqual(helper(**{'github.repository_owner': 'someone'}), 'macos-26')
-        self.assertNotIn('macos-15', nightly_expand(WORKFLOW_FILE.read_text()))
+        self.assertNotIn('macos-15', nightly_expand(inline_moved_jobs(WORKFLOW_FILE.read_text())))
 
     def test_next_build_and_prepare_never_name_a_hosted_mac_past_the_fork_branch(self):
         for name in ('build-nightly-app',):

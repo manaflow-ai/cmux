@@ -34,7 +34,7 @@ PENDING = {
     "ios-review-gate.yml": "iOS workflow, held by the iOS merge pause",
     "nightly.yml:attest-nightly-remote-daemon": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:build-live-code-variant": "not converted yet: a github.com fetch on an owned label",
-    "nightly.yml:build-nightly-app": "not converted yet: a github.com fetch on an owned label",
+    "nightly-build-app.yml:build-nightly-app": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:build-nightly-deltas": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:build-nightly-ghostty-cli-helper": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:build-nightly-inputs": "not converted yet: a github.com fetch on an owned label",

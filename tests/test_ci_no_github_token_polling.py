@@ -229,6 +229,10 @@ ALLOWED: dict[str, str] = {
     'nightly.yml: Bundle the cmux-tui client':
         "await-tree-client.sh: files.cmux.com every 20 s for up to 45 min, and a GitHub run check (pin-cmux-tui.sh "
         "runs-state, through a path in a variable) every 300 s",
+    # build-nightly-app's copy, in the workflow nightly.yml calls it from.
+    'nightly-build-app.yml: Bundle the cmux-tui client':
+        "await-tree-client.sh: files.cmux.com every 20 s for up to 45 min, and a GitHub run check (pin-cmux-tui.sh "
+        "runs-state, through a path in a variable) every 300 s",
     'nightly-next-canary.yml: Write the verdict to R2':
         "retry only: one workflow dispatch, retried only after a 403/429 or rate-limit answer, at most 3 tries, 15 and "
         "30 s apart",
@@ -353,6 +357,10 @@ ALLOWED: dict[str, str] = {
     'screen-share-remote-commands-timing.yml: Install the matching published cmux-tui client':
         'retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps',
 }
+# The nightly-build-app.yml entries hold once nightly.yml calls build-nightly-app from that file; a tree from before
+# that move has no such file, and its nightly.yml entry covers the step.
+if not (ROOT / ".github" / "workflows" / "nightly-build-app.yml").is_file():
+    ALLOWED = {k: v for k, v in ALLOWED.items() if not k.startswith("nightly-build-app.yml: ")}
 
 
 class GithubTokenPollingTests(unittest.TestCase):

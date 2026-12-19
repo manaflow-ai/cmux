@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-build-app.yml",
+  "job": "build-nightly-app",
+  "step": "Select the SDK of the selected Xcode",
+  "plumbing": true
+}

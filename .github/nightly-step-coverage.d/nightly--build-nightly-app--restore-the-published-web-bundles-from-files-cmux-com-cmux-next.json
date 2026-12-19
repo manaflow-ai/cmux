@@ -1,7 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-nightly-app",
-  "step": "Restore the published web bundles from files.cmux.com (cmux-next)",
-  "plumbing": true,
-  "note": "Restores the SHA-256-verified published web bundles from Cloudflare R2 (files.cmux.com) before falling back to Azure Blob artifact download or local build"
-}
