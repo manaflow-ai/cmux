@@ -10,7 +10,7 @@ import Foundation
 /// - `ws-subtitle-quiet`: the mock workspace as it is.
 /// - `ws-subtitle-long`: a long workspace name, with 42 tabs.
 /// - `ws-subtitle-one`: a single tab.
-/// - `ws-subtitle-short-tab`: the first tab titled `zsh`, so the chip is as narrow as it gets.
+/// - `ws-subtitle-short-tab`: a `zsh` terminal first, so the chip is as narrow as it gets.
 /// - `ws-subtitle-live`: opens as it is, then the workspace is renamed on the Mac 3 s later: the line
 ///   follows without a navigation.
 extension DemoDriver {
@@ -32,7 +32,8 @@ extension DemoDriver {
         case "ws-subtitle-one":
             store.workspaces[w].tabs = Array(store.workspaces[w].tabs.prefix(1))
         case "ws-subtitle-short-tab":
-            if !store.workspaces[w].tabs.isEmpty { store.workspaces[w].tabs[0].title = "zsh" }
+            // A terminal: an agent tab's chip shows its session's title, not the tab's.
+            store.workspaces[w].tabs.insert(WorkspaceTab(id: "t-sub-zsh", kind: .terminal, title: "zsh"), at: 0)
         default:
             break
         }
