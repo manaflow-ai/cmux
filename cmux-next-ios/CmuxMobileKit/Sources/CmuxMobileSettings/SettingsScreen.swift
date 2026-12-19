@@ -290,8 +290,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         @Bindable var draft = feedback
         return Section {
             FeedbackComposer(message: $draft.message, replyEmail: $draft.replyEmail, attachments: $draft.attachments,
-                             email: auth.user?.email, sending: feedback.pending != nil,
-                             uploadProgress: feedback.uploadProgress, metadata: feedbackMetadata,
+                             email: auth.user?.email, metadata: feedbackMetadata,
+                             sending: feedback.pending != nil, uploadProgress: feedback.uploadProgress,
                              result: feedback.status,
                              enqueue: { email, metadata in feedback.enqueue(email: email, metadata: metadata) }) {
                 withAnimation(theme.motion.gentle.animation.unlessReduceMotion) {
