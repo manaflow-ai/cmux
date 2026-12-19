@@ -1430,3 +1430,51 @@ async fn a_text_interrupt_refuses_the_tool_as_the_text_is_acknowledged() {
 async fn a_text_interrupt_refuses_even_a_partial_line_after_acknowledgement() {
     interrupt_with_unread_output(true, true).await;
 }
+
+async fn dropped_tool_blocks_interrupt(case: &str) {
+    let dir = scratch(case);
+    let mut launch = spec(&dir, "s-dropped");
+    launch.program = "python3".into();
+    launch.args=vec!["-c".into(),r#"
+import sys,json
+for s in sys.stdin:
+    req=json.loads(s)
+    if req.get("method")!="session/prompt":
+        continue
+    if req["id"]==1:
+        if sys.argv[1]=="oversized":
+            sys.stdout.buffer.write(b'{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dropped","update":{"sessionUpdate":"tool_call","status":"in_progress","toolCallId":"work","title":"')
+            for _ in range(64):
+                sys.stdout.buffer.write(b'x'*(1<<20))
+            sys.stdout.buffer.write(b'"}}}\n')
+            sys.stdout.buffer.flush()
+        else:
+            print('{"jsonrpc":"2.0","method":"session/update","params":broken}',flush=True)
+    print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dropped","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ready"}}}}),flush=True)
+"#.into(),case.into()];
+    let record = link::spawn(&launcher(), &launch).await.unwrap();
+    let lock = live_lock(&dir, &record);
+    let (link, _) = connected(&record, 0).await;
+    let mut h = 0;
+    let budget = Duration::from_secs(4);
+    let prompt = json!({"sessionId":"s-dropped","prompt":[{"type":"text","text":"hi"}]});
+    request(&link, 1, "session/prompt", prompt.clone()).await;
+    let entries = read_until(&link, &mut h, |e| chunk_text(e).as_deref() == Some("ready")).await;
+    assert!(entries.iter().any(|(_, e)| matches!(e, Entry::Err { .. })));
+    let first = link.interrupt_text("s-dropped".into(), "first".into(), h, budget).await.unwrap();
+    link.terminate(Duration::from_millis(500)).await.unwrap();
+    read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
+    wait_dead(lock).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!first, "an interrupt crossed a discarded {case} line");
+}
+
+#[tokio::test]
+async fn oversized_tool_output_blocks_an_interrupt() {
+    dropped_tool_blocks_interrupt("oversized").await;
+}
+
+#[tokio::test]
+async fn a_text_interrupt_refuses_an_unreadable_tool() {
+    dropped_tool_blocks_interrupt("unreadable").await;
+}

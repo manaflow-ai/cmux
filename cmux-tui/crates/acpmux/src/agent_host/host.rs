@@ -446,6 +446,10 @@ struct State {
     interrupt_writer: std::sync::Weak<tokio::sync::Mutex<Writer>>,
     interrupt_reader: output::Fence,
     codex_turns: input::CodexTurns,
+    /// Keep these at the harness, across controller changes and retries
+    /// that already include the outbound interrupt tap.
+    yielded_turn: Option<String>,
+    uncertain_output: bool,
     translator: Option<Arc<Translator>>,
     /// `codex app-server` bridged in process (`codex_app_server.rs`).
     codex: Option<Arc<crate::codex_app_server::Translator>>,
@@ -874,6 +878,8 @@ impl Started {
             interrupt_writer,
             interrupt_reader,
             codex_turns: Default::default(),
+            yielded_turn: None,
+            uncertain_output: false,
             translator,
             codex,
             pgid,
@@ -1114,17 +1120,28 @@ impl Started {
 /// None only if even the note cannot be encoded.
 #[cfg(test)]
 fn encode_entry(h: u64, entry: &Entry, max: usize) -> Option<(Arc<[u8]>, bool)> {
-    encode_entry_at(h, entry, None, max)
+    encode_entry_at(h, entry, None, max, &mut false)
 }
 
 /// [`encode_entry`], carrying ring offset `o` (`custody.rs`).
-fn encode_entry_at(h: u64, entry: &Entry, o: Option<u64>, max: usize) -> Option<(Arc<[u8]>, bool)> {
+fn encode_entry_at(
+    h: u64,
+    entry: &Entry,
+    o: Option<u64>,
+    max: usize,
+    uncertain: &mut bool,
+) -> Option<(Arc<[u8]>, bool)> {
     let encode = |e: &Entry| {
         super::encode_frame_within(&super::EntryFrame::Entry { h, e, o }, max)
             .map(|bytes| (bytes, orphan::needs_a_daemon(e)))
     };
     encode(entry)
-        .or_else(|| encode(&over_frame_limit(h, entry)))
+        .or_else(|| {
+            if matches!(entry, Entry::In { .. } | Entry::Tap { dir: TapDir::In, .. }) {
+                *uncertain = true;
+            }
+            encode(&over_frame_limit(h, entry))
+        })
         .or_else(|| encode(&over_frame_limit_note(h)))
 }
 
@@ -1220,7 +1237,9 @@ impl State {
         let h = self.next_h + 1;
         // One serialization per entry: the bytes are sent and kept (perf100: the entry was
         // serialized to weigh it, copied to send it and serialized again to write it).
-        let Some((bytes, needed)) = encode_entry_at(h, &entry, o, super::MAX_FRAME) else {
+        let Some((bytes, needed)) =
+            encode_entry_at(h, &entry, o, super::MAX_FRAME, &mut self.uncertain_output)
+        else {
             // Not even a one-line note fits a frame: nothing to number, send or keep.
             tracing::warn!(h, "an agent host entry and its note are over the frame limit");
             return;
@@ -1348,12 +1367,18 @@ impl State {
         !self.hold.1
     }
 
+    fn unreadable_stdout(&mut self, line: String) {
+        self.uncertain_output = true;
+        self.push(Entry::Err { line: format!("[non-json stdout] {line}") });
+    }
+
     async fn on_stdout(&mut self, line: String) {
         if line.trim().is_empty() {
             return;
         }
         // A line no frame can carry would wedge every replay.
         if line.len() > MAX_FRAME - 4096 {
+            self.uncertain_output = true;
             self.push(Entry::Err {
                 line: format!(
                     "[stdout line of {} bytes dropped: over the frame limit]",
@@ -1395,7 +1420,7 @@ impl State {
             let raw: Value = match serde_json::from_str(&line) {
                 Ok(v) => v,
                 Err(_) => {
-                    self.push(Entry::Err { line: format!("[non-json stdout] {line}") });
+                    self.unreadable_stdout(line);
                     return;
                 }
             };
@@ -1419,14 +1444,14 @@ impl State {
         let Some(tr) = self.translator.clone() else {
             match Message::parse(&line) {
                 Ok(m) => self.push(Entry::In { msg: m.into_value() }),
-                Err(_) => self.push(Entry::Err { line: format!("[non-json stdout] {line}") }),
+                Err(_) => self.unreadable_stdout(line),
             }
             return;
         };
         let raw: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(_) => {
-                self.push(Entry::Err { line: format!("[non-json stdout] {line}") });
+                self.unreadable_stdout(line);
                 return;
             }
         };
@@ -1475,6 +1500,7 @@ impl State {
     /// so the agent and its turn go on; ending the host would cut the turn, since a translated
     /// harness gets no custody (`custody.rs`).
     fn translator_panicked(&mut self, which: &str, why: &str) {
+        self.uncertain_output = true;
         self.push(Entry::Err {
             line: format!(
                 "[the {which} translator panicked on a line and dropped it: {why}; the agent and its turn go on]"

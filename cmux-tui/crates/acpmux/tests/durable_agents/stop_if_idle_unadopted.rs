@@ -316,7 +316,20 @@ async fn a_text_interrupt_names_its_requester_after_a_second_controller_takes_ov
     let mut client = daemon.rpc().await;
     daemon.wait_event(&session, "host adopted", |e| e["kind"] == "host_adopted");
     until_turn_restored(&daemon, &session).await;
+    // Even a fresh revision may not arm the next prompt while the
+    // current prompt's cancellation is awaiting its result.
+    let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+    let duplicate = client
+        .reply(
+            "session/cancel",
+            json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}}),
+        )
+        .await;
     std::fs::write(gate, b"finish").unwrap();
+    assert_eq!(
+        duplicate["error"]["code"], -32030,
+        "a fresh cursor armed a second cancel: {duplicate}"
+    );
     let result = daemon.wait_event(&session, "yielded text", |e| {
         e["kind"] == "turn_result" && e.to_string().contains("cancelled")
     });
@@ -349,6 +362,8 @@ async fn a_text_interrupt_after_a_filtered_plan_requires_a_fresh_turn() {
     drop(first);
     daemon.start();
     let mut client = daemon.rpc().await;
+    daemon.wait_event(&session, "host adopted", |e| e["kind"] == "host_adopted");
+    until_turn_restored(&daemon, &session).await;
     let interrupt = |info: &Value| json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}});
     let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
     let refusal = client.reply("session/cancel", interrupt(&info)).await;

@@ -95,6 +95,8 @@ impl State {
     // outbound tap advances that prefix before another frame can run.
     pub(super) async fn interrupt_text(&mut self, check: TextInterrupt) -> bool {
         if check.through != self.next_h
+            || self.uncertain_output
+            || self.yielded_turn.as_ref() == Some(&check.turn_id)
             || self.output_held_back()
             || self.read_all
             || self.stdout_done
@@ -133,6 +135,9 @@ impl State {
             }
             None
         };
+        // In particular native ACP cancel has no turn id. Repeating
+        // it while this turn settles can cancel the next prompt.
+        self.yielded_turn = Some(check.turn_id);
         self.push(Entry::Tap { dir: TapDir::Out, msg: tap });
         if let Some(extra) = extra {
             self.push(Entry::Tap { dir: TapDir::Out, msg: extra.to_value() });
@@ -151,6 +156,10 @@ impl State {
             && let Some(n) = id.as_i64()
         {
             self.max_out_id = self.max_out_id.max(n);
+        }
+        if matches!(&message, Message::Request { method, .. } if method == crate::rpc::method::SESSION_PROMPT)
+        {
+            self.uncertain_output = false;
         }
         self.orphan.note_request(&message);
         if let Some(cx) = self.codex.clone() {
