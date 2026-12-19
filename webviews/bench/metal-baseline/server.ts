@@ -146,7 +146,10 @@ export function serveChat(dist: string, chat: { events: Rec[]; session: Record<s
         );
       }, mode.everyMs);
     });
-  const url = `http://127.0.0.1:${statics.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&session=${SESSION}`;
+  // `scheme`: the link scheme the handshake hands the page. Without it the dev host answers `cmux-dev`, and a
+  // dev scheme starts the layout-motion audit (devMotionAudit.ts), which NIGHTLY and Release never run and
+  // which spent up to 6 s of a 15 s fling sampling boxes. NIGHTLY's scheme measures the page as it ships.
+  const url = `http://127.0.0.1:${statics.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&session=${SESSION}&scheme=cmux-nightly`;
   const close = async () => {
     clearInterval(streaming);
     await statics.stop(true);

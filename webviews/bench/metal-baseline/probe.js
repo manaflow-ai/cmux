@@ -41,7 +41,10 @@
     const top = view.top + s.clientTop + Math.max(0, padding - s.scrollTop);
     let bottom = Math.min(view.top + s.clientTop + s.clientHeight, view.top + s.clientTop + s.scrollHeight - s.scrollTop);
     const rows = rowsOf(s).sort((a, b) => a.index - b.index);
-    const finalRow = rows.find((r) => r.index > 0 && r.index === r.size);
+    // The pane leaves aria-setsize 0 while older history is paged: the final row is then the highest-numbered
+    // mounted row when the scroller is at its bottom.
+    const atBottom = s.scrollHeight - s.scrollTop - s.clientHeight <= 2;
+    const finalRow = rows.find((r) => r.index > 0 && r.index === r.size) ?? (atBottom ? rows.at(-1) : undefined);
     if (finalRow && finalRow.box.bottom > top && finalRow.box.top < bottom) bottom = Math.min(bottom, finalRow.box.bottom);
     const runs = [];
     rows.forEach((r, at) => {
@@ -63,9 +66,10 @@
     const s = scroller();
     if (!s) return false;
     const view = s.getBoundingClientRect();
-    return rowsOf(s).some(
-      (r) => r.index > 0 && r.index === r.size && r.box.bottom > view.top && r.box.top < view.bottom && r.box.height > 0,
-    );
+    const rows = rowsOf(s).sort((a, b) => a.index - b.index);
+    const atBottom = s.scrollHeight - s.scrollTop - s.clientHeight <= 2;
+    const last = rows.find((r) => r.index > 0 && r.index === r.size) ?? (atBottom ? rows.at(-1) : undefined);
+    return !!last && last.box.bottom > view.top && last.box.top < view.bottom && last.box.height > 0;
   };
   M.firstFrame = new Promise((resolve) => {
     const look = () =>
@@ -125,7 +129,11 @@
           out.stalled += 1;
         } else still = 0;
         lastHeight = s.scrollHeight;
-        s.scrollTop = before + (dir === "up" ? -1 : 1) * velocity * (dt / 1000);
+        const delta = (dir === "up" ? -1 : 1) * velocity * (dt / 1000);
+        // Each frame of a trackpad fling arrives as a wheel event: the pane's user-scroll intent
+        // (conversation/userScroll.ts) then reads the motion as the reader's, as it does in the app.
+        s.dispatchEvent(new WheelEvent("wheel", { deltaY: delta, bubbles: true, cancelable: true }));
+        s.scrollTop = before + delta;
         out.distance += Math.abs(s.scrollTop - before);
         afterFrame(() => {
           const p0 = performance.now();
@@ -145,10 +153,13 @@
     });
   M.watch = ({ ms = 10000, mode = "pinned" }) =>
     new Promise((resolve) => {
-      const s = scroller();
-      const out = { intervals: [], missing: [], gaps: [], anchorMoves: [], anchorDrift: 0, scrollJumps: 0, ms: 0 };
+      // The scroller is read again each frame: the pane may replace it (a new turn), and a stale node reads still.
+      let s = scroller();
+      const out = { intervals: [], missing: [], gaps: [], anchorMoves: [], anchorDrift: 0, scrollMoves: 0, scrollTravel: 0, lastText: [], ms: 0 };
+      let lastTop = s.scrollTop;
       // Reading: the row at the viewport's middle, and where its top sits.
       let anchor = null;
+      let anchorId = null;
       let anchorTop = 0;
       if (mode === "reading") {
         const view = s.getBoundingClientRect();
@@ -156,6 +167,7 @@
         const hit = rowsOf(s).find((r) => r.box.top <= mid && r.box.bottom >= mid);
         if (hit) {
           anchor = hit.row;
+          anchorId = hit.row.getAttribute("data-row-id");
           anchorTop = hit.box.top;
         }
       }
@@ -167,9 +179,28 @@
         if (last) out.intervals.push(t - last);
         last = t;
         afterFrame(() => {
+          const now = scroller();
+          if (now && now !== s) {
+            out.scrollerReplaced = (out.scrollerReplaced ?? 0) + 1;
+            s = now;
+            lastTop = s.scrollTop;
+          }
           out.missing.push(Math.round(M.uncovered().missing));
-          if (mode === "pinned") out.gaps.push(Math.round(s.scrollHeight - s.scrollTop - s.clientHeight));
+          if (Math.abs(s.scrollTop - lastTop) > 0.5) {
+            out.scrollMoves += 1;
+            out.scrollTravel += Math.abs(s.scrollTop - lastTop);
+          }
+          lastTop = s.scrollTop;
+          if (mode === "pinned") {
+            out.gaps.push(Math.round(s.scrollHeight - s.scrollTop - s.clientHeight));
+            // Is the streamed reply's newest text on screen? The last mounted row's bottom against the viewport.
+            const view = s.getBoundingClientRect();
+            const rows = rowsOf(s).sort((a, b) => a.index - b.index);
+            const last = rows.at(-1);
+            if (last) out.lastText.push(Math.round(last.box.bottom - view.bottom));
+          }
           else if (anchor) {
+            if (!anchor.isConnected && anchorId) anchor = s.querySelector(`[data-row-id="${CSS.escape(anchorId)}"]`) ?? anchor;
             const top = anchor.isConnected ? anchor.getBoundingClientRect().top : Number.NaN;
             const move = top - lastAnchorTop;
             if (Number.isFinite(move) && Math.abs(move) > 1) out.anchorMoves.push(Math.round(move * 10) / 10);
@@ -203,6 +234,46 @@
       await new Promise((r) => setTimeout(r, 60));
     }
     return false;
+  };
+  /// Media helper: scrolls up a page at a time until `want` (a selector) shows, clicking each folded turn
+  /// (`.cv-worked[aria-expanded=false]`) it passes when `unfold`; then clicks `click` inside the found row if
+  /// given; puts the row near the viewport's top. Returns what it found.
+  M.find = async ({ want, text = "", unfold = false, click = "", pages = 300 }) => {
+    const s = scroller();
+    const frames = (n) => new Promise((r) => { const f = () => (n-- <= 0 ? r() : requestAnimationFrame(f)); f(); });
+    const visible = (node) => {
+      const box = node.getBoundingClientRect();
+      const view = s.getBoundingClientRect();
+      return box.bottom > view.top && box.top < view.bottom;
+    };
+    for (let page = 0; page <= pages; page++) {
+      const hit = [...s.querySelectorAll(want)].reverse().find((node) => !text || node.textContent.includes(text));
+      if (hit) {
+        const row = hit.closest(".acpmux-row") || hit;
+        if (click) {
+          const target = row.querySelector(click);
+          if (target) {
+            target.click();
+            await frames(30);
+          }
+        }
+        s.scrollTop += row.getBoundingClientRect().top - s.getBoundingClientRect().top - 24;
+        await frames(20);
+        return { found: true, page };
+      }
+      if (unfold) {
+        const folds = [...s.querySelectorAll('.cv-worked[aria-expanded="false"]')].filter(visible);
+        if (folds.length) {
+          folds.forEach((fold) => fold.click());
+          await frames(20);
+          continue;
+        }
+      }
+      s.scrollTop -= s.clientHeight * 0.8;
+      await frames(3);
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    return { found: false };
   };
   // Frames from document start until `stopOpen` (at most 60 s): the open phase's frame times.
   const open = { intervals: [], on: true };

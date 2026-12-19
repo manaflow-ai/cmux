@@ -60,8 +60,11 @@ final class Driver: NSObject, WKNavigationDelegate {
             if let probe = command["probe"] as? String {
                 config.userContentController.addUserScript(WKUserScript(source: probe, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
-            let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: width, height: height), styleMask: [.titled, .resizable],
-                                  backing: .buffered, defer: false)
+            // On the fastest screen (a 120 Hz virtual display when run.ts holds one), at its top left.
+            let screen = Self.fastestScreen()
+            let origin = NSPoint(x: screen.frame.minX + 20, y: screen.frame.maxY - height - 40)
+            let window = NSWindow(contentRect: NSRect(origin: origin, size: NSSize(width: width, height: height)), styleMask: [.titled, .resizable],
+                                  backing: .buffered, defer: false, screen: screen)
             window.appearance = NSAppearance(named: (command["dark"] as? Bool ?? false) ? .darkAqua : .aqua)
             let webView = WKWebView(frame: window.contentView!.bounds, configuration: config)
             webView.autoresizingMask = [.width, .height]
@@ -88,6 +91,14 @@ final class Driver: NSObject, WKNavigationDelegate {
             } catch {
                 reply(["ok": false, "error": String(describing: error)])
             }
+        case "screens":
+            let primary = NSScreen.screens.first?.frame.height ?? 0
+            let fastest = Self.fastestScreen()
+            reply(["ok": true, "screens": NSScreen.screens.map { screen in
+                // Top-left global coordinates (Chromium's --window-position) and the refresh.
+                ["x": screen.frame.minX, "y": primary - screen.frame.maxY, "w": screen.frame.width, "h": screen.frame.height,
+                 "fps": screen.maximumFramesPerSecond, "fastest": screen == fastest]
+            }])
         case "pid":
             let pid = (webView?.value(forKey: "_webProcessIdentifier") as? NSNumber)?.intValue ?? -1
             reply(["ok": pid > 0, "pid": pid, "self": Int(getpid())])
@@ -124,6 +135,10 @@ final class Driver: NSObject, WKNavigationDelegate {
         default:
             reply(["ok": false, "error": "unknown op \(op)"])
         }
+    }
+
+    @MainActor static func fastestScreen() -> NSScreen {
+        NSScreen.screens.max { $0.maximumFramesPerSecond < $1.maximumFramesPerSecond } ?? NSScreen.main!
     }
 
     @MainActor static func snapshot(_ webView: WKWebView, to path: String) async -> Bool {

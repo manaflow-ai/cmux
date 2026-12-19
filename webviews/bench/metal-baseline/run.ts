@@ -59,12 +59,16 @@ const OPEN_RUNS = Number(opt("OPEN_RUNS", "2"));
 const FLING_VELOCITY = Number(opt("FLING_VELOCITY", "24000"));
 const FLING_MS = Number(opt("FLING_MS", "15000"));
 const STREAM_S = Number(opt("STREAM_S", "10"));
+// The firehose runs shorter: at 2 KB every 8 ms the page falls minutes behind the socket (see catchUpMs).
+const FIREHOSE_S = Number(opt("FIREHOSE_S", "5"));
 const STREAM_SLOW_BYTES = Number(opt("STREAM_SLOW_BYTES", "40"));
 const PROFILE = opt("PROFILE", "0") === "1";
 const PROFILE_FIXTURES = opt("PROFILE_FIXTURES", "mixed-10k,markdown-huge").split(",");
 const MEDIA = flags.has("MEDIA") || process.env.MEDIA ? path.join(OUT, "media") : undefined;
 const PHASES = new Set(opt("PHASES", "open,fling,stream").split(","));
 const OPEN_TIMEOUT_MS = Number(opt("OPEN_TIMEOUT_MS", "600000"));
+const VDISPLAY = Number(opt("VDISPLAY", "120"));
+let FAST_SCREEN: { x: number; y: number; fps: number } | undefined;
 const named = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 const FIXTURES = named.length ? named : ["mixed-1k", "mixed-10k", "mixed-100k", "markdown-huge", "diff-huge", "code-huge"];
 const PROBE = fs.readFileSync(path.join(import.meta.dir, "probe.js"), "utf8");
@@ -75,6 +79,7 @@ const log = (line: string) => console.log(`[${new Date().toISOString().slice(11,
 interface Engine {
   name: string;
   version: string;
+  raw?: (command: Record<string, unknown>) => Promise<Record<string, any>>;
   open(url: string, dark: boolean): Promise<Record<string, unknown>>;
   eval<T = unknown>(body: string): Promise<T>;
   pid(): Promise<number>;
@@ -117,6 +122,7 @@ async function webkitEngine(): Promise<Engine> {
     }
   })();
   return {
+    raw: send,
     name: "webkit",
     version,
     open: (url, dark) => send({ op: "open", url, width: WIDTH, height: HEIGHT, dark, probe: PROBE }),
@@ -141,7 +147,9 @@ async function webkitEngine(): Promise<Engine> {
 }
 
 async function chromiumEngine(dist: string): Promise<Engine> {
-  const browser: Browser = await chromium.launch({ headless: false, args: ["--process-per-site"] });
+  const args = ["--process-per-site"];
+  if (FAST_SCREEN) args.push(`--window-position=${FAST_SCREEN.x + 20},${FAST_SCREEN.y + 40}`);
+  const browser: Browser = await chromium.launch({ headless: false, args });
   let context: BrowserContext | undefined;
   let page: Page | undefined;
   let cdp: CDPSession | undefined;
@@ -169,6 +177,8 @@ async function chromiumEngine(dist: string): Promise<Engine> {
       // The page's renderer: the one with the biggest footprint.
       let best = -1;
       let most = -1;
+      const all = info.processInfo.map((p) => `${p.type}:${p.id}=${footprintMB(p.id)}MB`);
+      log(`chromium processes: ${all.join(" ")}`);
       for (const pid of renderers) {
         const mb = footprintMB(pid);
         if (mb > most) {
@@ -209,10 +219,6 @@ async function chromiumEngine(dist: string): Promise<Engine> {
           "disabled-by-default-devtools.timeline",
           "disabled-by-default-devtools.timeline.frame",
           "v8.execute",
-          "blink",
-          "cc",
-          "gpu",
-          "viz",
         ],
       });
     },
@@ -380,7 +386,7 @@ const host = (() => {
 })();
 const save = () => fs.writeFileSync(path.join(OUT, "baseline-mac.json"), `${JSON.stringify(rows, null, 1)}\n`);
 const push = (row: Row) => {
-  rows.push({ host, ...row });
+  rows.push({ host: `${host}; ${FAST_SCREEN ? `${FAST_SCREEN.fps} Hz window screen` : "screen unknown"} (${displayLine.split(" ").slice(0, 3).join(" ")})`, ...row });
   save();
   log(`ROW ${JSON.stringify(row).slice(0, 400)}`);
 };
@@ -408,7 +414,7 @@ async function measure(engine: Engine, fixture: string, url: string, server: Ret
     const opened = await engine.open(url, false);
     pid = await engine.pid();
     const sampled =
-      profiling && run === 0 && engine.name === "webkit" ? sampleProcess(pid, 12, path.join(raw, "open.sample.txt")) : undefined;
+      profiling && run === 0 && engine.name === "webkit" ? sampleProcess(pid, 4, path.join(raw, "open.sample.txt")) : undefined;
     if (profiling && run === 0) await engine.profileStart?.();
     const first = await engine.eval<{ ms: number; rows: number } | null>(
       `return await Promise.race([window.__mb.firstFrame, new Promise((r) => setTimeout(() => r(null), ${OPEN_TIMEOUT_MS}))]);`,
@@ -429,8 +435,12 @@ async function measure(engine: Engine, fixture: string, url: string, server: Ret
   }
   const settle = await engine.eval<{ ms: number }>(`return await window.__mb.settle(30, 20000);`);
   await engine.eval(`await new Promise((r) => setTimeout(r, 2000)); return 0;`);
+  if (engine.name === "chromium") pid = await engine.pid();
   const loadedMB = footprintMB(pid);
   const state = await engine.eval<Record<string, number>>(`return window.__mb.state();`);
+  // The dev-only layout-motion audit must be off, as in NIGHTLY and Release (server.ts `scheme`).
+  const audit = await engine.eval<boolean>(`return Boolean(window.cmuxMotionAudit);`);
+  if (audit) log(`${fixture} ${engine.name}: the dev layout-motion audit is running; numbers include it`);
   if (PHASES.has("open")) {
     const sorted = [...opens].sort((a, b) => a.ttff - b.ttff);
     const mid = sorted[Math.floor((sorted.length - 1) / 2)]!;
@@ -441,7 +451,7 @@ async function measure(engine: Engine, fixture: string, url: string, server: Ret
       blankFrames: null,
       ttffMs: Math.round(mid.ttff),
       memMB: loadedMB,
-      notes: `ttff per load ${opens.map((o) => Math.round(o.ttff)).join(", ")} ms (median shown); frames from document start to 1.5 s after first frame; ${mid.rows} rows mounted at first frame; scrollHeight ${state?.height} px; settled after ${Math.round(settle.ms)} ms`,
+      notes: `ttff per load ${opens.map((o) => Math.round(o.ttff)).join(", ")} ms (median shown); frames from document start to 1.5 s after first frame; ${mid.rows} rows mounted at first frame; scrollHeight ${state?.height} px; settled after ${Math.round(settle.ms)} ms; dev motion audit ${audit ? "ON" : "off"}`,
     });
   }
   if (PHASES.has("fling")) {
@@ -468,37 +478,57 @@ async function measure(engine: Engine, fixture: string, url: string, server: Ret
   if (PHASES.has("stream")) {
     const modes: [string, StreamMode, "pinned" | "reading"][] = [
       ["stream-30cps", { chunkBytes: STREAM_SLOW_BYTES, everyMs: 1000 / 30, seconds: STREAM_S }, "pinned"],
-      ["stream-firehose", { chunkBytes: 2048, everyMs: 8, seconds: STREAM_S }, "pinned"],
-      ["stream-reading", { chunkBytes: 2048, everyMs: 8, seconds: STREAM_S }, "reading"],
+      ["stream-firehose", { chunkBytes: 2048, everyMs: 8, seconds: FIREHOSE_S }, "pinned"],
+      ["stream-reading", { chunkBytes: 2048, everyMs: 8, seconds: FIREHOSE_S }, "reading"],
     ];
+    // A fresh load first: the pane follows the tail from the state an open leaves (at the bottom); a raw
+    // scrollTop write back to the bottom after the fling does not re-arm its follow (no user input), so
+    // streaming after the fling would read as "not following".
+    await engine.open(url, false);
+    if (engine.name === "webkit") pid = await engine.pid();
+    await engine.eval(`await window.__mb.firstFrame; return await window.__mb.settle(30, 20000);`);
     for (const [phase, mode, watch] of modes) {
-      await engine.eval(`window.__mb.toBottom(); return await window.__mb.settle(20, 10000);`);
-      if (watch === "reading") await engine.eval(`const s = document.querySelector(".acpmux-scroll"); s.scrollTop -= s.clientHeight * 2; return await window.__mb.settle(20, 10000);`);
-      const sampled = profiling && phase === "stream-firehose" && engine.name === "webkit" ? sampleProcess(pid, STREAM_S - 1, path.join(raw, "stream.sample.txt")) : undefined;
+      if (watch === "pinned") await engine.eval(`return await window.__mb.settle(20, 10000);`);
+      // The reader scrolls up two screens by hand: a wheel first, so the pane's user-scroll intent
+      // (conversation/userScroll.ts) sees reader input and stops following. A bare scrollTop write is the
+      // layout's own motion to the pane, and the follow pulled the view back down mid-stream.
+      if (watch === "reading")
+        await engine.eval(
+          `const s = document.querySelector(".acpmux-scroll"); s.dispatchEvent(new WheelEvent("wheel", { deltaY: -s.clientHeight * 2, bubbles: true, cancelable: true })); s.scrollTop -= s.clientHeight * 2; return await window.__mb.settle(20, 10000);`,
+        );
+      const sampled = profiling && phase === "stream-firehose" && engine.name === "webkit" ? sampleProcess(pid, FIREHOSE_S + 5, path.join(raw, "stream.sample.txt")) : undefined;
       if (profiling && phase === "stream-firehose") await engine.profileStart?.();
-      const watching = engine.eval<{ intervals: number[]; missing: number[]; gaps: number[]; anchorMoves: number[]; anchorDrift: number; anchorLost?: boolean; ms: number }>(
-        `return await window.__mb.watch({ ms: ${STREAM_S * 1000 + 500}, mode: "${watch}" });`,
+      const watching = engine.eval<{ intervals: number[]; missing: number[]; gaps: number[]; lastText: number[]; scrollMoves: number; scrollTravel: number; anchorMoves: number[]; anchorDrift: number; anchorLost?: boolean; scrollerReplaced?: number; ms: number }>(
+        `return await window.__mb.watch({ ms: ${mode.seconds * 1000 + 500}, mode: "${watch}" });`,
       );
       const sent = await server.stream(streamText, mode);
+      // Catch-up: from the last chunk sent until the page's main thread answers a task queued behind the
+      // socket's messages (each message is a task, in order).
+      const caught = performance.now();
+      await engine.eval(`return await new Promise((r) => setTimeout(() => r(1), 0));`);
+      const catchUpMs = Math.round(performance.now() - caught);
       const seen = await watching;
       if (profiling && phase === "stream-firehose" && engine.profileStop) push({ ...base, phase: "profile-stream", profile: await engine.profileStop(raw, "stream") });
       if (sampled) push({ ...base, phase: "profile-stream", profile: await sampled });
       fs.writeFileSync(path.join(raw, `${phase}.json`), JSON.stringify({ sent, seen }));
       const gapNote =
         watch === "pinned"
-          ? `gap under newest row p50 ${pct(seen.gaps, 50)} / max ${Math.max(0, ...seen.gaps)} px (0 = pinned)`
+          ? `scroller moved on ${seen.scrollMoves} frames (${Math.round(seen.scrollTravel)} px); newest row's bottom below the viewport p50 ${pct(seen.lastText, 50)} / max ${Math.max(0, ...seen.lastText)} px (<= 0: the streamed tail is on screen); scroll room under the viewport p50 ${pct(seen.gaps, 50)} px`
           : `read row moved ${seen.anchorMoves.length} times, max drift ${Math.round(seen.anchorDrift)} px${seen.anchorLost ? ", read row unmounted" : ""}`;
       push({
         ...base,
         phase,
         ...frameStats(seen.intervals, seen.missing),
+        ...(seen.scrollerReplaced ? { scrollerReplaced: seen.scrollerReplaced } : {}),
+        catchUpMs,
         ttffMs: null,
         memMB: null,
-        notes: `${sent.chunks} chunks, ${sent.bytes} bytes in ${Math.round(sent.ms)} ms (${mode.chunkBytes} B every ${Math.round(mode.everyMs)} ms); ${gapNote}`,
+        notes: `${sent.chunks} chunks, ${sent.bytes} bytes in ${Math.round(sent.ms)} ms (${mode.chunkBytes} B every ${Math.round(mode.everyMs)} ms); page caught up ${catchUpMs} ms after the last chunk; ${gapNote}`,
       });
     }
     await engine.eval(`await new Promise((r) => setTimeout(r, 2000)); return 0;`);
-    push({ ...base, phase: "memory-after-stream", memMB: footprintMB(pid), notes: "renderer footprint after the three streamed turns" });
+    if (engine.name === "chromium") pid = await engine.pid();
+    push({ ...base, phase: "memory-after-stream", memMB: footprintMB(pid), notes: `renderer (pid ${pid}) footprint after the three streamed turns` });
   }
   void dist;
 }
@@ -514,20 +544,22 @@ async function media(engine: Engine, fixture: string, url: string, server: Retur
     await engine.eval(`return await window.__mb.settle(30, 20000);`);
     if (fixture === "mixed-1k") {
       await engine.shot(path.join(dir, `mac-old-${tag}-text-${look}.png`));
-      const kinds: [string, string, string][] = [
-        ["code", ".acpmux-row pre", ""],
-        ["tool", ".acpmux-row", "cargo test -p"],
-        ["diff", ".acpmux-row", "layout.rs"],
-        ["image", ".acpmux-row img", ""],
+      const kinds: [string, Record<string, unknown>][] = [
+        ["code", { want: ".acpmux-row pre" }],
+        ["tool", { want: ".acpmux-row", text: "cargo test -p", unfold: true }],
+        ["diff", { want: '.acpmux-edited-toggle[aria-expanded="false"]', click: ".acpmux-edited-toggle" }],
+        ["image", { want: ".acpmux-row img", unfold: true }],
       ];
-      for (const [kind, selector, text] of kinds) {
-        await engine.eval(`window.__mb.toBottom(); return await window.__mb.settle(10, 5000);`);
-        const found = await engine.eval<boolean>(`return await window.__mb.reveal(${JSON.stringify(selector)}, ${JSON.stringify(text)});`);
+      for (const [kind, ask] of kinds) {
+        await engine.open(url, dark);
+        await engine.eval(`await window.__mb.firstFrame; return await window.__mb.settle(20, 10000);`);
+        const found = await engine.eval<{ found: boolean }>(`return await window.__mb.find(${JSON.stringify(ask)});`);
         await engine.eval(`return await window.__mb.settle(10, 5000);`);
-        if (found) await engine.shot(path.join(dir, `mac-old-${tag}-${kind}-${look}.png`));
+        if (found?.found) await engine.shot(path.join(dir, `mac-old-${tag}-${kind}-${look}.png`));
         else log(`media: no ${kind} row found in ${fixture}`);
       }
-      await engine.eval(`window.__mb.toBottom(); return await window.__mb.settle(10, 5000);`);
+      await engine.open(url, dark);
+      await engine.eval(`await window.__mb.firstFrame; return await window.__mb.settle(20, 10000);`);
       const streaming = server.stream(streamText, { chunkBytes: STREAM_SLOW_BYTES * 4, everyMs: 1000 / 30, seconds: 4 });
       await engine.eval(`await new Promise((r) => setTimeout(r, 2500)); return 0;`);
       await engine.shot(path.join(dir, `mac-old-${tag}-streaming-${look}.png`));
@@ -542,14 +574,17 @@ async function media(engine: Engine, fixture: string, url: string, server: Retur
     encode(path.join(frames, "fling"), path.join(dir, `mac-old-${tag}-fling-${fixture}-${look}.mp4`));
     if (fixture === "mixed-10k") {
       await engine.eval(`window.__mb.toBottom(); return await window.__mb.settle(20, 10000);`);
-      await engine.record(path.join(frames, "stream"));
-      await server.stream(streamText, { chunkBytes: 2048, everyMs: 8, seconds: 8 });
-      await engine.recordStop();
-      encode(path.join(frames, "stream"), path.join(dir, `mac-old-${tag}-stream-firehose-${look}.mp4`));
+      // 30 chunks/s first: after the firehose the page is tens of seconds behind, and that backlog would play
+      // in the slower clip. The firehose clip runs 6 s past its last chunk, so the backlog shows.
       await engine.record(path.join(frames, "stream30"));
       await server.stream(streamText, { chunkBytes: STREAM_SLOW_BYTES, everyMs: 1000 / 30, seconds: 8 });
       await engine.recordStop();
       encode(path.join(frames, "stream30"), path.join(dir, `mac-old-${tag}-stream-30cps-${look}.mp4`));
+      await engine.record(path.join(frames, "stream"));
+      await server.stream(streamText, { chunkBytes: 2048, everyMs: 8, seconds: 8 });
+      await engine.eval(`await new Promise((r) => setTimeout(r, 6000)); return 0;`);
+      await engine.recordStop();
+      encode(path.join(frames, "stream"), path.join(dir, `mac-old-${tag}-stream-firehose-${look}.mp4`));
     }
     fs.rmSync(frames, { recursive: true, force: true });
   }
@@ -557,13 +592,54 @@ async function media(engine: Engine, fixture: string, url: string, server: Retur
 
 // ---------------------------------------------------------------- main
 log(`metal-baseline: ${FIXTURES.join(" ")} in ${ENGINES.join(", ")}; out ${OUT}`);
+// A virtual display at VDISPLAY Hz (scripts/ci/frame-pacing/vdisplay.m, as webviews-bench-120hz.sh holds one), so
+// frames tick at 120 Hz on a host whose own screen is 60 Hz; both engines' windows open on it.
+let vdisplay: ReturnType<typeof Bun.spawn> | undefined;
+let displayLine = "real display";
+if (VDISPLAY > 0) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mb-vd-"));
+  const app = path.join(dir, "VDisplay.app/Contents/MacOS");
+  fs.mkdirSync(app, { recursive: true });
+  const src = path.resolve(import.meta.dir, "../../../scripts/ci/frame-pacing");
+  const built = Bun.spawnSync(["xcrun", "clang", "-fobjc-arc", "-O2", "-Wno-deprecated-declarations", "-framework", "AppKit",
+    "-framework", "CoreVideo", path.join(src, "vdisplay.m"), "-o", path.join(app, "VDisplay")], { stderr: "pipe" });
+  if (built.exitCode === 0) {
+    fs.copyFileSync(path.join(src, "VDisplay-Info.plist"), path.join(dir, "VDisplay.app/Contents/Info.plist"));
+    Bun.spawnSync(["codesign", "-s", "-", "--force", path.join(dir, "VDisplay.app")]);
+    vdisplay = Bun.spawn([path.join(app, "VDisplay"), String(VDISPLAY), "7200", "-", "1920x1200"], { stdout: "pipe", stderr: "pipe" });
+    const reader = vdisplay.stdout.getReader();
+    let text = "";
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline && !/^(ready|error).*$/m.test(text)) {
+      const chunk = await Promise.race([reader.read(), Bun.sleep(1000).then(() => undefined)]);
+      if (chunk?.value) text += new TextDecoder().decode(chunk.value);
+      if (chunk?.done) break;
+    }
+    displayLine = text.match(/^(ready|error).*$/m)?.[0] ?? "virtual display never reported";
+    reader.releaseLock();
+  } else displayLine = `vdisplay did not compile: ${built.stderr.toString().slice(0, 200)}`;
+  log(`display: ${displayLine}`);
+  process.on("exit", () => vdisplay?.kill());
+}
 if (ENGINES.includes("webkit") && !WK_DRIVER) {
-  WK_DRIVER = path.join(os.tmpdir(), `mb-wk-${process.pid}`);
+  // In a directory of its own: WebKit keeps caches under $TMPDIR/<executable name>.
+  WK_DRIVER = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mb-wk-")), "metal-baseline-wk");
   const built = Bun.spawnSync(["swiftc", "-O", path.join(import.meta.dir, "wk-driver.swift"), "-o", WK_DRIVER], { stderr: "pipe" });
   if (built.exitCode !== 0) throw new Error(`wk-driver did not compile: ${built.stderr.toString().slice(0, 600)}`);
 }
-const dist = await buildPane();
-log(`pane built at ${dist}`);
+{
+  // Where the fastest screen is (Chromium's window goes there too), from the driver's own AppKit view.
+  if (WK_DRIVER) {
+    const probe = await webkitEngine();
+    const screens = (await probe.raw!({ op: "screens" })).screens as
+      { x: number; y: number; fps: number; fastest: boolean }[];
+    await probe.close();
+    FAST_SCREEN = screens.find((s) => s.fastest);
+    log(`screens: ${JSON.stringify(screens)}`);
+  }
+}
+const dist = opt("PANE_DIR", "") || (await buildPane());
+log(`pane at ${dist}`);
 const streamText = (await loadItems("stream", 3_000_000))[0]!.text;
 for (const spec of FIXTURES) {
   const [set, sizeText] = spec.split(":");
