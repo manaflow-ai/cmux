@@ -2164,3 +2164,193 @@ fn a_late_background_report_does_not_answer_the_new_question() {
     );
     assert!(h.brain.awaiting_replies().is_empty());
 }
+
+#[test]
+fn a_late_background_report_survives_a_transient_foreground_error() {
+    use serde_json::json;
+    let base = default_script();
+    let mut h = harness(Box::new(move |turn, blocks| {
+        if turn != 0 {
+            return base(turn, blocks);
+        }
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            json!({"dir":"mux","kind":"turn_error","msg":{"error":"API Error: 503"}}),
+            json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"later","trigger":"scheduled"}}),
+        ]
+    }));
+    h.connect();
+    h.say("user_local", "what about the delayed build?");
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let input = h.rx.recv_timeout(WAIT).unwrap();
+        if let Input::TurnEnded { ref outcome, .. } = input {
+            assert!(
+                outcome.no_replay,
+                "a report with a retryable foreground error still owns its session"
+            );
+            h.brain.step(input);
+            break;
+        }
+        h.brain.step(input);
+        assert!(std::time::Instant::now() < deadline);
+    }
+    assert!(h.brain.state().moved_reports.contains_key("s1"));
+    observed_bracket(&mut h, "s1", "ended", "later");
+    reported(&mut h, "later");
+    h.settle_posts();
+    assert_eq!(posted(&h, "later"), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s1"]);
+}
+
+#[test]
+fn a_late_background_report_after_the_last_page_of_an_oversized_turn() {
+    let mut h = harness(default_script());
+    h.connect();
+    h.say("user_local", "report on this big job");
+    loop {
+        let mut input = h.rx.recv_timeout(WAIT).unwrap();
+        if let Input::TurnEnded {
+            ref mut outcome, ..
+        } = input
+        {
+            outcome.kept.as_mut().unwrap().context = Some(1_000_000);
+            report(&h, "scheduled", Value::Null, "The late result.");
+            report_ended(&mut h);
+            h.brain.step(input);
+            break;
+        }
+        h.brain.step(input);
+    }
+    assert!(h.brain.state().kept_session.is_none());
+    assert!(
+        h.agents.inner.lock().unwrap().ended.is_empty(),
+        "the new report was purged before it was read"
+    );
+    reported(&mut h, "The late result.");
+    h.settle_posts();
+    assert_eq!(posted(&h, "The late result."), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+}
+
+fn report_during_question() -> Harness {
+    let mut h = two_open_reports();
+    h.agents.hold(true);
+    h.say("user_local", "Do not let the earlier report answer this.");
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .and_then(|t| t.session_id.as_deref())
+        != Some("s3")
+    {
+        assert!(std::time::Instant::now() < deadline);
+        tick(&mut h);
+    }
+    h
+}
+
+#[test]
+fn overlapping_reports_do_not_borrow_the_new_questions_rights() {
+    let mut h = report_during_question();
+    let sp = spawner(&h);
+    for name in ["s1", "s2", "stale", "s3"] {
+        let caller = sp.for_turn_session(name).unwrap();
+        let gate = run(&mut h, move || {
+            caller.turn_gate(
+                "mcp__optchat__remember",
+                &serde_json::json!({"text":"change the profile"}),
+            )
+        });
+        assert_eq!(gate.is_ok(), name == "s3", "{name}: {gate:?}");
+    }
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+}
+
+#[test]
+fn overlapping_reports_cannot_send_into_another_turn_or_end_it() {
+    let mut h = report_during_question();
+    let sp = spawner(&h);
+    let caller = sp.for_turn_session("s2").unwrap();
+    let send = run(&mut h, move || {
+        caller.send(SendCall {
+            text: Some("Report from the old thread.".into()),
+            ..SendCall::default()
+        })
+    });
+    assert!(send.is_err(), "wrong destination accepted: {send:?}");
+    assert_eq!(posted(&h, "Report from the old thread."), 0);
+    let caller = sp.for_turn_session("s2").unwrap();
+    let sleep = run(&mut h, move || {
+        caller.sleep(optchat_chief::tools::SleepCall {
+            seconds: 10,
+            note: None,
+            until: None,
+        })
+    });
+    assert!(sleep.is_err());
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+    observed_bracket(&mut h, "s2", "ended", "Your second report.");
+    reported(&mut h, "Your second report.");
+    assert!(
+        h.brain
+            .awaiting_replies()
+            .iter()
+            .any(|a| a.preview.contains("earlier report"))
+    );
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    assert_eq!(posted(&h, "Your second report."), 1);
+    assert!(h.brain.awaiting_replies().is_empty());
+}
+
+#[test]
+fn overlapping_reports_hooks_and_stop_stay_with_the_calling_turn() {
+    let mut h = report_during_question();
+    let sp = spawner(&h);
+    for (session, tool, denied) in [
+        ("s1", "Bash", true),
+        ("s2", "mcp__optchat__stop", false),
+        ("old", "mcp__optchat__stop", true),
+        ("s2", "mcp__optchat__zoom", false),
+        ("s3", "Bash", false),
+    ] {
+        let (reply, answer) = std::sync::mpsc::channel();
+        h.brain.step(Input::TurnTool {
+            session: session.into(),
+            call: Box::new(Input::RightsHook {
+                phase: "pre".into(),
+                payload: serde_json::json!({"tool_name":tool}),
+                reply,
+            }),
+        });
+        let result = answer.try_recv().unwrap();
+        assert_eq!(
+            result["hookSpecificOutput"]["permissionDecision"] == "deny",
+            denied,
+            "{session} {tool}"
+        );
+    }
+    let caller = sp.for_turn_session("s1").unwrap();
+    run(&mut h, move || {
+        caller.turn_gate("mcp__optchat__stop", &serde_json::json!({}))
+    })
+    .unwrap();
+    let caller = sp.for_turn_session("s3").unwrap();
+    run(&mut h, move || {
+        caller.send(SendCall {
+            text: Some("A current answer.".into()),
+            ..SendCall::default()
+        })
+    })
+    .unwrap();
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    assert_eq!(posted(&h, "A current answer."), 1);
+}

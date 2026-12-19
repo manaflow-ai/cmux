@@ -110,6 +110,12 @@ pub(crate) const BINARY_REPLACED_WAIT: std::time::Duration =
     std::time::Duration::from_secs(24 * 60 * 60);
 
 pub enum Input {
+    /// Synchronous effects routed by the tools socket. Validate at the
+    /// point of use: a new foreground turn may have started since its gate.
+    TurnTool {
+        session: String,
+        call: Box<Input>,
+    },
     /// The brain's timer is due (`sleep_clock::Timer`, or the wait's timeout
     /// where there is none): everything due fires.
     Tick,
@@ -2039,7 +2045,38 @@ impl Brain {
     }
 
     pub fn step(&mut self, input: Input) {
+        let input = match input {
+            Input::TurnTool { session, call } => {
+                if self
+                    .state
+                    .turn
+                    .as_ref()
+                    .and_then(|t| t.session_id.as_deref())
+                    != Some(&session)
+                    || self.background_live.contains_key(&session)
+                {
+                    self.refuse_report_tool(&session, *call);
+                    return;
+                }
+                *call
+            }
+            // An older caller with no verified identity must not guess
+            // the current turn's people or conversation. Stop has its
+            // own ambiguity check, including a single background turn.
+            Input::TurnGate { ref tool, .. }
+                if !self.background_live.is_empty() && tool != "mcp__optchat__stop" =>
+            {
+                self.refuse_report_tool("", input);
+                return;
+            }
+            Input::RightsHook { .. } if !self.background_live.is_empty() => {
+                self.refuse_report_tool("", input);
+                return;
+            }
+            input => input,
+        };
         match input {
+            Input::TurnTool { .. } => {}
             Input::Tick => self.on_tick(),
             Input::Daemon(event) => self.on_daemon(*event),
             Input::Agents(event) => self.on_agents(*event),

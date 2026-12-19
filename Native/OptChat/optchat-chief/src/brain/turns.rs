@@ -3266,13 +3266,21 @@ impl Brain {
         // own note of it (`SteerBackgrounded`) may come after this.
         let moved = self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
         let can_keep = pending.is_some() && !uncached && !steer_left && tokens < KEEP_MAX_TOKENS;
-        if moved || outcome.drain_only || (outcome.ordinary_report && !can_keep) {
+        if uncached {
+            (self.log)(&format!(
+                "turn {key}: its session ran without prompt caching; not kept"
+            ));
+        }
+        // A background bracket may start just after the runner's last
+        // page. Even an oversized session gets one catch-up read and
+        // an atomic close-if-idle, never an unconditional shutdown.
+        if moved || outcome.drain_only || !can_keep {
             let reports = self
                 .state
                 .moved_reports
                 .entry(kept.session.clone())
                 .or_insert_with(|| super::MovedReports::new(kept.after, conversation));
-            reports.drain_idle |= outcome.ordinary_report && !moved;
+            reports.drain_idle |= !moved && (outcome.ordinary_report || !outcome.drain_only);
             if let Some(cursor) = outcome.follow_after {
                 reports.asks_after = Some(reports.asks_after.map_or(cursor, |was| was.min(cursor)));
             }
@@ -3283,35 +3291,23 @@ impl Brain {
             }
             return;
         }
-        match pending {
-            Some((_, sig, view_identity)) if can_keep => {
-                self.state.kept_session = Some(kept.session.clone());
-                let turn = KeptTurn {
-                    asks_after: outcome.follow_after,
-                    stopped: Default::default(),
-                    retry_read: None,
-                    kept,
-                    sig,
-                    view_identity,
-                    seen_end: self.chat.status().messages,
-                    tokens,
-                    conversation,
-                };
-                // On disk too, so the host that follows an update's handoff prompts it
-                // again. Sessions with moved work have their own cursor.
-                self.state.kept_turn = Some(turn.to_state());
-                self.kept = Some(turn);
-            }
-            _ => {
-                if uncached {
-                    (self.log)(&format!(
-                        "turn {key}: its session ran without prompt caching; not kept"
-                    ));
-                }
-                if let Err(e) = self.agents.end_session(&kept.session) {
-                    (self.log)(&format!("ending turn session {}: {e}", kept.session));
-                }
-            }
+        if let Some((_, sig, view_identity)) = pending {
+            self.state.kept_session = Some(kept.session.clone());
+            let turn = KeptTurn {
+                asks_after: outcome.follow_after,
+                stopped: Default::default(),
+                retry_read: None,
+                kept,
+                sig,
+                view_identity,
+                seen_end: self.chat.status().messages,
+                tokens,
+                conversation,
+            };
+            // On disk too, so the host that follows an update's handoff prompts it
+            // again. Sessions with moved work have their own cursor.
+            self.state.kept_turn = Some(turn.to_state());
+            self.kept = Some(turn);
         }
     }
 }

@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use cmux_chief::acp::AcpmuxEvent;
 use serde_json::Value;
 
-use super::{Brain, Log};
+use super::{Brain, Input, Log};
 use crate::acpmux::AgentPort;
 use crate::fold::TurnFold;
 
@@ -174,7 +174,87 @@ impl Reports {
     }
 }
 
+impl Input {
+    /// Only actions of the calling turn are bound. A child already
+    /// launched by it still owes lifecycle receipts when that turn ends.
+    pub(crate) fn for_turn_session(self, session: Option<&str>) -> Self {
+        if let Some(session) = session
+            && matches!(
+                self,
+                Self::TurnGate { .. }
+                    | Self::RightsHook { .. }
+                    | Self::TurnTrust { .. }
+                    | Self::Send { .. }
+                    | Self::Reply { .. }
+                    | Self::React { .. }
+                    | Self::Sleep { .. }
+                    | Self::Watch { .. }
+                    | Self::WakeTool { .. }
+                    | Self::Tell { .. }
+                    | Self::Control { .. }
+                    | Self::Automation { .. }
+                    | Self::SpawnRegister { .. }
+            )
+        {
+            Self::TurnTool {
+                session: session.to_owned(),
+                call: Box::new(self),
+            }
+        } else {
+            self
+        }
+    }
+}
+
 impl Brain {
+    /// A report may have different readers and different permissions
+    /// from the next question. Its final text has a durable destination.
+    pub(super) fn refuse_report_tool(&self, session: &str, input: Input) {
+        const WHY: &str = "This call has no matching foreground turn. Return the report as final text for the original conversation or NO_REPLY to stay silent.";
+        match input {
+            Input::TurnGate { tool, reply, .. } => {
+                let stop =
+                    tool == "mcp__optchat__stop" && self.background_live.contains_key(session);
+                let _ = reply.send(if stop { Ok(()) } else { Err(WHY.into()) });
+            }
+            Input::RightsHook {
+                phase,
+                payload,
+                reply,
+            } => {
+                let tool = payload["tool_name"].as_str().unwrap_or_default();
+                let allowed = crate::approval::MEMORY_TOOLS.contains(&tool)
+                    || (tool == "mcp__optchat__stop" && self.background_live.contains_key(session));
+                let answer = if phase == "pre" && !allowed {
+                    serde_json::json!({"hookSpecificOutput":{
+                        "hookEventName":"PreToolUse","permissionDecision":"deny",
+                        "permissionDecisionReason":WHY}})
+                } else {
+                    serde_json::json!({})
+                };
+                let _ = reply.send(answer);
+            }
+            Input::TurnTrust { reply } => {
+                let _ = reply.send(false);
+            }
+            Input::SpawnRegister { reply, .. } => {
+                let _ = reply.send(Err(WHY.into()));
+            }
+            Input::Send { reply, .. }
+            | Input::Reply { reply, .. }
+            | Input::React { reply, .. }
+            | Input::Sleep { reply, .. }
+            | Input::Watch { reply, .. }
+            | Input::WakeTool { reply, .. }
+            | Input::Tell { reply, .. }
+            | Input::Control { reply, .. }
+            | Input::Automation { reply, .. } => {
+                let _ = reply.send(Err(WHY.into()));
+            }
+            _ => {}
+        }
+    }
+
     /// acpmux reports the start or end of a turn Claude runs on its own.
     pub(super) fn on_background_turn(&mut self, session: &str, state: &str, seq: u64) {
         if state == "started" {

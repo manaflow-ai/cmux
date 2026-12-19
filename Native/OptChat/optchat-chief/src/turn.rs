@@ -1956,7 +1956,7 @@ pub fn run_with_drafts(
         done_draft,
         cancelled,
         unstarted: false,
-        no_replay: no_replay || unconfirmed || moved_work,
+        no_replay: no_replay || unconfirmed || moved_work || ordinary_report,
         drain_only,
         ordinary_report,
         follow_after: fold
