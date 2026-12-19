@@ -1249,6 +1249,9 @@ impl Hub {
                 && !super::turn_errors::is_gateway_error(&e.message))
                 || dead_limit)
                 && session.stops.load(Ordering::SeqCst) == stops
+                // A guarded yield ends this prompt without advancing the ordinary
+                // Stop counter. It must not be sent to another account either.
+                && !super::stop_cause::settles(session, &turn_id)
                 && !child.ended_on_purpose()
             {
                 self.fallback_profile(session).await
@@ -1263,7 +1266,9 @@ impl Hub {
                 unstartable = Some((to.clone(), why.message));
                 target = None;
             }
-            if let Some(to) = target {
+            if let Some(to) = target
+                && !super::stop_cause::settles(session, &turn_id)
+            {
                 let from = session.read_meta(|m| m.harness.clone());
                 // Before the failover is logged: a /context answer the old agent sends from here
                 // on is not logged after it as the fallback's.
@@ -1379,7 +1384,8 @@ impl Hub {
                                     .map_or(Ok(w), Err)
                             });
                             let stopped = session.cancels.load(Ordering::SeqCst) != cancels
-                                || session.stops.load(Ordering::SeqCst) != stops;
+                                || session.stops.load(Ordering::SeqCst) != stops
+                                || super::stop_cause::settles(session, &turn_id);
                             let fence = family_gate
                                 .take()
                                 .map(|hold| self.hold_until_written(session, hold));

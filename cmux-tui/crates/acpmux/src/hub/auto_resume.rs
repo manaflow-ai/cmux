@@ -1244,7 +1244,7 @@ impl Hub {
         let cut = session.turn().is_some()
             || matches!(
                 session.auto_resume.lock().as_ref(),
-                Some(Mark::Ending(_) | Mark::Stopping { .. })
+                Some(Mark::Ending(_) | Mark::Stopped(_) | Mark::Stopping { .. })
             );
         if !cut {
             self.stop_auto_resume_by(session, Some(by));
@@ -1606,7 +1606,11 @@ impl Hub {
         if session.status() != SessionStatus::Closed
             && !session.replaced.load(std::sync::atomic::Ordering::SeqCst)
         {
-            if let Some(turn_id) = stopping_turn.or(journal_yield) {
+            // Shutdown only retires queued retries. A guarded interruption may
+            // have settled while the shutdown task was waiting for this lock.
+            if by.is_none()
+                && let Some(turn_id) = stopping_turn.or(journal_yield)
+            {
                 // Ordinary Stop has no retry state or retry watcher update. Its durable
                 // turn-scoped boundary still forbids recovery if the turn later fails,
                 // or if restart interrupts it before a result was written.

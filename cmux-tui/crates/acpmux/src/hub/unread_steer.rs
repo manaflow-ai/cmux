@@ -94,6 +94,12 @@ impl Hub {
         }
     }
 
+    fn steer_scan_boundary(&self, session: &Session) -> u64 {
+        // An allocated sequence can still be inside append. Wait until the
+        // record at the high-water mark is actually visible to the first scan.
+        self.settled_seq(session)
+    }
+
     /// Puts steer `prompt_id` back at the head of the queue and runs it after the turn, when its
     /// `user_message` is the last record about it and it is a steer that runs as the next turn.
     fn requeue_unread_steer(
@@ -110,7 +116,7 @@ impl Hub {
         // A recovered answer has no epoch from the old daemon. It must
         // still observe a Stop that races this daemon's scan or rebuild.
         let epoch = cancels.unwrap_or_else(|| session.cancels.load(SeqCst));
-        let before = session.seq.load(SeqCst);
+        let before = self.steer_scan_boundary(session);
         let mut steer: Option<EventRecord> = None;
         let mut stopped = false;
         // Unindexed kinds: the whole log, off the runtime's workers (`qos::off_worker`).

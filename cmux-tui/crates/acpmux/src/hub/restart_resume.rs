@@ -532,7 +532,8 @@ impl Hub {
                     | "turn_result"
                     | "turn_stop_requested"
                     | "auto_resume_scheduled"
-            );
+            ) || (head.dir == "out"
+                && crate::rpc::method::is_session_cancel(kind));
             if !needs_record {
                 return true;
             }
@@ -582,6 +583,19 @@ impl Hub {
                     }
                 }
                 "turn_stop_requested" if is_turn => stopped = true,
+                // A delivered yield can predate the daemon's acknowledgement.
+                // Only the host's receipt for this exact turn prevents replay.
+                kind if started
+                    && e.dir == "out"
+                    && crate::rpc::method::is_session_cancel(kind)
+                    && e.host_seq.is_some()
+                    && e.msg
+                        .pointer("/params/_meta/acpmux/yieldedTurn")
+                        .and_then(Value::as_str)
+                        == Some(turn_id) =>
+                {
+                    stopped = true;
+                }
                 "user_message" if is_turn => {
                     let sender = e.msg.get(crate::hub::remote_floor::phone_sender::KEY);
                     if phone.is_null() {

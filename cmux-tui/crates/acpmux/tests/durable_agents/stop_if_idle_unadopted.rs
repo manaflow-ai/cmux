@@ -543,10 +543,21 @@ async fn an_adopted_person_stop_prevents_retry_after_a_disconnect() {
     check_end_after_interrupt("it-net-stop", "", true, true).await;
 }
 
+#[tokio::test]
+async fn a_text_interrupt_prevents_auth_failover_from_replaying_the_prompt() {
+    check_end_after_interrupt("it-auth", "auth-fail-on-cancel", false, false).await;
+}
+
 async fn check_end_after_interrupt(tag: &str, text: &str, adopt: bool, stop: bool) {
     let mut daemon = Daemon::new(tag, "approve-all");
     daemon.sigterm();
-    std::fs::write(daemon.home.join("config.json"),json!({"harnesses":{"fake":{"argv":["python3",FAKE]}},"defaultHarness":"fake","permissionPolicy":"approve-all","autoResumeDelaysMs":[10000]}).to_string()).unwrap();
+    let mut config = json!({"harnesses":{"fake":{"argv":["python3",FAKE]}},"defaultHarness":"fake","permissionPolicy":"approve-all","autoResumeDelaysMs":[10000]});
+    if text == "auth-fail-on-cancel" {
+        config["harnesses"]["fake"]["fallback"] = json!("fake-fallback");
+        config["harnesses"]["fake-fallback"] =
+            json!({"argv":["/usr/bin/env","FAKE_FALLBACK=1","python3",FAKE]});
+    }
+    std::fs::write(daemon.home.join("config.json"), config.to_string()).unwrap();
     daemon.start();
     let session = new_session(&daemon).await;
     let gate = daemon.home.join("release-disconnect");
@@ -594,6 +605,11 @@ async fn check_end_after_interrupt(tag: &str, text: &str, adopt: bool, stop: boo
         "scheduled the old turn after Stop: {result}"
     );
     assert_eq!(result["msg"]["status"], "cancelled", "{result}");
+    assert!(!history.iter().any(|e| e["kind"] == "failover"), "interrupted turn failed over");
+    assert_eq!(
+        history.iter().filter(|e| e["dir"] == "out" && e["kind"] == "session/prompt").count(),
+        1
+    );
     assert_eq!(result["msg"]["textYield"] == true, !stop, "{result}");
     assert_eq!(history.iter().filter(|e| e["kind"] == "turn_result").count(), 1);
 }

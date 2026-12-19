@@ -1093,13 +1093,19 @@ def handle_prompt(rid, params):
         return
     # "net-fail-on-cancel" runs until session/cancel, then fails with that transport error, as
     # an agent stopped mid-stream may.
-    if text == "net-fail-on-cancel":
+    if text == "auth-fail-on-cancel" and os.environ.get("FAKE_FALLBACK") == "1":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text in ("net-fail-on-cancel", "auth-fail-on-cancel"):
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})
         for _ in range(600):
             if sid in cancelled:
                 cancelled.discard(sid)
                 break
             time.sleep(0.05)
+        if text == "auth-fail-on-cancel":
+            send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "Not logged in"}})
+            return
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "stream disconnected before completion: error sending request for url (https://relay.invalid/responses)"}})
         return
     # "net-flaky: X" streams a moment, then fails with that transport error; the session's next

@@ -163,7 +163,18 @@ async fn codex_recovery_keeps_an_unread_agent_message_held_on_stop() {
         agent.send(refusal).unwrap();
         assert!(watched.await.unwrap().is_err());
         assert_eq!(queued(&hub, &session), 1);
-        assert!(session.queue().iter().any(|q| q.prompt_id == "p-1" && q.held));
+        let queue = session.queue();
+        assert!(
+            queue.iter().any(|q| q.prompt_id == "p-1" && q.held),
+            "codex={codex} held={:?} epoch={} events={:?}",
+            queue.iter().map(|q| (&q.prompt_id, q.held)).collect::<Vec<_>>(),
+            session.stop_hold.load(std::sync::atomic::Ordering::SeqCst),
+            hub.events(&session.id, 0, 1000)
+                .unwrap()
+                .iter()
+                .map(|e| (&e.kind, &e.msg))
+                .collect::<Vec<_>>()
+        );
     }
 }
 
@@ -247,4 +258,27 @@ async fn a_logged_refusal_cannot_repeat_a_live_correction_while_rebuilding() {
         Some(copy)
     });
     assert_eq!(queued(&hub, &session), 1);
+}
+
+#[tokio::test]
+async fn an_unread_scan_cannot_skip_a_reserved_but_unpublished_stop_boundary() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (hub, session) = hub_with_a_steer();
+    // Simulate the interval between the append reserving N and the store
+    // making that record visible. Scan must wait for this append.
+    let order = session.append_lock.lock().unwrap();
+    let reserved = session.seq.fetch_add(1, SeqCst) + 1;
+    let other = session.clone();
+    let (tx, started) = std::sync::mpsc::channel();
+    let (sent, rx) = std::sync::mpsc::channel();
+    let task = std::thread::spawn(move || {
+        tx.send(()).unwrap();
+        sent.send(hub.steer_scan_boundary(&other)).unwrap();
+    });
+    started.recv().unwrap();
+    let early = rx.recv_timeout(std::time::Duration::from_millis(150));
+    drop(order);
+    task.join().unwrap();
+    assert!(early.is_err(), "used an unpublished append: {early:?}");
+    assert_eq!(rx.recv().unwrap(), reserved);
 }
