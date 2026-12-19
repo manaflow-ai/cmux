@@ -206,6 +206,7 @@ async fn sender(
 
 #[cfg(unix)]
 async fn connect(path: &std::path::Path) -> Result<(crate::local_stream::Stream, u32), RpcError> {
+    // timeout: a full local listen backlog must not hold a reciprocal PID check indefinitely.
     let stream = tokio::time::timeout(Duration::from_secs(2), crate::local_stream::connect(path))
         .await
         .map_err(|_| unavailable())?
@@ -239,6 +240,8 @@ async fn lookup(
         _ => return Err(unavailable()),
     };
     let (stream, _) = connect(path).await?;
+    // timeout: lookup reads a live local inbox only. A stalled daemon must release the CLI
+    // without queuing a message or trying another destination.
     tokio::time::timeout(Duration::from_secs(4), async {
         let client = crate::client::Client::from_socket(path, stream)
             .initialize(false)
