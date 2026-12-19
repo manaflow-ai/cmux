@@ -44,8 +44,12 @@ pub enum SkipReason {
     /// recorded as seen ([`baseline`]), none made.
     InUseBefore,
     /// The person cancelled the launch's import preview
-    /// ([`Ledger::declined_at`]); a manual run still imports.
+    /// ([`Ledger::declined_at`]). No longer decided: the launch imports
+    /// without asking, past a recorded No. Kept so older replies still decode.
     Declined,
+    /// The one migration from classic finished: the launch never imports from classic by itself again (Austin
+    /// 2026-12-17: "only autoresume from cmux classic once"). Import from cmux Classic still brings a later save.
+    AlreadyMigrated,
 }
 
 /// Whether an automatic run starts at launch.
@@ -82,14 +86,29 @@ pub fn decision(load: &Load, source: Option<&Source>, classic_running: bool) -> 
     if ledger.state == State::InProgress {
         return Decision::Resume;
     }
-    // A No stands until the person imports by hand.
+    // The launch no longer asks: a No an earlier build recorded does not hold
+    // classic's save back, even when it is the save that No was given on.
     if ledger.declined_at.is_some() {
-        return Decision::Skip(SkipReason::Declined);
+        return if classic_running {
+            Decision::Skip(SkipReason::ClassicRunning)
+        } else {
+            Decision::Merge
+        };
     }
     if ledger.source.as_ref().is_some_and(|last| last.is_same_save(source)) {
         return Decision::Skip(SkipReason::Unchanged);
     }
-    if classic_running { Decision::Skip(SkipReason::ClassicRunning) } else { Decision::Merge }
+    if classic_running {
+        return Decision::Skip(SkipReason::ClassicRunning);
+    }
+    // One migration per install: once a run finished, a later classic save (classic used beside cmux NEXT, or a
+    // downgrade and a new update) waits for Import from cmux Classic.
+    if ledger.declined_at.is_none()
+        && (ledger.observed_classic_files.is_some() || ledger.source.is_some())
+    {
+        return Decision::Skip(SkipReason::AlreadyMigrated);
+    }
+    Decision::Merge
 }
 
 /// One classic window's workspaces that come over in this run, in sidebar order, plus its Dock.

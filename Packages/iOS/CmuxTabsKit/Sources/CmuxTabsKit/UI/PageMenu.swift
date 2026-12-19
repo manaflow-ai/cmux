@@ -145,7 +145,7 @@ struct PageMenu: View {
             select(item)
         } label: {
             HStack(spacing: 0) {
-                Image(systemName: item.systemImage)
+                Image(tabsSymbol: item.systemImage)
                     .font(.system(size: back ? 16 : 18, weight: back ? .semibold : .regular))
                     .frame(width: 30)
                     .padding(.leading, 25)
@@ -171,7 +171,7 @@ struct PageMenu: View {
         .buttonStyle(.plain)
         .disabled(!item.isEnabled)
         .accessibilityIdentifier("tabs.pageMenu.\(item.id)")
-        .accessibilityLabel(back ? Text("Back to \(item.title)") : Text(item.title))
+        .accessibilityLabel(back ? Text("Back to \(item.title)") : Text(item.accessibilityLabel ?? item.title))
         .accessibilityHint(item.children.isEmpty ? Text("") : Text("Opens a submenu"))
     }
 }

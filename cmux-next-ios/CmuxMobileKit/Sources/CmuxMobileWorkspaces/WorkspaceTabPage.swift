@@ -108,9 +108,13 @@ struct WorkspaceTabPage: View {
                                     keyboardButton: !row, isActive: context.isActivePage,
                                     reportScroll: { context.reportScroll(fingerDelta: $0) })
             } else {
-                BrowserPage(model: source.localBrowser(tab), insets: insets, isZoomGestureActive: context.isZoomGestureActive,
-                            reportScroll: { context.reportScroll(fingerDelta: $0) })
-                    .browserPageSideInsets(insets)
+                let model = source.localBrowser(tab)
+                ZStack {
+                    BrowserPage(model: model, insets: insets, isZoomGestureActive: context.isZoomGestureActive,
+                                reportScroll: { context.reportScroll(fingerDelta: $0) })
+                        .browserPageSideInsets(insets)
+                    HeldBrowserFrame(model: model, insets: insets)
+                }
             }
         case .simulator:
             if let model = source.simulator(tab) {

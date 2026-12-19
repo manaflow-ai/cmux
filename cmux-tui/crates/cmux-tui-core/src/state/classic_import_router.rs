@@ -23,8 +23,9 @@
 //!   `baseline` are a launch's first contact (nothing made); `begin` backs up
 //!   the classic files read and marks the run in progress; `workspace` and
 //!   `group` record what was made; `finish` marks it completed. `decline`
-//!   keeps a launch's No (`declinedAt`): later launches skip with
-//!   `declined` until a run begins or finishes, which clears it.
+//!   records a No (`declinedAt`), which a run's begin or finish clears. The
+//!   launch's run imports without asking: neither a recorded No nor a
+//!   baseline holds classic's save back.
 //!
 //! A caller names a bundle id, never a path: the daemon reads only classic's
 //! inputs selected by the verified app's confirmed import. A newer build's
@@ -551,15 +552,21 @@ impl Mux {
                     Decision::Skip(SkipReason::LedgerNotUsable)
                 }
                 Load::Ledger(ledger) if ledger.state == State::InProgress => Decision::Resume,
-                Load::Ledger(ledger) if ledger.declined_at.is_some() => {
-                    Decision::Skip(SkipReason::Declined)
-                }
                 _ if !available => Decision::Skip(SkipReason::NoClassicSession),
+                // The launch imports without asking. A No or a baseline an earlier
+                // build recorded made nothing, so neither holds classic's save back:
+                // only a finished run's stamp reads unchanged.
+                Load::Ledger(ledger) if ledger.declined_at.is_some() => Decision::Merge,
                 Load::Ledger(ledger)
-                    if ledger.observed_classic_files.as_ref() == Some(&observed)
-                        || ledger.baseline_classic_files.as_ref() == Some(&observed) =>
+                    if ledger.observed_classic_files.as_ref() == Some(&observed) =>
                 {
                     Decision::Skip(SkipReason::Unchanged)
+                }
+                Load::Ledger(ledger)
+                    if ledger.declined_at.is_none()
+                        && (ledger.observed_classic_files.is_some() || ledger.source.is_some()) =>
+                {
+                    Decision::Skip(SkipReason::AlreadyMigrated)
                 }
                 Load::Ledger(_) => Decision::Merge,
                 Load::None => Decision::FirstRun,

@@ -411,29 +411,11 @@ extension ConversationViewController {
         if let model, model.message.seq != nil {
             let message = model.message
             viewer.onReply = { [weak self] in self?.enterReplyMode(for: message) }
-            viewer.onTapback = { [weak self] in
-                guard let self, let cell = self.visibleCell(rowID: model.rowID), let current = cell.model else { return }
-                self.presentActions(for: current, cell: cell, mode: .tapbacks)
-            }
         }
-        if viewer.usesSystemZoom, #available(iOS 18.0, *) {
-            // iOS 27 Messages: UIKit's zoom transition, the whole viewer a
-            // rounded card that grows out of the bubble, drags down and
-            // shrinks back into it, the bubble's photo aligned to the photo.
-            let options = UIViewController.Transition.ZoomOptions()
-            options.interactiveDismissShouldBegin = { [weak viewer] _ in
-                MainActor.assumeIsolated { viewer?.allowsInteractiveDismiss ?? true }
-            }
-            options.alignmentRectProvider = { [weak viewer] _ in
-                MainActor.assumeIsolated { viewer?.photoAlignmentRect }
-            }
-            let sourceView = source.view
-            viewer.preferredTransition = .zoom(options: options) { [weak sourceView] _ in sourceView }
-            viewer.modalPresentationStyle = .fullScreen
-            photoTransition = nil
-            present(viewer, animated: true)
-            return
-        }
+        // One flight on every iOS: the photo alone leaves its bubble and
+        // returns to it over the transcript. UIKit's zoom transition (used on
+        // iOS 27 until 2026-12-15) moves the whole viewer page instead, which
+        // came back as a gray rectangle around the photo.
         let transition = ConversationPhotoZoomTransition(source: source)
         photoTransition = transition
         viewer.hidesSource = { [weak sourceView = source.view] hidden in sourceView?.alpha = hidden ? 0 : 1 }
@@ -542,6 +524,11 @@ extension ConversationViewController {
             guard let self, let drawer, self.photoDrawer === drawer else { return }
             self.photoDrawerDidClose(animated: false)
         }
+        // The system picker's checkmark: the drawer closes with what was picked on the composer.
+        drawer.onConfirm = { [weak self, weak drawer] in
+            guard let self, let drawer, self.photoDrawer === drawer else { return }
+            self.dismissPhotoDrawer()
+        }
         photoDrawer = drawer
         // The composer rides the sheet's top (its field `fieldGap` above it)
         // at the keyboard detent and while the sheet is dragged down, and
@@ -581,6 +568,9 @@ extension ConversationViewController {
     /// The sheet is gone or going: the composer returns to its base line,
     /// usually inside the keyboard's show animation (see viewDidLoad).
     private func photoDrawerDidClose(animated: Bool) {
+        if let drawer = photoDrawer {
+            assetsLoadingAfterClose.formUnion(drawer.selection.filter { pickedAssets[$0] == nil })
+        }
         photoDrawer = nil
         pickedAssets = [:]
         photoSheetLink?.invalidate()
@@ -614,12 +604,16 @@ extension ConversationViewController {
         PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { [weak self] data, uti, _, _ in
             Task { @MainActor in
                 // The photo loads asynchronously; drop it if it was deselected
-                // or already cleared by a send while it loaded.
-                guard let self, let data, let image = UIImage(data: data),
-                      self.photoDrawer?.isSelected(assetID: id) == true, self.pickedAssets[id] == nil else { return }
+                // or already cleared by a send while it loaded. One still selected
+                // when the drawer closed (confirmed or dragged away) is kept.
+                guard let self else { return }
+                let kept = self.assetsLoadingAfterClose.remove(id) != nil
+                let selected = self.photoDrawer?.isSelected(assetID: id) == true
+                guard let data, let image = UIImage(data: data),
+                      selected ? self.pickedAssets[id] == nil : kept else { return }
                 let isPNG = uti == UTType.png.identifier
                 let attachment = ComposerAttachment(image: image, data: data, mimeType: isPNG ? "image/png" : "image/jpeg")
-                self.pickedAssets[id] = attachment.id
+                if selected { self.pickedAssets[id] = attachment.id }
                 self.composer.addAttachment(attachment)
             }
         }

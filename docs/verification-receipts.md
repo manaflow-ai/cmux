@@ -153,6 +153,9 @@ has a 60-second deadline, adjustable with `--timeout`. `--jobs N` runs up to N
 independent checks concurrently (the default is 1). Choose a value suited to
 your available CPU and memory; the selected checks and receipt format stay the
 same. Ctrl-C stops active check processes and marks unfinished checks skipped.
+Each before/after Git source observation has a separate 30-second total budget.
+An expired observation is unknown source, not evidence of source drift; the
+receipt identifies the timeout and the preflight exits nonzero.
 
 Exit 0 means the selected checks passed or only an empty Swift selection was
 skipped; inspect the receipt's status to distinguish them. Failure, missing tools,

@@ -407,7 +407,9 @@ private struct ToastHost: View {
     }
 
     /// One line in a capsule; with a reason or a button, a card: the text, its reason under it,
-    /// the button on the right (as the connection banner's Retry).
+    /// the button on the right (as the connection banner's Retry), centered against the whole
+    /// text block when it runs to two lines or more, never pinned to the first (Aziz, 2026-12-17).
+    /// The symbol stays on the first line's baseline.
     @ViewBuilder private func card(_ value: CmuxMobileToast) -> some View {
         if value.detail == nil, value.action == nil {
             HStack(spacing: 8) {
@@ -421,19 +423,21 @@ private struct ToastHost: View {
             .frame(minHeight: 36)
             .glassEffect(.regular, in: .capsule)
         } else {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let symbol = value.symbol { ToastSymbolImage(symbol) }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(value.text)
-                    if let detail = value.detail {
-                        Text(detail)
-                            .font(theme.type.meta)
-                            .foregroundStyle(theme.colors.label2)
-                            .accessibilityIdentifier("toast.detail")
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let symbol = value.symbol { ToastSymbolImage(symbol) }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(value.text)
+                        if let detail = value.detail {
+                            Text(detail)
+                                .font(theme.type.meta)
+                                .foregroundStyle(theme.colors.label2)
+                                .accessibilityIdentifier("toast.detail")
+                        }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 if let action = value.action {
                     Button(action.title) {
                         if toast?.id == value.id { toast = nil }

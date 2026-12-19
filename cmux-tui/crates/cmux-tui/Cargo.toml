@@ -50,6 +50,9 @@ name = "cmux-tui-host"
 path = "src/bin/cmux-tui-host.rs"
 
 [dependencies]
+# cmux app-pane list resolves windows with the protocol types (cli/app_pane.rs);
+# carrier/rd_link.rs tests read what the dial sends with its parser.
+cmux-rd-proto = { path = "../cmux-rd-proto", features = ["serde"] }
 # The build identity (daemon skew, SSH re-bootstrap). Only the binaries read
 # it and install it into the library (src/build_identity.rs), so an edit
 # recompiles neither cmux-remote nor the library (cmux-build-identity docs).
@@ -96,6 +99,8 @@ cmux-git.workspace = true
 # The three-tree sync rule and the synced-revision store (link sync pull, base.rs).
 cmux-sync.workspace = true
 cmux-migrate.workspace = true
+# `cmux import`: settings and setup from another cmux install on this Mac (cli/install_import.rs).
+cmux-install-import.workspace = true
 cmux-conversation.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
@@ -346,8 +351,6 @@ cmux-build-space = { workspace = true, features = ["testing"] }
 cmux-view-rows = { path = "../cmux-view-rows", features = ["frame-work"] }
 # cli/ext tests: the fake daemon renders a mount with the real QuickJS app host.
 cmux-app-host = { workspace = true, features = ["engine"] }
-# carrier/rd_link.rs tests: the rd host's own parser reads what the dial sends.
-cmux-rd-proto = { path = "../cmux-rd-proto", features = ["serde"] }
 # tests/carrier_dial.rs: a real relay for `cmux carrier dial`.
 axum.workspace = true
 cmux-pty.workspace = true

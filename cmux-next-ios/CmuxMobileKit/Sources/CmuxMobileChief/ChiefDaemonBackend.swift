@@ -18,6 +18,9 @@ import os
 /// own idempotent request, when Home opens.
 public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVideoBackend, ChiefFailureSource, @unchecked Sendable {
     let core: Core
+    /// The conversation this backend was opened on, when named (a Mac Home row's): a session swapping
+    /// to it keeps its store when it shows that conversation already (``ChiefSession/use(_:identity:)``).
+    public let openedConversationID: String?
 
     /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
     /// `keptScope`: the account and the Mac whose attachment bytes this phone keeps on disk for the
@@ -26,6 +29,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil,
                 keptBytes: ChiefAttachmentBytes = .shared, keptScope: String? = nil, bytesChannel: BytesChannel? = nil,
                 shown: ChiefShownChannel? = nil) {
+        openedConversationID = conversationID
         core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies,
                     keptBytes: keptBytes, keptScope: keptScope, bytesChannel: bytesChannel, shownChannel: shown)
         control = ChiefControl(client: client)
@@ -86,14 +90,14 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// upload on one connection is named by a message sent on another.
     public typealias BytesChannel = @Sendable () async throws -> DaemonClient
 
-    /// A bytes channel on `link`: on the lane for large bodies when body routing is on
+    /// A bytes channel on `link`: on the lane for large bodies
     /// (``BodyRouting``), like a terminal composer's upload and a file preview, so a picture is
     /// last in the tunnel's order (keys, the tab on screen, the list, the other chats, then
     /// media). On the main stream it ranked with the other chats and the list's deltas (pair run
-    /// V9: Chief's picture on Bulk in both arms). Off, or a Mac without the lane: the main
+    /// V9: Chief's picture on Bulk in both arms). A Mac without the lane: the main
     /// stream, as before.
-    public static func bytesChannel(on link: any MacLink, routed: Bool = BodyRouting.isOn) -> BytesChannel {
-        { client(on: try await BodyRouting.open(on: link, service: service, args: channelArgs, routed: routed)) }
+    public static func bytesChannel(on link: any MacLink) -> BytesChannel {
+        { client(on: try await BodyRouting.open(on: link, service: service, args: channelArgs)) }
     }
 
     /// The client of a channel opened with ``channelArgs``.

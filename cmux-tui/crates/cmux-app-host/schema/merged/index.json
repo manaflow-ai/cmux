@@ -172,6 +172,7 @@
     "app.reloadCustomViews",
     "app.remove",
     "app.unhide",
+    "appPane.open",
     "appStore.show",
     "appearance.animationSpeed.fast",
     "appearance.animationSpeed.normal",

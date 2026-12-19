@@ -66,6 +66,24 @@ fn an_account_route_points_its_cli_at_the_account_home() {
     );
     assert!(!env.set.contains_key("CLAUDE_CONFIG_DIR"));
 
+    let antigravity = route(json!({"kind": "direct-subscription", "families": ["antigravity"],
+                                   "accountHome": "/Users/x/.cmux/accounts/antigravity-2"}))
+    .unwrap();
+    let env = routes::env_for(&antigravity, "antigravity", Path::new("/nonexistent")).unwrap();
+    assert_eq!(
+        env.set.get("GEMINI_HOME").map(String::as_str),
+        Some("/Users/x/.cmux/accounts/antigravity-2")
+    );
+    assert_eq!(antigravity.file.provider(), "antigravity");
+    assert_eq!(antigravity.view()["accountHome"], "/Users/x/.cmux/accounts/antigravity-2");
+
+    let agy = route(json!({"kind": "direct-subscription", "families": ["antigravity"],
+                           "accountHome": "/Users/x/.cmux/accounts/antigravity-2"}))
+    .unwrap();
+    let env = routes::env_for(&agy, "antigravity", Path::new("/nonexistent")).unwrap();
+    assert_eq!(env.set.get("GEMINI_HOME"), agy.file.account_home.as_ref());
+    assert!(!env.set.contains_key("HOME"));
+
     // A route without one leaves the spawn's own folder alone.
     let plain = route(json!({"kind": "direct-subscription"})).unwrap();
     let env = routes::env_for(&plain, "claude", Path::new("/nonexistent")).unwrap();
@@ -102,6 +120,9 @@ fn an_account_home_is_one_clis_absolute_folder_on_a_subscription_route() {
     // An empty or non-string home is refused, never the default login.
     let own = dirs::home_dir().unwrap().join(".claude");
     let params = json!({"kind": "direct-subscription", "families": ["claude"], "accountHome": own});
+    assert!(bad(params).contains("own folder"));
+    let own_gemini = dirs::home_dir().unwrap().join(".gemini");
+    let params = json!({"kind": "direct-subscription", "families": ["antigravity"], "accountHome": own_gemini});
     assert!(bad(params).contains("own folder"));
     for empty in [json!(""), json!(7)] {
         let params = json!({"kind": "direct-subscription", "families": ["claude"],

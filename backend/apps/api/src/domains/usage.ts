@@ -77,7 +77,7 @@ export const BILLABLE_METERS_SQL = `(${BILLABLE_METERS.map((m) => `'${m}'`).join
 /**
  * The meters a bill reads: model spend, plus Cloud machine time only where the price set in force pools it
  * (billing-catalog.ts poolsMachineTime: v2, development and staging). Production's v1 bills model spend only,
- * as before, until Leo's go. Retention keeps every BILLABLE_METERS fact either way.
+ * as before, until a PR switches production's price set. Retention keeps every BILLABLE_METERS fact either way.
  */
 export const billedMetersSql = (machineTime: boolean) => (machineTime ? BILLABLE_METERS_SQL : `('model.spend_usd')`)
 

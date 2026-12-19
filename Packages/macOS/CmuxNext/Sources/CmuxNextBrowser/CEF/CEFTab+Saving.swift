@@ -6,6 +6,12 @@ extension CEFTab: BrowserURLSaving {
     /// into the chosen file (`CEFDownloads`); a tab without a page, or a
     /// download the shim does not start, shows as a failed download.
     public func save(_ url: URL, to destination: URL) {
+        if pageInfoSettings.managedBlockAllDownloads {
+            emit(.download(.blocked(sourceURL: url, suggestedName: url.lastPathComponent,
+                                   site: committedURL.flatMap(PageInfoSite.origin(of:)),
+                                   reason: Strings.downloadBlockedBySite)))
+            return
+        }
         BrowserDownload.startSave(url, to: destination, start: {
             guard let browserID else { return false }
             return runtime.downloads.save(url, to: destination, browser: browserID)

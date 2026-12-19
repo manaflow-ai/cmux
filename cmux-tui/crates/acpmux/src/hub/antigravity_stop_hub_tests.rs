@@ -23,6 +23,14 @@ async fn chat(reachable: bool) -> (Arc<Hub>, Arc<Session>, tempfile::TempDir) {
     chat_with_env(reachable, &[]).await
 }
 
+/// A chat on a stand-in agy that steers as `agy acp` does (`FAKE_AGY_STEER`).
+async fn chat_with_steer(
+    reachable: bool,
+    steer_mode: bool,
+) -> (Arc<Hub>, Arc<Session>, tempfile::TempDir) {
+    chat_with_env(reachable, &[("FAKE_AGY_STEER", if steer_mode { "1" } else { "0" })]).await
+}
+
 async fn chat_with_env(
     reachable: bool,
     extra_env: &[(&str, &str)],
@@ -279,5 +287,146 @@ async fn duplicate_stop_after_main_only_never_falls_back_to_session_cancel() {
     let steps = escalation_steps(&hub, &s);
     assert!(steps.contains(&json!(["spared", "main_only"])), "{steps:?}");
     assert!(!steps.iter().any(|st| st[0] == "restart"), "{steps:?}");
+    assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
+}
+
+/// `agy acp` ("Antigravity ACP Server") steers mid-turn by sending another `session/prompt`:
+/// `agy acp` immediately resolves the earlier prompt with `end_turn` and keeps the running turn
+/// open under the newest prompt. acpmux must advertise `steering: true`, keep the turn open across
+/// one or more handoffs, and settle every prompt together when the final steer completes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_steers_mid_turn_across_two_handoffs_without_closing_early() {
+    let (hub, s, dir) = chat_with_steer(true, true).await;
+    let base_task = running(&hub, &s).await;
+    assert!(s.steering.load(Ordering::SeqCst), "Antigravity ACP Server must advertise steering");
+    assert!(
+        !s.backgrounds_work.load(Ordering::SeqCst),
+        "Antigravity must not claim Claude-only backgrounds_work",
+    );
+
+    // First mid-turn steer: fake_agy resolves `base_task` immediately with end_turn and holds
+    // steer_1 open. Neither `base_task` nor `steer_1` may finish yet.
+    let steer1_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.prompt(&s, vec![json!({"type": "text", "text": "steer-one"})], "test", true).await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if cancels(&dir).iter().any(|l| l == "steer steer-one") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("first steer reached fake_agy");
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(!base_task.is_finished(), "base turn closed early on agy handoff");
+    assert!(!steer1_task.is_finished(), "first steer finished before turn ended");
+    assert!(s.turn().is_some(), "session turn must stay open across handoff");
+
+    // Second mid-turn steer with FINISH: fake_agy resolves steer_1 immediately, then completes
+    // the combined turn on steer_2. All three tasks must settle cleanly as end_turn.
+    let steer2 = tokio::time::timeout(
+        WAIT,
+        hub.prompt(&s, vec![json!({"type": "text", "text": "steer-two FINISH"})], "test", true),
+    )
+    .await
+    .expect("second steer finished")
+    .unwrap();
+    assert_eq!(steer2["stopReason"], "end_turn");
+    let base_res =
+        tokio::time::timeout(WAIT, base_task).await.expect("base settled").unwrap().unwrap();
+    let steer1_res =
+        tokio::time::timeout(WAIT, steer1_task).await.expect("steer1 settled").unwrap().unwrap();
+    assert_eq!(base_res["stopReason"], "end_turn");
+    assert_eq!(steer1_res["stopReason"], "end_turn");
+    assert_eq!(cancels(&dir), ["steer steer-one", "steer steer-two FINISH"]);
+    assert!(s.turn().is_none(), "turn must close once final steer completes");
+}
+
+/// Stopping an Antigravity turn after a mid-turn steer handoff still settles both the original
+/// prompt and the active steer cleanly without hanging.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_stop_after_steer_handoff_settles_both_prompts() {
+    let (hub, s, dir) = chat_with_steer(true, true).await;
+    let base_task = running(&hub, &s).await;
+    let steer_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.prompt(&s, vec![json!({"type": "text", "text": "steer-open"})], "test", true).await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if cancels(&dir).iter().any(|l| l == "steer steer-open") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("steer reached fake_agy");
+    hub.cancel(&s).await.unwrap();
+    let base_res =
+        tokio::time::timeout(WAIT, base_task).await.expect("base cancelled").unwrap().unwrap();
+    let steer_res =
+        tokio::time::timeout(WAIT, steer_task).await.expect("steer cancelled").unwrap().unwrap();
+    assert_eq!(base_res["stopReason"], "cancelled");
+    assert_eq!(steer_res["stopReason"], "cancelled");
+}
+
+/// A multi-account Antigravity session launched with an isolated `HOME` writes its ACP server
+/// log under `<HOME>/.gemini/antigravity-cli/log`, not the host's default store. Stop must find
+/// that isolated log and send the main-only cancel instead of falling back to `session/cancel`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_on_isolated_home_session_finds_log_and_cancels_main_only() {
+    use crate::config::{Config, StoreMode};
+    let dir = tempfile::tempdir().unwrap();
+    let isolated_home = dir.path().join("acct-home");
+    let isolated_logs = isolated_home.join(".gemini/antigravity-cli/log");
+    let default_store = dir.path().join("default-agy-store");
+    std::fs::create_dir_all(&isolated_logs).unwrap();
+    std::fs::create_dir_all(default_store.join("log")).unwrap();
+
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agy.py");
+    let argv = vec![
+        "/usr/bin/env".to_owned(),
+        format!("FAKE_AGY_RECORD={}", dir.path().join("record").display()),
+        format!("FAKE_AGY_LOGS={}", isolated_logs.display()),
+        "FAKE_AGY_NO_LOG=0".to_owned(),
+        "python3".to_owned(),
+        fake.to_owned(),
+    ];
+    let cfg = json!({
+        "harnesses": {
+            "fakeagy_iso": {
+                "argv": argv,
+                "env": {"HOME": isolated_home}
+            }
+        },
+        "defaultHarness": "fakeagy_iso"
+    });
+    let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let mut homes = hub.harness_homes();
+    homes.antigravity = default_store;
+    hub.set_harness_homes(homes);
+
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let s = hub.new_session(req).await.unwrap();
+    let task = running(&hub, &s).await;
+    let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
+    hub.cancel(&s).await.unwrap();
+    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled");
+    let got = cancels(&dir);
+    assert!(!got.is_empty() && got.iter().all(|c| c.starts_with("main_only ")), "{got:?}");
+    main_only_of_its_conversation(&got[0]);
+    assert!(escalation_steps(&hub, &s).contains(&json!(["spared", "main_only"])));
     assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
 }

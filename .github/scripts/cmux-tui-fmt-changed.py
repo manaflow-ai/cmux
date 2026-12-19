@@ -58,7 +58,11 @@ def annotation(level: str, path: str, line: int | None, message: str) -> str:
 
 
 def git(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+    # errors="replace": a diff can carry a file git takes for text that is not UTF-8 (a fuzz corpus or
+    # crash input under cmux-tui/), and that must not crash the fmt and clippy gates (#84380).
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, errors="replace"
+    ).stdout
 
 
 def it_test_files(repo: Path, package: str) -> list[str]:

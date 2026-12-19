@@ -1195,7 +1195,7 @@ impl State {
         if let Some(key) = self.spec.launch_key(self.launch_key_index) {
             redact_launch_key(&mut entry, key);
         }
-        self.orphan.note_entry(&entry);
+        self.orphan.note_entry(&entry, self.translator.is_none());
         let h = self.next_h + 1;
         // One serialization per entry: the bytes are sent and kept (perf100: the entry was
         // serialized to weigh it, copied to send it and serialized again to write it).

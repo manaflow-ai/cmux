@@ -1,10 +1,11 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 
 /// Where a newly opened browser page shows while linked to its Mac: in this iPhone's
 /// own web view, or the Mac's browser streamed. Settings → Browser → Open New Pages
-/// (`BrowserOpenDefault`, On iPhone by default) picks the rule; with Automatic the page's
+/// (`BrowserOpenDefault`, Automatic by default) picks the rule; with Automatic the page's
 /// address decides:
 ///
 /// | Page | Automatic | Always on iPhone | Always Stream |
@@ -134,7 +135,7 @@ public struct BrowserPagePlacement: Equatable, Sendable {
     public func notice(macName: String) -> String? {
         guard target == .phone else { return nil }
         switch reason {
-        case .htmlFile: return String(localized: "Opened on this iPhone from \(macName).")
+        case .htmlFile: return String(localized: "Opened on this \(CmuxMobileDevice.name) from \(macName).")
         default: return nil
         }
     }

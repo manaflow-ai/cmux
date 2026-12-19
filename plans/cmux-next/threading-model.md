@@ -169,6 +169,10 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   launch (`AppEnvironment.output`) and hands it to what writes lines; the quit awaits what is queued as its last
   step, `output`, for at most 250 ms, holding no thread)
 - Main and frame: `cmux-next main-thread watchdog`, `cmux-next quit deadline`, `cmux-next crash deadline`
+- Quit record: `cmux-next quit record` (AgentPaneStateLoss.deadlineEnd, user-interactive, one per quit deadline that
+  fires: writes the `agent-state-lost.json` record of the state files still saving; it blocks only on that write;
+  the deadline's thread waits for it at most `AgentPaneStateLoss.recordLimit` (500 ms), then ends the process
+  without it, so a stalled disk never holds the quit's end, cmux#85350)
 - Hang reports: `com.cmuxterm.app.next.hang-resolve` (HangReportCollector's stack resolution, utility, serial:
   started by a user-data-or source the main thread signals at a sampled stall's end, no allocation on main; it
   blocks on nothing but dyld reads; at most 16 samples wait, more are dropped)
@@ -311,3 +315,4 @@ holds the allowance back while a nested run of the main run loop runs other work
 | Reason | Why the wait cannot move off the main thread |
 |---|---|
 | `terminate` | `applicationWillTerminate(_:)` runs on the main thread and the process exits right after it: a bounded final flush there cannot delay a frame (Chrome allows blocking during shutdown the same way). |
+| `firstLaunchClassicProbe` | Whether cmux 2.0's walk takes over the first window is decided in `main` before the first frame, and a person updating from classic never sees it: one listing of classic's Application Support folder for a `session-*.json` (`FirstLaunchOnboarding.classicSessionExists`). It runs only on a channel's launches before the walk ever ended (`onboarding.v2.finished` unset), so once per install. |

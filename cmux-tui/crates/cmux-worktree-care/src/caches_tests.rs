@@ -447,7 +447,7 @@ fn a_tmp_folders_one_walk_answers_as_the_socket_check_and_activity_walk_did() {
     assert!(newest.is_some() && seen >= 3, "{newest:?} {seen}");
     assert!(!holds_socket(&plain));
 
-    let live = scratch("tmp-one-walk-live");
+    let live = crate::store::care_tests::short_scratch("live");
     std::fs::create_dir_all(live.join("run")).unwrap();
     let _listener = std::os::unix::net::UnixListener::bind(live.join("run/s.sock")).unwrap();
     assert!(holds_socket(&live));

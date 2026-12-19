@@ -12,12 +12,13 @@
 // stage's top; a line in the header (the rolling summary's place, in its own row and in the tab row)
 // grows past the pane's width and goes; the connecting and unavailable states come and go over the
 // transcript; a row in view grows after it mounted and shrinks back; the pane changes only its width.
-// A real cold open whose attach acpmux holds (an empty stage, then the chat) is read the same way. Real Chromium and WebKit
-// against the pane's dev entry and a stand-in acpmux (support/papercutChat.ts). One JSON line per case
+// A real cold open whose attach acpmux holds (an empty stage, then the chat) is read the same way. Real WebKit (the app's
+// engine; the reads are the composer's own box on painted frames, layout a Chromium run only
+// repeated) against the pane's dev entry and a stand-in acpmux (support/papercutChat.ts). One JSON line per case
 // (`composer-anchored:`) is the PR's before/after number. Locally:
 //   CMUX_BROWSER_TESTS=1 bun test test/agent-pane-composer-anchored-above.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { papercutPane } from "./support/papercutChat";
 import { requireBrowserLane } from "./support/requireBrowserLane";
@@ -26,10 +27,7 @@ await requireBrowserLane("agent-pane-composer-anchored-above.test.ts", async () 
   setDefaultTimeout(300_000);
   const engines: [string, BrowserType][] = [];
   const only = process.env.COMPOSER_ANCHORED_ENGINES?.split(",");
-  for (const engine of [
-    ["chromium", chromium],
-    ["webkit", webkit],
-  ] as [string, BrowserType][]) {
+  for (const engine of [["webkit", webkit]] as [string, BrowserType][]) {
     if (only && !only.includes(engine[0])) continue;
     try {
       await (await engine[1].launch({ headless: true })).close();

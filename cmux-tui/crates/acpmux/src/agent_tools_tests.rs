@@ -427,13 +427,14 @@ fn the_chief_engine_file_reaches_only_the_cmux_server() {
 
 #[cfg(acpmux_tests_rest)]
 #[test]
-fn the_claude_guidance_switch_also_leaves_the_chat_skill_out_of_the_plugin() {
+fn materialize_leaves_out_a_filtered_skill() {
     let state = tempfile::tempdir().unwrap();
     let on = super::materialize(state.path(), |_| true).unwrap();
-    let off = super::materialize(state.path(), |skill| skill != "cmux-chat").unwrap();
+    let off = super::materialize(state.path(), |skill| skill != "cmux-quota").unwrap();
     assert_ne!(on, off, "each set of skills gets its own folder");
-    assert!(on.join("skills/cmux-chat/SKILL.md").is_file());
-    assert!(!off.join("skills/cmux-chat").exists());
+    assert!(on.join("skills/cmux-quota/SKILL.md").is_file());
+    assert!(!on.join("skills/cmux-chat").exists(), "cmux-chat behavioral skill removed");
+    assert!(!off.join("skills/cmux-quota").exists());
     assert!(off.join("skills/cmux-browser/SKILL.md").is_file(), "other skills stay");
 }
 
@@ -468,25 +469,21 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     for gone in ["cmux-computer-use", "cmux-sudo"] {
         assert!(!fit.join("skills").join(gone).exists(), "{gone} is listed");
     }
-    for kept in ["cmux-browser", "cmux-chat", "agents", "cmux-live"] {
+    for kept in ["cmux-browser", "agents", "cmux-live"] {
         assert!(fit.join("skills").join(kept).join("SKILL.md").is_file(), "{kept} is gone");
     }
+    assert!(!fit.join("skills/cmux-chat").exists());
     assert!(!fit.join("hooks/hooks.json").exists());
     let rows: Vec<_> = without.tool_rows(true, true).into_iter().map(|r| r.id).collect();
     assert!(rows.contains(&"skill:cmux:cmux-browser".to_owned()), "{rows:?}");
     assert!(
-        !rows.iter().any(|r| r.ends_with("cmux-computer-use") || r.ends_with("cmux-sudo")),
+        !rows.iter().any(|r| {
+            r.ends_with("cmux-computer-use") || r.ends_with("cmux-sudo") || r.ends_with("cmux-chat")
+        }),
         "{rows:?}"
     );
     let parts: Vec<_> = without.context_parts(true).into_iter().map(|p| p.id).collect();
     assert!(!parts.iter().any(|p| p == "cmux-source-skill-cmux-cmux-computer-use"), "{parts:?}");
-    // A plugin without the chat skill (`agents.guidance.claude` off) stays without it.
-    let no_chat = super::materialize(state.path(), |skill| skill != "cmux-chat").unwrap();
-    let fit = super::AgentTools { plugin_dir: Some(no_chat), ..without }.fit_skills();
-    let fit = fit.plugin_dir.unwrap();
-    assert!(
-        !fit.join("skills/cmux-chat").exists() && !fit.join("skills/cmux-computer-use").exists()
-    );
 }
 
 /// The composer's Cloud options choose a chat's hosted MCP servers (`hosted_mcp_select.rs`):
@@ -1131,7 +1128,7 @@ fn a_codex_session_start_or_fork_beside_an_http_cmux_entry_sends_no_cmux() {
     let argv = vec![codex.to_string_lossy().into_owned(), "app-server".to_owned()];
     let names = |cwd: Option<&std::path::Path>| {
         let codex = cwd.map(|cwd| super::CodexLaunch { cwd, argv: &argv, answer: None });
-        super::acp_servers_with(tools.clone(), &env, "s-1", false, codex)
+        super::acp_servers_with(tools.clone(), &env, "s-1", false, codex, None)
             .as_array()
             .unwrap()
             .iter()
@@ -1377,7 +1374,7 @@ async fn one_start_asks_codex_once_off_the_runtime_for_everything_it_reads() {
     let launch = super::CodexLaunch { cwd: &work, argv: &argv, answer: Some(&answer) };
     let tools = super::AgentTools::default();
     let _ = tools.clone().without_cmux_beside_an_http_entry(launch, &env);
-    let servers = super::acp_servers_with(tools, &env, "s-1", false, Some(launch));
+    let servers = super::acp_servers_with(tools, &env, "s-1", false, Some(launch), None);
     assert!(super::person_entry_env(&servers, launch, &env, "s-1").is_some());
     let calls = std::fs::read_to_string(root.path().join("calls")).unwrap();
     assert_eq!(calls.lines().count(), 1, "{calls}");

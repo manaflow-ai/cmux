@@ -8,6 +8,7 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
+import { manualRailFrames } from "./support/manualRailFrames";
 import { railFrame } from "./support/railFrame";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 setDefaultTimeout(120_000);
@@ -17,6 +18,14 @@ const dom = new JSDOM("<!doctype html><div id=root></div>", {
   pretendToBeVisual: true,
   virtualConsole: new VirtualConsole(),
 });
+// Drive the same four frames per offset on the reader clock. Sleeping for jsdom's
+// refresh interval at every step times out before the taller panes run.
+const runFrame = manualRailFrames(dom.window);
+function drawFrame() {
+  readerClock += 1000 / 60;
+  runFrame(performance.now());
+}
+
 const scope = globalThis as Record<string, unknown>;
 const replacements: Record<string, unknown> = {
   window: dom.window,
@@ -61,26 +70,21 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { config
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 1040 });
 const offsets = new WeakMap<object, number>();
 // Read the pitch the mounted rail gives CSS; jsdom does not lay out its rows.
-const railPitch = () =>
-  Number.parseFloat(
-    dom.window.document
-      .querySelector<HTMLElement>(".acpmux-minimap__list")!
-      .style.getPropertyValue("--acpmux-minimap-pitch"),
-  );
+const railPitch = (list: HTMLElement) => Number.parseFloat(list.style.getPropertyValue("--acpmux-minimap-pitch"));
 /// The rail's list clamps its offset as a browser does: rows use the mounted pitch, a spacer for rows it does not
 /// draw as tall as its style says (tickWindow.ts), the list as tall as the rail.
-const listRoom = (node: HTMLElement) =>
-  Math.max(
+const listRoom = (node: HTMLElement) => {
+  const pitch = railPitch(node);
+  return Math.max(
     0,
     [...node.children].reduce(
       (sum, child) =>
         sum +
-        (child.querySelector("[data-tick]")
-          ? railPitch()
-          : Number.parseFloat((child as HTMLElement).style.height) || 0),
+        (child.querySelector("[data-tick]") ? pitch : Number.parseFloat((child as HTMLElement).style.height) || 0),
       0,
     ) - Number.parseFloat(node.parentElement?.style.height ?? "0"),
   );
+};
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
   configurable: true,
   get(this: object) {
@@ -160,8 +164,10 @@ for (let height = 96; height <= 336; height += 16)
             scroller.dispatchEvent(new dom.window.Event("scroll"));
             // The rail places its band in the frame after a scroll event, and its list in the frame after
             // that, as a browser runs them (ThreadMinimap.tsx `scrolled`, `place`).
-            for (let frames = 0; frames < 4; frames++)
-              await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+            for (let frames = 0; frames < 4; frames++) {
+              drawFrame();
+              await Promise.resolve();
+            }
           });
           const rail = host.querySelector<HTMLElement>(".acpmux-minimap__rail");
           if (!rail) {
@@ -169,6 +175,7 @@ for (let height = 96; height <= 336; height += 16)
             break;
           }
           const list = host.querySelector<HTMLElement>(".acpmux-minimap__list")!;
+          const pitch = railPitch(list);
           const railHeight = Number.parseFloat(rail.style.height);
           const railTop = Number.parseFloat(rail.style.top);
           const fade = Number.parseFloat(list.style.getPropertyValue("--acpmux-minimap-fade")) || LIST_FADE;
@@ -176,7 +183,7 @@ for (let height = 96; height <= 336; height += 16)
             Number(tick.dataset.tick),
           );
           // Prompts whose rows could not all be on screen together are not a band the rail can owe.
-          if (lit.length * railPitch() > viewport) continue;
+          if (lit.length * pitch > viewport) continue;
           const from = list.hasAttribute("data-fade-top") ? fade : 0;
           const to = railHeight - (list.hasAttribute("data-fade-bottom") ? fade : 0);
           // The transcript's faded edges, where the pane has room for the rail clear of them.
@@ -184,12 +191,12 @@ for (let height = 96; height <= 336; height += 16)
           const maskFrom = scroller.hasAttribute("data-fade-top") ? 24 : 0;
           const maskTo = viewport - (scroller.hasAttribute("data-fade-bottom") ? 18 : 0);
           for (const index of lit) {
-            const y = index * railPitch() - list.scrollTop;
-            if (y < from || y + railPitch() > to)
+            const y = index * pitch - list.scrollTop;
+            if (y < from || y + pitch > to)
               clipped.push(
-                `${count} prompts at ${at} px: tick ${index} at ${y}..${y + railPitch()} of ${from}..${to} in ${railHeight} px`,
+                `${count} prompts at ${at} px: tick ${index} at ${y}..${y + pitch} of ${from}..${to} in ${railHeight} px`,
               );
-            else if (roomy && (railTop + y < maskFrom || railTop + y + railPitch() > maskTo))
+            else if (roomy && (railTop + y < maskFrom || railTop + y + pitch > maskTo))
               clipped.push(
                 `${count} prompts at ${at} px: tick ${index} at ${railTop + y} px, under the transcript's fade`,
               );

@@ -20,6 +20,8 @@
 //!   lane's in-flight window is full. Then the ack waits, the host's frame
 //!   gate holds, and the page's damage coalesces into the next frame: a
 //!   congested path skips frames at the source instead of queueing them.
+//!   One ack waits at most `ACK_HOLD_MAX_US`: the host takes a frame that
+//!   stays unacked for a second for lost and answers with a keyframe.
 //! - Keyframes: the phone's PLI (or FIR) becomes `need_recovery`, which the
 //!   host answers with an IDR. It is asked again until a keyframe is on the
 //!   track: the host refuses one that comes too soon after its last forced
@@ -28,6 +30,7 @@
 
 use std::collections::VecDeque;
 
+use cmux_mobile_link::media::sender::ACK_HOLD_MAX_US;
 use cmux_rd_core::reassembly::{CompleteFrame, Reassembler};
 use cmux_rd_proto::{
     Arrival, DatagramHeader, DatagramKind, Feedback, HEADER_LEN, MAX_ARRIVALS, STREAM_DATAGRAM,
@@ -56,6 +59,9 @@ pub struct TrackBridge {
     released: u32,
     /// The newest frame acknowledged to the host.
     acked: u32,
+    /// When the newest frame came off the host (the host's tail probe counts
+    /// from its newest frame).
+    released_us: u64,
     /// A keyframe is wanted on the track; asked for until one is there.
     recovery: bool,
     /// When the host was last asked for it.
@@ -63,6 +69,9 @@ pub struct TrackBridge {
     last_feedback_us: u64,
     pub frames: u64,
     pub held_acks: u64,
+    /// Acks that went while the lane was still congested (held as long as
+    /// one may be).
+    pub late_acks: u64,
     /// Host datagrams the bridge took.
     pub datagrams: u64,
 }
@@ -81,12 +90,14 @@ impl TrackBridge {
             queue_free_us: 0.0,
             released: 0,
             acked: 0,
+            released_us: 0,
             // Start the phone's decoder at a keyframe.
             recovery: true,
             recovery_asked_us: None,
             last_feedback_us: 0,
             frames: 0,
             held_acks: 0,
+            late_acks: 0,
             datagrams: 0,
         }
     }
@@ -122,20 +133,21 @@ impl TrackBridge {
             return Vec::new();
         }
         let frames = self.reassembler.push(header, payload, now_us);
-        self.note(&frames);
+        self.note(&frames, now_us);
         frames
     }
 
     /// Advances time: frames past their deadline are dropped.
     pub fn tick(&mut self, now_us: u64) -> Vec<CompleteFrame> {
         let frames = self.reassembler.tick(now_us);
-        self.note(&frames);
+        self.note(&frames, now_us);
         frames
     }
 
-    fn note(&mut self, frames: &[CompleteFrame]) {
+    fn note(&mut self, frames: &[CompleteFrame], now_us: u64) {
         if let Some(last) = frames.last() {
             self.released = last.frame;
+            self.released_us = now_us;
             self.frames += frames.len() as u64;
         }
         if frames.iter().any(|frame| frame.flags & flags::KEYFRAME != 0) {
@@ -157,10 +169,16 @@ impl TrackBridge {
             && self.recovery_asked_us.is_none_or(|at| now_us.saturating_sub(at) >= RECOVERY_RETRY_US)
     }
 
+    /// Whether the newest frame's ack waits: the lane is congested and the
+    /// ack has not waited as long as one may.
+    fn holds(&self, congested: bool, now_us: u64) -> bool {
+        congested && now_us.saturating_sub(self.released_us) < ACK_HOLD_MAX_US
+    }
+
     /// Whether feedback should go now: a frame waits for its ack, recovery
     /// is wanted, or the interval passed with arrivals to report.
     pub fn due(&self, congested: bool, now_us: u64) -> bool {
-        (self.released > self.acked && !congested)
+        (self.released > self.acked && !self.holds(congested, now_us))
             || self.recovery_due(now_us)
             || self.reassembler.need_recovery()
             || (!self.arrivals.is_empty()
@@ -174,10 +192,13 @@ impl TrackBridge {
         if !self.due(congested, now_us) {
             return out;
         }
-        if congested && self.released > self.acked {
-            self.held_acks += 1;
-        } else {
-            self.acked = self.released;
+        if self.released > self.acked {
+            if self.holds(congested, now_us) {
+                self.held_acks += 1;
+            } else {
+                self.late_acks += u64::from(congested);
+                self.acked = self.released;
+            }
         }
         let asked = self.recovery_due(now_us);
         if asked {
@@ -227,7 +248,15 @@ impl TrackBridge {
             Some(at) if self.recovery => at + RECOVERY_RETRY_US,
             _ => u64::MAX,
         };
-        self.reassembler.next_expiry_us().unwrap_or(u64::MAX).min(feedback).min(recovery).max(now_us)
+        // A held ack goes when it has waited as long as one may.
+        let held = if self.released > self.acked { self.released_us + ACK_HOLD_MAX_US } else { u64::MAX };
+        self.reassembler
+            .next_expiry_us()
+            .unwrap_or(u64::MAX)
+            .min(feedback)
+            .min(recovery)
+            .min(held)
+            .max(now_us)
     }
 }
 
@@ -317,6 +346,67 @@ mod tests {
         assert!(frames.len() > 300, "{}", frames.len());
     }
 
+    /// A lane at its lowest target (a 1.5 Mbit/s link under a heavy page,
+    /// verify M3 2026-12-14: target 250 kbit/s while the Mac sent 1.2
+    /// Mbit/s): the page host's own controller must be able to follow it
+    /// down. With a higher floor of its own it keeps sending at that floor,
+    /// the path's queue never drains and the lane never leaves its floor.
+    #[test]
+    fn the_hosts_bitrate_follows_a_lane_at_its_lowest_target() {
+        let lane_floor_bps = cmux_mobile_link::media::SenderConfig::default().cc.min_bps;
+        let mut engine = MediaEngine::new(EngineConfig::page(804, 1444, 60, 1332), 0);
+        let mut bridge = TrackBridge::new();
+        let mut now = 0u64;
+        let mut request = engine.start(now);
+        let mut targets = Vec::new();
+        let mut frames = 0usize;
+        for _ in 0..2400 {
+            now += 8_333;
+            if let Some(req) = request.take() {
+                targets.push(req.target_kbps);
+                // An encoder that hits the target at 60 fps.
+                let size = (u64::from(req.target_kbps) * 1000 / 8 / 60).max(200) as usize;
+                let mut au = vec![0, 0, 0, 1, if req.force_idr { 0x65 } else { 0x41 }];
+                au.resize(size, 0x5a);
+                let out = engine
+                    .encoded(
+                        &req,
+                        Some(Encoded {
+                            access_unit: au,
+                            idr: req.force_idr,
+                            t_capture_us: now,
+                            ltr_token: None,
+                        }),
+                        now,
+                    )
+                    .unwrap();
+                for d in &out.datagrams {
+                    let (header, payload) = DatagramHeader::decode(d).unwrap();
+                    frames += bridge.on_datagram(&header, payload, d.len(), lane_floor_bps, now).len();
+                }
+                request = out.encode;
+            }
+            let feedback = bridge.feedback(false, now);
+            let mut deframer = cmux_rd_proto::StreamDeframer::default();
+            deframer.extend(&feedback);
+            while let Ok(Some((_, d))) = deframer.next_frame() {
+                let out = engine.on_datagram(&d, true, now);
+                request = request.or(out.encode);
+            }
+            let full = Rect { x: 0, y: 0, width: 804, height: 1444 };
+            request = request.or(engine.damage(0, full, now));
+            request = request.or(engine.poll(now));
+        }
+        let settled: Vec<u32> = targets[targets.len() - 60..].to_vec();
+        let mean = settled.iter().map(|&t| u64::from(t)).sum::<u64>() / settled.len() as u64;
+        let lane_kbps = lane_floor_bps / 1000;
+        assert!(
+            mean <= lane_kbps * 3 / 2,
+            "the host settled at {mean} kbit/s under a lane at {lane_kbps} kbit/s: {settled:?}"
+        );
+        assert!(frames > 300, "{frames}");
+    }
+
     /// A full window holds the ack, so the host encodes no further frame
     /// until the lane drains; a keyframe request reaches the host.
     #[test]
@@ -374,6 +464,63 @@ mod tests {
         let _ = engine.encoded(&next, None, now);
         let recovery = deliver(&mut engine, bridge.feedback(false, now), now).expect("recovery");
         assert!(recovery.force_idr);
+    }
+
+    /// A lane that stays congested (in debt after a keyframe that costs it
+    /// more than a second of its target, pair check M4 on B8, run 6): the
+    /// held ack is flow control, not loss. The host cannot tell: its tail
+    /// probe resends the unacked frame three times and then, a second after
+    /// the frame, answers with a keyframe, the largest frame there is, on a
+    /// lane that is waiting to pay for the last one. The bridge lets the
+    /// ack go before that: the host's gate still holds most of the time, and
+    /// what it encodes next is the page's coalesced damage, not a keyframe.
+    #[test]
+    fn a_held_ack_never_makes_the_host_force_a_keyframe() {
+        let mut engine = MediaEngine::new(EngineConfig::page(804, 1444, 60, 1332), 0);
+        let mut bridge = TrackBridge::new();
+        // The engine's first frame is an IDR anyway.
+        bridge.recovery = false;
+        let full = Rect { x: 0, y: 0, width: 804, height: 1444 };
+        let mut now = 0u64;
+        let mut request = engine.start(now);
+        let (mut frames, mut idrs) = (0u32, 0u32);
+        // 4 s of a page that changes all the time under a lane that is congested
+        // from its first frame on.
+        while now < 4_000_000 {
+            now += 8_333;
+            if let Some(req) = request.take() {
+                frames += 1;
+                idrs += u32::from(req.force_idr);
+                let mut au = vec![0, 0, 0, 1, if req.force_idr { 0x65 } else { 0x41 }];
+                au.resize(2_000, 0x5a);
+                let encoded =
+                    Encoded { access_unit: au, idr: req.force_idr, t_capture_us: now, ltr_token: None };
+                let out = engine.encoded(&req, Some(encoded), now).unwrap();
+                for d in &out.datagrams {
+                    let (header, payload) = DatagramHeader::decode(d).unwrap();
+                    bridge.on_datagram(&header, payload, d.len(), 1_000_000, now);
+                }
+                request = out.encode;
+            }
+            let mut deframer = cmux_rd_proto::StreamDeframer::default();
+            deframer.extend(&bridge.feedback(true, now));
+            while let Ok(Some((_, d))) = deframer.next_frame() {
+                request = request.or(engine.on_datagram(&d, true, now).encode);
+            }
+            let out = engine.tick(true, now);
+            for d in &out.datagrams {
+                let (header, payload) = DatagramHeader::decode(d).unwrap();
+                if TrackBridge::takes(&header) {
+                    bridge.on_datagram(&header, payload, d.len(), 1_000_000, now);
+                }
+            }
+            request = request.or(out.encode);
+            request = request.or(engine.damage(0, full, now));
+            request = request.or(engine.poll(now));
+        }
+        assert_eq!(idrs, 1, "the host forced {} keyframes on a held ack", idrs - 1);
+        // The gate holds: a few frames in 4 s, not 240.
+        assert!((2..=12).contains(&frames), "the host encoded {frames} frames in 4 s");
     }
 
     /// A tab takes the lane back right after it lost it: the host's newest

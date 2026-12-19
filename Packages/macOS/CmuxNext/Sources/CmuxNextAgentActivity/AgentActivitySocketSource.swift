@@ -64,7 +64,12 @@ public final class AgentActivitySocketSource: AgentActivitySource {
     private var subscription: AgentActivityLineConnection?
     private var directoryWatch: (any DispatchSourceFileSystemObject)?
     private var reconnect: Task<Void, Never>?
-    private var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(30))
+    var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(30))
+    /// How long a subscription lives past its first ok reply before its drop counts as one of a
+    /// link that held (measured at the drop, ``backoffAfterDrop(now:)``).
+    static let heldSubscriptionDuration: Duration = .seconds(10)
+    /// When the running subscription's first ok reply came (nil before it, and after its drop).
+    private var subscriptionAnsweredAt: ContinuousClock.Instant?
     private var followed: Set<String> = []
     private var lastSeq: [String: UInt64] = [:]
     private var fetching: Set<String> = []
@@ -157,6 +162,7 @@ public final class AgentActivitySocketSource: AgentActivitySource {
         lastSeq.removeAll()
         fetching.removeAll()
         backoff.reset()
+        subscriptionAnsweredAt = nil
         sink?(.sessions(machine: machine, []))
         guard next != nil else {
             sink?(.connection(machine: machine, .notStarted))
@@ -219,6 +225,7 @@ public final class AgentActivitySocketSource: AgentActivitySource {
         directoryWatch = nil
         let connection = AgentActivityLineConnection(path: config.socketPath, acceptsServer: Self.isOwnUser)
         subscription = connection
+        subscriptionAnsweredAt = nil
         connection.start(
             send: AgentActivityWire.requestLine(method: "activity_subscribe", args: ["sessions": true, "events_for": []],
                                                 authToken: config.authToken, hostAuthToken: config.hostAuthToken),
@@ -231,14 +238,19 @@ public final class AgentActivitySocketSource: AgentActivitySource {
             }
     }
 
-    private func handle(_ line: Data) {
+    /// One line of the running subscription. `now` is when it arrived (tests pass their own).
+    func handle(_ line: Data, now: ContinuousClock.Instant = .now) {
         guard let config = configuration else { return }
         guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
         guard reply["ok"] as? Bool == true, let result = reply["result"] as? [String: Any] else {
             sink?(.connection(machine: config.machine, .unreachable))
             return
         }
-        backoff.reset()
+        // A reply shows the connect worked, not that the link holds: the backoff resets at the
+        // drop of a subscription that lived (``backoffAfterDrop(now:)``), so a link that answers
+        // and drops (or overflows) right away again and again backs off instead of redialing at
+        // the initial step forever.
+        if subscriptionAnsweredAt == nil { subscriptionAnsweredAt = now }
         switch result["type"] as? String {
         case "sessions":
             let rows = result["sessions"] as? [[String: Any]] ?? []
@@ -257,13 +269,23 @@ public final class AgentActivitySocketSource: AgentActivitySource {
         subscription = nil
         sink?(.connection(machine: config.machine, FileManager.default.fileExists(atPath: config.socketPath) ? .unreachable : .notStarted))
         reconnect?.cancel()
+        let spacing = backoffAfterDrop(now: .now)
         reconnect = Task { [weak self] in
-            guard var backoff = self?.backoff else { return }
+            var backoff = spacing
             // concurrency-allow: Backoff.wait is an async sleep after a failure, not a blocking wait.
             do { try await backoff.wait(owner: "agent-activity.reconnect") } catch { return }
             self?.backoff = backoff
             self?.connect()
         }
+    }
+
+    /// The running subscription dropped at `now`: the backoff its reconnect waits with. A
+    /// subscription that lived ``heldSubscriptionDuration`` past its first ok reply held, so the
+    /// next try starts from the initial step; any other drop keeps growing the wait.
+    func backoffAfterDrop(now: ContinuousClock.Instant) -> Backoff {
+        if let since = subscriptionAnsweredAt, now - since >= Self.heldSubscriptionDuration { backoff.reset() }
+        subscriptionAnsweredAt = nil
+        return backoff
     }
 
     /// Waits for the socket's directory to change (the host creates the
