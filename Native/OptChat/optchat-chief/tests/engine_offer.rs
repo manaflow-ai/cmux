@@ -168,6 +168,17 @@ fn brain_with(
 
     let settings = Settings {
         engine_file: Some(dir.join("engine.json")),
+        codex_default_model: dir
+            .join("user-codex")
+            .is_dir()
+            .then(|| {
+                optchat_chief::codex_home::prepare_turn_codex_home(
+                    &optchat_chief::paths::Paths::new(dir),
+                    &dir.join("user-codex"),
+                )
+                .unwrap()
+            })
+            .flatten(),
         families: families
             .iter()
             .map(|(name, family)| ((*name).to_owned(), *family))
@@ -189,6 +200,89 @@ fn engine(brain: &mut Brain, request: EngineRequest) -> Value {
     let (reply, answer) = channel();
     brain.step(Input::Engine { request, reply });
     answer.recv_timeout(common::WAIT).unwrap()
+}
+
+#[test]
+fn clearing_the_codex_profile_does_not_revive_a_previous_hosts_receipt() {
+    use optchat_chief::acpmux::Family;
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("user-codex");
+    std::fs::create_dir(&profile).unwrap();
+    std::fs::write(profile.join("config.toml"), "").unwrap();
+    std::fs::write(dir.path().join("engine.json"), r#"{"harness":"codex"}"#).unwrap();
+    let traces = dir.path().join("traces");
+    std::fs::create_dir_all(&traces).unwrap();
+    let old = json!({"ev": "turn.end", "ts": 1, "harness": "codex", "model": null,
+                     "turn": "old", "served_model": "gpt-6-sol"});
+    std::fs::write(traces.join("2026-12-19.jsonl"), format!("{old}\n")).unwrap();
+    let mut brain = brain(dir.path(), &[("codex", Family::Codex)]);
+    let reset = engine(&mut brain, EngineRequest::Show);
+    assert!(reset["engine"]["served_model"].is_null());
+    assert!(reset["engine"]["model"].is_null());
+    assert_eq!(reset["recent"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn the_codex_default_follows_the_private_turn_profile_without_becoming_a_pick() {
+    use optchat_chief::acpmux::Family;
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("user-codex");
+    std::fs::create_dir(&profile).unwrap();
+    std::fs::write(profile.join("config.toml"), "model = 'gpt-6.3-astra'\n").unwrap();
+    let path = dir.path().join("engine.json");
+    std::fs::write(&path, r#"{"harness":"codex"}"#).unwrap();
+    let families = [("claude-sr", Family::Claude), ("codex", Family::Codex)];
+    let mut brain = brain(dir.path(), &families);
+    let answer = engine(&mut brain, EngineRequest::Show);
+    assert_eq!(answer["engine"]["model"], "gpt-6.3-astra");
+    assert_eq!(answer["engine"]["model_is_default"], true);
+    assert!(answer["engine"]["served_model"].is_null());
+    assert!(answer["choice"]["model"].is_null());
+    let default = answer["offered"]["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "default")
+        .unwrap();
+    assert_eq!(default["resolvedModel"], "gpt-6.3-astra");
+    assert_eq!(default["resolves_to"], "gpt-6.3-astra");
+
+    let traces = dir.path().join("traces");
+    std::fs::create_dir_all(&traces).unwrap();
+    let log = traces.join("2026-12-19.jsonl");
+    let receipt = |ts, served: Option<&str>| {
+        json!({"ev": "turn.end", "ts": ts, "harness": "codex", "model": null,
+               "turn": format!("t{ts}"), "served_model": served})
+        .to_string()
+            + "\n"
+    };
+    let old = receipt(1u64, Some("gpt-6-sol"));
+    std::fs::write(&log, &old).unwrap();
+    let restarted = engine(&mut brain, EngineRequest::Show);
+    assert_eq!(restarted["engine"]["model"], "gpt-6.3-astra");
+    assert!(restarted["engine"]["served_model"].is_null());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let current = old + &receipt(now, Some("gpt-6-sol"));
+    std::fs::write(&log, &current).unwrap();
+    let routed = engine(&mut brain, EngineRequest::Show);
+    assert_eq!(routed["engine"]["served_model"], "gpt-6-sol");
+    assert_eq!(routed["engine"]["model"], "gpt-6-sol");
+    std::fs::write(&log, current + &receipt(now + 1, None)).unwrap();
+    let missing = engine(&mut brain, EngineRequest::Show);
+    assert!(missing["engine"]["served_model"].is_null());
+    assert_eq!(missing["engine"]["model"], "gpt-6.3-astra");
+    assert_eq!(missing["recent"].as_array().unwrap().len(), 3);
+
+    std::fs::write(&path, r#"{"harness":"codex","model":"gpt-6-sol"}"#).unwrap();
+    let chosen = engine(&mut brain, EngineRequest::Show);
+    assert_eq!(chosen["engine"]["model"], "gpt-6-sol");
+    assert_eq!(chosen["engine"]["model_is_default"], false);
+    std::fs::write(&path, r#"{"harness":"claude-sr"}"#).unwrap();
+    let other = engine(&mut brain, EngineRequest::Show);
+    assert_ne!(other["engine"]["model"], "gpt-6.3-astra");
 }
 
 #[test]

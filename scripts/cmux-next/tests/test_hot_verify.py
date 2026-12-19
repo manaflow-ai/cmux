@@ -4509,5 +4509,131 @@ class HotVerifySpeedOptimizationsTest(unittest.TestCase):
             self.assertEqual(len(compiles), 1)
             self.assertEqual(list(cache.iterdir()), [b1])
 
+
+class BuildProofRecordTests(unittest.TestCase):
+    @staticmethod
+    def _png(rgb: tuple[int, int, int]) -> bytes:
+        import struct
+        import zlib
+        w, h = 4, 4
+        raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+        return (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw))
+                + chunk(b"IEND", b""))
+
+    def _verdict_module(self):
+        ci_dir = str(Path(__file__).resolve().parents[3] / "scripts" / "ci")
+        if ci_dir not in sys.path:
+            sys.path.insert(0, ci_dir)
+        import ui_proof_verdict
+        return ui_proof_verdict
+
+    def test_build_proof_record_collects_flow_after_shots_diffed_against_before(self):
+        u = self._verdict_module()
+        head = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for side, light_rgb, dark_rgb in (("before", (240, 240, 240), (20, 20, 20)),
+                                              ("after", (200, 210, 220), (60, 70, 80))):
+                (out / side).mkdir()
+                (out / side / "light.png").write_bytes(self._png(light_rgb))
+                (out / side / "dark.png").write_bytes(self._png(dark_rgb))
+            flow = out / "flow"
+            flow.mkdir()
+            for stem, after_rgb in (
+                ("transcript-before-reply", (10, 20, 30)),
+                ("transcript-streaming", (100, 110, 120)),
+                ("transcript-streaming-later", (150, 160, 170)),
+                ("transcript-reply-done", (200, 210, 220)),
+            ):
+                (flow / f"before-{stem}.png").write_bytes(self._png((10, 20, 30)))
+                (flow / f"after-{stem}.png").write_bytes(self._png(after_rgb))
+            (out / "video.mp4").write_bytes(b"mp4")
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"], "base": "b" * 40}, "app": {"commit": "c" * 40},
+                "steps": [], "errors": [], "phases": {"total": 25.0}}))
+
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["verdict"], "pass")
+            self.assertEqual(rec["visual"], {"screens": 6, "baselined": 6, "changed": 5, "video": True, "diffed": True})
+            names = [c["name"] for c in rec["captures"]]
+            self.assertEqual(names, [
+                "after/dark.png", "after/light.png",
+                "flow/after-transcript-before-reply.png",
+                "flow/after-transcript-reply-done.png",
+                "flow/after-transcript-streaming-later.png",
+                "flow/after-transcript-streaming.png",
+            ])
+            by_name = {c["name"]: c for c in rec["captures"]}
+            self.assertEqual(by_name["flow/after-transcript-before-reply.png"]["verdict"], "same")
+            self.assertEqual(by_name["flow/after-transcript-streaming.png"]["verdict"], "changed")
+            state, desc = u.verdict("web", "Visible-UI: complete", {"web-flows": rec}, ["webviews/src/NewCard.tsx"], 7)
+            self.assertEqual(state, "success", desc)
+
+            # Zero double-counting when ui_proof_verdict.build_record already includes flow/after-*.png.
+            with unittest.mock.patch.object(u, "build_record", return_value=rec):
+                rec_again = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(len(rec_again["captures"]), 6)
+            self.assertEqual(rec_again["visual"]["screens"], 6)
+
+            # A flow/after shot without a flow/before pair is recorded as "new".
+            (flow / "after-extra.png").write_bytes(self._png((1, 2, 3)))
+            rec_new = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec_new["visual"]["screens"], 7)
+            self.assertEqual({c["name"]: c["verdict"] for c in rec_new["captures"]}["flow/after-extra.png"], "new")
+
+    def test_build_proof_record_classifies_startup_control_socket_timeouts_as_infra(self):
+        u = self._verdict_module()
+        head = "a" * 40
+        for why in (
+            "LookError: settings.set appearance.theme: timed out (after 1 tries, 30.0 s)",
+            "LookError: settings.set appearance.theme: timed out (after 3 tries, 77.0 s); app launch: running True\nno output",
+            "before (NIGHTLY's copy, not the change): LookError: settings.set appearance.theme: timed out (after 2 tries, 51.0 s)",
+            "LookError: the copy's control socket: nothing within 120 s; app launch: running True\nno output from the copy",
+        ):
+            with self.subTest(why=why):
+                self.assertTrue(hv.is_control_socket_timeout_infra(u, why))
+        for why in (
+            "LookError: the copy's control socket: nothing within 120 s; app launch: running False\ncrash: Fatal error: boom",
+            "LookError: settings.set appearance.theme: timed out (after 2 tries, 51.0 s); app launch: running False",
+            'flow: flow share step 1 (open): {"error": "settings.set appearance.theme: timed out"}',
+            "step theme: text 'settings.set appearance.theme: timed out' not found",
+        ):
+            with self.subTest(why=why):
+                self.assertFalse(hv.is_control_socket_timeout_infra(u, why))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"]},
+                "errors": [
+                    "LookError: settings.set appearance.theme: timed out (after 3 tries, 77.0 s)",
+                    "flow: flow transcript-streaming: its steps never ran on the copy with the change in",
+                ],
+            }))
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["runs"][0]["result"], "error")
+            self.assertEqual(rec["runs"][0]["reason"], "infra: control socket timeout")
+            self.assertEqual(u.verdict("web", "", {"web-flows": rec}, [], 7)[0], "pending")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"]},
+                "errors": [
+                    "LookError: the copy's control socket: nothing within 120 s; app launch: running False\ncrash: Fatal error: boom",
+                ],
+            }))
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["runs"][0]["result"], "fail")
+
+
 if __name__ == "__main__":
     unittest.main()

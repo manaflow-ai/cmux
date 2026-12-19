@@ -292,7 +292,7 @@ struct PagedTabStrip: View {
             Capsule()
                 .fill(.clear)
                 .frame(width: p.highlightWidth(position: at), height: theme.metrics.stripChipHeight)
-                .glassEffect(.regular, in: .capsule)
+                .cmuxTabsGlassEffect(.regular, in: .capsule)
                 .offset(x: p.anchor - p.highlightWidth(position: at) / 2)
                 .opacity(hidesActive ? 0 : 1)
                 .allowsHitTesting(false)
