@@ -161,16 +161,16 @@ final class VideoStreamingUITests: XCTestCase {
         slider.adjust(toNormalizedSliderPosition: 0.75)
         let play = app.buttons["conversation.video.playPause"]
         if play.label == "Play" { play.tap() }
-        // Timed in the app, from the jump to the first frame past it (the HUD's seek_ms).
-        _ = waitFor(30) { (hud.value as? String ?? "").contains("seek_ms=") && !(hud.value as? String ?? "").contains("seek_ms=-1") }
-        pause(1.0)
+        // Timed here, from the drag to the player moving on past 0:29 (the 40 s demo's three
+        // quarters, less the slider's rounding).
+        let arrived = waitFor(30) { Self.playingPast(29.0, hud) }
+        let seekMs = Int(Date().timeIntervalSince(seekStart) * 1000)
         step(app, "\(name)-4-seeked")
+        print("VIDEOSTREAM-RESULT \(name)-seek ms=\(arrived ? seekMs : -1) hud=\(hud.value as? String ?? "")")
+        try require(arrived, "the video playing at 0:30 after the seek", app)
         if let seekWithinMs {
-            let value = hud.value as? String ?? ""
-            let ms = value.firstMatch(of: /seek_ms=(-?\d+)/).flatMap { Int($0.1) } ?? -1
-            try require(ms >= 0 && ms <= seekWithinMs, "a seek playing within \(seekWithinMs) ms (seek_ms=\(ms))", app)
+            try require(seekMs <= seekWithinMs, "a seek playing within \(seekWithinMs) ms (took \(seekMs) ms)", app)
         }
-        print("VIDEOSTREAM-RESULT \(name)-seek waited_s=\(String(format: "%.2f", Date().timeIntervalSince(seekStart))) hud=\(hud.value as? String ?? "")")
         result(name, hud)
     }
 
@@ -201,15 +201,25 @@ final class VideoStreamingUITests: XCTestCase {
         step(app, "\(name)-2-controls")
         let slider = app.sliders.firstMatch
         if slider.waitForExistence(timeout: 3) {
+            let seekStart = Date()
             slider.adjust(toNormalizedSliderPosition: 0.75)
-            _ = waitFor(30) { (hud.value as? String ?? "").contains("seek_ms=") && !(hud.value as? String ?? "").contains("seek_ms=-1") }
-            pause(1.0)
+            let arrived = waitFor(30) { Self.playingPast(29.0, hud) }
             step(app, "\(name)-3-seeked")
+            print("VIDEOSTREAM-RESULT \(name)-seek ms=\(arrived ? Int(Date().timeIntervalSince(seekStart) * 1000) : -1)")
+            try require(arrived, "the video playing at 0:30 after the seek", app)
         }
         result(name, hud)
     }
 
     // MARK: Helpers
+
+    /// Whether the HUD says the player is playing at or past `seconds`.
+    private static func playingPast(_ seconds: Double, _ hud: XCUIElement) -> Bool {
+        let value = hud.value as? String ?? ""
+        guard value.contains("state=playing"),
+              let time = value.firstMatch(of: /time=([0-9.]+)/).flatMap({ Double($0.1) }) else { return false }
+        return time >= seconds
+    }
 
     /// Brings the viewer's controls up (a tap toggles them, and they may already show or have
     /// faded): true once `element` is on screen and can be touched.

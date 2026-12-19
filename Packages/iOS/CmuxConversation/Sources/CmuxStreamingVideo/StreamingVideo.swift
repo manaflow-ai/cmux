@@ -224,7 +224,9 @@ enum StartTiming {
             // Its stall guard waits for its idea of enough at the new place, which over a slow link
             // was 10 s after the bytes there began to come: off again until a frame shows there.
             if watch.guardStallsOnce { player.automaticallyWaitsToMinimizeStalling = false }
-            watches[key]?.seek = (at: .now, to: seconds)
+            // A drag of the scrubber seeks many times: timed from the first of them to a frame at the last.
+            watches[key]?.seek = (at: watch.seek?.at ?? .now, to: seconds)
+            seekMs[key] = nil
             note(player, "SEEK")
             return
         }
