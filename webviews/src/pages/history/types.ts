@@ -69,7 +69,8 @@ export interface HistoryListResult {
 
 export interface HistoryChanged {
   revision: number;
-  kinds: HistoryKind[];
+  /** `renamed` marks a rename: the page reads at once, past its gap between change reads. */
+  kinds: Array<HistoryKind | "renamed">;
 }
 
 /** Canonical op names (decision ONE-CATALOG: the daemon's short wire names are aliases). */

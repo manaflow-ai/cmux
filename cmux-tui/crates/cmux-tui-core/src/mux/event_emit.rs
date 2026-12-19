@@ -108,6 +108,15 @@ impl Mux {
             // One atomic swap; wakes the freeing timer only while it has no deadline.
             self.note_launch_for_freeing();
         }
+        let renamed = matches!(
+            &event,
+            MuxEvent::TreeDelta(delta) if matches!(
+                delta.kind,
+                TreeDeltaKind::WorkspaceRenamed
+                    | TreeDeltaKind::ScreenRenamed
+                    | TreeDeltaKind::TabRenamed
+            )
+        );
         self.activity.observe(&event);
         if journal_plugin_demand_tapped() {
             self.note_journal_plugin_demand_event(&event);
@@ -116,6 +125,20 @@ impl Mux {
             self.chiefs().brains.observe(conversation);
         }
         self.subscribers.emit(event);
+        if renamed {
+            self.names_changed();
+        }
+    }
+
+    /// A workspace, screen or tab was renamed: Feed rows (their places) and the
+    /// History agent rows (their titles) read again at once. `renamed` in the
+    /// History event's kinds tells a page to skip its gap between change reads;
+    /// bursts of ordinary changes stay throttled. Nothing waits on a timer here.
+    fn names_changed(&self) {
+        if let Some(feed) = self.cloud_services().feed.get() {
+            feed.places_changed();
+        }
+        self.history.changed_renamed(self);
     }
 
     /// Output the terminal's reader read: the echo of an armed person's input (server/activity.rs). Every read
