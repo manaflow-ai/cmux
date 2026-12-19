@@ -82,12 +82,22 @@ fn keeper_present(home: &Path) -> bool {
     home.join("listeners-held.sock").exists()
 }
 
+// A moved Chief also joins the machine daemon. Only the host's own
+// socket (including its short alias) belongs to the configured home.
+fn listener_home(socket: &Path) -> PathBuf {
+    if socket == socket_path() {
+        daemon_home(socket)
+    } else {
+        resolve_home(socket, None, None)
+    }
+}
+
 /// During restart acpmux __hold-listeners owns the listen queue for 30 s
 /// without ever accepting. Like acpmux's keeper_without_daemon, check the
 /// lock before dialing. A pid can be stale or a zombie. A marker can also
 /// outlive the keeper, so it must not hide a live lock holder.
 pub(crate) fn ready(socket: &Path) -> bool {
-    let home = daemon_home(socket);
+    let home = listener_home(socket);
     if keeper_present(&home) {
         let held = std::fs::File::open(home.join("daemon.lock")).is_ok_and(|file| {
             matches!(
@@ -105,12 +115,8 @@ pub(crate) fn ready(socket: &Path) -> bool {
 /// The stopping daemon can still own its lock at EOF. Bound a handshake
 /// caught in that race so a queued initialize cannot consume the keeper's
 /// entire lifetime. Ordinary startup keeps the normal control deadline.
-pub(crate) fn initialize_wait(socket: &Path) -> Duration {
-    if keeper_present(&daemon_home(socket)) {
-        Duration::from_secs(2)
-    } else {
-        crate::rpc::CONTROL_DEADLINE
-    }
+pub(crate) fn keeper_wait(socket: &Path) -> Option<Duration> {
+    keeper_present(&listener_home(socket)).then_some(Duration::from_secs(2))
 }
 
 /// Env the daemon this process starts gets over its own (the host's pinned
@@ -412,18 +418,20 @@ pub fn home() -> PathBuf {
 }
 
 fn daemon_home(socket: &Path) -> PathBuf {
+    resolve_home(
+        socket,
+        env("ACPMUX_HOME").as_deref(),
+        env("ACPMUX_SOCKET").as_deref(),
+    )
+}
+
+fn resolve_home(socket: &Path, home: Option<&str>, configured: Option<&str>) -> PathBuf {
     let user = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| "/".into());
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
-    daemon_home_for(
-        env("ACPMUX_HOME").as_deref(),
-        env("ACPMUX_SOCKET").as_deref(),
-        socket,
-        &user,
-        uid,
-    )
+    daemon_home_for(home, configured, socket, &user, uid)
 }
 
 /// The home a started daemon gets: `ACPMUX_HOME`, else the configured

@@ -168,30 +168,47 @@ pub fn harness_family(answer: &Value, harness: &str) -> Result<Family, String> {
 /// answer, as the link starts it), on a connection of its own.
 pub fn query_harnesses(socket: &std::path::Path, log: &dyn Fn(&str)) -> Result<Value, String> {
     crate::acpmux_daemon::ensure(socket, log)?;
-    let client = crate::acpmux_peer::connect(socket, |_| {})
-        .map_err(|e| format!("connect {}: {e}", socket.display()))?;
-    let result = client
-        .request(
+    let Some(wait) = crate::acpmux_daemon::keeper_wait(socket) else {
+        return read_harnesses(socket, crate::rpc::CONTROL_DEADLINE);
+    };
+    // The old holder may stop between the readiness probe and this first
+    // connection. Only retry this read. Each attempt checks its own peer.
+    let first = read_harnesses(socket, wait);
+    if first.is_err() && crate::acpmux_daemon::await_next(socket, wait) {
+        return read_harnesses(socket, wait);
+    }
+    first
+}
+
+fn initialize(client: &RpcClient, wait: Duration) -> Result<Value, String> {
+    client
+        .request_within(
             "initialize",
             json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
+            wait,
         )
         .map_err(|e| format!("initialize: {e}"))
-        .and_then(|init| {
-            let mut answer = client
-                .request("_acpmux/harnesses", json!({}))
-                .map_err(|e| format!("harnesses: {e}"))?;
-            // What the daemon can do, for the brains (brain_home.rs `prepare`).
-            if let Some(map) = answer.as_object_mut() {
-                map.insert(
-                    DAEMON_FEATURES.to_owned(),
-                    json!({
-                        "builtinPresets": builtin_presets(&init),
-                        "brainPresets": has_feature(&init, BRAIN_PRESETS_FEATURE),
-                    }),
-                );
-            }
-            Ok(answer)
-        });
+}
+
+fn read_harnesses(socket: &Path, wait: Duration) -> Result<Value, String> {
+    let client = crate::acpmux_peer::connect(socket, |_| {})
+        .map_err(|e| format!("connect {}: {e}", socket.display()))?;
+    let result = initialize(&client, wait).and_then(|init| {
+        let mut answer = client
+            .request("_acpmux/harnesses", json!({}))
+            .map_err(|e| format!("harnesses: {e}"))?;
+        // What the daemon can do, for the brains (brain_home.rs `prepare`).
+        if let Some(map) = answer.as_object_mut() {
+            map.insert(
+                DAEMON_FEATURES.to_owned(),
+                json!({
+                    "builtinPresets": builtin_presets(&init),
+                    "brainPresets": has_feature(&init, BRAIN_PRESETS_FEATURE),
+                }),
+            );
+        }
+        Ok(answer)
+    });
     client.close();
     result
 }
@@ -873,6 +890,7 @@ impl Acpmux {
                     match this.connect_once(&sink, &*log, !linked && this.starts) {
                         Ok(closed) => {
                             linked = true;
+                            delay = Duration::from_millis(500);
                             last_error.clear();
                             let _ = closed.recv();
                             log("acpmux connection closed");
@@ -900,20 +918,26 @@ impl Acpmux {
                     sink(AgentEvent::Down);
                     // A joining link (Acpmux::joining) owns no sessions: a
                     // daemon that went away may come back, so it retries.
+                    let remaining = handoff_until.map_or(Duration::ZERO, |until| {
+                        until.saturating_duration_since(std::time::Instant::now())
+                    });
                     if linked && this.starts && !crate::acpmux_daemon::ready(&this.socket) {
                         // A handoff, not an end (cx-ebm.54): the next daemon,
                         // started by the client that handed this one off,
                         // adopted the sessions. Join it; never start one.
-                        let wait = handoff_until.map_or(Duration::ZERO, |until| {
-                            until.saturating_duration_since(std::time::Instant::now())
-                        });
-                        if crate::acpmux_daemon::await_next(&this.socket, wait) {
+                        if crate::acpmux_daemon::await_next(&this.socket, remaining) {
                             log("acpmux daemon was handed off; joining the next one");
                             continue;
                         }
                         log("acpmux daemon ended; the host does not start another");
                         sink(AgentEvent::Ended);
                         return;
+                    }
+                    // An overlap can still answer the probe and fail the
+                    // handshake. Keep checking within the prompt's window.
+                    if this.starts && !remaining.is_zero() {
+                        std::thread::sleep(remaining.min(Duration::from_millis(500)));
+                        continue;
                     }
                     if started.elapsed() > Duration::from_secs(30) {
                         delay = Duration::from_millis(500);
@@ -948,13 +972,9 @@ impl Acpmux {
         })
         .map_err(|e| format!("connect {}: {e}", self.socket.display()))?;
         let result = (|| {
-            let init = client
-                .request_within(
-                    "initialize",
-                    json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
-                    crate::acpmux_daemon::initialize_wait(&self.socket),
-                )
-                .map_err(|e| format!("initialize: {e}"))?;
+            let wait = crate::acpmux_daemon::keeper_wait(&self.socket)
+                .unwrap_or(crate::rpc::CONTROL_DEADLINE);
+            let init = initialize(&client, wait)?;
             // The watch answers with the session list: reading it again at once spent
             // the connection's second paced list (acpmux `hub/list_guard.rs`).
             let watched = whole_list(

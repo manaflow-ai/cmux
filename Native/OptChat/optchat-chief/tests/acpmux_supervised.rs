@@ -83,6 +83,55 @@ fn a_kept_listener_is_not_a_daemon_even_while_its_old_pid_exists() {
 }
 
 #[test]
+fn a_cold_harness_read_does_not_wait_out_a_stopping_daemons_lock() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::mpsc::channel;
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let _keeper = UnixListener::bind(dir.path().join("listeners-held.sock")).unwrap();
+    let lock = std::fs::File::create(dir.path().join("daemon.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(optchat_chief::acpmux::query_harnesses(&socket, &|_| {}));
+    });
+    let serve = std::thread::spawn(move || {
+        let mut queued = None;
+        let mut methods = Vec::new();
+        for incoming in listener.incoming() {
+            let mut stream = incoming.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 0 {
+                let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                line.clear();
+                let method = req["method"].as_str().unwrap();
+                methods.push(method.to_string());
+                if queued.is_none() {
+                    // The first peer remains open without answering. The
+                    // replacement accepts on a fresh connection.
+                    queued = Some(stream);
+                    break;
+                }
+                let answer = serde_json::json!({"jsonrpc":"2.0","id":req["id"],"result":{}});
+                writeln!(stream, "{answer}").unwrap();
+                if method == "_acpmux/harnesses" {
+                    return methods;
+                }
+            }
+        }
+        unreachable!()
+    });
+    rx.recv_timeout(Duration::from_secs(7)).unwrap().unwrap();
+    assert_eq!(
+        serve.join().unwrap(),
+        ["initialize", "initialize", "_acpmux/harnesses"]
+    );
+}
+
+#[test]
 fn a_supervised_host_never_spawns_and_gives_up_after_its_wait() {
     let dir = tempfile::tempdir().unwrap();
     let (bin, marker) = spawn_marker(dir.path());
