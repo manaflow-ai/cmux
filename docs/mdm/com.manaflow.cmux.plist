@@ -6973,6 +6973,8 @@
 		<dict>
 			<key>pfm_default</key>
 			<integer>14</integer>
+			<key>pfm_description</key>
+			<string>Sets the text size for messages and drafts in Chief, agent and subagent chats before zoom.</string>
 			<key>pfm_name</key>
 			<string>agentPane.display.font.size</string>
 			<key>pfm_range_max</key>
