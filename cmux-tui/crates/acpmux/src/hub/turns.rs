@@ -421,7 +421,7 @@ impl Hub {
             && running.is_none()
             && !from_agent
             && !trigger
-            && session.steering.load(Ordering::SeqCst)
+            && super::steer_end::may_steer_on_start(session)
             && after_turn.is_none()
             && !opts.no_queue;
         // Another agent's steer that queues only because no turn takes it now: none shows yet, or

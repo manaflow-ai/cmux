@@ -153,7 +153,7 @@ import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
-import { commandReturnSteers, followUpSteers, returnQueues } from "./followUpMode";
+import { followUpSteers, returnQueues, steersBeforeSummary, commandReturnSteers } from "./followUpMode";
 import { useMenuPressGuard } from "./menuPressGuard";
 import { setScrollToBottomOnSend, useComposerSettings } from "./composerSettings";
 import { lookRowInBox } from "./composerLook";
@@ -2631,19 +2631,23 @@ function ComposerFrame({
   const queues = !shell && snapshot.isWorking && remote.canSend && !blockSend && !blocked?.reason;
   // An agent that steers takes Return into the running turn at its current step's end; ⌘Return queues for after the turn (Claude's keys, Leo 2026-10-20). Attachments go along, so staged files alone can steer. An agent that cannot steer queues on both keys.
   // The agent's own slash commands always queue (cliOnlyCommands.ts): they run as their own turn, never a steer.
+  const steeringUnknown = !snapshot.summary;
   const steers =
     queues &&
-    snapshot.summary?.steering === true &&
+    (snapshot.summary?.steering === true || steeringUnknown) &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
   // Annotations alone are a prompt too (annotations/annotationModel.ts): they steer as words do.
   const returnSteers = steers && (!facts.empty || attachments.length > 0 || annotationDraft.annotations.length > 0);
   // Queueing off (ChatGPT's and Codex's "Turn off queueing", queueing.ts): ⌘Return and Send steer too. An agent that cannot steer still runs it after the turn.
   const steersAlways = steers && !queueing;
   // Before the pane hears a turn runs (another agent's message, a trigger or automatic retry), a send still goes as a steer to an agent that steers: acpmux steers into a running turn or starts one, so Return never waits behind an unseen turn (Leo, 2026-11-05: "hey what the is my thing auto queuing rn?").
+  // While a new chat is still starting (`!snapshot.summary`), `summary.steering` has not arrived yet:
+  // in steer mode (or with queueing off), Return keeps steer intent so a rapid follow-up steers once
+  // the chat starts instead of sitting in the queue behind a later steer.
   const steersUnseen =
     !shell &&
     !snapshot.isWorking &&
-    snapshot.summary?.steering === true &&
+    (snapshot.summary?.steering === true || (steeringUnknown && steersBeforeSummary(followUpMode, queueing))) &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
   const queuedAhead = running && !snapshot.summary?.queuePaused && ownQueue(turnQueue ?? snapshot.queue).length > 0;
   const followUp = { returnSteers, steersAlways, steersUnseen, queuedAhead };

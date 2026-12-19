@@ -13110,6 +13110,20 @@ export class AcpmuxDirectClient {
     return this.host.harness;
   }
 
+  /// Steering capability, harness, and available commands of the selected session, read when a
+  /// deferred or starting send drains so non-steering harnesses and Claude slash commands queue cleanly.
+  get deferredSteerTarget(): {
+    steering?: boolean;
+    harness?: string;
+    commands: readonly SlashCommand[];
+  } {
+    return {
+      steering: this.summary?.steering,
+      harness: this.summary?.harness ?? this.host.harness,
+      commands: this.commands,
+    };
+  }
+
   async ensureSession(keepHold?: { key?: number }): Promise<string | undefined> {
     if (this.missingSession && !this.selectedSessionId) throw new Error(translate("error.notOpen"));
     // Never misroute a refused start to the prior chat or default harness.
