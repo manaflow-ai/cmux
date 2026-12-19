@@ -22,6 +22,13 @@ public nonisolated enum TabDragGeometry {
         return CGRect(x: x, y: slot.minY, width: slot.width, height: slot.height)
     }
 
+    /// The tab image rect `tab` centered on a drop target's highlight (`target`; nil: where it is): where the card of
+    /// a drop that is not on a strip's slot lands.
+    public static func centered(_ tab: CGRect, on target: CGRect?) -> CGRect {
+        let target = target ?? tab
+        return CGRect(x: target.midX - tab.width / 2, y: target.midY - tab.height / 2, width: tab.width, height: tab.height)
+    }
+
     /// Frame for a torn-off window so its tab strip lands under the pointer:
     /// `tabOffset` is the dragged tab's top-left relative to its source
     /// window's top-left (x right, y down). Kept inside `visible`.
