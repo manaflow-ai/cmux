@@ -32,13 +32,23 @@ mkdir -p "$work/bin" "$work/tui" "$work/state"
 echo "old (Mac host): $(git -C "$old" rev-parse HEAD)"
 echo "head (phone link): $(git -C "$head" rev-parse HEAD)"
 
+# Default to dev profile with debuginfo=0: this is a 2-second loopback protocol handshake check, and compiling
+# cmux-mobile-host twice in --release took ~5 minutes (246 s + 57 s on PR #86824) vs ~70-85 s cold (or ~15-25 s warm)
+# in dev. Set PAIR_SKEW_PROFILE=release to force a release build.
+profile="${PAIR_SKEW_PROFILE:-dev}"
+case "$profile" in
+  dev) out_dir=debug ;;
+  *) out_dir="$profile" ;;
+esac
+export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
+
 # One target dir: the two trees share most dependencies, so the second build is mostly cached.
-(cd "$old/cmux-next-ios/rust" && CARGO_TARGET_DIR=$target cargo build --release -p cmux-mobile-host \
+(cd "$old/cmux-next-ios/rust" && CARGO_TARGET_DIR="$target" cargo build --profile "$profile" -p cmux-mobile-host \
   --bin cmux-mobile-host --bin cmux-mobile-stub-tui)
-cp "$target/release/cmux-mobile-host" "$target/release/cmux-mobile-stub-tui" "$work/bin/"
-(cd "$head/cmux-next-ios/rust" && CARGO_TARGET_DIR=$target cargo build --release -p cmux-mobile-host \
+cp "$target/$out_dir/cmux-mobile-host" "$target/$out_dir/cmux-mobile-stub-tui" "$work/bin/"
+(cd "$head/cmux-next-ios/rust" && CARGO_TARGET_DIR="$target" cargo build --profile "$profile" -p cmux-mobile-host \
   --features fake-backend --bin cmux-mobile-dial --bin cmux-mobile-fake-backend)
-cp "$target/release/cmux-mobile-dial" "$target/release/cmux-mobile-fake-backend" "$work/bin/"
+cp "$target/$out_dir/cmux-mobile-dial" "$target/$out_dir/cmux-mobile-fake-backend" "$work/bin/"
 
 port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 url="http://127.0.0.1:$port"

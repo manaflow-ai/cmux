@@ -761,3 +761,4 @@ tests/test_ios_sim_compilation_cache.py
 tests/test_ci_change_areas.py
 tests/test_cmux_next_fast_gates.py
 tests/test_script_readers_are_guards.py
+tests/test_ci_ios_link_ffi_route.py

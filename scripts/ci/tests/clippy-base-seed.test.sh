@@ -44,7 +44,8 @@ check "cold target restores the deps entry, the ws delta, then applies" \
   '[[ "$(grep -c "^r2 restore" "$log")" == 2 && "$(grep -c "^delta apply" "$log")" == 1 ]]'
 check "restore's exit prints no shell error (its EXIT trap outlived the function's locals)" \
   '! grep -q "unbound variable" "$work/cold.err"'
-check "the deps key carries the 16-hex input hash" 'grep -Eq "seed-deps-v2-[0-9a-f]{16} " "$log"'
+check "the deps key carries the 8-hex env-id and 16-hex input hash" 'grep -Eq "seed-deps-v2-[0-9a-f]{8}-[0-9a-f]{16} cmux-tui-clippy-seed-deps-v2-[0-9a-f]{8}-$" "$log"'
+check "restore never falls back to the unscoped v2- prefix across different CARGO_HOME" '! grep -Eq "cmux-tui-clippy-seed-(deps|ws)-v2-( |$)" "$log"'
 
 : > "$log"; FAKE_R2_RENDEZVOUS=1 run "$work/parallel" >/dev/null 2>&1
 check "the workspace restore starts during the dependency restore and both finish before apply" \
@@ -92,7 +93,7 @@ check "a miss is not fatal" '[[ $rc == 0 ]]'
 
 : > "$log"; CARGO_HOME="$work/runner-cargo" CMUX_CLIPPY_SEED_CARGO_HOME="$work/fleet-cargo" bash "$work/repo/scripts/ci/clippy-base-seed.sh" restore "$work/cold4" >/dev/null 2>&1; rc=$?
 check "another CARGO_HOME than the seed's skips the restore" '[[ $rc == 0 && ! -s "$log" ]]'
-check "cargo-home defaults to a path inside the checkout, one string for writer and reader on every pool runner" '[[ "$(env -u CMUX_CLIPPY_SEED_CARGO_HOME bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == "$work/repo/.build/clippy-seed-cargo-home" ]]'
+check "cargo-home defaults to a fixed checkout-independent path across elastic and container runners" '[[ "$(env -u CMUX_CLIPPY_SEED_CARGO_HOME bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == "/var/tmp/cmux-clippy-seed-cargo-home" ]]'
 check "cargo-home prints the seed's CARGO_HOME" '[[ "$(CMUX_CLIPPY_SEED_CARGO_HOME=/x/cargo bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == /x/cargo ]]'
 
 # A seed built under another CARGO_HOME rebuilds every registry crate for its readers (PathToSourceChanged), so the
@@ -103,7 +104,9 @@ check "inputs ignore a trailing slash on CARGO_HOME" '[[ "$(inputs /srv/cargo)" 
 rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
 check "an unset CARGO_HOME keys as HOME/.cargo" '[[ "$(env -u CARGO_HOME HOME=/h RUSTUP_HOME="$rustup_home" bash "$work/repo/scripts/ci/clippy-base-seed.sh" inputs)" == "$(inputs /h/.cargo)" ]]'
 : > "$log"; run "$work/cold5" >/dev/null 2>&1
-check "restore asks for the deps key of its own CARGO_HOME" 'grep -q "seed-deps-v2-$(inputs "$work/fleet-cargo") " "$log"'
+env_id() { CARGO_HOME="$1" bash "$work/repo/scripts/ci/clippy-base-seed.sh" env-id; }
+check "env-id differs by CARGO_HOME" '[[ "$(env_id /srv/cargo)" != "$(env_id /home/runner/.cargo)" ]]'
+check "restore asks for the env-id scoped deps key of its own CARGO_HOME" 'grep -q "seed-deps-v2-$(env_id "$work/fleet-cargo")-$(inputs "$work/fleet-cargo") cmux-tui-clippy-seed-deps-v2-$(env_id "$work/fleet-cargo")-" "$log"'
 
 # The seed workflow saves nothing when its build ran under another CARGO_HOME than the seed's.
 wf="$src/.github/workflows/cmux-tui-clippy-seed.yml"

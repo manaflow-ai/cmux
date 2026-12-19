@@ -80,7 +80,23 @@ class Reach(unittest.TestCase):
         culprits = ["cmux-tui/crates/cmux-braid-path/src/race.rs",                 # #59215 RacePolicy
                     "cmux-tui/Cargo.toml", "cmux-tui/rust-toolchain.toml"]
         self.assertEqual(reach_mod.reached(paths, culprits), culprits)
-        self.assertEqual(reach_mod.reached(paths, ["webviews/src/app.ts", "Packages/macOS/CmuxNext/Package.swift"]), [])
+        self.assertEqual(
+            reach_mod.reached(
+                paths,
+                [
+                    "webviews/src/app.ts",
+                    "Packages/macOS/CmuxNext/Package.swift",
+                    "cmux-tui/crates/acpmux/src/hub/steer_end.rs",
+                    "cmux-tui/crates/cmux-customize/src/library.rs",
+                    "cmux-tui/crates/cmux-tui/src/main.rs",
+                ],
+            ),
+            [],
+        )
+        self.assertEqual(
+            reach_mod.reached(paths, ["cmux-tui/vendor/smoltcp/src/lib.rs"]),
+            ["cmux-tui/vendor/smoltcp/src/lib.rs"],
+        )
 
     def test_a_crate_reached_through_another_crates_path_dependency(self):
         with tempfile.TemporaryDirectory() as tmp:

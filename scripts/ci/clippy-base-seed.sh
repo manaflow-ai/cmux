@@ -34,14 +34,15 @@ set -uo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 here="$repo/scripts/ci"
 mode="${1:-}"
-# The CARGO_HOME the seed is built and read under: inside the checkout, so every pool runner can create it. It was the
-# build-fleet worker's /srv/cmux-ci/cache/cargo, which a cmux-runner-pool slot cannot write: the seed writer on such a
-# slot built under /home/runner/.cargo (workflow warning "is not writable here") while a reader on a slot where /srv was
-# writable built under /srv, and a reader on one where it was not skipped the seed. Either way Cargo saw every registry
-# crate "dirty: PathToSourceChanged" and the fast-gates cmux-tui compile rebuilt 834 units from serde_core up, to its
-# 25-minute limit (jobs 141577308359, 141584831249). A checkout path is one string on every pool runner (the target
-# dir, which holds path crates, already depends on that). CMUX_CLIPPY_SEED_CARGO_HOME overrides it.
-seed_cargo_home="${CMUX_CLIPPY_SEED_CARGO_HOME:-$repo/.build/clippy-seed-cargo-home}"
+# The CARGO_HOME the seed is built and read under: a fixed, checkout-independent path under /var/tmp so every elastic
+# runner slot (/cache/work/elastic/w1..w32/work/cmux/cmux), container runner (/home/runner/work/cmux/cmux), and pool
+# runner shares one exact CARGO_HOME string. Previously this was $repo/.build/clippy-seed-cargo-home, which differed
+# across every elastic slot (e.g. w18 writer vs w23 reader): Cargo fingerprinted every registry crate by its absolute
+# $CARGO_HOME/registry/src path ("dirty: PathToSourceChanged"), invalidating all ~849 units after a 160 s restore and
+# forcing a 15-minute cold rebuild on PR #86795 (job 155670197192) and a 35-minute cold rebuild on the seed writer
+# itself (job 155689016900). Workspace path crates and OUT_DIR are fingerprinted relatively by Cargo, so with one
+# fixed CARGO_HOME, seeds hit cleanly across different checkout paths. CMUX_CLIPPY_SEED_CARGO_HOME overrides it.
+seed_cargo_home="${CMUX_CLIPPY_SEED_CARGO_HOME:-/var/tmp/cmux-clippy-seed-cargo-home}"
 
 # A box with several runner users (the Hetzner pool: runner, runner2..runner16, skills/infra/linux-runner-pool/pool.sh)
 # shares one /srv. The old step made the path with sudo and chowned it to the first slot's user, so every other slot
@@ -57,6 +58,15 @@ prepare_cargo_home() {
   if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx -- "$group"; then g="$group"; fi
   share() {
     [[ -n "$g" ]] || return 0
+    # Try without sudo first: elastic runners own $want as the runner user and do not allow passwordless sudo.
+    if chgrp -R "$g" "$want" 2>/dev/null && chmod -R g+rwX "$want" 2>/dev/null \
+        && find "$want" -type d -exec chmod g+s {} + 2>/dev/null; then
+      if command -v setfacl >/dev/null 2>&1; then
+        setfacl -R -d -m "g::rwX,m::rwX" "$want" 2>/dev/null || true
+      fi
+      return 0
+    fi
+    if (( ${#sudo[@]} == 0 )); then return 1; fi
     "${sudo[@]}" chgrp -R "$g" "$want" && "${sudo[@]}" chmod -R g+rwX "$want" \
       && "${sudo[@]}" find "$want" -type d -exec chmod g+s {} + || return 1
     if command -v setfacl >/dev/null 2>&1; then
@@ -64,7 +74,7 @@ prepare_cargo_home() {
     fi
   }
   if [[ ! -e "$want" ]]; then
-    if mkdir -p "$want" 2>/dev/null || "${sudo[@]}" install -d -o "$(id -u)" -g "$(id -g)" "$want" 2>/dev/null; then
+    if mkdir -p "$want" 2>/dev/null || { (( ${#sudo[@]} > 0 )) && "${sudo[@]}" install -d -o "$(id -u)" -g "$(id -g)" "$want" 2>/dev/null; }; then
       share || true
     fi
   else
@@ -82,6 +92,13 @@ prepare_cargo_home() {
 # seed built under another CARGO_HOME is a full rebuild for its readers. The 8d6cb478 seed was built under
 # /home/runner/.cargo (the prepare step found the seed's CARGO_HOME not writable) yet saved under the shared key, and
 # its fleet readers rebuilt 559 units each. Keyed by CARGO_HOME, such a seed is a clean miss, never a poisoned hit.
+# The 8-hex key of CARGO_HOME + rustc + cargo: prefix fallbacks stay inside one env-id so a reader never wastes
+# minutes restoring a seed built under a different CARGO_HOME or rustc version (which would recheck every crate).
+seed_env_id() {
+  local home="${CARGO_HOME:-${HOME:-}/.cargo}"
+  { printf 'CARGO_HOME=%s\n' "${home%/}"; rustc -Vv; cargo -V; } | sha256sum | cut -c1-8
+}
+
 seed_inputs() {
   local home="${CARGO_HOME:-${HOME:-}/.cargo}"
   { printf 'CARGO_HOME=%s\n' "${home%/}"
@@ -109,7 +126,7 @@ sweep_stale_overlays() {
 }
 
 restore() {
-  local target="${1:-}" start=$SECONDS inputs overlay stamp
+  local target="${1:-}" start=$SECONDS env_id inputs overlay stamp
   [[ -n "$target" ]] || { echo "usage: $0 restore TARGET" >&2; return 2; }
   if [[ "${CMUX_CLIPPY_BASE_SEED:-}" == off ]]; then echo "clippy base seed: off"; return 0; fi
   if target_is_warm "$target"; then echo "clippy base seed: skipped, $target already holds a build (a reused slot)"; return 0; fi
@@ -121,6 +138,7 @@ restore() {
   export CI_CACHE_R2_PUBLIC_URL="${CI_CACHE_R2_PUBLIC_URL:-https://ci-cache-next.cmux.com}"
   # The writer is a Linux X64 runner; a fleet step has no RUNNER_OS or RUNNER_ARCH.
   export CI_CACHE_R2_NAMESPACE="${CI_CACHE_R2_NAMESPACE:-Linux-X64}"
+  env_id="$(seed_env_id)" || { echo "clippy base seed: miss (no env-id: $?)"; return 0; }
   inputs="$(seed_inputs)" || { echo "clippy base seed: miss (no key: $?)"; return 0; }
   # The overlay holds a whole workspace delta (11-13 GB). It was never removed: one Linux host's runner2 tmp held two,
   # 24 GB together, while the host sat at 91-100% full (2026-11-30). It goes on every exit now, a killed run's
@@ -144,12 +162,23 @@ restore() {
   # Each archive has its own destination. Wait for both before applying the overlay.
   # Keep these as direct children so r2-cache can detect if this restore was killed.
   local deps_pid overlay_pid
-  GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" &
+  # Prefix fallbacks are strictly scoped to $env_id (CARGO_HOME + rustc + cargo). Never fall back to the bare
+  # v2- prefix: restoring a seed from another CARGO_HOME takes ~160 s and invalidates every crate in Cargo.
+  GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$env_id-$inputs" "cmux-tui-clippy-seed-deps-v2-$env_id-" &
   deps_pid=$!
-  GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-" &
+  GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$env_id-$inputs-" "cmux-tui-clippy-seed-ws-v2-$env_id-$inputs-" "cmux-tui-clippy-seed-ws-v2-$env_id-" &
   overlay_pid=$!
   wait "$deps_pid" || echo "clippy base seed: dependency entry not restored"
   wait "$overlay_pid" || echo "clippy base seed: workspace delta not restored"
+  # Legacy exact-only fallback (v2-$inputs, no bare v2- prefix) bridges runs before the writer publishes $env_id keys.
+  if [[ -z "$(find "$target" -mindepth 1 -print -quit 2>/dev/null)" && -z "$(find "$overlay" -mindepth 1 -print -quit 2>/dev/null)" ]]; then
+    GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" &
+    deps_pid=$!
+    GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" &
+    overlay_pid=$!
+    wait "$deps_pid" || echo "clippy base seed: dependency entry not restored"
+    wait "$overlay_pid" || echo "clippy base seed: workspace delta not restored"
+  fi
   # x86_64-unknown-linux-gnu as the clippy job's warm target: libghostty-vt is built for baseline x86-64 (CMUX_GHOSTTY_VT_ZIG_CPU).
   local delta=""
   if [[ -n "$(find "$overlay" -mindepth 1 -print -quit 2>/dev/null)" ]] \
@@ -217,10 +246,11 @@ verdict() {
 }
 
 case "$mode" in
+  env-id) seed_env_id ;;
   inputs) seed_inputs ;;
   cargo-home) echo "$seed_cargo_home" ;;
   cargo-home-prepare) prepare_cargo_home ;;
   restore) shift; restore "$@" ;;
   verdict) shift; verdict "$@" ;;
-  *) echo "usage: $0 inputs | cargo-home | cargo-home-prepare | restore TARGET | verdict DIR BASE" >&2; exit 2 ;;
+  *) echo "usage: $0 env-id | inputs | cargo-home | cargo-home-prepare | restore TARGET | verdict DIR BASE" >&2; exit 2 ;;
 esac

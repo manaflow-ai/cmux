@@ -65,7 +65,6 @@ tests/test_ci_ios_conventions_diff.py
 tests/test_ci_ios_fast_verdict.py
 tests/test_ci_ios_kit_base_red.py
 tests/test_ci_ios_link_ffi_inputs_key.py
-tests/test_ci_ios_link_ffi_route.py
 tests/test_ci_ios_loading_placeholders.py
 tests/test_ci_ios_presence_claims.py
 tests/test_ci_job_inputs.py

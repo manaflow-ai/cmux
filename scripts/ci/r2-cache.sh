@@ -258,8 +258,127 @@ unpack() { # <extension> <archive> <into>
   fi
 }
 
+# Shared per-host cargo registries (clippy-base-seed, ios-link-ffi) are read concurrently by sibling elastic slots,
+# so a restore must never rename away or delete the live directory: serialize under a lock, skip if already present,
+# and merge missing files atomically via hardlink/non-clobbering copy without touching existing files or mtimes.
+is_shared_registry_dir() {
+  if [[ "${CI_CACHE_R2_MERGE_RESTORE:-}" == "1" ]]; then return 0; fi
+  case "${dir%/}" in
+    */cmux-clippy-seed-cargo-home/registry|*/cmux-ios-ffi-cargo-home/registry) return 0 ;;
+  esac
+  return 1
+}
+
+merge_tree_non_clobber() { # <from> <to>: atomically add missing files without overwriting or bumping existing mtimes
+  python3 -I - "$1" "$2" <<'PY_MERGE'
+import errno, os, shutil, sys, tempfile
+
+src_root, dst_root = sys.argv[1], sys.argv[2]
+os.makedirs(dst_root, exist_ok=True)
+for dirpath, dirnames, filenames in os.walk(src_root):
+    rel = os.path.relpath(dirpath, src_root)
+    dst_dir = dst_root if rel == "." else os.path.join(dst_root, rel)
+    os.makedirs(dst_dir, exist_ok=True)
+    for name in filenames:
+        src = os.path.join(dirpath, name)
+        dst = os.path.join(dst_dir, name)
+        if os.path.lexists(dst):
+            continue
+        try:
+            if os.path.islink(src):
+                os.symlink(os.readlink(src), dst)
+            else:
+                os.link(src, dst)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            if exc.errno not in (errno.EXDEV, errno.EPERM, errno.EMLINK):
+                raise
+            fd, tmp = tempfile.mkstemp(prefix=".r2-merge.", dir=dst_dir)
+            os.close(fd)
+            try:
+                shutil.copy2(src, tmp)
+                try:
+                    os.link(tmp, dst)
+                except FileExistsError:
+                    pass
+            finally:
+                try:
+                    os.unlink(tmp)
+                except FileNotFoundError:
+                    pass
+PY_MERGE
+}
+
+restore_key_merge() { # <key>; non-destructive locked merge restore into shared $dir
+  local candidate="$1" parent stamp lock_file work extension staging
+  parent="$(dirname "${dir%/}")"
+  mkdir -p "$parent" "$dir"
+  stamp="$parent/.cmux-registry-restored"
+  lock_file="$parent/.cmux-registry-restore.lock"
+
+  _do_merge_restore() {
+    if [[ -f "$stamp" ]] && [[ "$(head -c 512 "$stamp" 2>/dev/null | tr -d '[:space:]')" == "$candidate" ]]         && [[ -n "$(find "$dir" -mindepth 1 -print -quit 2>/dev/null)" ]]; then
+      echo "r2-cache: shared registry already holds $candidate; skipped"
+      return 0
+    fi
+    work="$(mktemp -d)"
+    for extension in tar.zst tar.gz; do
+      if [[ "$extension" == "tar.zst" ]] && ! command -v zstd >/dev/null 2>&1; then
+        continue
+      fi
+      if fetch "$namespace/objects/$candidate.$extension" "$work/archive" 2>/dev/null; then
+        staging="$(mktemp -d "${dir%/}.r2-merge.XXXXXX")"
+        if unpack "$extension" "$work/archive" "$staging"; then
+          if ! step_alive; then
+            rm -rf "$staging" "$work"
+            echo "r2-cache: step ended before $candidate.$extension unpacked; left $dir as it was" >&2
+            return 1
+          fi
+          if merge_tree_non_clobber "$staging" "$dir"; then
+            printf '%s\n' "$candidate" > "$stamp.tmp.$$" && mv -f "$stamp.tmp.$$" "$stamp" || rm -f "$stamp.tmp.$$"
+            rm -rf "$staging" "$work"
+            return 0
+          fi
+        else
+          host_drop "$namespace/objects/$candidate.$extension"
+          echo "r2-cache: could not unpack $candidate.$extension"
+        fi
+        rm -rf "$staging"
+      fi
+    done
+    rm -rf "$work"
+    return 1
+  }
+
+  if command -v flock >/dev/null 2>&1; then
+    (
+      flock -x -w 180 9 || { echo "r2-cache: timed out waiting for shared registry lock $lock_file" >&2; exit 1; }
+      _do_merge_restore
+    ) 9>"$lock_file"
+    return $?
+  fi
+  local lock_dir="$lock_file.d" waited=0
+  while ! mkdir "$lock_dir" 2>/dev/null; do
+    if (( waited >= 180 )); then
+      echo "r2-cache: timed out waiting for shared registry lock $lock_dir" >&2
+      return 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  local rc=0
+  _do_merge_restore || rc=$?
+  rmdir "$lock_dir" 2>/dev/null || true
+  return "$rc"
+}
+
 restore_key() { # <key>; returns 0 when the directory was restored
   local candidate="$1" work extension target
+  if is_shared_registry_dir; then
+    restore_key_merge "$candidate"
+    return $?
+  fi
   # nightly_build_state.py links workspace cache paths to a persistent runner
   # directory. Preserve that link and its populated contents: replacing it
   # would silently move a multi-GiB cache back into the ephemeral workspace.
