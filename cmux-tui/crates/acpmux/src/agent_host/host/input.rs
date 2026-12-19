@@ -181,7 +181,7 @@ impl State {
         };
         if !crate::sidecar_census::clear_for_interrupt(
             pid,
-            self.spec.orphan_exit.clone(),
+            &self.spec,
             self.orphan.given_servers.clone(),
             left,
         )

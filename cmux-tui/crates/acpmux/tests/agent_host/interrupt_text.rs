@@ -449,3 +449,78 @@ for line in sys.stdin:
     assert!(!early, "cancel got ahead of an undelivered approval");
     assert!(delivered, "the answer was delivered but the step remained protected");
 }
+
+/// The session advertises one stdio server. An idle server is not
+/// in-flight work. A job the server started is, even with no ACP tool.
+async fn server_at_yield(idle: bool, job: bool) {
+    let dir = scratch("ur");
+    let mut launch = spec(&dir, "s-y");
+    if idle {
+        launch.orphan_exit = Some(agent_host::OrphanExit {
+            idle_ms: 60000,
+            servers: Vec::new(),
+            path: "/bin:/usr/bin".into(),
+            cwd: dir.clone(),
+        });
+    }
+    launch.args = vec!["-c".into(), r#"
+import json, subprocess, sys
+for line in sys.stdin:
+    m=json.loads(line)
+    if m.get("method")=="session/new":
+        server=m["params"]["mcpServers"][0]
+        child=subprocess.Popen([server["command"],*server["args"]],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE)
+        assert child.stdout.readline()==b"ready\n"
+        print(json.dumps({"jsonrpc":"2.0","id":m["id"],"result":{"sessionId":"s-y"}}),flush=True)
+    if m.get("method")=="session/prompt":
+        update={"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"live"}}
+        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-y","update":update}}),flush=True)
+"#.into()];
+    std::fs::write(
+        dir.join("server.py"),
+        r#"
+import subprocess,sys,time
+if sys.argv[1]=="true":
+    child=subprocess.Popen(["/bin/sh","-c","sleep 120; :"])
+print("ready",flush=True)
+time.sleep(120)
+"#,
+    )
+    .unwrap();
+    let record = link::spawn(&launcher(), &launch).await.unwrap();
+    let lock = live_lock(&dir, &record);
+    let (link, _) = connected(&record, 0).await;
+    let mut logged = 0;
+    let server = json!({"name":"example","command":"python3","args":["./server.py",job.to_string()],"env":[]});
+    request(&link, 1, "session/new", json!({"cwd":dir,"mcpServers":[server]})).await;
+    read_until(&link, &mut logged, |e| is_response(e, 1)).await;
+    request(
+        &link,
+        2,
+        "session/prompt",
+        json!({"sessionId":"s-y","prompt":[{"type":"text","text":"hello"}]}),
+    )
+    .await;
+    read_until(&link, &mut logged, |e| chunk_text(e).as_deref() == Some("live")).await;
+    let accepted = link
+        .interrupt_text("s-y".into(), "yield".into(), logged, Duration::from_secs(5))
+        .await
+        .unwrap();
+    link.terminate(Duration::from_millis(500)).await.unwrap();
+    read_until(&link, &mut logged, |e| matches!(e, Entry::Exit { .. })).await;
+    wait_dead(lock).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(accepted, !job, "idle hibernation={idle}, child job={job}");
+}
+
+#[tokio::test]
+async fn a_text_interrupt_checks_active_mcp_work_without_hibernation() {
+    server_at_yield(false, true).await;
+    server_at_yield(false, false).await;
+}
+
+#[tokio::test]
+async fn a_text_interrupt_checks_active_mcp_work_with_hibernation() {
+    server_at_yield(true, true).await;
+    server_at_yield(true, false).await;
+}

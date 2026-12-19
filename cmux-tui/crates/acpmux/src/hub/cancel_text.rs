@@ -89,10 +89,7 @@ impl Hub {
                     .is_ok_and(|stop| stop.as_deref() != Some(&turn.turn_id))
                 || !session.queue.try_lock().is_ok_and(|q| q.is_empty())
                 || !session.work_below_since.try_lock().is_ok_and(|since| *since == 0)
-                || !tools.is_empty()
-                // Also covers tools tapped between folding the adoption
-                // checkpoint and installing the recovered TurnInfo.
-                || live.values().any(|before| *before >= turn.turn_seq)
+                || !Self::text_tools_clear(&tools, &live, turn.turn_seq)
                 || subagents.running_count() != 0
                 || turn.doing.tool_in_flight()
                 || session.agent_requests.load(SeqCst) > 0
@@ -118,5 +115,15 @@ impl Hub {
         // The ordered outbound tap records the cause before even an
         // immediate response. There is no state to mutate after the ack.
         Ok(())
+    }
+
+    /// A command can reach the tap before publication, or land after the
+    /// recovery fold but before installation of the adopted turn.
+    pub(in crate::hub) fn text_tools_clear(
+        open: &std::collections::HashSet<String>,
+        live: &std::collections::HashMap<String, u64>,
+        turn_seq: u64,
+    ) -> bool {
+        open.is_empty() && !live.values().any(|before| *before >= turn_seq)
     }
 }

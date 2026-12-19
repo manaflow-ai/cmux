@@ -142,6 +142,10 @@ pub struct SpawnSpec {
     /// None: never (a daemon whose idle hibernation is off, or one that predates it).
     #[serde(default)]
     pub orphan_exit: Option<OrphanExit>,
+    /// Launch-time MCP configs for conditional interruption when
+    /// hibernation is off. Otherwise orphan_exit carries the snapshot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interrupt_servers: Vec<crate::sidecar_census::Sidecar>,
     /// The `agents.promptSuggestions` MDM or the team policy forces, as the daemon holds it when it
     /// starts this host (`claude_stdio::prompt_suggestions::managed`): the host is its own process,
     /// so without it a forced value never reached the translator it builds. None: nothing forced

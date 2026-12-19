@@ -438,6 +438,14 @@ async fn text_takeover_refuses_incomplete_replay_and_a_tool_waiting_for_publicat
     .await
     .unwrap();
     let count = s.cancels.load(SeqCst);
+    let clear = || {
+        Hub::text_tools_clear(
+            &s.open_tools.lock().unwrap(),
+            &s.unclosed_tools.lock().unwrap(),
+            s.turn().unwrap().turn_seq,
+        )
+    };
+    assert!(clear());
     let adopting = s.spawn_lock.lock().await;
     let held = hub.interrupt_text(&s, Hub::revision(&s)).await;
     drop(adopting);
@@ -447,14 +455,17 @@ async fn text_takeover_refuses_incomplete_replay_and_a_tool_waiting_for_publicat
     s.unclosed_tools.lock().unwrap().insert("after-fold".to_owned(), revision);
     assert!(s.open_tools.lock().unwrap().is_empty());
     assert!(!s.turn().unwrap().doing.tool_in_flight());
+    assert!(!clear(), "the recovery gap alone must block a yield");
     let replay = hub.interrupt_text(&s, Hub::revision(&s)).await;
     assert!(replay.is_err(), "interrupted the post-fold command");
     s.unclosed_tools.lock().unwrap().remove("after-fold");
+    assert!(clear());
     // At the same point as the agent reader in tap, before append and
     // before the inbound loop has updated TurnInfo.
     hub.note_tool_update(&s,&json!({"sessionUpdate":"tool_call","toolCallId":"prelog","kind":"execute","status":"in_progress"}));
     assert!(s.open_tools.lock().unwrap().contains("prelog"));
     assert!(!s.turn().unwrap().doing.tool_in_flight());
+    assert!(!clear(), "a tapped command alone must block a yield");
     let unread = hub.interrupt_text(&s, Hub::revision(&s)).await;
     assert!(held.is_err() && replay.is_err() && unread.is_err(), "{held:?} {replay:?} {unread:?}");
     assert_eq!(s.cancels.load(SeqCst), count);

@@ -29,20 +29,29 @@ pub(crate) async fn host_census(
 /// server can itself be work that the harness has yet to announce.
 pub(crate) async fn clear_for_interrupt(
     pid: u32,
-    launch: Option<crate::agent_host::OrphanExit>,
+    spec: &crate::agent_host::SpawnSpec,
     given: Option<Value>,
     budget: std::time::Duration,
 ) -> bool {
+    let (mut servers, path, cwd) = match &spec.orphan_exit {
+        Some(exit) => (exit.servers.clone(), exit.path.clone(), exit.cwd.clone()),
+        None => {
+            // Hibernation is optional. Session-supplied servers still
+            // resolve against the harness's own launch, never our PATH.
+            let path = spec
+                .env
+                .iter()
+                .rev()
+                .find(|(k, _)| k == "PATH")
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default();
+            (spec.interrupt_servers.clone(), path, spec.cwd.clone())
+        }
+    };
     let read = tokio::task::spawn_blocking(move || {
         use crate::agent_host::tree;
-        let (mut servers, path) = match launch {
-            Some(crate::agent_host::OrphanExit { mut servers, path, cwd, .. }) => {
-                servers.extend(resolved(from_json(given.as_ref()), &path, &cwd));
-                (servers, Some(path))
-            }
-            None => (Vec::new(), None),
-        };
-        let path = path.as_deref();
+        servers.extend(resolved(from_json(given.as_ref()), &path, &cwd));
+        let path = Some(path.as_str());
         if let Some(leader) = tree::identity(pid) {
             servers = with_leader_configs(servers, &leader, path);
         }

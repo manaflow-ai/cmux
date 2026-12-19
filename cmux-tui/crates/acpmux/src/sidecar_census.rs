@@ -159,6 +159,20 @@ impl Drop for ReadRunning {
 }
 
 impl LaunchServers {
+    /// Keep the launch snapshot for a live interrupt even when the
+    /// host must never end its harness in the absence of a controller.
+    pub(crate) fn configure_host(
+        &self,
+        spec: &mut crate::agent_host::SpawnSpec,
+        exit: Option<crate::agent_host::OrphanExit>,
+    ) {
+        spec.orphan_exit = self.orphan_exit(exit);
+        spec.interrupt_servers = match self {
+            Self::Known { servers, .. } if spec.orphan_exit.is_none() => servers.clone(),
+            _ => Vec::new(),
+        };
+    }
+
     /// `exit` (`Hub::orphan_exit`) with these servers: none when they are not known, since a
     /// host whose servers are unknown can never tell its agent is idle.
     pub(crate) fn orphan_exit(
