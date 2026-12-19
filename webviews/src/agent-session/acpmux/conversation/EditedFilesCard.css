@@ -92,6 +92,9 @@ div.acpmux-edited {
   --cmux-inset-scroller-start: calc(var(--cv-font-size) * 32 / 14);
   --cmux-inset-scroller-end: var(--ds-space-2);
 }
+.acpmux-edited > .cv-fold[data-open="false"] {
+  contain: paint;
+}
 .acpmux-edited-stack .cv-edit-diff {
   margin: 0;
   border-radius: 0;
