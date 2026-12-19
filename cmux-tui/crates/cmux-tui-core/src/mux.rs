@@ -798,9 +798,7 @@ pub struct Mux {
     /// Shared presentation metadata (workspace groups and workspace
     /// presentation fields), replaced after each registry commit.
     presentation: Mutex<Arc<crate::workspace_registry::PresentationSnapshot>>,
-    /// The name each workspace's sidebar row shows, by workspace key, as its
-    /// frontend publishes it (`workspace-label-v1`, mux/workspace_label.rs).
-    /// In memory only. A leaf lock: taken last, held for a clone.
+    /// Sidebar row names by workspace key (mux/workspace_label.rs); a leaf lock.
     workspace_labels: Mutex<Arc<HashMap<String, workspace_label::PublishedWorkspaceLabel>>>,
     /// Git HEAD lookups keyed by directory, with their background refresh.
     git_heads: Arc<presentation::GitHeadCache>,

@@ -597,14 +597,6 @@ pub const NOTIFICATION_MARK_UNREAD_CAPABILITY: &str = "notification-mark-unread-
 /// Keep Workspace Awake mirrored from a Mac: `keep_awake` on `set-workspace-metadata` and the
 /// `keep_awake` workspace field. The freeing timer never ends a kept-awake workspace's shells.
 pub const WORKSPACE_KEEP_AWAKE_CAPABILITY: &str = "workspace-keep-awake-v1";
-/// The name a frontend's sidebar row shows for a workspace (its resolved
-/// auto-name: the front tab's chat, page or terminal title while the
-/// workspace keeps its default name): `set-workspace-label` and the `label`
-/// workspace field. Kept in memory only, never in the registry: it follows
-/// live titles, and the frontend that draws the row publishes it again after
-/// a daemon restart. Other clients (the iPhone app) show it as the
-/// workspace's name, so every surface names a workspace as the sidebar does.
-pub const WORKSPACE_LABEL_CAPABILITY: &str = "workspace-label-v1";
 /// The manual tab unread mark: `marked_unread` on `tab.update` and the tab
 /// resource's `extra.marked_unread`. It needs no notification; clients clear
 /// it when the person views the tab.
@@ -2143,9 +2135,7 @@ enum Command {
         #[serde(flatten)]
         mutation: MutationRequest,
     },
-    /// Set (a string) or clear (`null`, an empty string) the name the
-    /// sidebar row of a workspace shows (`workspace-label-v1`). In memory
-    /// only; no registry revision.
+    /// Set or clear a workspace's sidebar row name (`workspace-label-v1`, mux/workspace_label.rs).
     SetWorkspaceLabel {
         #[serde(default)]
         workspace: Option<WorkspaceId>,

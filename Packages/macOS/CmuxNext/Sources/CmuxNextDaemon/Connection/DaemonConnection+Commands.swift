@@ -53,13 +53,6 @@ extension DaemonConnection {
                                                       markedUnread: markedUnread, keepAwake: keepAwake, mutation: mutation()))
     }
 
-    /// Publishes the name `key`'s sidebar row shows (`workspace-label-v1`), so other clients (the iPhone app) name
-    /// the workspace as the sidebar does; nil clears it. In memory on the daemon, no mutation envelope.
-    @discardableResult
-    public func setWorkspaceLabel(_ key: WorkspaceKey, label: String?) async throws -> ChangedResponse {
-        try await request(SetWorkspaceLabelRequest(workspace: .key(key), label: label))
-    }
-
     /// Closes a workspace. `endTerminals` also ends, in the same daemon
     /// commit, each of its terminals not shown elsewhere and not kept; it is
     /// sent only to a daemon with `batch-close-v1` (see `supportsBatchClose`). `reason` goes
