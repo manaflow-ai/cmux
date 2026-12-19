@@ -46,6 +46,8 @@ public final class NativeBrowserTabs {
     /// The `localhost` ports each tab opened: they stay forwarded until the tab
     /// mirrors or closes (a sign-in round trip through another site comes back).
     @ObservationIgnored private var tabPorts: [String: Set<UInt16>] = [:]
+    /// Port cleanups run (tests: a change of the choice cleans up once, not once per tab).
+    @ObservationIgnored var portCleanups = 0
     /// Where they are kept between launches, with the placed tabs and the Macs listed
     /// (written by `NativeBrowserTabs+Saving`).
     @ObservationIgnored let disk: NativeBrowserTabsDisk
@@ -371,6 +373,7 @@ public final class NativeBrowserTabs {
     /// Stops forwarding ports no tab on this iPhone shows any more.
     private func retainPorts() {
         guard let forwarder else { return }
+        portCleanups += 1
         tabPorts = tabPorts.filter { nativeKeys.contains($0.key) }
         let shown = nativeKeys.compactMap { entries[$0]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) }
         forwarder.retain(ports: Set(shown).union(tabPorts.values.joined()))

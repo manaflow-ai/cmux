@@ -322,6 +322,70 @@ import WebKit
         native.drop(tab: "dev", macID: "mac")
     }
 
+    /// Automatic put a localhost page here, and the person picks Always on iPhone before it
+    /// fails: the page follows the choice of now, it stays and says why.
+    @Test func aPageThatFailsAfterTheSettingChangedFollowsTheNewSetting() async throws {
+        var choice = BrowserOpenDefault.automatic
+        let native = native(.automatic)
+        native.preference = { choice }
+        native.macForwardsLocalhost = { _ in true }
+        native.mirrorAvailable = { _ in true }
+        native.forwarder = LocalhostForwarder { _, port in
+            throw LinkError(code: "unavailable", message: "Nothing is listening on port \(port) on this Mac.")
+        }
+        native.listed(macID: "mac", browserTabs: [])
+        let port = try freePort()
+        #expect(native.listed(macID: "mac", browserTabs: [("dev", URL(string: "http://127.0.0.1:\(port)/"))]) == ["dev"])
+        choice = .phone
+        native.preferenceChanged()
+        let model = try #require(native.model(tab: "dev", macID: "mac"))
+        let window = UIWindow(frame: model.webView.frame)
+        window.addSubview(model.webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        for _ in 0..<2000 where model.problem == nil && native.isNative(tab: "dev", macID: "mac") {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(native.isNative(tab: "dev", macID: "mac"), "Always on iPhone keeps the page here")
+        #expect(model.problem?.macRefused == true)
+        native.drop(tab: "dev", macID: "mac")
+    }
+
+    /// A change of the choice moves every tab, then cleans up the forwarded ports once (not once
+    /// per tab: each cleanup reads every tab on the phone).
+    @Test func aSettingChangeCleansUpPortsOnceForEveryTab() {
+        var choice = BrowserOpenDefault.phone
+        let native = native(.phone)
+        native.preference = { choice }
+        native.forwarder = LocalhostForwarder { _, _ in throw CancellationError() }
+        let tabs: [(id: String, url: URL?)] = (0..<200).map { ("t\($0)", URL(string: "https://example.com/\($0)")) }
+        #expect(native.listed(macID: "mac", browserTabs: tabs).count == 200)
+        let before = native.portCleanups
+        choice = .stream
+        native.preferenceChanged()
+        #expect(tabs.allSatisfy { !native.isNative(tab: $0.id, macID: "mac") })
+        #expect(native.portCleanups - before == 1)
+    }
+
+    /// The rule takes a tab to the stream and later back: the phone's page opens at the Mac's
+    /// address of then, never the old page it left.
+    @Test func aTabTheRuleBringsBackOpensTheMacsPageOfThen() throws {
+        var choice = BrowserOpenDefault.phone
+        let native = native(.phone)
+        native.preference = { choice }
+        native.listed(macID: "mac", browserTabs: [("a", URL(string: "https://example.com/one"))])
+        let first = try #require(native.model(tab: "a", macID: "mac"))
+        choice = .stream
+        native.preferenceChanged()
+        #expect(!native.isNative(tab: "a", macID: "mac"))
+        native.listed(macID: "mac", browserTabs: [("a", URL(string: "https://example.com/two"))])
+        choice = .phone
+        native.preferenceChanged()
+        let again = try #require(native.model(tab: "a", macID: "mac"))
+        #expect(again !== first, "a new page, not the old one paused")
+        #expect(native.entries[NativeBrowserTabs.key(tab: "a", macID: "mac")]?.url == "https://example.com/two")
+    }
+
     /// Before the Mac's link answers this launch, its capabilities are unknown: a restored
     /// localhost page tries (the Mac answers for itself) instead of saying "Update cmux".
     @Test func unknownCapabilitiesDoNotSayTheMacIsOld() {
