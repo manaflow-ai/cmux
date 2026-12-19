@@ -299,3 +299,49 @@ fn cancelling_a_pi_context_check_keeps_the_spare_tracked() {
         assert!(matches!(pool.take(&spec.key), Take::Ready(42)));
     });
 }
+
+#[tokio::test]
+async fn pi_first_message_after_a_cold_claim_uses_the_current_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let hub = Hub::new(crate::config::Config::default(), Box::new(store));
+    let profile: HarnessProfile = serde_json::from_value(json!({"argv":["pi-acp"]})).unwrap();
+    let mut draft = super::super::resolve::draft_meta(super::super::resolve::Draft {
+        id: String::new(),
+        agent: "pi",
+        profile: &profile,
+        family: "pi",
+        preset: None,
+        model_request: None,
+        cwd: root.path().to_owned(),
+        agent_session_id: None,
+        policy: None,
+        remote: false,
+    });
+
+    let native = root.path().join("AGENTS.md");
+    std::fs::write(root.path().join("GEMINI.md"), "fallback-once").unwrap();
+    for present in [true, false] {
+        draft.cmux_context = Some(crate::context_inventory::snapshot_session(
+            &draft,
+            &crate::config::Config::default(),
+        ));
+        if present {
+            std::fs::write(&native, "pi loads me").unwrap();
+        } else {
+            std::fs::remove_file(&native).unwrap();
+        }
+        let mut missed = None;
+        let taken = hub
+            .pool_claim(&mut draft, &profile, &Default::default(), None, &mut None, &mut missed)
+            .await;
+        assert!(taken.is_none());
+        let mut blocks = Vec::new();
+        crate::context_inventory::append_snapshot(draft.cmux_context.as_deref(), &mut blocks);
+        assert_eq!(
+            serde_json::to_string(&blocks).unwrap().matches("fallback-once").count(),
+            usize::from(!present),
+            "native presence at cold start: {present}, miss: {missed:?}"
+        );
+    }
+}

@@ -91,7 +91,30 @@ impl Hub {
     /// `startPoolWhy` says why it paid the agent boot (a Cloud start's row, goal M3 4 s p95).
     pub(in crate::hub) async fn pool_claim(
         &self,
-        meta: &SessionMeta,
+        meta: &mut SessionMeta,
+        profile: &HarnessProfile,
+        defaults_env: &std::collections::BTreeMap<String, String>,
+        credential: Option<&crate::agent_credentials::AgentCredential>,
+        asked: &mut Option<crate::agent_tools::AskedFor>,
+        missed: &mut Option<String>,
+    ) -> Option<String> {
+        let taken = self.try_claim(meta, profile, defaults_env, credential, asked, missed).await;
+        // A warm start may have waited for a long session/new and rejected
+        // the spare precisely because its native instructions changed. A
+        // cold process reads the current files, so refresh just the folder
+        // block, keeping the rest of the creation snapshot frozen.
+        if taken.is_none()
+            && !meta.remote_origin
+            && crate::config::store_family(&meta.harness, profile) == "pi"
+        {
+            refresh_pi_folder(meta).await;
+        }
+        taken
+    }
+
+    async fn try_claim(
+        &self,
+        meta: &mut SessionMeta,
         profile: &HarnessProfile,
         defaults_env: &std::collections::BTreeMap<String, String>,
         credential: Option<&crate::agent_credentials::AgentCredential>,
@@ -126,6 +149,13 @@ impl Hub {
             *missed = Some("no_spec".into());
             return None;
         };
+        // Match the first-message fallback to this spare's selection too.
+        // All filesystem work precedes taking ownership. The check below
+        // rejects the spare if its native selection changed in the meantime.
+        #[cfg(unix)]
+        if spec.pi_context.is_some() {
+            refresh_pi_folder(meta).await;
+        }
         if spec.answer.get().is_some() {
             *asked = Some(crate::agent_tools::AskedFor {
                 cwd: spec.draft.cwd.clone(),
@@ -422,5 +452,21 @@ impl Hub {
         let meta_now = session.meta();
         self.remember_models(&meta_now.harness, &meta_now);
         Ok((child, reported))
+    }
+}
+
+async fn refresh_pi_folder(meta: &mut SessionMeta) {
+    let Some(parts) = meta.cmux_context.as_mut() else { return };
+    let cwd = meta.cwd.clone();
+    if let Ok(folder) =
+        tokio::task::spawn_blocking(move || crate::folder_instructions::part("pi", &cwd)).await
+    {
+        let index = parts.iter().position(|p| p.source == crate::folder_instructions::SOURCE);
+        if let Some(i) = index {
+            parts.remove(i);
+        }
+        if let Some(folder) = folder {
+            parts.insert(index.unwrap_or(parts.len()), folder);
+        }
     }
 }

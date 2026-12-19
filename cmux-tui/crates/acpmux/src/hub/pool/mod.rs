@@ -862,3 +862,111 @@ impl Drop for ClaimWaiting<'_> {
         }
     }
 }
+
+impl Hub {
+    /// `_acpmux/prewarm`: accepted at once; after the debounce, the newest
+    /// hint (and nothing older) starts warming in the background.
+    pub async fn prewarm(self: &Arc<Self>, req: PrewarmRequest) -> Result<Value, RpcError> {
+        if req.remote {
+            return Err(RpcError::invalid_params(
+                "a remote-origin connection never uses the session pool",
+            ));
+        }
+        if req.release {
+            return Ok(self.pool_release(req).await);
+        }
+        // Cloud opt-out and Disconnect reach bound sessions and, by the key's `binding`, the
+        // entries warmed for them (`pool_withdraw_bindings`). A key or token with no binding has
+        // nothing for a withdrawal to reach, and an endpoint credential is checked at launch:
+        // both stay out of the pool, as Gemini and Grok credentials do.
+        if req.shape.credential.as_ref().is_some_and(|credential| {
+            let secret =
+                credential.key_provider().is_some() || credential.uses_claude_subscription_token();
+            matches!(credential.family(), CredentialFamily::Gemini | CredentialFamily::Grok)
+                || credential.check_launch_destination().is_err()
+                || (secret && credential.connection().is_none())
+        }) {
+            return Ok(json!({"accepted": false}));
+        }
+        if crate::launch_policy::agent_launch_disabled() {
+            return Ok(
+                json!({"accepted": false, "reason": crate::launch_policy::DISABLED_MESSAGE}),
+            );
+        }
+        if !self.pool_enabled().await {
+            return Ok(json!({"accepted": false, "reason": "the session pool is off"}));
+        }
+        // No folder named, no pooled agent: never the home folder or `/` by
+        // default (LAUNCH-NO-TCC-PROMPTS).
+        let Some(cwd) = req.cwd.clone().or_else(|| {
+            self.sessions()
+                .into_iter()
+                .find(|s| !s.read_meta(|m| m.remote_origin))
+                .map(|s| s.read_meta(|m| m.cwd.clone()))
+        }) else {
+            return Ok(json!({"accepted": false, "reason": "no folder to prewarm in"}));
+        };
+        if let Some(reason) = crate::protected_folders::unasked_refusal(&cwd) {
+            return Ok(json!({"accepted": false, "reason": reason}));
+        }
+        let generation = self.pool.hint_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let epochs = self.pool_harness_epochs();
+        let debounce = if req.immediate {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(self.config.read().await.pool.debounce_ms)
+        };
+        let hub = self.clone();
+        let PrewarmRequest { harness, preset, wait, trust_gate, trust_web, shape, .. } = req;
+        let task = tokio::spawn(async move {
+            if !debounce.is_zero() {
+                let clock = lock(&hub.clock).clone();
+                let at = clock.now() + debounce;
+                clock.sleep_until(at).await;
+            }
+            if hub.pool.hint_gen.load(Ordering::SeqCst) != generation
+                || harness.as_deref().is_some_and(|h| hub.pool_harness_evicted(h, &epochs))
+            {
+                return Ok(None);
+            }
+            hub.wait_startup().await;
+            let spec = hub.pool_spec_in(harness, preset, cwd, None, &shape).await?;
+            if trust_gate && let Some(paths) = hub.trust_gate() {
+                let folder = spec.draft.cwd.to_string_lossy().into_owned();
+                // Claude for a claude-stdio launcher (cmux#66062); the refusal names the folder.
+                let family = hub.session_trust_family(&spec.draft).await;
+                if !hub.folder_trusted_cwd(paths, folder.clone(), family, trust_web).await {
+                    return Err(RpcError::invalid_params(format!(
+                        "trust.pending: answer the trust question for the folder first ({folder})"
+                    ))
+                    .with_data(json!({"reason": "trust.pending", "cwd": folder})));
+                }
+            }
+            let key = spec.key.clone();
+            let epoch = epochs.get(&key.harness).copied().unwrap_or(0);
+            if !hub.pool_want_checked(Role::Hinted, spec, Some(epoch), false).await {
+                return Ok(None);
+            }
+            Ok::<_, RpcError>(Some(key))
+        });
+        if !wait {
+            return Ok(json!({"accepted": true}));
+        }
+        let key = task.await.map_err(internal)??;
+        if let Some(key) = &key {
+            self.pool_settled(key).await;
+        }
+        Ok(json!({"accepted": true, "superseded": key.is_none(), "pool": self.pool_view_json()}))
+    }
+
+    /// Wait until `key` is not warming.
+    async fn pool_settled(&self, key: &PoolKey) {
+        loop {
+            let rx = lock(&self.pool.pool).watch_warming(key);
+            let Some(mut rx) = rx else { return };
+            if rx.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+}
