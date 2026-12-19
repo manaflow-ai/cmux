@@ -6,10 +6,12 @@ public import CoreGraphics
 /// `appearance.chromeStyle` in cmux.json: one easy string for the window's
 /// look. Each style supplies DEFAULTS for finer knobs; a key set in
 /// cmux.json wins, and a Debug Settings tunable wins over both.
+/// - `classic`: The previous cmux window arrangement with a rounded main pane, dividers and a sidebar line.
 /// - `flat`: No card, one color, edge to edge; a line only between panes; a hairline on the sidebar's edge.
 /// - `shell`: Quiet recessed outer shell wrapping every side of rounded content cards, with floating pill tabs.
 /// - `connected-tab-sheet`: Quiet recessed outer shell where the active tab connects down into the rounded content card with concave fillets.
 public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
+    case classic
     case flat
     case shell
     case connectedTabSheet = "connected-tab-sheet"
@@ -17,6 +19,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
     /// The camel-case name in action ids (`appearance.chromeStyle.<name>`).
     public var actionName: String {
         switch self {
+        case .classic: "classic"
         case .flat: "flat"
         case .shell: "shell"
         case .connectedTabSheet: "connectedTabSheet"
@@ -26,6 +29,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
     /// Whether the workspace content is the curved main pane; nil keeps the tunable's default.
     public var curvedMainPane: Bool? {
         switch self {
+        case .classic: true
         case .flat: false
         case .shell: true
         case .connectedTabSheet: true
@@ -35,6 +39,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
     /// The pane separation when cmux.json sets none; nil keeps `Metrics.defaultPaneSeparation`'s rule.
     public var paneSeparation: PaneSeparation? {
         switch self {
+        case .classic: PaneSeparation.dividers
         case .flat: PaneSeparation.dividers
         case .shell: PaneSeparation.dividers
         case .connectedTabSheet: PaneSeparation.dividers
@@ -44,6 +49,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
     /// The sidebar's edge line at rest when `sidebar.border` is unset; nil keeps it off.
     public var sidebarBorder: Bool? {
         switch self {
+        case .classic: true
         case .flat: true
         case .shell: false
         case .connectedTabSheet: false
@@ -53,6 +59,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
     /// The sidebar surface when `appearance.sidebarSurface` is unset; nil keeps its default.
     public var sidebarSurface: SidebarSurface? {
         switch self {
+        case .classic: SidebarSurface.same
         case .flat: SidebarSurface.same
         case .shell: SidebarSurface.same
         case .connectedTabSheet: SidebarSurface.same
@@ -62,6 +69,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
     /// Share of the separate shade a shared surface keeps with no line; nil keeps `SidebarSurface.borderlessStep`.
     public var borderlessStep: CGFloat? {
         switch self {
+        case .classic: 0.0
         case .flat: 0.0
         case .shell: 0.0
         case .connectedTabSheet: 0.0
@@ -71,6 +79,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
     /// Whether borders, hairlines and separators draw when `appearance.borders` is unset; nil keeps them.
     public var drawsLines: Bool? {
         switch self {
+        case .classic: nil
         case .flat: nil
         case .shell: nil
         case .connectedTabSheet: nil
@@ -80,6 +89,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
     /// Every pane is its own unshaded card on the shaded chrome, with one even gap (`Metrics.floatingPanes`).
     public var floatingPanes: Bool {
         switch self {
+        case .classic: false
         case .flat: false
         case .shell: false
         case .connectedTabSheet: false
@@ -89,6 +99,7 @@ public nonisolated enum ChromeStyle: String, Sendable, CaseIterable, Codable {
     /// The separate surface's shade; nil keeps the tunable's default.
     public func separateShade(isDark: Bool) -> CGFloat? {
         switch self {
+        case .classic: nil
         case .flat: nil
         case .shell: nil
         case .connectedTabSheet: nil

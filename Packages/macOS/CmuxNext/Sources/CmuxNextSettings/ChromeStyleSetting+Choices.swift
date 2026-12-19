@@ -7,6 +7,7 @@ extension ChromeStyleSetting {
     /// The Settings picker title of `style`.
     static func title(_ style: ChromeStyle) -> SettingText {
         switch style {
+        case .classic: SettingsText.keyed("settings.choice.chromeStyle.classic", "Classic")
         case .flat: SettingsText.keyed("settings.choice.chromeStyle.flat", "Flat")
         case .shell: SettingsText.keyed("settings.choice.chromeStyle.shell", "Shell")
         case .connectedTabSheet: SettingsText.keyed("settings.choice.chromeStyle.connectedTabSheet", "Connected Tab Sheet")

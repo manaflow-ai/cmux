@@ -70,6 +70,14 @@ extension MainPaneGutterSuites {
                 #expect(lines.right, "the right split shows its line at rest")
                 #expect(lines.rightBottom, "the right bottom split shows its line at rest")
             }
+
+            let classic = snapshot(["appearance": .object(["chromeStyle": .string("classic")])])
+            #expect(classic.chromeStyle == .classic)
+            with(classic) {
+                #expect(Metrics.mainPaneCurved, "Classic keeps the previous rounded main pane")
+                #expect(Metrics.paneSeparation == .dividers, "Classic keeps the previous divider separation")
+                #expect(Metrics.sidebarBorderWidth > 0, "Classic keeps the sidebar's faint line")
+            }
         }
 
         /// Two strip columns and a right dock: the edge between the columns and the dock's edge draw the split's
