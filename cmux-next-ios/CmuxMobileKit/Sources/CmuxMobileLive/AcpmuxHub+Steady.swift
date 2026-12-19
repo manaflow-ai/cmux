@@ -35,9 +35,21 @@ extension AcpmuxHub {
     /// within a few seconds; past this the request says offline.
     nonisolated static let defaultReadyGrace: Duration = .seconds(10)
     /// A read whose channel sends nothing at all for this long (no reply, no notice, no part of
-    /// a large message) is asked whether the channel is alive (``answers(_:within:)``). Not a
-    /// bound on the read: a read keeps its own deadline while its channel delivers.
-    nonisolated static let defaultStallAfter: Duration = .seconds(6)
+    /// a large message) is asked whether the channel is alive (``answers(_:within:)``), and the
+    /// probe gets as long again. Not a bound on the read: a read keeps its own deadline while its
+    /// channel delivers or answers the probe. 1 s, about ten of a phone's slowest round trips over
+    /// the relay (16 Plus over TURN, 2026-12-19: 29 to 100 ms, 95 ms at the 90th percentile):
+    /// at 6 s a read lost on a dead channel waited 6 s for the silence and 6 s more for the probe,
+    /// and the page above came 13 to 19 s after the ask, the spinner meanwhile (Aziz: "sometimes it
+    /// gets stuck and doesn't fetch"). A probe alive but slow is safe to ask often: it is one tiny
+    /// read, and a channel that answers it is kept. Each recovery doubles both (``stallWindow``),
+    /// up to 8 s, until a read is answered within the first window again, so a path too slow for
+    /// the probe is not rebound over and over (2026-12-07).
+    nonisolated static let defaultStallAfter: Duration = .seconds(1)
+
+    /// ``stallAfter``, doubled for each recovery since a read was last answered within it (up to
+    /// eight times).
+    var stallWindow: Duration { stallAfter * (1 << min(stallStrikes, 3)) }
 
     /// Reads that change nothing on the Mac: safe to ask again on a fresh channel.
     nonisolated static let steadyMethods: Set<String> = [
@@ -110,14 +122,20 @@ extension AcpmuxHub {
         }
         let first = try await liveConnection()
         guard Self.steadyMethods.contains(method) else { return try await body(first) }
+        // Watched to its answer: a channel the probe found alive is watched again, so a read lost
+        // after a slow first window is still noticed, not left to its 20 s deadline.
         let watch: Task<Void, Never>? = stallWatch && onStall != nil ? Task { @MainActor [weak self] in
-            guard let self else { return }
-            guard await Self.goesQuiet(first, for: self.stallAfter, clock: self.steadyClock) else { return }
-            await self.recover(from: first, why: "stalled", method: method)
+            while let self, self.connection === first {
+                guard await Self.goesQuiet(first, for: self.stallWindow, clock: self.steadyClock) else { return }
+                guard await self.recover(from: first, why: "stalled", method: method) else { return }
+            }
         } : nil
         defer { watch?.cancel() }
+        let asked = ContinuousClock.now
         do {
-            return try await body(first)
+            let answer = try await body(first)
+            if ContinuousClock.now - asked < stallAfter { stallStrikes = 0 }
+            return answer
         } catch where (Self.isChannelFailure(error) || mayBeRefusedChannel(error)) && !Task.isCancelled {
             // A read that ran out its own deadline is probed like a stalled one (`recover`): a
             // channel that still answers keeps it, and the read fails alone.
@@ -139,16 +157,18 @@ extension AcpmuxHub {
     }
 
     /// Recovers the channel `stale` once: every read that stalled on it waits on the same
-    /// recovery. A channel already replaced needs none.
-    func recover(from stale: AcpmuxConnection, why: String, method: String) async {
+    /// recovery. A channel already replaced needs none. True when the probe found it alive and it
+    /// was kept.
+    @discardableResult
+    func recover(from stale: AcpmuxConnection, why: String, method: String) async -> Bool {
         if let recovering {
             await recovering.value
-            return
+            return false
         }
         // The stalled channel is still bound, or it closed under a link that may still be up
         // (nothing else rebinds then; a link that is down makes `onStall` a no-op and its own
         // reconnect binds the next channel).
-        guard connection === stale || connection == nil, let onStall else { return }
+        guard connection === stale || connection == nil, let onStall else { return false }
         // A channel that is still open and has not answered ("stalled", "timeout") is asked a
         // cheap read first, whatever is in flight on it: answered (or anything else heard
         // meanwhile), it is alive and only slow, and the read keeps its own deadline; replacing it
@@ -157,7 +177,7 @@ extension AcpmuxHub {
         // nothing left to lose.
         if why == "stalled" || why == "timeout", await probe(stale) {
             log.info("acpmux read \(method, privacy: .public) slow on a live channel: not recovering")
-            return
+            return true
         }
         // Asked again after the probe: another read may have recovered (or be recovering) the
         // channel while this one waited, and a channel already replaced must never be replaced
@@ -165,22 +185,24 @@ extension AcpmuxHub {
         // was answered) recovers nothing.
         if let recovering {
             await recovering.value
-            return
+            return false
         }
-        guard connection === stale || connection == nil, !Task.isCancelled else { return }
+        guard connection === stale || connection == nil, !Task.isCancelled else { return false }
         log.info("acpmux channel \(why, privacy: .public) on \(method, privacy: .public): recovering")
         ConnectivityTelemetry.shared.record(.hub, "channel_recover", outcome: .failure,
                                             fields: ["why": .text(why), "method": .text(method)])
         let task = Task { @MainActor in await onStall() }
         recovering = task
+        if why == "stalled" || why == "timeout" { stallStrikes += 1 }
         await task.value
         if recovering == task { recovering = nil }
+        return false
     }
 
     /// ``answers(_:within:)`` for `stale`, one probe shared by every read that stalled on it.
     private func probe(_ stale: AcpmuxConnection) async -> Bool {
         if let probing, probing.channel == ObjectIdentifier(stale) { return await probing.task.value }
-        let task = Task { @MainActor [stallAfter] in await Self.answers(stale, within: stallAfter) }
+        let task = Task { @MainActor [stallWindow] in await Self.answers(stale, within: stallWindow) }
         probing = (ObjectIdentifier(stale), task)
         let alive = await task.value
         if let probing, probing.task == task { self.probing = nil }

@@ -94,8 +94,10 @@ public final class AcpmuxHub {
     @ObservationIgnored var steadyReads = true
     /// How long a request waits for a channel that is coming back before it says offline.
     @ObservationIgnored var readyGrace: Duration = AcpmuxHub.defaultReadyGrace
-    /// How long a read may go unanswered before the channel counts as stalled and is replaced.
+    /// How long a read's channel may go silent before it is probed (``stallWindow``).
     @ObservationIgnored var stallAfter: Duration = AcpmuxHub.defaultStallAfter
+    /// Recoveries since a read was last answered within ``stallAfter`` (``stallWindow``).
+    @ObservationIgnored var stallStrikes = 0
     @ObservationIgnored var steadyClock: any Clock<Duration> = ContinuousClock()
     /// Callers of `waitUntilReady` (a Feed answer whose Mac's link is opening).
     @ObservationIgnored private var readyWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
