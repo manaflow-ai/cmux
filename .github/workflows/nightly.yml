@@ -1877,6 +1877,19 @@ jobs:
           read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
           python3 "$check" "${peers[@]}"
 
+      - name: Build nightly app (Release)
+        if: *same-if-1
+        env:
+          IMPORT_VARIANT: *import-variant
+          SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
+          EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
+          BUILD_TRACK: *same-decide-track-4
+          DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
+          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
+          RC_ARM64_REUSE_DIR: ${{ steps.rc-arm64-product.outputs.products_dir }}
+        run: bash scripts/ci/nightly-steps/app-build-release.sh
       - name: Take a CI pool token over the routing App (golden-shadow-token)
         id: golden-shadow-token-pool
         if: &same-if-21 ${{ (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.CMUX_BOT_APP_ID != '' }}
@@ -1904,19 +1917,6 @@ jobs:
           MINT: ${{ steps.golden-shadow-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
-      - name: Build nightly app (Release)
-        if: *same-if-1
-        env:
-          IMPORT_VARIANT: *import-variant
-          SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
-          EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
-          BUILD_TRACK: *same-decide-track-4
-          DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
-          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
-          RC_ARM64_REUSE_DIR: ${{ steps.rc-arm64-product.outputs.products_dir }}
-        run: bash scripts/ci/nightly-steps/app-build-release.sh
       - name: "Shadow: compare with the golden Release compile"
         id: golden-shadow
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next'
