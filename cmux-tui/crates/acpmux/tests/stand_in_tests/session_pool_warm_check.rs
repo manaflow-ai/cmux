@@ -1,7 +1,10 @@
 //! The pool never hands a chat a warmed agent whose model route fails (`hub/pool/start.rs`
 //! `warm_claude`).
 
-use super::*;
+#![cfg(unix)]
+
+use crate::session_pool::{Daemon, taken};
+use serde_json::json;
 
 /// A pooled Claude Code whose warm call answers with its own API error (its route cannot reach
 /// the model: "Your account can't receive replies") is ended, never handed to a chat: the
