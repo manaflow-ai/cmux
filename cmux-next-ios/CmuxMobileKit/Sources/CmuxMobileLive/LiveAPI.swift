@@ -289,9 +289,11 @@ public struct LiveAPI: Sendable {
     /// `POST /v1/devices/:mac/mailbox` (PROTOCOL.md "Reply mailbox"): a reply
     /// sealed to the Mac, held until its host connects. Returns whether the
     /// Mac's socket was open (it got it at once).
-    public func postMailbox(macID: String, id: String, from phone: String, sealed: String) async throws -> Bool {
+    public func postMailbox(macID: String, id: String, from phone: String, sealed: String, hold: Int? = nil) async throws -> Bool {
         struct Reply: Decodable { var queued: Bool?; var delivered: Bool? }
-        let data = try await call("POST", "v1/devices/\(macID)/mailbox", body: ["id": id, "from": phone, "sealed": sealed])
+        var body: [String: Any] = ["id": id, "from": phone, "sealed": sealed]
+        body["hold"] = hold
+        let data = try await call("POST", "v1/devices/\(macID)/mailbox", body: body)
         return (try? JSONDecoder().decode(Reply.self, from: data))?.delivered ?? false
     }
 

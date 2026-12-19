@@ -182,7 +182,7 @@ extension LiveCoordinator {
     /// mailbox"). An Allow is signed by the approval key first.
     /// Throws `PushReplyFailure` (`unreachable` when the Mac has no box key or
     /// the service is out of reach, `refused` when the reply can't go this way).
-    public func deliverViaMailbox(_ reply: PushReply, now: Date = Date()) async throws -> MailboxOutcome {
+    public func deliverViaMailbox(_ reply: PushReply, now: Date = Date(), chatSteer: Bool? = nil) async throws -> MailboxOutcome {
         guard let pairing, let push = pairing.push, let trust = push.trust(), trust.user == userID, trust.phone == pairing.phoneID,
               let mac = trust.macs[reply.mac.lowercased()] else {
             throw PushReplyFailure(reason: .unreachable)
@@ -209,14 +209,15 @@ extension LiveCoordinator {
                     ?? UserFacingError.message(error, fallback: "This reply couldn't be signed. Open the chat to answer.")))
             }
         }
-        guard let lifetime = Self.mailboxLifetime(reply, now: now) else {
+        let limit = chatSteer == nil ? MailboxReply.lifetime : MailboxReply.sendLifetime
+        guard let lifetime = Self.mailboxLifetime(reply, now: now, limit: limit) else {
             throw PushReplyFailure(reason: .refused(String(localized: "This reply is too old to send. Open the chat to answer again.")))
         }
         let sealed: String
         do {
             let mailbox = try MailboxReply(reply: reply, phone: pairing.phoneID, nonce: MailboxReply.newNonce(),
                                            now: Self.mailboxIssuedAt(reply, now: now), approval: approval,
-                                           lifetime: lifetime)
+                                           lifetime: lifetime, chatSteer: chatSteer)
             sealed = try mailbox.sealed(signature: try pairing.keys.signIdentity(mailbox.signedMessage), boxKey: boxKey)
         } catch MailboxReply.Failure.tooLong {
             throw PushReplyFailure(reason: .refused(String(localized: "That reply is too long to send without the link.")))
@@ -224,7 +225,9 @@ extension LiveCoordinator {
             throw PushReplyFailure(reason: .unreachable)
         }
         do {
-            let delivered = try await api.postMailbox(macID: reply.mac, id: reply.id.uuidString.lowercased(), from: pairing.phoneID, sealed: sealed)
+            let hold = Int(lifetime - now.timeIntervalSince(Self.mailboxIssuedAt(reply, now: now)))
+            let delivered = try await api.postMailbox(macID: reply.mac, id: reply.id.uuidString.lowercased(),
+                                                      from: pairing.phoneID, sealed: sealed, hold: chatSteer == nil ? nil : hold)
             log.info("push reply sent through the mailbox (\(delivered ? "delivered" : "queued", privacy: .public))")
             return delivered ? .delivered : .queued
         } catch let failure as LiveAPI.Failure where failure.status == 409 {
@@ -258,9 +261,9 @@ extension LiveCoordinator {
     }
 
     /// The reply's window from when it was made; nil once it is over (the Mac would refuse it).
-    nonisolated static func mailboxLifetime(_ reply: PushReply, now: Date) -> TimeInterval? {
-        let left = MailboxReply.lifetime - now.timeIntervalSince(mailboxIssuedAt(reply, now: now))
-        return left >= 5 ? MailboxReply.lifetime : nil
+    nonisolated static func mailboxLifetime(_ reply: PushReply, now: Date, limit: TimeInterval = MailboxReply.lifetime) -> TimeInterval? {
+        let left = limit - now.timeIntervalSince(mailboxIssuedAt(reply, now: now))
+        return left >= 5 ? limit : nil
     }
 
     /// `JSONValue` as the mailbox's canonical JSON (integers only: every number an approval carries is one).
