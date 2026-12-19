@@ -1,7 +1,18 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
+import type * as ts from "typescript";
+
+const require = createRequire(import.meta.url);
+let tsModule: typeof import("typescript") | undefined;
+function getTs(): typeof import("typescript") {
+  tsModule ??= require("typescript") as typeof import("typescript");
+  return tsModule;
+}
+
+const JSX_BYPASS_HINT = /<button\b|(?:^|[\s"'}/])title(?=\s*=|\s*[/>{]|\s+[A-Za-z_$]|\s*\/[/*])|\\u/;
+const CSS_BYPASS_HINT = /(?:--surface-|\.ui-surface|backdrop-filter|box-shadow|\/\*)/i;
 import { shrinkVerdict, splitShrink } from "./ratchet-shrink.mjs";
 
 /**
@@ -63,20 +74,26 @@ export function isThemeFile(file: string): boolean {
 
 /** Raw `<button` elements and `title=` attributes on intrinsic elements in one TSX source. */
 export function findJsxBypasses(file: string, text: string): Finding[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  if (!JSX_BYPASS_HINT.test(text)) return [];
+  const tsRuntime = getTs();
+  const source = tsRuntime.createSourceFile(file, text, tsRuntime.ScriptTarget.Latest, false, tsRuntime.ScriptKind.TSX);
   const out: Finding[] = [];
   const line = (node: ts.Node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const visit = (node: ts.Node) => {
-    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+    if (tsRuntime.isJsxOpeningElement(node) || tsRuntime.isJsxSelfClosingElement(node)) {
       const tag = node.tagName;
-      if (ts.isIdentifier(tag) && /^[a-z]/.test(tag.text)) {
+      if (tsRuntime.isIdentifier(tag) && /^[a-z]/.test(tag.text)) {
         if (tag.text === "button") out.push({ file, line: line(node), kind: "raw-button" });
         for (const attribute of node.attributes.properties)
-          if (ts.isJsxAttribute(attribute) && ts.isIdentifier(attribute.name) && attribute.name.text === "title")
+          if (
+            tsRuntime.isJsxAttribute(attribute) &&
+            tsRuntime.isIdentifier(attribute.name) &&
+            attribute.name.text === "title"
+          )
             out.push({ file, line: line(attribute), kind: "title-attribute" });
       }
     }
-    ts.forEachChild(node, visit);
+    tsRuntime.forEachChild(node, visit);
   };
   visit(source);
   return out;
@@ -149,6 +166,7 @@ const SURFACE_VAR = /--surface-[a-z][\w]*-[\w-]+/i;
 
 /** Own-shell and surface-override findings in one stylesheet. */
 export function findCssBypasses(file: string, text: string): Finding[] {
+  if (!CSS_BYPASS_HINT.test(text)) return [];
   const out: Finding[] = [];
   const theme = isThemeFile(file);
   for (const rule of parseRules(text)) {

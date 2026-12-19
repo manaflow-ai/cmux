@@ -1,7 +1,20 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
-import ts from "typescript";
+import type * as ts from "typescript";
 import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+let tsModule: typeof import("typescript") | undefined;
+function getTs(): typeof import("typescript") {
+  tsModule ??= require("typescript") as typeof import("typescript");
+  return tsModule;
+}
+
+const STRONG_LIST_HINT = /\b(?:sessions|allSessions|sessionList|asks|workspaces|panes|allRows|allItems)\b|\\u/;
+const SNAPSHOT_LIST_HINT = /\b(?:rows|items)\b/;
+const SNAPSHOT_OR_STORE_HINT = /\b(?:snapshot|paneSnapshot|appSnapshot|useSyncExternalStore|useContext)\b/;
+const ROW_COMPONENT_HINT = /(?:Row|Item|Card|Cell)\b|\.(?:\s|\/\*[\s\S]*?\*\/)*map\b|\\u/;
 import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
@@ -55,33 +68,38 @@ const SCANS = new Set(["find", "filter", "findIndex", "findLast", "some", "every
 
 /** The name a function component is declared under, if `node` is one. */
 function componentName(node: ts.Node): string | undefined {
-  if (ts.isFunctionDeclaration(node)) return node.name?.text;
-  if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return undefined;
-  if (ts.isFunctionExpression(node) && node.name) return node.name.text;
+  if (getTs().isFunctionDeclaration(node)) return node.name?.text;
+  if (!getTs().isArrowFunction(node) && !getTs().isFunctionExpression(node)) return undefined;
+  if (getTs().isFunctionExpression(node) && node.name) return node.name.text;
   // `const XRow = (…) => …`, `const XRow = memo(function (…) …)`, `forwardRef(…)`.
   let holder: ts.Node = node.parent;
-  while (holder && (ts.isParenthesizedExpression(holder) || ts.isCallExpression(holder) || ts.isAsExpression(holder)))
+  while (
+    holder &&
+    (getTs().isParenthesizedExpression(holder) || getTs().isCallExpression(holder) || getTs().isAsExpression(holder))
+  )
     holder = holder.parent;
-  return holder && ts.isVariableDeclaration(holder) && ts.isIdentifier(holder.name) ? holder.name.text : undefined;
+  return holder && getTs().isVariableDeclaration(holder) && getTs().isIdentifier(holder.name)
+    ? holder.name.text
+    : undefined;
 }
 
 /** Component names the file renders as a JSX tag inside a `.map(` callback. */
 function mappedComponents(source: ts.SourceFile): Set<string> {
   const found = new Set<string>();
   const visit = (node: ts.Node, inMap: boolean) => {
-    if (inMap && (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))) {
+    if (inMap && (getTs().isJsxOpeningElement(node) || getTs().isJsxSelfClosingElement(node))) {
       const tag = node.tagName;
-      if (ts.isIdentifier(tag) && /^[A-Z]/.test(tag.text)) found.add(tag.text);
+      if (getTs().isIdentifier(tag) && /^[A-Z]/.test(tag.text)) found.add(tag.text);
     }
     if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
+      getTs().isCallExpression(node) &&
+      getTs().isPropertyAccessExpression(node.expression) &&
       node.expression.name.text === "map"
     ) {
-      ts.forEachChild(node, (child) => visit(child, inMap || node.arguments.includes(child as ts.Expression)));
+      getTs().forEachChild(node, (child) => visit(child, inMap || node.arguments.includes(child as ts.Expression)));
       return;
     }
-    ts.forEachChild(node, (child) => visit(child, inMap));
+    getTs().forEachChild(node, (child) => visit(child, inMap));
   };
   visit(source, false);
   return found;
@@ -89,9 +107,9 @@ function mappedComponents(source: ts.SourceFile): Set<string> {
 
 /** The whole-list name an expression reads directly: `sessions`, `snapshot.sessions`, `props.rows`. */
 function listName(node: ts.Expression): string | undefined {
-  while (ts.isNonNullExpression(node) || ts.isParenthesizedExpression(node)) node = node.expression;
-  if (ts.isIdentifier(node)) return WHOLE_LISTS.has(node.text) ? node.text : undefined;
-  if (ts.isPropertyAccessExpression(node) && isListRead(node)) return node.name.text;
+  while (getTs().isNonNullExpression(node) || getTs().isParenthesizedExpression(node)) node = node.expression;
+  if (getTs().isIdentifier(node)) return WHOLE_LISTS.has(node.text) ? node.text : undefined;
+  if (getTs().isPropertyAccessExpression(node) && isListRead(node)) return node.name.text;
   return undefined;
 }
 
@@ -100,10 +118,11 @@ function isListRead(node: ts.PropertyAccessExpression): boolean {
   const name = node.name.text;
   if (WHOLE_LISTS.has(name)) return true;
   let receiver: ts.Expression = node.expression;
-  while (ts.isNonNullExpression(receiver) || ts.isParenthesizedExpression(receiver)) receiver = receiver.expression;
-  const host = ts.isIdentifier(receiver)
+  while (getTs().isNonNullExpression(receiver) || getTs().isParenthesizedExpression(receiver))
+    receiver = receiver.expression;
+  const host = getTs().isIdentifier(receiver)
     ? receiver.text
-    : ts.isPropertyAccessExpression(receiver)
+    : getTs().isPropertyAccessExpression(receiver)
       ? receiver.name.text
       : "";
   return SNAPSHOT_LISTS.has(name) && SNAPSHOTS.has(host);
@@ -111,11 +130,12 @@ function isListRead(node: ts.PropertyAccessExpression): boolean {
 
 /** Whole-list names a binding pattern introduces (`{ sessions }`, `{ rows: list }`, `sessions`). */
 function boundLists(name: ts.BindingName, lists: (name: string) => boolean): ts.Node[] {
-  if (ts.isIdentifier(name)) return lists(name.text) ? [name] : [];
+  if (getTs().isIdentifier(name)) return lists(name.text) ? [name] : [];
   const out: ts.Node[] = [];
   for (const element of name.elements) {
-    if (ts.isOmittedExpression(element)) continue;
-    const key = element.propertyName && ts.isIdentifier(element.propertyName) ? element.propertyName.text : undefined;
+    if (getTs().isOmittedExpression(element)) continue;
+    const key =
+      element.propertyName && getTs().isIdentifier(element.propertyName) ? element.propertyName.text : undefined;
     if (key && lists(key)) out.push(element);
     else out.push(...boundLists(element.name, lists));
   }
@@ -127,23 +147,27 @@ const strongOrSnapshot = (name: string) => WHOLE_LISTS.has(name) || SNAPSHOT_LIS
 
 /** The hook a call names (`useX(…)`, `React.useX(…)`), if it is one. */
 function hookName(node: ts.Expression): string | undefined {
-  while (ts.isNonNullExpression(node) || ts.isParenthesizedExpression(node) || ts.isAsExpression(node))
+  while (getTs().isNonNullExpression(node) || getTs().isParenthesizedExpression(node) || getTs().isAsExpression(node))
     node = node.expression;
-  if (!ts.isCallExpression(node)) return undefined;
+  if (!getTs().isCallExpression(node)) return undefined;
   const callee = node.expression;
-  const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
+  const name = getTs().isIdentifier(callee)
+    ? callee.text
+    : getTs().isPropertyAccessExpression(callee)
+      ? callee.name.text
+      : "";
   return /^use[A-Z]/.test(name) ? name : undefined;
 }
 
 /** A method call's callee (`x.sessions()`), or a list a scan call already counts (`x.sessions.find(…)`). */
 function isCalleeOrScanned(node: ts.PropertyAccessExpression): boolean {
   const parent = node.parent;
-  if (ts.isCallExpression(parent) && parent.expression === node) return true;
+  if (getTs().isCallExpression(parent) && parent.expression === node) return true;
   return (
-    ts.isPropertyAccessExpression(parent) &&
+    getTs().isPropertyAccessExpression(parent) &&
     parent.expression === node &&
     SCANS.has(parent.name.text) &&
-    ts.isCallExpression(parent.parent) &&
+    getTs().isCallExpression(parent.parent) &&
     parent.parent.expression === parent
   );
 }
@@ -151,19 +175,32 @@ function isCalleeOrScanned(node: ts.PropertyAccessExpression): boolean {
 /** The statement a node sits in: its lines are where a marker may go. */
 function statementOf(node: ts.Node): ts.Node {
   let at = node;
-  while (at.parent && !ts.isBlock(at.parent) && !ts.isSourceFile(at.parent) && !ts.isCaseClause(at.parent))
+  while (
+    at.parent &&
+    !getTs().isBlock(at.parent) &&
+    !getTs().isSourceFile(at.parent) &&
+    !getTs().isCaseClause(at.parent)
+  )
     at = at.parent;
   return at;
 }
 
 /** Each unmarked whole-list read in a row component of a .tsx source, as `file:line`. */
 export function findWholeListRows(file: string, text: string): string[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const lines = text.split("\n");
+  if (
+    !ROW_COMPONENT_HINT.test(text) ||
+    (!STRONG_LIST_HINT.test(text) && !(SNAPSHOT_LIST_HINT.test(text) && SNAPSHOT_OR_STORE_HINT.test(text)))
+  ) {
+    return [];
+  }
+  const tsRuntime = getTs();
+  const source = tsRuntime.createSourceFile(file, text, tsRuntime.ScriptTarget.Latest, true, tsRuntime.ScriptKind.TSX);
+  let lines: string[] | undefined;
   const line = (position: number) => source.getLineAndCharacterOfPosition(position).line;
   // A marker on the comment line above the node's statement, or on a line from that statement's start to
   // `end` (the node's last line; a component's own header line, so a marker in its body covers one read).
   const markedAt = (node: ts.Node, end = node.getEnd()) => {
+    lines ??= text.split("\n");
     const statement = statementOf(node);
     const first = line(statement.getStart(source));
     const above = lines[first - 1] ?? "";
@@ -185,29 +222,29 @@ export function findWholeListRows(file: string, text: string): string[] {
     if (props) for (const node of boundLists(props.name, strong)) hit(node);
     const visit = (node: ts.Node) => {
       // A nested component is checked on its own.
-      if (node !== fn && ts.isFunctionLike(node) && componentName(node) && isRowComponent(node)) return;
-      const hook = ts.isVariableDeclaration(node) && node.initializer ? hookName(node.initializer) : undefined;
-      if (hook && ts.isVariableDeclaration(node))
+      if (node !== fn && getTs().isFunctionLike(node) && componentName(node) && isRowComponent(node)) return;
+      const hook = getTs().isVariableDeclaration(node) && node.initializer ? hookName(node.initializer) : undefined;
+      if (hook && getTs().isVariableDeclaration(node))
         for (const bound of boundLists(node.name, STORE_HOOKS.has(hook) ? strongOrSnapshot : strong)) hit(bound);
       else if (
-        ts.isCallExpression(node) &&
-        ts.isPropertyAccessExpression(node.expression) &&
+        getTs().isCallExpression(node) &&
+        getTs().isPropertyAccessExpression(node.expression) &&
         SCANS.has(node.expression.name.text) &&
         listName(node.expression.expression)
       )
         hit(node);
-      else if (ts.isPropertyAccessExpression(node) && isListRead(node) && !isCalleeOrScanned(node)) hit(node);
-      ts.forEachChild(node, visit);
+      else if (getTs().isPropertyAccessExpression(node) && isListRead(node) && !isCalleeOrScanned(node)) hit(node);
+      getTs().forEachChild(node, visit);
     };
-    if (fn.body) ts.forEachChild(fn.body, visit);
+    if (fn.body) getTs().forEachChild(fn.body, visit);
   };
   const isRowComponent = (node: ts.Node) => {
     const name = componentName(node);
     return !!name && /^[A-Z]/.test(name) && (ROW_NAME.test(name) || mapped.has(name));
   };
   const walk = (node: ts.Node) => {
-    if (ts.isFunctionLike(node) && isRowComponent(node)) checkComponent(node as ts.SignatureDeclaration);
-    ts.forEachChild(node, walk);
+    if (getTs().isFunctionLike(node) && isRowComponent(node)) checkComponent(node as ts.SignatureDeclaration);
+    getTs().forEachChild(node, walk);
   };
   walk(source);
   const name = path.relative(root, file);

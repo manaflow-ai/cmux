@@ -1,7 +1,23 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
-import ts from "typescript";
+import type * as ts from "typescript";
 import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+let tsModule: typeof import("typescript") | undefined;
+function getTs(): typeof import("typescript") {
+  tsModule ??= require("typescript") as typeof import("typescript");
+  return tsModule;
+}
+
+const ASCII_CHAR_ESCAPE =
+  /\\(?:u(?:00[0-7][0-9a-fA-F]|\{0*[0-7]?[0-9a-fA-F]\})|x[0-7][0-9a-fA-F]|0?[1-7][0-7]|1[0-7][0-7]|\r?\n)/;
+const MAP_HINT = /\.(?:\s|\/\*[\s\S]*?\*\/)*map\b|\\u/;
+const DATA_LIST_HINT = new RegExp(
+  `(?:reports|entries|items|rows|lines|sessions|chats|workspaces|messages|events|results|logins|passwords|passkeys|files|tasks|requests|threads|members|history|runs|notifications|turns|commits|records|conversations|channels|artifacts|bookmarks|logs|stashes|notes|comments|cookies|sites|downloads|agents|jobs|prs|issues)\\b|${ASCII_CHAR_ESCAPE.source}`,
+  "i",
+);
 import { cleanFiles } from "./clean-files.mjs";
 import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
@@ -39,26 +55,29 @@ const KEEPS_LENGTH = ["filter", "sort", "toSorted", "toReversed", "reverse", "co
 
 function lastName(node: ts.Expression): string | undefined {
   let at: ts.Expression = node;
-  while (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at) || ts.isAsExpression(at)) at = at.expression;
-  if (ts.isIdentifier(at)) return at.text;
+  while (getTs().isParenthesizedExpression(at) || getTs().isNonNullExpression(at) || getTs().isAsExpression(at))
+    at = at.expression;
+  if (getTs().isIdentifier(at)) return at.text;
   // `sessions.filter(...)` and friends are still the sessions.
   if (
-    ts.isCallExpression(at) &&
-    ts.isPropertyAccessExpression(at.expression) &&
+    getTs().isCallExpression(at) &&
+    getTs().isPropertyAccessExpression(at.expression) &&
     KEEPS_LENGTH.includes(at.expression.name.text)
   )
     return lastName(at.expression.expression);
-  if (ts.isPropertyAccessExpression(at)) return at.name.text;
-  if (ts.isElementAccessExpression(at) && ts.isStringLiteral(at.argumentExpression)) return at.argumentExpression.text;
+  if (getTs().isPropertyAccessExpression(at)) return at.name.text;
+  if (getTs().isElementAccessExpression(at) && getTs().isStringLiteral(at.argumentExpression))
+    return at.argumentExpression.text;
   return undefined;
 }
 
 /** True when the receiver is cut, constant or literal: its length has a bound the file can see. */
 function bounded(node: ts.Expression): boolean {
   let at: ts.Expression = node;
-  while (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at) || ts.isAsExpression(at)) at = at.expression;
-  if (ts.isArrayLiteralExpression(at)) return true;
-  if (ts.isCallExpression(at) && ts.isPropertyAccessExpression(at.expression)) {
+  while (getTs().isParenthesizedExpression(at) || getTs().isNonNullExpression(at) || getTs().isAsExpression(at))
+    at = at.expression;
+  if (getTs().isArrayLiteralExpression(at)) return true;
+  if (getTs().isCallExpression(at) && getTs().isPropertyAccessExpression(at.expression)) {
     const name = at.expression.name.text;
     if (name === "slice" || name === "getVirtualItems") return true;
     // `.filter(...)`, `.sort(...)` and friends keep the receiver's bound.
@@ -71,25 +90,26 @@ function bounded(node: ts.Expression): boolean {
 
 function mapsToJsx(call: ts.CallExpression): boolean {
   const callback = call.arguments[0];
-  if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return false;
+  if (!callback || !(getTs().isArrowFunction(callback) || getTs().isFunctionExpression(callback))) return false;
   let found = false;
   const visit = (node: ts.Node) => {
     if (found) return;
-    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) found = true;
-    else if (node !== callback && ts.isFunctionLike(node)) return;
-    else ts.forEachChild(node, visit);
+    if (getTs().isJsxElement(node) || getTs().isJsxSelfClosingElement(node) || getTs().isJsxFragment(node))
+      found = true;
+    else if (node !== callback && getTs().isFunctionLike(node)) return;
+    else getTs().forEachChild(node, visit);
   };
-  ts.forEachChild(callback, visit);
+  getTs().forEachChild(callback, visit);
   return found;
 }
 
 /** Inside a VirtualList's renderRow, or any function passed as `renderRow`/`renderItem`. */
 function inRenderRow(node: ts.Node): boolean {
   for (let at = node.parent; at; at = at.parent) {
-    if (ts.isJsxAttribute(at) && /^render(?:Row|Item)$/.test(at.name.getText())) return true;
-    if (ts.isPropertyAssignment(at) && /^render(?:Row|Item)$/.test(at.name.getText())) return true;
+    if (getTs().isJsxAttribute(at) && /^render(?:Row|Item)$/.test(at.name.getText())) return true;
+    if (getTs().isPropertyAssignment(at) && /^render(?:Row|Item)$/.test(at.name.getText())) return true;
     if (
-      (ts.isVariableDeclaration(at) || ts.isFunctionDeclaration(at)) &&
+      (getTs().isVariableDeclaration(at) || getTs().isFunctionDeclaration(at)) &&
       at.name &&
       /^(?:draw|render)(?:Row|Item|Line)?$/.test(at.name.getText())
     )
@@ -100,17 +120,25 @@ function inRenderRow(node: ts.Node): boolean {
 
 function statementOf(node: ts.Node): ts.Node {
   let at = node;
-  while (at.parent && !ts.isBlock(at.parent) && !ts.isSourceFile(at.parent) && !ts.isCaseClause(at.parent))
+  while (
+    at.parent &&
+    !getTs().isBlock(at.parent) &&
+    !getTs().isSourceFile(at.parent) &&
+    !getTs().isCaseClause(at.parent)
+  )
     at = at.parent;
   return at;
 }
 
 /** Each unmarked JSX `.map(` over an unbounded data list in a .tsx source, as `file:line`. */
 export function findUnboundedListMaps(file: string, text: string): string[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const lines = text.split("\n");
+  if (!MAP_HINT.test(text) || !DATA_LIST_HINT.test(text)) return [];
+  const tsRuntime = getTs();
+  const source = tsRuntime.createSourceFile(file, text, tsRuntime.ScriptTarget.Latest, true, tsRuntime.ScriptKind.TSX);
+  let lines: string[] | undefined;
   const line = (position: number) => source.getLineAndCharacterOfPosition(position).line;
   const marked = (node: ts.Node) => {
+    lines ??= text.split("\n");
     const callLine = line(node.getStart(source));
     for (let at = callLine; at >= Math.max(0, callLine - 3); at--) {
       const row = lines[at] ?? "";
@@ -126,8 +154,8 @@ export function findUnboundedListMaps(file: string, text: string): string[] {
   const hits: number[] = [];
   const visit = (node: ts.Node) => {
     if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
+      getTs().isCallExpression(node) &&
+      getTs().isPropertyAccessExpression(node.expression) &&
       node.expression.name.text === "map" &&
       mapsToJsx(node)
     ) {
@@ -143,7 +171,7 @@ export function findUnboundedListMaps(file: string, text: string): string[] {
       )
         hits.push(line(node.getStart(source)));
     }
-    ts.forEachChild(node, visit);
+    getTs().forEachChild(node, visit);
   };
   visit(source);
   const name = path.relative(root, file);
@@ -242,7 +270,7 @@ if (import.meta.main) {
           process.versions.bun ?? "",
           process.platform,
           process.arch,
-          ts.version,
+          getTs().version,
           readFileSync(fileURLToPath(import.meta.url), "utf8"),
           ...["scripts/clean-files.mjs", "package.json", "bun.lock"].map((file) =>
             readFileSync(path.join(root, file), "utf8"),

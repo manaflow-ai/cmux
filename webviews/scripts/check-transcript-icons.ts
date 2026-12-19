@@ -1,9 +1,19 @@
 // Transcript icons come from the shared pack. These are the remaining explicit inline-SVG
 // exceptions, not permission to add another icon renderer. Counts may only shrink.
 import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
+import type * as ts from "typescript";
+
+const require = createRequire(import.meta.url);
+let tsModule: typeof import("typescript") | undefined;
+function getTs(): typeof import("typescript") {
+  tsModule ??= require("typescript") as typeof import("typescript");
+  return tsModule;
+}
+
+const INLINE_SVG_HINT = /<svg\b|\\u/;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TRANSCRIPT = join(HERE, "../src/agent-session/acpmux/conversation");
@@ -26,12 +36,14 @@ export interface InlineSvgFinding {
 
 /** Parse JSX so SVG-looking strings and comments never consume a file's exception allowance. */
 export function inlineSvgs(file: string, text: string): InlineSvgFinding[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  if (!INLINE_SVG_HINT.test(text)) return [];
+  const tsRuntime = getTs();
+  const source = tsRuntime.createSourceFile(file, text, tsRuntime.ScriptTarget.Latest, false, tsRuntime.ScriptKind.TSX);
   const found: InlineSvgFinding[] = [];
   const visit = (node: ts.Node) => {
     if (
-      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
-      ts.isIdentifier(node.tagName) &&
+      (tsRuntime.isJsxOpeningElement(node) || tsRuntime.isJsxSelfClosingElement(node)) &&
+      tsRuntime.isIdentifier(node.tagName) &&
       node.tagName.text === "svg"
     ) {
       found.push({
@@ -39,7 +51,7 @@ export function inlineSvgs(file: string, text: string): InlineSvgFinding[] {
         line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
       });
     }
-    ts.forEachChild(node, visit);
+    tsRuntime.forEachChild(node, visit);
   };
   visit(source);
   return found;
