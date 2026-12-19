@@ -132,6 +132,10 @@ public struct StreamingVideoPolicy {
     /// How much the player is answered at a time as a run's bytes land (256 KiB: about a third of
     /// a second of an 8 Mbit/s recording, so its buffered bar moves smoothly).
     public static let answerBytes = 256 * 1024
+    /// How far ahead of where a run reads now a wanted byte may be and still be waited for (1 MiB:
+    /// half a second at 16 Mbit/s, about one round trip of a relayed link). Farther, a seek starts
+    /// its own run there and the old one stops short of it.
+    public static let soonBytes: Int64 = 1024 * 1024
     /// The most reads one stream has in flight at once.
     public static let maximumParallelReads = 4
     /// What one request of a source that answers whole requests asks for (``StreamingVideoSource``'s

@@ -99,6 +99,9 @@ public actor StreamingVideoCache {
         var range: Range<Int64>
         var next: Int64
         var task: Task<Void, Never>?
+        /// Its end was moved in while it read (``StreamingVideoCache/trim(before:)``): bytes past
+        /// the new end end it, not fail it.
+        var trimmed = false
         var remaining: Range<Int64> { next..<range.upperBound }
     }
 
@@ -168,8 +171,10 @@ public actor StreamingVideoCache {
             if let gone { throw gone }
             if let lostUntil, clock.now < lostUntil { throw StreamingVideoError.unavailable("the Mac stopped answering") }
             let gap = held.missing(in: range)[0]
-            if !isComing(gap.lowerBound) {
-                // A miss: what the runs did not guess. They give it the link.
+            if !isComingSoon(gap.lowerBound) {
+                // A miss: what the runs did not guess, or a run brings only after much else (a seek
+                // ahead into a long run). They give it the link.
+                trim(before: gap.lowerBound)
                 dropUnwanted()
                 startRun(at: gap.lowerBound, through: range.upperBound)
             }
@@ -192,6 +197,29 @@ public actor StreamingVideoCache {
     /// Whether a run will bring the byte at `offset`.
     private func isComing(_ offset: Int64) -> Bool {
         runs.values.contains { $0.remaining.contains(offset) }
+    }
+
+    /// Whether a run brings the byte at `offset` within ``StreamingVideoPolicy/soonBytes`` of
+    /// where it reads now: nearer than a new read's round trip would.
+    private func isComingSoon(_ offset: Int64) -> Bool {
+        runs.values.contains { $0.remaining.contains(offset) && offset - $0.next < StreamingVideoPolicy.soonBytes }
+    }
+
+    /// Ends each run that would bring `offset` only later at `offset`'s chunk, so a run started there
+    /// reads it now and the old one stops short of it; one that has not got that far before is ended.
+    private func trim(before offset: Int64) {
+        for (id, run) in runs where run.remaining.contains(offset) {
+            let cut = max(alignDown(offset), run.next)
+            if cut <= run.next {
+                run.task?.cancel()
+                runs[id] = nil
+                note("x\(run.next / 1024)k")
+            } else {
+                runs[id]?.range = run.range.lowerBound..<cut
+                runs[id]?.trimmed = true
+                note("t\(run.range.lowerBound / 1024)k-\(cut / 1024)k")
+            }
+        }
     }
 
     /// A new stream: its start, and with a read ahead its end too (the index of a recording
@@ -271,6 +299,8 @@ public actor StreamingVideoCache {
                 }
                 guard let after = runs[id] else { return }
                 if after.next < after.range.upperBound { throw StreamingVideoError.malformed }
+            } catch is TrimmedRun {
+                break
             } catch is CancellationError where Task.isCancelled || runs[id] == nil {
                 finish(id, error: nil)
                 return
@@ -303,7 +333,14 @@ public actor StreamingVideoCache {
     private func received(_ bytes: Data, for id: UUID) throws {
         try Task.checkCancellation()
         guard var run = runs[id] else { throw CancellationError() }
-        guard !bytes.isEmpty, run.next + Int64(bytes.count) <= run.range.upperBound else { throw StreamingVideoError.malformed }
+        guard !bytes.isEmpty else { throw StreamingVideoError.malformed }
+        var bytes = bytes
+        if run.next + Int64(bytes.count) > run.range.upperBound {
+            // A trimmed run keeps the part before its new end; any other overrun is a bad answer.
+            guard run.trimmed else { throw StreamingVideoError.malformed }
+            bytes = bytes.prefix(Int(max(0, run.range.upperBound - run.next)))
+        }
+        if bytes.isEmpty { throw TrimmedRun() }
         try write(bytes, at: run.next)
         held.insert(run.next..<run.next + Int64(bytes.count))
         if run.next == run.range.lowerBound { note("b\(run.next / 1024)k") }
@@ -313,7 +350,11 @@ public actor StreamingVideoCache {
         lostUntil = nil
         resumeHeld()
         if !headRead, held.contains(0..<min(size, 64 * 1024)) { readHead() }
+        if run.trimmed, run.next >= run.range.upperBound { throw TrimmedRun() }
     }
+
+    /// A trimmed run reached its new end: its read stops there.
+    private struct TrimmedRun: Error {}
 
     /// The run ended (done, cancelled, or failed for good): a read whose next byte nothing brings
     /// now fails with it, or looks again (and starts a run) when it ended without an error.

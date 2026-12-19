@@ -191,6 +191,25 @@ private func tempDirectory() -> URL {
         await cache.discard()
     }
 
+    /// A seek ahead into a long run that reads slowly is read from the seek's place at once, not
+    /// waited for until the run gets there (5.6 s to the first frame after a seek in the Files and
+    /// Links preview, 11 s over a slow round trip).
+    @Test func aSeekAheadIntoALongRunReadsFromTheSeek() async throws {
+        let chunk = 64 * 1024
+        let source = MemorySource(count: 128 * chunk)
+        let cache = StreamingVideoCache(source: source, chunkBytes: chunk, directory: tempDirectory(),
+                                        readAheadBytes: Int64(64 * chunk))
+        // The run from the start reads its pieces slowly from 512 KiB to 3 MiB.
+        source.delayAt = { offset in offset >= Int64(8 * chunk) && offset < Int64(48 * chunk) ? .seconds(2) : .zero }
+        _ = try await cache.data(offset: 0, length: 10)
+        let started = ContinuousClock.now
+        let seek = Int64(48 * chunk)
+        let there = try await cache.data(offset: seek, length: 10)
+        #expect(there == source.bytes.subdata(in: Int(seek)..<Int(seek) + 10))
+        #expect(ContinuousClock.now - started < .seconds(1.5))
+        await cache.discard()
+    }
+
     /// An ordered read hands its bytes over as they land: the player's first part is answered
     /// before the read's last byte comes.
     @Test func aLongReadAnswersItsFirstBytesFirst() async throws {
