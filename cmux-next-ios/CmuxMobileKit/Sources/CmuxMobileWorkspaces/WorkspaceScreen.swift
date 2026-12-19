@@ -326,7 +326,8 @@ public struct WorkspaceScreen: View {
             }
     }
 
-    /// The tabs screen. Pushed on a stack, it is built from the display frame after the push's first
+    /// The tabs screen. On a tab's page the strip's middle chip carries the workspace's name under the
+    /// tab's title (`WorkspaceStripName`). Pushed on a stack, it is built from the display frame after the push's first
     /// (`PageAfterPushFrame`): that frame carries the destination's controller, the transition and the
     /// bar's morph into Back and Tabs, which this screen's own modifiers keep making.
     @ViewBuilder private var tabs: some View {
@@ -336,10 +337,12 @@ public struct WorkspaceScreen: View {
             PageAfterPushFrame {
                 TabsView(source: source, isShowingOverview: $showsGrid, overviewRequest: overviewRequest)
                     .tabsKitTheme(kitTheme)
+                    .tabsKitStripSubtitle { WorkspaceStripName(source: source) }
             }
         } else {
             TabsView(source: source, isShowingOverview: $showsGrid, overviewRequest: overviewRequest)
                 .tabsKitTheme(kitTheme)
+                .tabsKitStripSubtitle { WorkspaceStripName(source: source) }
         }
     }
 
