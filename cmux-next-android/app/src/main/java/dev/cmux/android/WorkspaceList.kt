@@ -371,7 +371,9 @@ private fun WorkspaceInboxRow(
     val largeType = LocalDensity.current.fontScale >= 1.3f && !swiped
     Row(Modifier.fillMaxWidth().then(if (swiped) Modifier.height(IntrinsicSize.Min) else Modifier).then(actions)) {
         Column(
-            Modifier.weight(1f).testTag("workspaces.${row.listKey}").alpha(if (row.offline) .60f else 1f)
+            Modifier.weight(1f).testTag("workspaces.${row.listKey}").alpha(
+                when { row.offline -> .60f; row.archived -> .45f; else -> 1f }
+            )
                 .background(when {
                     !selected -> Color.Transparent
                     p.background.luminance() < .5f -> Color.White.copy(alpha = .16f)
@@ -401,7 +403,7 @@ private fun WorkspaceInboxRow(
                         row.busy -> Icon(Icons.Default.MoreHoriz, "Working", Modifier.size(15.dp), tint = p.onSurfaceVariant)
                         row.unread -> Box(Modifier.size(8.dp).clip(CircleShape).background(p.onBackground)
                             .semantics { contentDescription = "Unread" })
-                        row.pinned -> Icon(Icons.Default.PushPin, "Pinned", Modifier.size(14.dp), tint = p.onSurfaceVariant)
+                        row.pinnedInGroup || row.pinned -> Icon(Icons.Default.PushPin, "Pinned", Modifier.size(14.dp), tint = p.onSurfaceVariant)
                     }
                 }
                 if (row.icon.isNotEmpty() || row.color != null) {
@@ -417,7 +419,9 @@ private fun WorkspaceInboxRow(
                 val ageColor = if (row.waiting) p.onBackground else p.onSurfaceVariant
                 if (!largeType) {
                     Text(row.name, Modifier.weight(1f), fontSize = 17.sp, lineHeight = 21.sp,
-                        fontWeight = FontWeight.SemiBold, color = p.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (row.archived) p.onSurfaceVariant else p.onBackground,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (age.isNotEmpty()) {
                         Spacer(Modifier.width(16.dp))
                         Text(age, fontSize = 13.sp, lineHeight = 16.sp, color = ageColor,
@@ -452,7 +456,8 @@ private fun WorkspaceInboxRow(
                     val inline = fits(width - ageWidth - with(LocalDensity.current) { gap.roundToPx() }, 2)
                     if (inline) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                            Text(row.name, Modifier.weight(1f), style = nameStyle, color = p.onBackground, maxLines = 2)
+                            Text(row.name, Modifier.weight(1f), style = nameStyle,
+                                color = if (row.archived) p.onSurfaceVariant else p.onBackground, maxLines = 2)
                             Spacer(Modifier.width(gap))
                             if (age.isNotEmpty()) Text(age, style = ageStyle, color = ageColor)
                         }
@@ -477,7 +482,7 @@ private fun WorkspaceInboxRow(
                         }
                         Column {
                             Text(row.name, Modifier.fillMaxWidth(), style = nameStyle, fontSize = size,
-                                color = p.onBackground, softWrap = full,
+                                color = if (row.archived) p.onSurfaceVariant else p.onBackground, softWrap = full,
                                 maxLines = if (full) 3 else 1, overflow = TextOverflow.Ellipsis)
                             if (age.isNotEmpty()) Text(age, style = ageStyle, color = ageColor)
                         }

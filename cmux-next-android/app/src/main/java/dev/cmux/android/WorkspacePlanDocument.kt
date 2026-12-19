@@ -46,9 +46,13 @@ internal fun workspacePlanDocument(session: String, members: List<WsItem>, perso
                 .put("order", place(metadata?.optInt("top_index", rank) ?: rank, "A")).put("body", body))
         }
         val ref = JSONObject().put("session_id", session).put("workspace_id", resource)
+        val extra = JSONObject()
+        if (ws.archived) extra.put("archived", true)
+        if (ws.pinnedInGroup) extra.put("pinned", true)
         items.put(JSONObject().put("id", "itm_w_${session}_$resource")
             .put("section", if (ws.pinned) "sec_pinned" else machine)
             .put("parent", parent).put("order", place(rank, "V"))
+            .put("extra", extra)
             .put("body", JSONObject().put("type", "workspace").put("ref", ref)))
     }
     return JSONObject().put("revision", "1").put("sections", sections).put("items", items)

@@ -42,6 +42,16 @@ class WorkspacePlanTest {
         assertFalse(items.getJSONObject(3).has("parent"))
     }
 
+    @Test fun archiveAndGroupPinMarksArePersistedInTheSharedSidebarDocument() {
+        val marked = row.copy(group = "dev", archived = true, pinnedInGroup = true)
+        val doc = JSONObject(workspacePlanDocument("S", listOf(marked), null).decodeToString())
+        val item = doc.getJSONArray("items").getJSONObject(1)
+        val extra = item.getJSONObject("extra")
+        assertTrue(extra.getBoolean("archived"))
+        assertTrue(extra.getBoolean("pinned"))
+        assertEquals("itm_g_dev", item.getString("parent"))
+    }
+
     @Test fun ambiguousSessionCannotPickSomeoneElsesGroups() {
         val doc = """
             {"sections":[{"kind":{"type":"machine","session_id":"S"}},

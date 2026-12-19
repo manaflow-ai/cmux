@@ -17,6 +17,8 @@ internal data class WsItem(
     val offline: Boolean = false,
     val group: String? = null,
     val pinned: Boolean = false,
+    val archived: Boolean = false,
+    val pinnedInGroup: Boolean = false,
     val icon: String = "",
     val color: Long? = null,
     val folder: String = "",

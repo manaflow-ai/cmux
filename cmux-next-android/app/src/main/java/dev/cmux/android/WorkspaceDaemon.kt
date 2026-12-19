@@ -135,6 +135,7 @@ internal class WorkspaceDaemon(private val live: LiveSession) {
                 "icon" -> edits.metadata(row, "icon", value.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                 "color" -> edits.metadata(row, "color", workspacePalette(value) ?: JSONObject.NULL)
                 "pin", "unpin" -> edits.pin(row, action == "pin" && ws?.pinned != true)
+                "archive", "unarchive" -> edits.archive(row, action == "archive" && ws?.archived != true)
                 "move" -> edits.move(row, value)
                 "sort" -> edits.sort(value)
                 "merge" -> edits.merge(row, value)
@@ -198,6 +199,15 @@ private class WorkspaceEdits(
         val item = state.sidebar.item(row)?.text("id")
         if (item == null) metadata(row, "pinned", pinned)
         else write(if (pinned) "sidebar.pin" else "sidebar.unpin", JSONObject().put("items", JSONArray().put(item)))
+    }
+
+    suspend fun archive(row: WsItem, archived: Boolean) {
+        val item = state.sidebar.item(row)?.text("id")
+            ?: throw LiveError("This Mac can't archive workspaces.")
+        write("sidebar.apply", JSONObject().put("ops", JSONArray().put(
+            JSONObject().put("op", if (archived) "archive" else "unarchive")
+                .put("items", JSONArray().put(item))
+        )))
     }
 
     suspend fun merge(row: WsItem, destination: String) {

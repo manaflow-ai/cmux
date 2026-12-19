@@ -205,7 +205,8 @@ internal fun WorkspaceComposePanel(
                     ComposeChoice("workspaces.newTerminal", Icons.Outlined.Terminal, "New Terminal Workspace",
                         "A shell on ${mac.name}") { choose("create", "terminal") }
                     ComposeChoice("workspaces.newAgentWorkspace", Icons.Outlined.Code, "New Agent Workspace",
-                        "In a terminal", anchor("agents"), section == "agents") { toggle("agents") }
+                        "In a terminal", anchor("agents"), section == "agents",
+                        click = { toggle("agents") }, mark = { AgentTrioMark(listOf("claude", "codex", "gemini")) })
                     if (section == "agents") Choices { WorkspaceLaunchers(mac, ::choose) }
                     ComposeChoice("workspaces.newBrowser", Icons.Outlined.Language, "New Browser Workspace",
                         "A web page on ${mac.name}") { choose("create", "browser") }
@@ -266,6 +267,7 @@ private fun ComposeChoice(
     detail: String,
     modifier: Modifier = Modifier,
     expanded: Boolean? = null,
+    mark: (@Composable () -> Unit)? = null,
     click: () -> Unit,
 ) {
     val large = LocalDensity.current.fontScale >= 1.3f
@@ -294,7 +296,7 @@ private fun ComposeChoice(
     if (large) {
         Column(row, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                WorkspaceComposeMark(tag, icon)
+                mark?.invoke() ?: WorkspaceComposeMark(tag, icon)
                 Spacer(Modifier.weight(1f))
                 chevron()
             }
@@ -302,7 +304,7 @@ private fun ComposeChoice(
         }
     } else {
         Row(row, verticalAlignment = Alignment.CenterVertically) {
-            WorkspaceComposeMark(tag, icon)
+            mark?.invoke() ?: WorkspaceComposeMark(tag, icon)
             Spacer(Modifier.width(14.dp))
             words(Modifier.weight(1f))
             chevron()

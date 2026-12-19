@@ -135,6 +135,7 @@ internal fun daemonWorkspace(row: JSONObject, now: Long = System.currentTimeMill
     val updated = tabs.maxOfOrNull { it.raw.optLong("updated_at_ms", 0L) } ?: 0L
     val minutes = (now - updated).coerceAtLeast(0) / 60_000
     val name = row.text("name")
+    val extra = row.optJSONObject("extra")
     val chat = selected?.tab?.takeIf { it.kind == "agent" && (name == null || name.matches(Regex("workspace-[0-9]+"))) }
     return WsItem(
         id = key ?: "w$legacy",
@@ -159,6 +160,9 @@ internal fun daemonWorkspace(row: JSONObject, now: Long = System.currentTimeMill
         },
         unread = row.optInt("unread_count", 0) > 0 || row.optBoolean("marked_unread"),
         pinned = row.optBoolean("pinned"),
+        archived = row.optBoolean("archived") || extra?.optBoolean("archived") == true,
+        pinnedInGroup = row.optBoolean("pinnedInGroup") || extra?.optBoolean("pinnedInGroup") == true ||
+            (selected?.tab?.groupId != null && extra?.optBoolean("pinned") == true),
         icon = row.text("icon").orEmpty(),
         color = row.text("color")?.let(::storedColor),
         publicId = row.text("resource_id"),

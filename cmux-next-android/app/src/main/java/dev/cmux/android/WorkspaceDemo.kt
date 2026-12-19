@@ -7,13 +7,14 @@ internal object WorkspaceDemo {
     val macs = listOf(WsMac("studio", "Mac Studio", true), WsMac("book", "MacBook Pro", false))
     val items = listOf(
         project("cmux", "cmux", "Refactor transport layer", "Claude is waiting", "1m", "terminal", waiting = true),
-        project("ghostty", "ghostty", "Resolve merge conflicts", "Codex is waiting", "25m", waiting = true),
+        project("ghostty", "ghostty", "Resolve merge conflicts", "Codex is waiting", "25m", waiting = true,
+            group = "Development", archived = true),
         project("web", "cmux.com", "Fix pricing page layout", "Codex is working", "3m", "globe", busy = true),
         project("ios", "cmux-next-ios", "Redesign the workspaces list", "Claude is working", "6m", "phone", busy = true),
         project("fleet", "fleet", "Claude: Audit runner labels", "Done", "12m", "server", unread = true),
         project("design", "design system", "tokens-v2", "", "2h"),
         project("blog", "blog", "main", "", "1d"),
-        project("release", "release 0.64", "release/0.64", "", "3d"),
+        project("release", "release 0.64", "release/0.64", "", "3d", group = "Development", pinnedInGroup = true),
         project("docs", "docs", "main", "", "4d", offline = true),
         project("archive", "archive", "archive", "", "1w", offline = true),
         project("tools", "tools", "main", "", "1w", offline = true),
@@ -44,6 +45,7 @@ internal object WorkspaceDemo {
     private fun project(
         id: String, title: String, task: String, status: String, age: String, icon: String = "",
         waiting: Boolean = false, unread: Boolean = false, busy: Boolean = false, offline: Boolean = false,
+        group: String? = null, archived: Boolean = false, pinnedInGroup: Boolean = false,
     ): WsItem {
         val mac = macs.first { it.online != offline }
         val tabs = buildList {
@@ -66,7 +68,8 @@ internal object WorkspaceDemo {
         return WsItem(
             id, title, mac.id, mac.name, tabs, tabs.first().id, branch = if (status.isEmpty()) task else "main",
             task = task, status = status, age = age, waiting = waiting, unread = unread, busy = busy,
-            offline = offline, icon = icon, folder = "~/code/$id",
+            offline = offline, group = group, archived = archived, pinnedInGroup = pinnedInGroup,
+            icon = icon, folder = "~/code/$id",
             lastActivityAt = -(age.dropLast(1).toLong() * when (age.last()) {
                 'h' -> 60L
                 'd' -> 1440L
@@ -161,6 +164,7 @@ internal fun WorkspaceSource.applyDemoAction(
         "rename" -> update { it.copy(name = value) }
         "clear-name" -> update { it.copy(name = it.folder.substringAfterLast('/').ifBlank { "Workspace" }) }
         "pin" -> update { it.copy(pinned = !it.pinned) }
+        "archive" -> update { it.copy(archived = !it.archived) }
         "unread" -> update { it.copy(unread = !it.unread) }
         "color" -> update { it.copy(color = demoSwatch(value)) }
         "icon" -> update { it.copy(icon = value) }

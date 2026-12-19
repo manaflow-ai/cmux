@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 
 /** Agent family and tone rules shared by directory rows, incoming cards and hand-off marks. */
 internal data class AgentMarkSpec(val family: String, val light: Color, val dark: Color)
@@ -102,6 +104,39 @@ internal fun AgentSenderMark(harness: String?, identity: String?, assignedTone: 
             Modifier.size(badge).align(Alignment.BottomEnd).clip(CircleShape)
                 .background(agentToneColor(tone)),
         )
+    }
+}
+
+/**
+ * The iOS AgentTrio mark used by New Chat and compact agent surfaces. Keep the
+ * three logos legible at 30dp while tucking the side marks behind the primary
+ * mark. The order is stable so the same provider list renders identically on
+ * both platforms.
+ */
+@Composable
+internal fun AgentTrioMark(harnesses: List<String>, size: Dp = 30.dp) {
+    val providers = harnesses.mapNotNull(::agentFamily).distinct().take(3)
+    val shown = if (providers.isEmpty()) listOf("claude") else providers
+    val px = size.value * LocalDensity.current.density
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        shown.forEachIndexed { index, family ->
+            val side = index != 1 && shown.size > 1
+            val scale = if (family == "gemini") 1.12f else 1f
+            val x = when {
+                shown.size == 1 -> 0f
+                index == 0 -> -.30f
+                index == 2 -> .30f
+                else -> 0f
+            }
+            val y = if (side) .08f else 0f
+            AgentAvatarMarkView(family, size = if (side) size * .62f else size * .72f,
+                modifier = Modifier.graphicsLayer {
+                    translationX = px * x
+                    translationY = px * y
+                    scaleX = scale
+                    scaleY = scale
+                })
+        }
     }
 }
 

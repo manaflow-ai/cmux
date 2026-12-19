@@ -471,6 +471,8 @@ private fun WorkspaceRowMenu(
     if (row.isHome) return
     if (shown("arrange")) {
         WorkspaceOption(if (row.pinned) "Unpin Workspace" else "Pin Workspace", Icons.Outlined.PushPin) { act("pin", "") }
+        WorkspaceOption(if (row.archived) "Unarchive Workspace" else "Archive Workspace", Icons.Outlined.Archive,
+            destructive = !row.archived) { act("archive", "") }
         WorkspaceOption("Appearance", Icons.Outlined.Palette, more = true) { go("appearance") }
         WorkspaceOption("Options", Icons.Outlined.MoreHoriz, more = true) { go("options") }
         WorkspaceOption(stringResource(R.string.ios_workspaces_mobile_workspaces_group), Icons.Outlined.Folder, more = true) { go("group") }
