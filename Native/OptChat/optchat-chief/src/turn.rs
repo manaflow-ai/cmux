@@ -972,7 +972,7 @@ pub fn run_with_drafts(
     let finish = |fold: &mut TurnFold, error, recoverable: bool| {
         if recoverable
             && !interrupt.ends_session()
-            && let Some(text) = fold.steered_draft()
+            && let Some(text) = fold.open_draft()
         {
             // A lost tail is not a message boundary. Leave the reply
             // cursor intact and stage a fallback for a vanished session.
@@ -1955,7 +1955,7 @@ pub fn run_with_drafts(
     // Keep the cancellation for session retirement and supersession. A
     // restricted Codex turn can end at a denial without a final answer.
     // Its earlier progress text is not a reply and must not be replayed.
-    let (reply, error) = if orphan.is_some() && fold.steered_draft().is_some() {
+    let (reply, error) = if orphan.is_some() && fold.open_draft().is_some() {
         (None, error)
     } else if unconfirmed {
         (

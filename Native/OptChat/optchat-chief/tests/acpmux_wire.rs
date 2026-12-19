@@ -108,8 +108,8 @@ fn add_gap_events(events: &mut Vec<Value>, prompt: &str) {
     }
 }
 
-fn interrupted_reply_events() -> Vec<Value> {
-    let mut events = turn_events("exit-draft-gap");
+fn interrupted_reply_events(prompt: &str) -> Vec<Value> {
+    let mut events = turn_events(prompt);
     events.truncate(2);
     let chunk = |seq: u64, id: &str, text: &str| {
         json!({"seq":seq,"at":1,"dir":"in","kind":"agent_message_chunk",
@@ -127,8 +127,9 @@ fn interrupted_reply_events() -> Vec<Value> {
         chunk(6, "old", " old"),
         chunk(7, "old", " tail"),
         chunk(8, "new", ""),
-        chunk(9, "new", "answer"),
-        json!({"seq":10,"at":1,"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+        chunk(9, "new", "ans"),
+        chunk(10, "new", "wer"),
+        json!({"seq":11,"at":1,"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
     ]);
     events
 }
@@ -366,8 +367,8 @@ fn serve_with_history(
                             }
                             // One notification wakes the reader. No further
                             // signal can rescue a missed interrupt retry.
-                            let notify = if prompt_id == "exit-draft-gap" {
-                                events = interrupted_reply_events();
+                            let notify = if prompt_id.starts_with("exit-draft-gap-") {
+                                events = interrupted_reply_events(&prompt_id);
                                 final_failures = usize::MAX;
                                 &events[..0]
                             } else if prompt_id.starts_with("exit-") {
@@ -709,7 +710,12 @@ fn serve_with_history(
                             }
                             if final_failures > 0 {
                                 if after == 0 {
-                                    let n = if prompt.is_some_and(|p| p == "exit-quota-gap") {
+                                    let n = if let Some(n) = prompt
+                                        .and_then(Value::as_str)
+                                        .and_then(|p| p.strip_prefix("exit-draft-gap-"))
+                                    {
+                                        n.parse::<usize>().unwrap()
+                                    } else if prompt.is_some_and(|p| p == "exit-quota-gap") {
                                         7
                                     } else {
                                         6
@@ -1299,20 +1305,28 @@ fn live_catch_up_persists_page_one_before_a_failed_second_page_then_resumes() {
 
 #[test]
 fn a_steered_reply_survives_a_missing_final_page_and_a_busy_retirement() {
-    recover_interrupted_draft(false, true);
+    for end in 4..=10 {
+        recover_interrupted_draft(end, end, false, true);
+    }
+}
+
+#[test]
+fn a_steered_reply_survives_a_busy_retirement_after_the_first_corrected_token() {
+    recover_interrupted_draft(6, 9, false, true);
 }
 
 #[test]
 fn a_steered_reply_survives_a_complete_tail_on_the_first_reconnect() {
-    recover_interrupted_draft(false, false);
+    recover_interrupted_draft(6, 7, false, false);
 }
 
 #[test]
 fn a_steered_draft_is_saved_once_if_the_session_is_gone() {
-    recover_interrupted_draft(true, true);
+    recover_interrupted_draft(6, 7, true, true);
+    recover_interrupted_draft(6, 9, true, true);
 }
 
-fn recover_interrupted_draft(gone: bool, busy: bool) {
+fn recover_interrupted_draft(first: usize, resumed: usize, gone: bool, busy: bool) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -1324,7 +1338,8 @@ fn recover_interrupted_draft(gone: bool, busy: bool) {
     let port = Acpmux::new(socket, None, Vec::new());
     connect(&port);
     let chat = common::open_chat(&dir.path().join("chat"));
-    let start = paged_start(dir.path(), "exit-draft-gap");
+    let prompt = format!("exit-draft-gap-{first}");
+    let start = paged_start(dir.path(), &prompt);
     let outcome = turn::run(
         &*port,
         &chat,
@@ -1339,8 +1354,8 @@ fn recover_interrupted_draft(gone: bool, busy: bool) {
         .as_ref()
         .expect("must retain missing reply page");
     let other = common::FakeAgents::new(common::default_script());
-    let events = interrupted_reply_events();
-    other.append_events(&orphan.session, events[..7].to_vec());
+    let events = interrupted_reply_events(&prompt);
+    other.append_events(&orphan.session, events[..resumed].to_vec());
     let adopt = || turn::adopt_orphan(&*other, &chat, orphan, &|_| {});
     assert_eq!(outcome.reply, None);
     if busy {
@@ -1352,7 +1367,7 @@ fn recover_interrupted_draft(gone: bool, busy: bool) {
     if gone {
         other.inner.lock().unwrap().events_error = Some("events: no session matches s-1".into());
     } else {
-        other.append_events(&orphan.session, events[7..].to_vec());
+        other.append_events(&orphan.session, events[resumed..].to_vec());
     }
     adopt().unwrap();
     for key in ["fold-reply", "fold-draft"] {
@@ -1362,7 +1377,9 @@ fn recover_interrupted_draft(gone: bool, busy: bool) {
     let texts: Vec<_> = (0..chat.status().messages)
         .map(|i| chat.message(i).unwrap().1)
         .collect();
-    if gone {
+    if gone && resumed == 9 {
+        assert_eq!(texts, ["draft old tail", "ans"]);
+    } else if gone {
         assert_eq!(texts, ["draft old tail"]);
     } else {
         assert_eq!(texts, ["draft old tail", "answer"]);

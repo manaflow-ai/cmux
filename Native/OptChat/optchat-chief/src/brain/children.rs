@@ -601,16 +601,6 @@ impl Brain {
                         Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                     self.state.orphans.push(orphan);
                 }
-                Err(e) if e.contains("no session matches") => {
-                    (self.log)(&format!(
-                        "orphan turn session {} is gone from acpmux; dropped ({e})",
-                        orphan.session
-                    ));
-                    self.state.orphan_replies.remove(&orphan.session);
-                    gone.extend(crate::state::forget_fold(&orphan.session));
-                    self.state.moved_reports.remove(&orphan.session);
-                    self.state.orphan_conversations.remove(&orphan.session);
-                }
                 Err(e) => {
                     (self.log)(&format!("orphan turn session {}: {e}", orphan.session));
                     // An unavailable receipt on an idle daemon should

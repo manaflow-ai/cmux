@@ -190,6 +190,24 @@ pub(crate) fn adopt_with_reports(
     observed: Option<SessionStatus>,
     log: &dyn Fn(&str),
 ) -> Result<Adoption, String> {
+    // A session can disappear at any RPC, including the final check
+    // after a successful read. Publish the saved fallback exactly once.
+    match recover(agents, chat, orphan, following, observed, log) {
+        Err(e) if e.contains("no session matches") && chat.status().fatal.is_none() => {
+            finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None))
+        }
+        result => result,
+    }
+}
+
+fn recover(
+    agents: &dyn AgentPort,
+    chat: &OptChat,
+    orphan: &Orphan,
+    following: Option<u64>,
+    observed: Option<SessionStatus>,
+    log: &dyn Fn(&str),
+) -> Result<Adoption, String> {
     // On a restart we may be the first host to actually deliver Stop.
     // Cancel before reading history. Even a failed history read must not
     // leave this particular session running.
@@ -206,35 +224,43 @@ pub(crate) fn adopt_with_reports(
     match fold_orphan(agents, chat, orphan, following, log) {
         Ok((_, true)) if was_running && !orphan.owner_stopped => return Ok(Adoption::Running),
         Ok((seq, _)) => revision = seq,
-        // A prior close may have succeeded just before a host crash.
-        Err(e) if e.contains("no session matches") => {
-            return finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None));
-        }
-        // The owner already sent cancel. Never purge the only durable
-        // copy of a receipt after the local database refused its write.
-        Err(e) if !orphan.owner_stopped || chat.status().fatal.is_some() => return Err(e),
-        // A first page failure leaves no preview to publish at close.
-        // Retain a valid cursor until we can read the terminal receipt.
         Err(e)
-            if chat
-                .state(&crate::state::terminal_key(&orphan.session))
-                .ok()
-                .flatten()
-                .and_then(|v| v.parse::<u64>().ok())
-                .is_some_and(|n| {
-                    n < orphan
-                        .after
-                        .max(crate::state::folded(chat, &orphan.session))
-                })
-                && chat
-                    .state(&crate::state::partial_key(&orphan.session))
-                    .ok()
-                    .flatten()
-                    .is_none() =>
+            if !orphan.owner_stopped
+                || e.contains("no session matches")
+                || chat.status().fatal.is_some() =>
         {
             return Err(e);
         }
-        Err(e) => log(&format!("reading stopped session {}: {e}", orphan.session)),
+        Err(e) => {
+            // Stop reached the agent first. Do not purge the only
+            // copy of an unsealed reply or terminal receipt if we
+            // crashed between a page commit and staging its preview.
+            let session = &orphan.session;
+            let through = revision.max(crate::state::folded(chat, session));
+            for (cursor, preview) in [
+                (
+                    crate::state::terminal_key(session),
+                    crate::state::partial_key(session),
+                ),
+                (
+                    crate::state::reply_key(session),
+                    crate::state::draft_key(session),
+                ),
+            ] {
+                // A corrupt pointer cannot be replayed and must not
+                // defeat Stop. Check each valid pointer independently.
+                let valid = chat
+                    .state(&cursor)
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .is_some_and(|n| n < through);
+                if valid && chat.state(&preview).map_err(|e| e.to_string())?.is_none() {
+                    return Err(e);
+                }
+            }
+            log(&format!("reading stopped session {session}: {e}"));
+        }
     }
     if !orphan.owner_stopped {
         let moved = chat
@@ -337,10 +363,8 @@ pub(crate) fn adopt_with_reports(
             return Ok(Adoption::Running);
         }
         return Ok(Adoption::Deferred);
-    } else if let Err(e) = agents.end_session(&orphan.session)
-        && !e.contains("no session matches")
-    {
-        return Err(e);
+    } else {
+        agents.end_session(&orphan.session)?;
     }
     finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None))
 }
@@ -496,16 +520,16 @@ fn fold_orphan(
     }
     let working = fold.tool_running() || fold.terminal_after().is_some();
     // Retirement may still report Busy after a successful read.
-    // Preserve a pending correction across that gap just as on a
-    // failed read. A real turn_end already closed the reply.
-    let defer = !orphan.owner_stopped && fold.steered_draft().is_some();
+    // Preserve the open item across that gap even if the correction
+    // is on a different page. A real turn_end already closed the reply.
+    let defer = !orphan.owner_stopped && fold.open_draft().is_some();
     let entries = if (read.is_ok() && !defer) || orphan.owner_stopped {
         fold.finish(None)
     } else {
         Vec::new()
     };
     let mut cursors = saved.changes(&orphan.session, &fold);
-    if let Some(text) = fold.steered_draft() {
+    if let Some(text) = fold.open_draft() {
         cursors.push(stage_draft(&orphan.session, text));
     } else if saved.reply.is_some() && saved.reply != fold.reply_after() {
         cursors.push((crate::state::draft_key(&orphan.session), None));

@@ -889,14 +889,15 @@ impl TurnFold {
         self.carries
     }
 
-    /// A correction has been read, but a later history page may still
-    /// carry the last of this draft and the entire corrected reply.
-    pub(crate) fn steered_draft(&self) -> Option<&str> {
-        self.steer_read.map(|_| self.talk.trim())
+    /// A later page can contain a correction, more of the previous
+    /// draft, or the rest of the corrected item. Only a real boundary
+    /// seals the buffered text. Keep empty announcements replayable too.
+    pub(crate) fn open_draft(&self) -> Option<&str> {
+        self.talk_after.map(|_| self.talk.trim())
     }
 
     /// Seal only the local error. The interrupted reply must still be
-    /// replayed by its next owner, beginning before the steer.
+    /// replayed by its next owner, beginning before the open item.
     pub(crate) fn defer_reply(&mut self, error: Option<String>) {
         self.ended.get_or_insert(Ended { error });
     }

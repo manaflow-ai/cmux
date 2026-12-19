@@ -1355,6 +1355,59 @@ fn an_owner_stop_with_a_failed_first_replay_read_retains_the_cursor() {
 }
 
 #[test]
+fn an_owner_stop_keeps_the_only_reply_cursor_after_a_failed_first_read() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    let h = Harness::new(default_script());
+    let orphan = Orphan {
+        session: "pi-9".into(),
+        after: 2,
+        owner_stopped: true,
+    };
+    let key = "fold-reply/pi-9";
+    h.chat.put_state(&[(key.into(), Some("1".into()))]).unwrap();
+    h.agents.append_events(
+        &orphan.session,
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"DRAFT-862"}}),
+            ),
+        ],
+    );
+    h.agents.inner.lock().unwrap().events_error = Some("first page unavailable".into());
+    assert!(adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).is_err());
+    assert_eq!(h.agents.inner.lock().unwrap().cancels, ["pi-9"]);
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    assert_eq!(h.chat.state(key).unwrap().as_deref(), Some("1"));
+    h.agents.inner.lock().unwrap().events_error = None;
+    adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(h.log().iter().filter(|(_, t)| t == "DRAFT-862").count(), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["pi-9"]);
+}
+
+#[test]
+fn a_missing_session_at_retirement_still_publishes_the_only_saved_draft() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    let h = Harness::new(default_script());
+    let orphan = Orphan {
+        session: "pi-10".into(),
+        after: 0,
+        owner_stopped: false,
+    };
+    h.agents.inner.lock().unwrap().end_error = Some("no session matches pi-10".into());
+    let key = "fold-draft/pi-10";
+    h.chat
+        .put_state(&[(key.into(), Some("DRAFT-863".into()))])
+        .unwrap();
+    for _ in 0..2 {
+        adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+    }
+    assert!(h.chat.state(key).unwrap().is_none());
+    assert_eq!(h.log().iter().filter(|(_, t)| t == "DRAFT-863").count(), 1);
+}
+
+#[test]
 fn an_owner_stop_reaches_an_adopted_command() {
     let mut h = Harness::new(cut_first_script());
     h.agents.hold(true);
