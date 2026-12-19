@@ -83,7 +83,7 @@ final class AppControl {
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
         await settings.waitForLoad(atLeast: 1)
         let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }); DebugTimings.markLaunch("control.socket_bound")
-        self.service = service; DebugTimings.markLaunch("control.socket_bound")
+        self.service = service; DebugTimings.markLaunch("control.socket_bound"); if let warning = service.accessModeWarning { CmuxToastCenter.shared.showWarning(warning, detail: ControlService.accessModeWarningDetail, actionTitle: ControlService.accessModeWarningAction, id: "control.accessMode.ignored", in: services.windows.active?.window) { [weak services] in try? services?.settingsWindow.show(section: nil) } } // an ignored socket mode: one toast
         let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))),
                                           overBudget: watchdog.overBudget, sampling: recordsTaskBudgets,
                                           logsRuns: ControlService.isDebugBuild)

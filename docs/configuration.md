@@ -14,9 +14,22 @@ code may run inside a cmux terminal. `allowAll` also grants
 access to other local macOS users and is unsafe on a shared Mac.
 
 cmux-next reads the same `automation.socketControlMode` value and also accepts
-the older spellings `disabled` (off) and `restricted` (cmuxOnly). A value it
-does not recognize is named in the log, with the mode that is in effect, instead
-of being silently replaced by the default (`automation`).
+the older spellings `disabled` (off) and `restricted` (cmuxOnly). It reads, in
+order, `CMUX_NEXT_SOCKET_MODE`, `automation.socketControlMode` in cmux.json,
+then the mode classic cmux saved; the first recognized value decides. A value
+it does not recognize is skipped, and when no recognized value follows, the
+socket fails closed to `cmuxOnly` (only processes started by cmux), not the
+default. The app shows a one-line warning naming the ignored value and the mode
+in effect, and the log names every ignored value. With nothing set, the default
+stays `automation`.
+
+| Value set | Mode |
+| --- | --- |
+| nothing (or blank) | `automation` (the default) |
+| `off`, `disabled`, `password` | `off` |
+| `cmuxOnly`, `restricted` | `cmuxOnly` |
+| `automation`, `notifications`, `allowAll`, `openAccess`, `fullOpenAccess`, `full` | `automation` |
+| anything else, with no recognized value after it | `cmuxOnly`, with a warning |
 
 ## Ghostty config live reload
 

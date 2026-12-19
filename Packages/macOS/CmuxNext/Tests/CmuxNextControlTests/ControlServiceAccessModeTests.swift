@@ -112,12 +112,47 @@ import Testing
                                                  configured: "off") == .off)
     }
 
-    /// An unrecognized value is reported by `resolveAccessMode` rather than
-    /// mapped, and it leaves the documented default in place; an explicit mode
-    /// still wins.
-    @Test func unrecognizedModeIsReportedNotMapped() {
+    /// An unrecognized value is reported, not mapped, and fails closed to
+    /// `cmuxOnly` when no later source names a recognized mode; an explicit
+    /// mode still wins.
+    @Test func unrecognizedModeFailsClosed() {
         #expect(ControlService.parseAccessMode("restircted") == nil)
-        #expect(ControlService.resolveAccessMode(explicit: nil, environment: [:], configured: "restircted") == .automation)
+        #expect(ControlService.resolveAccessMode(explicit: nil, environment: [:], configured: "restircted") == .cmuxOnly)
+        #expect(ControlService.resolveAccessMode(explicit: nil, environment: ["CMUX_NEXT_SOCKET_MODE": "allowEverything"],
+                                                 configured: nil) == .cmuxOnly)
+        #expect(ControlService.resolveAccessMode(explicit: nil, environment: [:], configured: nil, classic: "bogus") == .cmuxOnly)
         #expect(ControlService.resolveAccessMode(explicit: .off, environment: [:], configured: "restircted") == .off)
+        // A recognized value after the ignored one still decides.
+        #expect(ControlService.resolveAccessMode(explicit: nil, environment: ["CMUX_NEXT_SOCKET_MODE": "restircted"],
+                                                 configured: "off") == .off)
+        #expect(ControlService.resolveAccessMode(explicit: nil, environment: [:], configured: "restircted",
+                                                 classic: "automation") == .automation)
+    }
+
+    /// Nothing set (or only blank values) keeps the documented default and warns about nothing.
+    @Test func nothingSetKeepsTheDefault() {
+        let unset = ControlService.resolveAccessModeReport(explicit: nil, environment: [:], configured: nil)
+        #expect(unset.mode == ControlService.defaultAccessMode)
+        #expect(unset.mode == .automation)
+        #expect(unset.warning == nil)
+        let blank = ControlService.resolveAccessModeReport(explicit: nil, environment: ["CMUX_NEXT_SOCKET_MODE": " "],
+                                                           configured: "", classic: nil)
+        #expect(blank.mode == .automation)
+        #expect(blank.warning == nil)
+    }
+
+    /// The one-line warning names the ignored value and the mode in effect; a recognized value warns about nothing.
+    @Test func ignoredValueWarningNamesValueAndMode() throws {
+        let report = ControlService.resolveAccessModeReport(explicit: nil, environment: [:], configured: "restircted")
+        let warning = try #require(report.warning)
+        #expect(warning.contains("restircted"))
+        #expect(warning.contains("cmuxOnly"))
+        #expect(!warning.contains("\n"))
+        let fallThrough = ControlService.resolveAccessModeReport(explicit: nil, environment: ["CMUX_NEXT_SOCKET_MODE": "nope"],
+                                                                 configured: "off")
+        #expect(fallThrough.mode == .off)
+        #expect(try #require(fallThrough.warning).contains("off"))
+        #expect(ControlService.resolveAccessModeReport(explicit: nil, environment: [:], configured: "restricted").warning == nil)
+        #expect(ControlService.resolveAccessModeReport(explicit: .automation, environment: [:], configured: "nope").warning == nil)
     }
 }

@@ -24,13 +24,18 @@ private let accessModeLog = Logger(subsystem: "com.cmuxterm.app.next", category:
 /// Access mode: `CMUX_NEXT_SOCKET_MODE`, else cmux.json
 /// `automation.socketControlMode`, else the mode classic cmux's Settings
 /// window stored for this bundle (`classicMode`), else `automation` (any
-/// process of this user; see ``defaultAccessMode``). The retired password mode fails closed
+/// process of this user; see ``defaultAccessMode``). A value that is set but not
+/// recognized, with no recognized one after it, fails closed to `cmuxOnly`
+/// (``unrecognizedAccessMode``) and the app shows a warning. The retired password mode fails closed
 /// to `off`; plaintext socket passwords are never read from settings or env.
 @MainActor
 public final class ControlService {
     public let server: ControlSocketServer
     public let router: ControlRouter
     public let bridge: RegistryControlBridge
+    /// The one-line warning for a socket-mode value that was set but not recognized
+    /// (``AccessModeResolution/warning``); the app shows it once after launch. Nil when none was ignored.
+    public internal(set) var accessModeWarning: String?
     private var listenerAccessMode: (@MainActor () -> ControlAccessMode)?
 
     init(server: ControlSocketServer, router: ControlRouter, bridge: RegistryControlBridge) {
@@ -78,6 +83,10 @@ public final class ControlService {
             return Self.resolveAccessMode(explicit: explicitMode, environment: environment, configured: configuredMode,
                                           classic: classicMode)
         }
+        // The launch-time read also names an ignored value once, for the app's warning.
+        let configuredAtLaunch = settings?.snapshot.root.value(at: ["automation", "socketControlMode"])?.stringValue
+        let resolution = resolveAccessModeReport(explicit: explicitMode, environment: environment, configured: configuredAtLaunch,
+                                                 classic: classicMode)
         let identity = ControlIdentity(
             version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
             build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0",
@@ -101,6 +110,7 @@ public final class ControlService {
             watchdog: watchdog,
             sessionConsent: sessionConsent
         )
+        service.accessModeWarning = resolution.warning
         service.listenerAccessMode = listenerAccessMode
         return service
     }
@@ -150,6 +160,20 @@ public final class ControlService {
     /// available in cmux.json.
     public nonisolated static let defaultAccessMode: ControlAccessMode = .automation
 
+    /// The mode an unrecognized value resolves to when no other source names a
+    /// recognized one: `cmuxOnly`, so a typo or a retired spelling never opens
+    /// the socket to every process of this user. It is narrower than
+    /// ``defaultAccessMode``, which still applies when nothing is set.
+    public nonisolated static let unrecognizedAccessMode: ControlAccessMode = .cmuxOnly
+
+    /// What ``resolveAccessModeReport(explicit:environment:configured:classic:)`` found: the mode in
+    /// effect and, when a value was set but not recognized, the one-line warning the app shows.
+    public nonisolated struct AccessModeResolution: Equatable, Sendable {
+        public let mode: ControlAccessMode
+        /// The first ignored value and the mode in effect, in one line; nil when every set value was recognized.
+        public let warning: String?
+    }
+
     /// `explicit`, else `CMUX_NEXT_SOCKET_MODE`, else cmux.json, else classic's
     /// stored choice, else the default.
     ///
@@ -157,13 +181,27 @@ public final class ControlService {
     /// preferences (``classicStoredMode(_:)``). After the in-place update from
     /// classic it keeps a person's `off` or `cmuxOnly` from opening up to the
     /// newer `automation` default; a value in cmux.json still wins.
+    ///
+    /// A set value that is not recognized is skipped, so a later source can still decide; when none
+    /// does, the mode is ``unrecognizedAccessMode`` (fail closed), not ``defaultAccessMode``.
     public nonisolated static func resolveAccessMode(
         explicit: ControlAccessMode?,
         environment: [String: String],
         configured: String?,
         classic: String? = nil
     ) -> ControlAccessMode {
-        if let explicit { return explicit }
+        resolveAccessModeReport(explicit: explicit, environment: environment, configured: configured, classic: classic).mode
+    }
+
+    /// ``resolveAccessMode(explicit:environment:configured:classic:)``, with the warning for an
+    /// ignored value. Every ignored value is also logged.
+    public nonisolated static func resolveAccessModeReport(
+        explicit: ControlAccessMode?,
+        environment: [String: String],
+        configured: String?,
+        classic: String? = nil
+    ) -> AccessModeResolution {
+        if let explicit { return AccessModeResolution(mode: explicit, warning: nil) }
         var ignored: [(raw: String, source: String)] = []
         func recognized(_ raw: String?, source: String) -> ControlAccessMode? {
             guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
@@ -171,16 +209,31 @@ public final class ControlService {
             ignored.append((raw, source))
             return nil
         }
-        let mode = recognized(environment["CMUX_NEXT_SOCKET_MODE"], source: "CMUX_NEXT_SOCKET_MODE")
+        let named = recognized(environment["CMUX_NEXT_SOCKET_MODE"], source: "CMUX_NEXT_SOCKET_MODE")
             ?? recognized(configured, source: "cmux.json automation.socketControlMode")
             ?? recognized(classic, source: "classic cmux socketControlMode")
-            ?? defaultAccessMode
+        let mode = named ?? (ignored.isEmpty ? defaultAccessMode : unrecognizedAccessMode)
         for entry in ignored {
             accessModeLog.error(
                 "ignoring unrecognized \(entry.source, privacy: .public) value \(entry.raw, privacy: .public); using \(mode.rawValue, privacy: .public)"
             )
         }
-        return mode
+        let warning = ignored.first.map {
+            ControlStrings.format("control.accessMode.ignored", "Ignored socket mode “%1$@” in %2$@; the control socket uses %3$@.",
+                                  $0.raw, $0.source, mode.rawValue)
+        }
+        return AccessModeResolution(mode: mode, warning: warning)
+    }
+
+    /// The toast detail under ``AccessModeResolution/warning``: how to set a recognized mode.
+    public nonisolated static var accessModeWarningDetail: String {
+        ControlStrings.text("control.accessMode.ignoredDetail",
+                            "Set automation.socketControlMode in cmux.json to off, cmuxOnly or automation.")
+    }
+
+    /// The warning toast's button title.
+    public nonisolated static var accessModeWarningAction: String {
+        ControlStrings.text("control.accessMode.openSettings", "Open Settings")
     }
 
     /// The socket mode classic cmux stored in `defaults` (same bundle id, same
@@ -195,7 +248,7 @@ public final class ControlService {
     /// Maps cmux.json / environment mode strings, including the old app's
     /// legacy aliases. `disabled` is `off`, `restricted` is cmux-only, and
     /// `password` stays `off`; an unrecognized value returns nil so
-    /// ``resolveAccessMode`` can report it instead of widening silently.
+    /// ``resolveAccessMode`` can report it and fail closed instead of widening silently.
     public nonisolated static func parseAccessMode(_ raw: String) -> ControlAccessMode? {
         switch raw.lowercased().filter({ $0.isLetter }) {
         case "off", "disabled": .off
