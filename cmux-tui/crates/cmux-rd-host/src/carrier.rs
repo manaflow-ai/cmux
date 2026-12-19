@@ -78,6 +78,10 @@ pub trait Carrier {
     fn path_rtt_us(&self) -> Option<u64> {
         None
     }
+    /// Generation and eligibility of the current raw UDP media route.
+    fn auto_ultra_route(&self) -> Option<(u64, bool)> {
+        None
+    }
     fn media_queue_stats(&self) -> Option<MediaQueueStats> {
         None
     }
@@ -250,14 +254,19 @@ pub struct LinkCarrier {
     pub paths: Vec<cmux_rd_link::EndpointEvent>,
     /// The current path's round trip, retained between path events.
     pub rtt_us: Option<u64>,
+    route_generation: u64,
+    raw_direct_route: bool,
 }
 
 #[cfg(feature = "link")]
 impl LinkCarrier {
     /// Both setup and media processing retain only the current route's RTT.
     pub(crate) fn record_path(&mut self, path: cmux_rd_link::EndpointEvent) {
-        if let cmux_rd_link::EndpointEvent::PathChanged { route, rtt_us, .. } = &path {
+        if let cmux_rd_link::EndpointEvent::PathChanged { route, kind, rtt_us, .. } = &path {
             self.rtt_us = route.and(*rtt_us);
+            self.route_generation = self.route_generation.wrapping_add(1);
+            self.raw_direct_route = matches!(route, Some(cmux_rd_link::Route::Udp(_)))
+                && kind.is_some_and(|kind| kind.class().is_direct());
             self.paths.push(path);
         }
     }
@@ -307,6 +316,10 @@ impl Carrier for LinkCarrier {
 
     fn path_rtt_us(&self) -> Option<u64> {
         self.rtt_us
+    }
+
+    fn auto_ultra_route(&self) -> Option<(u64, bool)> {
+        self.wg.is_none().then_some((self.route_generation, self.raw_direct_route))
     }
 
     fn send_datagram(&mut self, datagram: &[u8]) -> io::Result<()> {
@@ -368,6 +381,8 @@ impl LinkCarrier {
             connected_emitted: false,
             paths: Vec::new(),
             rtt_us: None,
+            route_generation: 0,
+            raw_direct_route: false,
         })
     }
 

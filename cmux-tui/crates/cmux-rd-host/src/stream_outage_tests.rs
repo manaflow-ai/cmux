@@ -160,6 +160,7 @@ fn outage_with_queue(unstarted: usize) -> Outage {
         window: None,
         max_fps: 60,
         encode_profile: Default::default(),
+        auto_ultra_max_kbps: None,
         start_kbps: 2_000,
         max_kbps: 4_000,
         pin_kbps: None,

@@ -7,7 +7,6 @@
 
 use super::outage_drop_tests::{feedback, header, QuietDesktop, RecordingCarrier, SizedEncoder};
 use super::*;
-use cmux_rd_core::pacer::PacerPolicy;
 use cmux_rd_proto::Arrival;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
@@ -21,6 +20,7 @@ fn session(profile: EncodeProfile) -> MediaSession {
         window: None,
         max_fps: 60,
         encode_profile: profile,
+        auto_ultra_max_kbps: None,
         start_kbps: (START_BPS / 1000) as u32,
         max_kbps: 150_000,
         pin_kbps: None,
@@ -56,7 +56,8 @@ fn session(profile: EncodeProfile) -> MediaSession {
     .expect("session");
     // Pacing is on unless `CMUX_RD_PACE=0`; keep the session's own pacer when it built one.
     if session.pacer.is_none() {
-        session.pacer = Some(new_pacer(profile, session.engine.pacing_bps()));
+        session.pacer =
+            Some(Pacer::with_policy(pacer_policy(profile, session.engine.pacing_bps())));
     }
     session
 }
@@ -129,4 +130,66 @@ fn an_ultra_probe_train_is_charged_to_the_wire_budget() {
     let next = pacer.next_deadline_us().expect("deadline");
     // Uncharged it would be due 1.9 ms after queueing; the charge is 30.7 ms.
     assert!(next > queued_at + 20_000, "the probe bytes were not charged: {next} vs {queued_at}");
+}
+
+#[test]
+fn automatic_ultra_waits_for_the_first_frame_and_a_fast_direct_train() {
+    for (arrival_spacing_us, departed, replace_route, expected) in [
+        (96, true, false, EncodeProfile::Standard), // 100 Mbps
+        (75, false, false, EncodeProfile::Standard),
+        (75, true, true, EncodeProfile::Standard),
+        (75, true, false, EncodeProfile::Ultra), // 128 Mbps
+    ] {
+        let mut s = session(EncodeProfile::Standard);
+        let mut carrier = RecordingCarrier::default();
+        s.engine.enable_auto_ultra(75_000_000);
+        s.auto_ultra_route_generation = Some(1);
+        s.engine.auto_ultra_path_changed(true);
+        let first = s.engine.start(1_000).expect("first frame");
+        assert_eq!(first.profile, EncodeProfile::Standard);
+        assert!(s.engine.tick(false, 2_000).datagrams.is_empty());
+
+        s.engine.on_datagram(&feedback(Vec::new(), first.frame), false, 3_000);
+        let out = s.engine.tick(false, 3_001);
+        s.send_output(&mut carrier, out.datagrams);
+        assert_eq!(carrier.sent.len(), 16, "probe train starts after the first ACK");
+        let mut arrivals = Vec::new();
+        for (index, datagram) in carrier.sent.iter().enumerate() {
+            let header = header(datagram);
+            assert_eq!(header.kind, DatagramKind::Probe);
+            if departed {
+                s.engine.datagram_departed(&header, 3_002 + index as u64 * 10);
+            }
+            arrivals.push(Arrival {
+                transport_seq: header.transport_seq,
+                arrival_us: 10_000 + index as u32 * arrival_spacing_us,
+            });
+        }
+        if replace_route {
+            s.engine.auto_ultra_path_changed(true);
+        }
+        s.engine.on_datagram(&feedback(arrivals, first.frame), false, 12_000);
+        s.sync_auto_ultra_pacer(EncodeProfile::Standard, 12_000);
+        assert_eq!(s.engine.profile(), expected);
+        assert_eq!(matches!(policy(&s), Some(PacerPolicy::Strict(_))), expected.is_ultra());
+        if expected.is_ultra() {
+            assert!(s.engine.target_bps() > START_BPS);
+            assert!(s.engine.target_bps() <= 75_000_000, "the configured ceiling still applies");
+            s.engine.auto_ultra_path_changed(false);
+            s.sync_auto_ultra_pacer(EncodeProfile::Ultra, 13_000);
+            assert_eq!(s.engine.profile(), EncodeProfile::Standard);
+            assert_eq!(policy(&s), Some(PacerPolicy::Balanced));
+        }
+    }
+}
+
+#[test]
+fn automatic_ultra_does_not_measure_a_relay() {
+    let mut s = session(EncodeProfile::Standard);
+    s.engine.enable_auto_ultra(150_000_000);
+    s.engine.auto_ultra_path_changed(false);
+    let first = s.engine.start(1_000).expect("first frame");
+    s.engine.on_datagram(&feedback(Vec::new(), first.frame), false, 2_000);
+    assert!(s.engine.tick(false, 2_001).datagrams.is_empty());
+    assert_eq!(s.engine.profile(), EncodeProfile::Standard);
 }
