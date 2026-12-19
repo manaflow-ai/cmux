@@ -1,0 +1,10 @@
+{"suite": "native-120", "tag": "n120", "display": {"requested_hz": 120.0, "vdisplay": true, "refresh_ms": 8.33},
+ "runs": [
+  {"phase": "scroll-sidebar", "round": 1, "error": null,
+   "frames": {"frames": 4, "refresh_ms": 8.33, "over_8_33ms": 1, "dropped_120": 1, "intervals_ms": [8.3, 8.4, 16.7, 8.3], "main_ms": [2.0, 3.0, 9.5, 1.0]},
+   "tracking_areas": {"updates": 120, "adds": 40, "removes": 40,
+     "classes": [{"class": "CmuxNextDesign.PopupRowView", "overrides": true, "updates": 60, "adds": 40, "removes": 40},
+                 {"class": "AppKit.NSScroller", "overrides": true, "updates": 60, "adds": 0, "removes": 0}]}},
+  {"phase": "scroll-palette", "round": 1, "error": "palette did not open: {}"},
+  {"phase": "scroll-sidebar", "round": 0, "sampled": true, "tracking_areas": {"updates": 999}}
+ ]}
