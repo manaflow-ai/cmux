@@ -193,6 +193,79 @@ test("a chat left keeps its settled rows, drawn on its next select until its fir
   expect(rows.drawKept("chat-a", HOLDS)).toBe(false);
 });
 
+test("a kept window waits for live rows before offering older history", async () => {
+  const { rows, posts, feed } = source();
+  const older = (sid: string) =>
+    JSON.stringify({
+      kind: "chatWindow",
+      replaces: true,
+      window: {
+        sid,
+        edition: 1,
+        cursor: 20,
+        rows: [{ id: 20, rev: 1, kind: "text", open: false, body: { text: "latest" } }],
+        hasBefore: true,
+        hasAfter: false,
+      },
+    });
+  await rows.choose("chat-a", HOLDS);
+  feed([older("rows.1")]);
+  expect(rows.view("chat-a")!.canLoadOlder).toBe(true);
+  rows.close();
+  expect(rows.drawKept("chat-a", HOLDS)).toBe(true);
+  await rows.choose("chat-a", HOLDS);
+  expect(rows.view("chat-a")!.canLoadOlder).toBe(false);
+  void rows.page("chat-a");
+  expect(posts.some((post) => post.method === "chat.rows.page")).toBe(false);
+  feed([older("rows.2")]);
+  expect(rows.view("chat-a")!.canLoadOlder).toBe(true);
+  void rows.page("chat-a");
+  expect(posts.at(-1)!.params).toEqual({ sid: "rows.2", before: 20 });
+});
+
+test("switching between two previews before either live window arrives keeps both previews", async () => {
+  const { rows, feed } = source();
+  await rows.choose("chat-a", HOLDS);
+  feed(chat.get("window")!);
+  await rows.choose("chat-b", HOLDS);
+  feed(renamed(chat.get("window")!, "rows.2"));
+  rows.close();
+
+  const preview = async (id: string) => {
+    expect(rows.drawKept(id, HOLDS)).toBe(true);
+    const view = rows.view(id)!;
+    expect(await rows.choose(id, HOLDS)).toBe(true);
+    expect(rows.view(id)).toBe(view);
+    return view;
+  };
+  const a = await preview("chat-a");
+  const b = await preview("chat-b");
+  expect(a).not.toBe(b);
+  expect(await preview("chat-a")).toBe(a);
+  feed(renamed(chat.get("window")!, "rows.5"));
+  expect(rows.view("chat-a")).not.toBe(a);
+  expect(await preview("chat-b")).toBe(b);
+});
+
+test("a full cache keeps the selected preview when leaving a live chat", async () => {
+  const { rows, feed } = source();
+  for (let n = 1; n <= KEPT_WINDOWS + 1; n += 1) {
+    await rows.choose(`chat-${n}`, HOLDS);
+    feed(renamed(chat.get("window")!, `rows.${n}`));
+  }
+
+  // Saving the outgoing live chat must not evict the preview already on screen.
+  expect(rows.drawKept("chat-1", HOLDS)).toBe(true);
+  const first = rows.view("chat-1")!;
+  await rows.choose("chat-1", HOLDS);
+  expect(rows.drawKept("chat-3", HOLDS)).toBe(true);
+  await rows.choose("chat-3", HOLDS);
+  expect(rows.drawKept("chat-1", HOLDS)).toBe(true);
+  expect(rows.view("chat-1")).toBe(first);
+  expect(rows.drawKept(`chat-${KEPT_WINDOWS + 1}`, HOLDS)).toBe(true);
+  expect(rows.drawKept("chat-2", HOLDS)).toBe(false);
+});
+
 test(`at most ${KEPT_WINDOWS} chats keep a window, the least recently left going first`, async () => {
   const { rows, feed } = source();
   for (let n = 1; n <= KEPT_WINDOWS + 1; n += 1) {

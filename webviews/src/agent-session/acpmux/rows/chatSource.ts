@@ -80,6 +80,8 @@ type Shown = {
   adapter: ChatAdapter;
   stop: () => void;
   view?: AdaptedChat;
+  /// Keep this preview until the first live window, even when another chat starts drawing.
+  preview?: Kept;
   /// `FIRST_WINDOW_MS` running, until the first window is in.
   firstWindow?: ReturnType<typeof setTimeout>;
 };
@@ -161,6 +163,9 @@ export class ChatSource {
   drawKept(chat: string, capabilities: ReadonlySet<string> | undefined): boolean {
     const kept = this.kept.get(chat);
     if (!kept || !this.asks(capabilities)) return false;
+    // Saving the outgoing chat can evict the oldest entry. The preview just drawn is now the newest.
+    this.kept.delete(chat);
+    this.kept.set(chat, kept);
     this.drawing = { chat, kept };
     return true;
   }
@@ -214,6 +219,7 @@ export class ChatSource {
     const shown: Shown = {
       chat,
       sid: opened.sid,
+      preview: kept,
       adapter: kept?.adapter ?? new ChatAdapter(this.hooks.context(chat)),
       stop: () => {},
     };
@@ -252,7 +258,6 @@ export class ChatSource {
   /// Leaves the chat on the store, keeping its last window: on a select of another chat and at the
   /// client's close. A fall leaves it too, keeping nothing (`onFall`).
   close(): void {
-    const drawing = this.drawing;
     this.opening = undefined;
     this.drawing = undefined;
     const shown = this.shown;
@@ -263,7 +268,7 @@ export class ChatSource {
     const snapshot = this.host.store.snapshot(shown.sid);
     if (snapshot?.ready) this.keep(shown.chat, snapshot, shown.adapter);
     // Left before its first window: the window it drew is still its last.
-    else if (drawing?.chat === shown.chat) this.kept.set(shown.chat, drawing.kept);
+    else if (shown.preview) this.kept.set(shown.chat, shown.preview);
     this.host.close(shown.sid);
   }
 
@@ -293,6 +298,7 @@ export class ChatSource {
   private draw(shown: Shown, snapshot: ChatRowsSnapshot): void {
     if (this.shown !== shown || !snapshot.ready) return;
     clearTimeout(shown.firstWindow);
+    shown.preview = undefined;
     shown.view = shown.adapter.adapt(snapshot);
     if (this.drawing?.chat === shown.chat) this.drawing = undefined;
     this.hooks.rows(shown.chat);
@@ -309,6 +315,7 @@ export class ChatSource {
         rows,
         apart: [],
         hasBefore: false,
+        canLoadOlder: false,
         hasAfter: false,
         queue: { entries: [], count: 0 },
         bodies: new Map(),
