@@ -69,7 +69,7 @@ final class ScreenDragSession {
         let key = ObjectIdentifier(controller)
         if let target = targets[key] { return target }
         let target = SidebarTabDropTarget(bridge: controller.sidebar)
-        target.sourceMachine = MachineID(daemon.machineID)
+        target.source.machine = MachineID(daemon.machineID)
         targets[key] = target
         return target
     }

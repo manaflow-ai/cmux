@@ -51,7 +51,7 @@ extension TabDragSession {
         var layout: LayoutTabDropTarget?
         if let controller {
             let adapter = adapters(for: controller, drag: drag).sidebar
-            adapter.sourceMachine = MachineID(ids.first.flatMap { services.machines.daemon(forWorkspace: $0)?.machineID } ?? MachineRegistry.localID)
+            adapter.source.carry(group == nil ? ids : [], from: MachineID(ids.first.flatMap { services.machines.daemon(forWorkspace: $0)?.machineID } ?? MachineRegistry.localID))
             drag.touched[ObjectIdentifier(adapter)] = adapter
             if let hit = adapter.hit(screenPoint: point, wholeGroup: group != nil && controller !== drag.source.window) {
                 sidebar = adapter
