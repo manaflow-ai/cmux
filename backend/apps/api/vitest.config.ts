@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 import { defineConfig } from "vitest/config"
 import { cloudAllowedTeams } from "./test/setup/cloud-teams.ts"
 import { NODE_COMPATIBLE_API_TESTS } from "./test/setup/node-compatible-tests.ts"
+import { WORKERD_PREBUNDLED_DEPS } from "./test/setup/workerd-prebundled-deps.ts"
 import { tmpdir } from "node:os"
 import { writeChiefVmSource } from "./scripts/gen-chief-vm-source.ts"
 
@@ -90,7 +91,21 @@ export default defineConfig({
           exclude: nodeCompatibleTests,
           // Loads the Worker once per test file before any test runs (test/setup/warm-worker.ts).
           setupFiles: ["./test/setup/warm-worker.ts"],
-          testTimeout: 20_000
+          testTimeout: 20_000,
+          // Pre-bundle heavy external npm deps once into .vite/deps_ssr so each isolated workerd
+          // test file avoids transforming ~1,500+ individual node_modules files over Vite RPC.
+          deps: {
+            optimizer: {
+              ssr: {
+                enabled: true,
+                noDiscovery: true,
+                include: [...WORKERD_PREBUNDLED_DEPS],
+                rolldownOptions: {
+                  external: [/^node:/, /^cloudflare:/]
+                }
+              }
+            }
+          }
         },
         plugins: [
           cloudflareTest({
