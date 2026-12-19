@@ -91,10 +91,10 @@ struct AgentTabOpeningPaneWorkspaceTests {
         #expect(first.model.transport.agentHome() == home)
         let other = try #require(second.model.transport.agentHome())
         #expect(other.workspace != home.workspace)
-        #expect(first.model.quickWorkspaceKey?.rawValue == home.workspace)
+        #expect(first.model.startFolders.quickWorkspaceKey?.rawValue == home.workspace)
         #expect(first.model.transport.workspaceID() == nil)
         let resume = try #require(services.agentTabs.standaloneView(seed: AgentPaneSeed(surface: .quick), session: "existing"))
-        #expect(resume.model.quickWorkspaceKey == nil)
+        #expect(resume.model.startFolders.quickWorkspaceKey == nil)
         #expect(resume.model.transport.agentHome() == nil)
     }
 

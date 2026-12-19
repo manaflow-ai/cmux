@@ -43,7 +43,7 @@ extension AppServices {
     private func startQuickChatInBackground(_ start: AgentPaneQuickStart) async -> Bool {
         let work: ActionWork
         do {
-            work = try AgentSessionWorkspace.open(session: start.sessionId, name: start.name, key: quickComposer.chat?.model.quickWorkspaceKey ?? .generate(), cwd: start.cwd, services: self)
+            work = try AgentSessionWorkspace.open(session: start.sessionId, name: start.name, key: quickComposer.chat?.model.startFolders.quickWorkspaceKey ?? .generate(), cwd: start.cwd, services: self)
         } catch {
             daemon.logger.error("start agent: background start refused: \(String(describing: error), privacy: .public)")
             return false

@@ -478,7 +478,7 @@ public final class AgentPaneModel {
         (self.sessionId, self.seed) = (sessionId, seed)
         self.newTab = sessionId == nil ? newTab : nil
         sandboxRuns.restore(seed?.sandboxResult)
-        wireStartFolders()
+        startFolders.wire(to: self)
         if let sessionId { transport.sessions.add(sessionId) }
         transport.requestModeConfirmation = { [weak self] asked, answer in
             guard let onConfirmMode = self?.onConfirmMode else { return answer(false) }
