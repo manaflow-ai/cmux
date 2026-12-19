@@ -47,6 +47,10 @@ on:
         required: false
       SENTRY_AUTH_TOKEN:
         required: false
+      CI_POOL_TOKEN_1:
+        required: false
+      CI_POOL_TOKEN_2:
+        required: false
 
 permissions: {}
 
@@ -254,7 +258,6 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     env:
-      GH_TOKEN: ${{ github.token }}
       BUILD: ${{ needs.judge.outputs.build }}
       WHY: ${{ needs.judge.outputs.why }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -286,6 +289,7 @@ jobs:
         with:
           sparse: |
             scripts/ci/nightly_next_health.py
+            scripts/ci/pool-token-pick.sh
             .gitmodules
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
@@ -293,9 +297,21 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/nightly_next_health.py
+            scripts/ci/pool-token-pick.sh
             .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Take a CI pool token for the blind health report
+        id: blind-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Issue reporting must not spend the shared repository token when a pool App has headroom.
+          POOL_TOKENS: ${{ secrets['CI_POOL_TOKEN_1'] }} ${{ secrets['CI_POOL_TOKEN_2'] }}
+          POOL_FLOOR: "1000"
+        run: bash scripts/ci/pool-token-pick.sh
       - name: Keep one issue open and warn
+        env:
+          GH_TOKEN: ${{ steps.blind-token.outputs.token || github.token }}
         run: |
           set -euo pipefail
           python3 - > result.json <<'PY'
