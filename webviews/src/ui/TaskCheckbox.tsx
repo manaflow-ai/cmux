@@ -1,6 +1,7 @@
 import { Checkbox } from "@base-ui/react/checkbox";
 import "../markdown-task-checkbox.css";
 import { cx } from "./cx";
+import { TASK_CHECKBOX_PATH_D } from "./taskCheckboxDom";
 
 export interface TaskCheckboxProps {
   checked: boolean;
@@ -10,7 +11,7 @@ export interface TaskCheckboxProps {
 /** The check every task box draws (markdown-task-checkbox.css sizes and colors it). */
 const CHECK = (
   <svg className="cv-checkbox__check" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
-    <path d="M3 7.2 5.7 10 11 4.3" />
+    <path d={TASK_CHECKBOX_PATH_D} />
   </svg>
 );
 

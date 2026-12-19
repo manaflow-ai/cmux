@@ -21,9 +21,7 @@ import { Decoration, DecorationSet, type EditorView, type NodeViewConstructor } 
 import { ParserState, type SerializerState } from "@milkdown/kit/transformer";
 import { $nodeSchema, $prose } from "@milkdown/kit/utils";
 import "../../markdown-task-checkbox.css";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { TaskCheckbox } from "../../ui/TaskCheckbox";
+import { createTaskCheckboxElement } from "../../ui/taskCheckboxDom";
 import {
   autolinkPlugin,
   brokenLinkPlugin,
@@ -1074,14 +1072,7 @@ function githubReferenceDecorations(doc: ProseNode, from: number, to: number, re
 /** Draws the agent reply renderer's custom task checkbox, as a widget (not a pseudo-element)
  * so task state reaches assistive technology. */
 function taskCheckboxPlugin() {
-  const checkbox = (checked: boolean): HTMLElement => {
-    const template = document.createElement("template");
-    template.innerHTML = renderToStaticMarkup(createElement(TaskCheckbox, { checked }));
-    const element = template.content.firstElementChild;
-    if (!(element instanceof HTMLElement)) throw new Error("task checkbox primitive did not render an element");
-    element.contentEditable = "false";
-    return element;
-  };
+  const checkbox = (checked: boolean): HTMLElement => createTaskCheckboxElement(document, checked);
 
   const decorations = (doc: ProseNode, from: number, to: number): Decoration[] => {
     const result: Decoration[] = [];
