@@ -171,9 +171,12 @@ import Testing
         // effects are worked out before a macro expands, so without the signature it is taken as one that cannot throw.
         try Self.withMark(.dotInSpinner) { () throws -> Void in
             let sidebar = Self.makeSidebar()
-            #expect(try Self.badge(sidebar, Self.programBusyUnread).unreadOverlay == .centerDot)
-            #expect(try Self.groupIndicator(sidebar, Self.collapsedGroup).unreadOverlay == .centerDot)
-            #expect(try Self.pinnedRow(sidebar).rowBadge.unreadOverlay == .centerDot)
+            let observed1 = try Self.badge(sidebar, Self.programBusyUnread).unreadOverlay
+            #expect(observed1 == .centerDot)
+            let observed2 = try Self.groupIndicator(sidebar, Self.collapsedGroup).unreadOverlay
+            #expect(observed2 == .centerDot)
+            let observed3 = try Self.pinnedRow(sidebar).rowBadge.unreadOverlay
+            #expect(observed3 == .centerDot)
 
             let key = SidebarBusyUnreadMark.tunable.key
             #expect(TunableStore.shared.set(key, SidebarBusyUnreadMark.blueDot.tunableValue) == SidebarBusyUnreadMark.blueDot.tunableValue)
@@ -181,12 +184,18 @@ import Testing
             sidebar.renderNow()
             sidebar.layoutSubtreeIfNeeded()
 
-            #expect(try Self.badge(sidebar, Self.programBusyUnread).states == [.success])
-            #expect(try Self.badge(sidebar, Self.programBusyUnread).unreadOverlay == .none)
-            #expect(try Self.groupIndicator(sidebar, Self.collapsedGroup).state == .success)
-            #expect(try Self.groupIndicator(sidebar, Self.collapsedGroup).unreadOverlay == .none)
-            #expect(try Self.pinnedRow(sidebar).rowBadge.states == [.success])
-            #expect(try Self.pinnedRow(sidebar).rowBadge.unreadOverlay == .none)
+            let observed4 = try Self.badge(sidebar, Self.programBusyUnread).states
+            #expect(observed4 == [.success])
+            let observed5 = try Self.badge(sidebar, Self.programBusyUnread).unreadOverlay
+            #expect(observed5 == .none)
+            let observed6 = try Self.groupIndicator(sidebar, Self.collapsedGroup).state
+            #expect(observed6 == .success)
+            let observed7 = try Self.groupIndicator(sidebar, Self.collapsedGroup).unreadOverlay
+            #expect(observed7 == .none)
+            let observed8 = try Self.pinnedRow(sidebar).rowBadge.states
+            #expect(observed8 == [.success])
+            let observed9 = try Self.pinnedRow(sidebar).rowBadge.unreadOverlay
+            #expect(observed9 == .none)
         }
     }
 
