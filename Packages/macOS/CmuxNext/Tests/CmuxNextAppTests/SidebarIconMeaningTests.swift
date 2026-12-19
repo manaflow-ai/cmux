@@ -136,16 +136,16 @@ import Testing
         // The sidebar is flipped: the bottom line is its largest y.
         #expect(update.frame.midY > bounds.height * 0.85, "the update button is not on the bottom line: \(update.frame) in \(bounds)")
         #expect(update.frame.maxY <= bounds.maxY && update.frame.maxX <= bounds.maxX, "the update button leaves the sidebar")
-        if !sidebar.searchButton.isHidden {
+        if !sidebar.createButton.isHidden {
             // Search holds the line's right end (f004cef0aa9); the update button sits just left of it, on its line.
-            #expect(abs(update.frame.midY - sidebar.searchButton.frame.midY) <= 1, "the update button is off the Search button's line")
-            #expect(abs(sidebar.searchButton.frame.minX - Metrics.space1 - update.frame.maxX) <= 0.5, "the update button is not just left of Search")
+            #expect(abs(update.frame.midY - sidebar.createButton.frame.midY) <= 1, "the update button is off the Create button's line")
+            #expect(abs(sidebar.createButton.frame.minX - Metrics.space1 - update.frame.maxX) <= 0.5, "the update button is not just left of Search")
         }
         // Codex review: a sidebar too narrow for both never covers Search or the avatar; the update button steps out of the line.
         sidebar.frame.size.width = 80
         sidebar.layoutSubtreeIfNeeded()
-        if !sidebar.searchButton.isHidden {
-            #expect(update.frame == .zero || update.frame.maxX <= sidebar.searchButton.frame.minX, "the update button covers Search at 80 pt")
+        if !sidebar.createButton.isHidden {
+            #expect(update.frame == .zero || update.frame.maxX <= sidebar.createButton.frame.minX, "the update button covers Search at 80 pt")
         }
         sidebar.showUpdateAvailable(nil)
         #expect(update.isHidden)

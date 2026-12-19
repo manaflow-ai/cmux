@@ -9,6 +9,7 @@ import CmuxNextHomeEngine
 import CmuxNextLayout
 import CmuxNextSettings
 import CmuxNextSidebar
+import CmuxNextSidebarActions
 
 extension AppActions {
     static func bindWorkspaces(_ services: AppServices) {
@@ -142,14 +143,17 @@ extension AppActions {
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
         let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
         // `machine` (App machine id; the CLI's `--session`): born on that session's daemon (plans/cmux-next/data-model.md 1.3).
-        let daemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
+        // A person's New Workspace (menu, palette or keyboard) follows the selected remote
+        // group. Keep the requested id separate from the lookup so an offline host refuses.
+        let machine = invocation.sidebarCreationMachine(workspace: sourceWindow?.state.workspaceID, sidebar: sourceWindow?.sidebar.model)
+        let daemon = machine.flatMap(services.machines.daemon(machine:))
         let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
         let terminalFirst = spawn.workStyle(terminals: services.settings?.snapshot.newTabTemplate == .terminal) // Settings > General
         // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
         let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
             origin: invocation.origin.rawValue, runOrigin: ActionRunScope.current?.origin.rawValue,
             focus: invocation["focus"]?.boolValue, activate: invocation["activate"]?.boolValue,
-            hasMachine: invocation["machine"] != nil, machineConnected: daemon?.connection != nil,
+            hasMachine: machine != nil || invocation["machine"] != nil, machineConnected: daemon?.connection != nil,
             inheritsWindowCwd: NewTerminalStart.inherits(.window), focusedOnHome: focused?.daemon === services.daemon,
             hasOpenWindow: hasOpenWindow, sourceWindow: sourceWindow?.state.id,
             targetWindow: pick,

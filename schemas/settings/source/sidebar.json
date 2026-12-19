@@ -525,11 +525,11 @@
           "key": "sidebar.showSearchButton",
           "title": {
             "key": "settings.sidebar.showSearchButton",
-            "text": "Show Search Button"
+            "text": "Show Create Button"
           },
           "help": {
             "key": "settings.sidebar.showSearchButton.help",
-            "text": "A search button after the profile button. Off: search from the palette."
+            "text": "Show the + menu in the sidebar footer."
           },
           "kind": "toggle",
           "default": true,
@@ -537,7 +537,8 @@
             "sidebar",
             "search",
             "find",
-            "magnifying glass",
+            "create",
+            "plus",
             "everything",
             "footer",
             "hide",

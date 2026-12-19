@@ -1,0 +1,19 @@
+{
+  "caption": "Use the + menu to create a workspace, window, Space, or group.",
+  "settings": { "sidebar": { "side": "left" } },
+  "menus": true,
+  "steps": [
+    {
+      "title": "Set the window frame",
+      "rpc": { "method": "debug.window_frame", "params": { "frame": [80, 80, 1020, 660] } },
+      "wait": 1
+    },
+    {
+      "title": "Open the creation menu",
+      "rpc": { "method": "debug.mouse", "params": { "action": "click", "x": 205, "y": 641 } },
+      "wait": 3,
+      "clip": true
+    }
+  ],
+  "crop": [0, 0.55, 0.55, 0.45]
+}

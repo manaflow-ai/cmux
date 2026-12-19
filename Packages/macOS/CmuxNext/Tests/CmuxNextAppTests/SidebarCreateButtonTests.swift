@@ -1,14 +1,13 @@
 import AppKit
+import CmuxNextActions
+import CmuxNextSidebarActions
 import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
 import Testing
 
-/// The sidebar's Search button (plans/cmux-next/sidebar-search.md; Lawrence 2026-10-20: "in sidebar
-/// bottom left we should add a search icon button for search"): a magnifying glass at the footer row's
-/// right end (Lawrence 2026-10-27), the profile avatar at its left, a full hit target, labeled for VoiceOver, that hands its own view
-/// to the App as the palette's anchor. `sidebar.showSearchButton` off hides it.
-@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarSearchButtonTests {
+/// The footer's plus shares the avatar row and respects the existing visibility preference.
+@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarCreateButtonTests {
     struct Harness {
         let model: SidebarModel
         let design: DesignSettings
@@ -45,17 +44,17 @@ import Testing
     }
 
     @Test(arguments: DensityPreset.allCases)
-    func theFooterShowsASearchButtonAfterTheAvatar(_ density: DensityPreset) async throws {
+    func theFooterShowsACreateButtonAfterTheAvatar(_ density: DensityPreset) async throws {
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }
         design.densityTokens = density.tokens
         let h = await make()
         defer { h.window.close() }
-        let button = h.sidebar.searchButton
-        #expect(button.superview != nil && !button.isHidden && button.alphaValue > 0.5, "the search button shows")
-        #expect(button.accessibilityIdentifier() == "cmux.sidebar.search")
-        #expect(button.accessibilityLabel() == Strings.searchButton)
+        let button = h.sidebar.createButton
+        #expect(button.superview != nil && !button.isHidden && button.alphaValue > 0.5, "the Create button shows")
+        #expect(button.accessibilityIdentifier() == "cmux.sidebar.create")
+        #expect(button.accessibilityLabel() == CmuxNextSidebar.Strings.createButton)
 
         let frame = h.frame(of: button)
         // In the footer row, at the sidebar's bottom.
@@ -83,14 +82,35 @@ import Testing
         }
     }
 
-    @Test func pressingTheButtonOpensSearchAnchoredToIt() async {
+    @Test func keyboardAndVoiceOverRequestTheMenuOncePerPress() async {
         let h = await make()
         defer { h.window.close() }
-        var anchors: [NSView] = []
-        h.sidebar.onSearch = { anchors.append($0) }
-        h.sidebar.searchButton.performClick(nil)
-        #expect(anchors.count == 1)
-        #expect(anchors.first === h.sidebar.searchButton)
+        var requests = 0
+        h.sidebar.createMenuProvider = { requests += 1; return nil }
+        let button = h.sidebar.createButton
+        #expect(button.takesKeyFocus)
+        button.performClick(nil)
+        #expect(requests == 1)
+        #expect(button.accessibilityPerformPress())
+        #expect(requests == 2)
+    }
+
+    @Test func menuUsesLiveBindingsAndOnlyTheFiveCreationCommands() throws {
+        let registry = ActionRegistry(catalog: ActionCatalog.all, aliases: ActionCatalog.legacyAliases)
+        let before = registry.sidebarCreateMenu()
+        let rows = before.items.map { ActionRegistry.menuRun(of: $0)?.id.rawValue }
+        #expect(rows == ["newTab", "newWindow", "space.new", nil, "newWorkspaceGroup", "remote.newGroup"])
+        try #require(before.items.count == 6)
+        #expect(before.items[3].isSeparatorItem)
+        #expect(before.items[4].title == SidebarGroup.named(""))
+        #expect(before.items[5].title == registry.title(for: "remote.newGroup"))
+        #expect(before.items[0].keyEquivalent == registry.effectiveShortcut(for: "newTab")?.key)
+        registry.setShortcutOverride(Shortcut("j", modifiers: [.control]), for: "newTab")
+        let menu = registry.sidebarCreateMenu()
+        #expect(menu.items.first?.keyEquivalent == "j")
+        #expect(menu.items.first?.keyEquivalentModifierMask == .control)
+        #expect(registry.effectiveShortcut(for: "commandPalette") != nil)
+        #expect(registry.effectiveShortcut(for: "globalSearch") != nil)
     }
 
     @Test func theSettingHidesTheButton() async {
@@ -101,9 +121,9 @@ import Testing
         h.design.sidebarSections = preferences
         for _ in 0..<20 {
             h.settle()
-            if h.sidebar.searchButton.isHidden { break }
+            if h.sidebar.createButton.isHidden { break }
             await Task.yield()
         }
-        #expect(h.sidebar.searchButton.isHidden)
+        #expect(h.sidebar.createButton.isHidden)
     }
 }

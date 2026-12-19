@@ -88,7 +88,14 @@ extension SidebarBridge {
         case .newWorkspace(let machine, let group):
             // The plain "+" in a local window is the person's New Workspace, as Cmd-N (the Cloud toggle applies); a machine turned
             // off by policy (DisabledFeatures) gets nothing, not a local stand-in (`SidebarBridgeRules.newWorkspace`).
+            // A subgroup can be empty. Its enclosing machine, not its members or the
+            // active window, owns the create. A stale header must never open a local shell.
+            let machine = group.flatMap { model.hostGroupMachine(containing: $0) } ?? machine
             let named = machine.flatMap { services.machines.daemon(machine: $0.rawValue) }, own = services.machines.daemon(machine: state.machineID)
+            if machine != nil, named?.connection == nil {
+                services.registry.refuse(WorkspaceVerbStrings.machineNotConnected)
+                return
+            }
             let plan = SidebarBridgeRules().newWorkspace(machine: machine.map { _ in named != nil }, group: group != nil, localWindow: state.machineID == MachineRegistry.localID,
                                                          windowDaemon: own != nil, cloudMachine: false)
             if plan == .newTab {

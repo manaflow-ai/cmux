@@ -118,42 +118,10 @@ enum SidebarContextMenus {
     /// The most top-level rows a right-click menu shows (ActionSurfaceParityTests).
     static let topLevelLimit = 12
 
-    /// A machine header's menu: its own (an SSH or Cloud machine's; this
-    /// Mac's and a paired server's are the sidebar's), with what every
-    /// machine offers (`machineSection`: its icon) after the first group,
-    /// or at the end of its Options folder when the top level is full.
     static func machineMenu(_ machine: String, header: SidebarMachine? = nil, services: AppServices) -> NSMenu {
-        let registry = services.registry, machines = services.machines
-        let target = ActionTargetRef(kind: .machine, id: machine)
-        let menu = if machines.sshSession(machine) != nil {
-            registry.makeContextMenu(for: .sshMachine, target: target)
-        } else if machines.server(machine) != nil || machine == MachineRegistry.localID {
-            registry.makeContextMenu(for: .sidebarBackground)
-        } else {
-            registry.makeContextMenu(for: .cloudMachine, target: target)
-        }
-        // Its rows join the header's menu, which ends with its own Customize Menu…; its screen rows follow the header's screen button.
-        let shared = registry.makeContextMenu(for: .machineSection, target: target, entries: registry.contextMenuEntries(for: .machineSection, removing: SidebarScreenIntentActions.hiddenMenuRows(header)), customize: false)
-        let items = shared.items
-        shared.removeAllItems()
-        guard !items.isEmpty else { return menu }
-        // Customize Menu… ends every menu and is not one of its rows (topLevelLimit counts rows).
-        if menu.items.filter({ !$0.isSeparatorItem && !ActionRegistry.isCustomizeItem($0) }).count >= Self.topLevelLimit,
-           let options = menu.items.first(where: { $0.title == MenuFolder.options.title })?.submenu {
-            options.addItem(.separator())
-            for item in items { options.addItem(item) }
-            return menu
-        }
-        var at = menu.items.firstIndex(where: \.isSeparatorItem) ?? menu.items.count
-        if at > 0 {
-            menu.insertItem(.separator(), at: at)
-            at += 1
-        }
-        for item in items {
-            menu.insertItem(item, at: at)
-            at += 1
-        }
-        if at < menu.items.count, !menu.items[at].isSeparatorItem { menu.insertItem(.separator(), at: at) }
-        return menu
+        let machines = services.machines
+        return services.registry.sidebarMachineMenu(machine, header: header, isSSH: machines.sshSession(machine) != nil,
+                                                     isServer: machines.server(machine) != nil || machine == MachineRegistry.localID,
+                                                     topLevelLimit: topLevelLimit)
     }
 }

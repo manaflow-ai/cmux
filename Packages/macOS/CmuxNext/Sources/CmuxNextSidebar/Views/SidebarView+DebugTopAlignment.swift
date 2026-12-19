@@ -17,7 +17,7 @@ extension SidebarViewComponents: TopAlignmentReporting {
             "trail_x": CGRect(x: SidebarStyle.trailingColumnCenterX(sidebarWidth: bounds.width), y: 0, width: 0, height: 0),
         ]
         frames["plus"] = shown(newButton)
-        frames["search"] = shown(searchButton)
+        frames["search"] = shown(createButton)
         // The topmost shown workspace row (an explicit stack, as debugStatusGlyphs walks).
         var pending: [NSView] = [list]
         var top: (row: WorkspaceRowView, frame: CGRect)?

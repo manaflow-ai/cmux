@@ -28946,133 +28946,133 @@
         }
       }
     },
-    "sidebar.search": {
+    "sidebar.create": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search"
+            "value": "Create"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "検索"
+            "value": "作成"
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "بحث"
+            "state": "translated",
+            "value": "إنشاء"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pretraga"
+            "state": "translated",
+            "value": "Kreiraj"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Søg"
+            "state": "translated",
+            "value": "Opret"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Suchen"
+            "state": "translated",
+            "value": "Erstellen"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Buscar"
+            "state": "translated",
+            "value": "Crear"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Rechercher"
+            "state": "translated",
+            "value": "Créer"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Cerca"
+            "state": "translated",
+            "value": "Crea"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ស្វែងរក"
+            "state": "translated",
+            "value": "បង្កើត"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "검색"
+            "state": "translated",
+            "value": "만들기"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Søk"
+            "state": "translated",
+            "value": "Opprett"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Szukaj"
+            "state": "translated",
+            "value": "Utwórz"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Pesquisar"
+            "state": "translated",
+            "value": "Criar"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Поиск"
+            "state": "translated",
+            "value": "Создать"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ค้นหา"
+            "state": "translated",
+            "value": "สร้าง"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ara"
+            "state": "translated",
+            "value": "Oluştur"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Пошук"
+            "state": "translated",
+            "value": "Створити"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tìm kiếm"
+            "state": "translated",
+            "value": "Tạo"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "搜索"
+            "state": "translated",
+            "value": "创建"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "搜尋"
+            "state": "translated",
+            "value": "建立"
           }
         }
       }

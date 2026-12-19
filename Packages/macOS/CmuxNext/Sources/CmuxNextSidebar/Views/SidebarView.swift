@@ -91,9 +91,8 @@ public final class SidebarView: NSView {
     /// The +'s menu segment, right of the + as one split button (Lawrence 2026-10-30: "the dropdown
     /// on left of plus is ugly"): the + itself remains a one-click workspace action.
     let newWorkspaceOptionsButton = TitlebarBandButton(symbol: "chevron.down")
-    /// The footer's Search button, after the profile avatar (plans/cmux-next/sidebar-search.md):
-    /// a press runs ``onSearch`` (the centered Search palette). `sidebar.showSearchButton` hides it.
-    let searchButton = SidebarIconButton(icon: .search, pointSize: { Metrics.iconSize }, label: Strings.searchButton)
+    /// The footer's creation menu keeps the existing visibility preference and accessory slot.
+    let createButton = SidebarIconButton(plus: Strings.createButton)
     /// The footer's Live button, right after the profile avatar (Leo 2026-11-24: "an icon maybe toggle somewhere
     /// omnipresent... say the bottom left of the sidebar area"): a click runs ``onLiveToggle``, a right-click lists who
     /// is live (SidebarView+Live). `sidebar.showLiveToggle` hides it.
@@ -283,18 +282,8 @@ public final class SidebarView: NSView {
         }
     }
 
-    /// The footer's Search button was pressed: the App opens Search (`palette.open`, scope
-    /// `search`), the same centered palette as Cmd-P. Nil leaves the button doing nothing.
-    public var onSearch: ((NSView) -> Void)?
-    /// Keeps the Search button's tooltip key (the Command Palette's, "⇧⌘P") current through a rebind.
-    private var searchShortcutObservation: Task<Void, Never>?
-    public func followSearchShortcut(_ shortcut: @escaping @MainActor () -> String?) {
-        searchShortcutObservation?.cancel()
-        // task-owner: the sidebar view (cancelled on the next call); event-driven (Observation)
-        searchShortcutObservation = Task { [weak self] in
-            for await key in ObservationStream({ shortcut() }) { self?.searchButton.themedToolTipShortcut = key }
-        }
-    }
+    /// Build on demand so shortcut customizations and availability are current.
+    public var createMenuProvider: (() -> NSMenu?)?
 
     /// The profile menu the footer's profile control opens
     /// (SIDEBAR-FOOTER-AND-SPACE-MENU amendment 2); the App builds it from
@@ -385,12 +374,16 @@ public final class SidebarView: NSView {
         footer.addSubview(profileBar)
         // A switcher menu keeps the strip revealed while it is open, as the + menu does.
         profileBar.onMenuOpenChange = { [weak self] open in self?.chromeMenuOpenChanged(open) }
-        searchButton.setAccessibilityIdentifier("cmux.sidebar.search")
-        searchButton.onPress = { [weak self] in
-            guard let self else { return }
-            self.onSearch?(self.searchButton)
+        createButton.setAccessibilityIdentifier("cmux.sidebar.create")
+        createButton.takesKeyFocus = true
+        createButton.onPress = { [weak self] in
+            guard let self, let menu = createMenuProvider?() else { return }
+            chromeMenuOpenChanged(true)
+            defer { chromeMenuOpenChanged(false) }
+            let point = CmuxPopoverAnchor.menuPoint(in: createButton, gap: PopupPlacement.defaultGap + menu.size.height, edge: .minY)
+            menu.popUp(positioning: nil, at: point, in: createButton)
         }
-        addSubview(searchButton)
+        addSubview(createButton)
         liveButton.setAccessibilityIdentifier("cmux.sidebar.live")
         liveButton.showsLabelToolTip = false
         liveButton.onPress = { [weak self] in self?.onLiveToggle?() }
@@ -463,7 +456,7 @@ public final class SidebarView: NSView {
         // workspace titlebar dropdowns at all"): without it the + stands alone and its right-click menu holds the chooser.
         let showsChevron = design.sidebarSections.showNewWorkspaceChooser && pairMinX >= x
         SidebarHiddenState.apply(!showsChevron, to: newWorkspaceOptionsButton)
-        // The + alone centers on the trailing column, the rows' status marks' and footer Search's one x (Leo
+        // The + alone centers on the trailing column, the rows' status marks' and footer Create's one x (Leo
         // 2026-11-07: "the top of the sidebar with the subsequent elements below (workspaces and their notification
         // symbols, then the search icon)"); with its chooser segment the pair keeps the row's trailing inset.
         let plusX = showsChevron ? trailing - button - segment
@@ -494,7 +487,7 @@ public final class SidebarView: NSView {
             && design.sidebarSections.showSpaces && !noFade
         SidebarHiddenState.apply(!showsProfiles, to: profileBar)
         SidebarHiddenState.apply(noFade, to: footerRegion)
-        SidebarHiddenState.apply(noFade, to: searchButton)
+        SidebarHiddenState.apply(noFade, to: createButton)
         SidebarHiddenState.apply(noFade || !design.sidebarSections.showLiveToggle, to: liveButton)
         if let liveModeBadge { SidebarHiddenState.apply(noFade, to: liveModeBadge) }
         for fade in [edgeFade, aboveFade, belowFade] { fade.fades = !noFade }
@@ -512,7 +505,7 @@ public final class SidebarView: NSView {
             updateBands()
         }
         // `sidebar.noFade` hides the footer row, so the list takes its height.
-        let footerHeight: CGFloat = noFade ? 0 : (footerBand.needsDedicatedSearchRow ||
+        let footerHeight: CGFloat = noFade ? 0 : (footerBand.needsDedicatedCreateRow ||
             !(spacesPosition == .bottom && footerBand.dotsShareBandRow) ? SidebarStyle.footerHeight : 0)
         // The list makes room for a card (and takes it back) on a spring; the card sits at its place.
         let cardsHeight = attachFooterCards(), measured = cardSlot.height(width: b.width), slotHeight = spaceComposerView == nil ? measured : 0

@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show Search Button"
+            "value" : "Show Create Button"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "検索ボタンを表示"
+            "value" : "作成ボタンを表示"
           }
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "إظهار زر البحث"
+            "state" : "translated",
+            "value" : "إظهار زر الإنشاء"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Prikaži dugme za pretragu"
+            "state" : "translated",
+            "value" : "Prikaži dugme za kreiranje"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Vis søgeknap"
+            "state" : "translated",
+            "value" : "Vis knappen Opret"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Suchtaste anzeigen"
+            "state" : "translated",
+            "value" : "Schaltfläche „Erstellen“ anzeigen"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mostrar botón de búsqueda"
+            "state" : "translated",
+            "value" : "Mostrar el botón Crear"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Afficher le bouton Rechercher"
+            "state" : "translated",
+            "value" : "Afficher le bouton Créer"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mostra pulsante Cerca"
+            "state" : "translated",
+            "value" : "Mostra il pulsante Crea"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "បង្ហាញប៊ូតុងស្វែងរក"
+            "state" : "translated",
+            "value" : "បង្ហាញប៊ូតុងបង្កើត"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "검색 버튼 표시"
+            "state" : "translated",
+            "value" : "만들기 버튼 표시"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Vis søkeknapp"
+            "state" : "translated",
+            "value" : "Vis Opprett-knappen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Pokaż przycisk wyszukiwania"
+            "state" : "translated",
+            "value" : "Pokaż przycisk Utwórz"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Mostrar botão de pesquisa"
+            "state" : "translated",
+            "value" : "Mostrar botão Criar"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Показывать кнопку поиска"
+            "state" : "translated",
+            "value" : "Показывать кнопку «Создать»"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "แสดงปุ่มค้นหา"
+            "state" : "translated",
+            "value" : "แสดงปุ่มสร้าง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Arama düğmesini göster"
+            "state" : "translated",
+            "value" : "Oluştur düğmesini göster"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Показувати кнопку пошуку"
+            "state" : "translated",
+            "value" : "Показувати кнопку «Створити»"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hiện nút tìm kiếm"
+            "state" : "translated",
+            "value" : "Hiện nút Tạo"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "显示搜索按钮"
+            "state" : "translated",
+            "value" : "显示创建按钮"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "顯示搜尋按鈕"
+            "state" : "translated",
+            "value" : "顯示建立按鈕"
           }
         }
       }

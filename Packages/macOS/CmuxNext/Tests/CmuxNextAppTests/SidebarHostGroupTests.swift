@@ -1,4 +1,6 @@
 import AppKit
+import CmuxNextActions
+import CmuxNextSidebarActions
 @testable import CmuxNextSidebar
 import Testing
 
@@ -31,6 +33,35 @@ import Testing
         #expect(back.nodes.map(\.id) == section().nodes.map(\.id))
         #expect(back.isCollapsed && !back.drawsAsGroup)
         #expect(wrapped.wrappedAsHostGroup().unwrappedHostGroup().nodes.map(\.id) == back.nodes.map(\.id), "never wrapped twice")
+    }
+
+    @Test func creationFollowsOnlyTheSelectedRemoteGroupAcrossOfflineAndReconnect() {
+        let model = SidebarModel()
+        let other = MachineID("ssh-other")
+        let another = SidebarSection(kind: .machine(SidebarMachine(id: other, name: "other", kind: .ssh)),
+                                     nodes: [.workspace(SidebarWorkspace(id: WorkspaceID("w-3"), title: "three"))])
+        var second = another
+        second.isHostGroup = true
+        let user = ActionInvocation(origin: .user)
+        for status: SidebarMachine.Status in [.connected, .offline, .connecting, .connected] {
+            var first = section(collapsed: true)
+            first.kind = .machine(SidebarMachine(id: machine, name: "box", kind: .ssh, status: status))
+            model.setSections([first.wrappedAsHostGroup(), second.wrappedAsHostGroup()])
+            for id in ["w-1", "w-2"] {
+                #expect(user.sidebarCreationMachine(workspace: id, sidebar: model) == machine.rawValue)
+            }
+            #expect(model.hostGroupMachine(containing: GroupID("g-a")) == machine)
+            #expect(user.sidebarCreationMachine(workspace: "w-3", sidebar: model) == other.rawValue)
+            #expect(user.sidebarCreationMachine(workspace: nil, sidebar: model) == nil)
+            let explicit = ActionInvocation(arguments: ["machine": .string(other.rawValue)], origin: .user)
+            #expect(explicit.sidebarCreationMachine(workspace: "w-1", sidebar: model) == other.rawValue)
+            #expect(ActionInvocation(origin: .cli).sidebarCreationMachine(workspace: "w-1", sidebar: model) == nil)
+        }
+        var ordinary = section()
+        ordinary.isHostGroup = false
+        model.setSections([ordinary, another])
+        #expect(user.sidebarCreationMachine(workspace: "w-2", sidebar: model) == nil)
+        #expect(model.hostGroupMachine(containing: GroupID("g-a")) == nil)
     }
 
     @Test func thisMacIsNeverAGroup() {
