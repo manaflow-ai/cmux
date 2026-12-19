@@ -34,12 +34,14 @@ import AppKit
 @MainActor
 public final class MetalTranscriptDebugWindow: NSObject, NSWindowDelegate {
     public static var shared: MetalTranscriptDebugWindow?
+    /// The look the debug window draws in: the host sets its own (the Mac app: the React pane's presenter).
+    public static var presenter: () -> TranscriptPresenter = { DefaultTranscriptPresenter() }
     public let window: NSWindow
     public let view: MetalTranscriptNSView
     private var bench: MetalTranscriptBench?
 
     public init?(size: CGSize = CGSize(width: 1440, height: 900)) {
-        guard let view = MetalTranscriptNSView() else { return nil }
+        guard let view = MetalTranscriptNSView(presenter: Self.presenter()) else { return nil }
         self.view = view
         let screen = Self.screen(named: MetalTranscriptDebug.environment["CMUX_METAL_TRANSCRIPT_SCREEN"])
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: size.width, height: size.height)
