@@ -67,21 +67,22 @@ KNOWN_LIVE_FINDINGS: set[tuple[str, str, str, str, str]] = {
         "Restore the macOS-on-Linux cargo cache",
         "push-rc",
     ),
-    # Known live rc/* gap: nightly.yml OptChat Chief cache restore uses GitHub cache whose save step
-    # is gated exclusively to refs/heads/nightly-next (unreachable on rc/*).
+    # Known live rc/* gap: build-nightly-app's OptChat Chief cache restore uses GitHub cache whose save step
+    # is gated exclusively to refs/heads/nightly-next (unreachable on rc/*). nightly.yml calls the job from
+    # nightly-build-app.yml (cmux#82665), so the oracle reports it there as caller job / callee job.
     (
         "UNREACHABLE_CACHE_WRITER",
-        ".github/workflows/nightly.yml",
-        "build-nightly-app",
+        ".github/workflows/nightly-build-app.yml",
+        "build-nightly-app/build-nightly-app",
         "Restore the OptChat Chief cache",
         "push-rc",
     ),
-    # Bug 2: nightly.yml build-nightly-app runs "Start Release DerivedData empty" on rc/* pushes,
+    # Bug 2: build-nightly-app runs "Start Release DerivedData empty" on rc/* pushes,
     # guaranteeing a cold Swift compile. Remove once rc/* keeps warm DerivedData or skips the wipe.
     (
         "COLD_WIPE_ON_WARM_PATH",
-        ".github/workflows/nightly.yml",
-        "build-nightly-app",
+        ".github/workflows/nightly-build-app.yml",
+        "build-nightly-app/build-nightly-app",
         "Start Release DerivedData empty",
         "push-rc",
     ),
