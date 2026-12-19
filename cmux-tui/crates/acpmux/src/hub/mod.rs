@@ -46,6 +46,9 @@ mod audit_entries;
 pub(crate) mod audit_log;
 // A foreground shell still running after five minutes goes to the background (Claude Code).
 mod auto_background;
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "../abi_hello_tests.rs"]
+mod abi_hello_tests;
 // Idle chats leave this machine on their own while it stays over budget (`autoEvacuate`).
 pub(crate) mod auto_evacuate;
 pub(crate) mod auto_resume;

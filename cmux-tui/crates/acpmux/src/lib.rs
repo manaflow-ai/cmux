@@ -450,6 +450,7 @@ pub mod self_command;
 pub mod send_fanout;
 pub(crate) mod sender_env;
 pub mod sender_harness;
+pub mod sender_name;
 pub mod sender_program;
 pub mod sender_token;
 pub mod sent_by;

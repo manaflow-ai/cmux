@@ -72,8 +72,7 @@ pub(super) use agent_gather::{AGENT_GATHER_MS, end_gather, gather_until, gathers
 /// Text one turn of agent messages takes at most (the first message always goes in whole).
 pub(super) const DIGEST_MAX_BYTES: usize = 128 * 1024;
 
-/// Longest sender name in `_meta.acpmux.fromAgent`, in characters.
-pub const MAX_FROM_AGENT_CHARS: usize = 64;
+pub use crate::sender_name::{MAX_FROM_AGENT_CHARS, declared_sender};
 
 /// What a joined prompt's wait gets (`queue.rs` `QueuedPrompt::joined`): the turn it joined and,
 /// once that turn ends, its answer.
@@ -140,24 +139,6 @@ pub(super) fn named_sender(provenance: Option<&Value>) -> Option<String> {
     }
     let field = |k: &str| p.get(k).and_then(Value::as_str).filter(|v| !v.trim().is_empty());
     Some(field("fromName").or_else(|| field("from")).unwrap_or("another agent").to_owned())
-}
-
-/// `_meta.acpmux.fromAgent` of a `session/prompt`: `None` when absent or null.
-pub fn declared_sender(params: &Value) -> Result<Option<String>, RpcError> {
-    match params.pointer("/_meta/acpmux/fromAgent") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(name))
-            if !name.trim().is_empty()
-                && name.chars().count() <= MAX_FROM_AGENT_CHARS
-                && !name.chars().any(|c| c.is_control()) =>
-        {
-            Ok(Some(name.trim().to_owned()))
-        }
-        Some(_) => Err(RpcError::invalid_params(format!(
-            "fromAgent must be one line of 1 to {MAX_FROM_AGENT_CHARS} characters"
-        ))
-        .with_data(json!({"reason": "from_agent.value_refused"}))),
-    }
 }
 
 /// `declared` as `HOST/NAME` for a prompt a peer daemon forwarded: `host` is the machine that

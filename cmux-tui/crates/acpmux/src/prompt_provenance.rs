@@ -869,8 +869,11 @@ impl RelaySender {
 /// (`hub::declared_sender`), so a long session name never refuses the send. Who sent it is the
 /// relay record's ([`FROM_RELAY`]), whole; the label only names it.
 pub fn relayed_label(name: &str) -> String {
-    let name: String =
-        name.chars().filter(|c| !unshown(*c)).take(crate::hub::MAX_FROM_AGENT_CHARS).collect();
+    let name: String = name
+        .chars()
+        .filter(|c| !unshown(*c))
+        .take(crate::sender_name::MAX_FROM_AGENT_CHARS)
+        .collect();
     name.trim().to_owned()
 }
 

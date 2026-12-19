@@ -23,7 +23,6 @@ cli = [
 
 hub = [
     "abi_compat",
-    "abi_hello",
     "agent_card",
     "agent_text",
     "attach",
