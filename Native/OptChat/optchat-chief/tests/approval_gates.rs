@@ -1885,3 +1885,60 @@ fn a_newer_message_never_cancels_a_pending_home_approval() {
         if matches!(&parts[0], Part::Question(q) if q.state == cmux_conversation::QuestionState::Cancelled))),
         "the card stays answerable");
 }
+
+#[test]
+fn a_missed_turn_ask_without_a_disconnect_is_answered_even_when_guarded_stop_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Arc::new(std::sync::Mutex::new(Owner {
+        summary: Some(members(false)),
+        ..Owner::default()
+    }));
+    let configured = optchat_chief::brain::Settings {
+        turn_idle_limit: Some(Duration::from_secs(1)),
+        ..common::settings(dir.path())
+    };
+    let mut h = Harness::configured(dir, started(), owner, configured, Arc::new(|_: &str| {}));
+    h.connect();
+    h.agents.inner.lock().unwrap().guard_text = true;
+    h.agents.hold(true);
+    deliver(&mut h, false, "deploy it");
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    let session = h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .unwrap()
+        .session_id
+        .clone()
+        .unwrap();
+    h.agents.push_events(
+        &session,
+        vec![
+            update(
+                "tool_call",
+                json!({"toolCallId": "t1", "title": "Bash", "status": "pending",
+                       "rawInput": {"command": "make deploy"}, "_meta": {"claude": {"tool": "Bash"}}}),
+            ),
+            json!({"dir": "mux", "kind": "permission_request",
+                   "msg": {"permissionId": "p9", "request": {"toolCall": {"toolCallId": "t1"}}}}),
+        ],
+    );
+
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < until && h.agents.inner.lock().unwrap().responses.is_empty() {
+        if let Ok(input) = h.rx.recv_timeout(Duration::from_millis(25)) {
+            h.brain.step(input);
+        }
+    }
+    assert_eq!(
+        h.agents.inner.lock().unwrap().responses,
+        vec![(session.clone(), "p9".into(), None)]
+    );
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+    h.agents.append_events(&session,vec![json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"p9","outcome":{"outcome":"cancelled"}}})]);
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle();
+}

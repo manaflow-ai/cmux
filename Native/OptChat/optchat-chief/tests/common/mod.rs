@@ -689,6 +689,9 @@ pub struct Agents {
     /// Allows are refused as acpmux refuses them from anyone but the
     /// person's app; a deny or a cancel still counts.
     pub refuse_allows: bool,
+    pub reject_answers: usize,
+    pub guard_text: bool,
+    pub checked_interrupts: usize,
     /// Every `_acpmux/prewarm` hint: (harness, preset, cwd).
     pub prewarms: Vec<(String, Option<String>, std::path::PathBuf)>,
     /// Every `set_mode`: (session, mode id, prompts sent before it).
@@ -1365,6 +1368,10 @@ impl AgentPort for FakeAgents {
         option: Option<&str>,
     ) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap();
+        if inner.reject_answers > 0 {
+            inner.reject_answers -= 1;
+            return Err("permission response unavailable".into());
+        }
         if inner.refuse_allows && option.is_some_and(|o| o.starts_with("allow")) {
             return Err("approve this on the Mac app: allowing a permission is accepted only from the cmux app, never from the CLI, a script or an agent".into());
         }
@@ -1461,6 +1468,21 @@ impl AgentPort for FakeAgents {
             .killed_processes
             .push(session.to_owned());
         Ok(1)
+    }
+
+    fn cancel_text(&self, session: &str, revision: u64, original: bool) -> Result<bool, String> {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.guard_text {
+                inner.checked_interrupts += 1;
+                return Ok(false);
+            }
+        }
+        if original {
+            self.cancel(session).map(|()| true)
+        } else {
+            self.interrupt_text(session, revision).map(|()| false)
+        }
     }
 
     fn cancel(&self, session: &str) -> Result<(), String> {

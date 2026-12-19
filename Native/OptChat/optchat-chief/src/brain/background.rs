@@ -40,6 +40,10 @@ const STOP_READ_EVERY: Duration = Duration::from_millis(50);
 #[serde(default)]
 pub struct Reports {
     pub(super) after: u64,
+    /// An unanswered permission may precede a published report. On a
+    /// restart reread just its receipts, without posting the report twice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    asks_after: Option<u64>,
     conversation: Option<String>,
     /// Process exit and the model's subsequent report are separate records.
     pending: BTreeSet<String>,
@@ -232,6 +236,7 @@ impl Brain {
             return;
         }
         reports.reading = true;
+        let read_after = reports.asks_after.map_or(after, |cursor| cursor.min(after));
         reports.retry_at = None;
         let agents = self.agents.clone();
         let tx = self.tx.clone();
@@ -247,7 +252,7 @@ impl Brain {
                     if delay > 0 {
                         std::thread::sleep(Duration::from_millis(delay));
                     }
-                    let from = events.last().map_or(after, |e: &AcpmuxEvent| e.seq);
+                    let from = events.last().map_or(read_after, |e: &AcpmuxEvent| e.seq);
                     let result = agents.visit_event_pages(
                         &session,
                         from,
@@ -348,6 +353,12 @@ impl Brain {
         let mut started = None;
         let mut current = self.state.moved_reports.get(session).cloned();
         for event in events.iter().filter(|e| e.valid) {
+            if event.seq <= after {
+                // A parked permission cursor can predate the published
+                // transcript. Do not replay a process or post a reply.
+                fold.observe_ask(event);
+                continue;
+            }
             if event.seq <= fold.seq() {
                 continue;
             }
@@ -396,6 +407,7 @@ impl Brain {
             if let Some(r) = &mut current {
                 r.result(start, notified);
                 r.after = after;
+                r.asks_after = fold.asks_after();
                 stopped |= r.stopped.remove(&seq);
                 stopped |= r.stopped.remove(&0);
                 // A reply and its cursor go to disk in the same outbox
@@ -411,9 +423,9 @@ impl Brain {
                     "the turn session {session}'s own turn was ended by stop; nothing posted"
                 ));
             }
-            fold = TurnFold::following(after);
+            fold.next_background_turn(after);
         }
-        if caught_up && started.is_some() {
+        if caught_up {
             self.refuse_missed_asks(session, fold.open_asks());
         }
         // A reconnect can miss the start. Only a complete read may
@@ -440,6 +452,11 @@ impl Brain {
             && current.pending.is_empty();
         if started.is_none() {
             current.after = fold.seq();
+            current.asks_after = fold.asks_after().or_else(|| {
+                (!caught_up && events.is_empty())
+                    .then_some(current.asks_after)
+                    .flatten()
+            });
             after = current.after;
             self.state.moved_reports.insert(session.to_owned(), current);
         }

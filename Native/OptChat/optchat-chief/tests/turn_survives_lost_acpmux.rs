@@ -1978,3 +1978,53 @@ fn recover_ask_across_reconnect(live_first: bool) {
     h.agents.release();
     drain(&mut h, Duration::from_millis(180));
 }
+
+#[test]
+fn a_missed_turn_ask_survives_repeated_delivery_failures_until_its_exact_answer() {
+    for finish in ["still-open", "decided", "reissued"] {
+        let mut h = Harness::new(cut_first_script());
+        h.agents.hold(true);
+        h.connect();
+        h.say("user_local", "run once");
+        h.step_to_prompts(1);
+        let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+        h.agents.inner.lock().unwrap().reject_answers = 2;
+        let request = |kind: &str, option: &str| json!({"dir":"mux","kind":kind,"msg":{"permissionId":"p","request":{"options":[{"kind":"reject_once","optionId":option}]}}});
+        h.agents
+            .append_events(&session, vec![request("permission_request", "no")]);
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        drain(&mut h, Duration::from_millis(200));
+        assert_eq!(h.agents.inner.lock().unwrap().reject_answers, 1);
+        // No new notification or disconnect will come. A second delivery
+        // fails too. A decision or a reissue races the third attempt.
+        let start = u64::MAX / 2;
+        h.brain.deny_overdue_permissions_at(start);
+        drain(&mut h, Duration::from_millis(100));
+        assert_eq!(h.agents.inner.lock().unwrap().reject_answers, 0);
+        if finish != "still-open" {
+            h.agents.append_events(&session, vec![json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"p","outcome":{"outcome":"cancelled"}}})]);
+        }
+        if finish == "reissued" {
+            h.agents
+                .append_events(&session, vec![request("permission_reissued", "new-no")]);
+        }
+        for n in 1..=3 {
+            h.brain.deny_overdue_permissions_at(start + n * 180_000);
+            drain(&mut h, Duration::from_millis(100));
+        }
+        let expected = match finish {
+            "still-open" => vec![(session.clone(), "p".into(), Some("no".into()))],
+            "reissued" => vec![(session.clone(), "p".into(), Some("new-no".into()))],
+            _ => vec![],
+        };
+        assert_eq!(
+            h.agents.inner.lock().unwrap().responses,
+            expected,
+            "{finish}"
+        );
+        assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+        h.agents.hold(false);
+        h.agents.release();
+        drain(&mut h, Duration::from_millis(160));
+    }
+}

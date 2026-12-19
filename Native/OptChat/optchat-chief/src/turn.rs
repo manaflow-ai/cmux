@@ -28,7 +28,7 @@ pub const CANCEL_RESEND: Duration = Duration::from_secs(1);
 /// which acpmux sends after it and which alone carries the token use.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
-type ReviewAsks = Box<dyn FnOnce(&str, &TurnFold) + Send>;
+type ReviewAsks = std::sync::Arc<dyn Fn(&str, &TurnFold, u64) + Send + Sync>;
 
 /// A human message arrived during the turn (decision 2026-10-04: interrupt
 /// at once, even mid-thinking; a running tool call finishes first). The
@@ -73,7 +73,7 @@ pub struct Interrupt {
     wake: Mutex<Option<Sender<TurnSignal>>>,
     /// A new connection does not replay permission notifications. The
     /// original worker already has a cursor and the open calls.
-    review_asks: Mutex<Option<ReviewAsks>>,
+    review_asks: Mutex<Option<(ReviewAsks, bool)>>,
     /// Wakes [`Interrupt::wait`] on a request.
     waiting: (Mutex<()>, std::sync::Condvar),
 }
@@ -110,15 +110,17 @@ impl Interrupt {
         self.wake_reader();
     }
 
-    pub(crate) fn review_asks(&self, review: ReviewAsks) {
+    pub(crate) fn review_asks(&self, review: ReviewAsks, reconnect: bool) {
         *self
             .review_asks
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(review);
-        self.wake_reader();
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((review, reconnect));
+        if reconnect {
+            self.wake_reader();
+        }
     }
 
-    fn wake_reader(&self) {
+    pub(crate) fn wake_reader(&self) {
         if let Some(tx) = self
             .wake
             .lock()
@@ -1005,6 +1007,10 @@ pub fn run_with_drafts(
     let over_budget: std::cell::Cell<Option<f64>> = std::cell::Cell::new(None);
     let last_event = std::cell::Cell::new(Instant::now());
     let missing_page = std::cell::Cell::new(None::<Instant>);
+    // Give live notifications first refusal (notably memory tools).
+    // A single bounded reread covers any notification lost on this link.
+    let ask_due = std::cell::Cell::new(None::<(Instant, u64)>);
+    let reviewed_through = std::cell::Cell::new(0u64);
     // An unread page is neither proof that a tool is busy nor proof
     // that cancelling it is safe. Give one outage its own deadline,
     // independent of notifications or the optional wall-clock limit.
@@ -1034,7 +1040,7 @@ pub fn run_with_drafts(
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
         // A review requested during this read belongs to the next one.
-        let review = reviews().take();
+        let review = reviews().clone();
         let read =
             agents.visit_event_pages(&session, fold.seq(), until, &keep_reading, &mut |page| {
                 let before = fold.seq();
@@ -1084,13 +1090,38 @@ pub fn run_with_drafts(
             missing_page.set(None);
             recover_by.set(None);
             interrupt.set_tool_running(fold.tool_running());
-            if let Some(review) = review {
-                review(&session, fold);
+            if let Some((review, reconnect)) = review {
+                let now = Instant::now();
+                let through = if reconnect {
+                    if let Some((current, armed)) = reviews().as_mut()
+                        && std::sync::Arc::ptr_eq(current, &review)
+                    {
+                        *armed = false;
+                    }
+                    Some(fold.seq())
+                } else {
+                    ask_due
+                        .get()
+                        .filter(|(at, _)| *at <= now)
+                        .map(|(_, through)| through)
+                };
+                if let Some(seq) = through {
+                    review(&session, fold, seq);
+                    reviewed_through.set(seq);
+                    ask_due.set(None);
+                }
+                if let Some(seq) = fold
+                    .latest_ask()
+                    .filter(|seq| *seq > reviewed_through.get())
+                {
+                    if ask_due.get().is_none() {
+                        ask_due.set(Some((now + Duration::from_secs(1), seq)));
+                    }
+                } else {
+                    ask_due.set(None);
+                }
             }
         } else {
-            if let Some(review) = review {
-                reviews().get_or_insert(review);
-            }
             // Even the first page could hide work or an approval.
             // Only a complete read proves that it is safe to interrupt.
             history_gap.set(true);
@@ -1320,7 +1351,15 @@ pub fn run_with_drafts(
             break;
         }
         let answer_by = ended_at.map(|t| (t + ANSWER_WAIT).max(handoff_until.unwrap_or(t)));
-        let read_due = stream_due.into_iter().chain(missing_page.get()).min();
+        let review_due = ask_due
+            .get()
+            .map(|(at, _)| at)
+            .filter(|_| missing_page.get().is_none());
+        let read_due = stream_due
+            .into_iter()
+            .chain(missing_page.get())
+            .chain(review_due)
+            .min();
         let wake = [
             deadline,
             resend,

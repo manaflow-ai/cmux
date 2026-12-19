@@ -31,20 +31,7 @@ impl Brain {
                 if self.phase == super::Phase::Running {
                     self.reconnected_during_turn = true;
                     if let Some(turn) = &self.state.turn {
-                        let key = turn.key.clone();
-                        let connection = self.connection_generation;
-                        let tx = self.tx.clone();
-                        self.interrupt.review_asks(Box::new(move |session, fold| {
-                            let asks = fold.open_asks();
-                            if !asks.is_empty() {
-                                let _ = tx.send(super::Input::RecoveredAsks {
-                                    key,
-                                    session: session.to_owned(),
-                                    connection,
-                                    asks,
-                                });
-                            }
-                        }));
+                        self.review_turn_asks(&turn.key, true);
                     }
                 }
                 // Repeated discovery on the same link must not answer a
@@ -327,10 +314,37 @@ impl Brain {
             && !session.tags.contains_key(crate::subagents::SUBAGENT_TAG)
     }
 
+    pub(super) fn review_turn_asks(&self, key: &str, reconnect: bool) {
+        let key = key.to_owned();
+        let connection = self.connection_generation;
+        let tx = self.tx.clone();
+        self.interrupt.review_asks(
+            std::sync::Arc::new(move |session, fold, through| {
+                let asks: Vec<_> = fold
+                    .open_asks()
+                    .into_iter()
+                    .filter(|(_, seq, _)| *seq <= through)
+                    .collect();
+                if !asks.is_empty() {
+                    let _ = tx.send(super::Input::RecoveredAsks {
+                        key: key.clone(),
+                        session: session.to_owned(),
+                        connection,
+                        asks,
+                    });
+                }
+            }),
+            reconnect,
+        );
+    }
+
     fn on_session(&mut self, session: SessionSummary) {
         if session.pending_permissions == 0 {
             // Answered (by the person's app, or a deny): nothing to watch.
             self.forget_unanswered_of(&session.session_id);
+        } else if self.is_turn_session(&session.session_id) {
+            // The summary may be the only surviving signal of an ask.
+            self.interrupt.wake_reader();
         }
         // A previously idle receipt may have progressed (e.g. a
         // background turn started). Re-evaluate before accepting work.

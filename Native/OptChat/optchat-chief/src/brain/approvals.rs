@@ -67,6 +67,11 @@ pub(super) struct Unanswered {
     pending: Pending,
     /// When the host first saw it (the brain's clock, ms since the epoch).
     since_ms: u64,
+    due_ms: u64,
+    /// Only a failed denial of a Chief turn with a journal identity
+    /// retries. Human approval cards keep their existing expiry policy.
+    receipt: Option<u64>,
+    retries: u8,
     /// Why nobody answers it, for host.log.
     why: &'static str,
 }
@@ -91,6 +96,7 @@ impl Brain {
         if self.turn_asks.get(&key).is_some_and(|old| *old >= seq) {
             return false;
         }
+        self.forget_unanswered(session, id);
         self.turn_asks.insert(key, seq);
         true
     }
@@ -487,9 +493,25 @@ impl Brain {
             return;
         }
         let since_ms = (self.clock)();
+        let receipt = if why == NOT_DELIVERED && pending.child.is_none() {
+            self.turn_asks
+                .get(&(pending.session_id.clone(), pending.permission_id.clone()))
+                .copied()
+                .filter(|seq| *seq > 0)
+        } else {
+            None
+        };
+        let wait = if receipt.is_some() {
+            2_000
+        } else {
+            crate::approval::PERMISSION_WAIT.as_millis() as u64
+        };
         self.unanswered.push(Unanswered {
             pending,
             since_ms,
+            due_ms: since_ms.saturating_add(wait),
+            receipt,
+            retries: 0,
             why,
         });
     }
@@ -504,7 +526,9 @@ impl Brain {
     /// `session_id` has no pending request any more (its summary says 0).
     pub(super) fn forget_unanswered_of(&mut self, session_id: &str) {
         self.unanswered
-            .retain(|u| u.pending.session_id != session_id);
+            // Summary notifications can predate a rejected answer.
+            // A journaled refusal is retired by its decision or reissue.
+            .retain(|u| u.pending.session_id != session_id || u.receipt.is_some());
     }
 
     /// The requests the host watches now: (session, permission), oldest
@@ -523,10 +547,88 @@ impl Brain {
 
     /// When the oldest watched request is due, on the run loop's clock.
     pub(super) fn next_unanswered_due(&self) -> Option<Instant> {
-        let due = self.unanswered.iter().map(|u| u.since_ms).min()?
-            + crate::approval::PERMISSION_WAIT.as_millis() as u64;
+        let due = self.unanswered.iter().map(|u| u.due_ms).min()?;
         let now = (self.clock)();
         Some(Instant::now() + Duration::from_millis(due.saturating_sub(now)))
+    }
+
+    /// Check approvals off the brain thread, once per affected session.
+    /// A lost reply may already have closed the request. Never reuse an
+    /// option ID from a different issuance of the same permission.
+    fn check_denials(&self, session: String, expected: Vec<(String, u64, u64)>) {
+        let Some(after) = expected
+            .iter()
+            .map(|(_, seq, _)| seq.saturating_sub(1))
+            .min()
+        else {
+            return;
+        };
+        let agents = self.agents.clone();
+        let connection = self.connection_generation;
+        let tx = self.tx.clone();
+        let log = self.log.clone();
+        let started = std::thread::Builder::new()
+            .name("chief-approval-check".into())
+            .spawn(move || {
+                let mut fold = crate::fold::TurnFold::after(after);
+                let result = agents.visit_event_pages(
+                    &session,
+                    after,
+                    Some(Instant::now() + Duration::from_secs(2)),
+                    &|| true,
+                    &mut |page| {
+                        for event in page.iter().filter(|event| event.valid && event.seq > after) {
+                            fold.observe_ask(event);
+                        }
+                    },
+                );
+                let asks = match result {
+                    Ok(()) => fold.open_asks(),
+                    Err(e) if e.contains("no session matches") => Vec::new(),
+                    Err(e) => {
+                        log(&format!("checking unanswered requests of {session}: {e}"));
+                        return;
+                    }
+                };
+                let _ = tx.send(super::Input::CheckedDenials {
+                    session,
+                    connection,
+                    expected,
+                    asks,
+                });
+            });
+        if let Err(e) = started {
+            (self.log)(&format!("starting permission check: {e}"));
+        }
+    }
+
+    pub(super) fn retry_denials(
+        &mut self,
+        session: &str,
+        expected: Vec<(String, u64, u64)>,
+        asks: Vec<(String, u64, Value)>,
+    ) {
+        for (id, seq, due) in expected {
+            let Some(watch) = self.unanswered.iter().find(|u| {
+                u.pending.session_id == session
+                    && u.pending.permission_id == id
+                    && u.receipt == Some(seq)
+                    && u.due_ms == due
+            }) else {
+                continue;
+            };
+            match asks.iter().find(|(open, _, _)| open == &id) {
+                None => self.forget_unanswered(session, &id),
+                Some(ask) if ask.1 > seq => self.refuse_missed_asks(session, vec![ask.clone()]),
+                Some((_, current, request))
+                    if *current == seq && *request == watch.pending.request =>
+                {
+                    let pending = watch.pending.clone();
+                    self.refuse_by(&pending, NO_ANSWER);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Denies every watched request that waited
@@ -538,9 +640,22 @@ impl Brain {
         let limit = crate::approval::PERMISSION_WAIT.as_millis() as u64;
         let (due, keep): (Vec<Unanswered>, Vec<Unanswered>) = std::mem::take(&mut self.unanswered)
             .into_iter()
-            .partition(|u| now_ms.saturating_sub(u.since_ms) >= limit);
+            .partition(|u| u.due_ms <= now_ms);
         self.unanswered = keep;
-        for u in due {
+        let mut checks = std::collections::HashMap::<String, Vec<_>>::new();
+        for mut u in due {
+            if let Some(seq) = u.receipt {
+                u.retries = u.retries.saturating_add(1);
+                u.due_ms = now_ms.saturating_add((2_000u64 << u.retries.min(4)).min(30_000));
+                if self.agents_up {
+                    checks
+                        .entry(u.pending.session_id.clone())
+                        .or_default()
+                        .push((u.pending.permission_id.clone(), seq, u.due_ms));
+                }
+                self.unanswered.push(u);
+                continue;
+            }
             let p = &u.pending;
             // A subagent whose workspace opened, or whose Home card arrived,
             // after it asked: the person has a working Allow button now.
@@ -627,6 +742,9 @@ impl Brain {
                     DenyWhy::NoApprover,
                 );
             }
+        }
+        for (session, expected) in checks {
+            self.check_denials(session, expected);
         }
     }
 }

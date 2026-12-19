@@ -136,6 +136,13 @@ pub enum Input {
         connection: u64,
         asks: Vec<(String, u64, serde_json::Value)>,
     },
+    /// One complete journal check for all failed denials in a session.
+    CheckedDenials {
+        session: String,
+        connection: u64,
+        expected: Vec<(String, u64, u64)>,
+        asks: Vec<(String, u64, serde_json::Value)>,
+    },
     /// A native turn is between tool calls: the brain logs what is queued
     /// and answers with the texts to deliver (section 7).
     Boundary {
@@ -2051,6 +2058,16 @@ impl Brain {
                     && self.is_turn_session(&session)
                 {
                     self.refuse_missed_asks(&session, asks);
+                }
+            }
+            Input::CheckedDenials {
+                session,
+                connection,
+                expected,
+                asks,
+            } => {
+                if self.agents_up && self.connection_generation == connection {
+                    self.retry_denials(&session, expected, asks);
                 }
             }
             Input::Boundary { key, reply } => {

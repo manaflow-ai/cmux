@@ -376,6 +376,43 @@ impl TurnFold {
         };
     }
 
+    /// Record session-level permission state without replaying tool effects.
+    /// The caller supplies valid journal records in sequence.
+    pub(crate) fn observe_ask(&mut self, event: &AcpmuxEvent) {
+        // Track open permission IDs before filtering the transcript.
+        // A Claude background turn can ask after the foreground ended.
+        if event.dir == "mux"
+            && let Some(id) = event.msg.get("permissionId").and_then(Value::as_str)
+        {
+            match event.kind.as_str() {
+                "permission_request" | "permission_reissued" => {
+                    let request = event.msg.get("request").cloned().unwrap_or(Value::Null);
+                    self.asking.insert(id.to_owned(), (event.seq, request));
+                }
+                "permission_decision" | "permission_auto" => {
+                    self.asking.remove(id);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(crate) fn latest_ask(&self) -> Option<u64> {
+        self.asking.values().map(|(seq, _)| *seq).max()
+    }
+
+    pub(crate) fn asks_after(&self) -> Option<u64> {
+        self.asking
+            .values()
+            .map(|(seq, _)| seq.saturating_sub(1))
+            .min()
+    }
+
+    pub(crate) fn next_background_turn(&mut self, after: u64) {
+        self.next_history_turn(after);
+        self.follow_background = true;
+    }
+
     /// Only a complete read can establish which asks remain open.
     /// The event sequence distinguishes a daemon reissuing the same ID.
     pub(crate) fn open_asks(&self) -> Vec<(String, u64, Value)> {
@@ -426,22 +463,7 @@ impl TurnFold {
             }
             self.last_seq = event.seq;
         }
-        // Track open permission IDs before filtering the transcript.
-        // A Claude background turn can ask after the foreground ended.
-        if event.dir == "mux"
-            && let Some(id) = event.msg.get("permissionId").and_then(Value::as_str)
-        {
-            match event.kind.as_str() {
-                "permission_request" | "permission_reissued" => {
-                    let request = event.msg.get("request").cloned().unwrap_or(Value::Null);
-                    self.asking.insert(id.to_owned(), (event.seq, request));
-                }
-                "permission_decision" | "permission_auto" => {
-                    self.asking.remove(id);
-                }
-                _ => {}
-            }
-        }
+        self.observe_ask(event);
         let mut out = Vec::new();
         if !self.follow_background
             && event.dir == "mux"

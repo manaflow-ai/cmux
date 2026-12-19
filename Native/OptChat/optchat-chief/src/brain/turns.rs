@@ -519,6 +519,7 @@ impl Brain {
             self.set_typing(true);
         }
         self.phase = Phase::Running;
+        self.review_turn_asks(&key, false);
         self.reconnected_during_turn = false;
         self.stop_wanted = false;
         self.length_refused = false;
