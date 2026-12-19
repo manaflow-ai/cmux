@@ -82,9 +82,10 @@ final class RemoteLayerStatusView: NSView {
         previewStrip.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 6)
         previewStrip.alignment = .centerY
         // A quiet header in the window's own look, light or dark: a bar like a title bar's, a hairline under it.
-        let ground = NSVisualEffectView()
-        ground.material = .headerView
-        ground.blendingMode = .withinWindow
+        let ground = NSBox()
+        ground.boxType = .custom
+        ground.borderWidth = 0
+        ground.fillColor = .windowBackgroundColor
         let rule = NSBox()
         rule.boxType = .separator
         for view in [ground, rule] as [NSView] {
