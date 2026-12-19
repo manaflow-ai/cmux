@@ -145,10 +145,14 @@ async fn progress_reaches_the_caller_under_its_own_token() {
 }
 
 #[test]
-fn the_hub_is_off_unless_turned_on() {
+fn the_hub_is_on_unless_turned_off() {
     let none = BTreeMap::new();
-    assert!(!on(&none, Some("{}")));
+    assert!(on(&none, Some("{}")));
+    assert!(on(&none, None));
     assert!(on(&none, Some(r#"{"agents": {"mcpServers": {"hub": true}}}"#)));
+    assert!(!on(&none, Some(r#"{"agents": {"mcpServers": {"hub": false}}}"#)));
+    let on_env = BTreeMap::from([(HUB_ENV.to_owned(), "1".to_owned())]);
+    assert!(on(&on_env, Some(r#"{"agents": {"mcpServers": {"hub": false}}}"#)));
     let off = BTreeMap::from([(HUB_ENV.to_owned(), "0".to_owned())]);
     assert!(!on(&off, Some(r#"{"agents": {"mcpServers": {"hub": true}}}"#)));
 }
