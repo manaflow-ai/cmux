@@ -408,6 +408,11 @@ pub enum Input {
     StopTurn {
         reply: Sender<Result<String, String>>,
     },
+    /// A model calling stop through a process bound to this Chief.
+    StopSession {
+        session: String,
+        reply: Sender<Result<String, String>>,
+    },
     /// A check-in's PR check ended (memory.rs): the loops whose PR merged.
     CheckInReady {
         slot: String,
@@ -1048,11 +1053,12 @@ pub struct Brain {
     /// The turn (its key) whose running work did move to the background
     /// (`steer.rs`): its session must outlive the turn (`background.rs`).
     moved: Option<String>,
-    /// The followed session (kept or draining) that runs a turn Claude Code
-    /// started on its own now (`background.rs`): `stop` ends that turn.
-    background_live: Option<(String, u64)>,
-    /// That turn was ended by the Chief's `stop`: its end posts nothing.
-    background_stopped: HashSet<(String, u64)>,
+    /// Start sequence of each open Claude report. Several sessions can
+    /// report simultaneously while a new foreground turn runs.
+    background_live: HashMap<String, u64>,
+    /// End sequence last enqueued by this host for recent sessions.
+    /// A retiring follower and a new reader can both see the same page.
+    reported_through: VecDeque<(String, u64)>,
     steer_seq: u64,
     /// A draft could not be published (logged once).
     draft_failed: bool,
@@ -1442,8 +1448,8 @@ impl Brain {
             backgrounded: None,
             waiting_tool: None,
             moved: None,
-            background_live: None,
-            background_stopped: HashSet::new(),
+            background_live: HashMap::new(),
+            reported_through: VecDeque::new(),
             steer_seq: 0,
             draft_failed: false,
             run_failed: false,
@@ -2301,7 +2307,10 @@ impl Brain {
                 let _ = reply.send(result);
             }
             Input::StopTurn { reply } => {
-                let _ = reply.send(self.stop_turn());
+                let _ = reply.send(self.stop_turn(None));
+            }
+            Input::StopSession { session, reply } => {
+                let _ = reply.send(self.stop_turn(Some(&session)));
             }
             Input::Sleep { call, reply } => {
                 let _ = reply.send(self.sleep(call));

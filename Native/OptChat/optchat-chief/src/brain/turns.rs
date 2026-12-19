@@ -2961,6 +2961,7 @@ mod first_words_tests {
 pub(super) struct KeptTurn {
     pub kept: turn::Kept,
     pub(super) asks_after: Option<u64>,
+    pub(super) stopped: std::collections::BTreeSet<u64>,
     /// A missed wake at the end of a report may be its last. Retry only
     /// while this exact session is kept; reconnect also reads it afresh.
     pub(super) retry_read: Option<(std::time::Instant, u32)>,
@@ -2986,6 +2987,7 @@ impl KeptTurn {
             session: self.kept.session.clone(),
             after: self.kept.after,
             asks_after: self.asks_after,
+            stopped: self.stopped.clone(),
             context: self.kept.context,
             cost_total: self.kept.cost_total,
             sig: self.sig,
@@ -3009,6 +3011,7 @@ impl KeptTurn {
         }
         Some(KeptTurn {
             asks_after: saved.asks_after,
+            stopped: saved.stopped.clone(),
             retry_read: None,
             kept: turn::Kept {
                 session: saved.session.clone(),
@@ -3261,14 +3264,15 @@ impl Brain {
         // ending the session would kill that work and its promised report.
         // The runner read the move's answer before it finished; the brain's
         // own note of it (`SteerBackgrounded`) may come after this.
-        let moved =
-            outcome.drain_only || self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
-        if moved {
+        let moved = self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
+        let can_keep = pending.is_some() && !uncached && !steer_left && tokens < KEEP_MAX_TOKENS;
+        if moved || outcome.drain_only || (outcome.ordinary_report && !can_keep) {
             let reports = self
                 .state
                 .moved_reports
                 .entry(kept.session.clone())
                 .or_insert_with(|| super::MovedReports::new(kept.after, conversation));
+            reports.drain_idle |= outcome.ordinary_report && !moved;
             if let Some(cursor) = outcome.follow_after {
                 reports.asks_after = Some(reports.asks_after.map_or(cursor, |was| was.min(cursor)));
             }
@@ -3280,12 +3284,11 @@ impl Brain {
             return;
         }
         match pending {
-            Some((_, sig, view_identity))
-                if !uncached && !steer_left && tokens < KEEP_MAX_TOKENS =>
-            {
+            Some((_, sig, view_identity)) if can_keep => {
                 self.state.kept_session = Some(kept.session.clone());
                 let turn = KeptTurn {
                     asks_after: outcome.follow_after,
+                    stopped: Default::default(),
                     retry_read: None,
                     kept,
                     sig,

@@ -247,6 +247,10 @@ pub trait Orchestrator: Send + Sync {
     fn stop_turn(&self) -> Result<String, String> {
         Err("this Chief host cannot stop a turn".into())
     }
+    /// A model stopping its own acpmux session.
+    fn stop_session(&self, _session: &str) -> Result<String, String> {
+        Err("this Chief host cannot stop a specific session".into())
+    }
     /// `sleep(seconds, note, until)`: ends the turn and wakes the Chief later.
     fn sleep(&self, call: SleepCall) -> Result<String, String> {
         let _ = call;
@@ -2232,7 +2236,11 @@ fn connection(conn: UnixStream, served: &Served) {
                         None => Err("this Chief host has no conversation to send in".to_owned()),
                     },
                     Ok(Call::Stop) => match &served.orchestrator {
-                        Some(o) => o.stop_turn(),
+                        Some(o) => match served.turn.as_ref().zip(peer)
+                            .and_then(|(binding,pid)|binding.turn_session_of(pid)) {
+                            Some(session) => o.stop_session(&session),
+                            None => o.stop_turn(),
+                        },
                         None => Err("this Chief host runs no turns".to_owned()),
                     },
                     Ok(Call::Sleep(call)) => match &served.orchestrator {

@@ -513,9 +513,11 @@ pub struct TurnOutcome {
     /// The session this turn left running for the next turn (`TurnStart::keep`
     /// and a clean end); None: the session was ended.
     pub kept: Option<Kept>,
-    /// A confirmed background move owns the session, but the foreground
-    /// cannot reuse it (for example, a lost final background page).
+    /// A follower owns this session even when the foreground cannot reuse it.
     pub drain_only: bool,
+    /// A Claude background bracket was read alongside the foreground result.
+    /// It needs no moved process or exit notification to complete.
+    pub ordinary_report: bool,
     /// The foreground's last page also contained a background bracket
     /// or an unanswered permission. The follower needs to read it now.
     pub follow_after: Option<u64>,
@@ -1859,10 +1861,13 @@ pub fn run_with_drafts(
         && (!cancelled || resumable)
         && !forced_end
         && fold.ended().is_some();
-    // Never put a session that is awaiting a report back in the
-    // foreground pool. If also orphaned, adoption folds the remaining
+    // A known background bracket can outlive the foreground even
+    // without a move. If also orphaned, adoption folds the remaining
     // foreground pages before the background reader starts.
-    let drain_only = !interrupt.ends_session() && moved.is_none() && moved_work;
+    let ordinary_report = !moved_work && fold.background_after().is_some();
+    let drain_only = !interrupt.ends_session()
+        && moved.is_none()
+        && (moved_work || (ordinary_report && !(reusable && start.keep)));
     let kept = ((reusable && start.keep) || drain_only).then(|| Kept {
         session: session.clone(),
         after: fold.background_after().unwrap_or(fold.seq()),
@@ -1953,6 +1958,7 @@ pub fn run_with_drafts(
         unstarted: false,
         no_replay: no_replay || unconfirmed || moved_work,
         drain_only,
+        ordinary_report,
         follow_after: fold
             .background_after()
             .into_iter()

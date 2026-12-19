@@ -1910,3 +1910,257 @@ fn an_ordinary_background_receipt_survives_a_crash_before_registration() {
 fn an_ordinary_background_receipt_commits_before_its_outbox_flush() {
     kept_report_on_final_page(false);
 }
+
+#[test]
+fn a_kept_report_after_an_oversize_foreground_drains_without_reuse() {
+    use serde_json::json;
+    let base = default_script();
+    let mut h = harness(Box::new(move |turn, blocks| {
+        let mut page = base(turn, blocks);
+        if turn == 0 {
+            page.extend([
+                json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed"}}),
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"long","trigger":"scheduled"}}),
+            ]);
+        }
+        page
+    }));
+    h.connect();
+    h.say("user_local", "run a large job");
+    loop {
+        let mut input = h.rx.recv_timeout(WAIT).unwrap();
+        if let Input::TurnEnded {
+            ref mut outcome, ..
+        } = input
+        {
+            outcome.kept.as_mut().unwrap().context = Some(1_000_000);
+            h.brain.step(input);
+            break;
+        }
+        h.brain.step(input);
+    }
+    assert!(h.brain.state().kept_session.is_none());
+    assert!(
+        h.agents.inner.lock().unwrap().ended.is_empty(),
+        "the pending scheduled report was discarded"
+    );
+    h.agents.append_events("s1",vec![
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"Completed after the large turn."}})),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"long","trigger":"scheduled","quiet":false,"reason":"result"}}),
+    ]);
+    report_ended(&mut h);
+    reported(&mut h, "Completed after the large turn.");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+}
+
+#[test]
+fn a_kept_report_after_a_notification_uses_the_previous_hosts_reply_key() {
+    let mut h = harness(default_script());
+    h.connect();
+    h.say("user_local", "report progress");
+    h.settle_posts();
+    let before = h.brain.state().kept_turn.as_ref().unwrap().after;
+    h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"task_notification","msg":{"status":"completed"}})]);
+    report(&h, "task_notification", Value::Null, "After the notice.");
+    report_ended(&mut h);
+    h.settle_posts();
+    assert_eq!(posted(&h, "After the notice."), 1);
+    let key = format!("turn:optchat:background:s1:{before}");
+    assert!(
+        h.owner
+            .lock()
+            .unwrap()
+            .ops
+            .iter()
+            .any(|(saved, op)| saved == &key
+                && matches!(op,Op::MessageSend { client_msg_id,.. } if client_msg_id==&key)),
+        "the prior host may already have posted {key}"
+    );
+}
+
+fn observed_bracket(h: &mut Harness, session: &str, state: &str, reply: &str) {
+    if state == "ended" {
+        h.agents.append_events(
+            session,
+            vec![update(
+                "agent_message_chunk",
+                serde_json::json!({"content":{"type":"text","text":reply}}),
+            )],
+        );
+    }
+    h.agents.append_events(session, vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":state,"id":reply,"trigger":"scheduled","quiet":false,"reason":"result"}})]);
+    let seq = h.agents.inner.lock().unwrap().events[session]
+        .last()
+        .unwrap()
+        .seq;
+    h.brain.step(Input::from(
+        optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            session_id: session.into(),
+            seq,
+            state: state.into(),
+        },
+    ));
+}
+
+fn two_open_reports() -> Harness {
+    let (mut h, input) = move_before_registration(true, &["one"]);
+    h.brain.step(input);
+    h.settle_posts();
+    h.say("user_local", "send me the other report tomorrow");
+    h.settle_posts();
+    assert_eq!(h.brain.state().kept_session.as_deref(), Some("s2"));
+    observed_bracket(&mut h, "s2", "started", "Your second report.");
+    observed_bracket(&mut h, "s1", "started", "Your first report.");
+    h
+}
+
+#[test]
+fn overlapping_report_starts_do_not_let_the_new_question_use_the_kept_one() {
+    let mut h = two_open_reports();
+    h.say("user_local", "What did we decide yesterday?");
+    h.settle_posts();
+    assert_eq!(
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .prompt_sessions
+            .last()
+            .map(String::as_str),
+        Some("s3")
+    );
+    observed_bracket(&mut h, "s2", "ended", "Your second report.");
+    reported(&mut h, "Your second report.");
+    h.settle_posts();
+    assert_eq!(posted(&h, "Your second report."), 1);
+}
+
+#[test]
+fn overlapping_reports_refuse_to_guess_the_stop_target() {
+    let mut h = two_open_reports();
+    let (reply, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::StopTurn { reply });
+    assert!(rx.recv_timeout(WAIT).unwrap().is_err());
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+}
+
+#[test]
+fn a_stopped_kept_report_stays_silent_across_a_new_question_and_restart() {
+    let mut h = harness(default_script());
+    h.connect();
+    h.say("user_local", "tell me later");
+    h.settle_posts();
+    observed_bracket(&mut h, "s1", "started", "This must stay hidden.");
+    let (reply, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::StopTurn { reply });
+    assert!(
+        rx.recv_timeout(WAIT)
+            .unwrap()
+            .unwrap()
+            .starts_with("outcome: done")
+    );
+    h.agents.wait_cancels(1);
+    h.agents.inner.lock().unwrap().answer = None;
+    h.say("user_local", "what about the other request?");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s1", "s2"]);
+    h.brain.step(Input::HandoffWhenIdle);
+    assert!(h.brain.fatal().is_some());
+    h.agents.append_events("s1",vec![
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"This must stay hidden."}})),
+        serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"This must stay hidden.","trigger":"scheduled","quiet":false,"reason":"result"}})
+    ]);
+    let log = h.agents.inner.lock().unwrap().events.clone();
+    let Harness {
+        dir,
+        chat,
+        owner,
+        brain,
+        ..
+    } = h;
+    drop(brain);
+    let s = Settings {
+        keep_turn_session: true,
+        ..settings(dir.path())
+    };
+    let mut next = Harness::over_chat(
+        dir,
+        default_script(),
+        owner,
+        s,
+        Arc::new(|_: &str| {}),
+        chat,
+    );
+    next.agents.inner.lock().unwrap().events = log;
+    next.connect();
+    next.settle_posts();
+    assert!(
+        next.agents
+            .inner
+            .lock()
+            .unwrap()
+            .ended
+            .iter()
+            .any(|s| s == "s1")
+    );
+    assert_eq!(posted(&next, "This must stay hidden."), 0);
+}
+
+#[test]
+fn overlapping_reports_only_the_identified_caller_stops() {
+    let mut h = two_open_reports();
+    let sp = spawner(&h);
+    let caller = sp.clone();
+    assert!(run(&mut h, move || caller.stop_session("other")).is_err());
+    assert!(
+        run(&mut h, move || sp.stop_session("s2"))
+            .unwrap()
+            .starts_with("outcome: done")
+    );
+    h.agents.wait_cancels(1);
+    assert_eq!(h.agents.inner.lock().unwrap().cancels, ["s2"]);
+    observed_bracket(&mut h, "s2", "ended", "Your second report.");
+    observed_bracket(&mut h, "s1", "ended", "Your first report.");
+    reported(&mut h, "Your first report.");
+    h.settle_posts();
+    assert_eq!(posted(&h, "Your second report."), 0);
+}
+
+#[test]
+fn a_late_background_report_does_not_answer_the_new_question() {
+    let mut h = two_open_reports();
+    h.agents.hold(true);
+    h.say("user_local", "What is the unrelated answer?");
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .and_then(|t| t.session_id.as_deref())
+        != Some("s3")
+    {
+        assert!(std::time::Instant::now() < deadline);
+        tick(&mut h);
+    }
+    let awaiting = h.brain.awaiting_replies();
+    assert!(awaiting.iter().any(|a| a.preview.contains("unrelated")));
+    observed_bracket(&mut h, "s2", "ended", "Your second report.");
+    reported(&mut h, "Your second report.");
+    let after = h.brain.awaiting_replies();
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::StopTurn { reply: tx });
+    assert!(
+        rx.recv_timeout(WAIT).unwrap().is_err(),
+        "anonymous stop must not guess between a report and a new turn"
+    );
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    assert!(
+        after.iter().any(|a| a.preview.contains("unrelated")),
+        "a background report was counted as the foreground answer"
+    );
+    assert!(h.brain.awaiting_replies().is_empty());
+}

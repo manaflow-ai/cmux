@@ -179,7 +179,8 @@ impl Brain {
     pub(super) fn on_background_turn(&mut self, session: &str, state: &str, seq: u64) {
         if state == "started" {
             if self.follows(session) {
-                self.background_live = Some((session.to_owned(), seq));
+                let at = self.background_live.entry(session.to_owned()).or_default();
+                *at = (*at).max(seq);
             }
             return;
         }
@@ -188,10 +189,10 @@ impl Brain {
         }
         if self
             .background_live
-            .as_ref()
-            .is_some_and(|(s, start)| s == session && (seq == 0 || *start < seq))
+            .get(session)
+            .is_some_and(|start| seq == 0 || *start < seq)
         {
-            self.background_live = None;
+            self.background_live.remove(session);
         }
         self.read_background(session);
     }
@@ -202,10 +203,8 @@ impl Brain {
         let Some(k) = self.kept.as_ref() else { return };
         if k.retry_read.is_none()
             && k.asks_after.is_none()
-            && !self
-                .background_live
-                .as_ref()
-                .is_some_and(|(s, _)| s == &k.kept.session)
+            && k.stopped.is_empty()
+            && !self.background_live.contains_key(&k.kept.session)
         {
             return;
         }
@@ -215,6 +214,7 @@ impl Brain {
         let mut reports = Reports::new(after, k.conversation);
         reports.drain_idle = true;
         reports.asks_after = k.asks_after;
+        reports.stopped = k.stopped;
         self.state.kept_session = None;
         self.state.kept_turn = None;
         self.state.moved_reports.insert(session.clone(), reports);
@@ -448,16 +448,22 @@ impl Brain {
             let Some((start, seq, notified)) = started.take() else {
                 continue;
             };
+            // Older kept sessions keyed their outbox by the previous
+            // report cursor, even across intervening notifications.
+            let reply_key_after = if current.as_ref().is_none_or(|r| r.drain_idle) {
+                after
+            } else {
+                seq.saturating_sub(1)
+            };
             after = fold.seq();
             if self
                 .background_live
-                .as_ref()
-                .is_some_and(|(s, start)| s == session && *start <= seq)
+                .get(session)
+                .is_some_and(|start| *start <= seq)
             {
-                self.background_live = None;
+                self.background_live.remove(session);
             }
-            let mut stopped = self.background_stopped.remove(&(session.to_owned(), seq));
-            stopped |= self.background_stopped.remove(&(session.to_owned(), 0));
+            let mut stopped = false;
             if let Some(r) = &mut current {
                 r.result(start, notified);
                 r.after = after;
@@ -470,16 +476,17 @@ impl Brain {
                     .moved_reports
                     .insert(session.to_owned(), r.clone());
             }
-            // post_background can coalesce the report with a foreground
-            // reply and flush it immediately. The saved cursor must cover
-            // this bracket even if the host dies during that flush.
+            // post_background can flush immediately. The saved cursor
+            // must cover this bracket even if the host dies mid-flush.
             if let Some(k) = self.kept.as_mut().filter(|k| k.kept.session == session) {
+                stopped |= k.stopped.remove(&seq);
+                stopped |= k.stopped.remove(&0);
                 k.kept.after = after;
                 k.asks_after = fold.asks_after();
                 self.state.kept_turn = Some(k.to_state());
             }
             if !stopped {
-                self.post_background(session, seq.saturating_sub(1), conversation.clone(), &fold);
+                self.post_background(session, reply_key_after, conversation.clone(), &fold);
             } else {
                 (self.log)(&format!(
                     "the turn session {session}'s own turn was ended by stop; nothing posted"
@@ -490,16 +497,11 @@ impl Brain {
         if caught_up {
             self.refuse_missed_asks(session, fold.open_asks());
         }
-        // A reconnect can miss the start. Only a complete read may
-        // restore Stop's target, and never displace a newer live event.
-        if caught_up
-            && self.background_live.is_none()
-            && let Some((_, seq, _)) = &started
-            && !current
-                .as_ref()
-                .is_some_and(|r| r.stopped.contains(seq) || r.stopped.contains(&0))
-        {
-            self.background_live = Some((session.to_owned(), *seq));
+        // A reconnect can miss a start. A stopped bracket is still
+        // busy until its end arrives. Do not replace a newer live event.
+        if caught_up && let Some((_, seq, _)) = &started {
+            let at = self.background_live.entry(session.to_owned()).or_default();
+            *at = (*at).max(*seq);
         }
         if let Some(k) = self.kept.as_mut().filter(|k| k.kept.session == session) {
             // The next foreground turn still needs the unbracketed tail.
@@ -607,14 +609,7 @@ impl Brain {
             return;
         }
         self.state.moved_reports.remove(session);
-        if self
-            .background_live
-            .as_ref()
-            .is_some_and(|(s, _)| s == session)
-        {
-            self.background_live = None;
-        }
-        self.background_stopped.retain(|(s, _)| s != session);
+        self.background_live.remove(session);
         self.save();
     }
 
@@ -640,12 +635,28 @@ impl Brain {
         let Some(conversation) = conversation.or_else(|| self.state.conversation.clone()) else {
             return;
         };
+        // A follower can retire before a second reader delivers the
+        // same receipt. Skip the duplicate before it consumes a send
+        // slot. Durable readers save their cursor with the outbox, and
+        // the stable key still guards older replays at the owner.
+        if self
+            .reported_through
+            .iter()
+            .any(|(id, end)| id == session && *end >= fold.seq())
+        {
+            return;
+        }
+        self.reported_through.retain(|(id, _)| id != session);
+        self.reported_through
+            .push_front((session.to_owned(), fold.seq()));
+        self.reported_through.truncate(64);
+        let key = format!("{}{session}:{after}", crate::pacing::BACKGROUND_REPLY);
+        if self.state.outbox.iter().any(|e| e.idempotency_key == key) {
+            return;
+        }
         (self.log)(&format!(
             "the turn session {session} answered a background task on its own; posting its reply"
         ));
-        // A turn reply's key form (`turn:optchat:`): the transcript, the
-        // reply ledger and the outbox know it as the Chief's own words.
-        let key = format!("turn:optchat:background:{session}:{after}");
         self.state
             .outbox
             .push(super::reply_entry(conversation, &key, &text));
@@ -665,11 +676,17 @@ impl Brain {
     /// once no tool call runs (on a thread: the `stop` call returns first),
     /// and its end posts nothing.
     pub(super) fn stop_background_turn(&mut self, (session, seq): (String, u64)) -> String {
-        if self.background_stopped.insert((session.clone(), seq)) {
-            if let Some(r) = self.state.moved_reports.get_mut(&session) {
-                r.stopped.insert(seq);
-                self.save();
-            }
+        let first = if let Some(r) = self.state.moved_reports.get_mut(&session) {
+            !r.stopped.contains(&0) && r.stopped.insert(seq)
+        } else if let Some(k) = self.kept.as_mut().filter(|k| k.kept.session == session) {
+            let first = !k.stopped.contains(&0) && k.stopped.insert(seq);
+            self.state.kept_turn = Some(k.to_state());
+            first
+        } else {
+            return "outcome: noop. the report already ended".into();
+        };
+        if first {
+            self.save();
             let after = seq
                 .checked_sub(1)
                 .or_else(|| {
@@ -737,5 +754,18 @@ fn cancel_when_no_tool_runs(agents: &dyn AgentPort, session: &str, after: u64, l
     }
     if let Err(e) = agents.cancel(session) {
         log(&format!("cancelling {session}'s own turn: {e}"));
+    }
+}
+
+#[test]
+fn a_late_background_report_always_keeps_its_owner_key() {
+    let foreground = super::reply_entry("home".into(), "turn:optchat:new", "Answer.");
+    let report = super::reply_entry("home".into(), "turn:optchat:background:s1:7", "Report.");
+    for mut posts in [
+        vec![foreground.clone(), report.clone()],
+        vec![report, foreground],
+    ] {
+        assert!(crate::pacing::coalesce(&mut posts).is_empty());
+        assert_eq!(posts.len(), 2);
     }
 }

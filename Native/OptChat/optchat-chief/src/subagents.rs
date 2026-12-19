@@ -2760,6 +2760,17 @@ impl Orchestrator for Spawner {
             .map_err(|_| "the Chief host is stopping".to_owned())?
     }
 
+    fn stop_session(&self, session: &str) -> Result<String, String> {
+        let (reply, answer) = channel();
+        self.to_brain(Input::StopSession {
+            session: session.to_owned(),
+            reply,
+        })?;
+        answer
+            .recv()
+            .map_err(|_| "the Chief host is stopping".to_owned())?
+    }
+
     fn stop_turn(&self) -> Result<String, String> {
         let (reply, answer) = channel();
         self.to_brain(Input::StopTurn { reply })?;

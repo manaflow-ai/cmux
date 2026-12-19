@@ -389,6 +389,7 @@ fn serve_with_history(
                                     | "carry-gapped"
                                     | "carry-final-gap"
                                     | "carry-late-final-gap"
+                                    | "carry-report-final-gap"
                             ) {
                                 if prompt_id == "carry-gapped" {
                                     first_failures = 7;
@@ -410,7 +411,9 @@ fn serve_with_history(
                                 events.extend(tool);
                                 if matches!(
                                     prompt_id.as_str(),
-                                    "carry-final-gap" | "carry-late-final-gap"
+                                    "carry-final-gap"
+                                        | "carry-late-final-gap"
+                                        | "carry-report-final-gap"
                                 ) {
                                     let mut answer = events[6].clone();
                                     answer["msg"]["params"]["update"]["content"]["text"] =
@@ -434,6 +437,13 @@ fn serve_with_history(
                                 } else {
                                     events.push(mux("turn_end", json!({})));
                                     events.push(mux("turn_result", json!({"status":"completed"})));
+                                }
+                                if prompt_id == "carry-report-final-gap" {
+                                    events.push(mux("background_turn",json!({"id":"ordinary","state":"started","trigger":"scheduled"})));
+                                    events.push(mux(
+                                        "permission_request",
+                                        json!({"permissionId":"outside","request":{"options":[]}}),
+                                    ));
                                 }
                                 for (i, e) in events.iter_mut().enumerate() {
                                     e["seq"] = json!(i + 1);
@@ -546,7 +556,9 @@ fn serve_with_history(
                                 continue;
                             }
                             if prompt.is_some_and(|p| {
-                                p == "carry-final-gap" || p == "carry-late-final-gap"
+                                p == "carry-final-gap"
+                                    || p == "carry-late-final-gap"
+                                    || p == "carry-report-final-gap"
                             }) {
                                 if after == 0 && prompt.is_some_and(|p| p == "carry-late-final-gap")
                                 {
@@ -957,6 +969,11 @@ fn a_moved_job_survives_an_unread_page_after_a_confirmed_foreground_result() {
     check_carry_move("carry-final-gap", true);
 }
 
+#[test]
+fn a_confirmed_background_receipt_survives_an_unreadable_last_page() {
+    check_carry("carry-report-final-gap");
+}
+
 fn check_carry(prompt: &str) {
     check_carry_move(prompt, false);
 }
@@ -997,13 +1014,18 @@ fn check_carry_move(prompt: &str, moved: bool) {
         },
         &optchat_chief::trace::Trace::off(),
     );
+    let ordinary = prompt == "carry-report-final-gap";
     if prompt.ends_with("final-gap") {
         assert_eq!(
             outcome.kept.is_some(),
-            moved,
+            moved || ordinary,
             "movement must survive without foreground reuse"
         );
-        assert_eq!(outcome.drain_only, moved);
+        assert_eq!(outcome.drain_only, moved || ordinary);
+        if ordinary {
+            assert_eq!(outcome.kept.as_ref().unwrap().after, 15);
+            assert_eq!(outcome.follow_after, Some(15));
+        }
         assert!(
             outcome
                 .reply
@@ -1030,17 +1052,18 @@ fn check_carry_move(prompt: &str, moved: bool) {
         .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
         .collect();
     if prompt.ends_with("final-gap") {
-        assert!(reads.contains(&15), "{reads:?}");
+        let through = if ordinary { 17 } else { 15 };
+        assert!(reads.contains(&through), "{reads:?}");
         // Recovery cannot wait for a background approval after the
         // foreground has settled. Only the prompt's final-read retries
         // may reread that page, never a carry watchdog.
         assert!(
-            reads.iter().filter(|&&seq| seq == 15).count() <= 4,
+            reads.iter().filter(|&&seq| seq == through).count() <= 4,
             "{reads:?}"
         );
         assert_eq!(
             requests.iter().any(|r| r["method"] == "_acpmux/kill"),
-            !moved
+            !(moved || ordinary)
         );
         assert_eq!(
             requests

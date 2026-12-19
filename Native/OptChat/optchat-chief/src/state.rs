@@ -101,6 +101,9 @@ pub struct KeptTurnState {
     pub session: String,
     /// The last event seq the kept turn folded.
     pub after: u64,
+    /// Report starts suppressed by the stop tool, until their ends are folded.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub stopped: std::collections::BTreeSet<u64>,
     /// A permission may still precede that transcript cursor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks_after: Option<u64>,

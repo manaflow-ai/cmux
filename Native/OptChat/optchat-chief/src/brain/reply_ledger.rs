@@ -98,7 +98,11 @@ impl Brain {
         if !says_something(parts) {
             return;
         }
-        let chief_post = key.starts_with("send-") || key.starts_with("turn:optchat:");
+        // A report from another session can arrive after a newer
+        // question was read. Only explicitly named answers count then.
+        let chief_post = key.starts_with("send-")
+            || (key.starts_with("turn:optchat:")
+                && !key.starts_with(crate::pacing::BACKGROUND_REPLY));
         let mut named: Vec<String> = answers.clone();
         if let Some(parent) = reply_to {
             named.push(parent.message_id.clone());

@@ -21,11 +21,29 @@ impl Brain {
     /// The `stop` tool: ends the running turn, or a turn Claude Code runs
     /// on its own in a followed session (`background.rs`); a noop when
     /// neither runs.
-    pub(super) fn stop_turn(&mut self) -> Result<String, String> {
-        if self.phase != Phase::Running {
-            if let Some(session) = self.background_live.clone() {
-                return Ok(self.stop_background_turn(session));
+    pub(super) fn stop_turn(&mut self, caller: Option<&str>) -> Result<String, String> {
+        let foreground = self.phase == Phase::Running;
+        if let Some(session) = caller {
+            if let Some(&seq) = self.background_live.get(session) {
+                return Ok(self.stop_background_turn((session.to_owned(), seq)));
             }
+            let current = self
+                .state
+                .turn
+                .as_ref()
+                .and_then(|t| t.session_id.as_deref());
+            if !foreground || current != Some(session) {
+                return Err("stop: the calling session has no active turn".into());
+            }
+        } else if !self.background_live.is_empty() {
+            if foreground || self.background_live.len() > 1 {
+                return Err("stop: multiple turns are active and the caller has no session identity. To finish silently return NO_REPLY.".into());
+            }
+            if let Some((session, &seq)) = self.background_live.iter().next() {
+                return Ok(self.stop_background_turn((session.clone(), seq)));
+            }
+        }
+        if !foreground {
             return Ok("outcome: noop. no turn is running".to_owned());
         }
         self.refuse_unanswered("stop")?;
