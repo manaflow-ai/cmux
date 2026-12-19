@@ -110,15 +110,25 @@ impl Hub {
         };
         // Unlike Stop, yielding must never advance the session's cancel
         // epoch. A newer concurrent steer still belongs to its sender.
-        if !child
-            .interrupt_text(sid, target, logged, std::time::Duration::from_millis(500))
+        let accepted = child
+            .interrupt_text(sid, target.clone(), logged, std::time::Duration::from_millis(500))
             .await
-            .map_err(|e| RpcError::internal(e.to_string()))?
-        {
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        Self::confirm_text_yield(session, &target, accepted)
+    }
+
+    pub(in crate::hub) fn confirm_text_yield(
+        session: &Session,
+        target: &str,
+        accepted: bool,
+    ) -> Result<(), RpcError> {
+        if !accepted {
             return Err(changed_text());
         }
-        // The ordered outbound tap records the cause before even an
-        // immediate response. There is no state to mutate after the ack.
+        // A host can acknowledge before our tap consumer runs. Mark
+        // this exact prompt before a waiting steer acquires input.
+        // The tap remains the durable receipt across reconnects.
+        super::stop_cause::note_interrupt(session, target, super::stop_cause::StopCause::TextYield);
         Ok(())
     }
 

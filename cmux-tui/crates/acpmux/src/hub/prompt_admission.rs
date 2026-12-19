@@ -76,6 +76,9 @@ pub struct Admission {
     guard: StdMutex<Option<OwnedMutexGuard<()>>>,
     stage: StdMutex<Stage>,
     committed: AtomicBool,
+    /// The only admission that has already seen this chat's Stop
+    /// epoch is the fallback of a refused personal steer.
+    pub(super) steer_epoch: Option<u64>,
     acquired: AtomicBool,
     came: Instant,
     /// Someone waits on its acceptance or refusal.
@@ -96,10 +99,19 @@ impl Admission {
     }
 
     fn arrived(session: &Session, came: Instant) -> Arc<Self> {
+        Self::at(session, came, None)
+    }
+
+    pub(super) fn for_steer(session: &Session, epoch: u64) -> Arc<Self> {
+        Self::at(session, Instant::now(), Some(epoch))
+    }
+
+    fn at(session: &Session, came: Instant, steer_epoch: Option<u64>) -> Arc<Self> {
         Arc::new(Self {
             guard: StdMutex::new(None),
             stage: StdMutex::new(Stage::Setup("admission")),
             committed: AtomicBool::new(false),
+            steer_epoch,
             acquired: AtomicBool::new(false),
             came,
             listened: AtomicBool::new(false),
@@ -362,6 +374,7 @@ impl Hub {
             replaced: &replaced,
             no_queue: false,
             admitted: d.admitted,
+            steer_epoch: None,
             after_turn: false,
             steer_on_start: false,
             agent_steer: false,

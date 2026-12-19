@@ -717,7 +717,9 @@ impl Hub {
                 // A send-now (`interrupt`) still goes next, but the turn it was for has ended:
                 // it stops no other.
                 let opts = PromptOptions {
-                    prompt_id: Some(prompt_id),
+                    prompt_id: Some(prompt_id.clone()),
+                    admission: (!from_agent)
+                        .then(|| super::prompt_admission::Admission::for_steer(session, cancels)),
                     message_id: opts.message_id,
                     control,
                     cloud_mobile: opts.cloud_mobile,
@@ -736,7 +738,19 @@ impl Hub {
                     admitted: true,
                     ..PromptOptions::default()
                 };
-                return Box::pin(self.run_prompt(session, blocks, client, false, opts)).await;
+                let answer = Box::pin(self.run_prompt(session, blocks, client, false, opts)).await;
+                if answer.is_err()
+                    && !from_agent
+                    && session.cancels.load(std::sync::atomic::Ordering::SeqCst) != cancels
+                {
+                    self.append(
+                        session,
+                        "mux",
+                        "steer_withdrawn",
+                        json!({"promptId":prompt_id, "turnId":turn_id}),
+                    );
+                }
+                return answer;
             }
             // Taken back before the agent read it: the log says so, and the steer ends there.
             Err(e) if e.message.starts_with(crate::claude_stdio::STEER_WITHDRAWN) => {

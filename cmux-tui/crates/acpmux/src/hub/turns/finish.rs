@@ -3,6 +3,17 @@
 
 use super::*;
 
+/// Clears `slot` when it names `turn_id`; whether it did.
+fn take_if_turn(slot: &StdMutex<Option<String>>, turn_id: &str) -> bool {
+    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.as_deref() == Some(turn_id) {
+        *slot = None;
+        true
+    } else {
+        false
+    }
+}
+
 impl Hub {
     fn note_turn_failure(self: &Arc<Self>, session: &Arc<Session>, e: &RpcError, signed_out: bool) {
         // Drop any prewarmed processes for this harness so a retry after re-signing in

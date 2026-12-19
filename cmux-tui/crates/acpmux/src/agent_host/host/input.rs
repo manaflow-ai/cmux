@@ -10,7 +10,9 @@ pub(super) struct CodexTurns {
     // An ACP prompt may be queued inside the translator while the
     // app-server is still closing its predecessor on the same thread.
     thread: Option<String>,
-    starting: bool,
+    starting: Option<Value>,
+    announced: Option<String>,
+    accepted: Option<String>,
     running: Option<String>,
 }
 
@@ -21,7 +23,13 @@ impl CodexTurns {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
-        self.starting = false;
+        self.clear();
+    }
+
+    fn clear(&mut self) {
+        self.starting = None;
+        self.announced = None;
+        self.accepted = None;
         self.running = None;
     }
 
@@ -33,40 +41,67 @@ impl CodexTurns {
 
     pub(super) fn sent(&mut self, raw: &Value) {
         if self.here(raw) && raw.get("method").and_then(Value::as_str) == Some("turn/start") {
-            self.running = None;
-            self.starting = true;
+            self.clear();
+            self.starting = raw.get("id").filter(|v| v.is_string() || v.is_number()).cloned();
         }
     }
 
     pub(super) fn observe(&mut self, raw: &Value) {
-        if !self.here(raw) {
-            return;
-        }
-        match raw.get("method").and_then(Value::as_str) {
-            Some("turn/started") if std::mem::take(&mut self.starting) => {
-                self.running = raw
-                    .pointer("/params/turn/id")
-                    .and_then(Value::as_str)
-                    .filter(|t| !t.is_empty())
-                    .map(str::to_owned);
-            }
-            Some("turn/completed") => {
-                if raw
-                    .pointer("/params/turn/id")
-                    .and_then(Value::as_str)
-                    .is_none_or(|id| self.running.as_deref() == Some(id))
-                {
-                    self.running = None;
+        // turn/started alone can be an autonomous goal continuation.
+        // Require the matching successful RPC result as well. Neither
+        // order of delivery authorizes a different native turn.
+        if self.starting.is_some()
+            && raw.get("id") == self.starting.as_ref()
+            && raw.get("method").is_none()
+        {
+            self.starting = None;
+            let Some(id) = raw
+                .pointer("/result/turn/id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty() && raw.get("error").is_none())
+            else {
+                self.clear();
+                return;
+            };
+            self.accepted = Some(id.to_owned());
+        } else if self.here(raw) {
+            let id = raw.pointer("/params/turn/id").and_then(Value::as_str);
+            match raw.get("method").and_then(Value::as_str) {
+                Some("turn/started") => {
+                    if self.announced.as_deref().is_some_and(|prev| Some(prev) != id) {
+                        self.clear();
+                        return;
+                    }
+                    if self.starting.is_some() || self.accepted.is_some() {
+                        self.announced = id.filter(|s| !s.is_empty()).map(str::to_owned);
+                    }
                 }
+                Some("turn/completed") => {
+                    if id.is_none()
+                        || self.announced.as_deref() == id
+                        || self.accepted.as_deref() == id
+                        || self.running.as_deref() == id
+                        || (self.announced.is_none() && self.accepted.is_none())
+                    {
+                        self.clear();
+                    }
+                }
+                Some("thread/compacted") => self.clear(),
+                Some("item/completed")
+                    if raw.pointer("/params/item/type").and_then(Value::as_str)
+                        == Some("contextCompaction") =>
+                {
+                    self.clear()
+                }
+                _ => {}
             }
-            Some("thread/compacted") => self.running = None,
-            Some("item/completed")
-                if raw.pointer("/params/item/type").and_then(Value::as_str)
-                    == Some("contextCompaction") =>
-            {
-                self.running = None
+        }
+        if let (Some(start), Some(result)) = (&self.announced, &self.accepted) {
+            if start == result {
+                self.running.clone_from(&self.accepted);
+            } else {
+                self.clear();
             }
-            _ => {}
         }
     }
 
@@ -82,7 +117,7 @@ impl CodexTurns {
         if !write(&crate::codex_app_server::line(&msg)) {
             return None;
         }
-        self.running = None;
+        self.clear();
         Some(msg)
     }
 }
@@ -364,8 +399,9 @@ fn a_text_interrupt_targets_only_the_running_codex_thread_once_and_never_a_futur
     let start = |id: &str| serde_json::json!({"method":"turn/started","params":{"threadId":id,"turn":{"id":format!("native-{id}")}}});
     assert!(turns.interrupt("root", |_| true).is_none());
     turns.fresh(&serde_json::json!({"sessionId":"root"}));
-    turns.sent(&serde_json::json!({"method":"turn/start","params":{"threadId":"root"}}));
+    turns.sent(&serde_json::json!({"id":11,"method":"turn/start","params":{"threadId":"root"}}));
     turns.observe(&start("root"));
+    turns.observe(&serde_json::json!({"id":11,"result":{"turn":{"id":"native-root"}}}));
     turns.observe(&start("sub"));
     assert!(turns.interrupt("root", |_| false).is_none());
     let mut written = String::new();
@@ -389,11 +425,12 @@ fn a_completed_compact_on_the_same_thread_cannot_interrupt_the_next_acp_prompt()
     for method in ["thread/compacted", "item/completed"] {
         let mut turns = CodexTurns::default();
         let prompt = serde_json::json!({"sessionId":"root"});
-        let start = serde_json::json!({"method":"turn/start","params":{"threadId":"root"}});
+        let start = serde_json::json!({"id":11,"method":"turn/start","params":{"threadId":"root"}});
         let old = serde_json::json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"compact-a"}}});
         turns.fresh(&prompt);
         turns.sent(&start);
         turns.observe(&old);
+        turns.observe(&serde_json::json!({"id":11,"result":{"turn":{"id":"compact-a"}}}));
         assert!(turns.running.is_some());
         turns.observe(&serde_json::json!({"method":method,"params":{"threadId":"root","turnId":"compact-a","item":{"type":"contextCompaction"}}}));
         assert!(turns.interrupt("root", |_| true).is_none(), "stale native id after {method}");
@@ -402,9 +439,49 @@ fn a_completed_compact_on_the_same_thread_cannot_interrupt_the_next_acp_prompt()
         assert!(turns.interrupt("root", |_| true).is_none(), "queued prompt has not started");
         turns.sent(&start);
         assert!(turns.interrupt("root", |_| true).is_none(), "no native id yet");
+        turns.observe(&serde_json::json!({"id":11,"result":{"turn":{"id":"native-b"}}}));
         turns.observe(&serde_json::json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"native-b"}}}));
         turns.observe(&serde_json::json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"compact-a"}}}));
         let request = turns.interrupt("root", |_| true);
         assert_eq!(request.as_ref().and_then(|r| r["params"]["turnId"].as_str()), Some("native-b"));
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[test]
+fn a_text_interrupt_needs_the_success_reply_for_this_codex_start() {
+    use serde_json::json;
+    let sent = json!({"method":"turn/start","id":61,"params":{"threadId":"owner"}});
+    let began =
+        |id: &str| json!({"method":"turn/started","params":{"threadId":"owner","turn":{"id":id}}});
+    let response =
+        |id, turn: &str| json!({"id":id,"result":{"turn":{"id":turn,"status":"inProgress"}}});
+    for reply_first in [false, true] {
+        let mut turns = CodexTurns::default();
+        turns.fresh(&json!({"sessionId":"owner"}));
+        turns.sent(&sent);
+        let busy = json!({"id":61,"error":{"code":-32000,"message":"thread busy"}});
+        if reply_first {
+            turns.observe(&busy);
+        }
+        turns.observe(&began("background"));
+        if !reply_first {
+            turns.observe(&busy);
+        }
+        assert!(turns.interrupt("owner", |_| true).is_none(), "interrupted a goal continuation");
+        turns.fresh(&json!({"sessionId":"owner"}));
+        turns.sent(&sent);
+        turns.observe(&response(60, "previous"));
+        if reply_first {
+            turns.observe(&response(61, "user"));
+            assert!(turns.interrupt("owner", |_| true).is_none());
+            turns.observe(&began("user"));
+        } else {
+            turns.observe(&began("user"));
+            assert!(turns.interrupt("owner", |_| true).is_none());
+            turns.observe(&response(61, "user"));
+        }
+        let req = turns.interrupt("owner", |_| true);
+        assert_eq!(req.as_ref().and_then(|r| r["params"]["turnId"].as_str()), Some("user"));
     }
 }

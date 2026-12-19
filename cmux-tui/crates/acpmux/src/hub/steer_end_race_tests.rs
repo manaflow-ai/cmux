@@ -296,6 +296,20 @@ async fn opencode_acknowledging_after_prompt_completion_does_not_confirm_consump
 
 #[tokio::test]
 async fn an_unsent_person_steer_does_not_inherit_the_prior_text_yield() {
+    yielded_steer(false, false).await;
+}
+
+#[tokio::test]
+async fn a_hard_stop_during_fallback_admission_retires_the_unsent_steer() {
+    yielded_steer(true, false).await;
+}
+
+#[tokio::test]
+async fn a_successful_yield_reply_protects_the_next_steer_before_the_tap_catches_up() {
+    yielded_steer(false, true).await;
+}
+
+async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool) {
     use crate::hub::stop_cause::{StopCause, note_interrupt};
     let (hub, session) = codex_session("fake", "0").await;
     let mut events = hub.subscribe();
@@ -319,6 +333,22 @@ async fn an_unsent_person_steer_does_not_inherit_the_prior_text_yield() {
     *hub.copy_seam.lock().unwrap() = Some((arrived_tx, release_rx));
     let pending = send("ordinary follow-up", true);
     tokio::time::timeout(WAIT, arrived).await.unwrap().unwrap();
+    let mut release = Some(release);
+    if delayed_tap {
+        // No durable interrupt event has reached this daemon yet. Only
+        // the successful return from the host can protect the correction.
+        assert!(Hub::confirm_text_yield(&session, &old, false).is_err());
+        assert!(!crate::hub::stop_cause::yielded(&session, &old));
+        Hub::confirm_text_yield(&session, &old, true).unwrap();
+        release.take().unwrap().send(()).unwrap();
+        tokio::time::timeout(WAIT, async {
+            while session.queue.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("steer was not queued while the tap was delayed");
+    }
     note_interrupt(&session, &old, StopCause::TextYield);
     let child = session.child.lock().await.clone().unwrap();
     child
@@ -330,7 +360,22 @@ async fn an_unsent_person_steer_does_not_inherit_the_prior_text_yield() {
         .unwrap();
     let outcome = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
     assert_eq!(outcome["stopReason"], "cancelled");
-    release.send(()).unwrap();
+    if stop_at_admission {
+        let (inside, entered) = tokio::sync::oneshot::channel();
+        let (resume, gate) = tokio::sync::oneshot::channel();
+        *hub.prompt_admission_seam.lock().unwrap() = Some((inside, gate));
+        release.take().unwrap().send(()).unwrap();
+        tokio::time::timeout(WAIT, entered).await.unwrap().unwrap();
+        hub.cancel(&session).await.unwrap();
+        resume.send(()).unwrap();
+        let answer = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap();
+        hub.shutdown_all().await;
+        assert!(answer.is_err(), "the correction ran after Stop: {answer:?}");
+        return;
+    }
+    if let Some(release) = release {
+        release.send(()).unwrap();
+    }
     let answer = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap().unwrap();
     let frames = hub.events(&session.id, 0, 100_000).unwrap();
     hub.shutdown_all().await;

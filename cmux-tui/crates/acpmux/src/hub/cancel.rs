@@ -232,7 +232,7 @@ impl Hub {
             .filter(|q| q.goes_in_by_itself())
             .map(|q| {
                 // One sent now waits too: the Stop came after it.
-                (q.held, q.sent_now) = (true, false);
+                (q.held, q.sent_now, q.steer) = (true, false, false);
                 q.prompt_id.clone()
             })
             .collect();

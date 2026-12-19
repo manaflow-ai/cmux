@@ -519,7 +519,7 @@ impl Hub {
     /// A restored agent message held by Stop must survive even when
     /// preflight would currently reject it (e.g. a missing directory).
     /// Resume or Send Now releases it. Removal already settles the ledger.
-    pub(super) async fn restored_ready(&self, session: &Session, q: &QueuedPrompt) -> bool {
+    pub(in crate::hub) async fn restored_ready(&self, session: &Session, q: &QueuedPrompt) -> bool {
         self.wait_startup().await;
         loop {
             let moved = session.queue_moved.notified();
@@ -536,7 +536,7 @@ impl Hub {
                 .unwrap_or_else(|e| e.into_inner())
                 .iter()
                 .find(|current| current.turn_id == q.turn_id)
-                .map(|current| current.held && current.goes_in_by_itself());
+                .map(|current| current.held && !current.steer && current.goes_in_by_itself());
             match held {
                 None => return false,
                 Some(false) => return true,

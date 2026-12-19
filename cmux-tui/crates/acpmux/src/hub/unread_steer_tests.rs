@@ -306,3 +306,31 @@ async fn an_unread_scan_cannot_skip_a_reserved_but_unpublished_stop_boundary() {
     assert!(early.is_err(), "used an unpublished append: {early:?}");
     assert_eq!(rx.recv().unwrap(), reserved);
 }
+
+#[tokio::test]
+async fn a_send_now_on_a_restored_agent_steer_can_be_stopped_again() {
+    let (hub, session) = hub_with_a_steer();
+    hub.append(
+        &session,
+        "mux",
+        "queued",
+        json!({"promptId":"p-1", "turnId":"t-new", "text":"task",
+        "control":"local", "fromAgent":"other", "trustGate":false,
+        "_meta":{"provenance":{"kind":"session_message","from":"other"}}}),
+    );
+    hub.hold_agent_messages(&session, "t-1");
+    hub.restore_queue_only(&session, Some("p-1"));
+    let q = session.queue().into_iter().find(|q| q.prompt_id == "p-1").unwrap();
+    assert!(q.held && q.goes_in_by_itself());
+    // send_queued_now sets steer on a held agent message for a live
+    // turn, and wakes the waiter without resuming the rest of the queue.
+    session.queue.lock().unwrap().iter_mut().find(|q| q.prompt_id == "p-1").unwrap().steer = true;
+    let ready = tokio::time::timeout(
+        std::time::Duration::from_millis(150),
+        hub.restored_ready(&session, &q),
+    )
+    .await;
+    assert_eq!(ready.ok(), Some(true));
+    hub.hold_agent_messages(&session, "t-2");
+    assert!(session.queue().iter().any(|q| q.prompt_id == "p-1" && q.held && !q.steer));
+}

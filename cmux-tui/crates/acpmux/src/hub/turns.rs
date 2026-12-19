@@ -75,6 +75,9 @@ impl Hub {
         // Stop can arrive during dispatch setup, before session.turn is installed. Keep
         // that epoch through the write checks instead of sampling it after startup.
         let mut cancels = session.cancels.load(Ordering::SeqCst);
+        if admission.steer_epoch.is_some_and(|epoch| epoch != cancels) {
+            return Err(stopped_before_prompt());
+        }
         let prompt_id = opts.prompt_id.take().unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
         // A held agent message released, or a queued one sent now, may still name its uploads.
         let mut blocks = blocks;
@@ -469,6 +472,7 @@ impl Hub {
             replaced: &replaced,
             no_queue: opts.no_queue,
             admitted: opts.admitted,
+            steer_epoch: admission.steer_epoch,
             after_turn: after_turn.is_some(),
             steer_on_start,
             agent_steer,
@@ -1580,17 +1584,6 @@ impl EndUnderWay<'_> {
 impl Drop for EndUnderWay<'_> {
     fn drop(&mut self) {
         self.clear();
-    }
-}
-
-/// Clears `slot` when it names `turn_id`; whether it did.
-fn take_if_turn(slot: &StdMutex<Option<String>>, turn_id: &str) -> bool {
-    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.as_deref() == Some(turn_id) {
-        *slot = None;
-        true
-    } else {
-        false
     }
 }
 
