@@ -230,6 +230,23 @@ fn a_gather_closes_a_giver_left_with_guests_only_and_keeps_a_view() {
 }
 
 #[test]
+fn a_move_closes_a_window_left_with_guests_only_and_keeps_a_view() {
+    let mut registry = Registry::default();
+    open(&mut registry, "here", &["k2"]);
+    open(&mut registry, "there", &["k0", "k1"]);
+    registry.set_guests(&ids(&["k2"]), "there");
+    registry.open_view("view", &ids(&["k0", "k1"]));
+
+    let changes = registry.move_workspaces(&ids(&["k0", "k1"]), "here", None);
+    assert!(registry.window("there").is_none(), "the window left with guests only stayed");
+    assert_eq!(changes.emptied, ids(&["there"]));
+    assert_eq!(registry.owner("k0"), Some("here"));
+    assert_eq!(registry.owner("k1"), Some("here"));
+    assert!(registry.window("view").unwrap().is_open, "the view closed");
+    assert!(registry.violations().is_empty());
+}
+
+#[test]
 fn a_window_without_records_merges_into_the_most_recent_other() {
     let mut registry = Registry::default();
     open(&mut registry, "w1", &["a"]);
