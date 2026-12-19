@@ -8135,6 +8135,10 @@
           "normal"
         ]
       },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
+      },
       "/entity/marked_unread": {
         "ty": "boolean"
       },
@@ -9005,6 +9009,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -9877,6 +9885,10 @@
           "normal"
         ]
       },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
+      },
       "/entity/marked_unread": {
         "ty": "boolean"
       },
@@ -10747,6 +10759,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -11619,6 +11635,10 @@
           "normal"
         ]
       },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
+      },
       "/entity/marked_unread": {
         "ty": "boolean"
       },
@@ -12467,6 +12487,10 @@
           "home",
           "normal"
         ]
+      },
+      "/entity/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/entity/marked_unread": {
         "ty": "boolean"
@@ -18827,6 +18851,20 @@
         "required": true
       }
     },
+    "request:set-workspace-label": {
+      "/key": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/label": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/workspace": {
+        "ty": "uint64",
+        "nullable": true
+      }
+    },
     "request:set-workspace-metadata": {
       "/color": {
         "ty": "string",
@@ -25003,6 +25041,10 @@
           "normal"
         ]
       },
+      "/data/changed/*/label": {
+        "ty": "string",
+        "nullable": true
+      },
       "/data/changed/*/marked_unread": {
         "ty": "boolean"
       },
@@ -25949,6 +25991,10 @@
           "home",
           "normal"
         ]
+      },
+      "/data/workspaces/*/label": {
+        "ty": "string",
+        "nullable": true
       },
       "/data/workspaces/*/marked_unread": {
         "ty": "boolean"
@@ -30343,6 +30389,12 @@
       }
     },
     "response:set-window-title": {},
+    "response:set-workspace-label": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
     "response:set-workspace-metadata": {
       "/data": {
         "ty": "json",
