@@ -1027,6 +1027,9 @@ pub struct PromptOptions {
     /// The echo already logged when an accepted steer falls back to the
     /// normal queue. Editing that queue row retires just this echo.
     pub fallback_steer_seq: Option<u64>,
+    /// The exact queue row that Send now took. A successful readmission
+    /// replaces its original echo even when this steer is queued again.
+    pub from_queue_turn: Option<String>,
     /// A queued prompt sent now (`queue.rs` `steer_queued`): it steers in even past the running
     /// turn's cap (`turn_cap.rs`).
     pub send_now: bool,

@@ -759,7 +759,14 @@ impl Hub {
                         }
                     };
                     let answer = self
-                        .steer_queued(session, run, p.client, p.prompt_id, on_start, agent_steer)
+                        .steer_queued(
+                            session,
+                            run,
+                            p.client,
+                            (p.prompt_id, &turn_id),
+                            on_start,
+                            agent_steer,
+                        )
                         .await;
                     // Refused: logged, so a restart does not queue it again (`lost_start.rs`).
                     if let Err(e) = &answer {
@@ -785,10 +792,11 @@ impl Hub {
         session: &Arc<Session>,
         run: Arc<PromptRun>,
         client: &str,
-        prompt_id: &str,
+        origin: (&str, &str),
         on_start: bool,
         agent_steer: bool,
     ) -> Answer {
+        let (prompt_id, queued_turn) = origin;
         let (control, trust_gate) = (run.control, run.trust_gate);
         let digest = super::digest::inbox_digest::is_digest(run.provenance.as_ref());
         let persons = session.clicked_steer(prompt_id);
@@ -796,6 +804,7 @@ impl Hub {
         let opts = PromptOptions {
             prompt_id,
             message_id: run.message_id.clone(),
+            from_queue_turn: Some(queued_turn.to_owned()),
             control,
             cloud_mobile: run.cloud_mobile,
             trust_gate,

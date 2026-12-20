@@ -114,6 +114,73 @@ async fn an_unsent_steer_only_refuses_the_completed_turns_answer() {
     unsent_steer_after_completion(true).await;
 }
 
+#[tokio::test]
+async fn removing_a_twice_refused_correction_after_send_now_forgets_both_echoes() {
+    twice_refused_correction(false).await;
+}
+
+#[tokio::test]
+async fn editing_a_twice_refused_correction_after_send_now_forgets_both_echoes() {
+    twice_refused_correction(true).await;
+}
+
+async fn twice_refused_correction(edit: bool) {
+    let (hub, session) = codex_session("@agentclientprotocol/codex-acp", "2.4.0").await;
+    let mut events = hub.subscribe();
+    let send = |text: &'static str, steer: bool| {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(async move {
+            hub.prompt(&session, vec![json!({"type":"text","text":text})], "test", steer).await
+        })
+    };
+    let original = send("slow-stop", false);
+    tokio::time::timeout(WAIT, async {
+        while events.recv().await.unwrap().record.msg["params"]["update"]["content"]["text"]
+            != "turn: slow-stop"
+        {}
+    })
+    .await
+    .unwrap();
+    let correction = send("too late", true);
+    let mut queued = async || {
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let e = events.recv().await.unwrap().record;
+                if e.kind == "queued" {
+                    return e;
+                }
+            }
+        })
+        .await
+        .unwrap()
+    };
+    let first = queued().await;
+    let action = json!({"op":"send_now","sessionId":session.id,"promptId":first.msg["promptId"]});
+    hub.queue_edit(&session, &action, crate::hub::Control::Local, true, None).await.unwrap();
+    let second = queued().await;
+    assert_ne!(first.msg["turnId"], second.msg["turnId"]);
+    assert_ne!(first.msg["fallbackSteerSeq"], second.msg["fallbackSteerSeq"]);
+    let id = second.msg["promptId"].as_str().unwrap();
+    if edit {
+        let change =
+            json!({"op":"update","sessionId":session.id,"promptId":id,"text":"revised words"});
+        hub.queue_edit(&session, &change, crate::hub::Control::Local, true, None).await.unwrap();
+    } else {
+        assert!(hub.remove_queued(&session, id));
+    }
+    let _ = tokio::time::timeout(WAIT, original).await.unwrap().unwrap();
+    let _ = tokio::time::timeout(WAIT, correction).await.unwrap().unwrap();
+    session.meta.lock().unwrap().agent_behind_seq = Some(0);
+    let full = hub.transcript(&session, 65536, "next").unwrap();
+    let missed = hub.missed_turns(&session, 65536).unwrap();
+    hub.shutdown_all().await;
+    for text in [full.as_str(), missed["text"].as_str().unwrap()] {
+        assert!(text.contains("slow-stop"), "{text}");
+        assert!(!text.contains("too late"), "{text}");
+        assert_eq!(text.contains("revised words"), edit, "{text}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn extension_agents_never_get_a_second_prompt_or_own_the_idle_fallback() {
     for (name, version) in [

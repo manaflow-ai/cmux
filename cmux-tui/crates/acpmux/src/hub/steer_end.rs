@@ -421,6 +421,10 @@ impl Hub {
             crate::no_panic::JsonExt::set(&mut msg, "sendNow", json!(true));
         }
         let msg = crate::prompt_provenance::marked(msg, opts.provenance.as_ref());
+        let mut msg = msg;
+        if let Some(origin) = opts.from_queue_turn.as_deref() {
+            crate::no_panic::JsonExt::set(&mut msg, "fromQueueTurn", json!(origin));
+        }
         let steer_seq = self.append_prompt(session, msg, &blocks, opts.display_parts.as_ref());
         let mut accepted = json!({"sessionId": session.id, "promptId": prompt_id, "turnId": turn_id, "queued": false, "state": "steered", "steer": true});
         // Steered in: the sender's prompts still queued under its key are replaced (`supersede.rs`).

@@ -109,27 +109,47 @@ impl Hub {
                 true
             },
         )?;
-        // A refused steer can be handed back to the queue. While it
-        // waits, the visible correction is still part of the transcript.
-        // An edit or removal retires that specific echo, never a fresh
-        // admission with the same prompt id.
-        if !replaced.is_empty() {
-            self.store.scan_kinds_after_strict(id, after, &["queued"], &mut |e| {
-                if e.dir == "mux"
-                    && let Some(seq) = e
-                        .msg
-                        .get("recoveredSteerSeq")
-                        .or_else(|| e.msg.get("fallbackSteerSeq"))
-                        .and_then(Value::as_u64)
-                    && seq > after
-                    && seq < e.seq
-                    && let Some(turn) = e.msg.get("turnId").and_then(Value::as_str)
-                    && let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str)
-                    && replaced
-                        .get(&(turn.to_owned(), prompt.to_owned()))
-                        .is_some_and(|end| *end > e.seq)
-                {
+        // A fallback row owns exactly one earlier echo. Its removal or
+        // edit retires that echo. Send now may put the same prompt back
+        // through steering any number of times. Each committed replacement
+        // supersedes the prior echo, even if this one is later withdrawn.
+        // A dequeue alone is insufficient: the daemon can quit before
+        // recording a replacement. A fresh send may reuse the prompt ID.
+        let mut pending = std::collections::HashMap::new();
+        self.store.scan_kinds_after_strict(id, after, &["queued"], &mut |e| {
+            if e.dir == "mux"
+                && let Some(seq) = e
+                    .msg
+                    .get("recoveredSteerSeq")
+                    .or_else(|| e.msg.get("fallbackSteerSeq"))
+                    .and_then(Value::as_u64)
+                && seq > after
+                && seq < e.seq
+                && let Some(turn) = e.msg.get("turnId").and_then(Value::as_str)
+                && let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str)
+            {
+                let key = (turn.to_owned(), prompt.to_owned());
+                if replaced.get(&key).is_some_and(|end| *end > e.seq) {
                     history.discarded.insert(seq);
+                } else {
+                    pending.insert(key, (seq, e.seq));
+                }
+            }
+            true
+        })?;
+        if let Some(start) = pending.values().map(|(_, seq)| *seq).min() {
+            self.store.scan_kinds_after_strict(id, start, &["user_message"], &mut |e| {
+                if e.dir == "mux"
+                    && let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str)
+                    && let Some(turn) = e
+                        .msg
+                        .get("fromQueueTurn")
+                        .or_else(|| e.msg.get("turnId"))
+                        .and_then(Value::as_str)
+                    && let Some((seq, queued)) = pending.get(&(turn.to_owned(), prompt.to_owned()))
+                    && e.seq > *queued
+                {
+                    history.discarded.insert(*seq);
                 }
                 true
             })?;

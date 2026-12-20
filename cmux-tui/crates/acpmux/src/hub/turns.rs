@@ -838,6 +838,10 @@ impl Hub {
         // never started queues it again as it came (`unstarted_prompt.rs`).
         let msg = json!({"text": text, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "cloudMobile": run.cloud_mobile, "trustGate": run.trust_gate, "phoneAsApp": self.phone_record(control, run.full_access_device.as_deref())});
         let msg = crate::prompt_provenance::marked(msg, provenance.as_ref());
+        let mut msg = msg;
+        if let Some(origin) = opts.from_queue_turn.as_deref() {
+            crate::no_panic::JsonExt::set(&mut msg, "fromQueueTurn", json!(origin));
+        }
         self.append_prompt(session, msg, &blocks, display_parts.as_ref());
         if trigger {
             self.start_trigger_background(session, &turn_id);
