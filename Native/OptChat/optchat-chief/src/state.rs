@@ -166,6 +166,18 @@ pub struct KeptTurnState {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HostState {
+    /// Saved by hosts that verified the origin of every new Home turn.
+    /// Older saves need a one-time check of unlabelled cut requests.
+    #[serde(default)]
+    pub inbox_origins_migrated: bool,
+    /// A live turn started with unverified sender rights before upgrade.
+    /// Retire just that session before retrying with restricted rights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverified_inbox_session: Option<String>,
+    /// An ambiguous pre-upgrade cut may be an owner's own paste. Hold
+    /// the original rows until Home verifies their immutable sender keys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox_owner_check: Vec<(u64, String)>,
     /// The Chief conversation (from conversation-create).
     #[serde(default)]
     pub conversation: Option<String>,
@@ -414,6 +426,24 @@ pub struct Wake {
 pub const MESSAGE_ROOTS_KEPT: usize = 512;
 
 impl HostState {
+    /// The old harness may already be gone while a tool accepted by
+    /// that turn still waits for its launch policy. Keep its floor
+    /// until Home proves the sender or the new turn takes over.
+    pub(crate) fn restricted_recovery(&self) -> bool {
+        self.unverified_inbox_session.is_some()
+            || !self.inbox_owner_check.is_empty()
+            || self.resumes.iter().any(|r| r.requires_approval)
+            // Stop removes the resume. A surviving session may still
+            // have a tool in flight, even after a host restart. Older
+            // journals don't say who started it. Require approval until
+            // the old session is retired.
+            || self.has_stopped_orphan()
+    }
+
+    pub(crate) fn has_stopped_orphan(&self) -> bool {
+        self.orphans.iter().any(|o| o.owner_stopped)
+    }
+
     pub(crate) fn set_logged_seq(&mut self, seq: u64) {
         self.logged_seq = seq;
         self.logged_ahead.retain(|at, _| *at > seq);
@@ -1725,6 +1755,13 @@ pub struct Untold {
 /// (brain/reply_ledger.rs).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Awaiting {
+    /// This host registered the row after excluding relay and inbox traffic.
+    /// Rows written before that distinction need a history lookup on upgrade.
+    #[serde(default)]
+    pub sender_checked: bool,
+    /// Absent on older ledgers. A retry may never assume permission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_requires_approval: Option<bool>,
     /// The message's id in the conversation.
     pub id: String,
     pub seq: u64,

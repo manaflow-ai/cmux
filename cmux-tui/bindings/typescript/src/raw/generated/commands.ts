@@ -2851,6 +2851,15 @@ export interface SetWindowTitleRequest extends CmuxRequestBase {
 export type SetWindowTitleResult = T.EmptyResult;
 
 /** Protocol v12; authority: control. */
+export interface SetWorkspaceLabelRequest extends CmuxRequestBase {
+  cmd: "set-workspace-label";
+  "key"?: (string) | null;
+  "label"?: (string) | null;
+  "workspace"?: (T.Id) | null;
+}
+export type SetWorkspaceLabelResult = T.JsonValue;
+
+/** Protocol v12; authority: control. */
 export interface SetWorkspaceMetadataRequest extends CmuxRequestBase {
   cmd: "set-workspace-metadata";
   "color"?: (string) | null;
@@ -3580,6 +3589,7 @@ export type CmuxRequest =
   | SetTerminalTailPinRequest
   | SetViewportPaneWidthRequest
   | SetWindowTitleRequest
+  | SetWorkspaceLabelRequest
   | SetWorkspaceMetadataRequest
   | ShellReadRequest
   | ShellRunRequest
@@ -5836,6 +5846,14 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 6;
     capability: null;
+    stream: null;
+  };
+  "set-workspace-label": {
+    request: SetWorkspaceLabelRequest;
+    result: SetWorkspaceLabelResult;
+    authority: "control";
+    since: 12;
+    capability: "workspace-label-v1";
     stream: null;
   };
   "set-workspace-metadata": {

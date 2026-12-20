@@ -41,7 +41,7 @@ final class OmniboxSuggestionPanel {
     private(set) var rowViewsMade = 0
 
     /// Site icons for page rows (`AddressBarView.rowFavicon`).
-    var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? {
+    var faviconSource: ((_ url: URL, _ fetching: Bool, _ onUpdate: @escaping @MainActor (NSImage) -> Void) async -> NSImage?)? {
         didSet { rows.forEach { $0.faviconSource = faviconSource } }
     }
 
@@ -60,8 +60,7 @@ final class OmniboxSuggestionPanel {
             if index < rows.count {
                 rows[index].show(suggestion, detail: details[index])
             } else {
-                let row = SuggestionRowView(suggestion: suggestion, faviconSource: faviconSource)
-                row.show(suggestion, detail: details[index])
+                let row = SuggestionRowView(suggestion: suggestion, detail: details[index], faviconSource: faviconSource)
                 rowViewsMade += 1
                 row.onFaviconLoaded = { [weak self] in self?.updatePreview() }
                 row.onClick = { [weak self] disposition in self?.onPick?(index, disposition) }

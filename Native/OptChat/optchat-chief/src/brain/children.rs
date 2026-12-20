@@ -512,9 +512,11 @@ impl Brain {
         let mut running = false;
         let mut follow = Vec::new();
         for orphan in orphans {
+            let unverified =
+                self.state.unverified_inbox_session.as_deref() == Some(&orphan.session);
             let mut prior = prior_tools.remove(&orphan.session);
             let mut pending = false;
-            let status = if orphan.owner_stopped {
+            let status = if unverified || orphan.owner_stopped {
                 Ok(None)
             } else {
                 self.agents.recovery_session(&orphan.session).map(|s| {
@@ -613,15 +615,30 @@ impl Brain {
                 .moved_reports
                 .get(&orphan.session)
                 .map(|r| r.after);
-            let adoption = crate::turn::adopt_with_reports(
-                &*self.agents,
-                &self.chat,
-                &orphan,
-                existing,
-                observed,
-                &*self.log,
-            );
-            if !orphan.owner_stopped
+            // Retire only the misclassified session, keeping its
+            // journal until the recovery cursor reaches the last page.
+            let stop = if unverified {
+                self.agents.stop_preserving_history(&orphan.session)
+            } else {
+                Ok(())
+            };
+            let adoption = match stop {
+                Err(e) if !e.contains("no session matches") => Err((e, None)),
+                _ => crate::turn::adopt_with_reports(
+                    &*self.agents,
+                    &self.chat,
+                    &orphan,
+                    existing,
+                    if unverified {
+                        Some(SessionStatus::Closed)
+                    } else {
+                        observed
+                    },
+                    &*self.log,
+                ),
+            };
+            if !unverified
+                && !orphan.owner_stopped
                 && (self.state.orphan_replies.contains_key(&orphan.session)
                     || self
                         .state
@@ -769,6 +786,20 @@ impl Brain {
             self.state
                 .orphans
                 .sort_by_key(|o| order.get(&o.session).copied());
+        }
+        if self
+            .state
+            .unverified_inbox_session
+            .as_ref()
+            .is_some_and(|session| {
+                !self
+                    .state
+                    .orphans
+                    .iter()
+                    .any(|orphan| &orphan.session == session)
+            })
+        {
+            self.state.unverified_inbox_session = None;
         }
         self.orphan_wait = match (running, self.orphan_wait) {
             (false, _) => None,

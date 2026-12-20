@@ -34,6 +34,7 @@ Usage: scripts/cmux-next/check-app-id-special-cases.py [repo-root] [--list] [--w
 from __future__ import annotations
 
 import importlib.util
+import io
 import os
 import re
 import sys
@@ -132,18 +133,24 @@ def count(root: str) -> dict[str, list[tuple[int, str]]]:
     hits: dict[str, list[tuple[int, str]]] = {}
     for path in product_files(root):
         try:
-            with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
-                lines = f.readlines()
+            with open(os.path.join(root, path), "rb") as f:
+                raw_bytes = f.read()
         except OSError:
             continue
+        # Every literal matched by `pattern` starts with `"cmux/` or `"cmux.`.
+        if b'"cmux/' not in raw_bytes and b'"cmux.' not in raw_bytes:
+            continue
+        lines = io.TextIOWrapper(io.BytesIO(raw_bytes), encoding="utf-8", errors="replace").readlines()
+        is_rust = path.endswith(".rs")
         in_test_module = False
         for number, raw in enumerate(lines, 1):
-            stripped = raw.strip()
-            # Rust: an inline `#[cfg(test)] mod tests {` and everything after it is test code.
-            if path.endswith(".rs") and stripped.startswith("#[cfg(test)]"):
+            if is_rust and raw.lstrip().startswith("#[cfg(test)]"):
                 in_test_module = True
             if in_test_module:
                 continue
+            if '"cmux/' not in raw and '"cmux.' not in raw:
+                continue
+            stripped = raw.strip()
             if stripped.startswith(("//", "///", "*", "/*")):
                 continue
             for match in pattern.finditer(strip_comment(raw)):

@@ -76,7 +76,7 @@ public final class AddressBarView: NSView {
     /// fetched as the tab fetches favicons. `fetching` off answers only an icon already known for the site (an open
     /// tab's, the favicon cache's, the site's last good icon kept on disk) and never touches the network, as for the
     /// typed address, whose host may be half typed. Nil: kind glyphs.
-    public var rowFavicon: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? {
+    public var rowFavicon: ((_ url: URL, _ fetching: Bool, _ onUpdate: @escaping @MainActor (NSImage) -> Void) async -> NSImage?)? {
         get { panel.faviconSource }
         set { panel.faviconSource = newValue }
     }

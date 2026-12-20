@@ -167,36 +167,97 @@ pub fn harness_family(answer: &Value, harness: &str) -> Result<Family, String> {
     cmux_chief::policy::harness::family(answer, harness).map(|f| Family::from_name(&f))
 }
 
+const QUERY_RETRY: Duration = Duration::from_millis(250);
+
+/// Once a peer is verified it gets the full control deadline, even on
+/// the last discovery poll. Only shorten a first probe into a suspected
+/// keeper if there is still time for a fresh connection afterwards.
+fn query_wait(probe: bool, discovery_left: Duration) -> Duration {
+    let brief = Duration::from_secs(2);
+    if probe && discovery_left > brief + QUERY_RETRY {
+        brief
+    } else {
+        crate::rpc::CONTROL_DEADLINE
+    }
+}
+
 /// `_acpmux/harnesses` from the daemon at `socket` (started when it does not
 /// answer, as the link starts it), on a connection of its own.
 pub fn query_harnesses(socket: &std::path::Path, log: &dyn Fn(&str)) -> Result<Value, String> {
+    let until = std::time::Instant::now() + crate::acpmux_daemon::startup_wait();
+    let mut restarting = crate::acpmux_daemon::has_keeper(socket);
     crate::acpmux_daemon::ensure(socket, log)?;
-    let client = crate::acpmux_peer::connect(socket, |_| {})
-        .map_err(|e| format!("connect {}: {e}", socket.display()))?;
-    let result = client
-        .request(
+    // The keeper leaves before the successor publishes its fresh socket.
+    // Remember a handoff through that gap. A stale marker must not keep
+    // imposing a short timeout on a verified, slow but serving daemon.
+    let remaining = || until.saturating_duration_since(std::time::Instant::now());
+    let mut first = true;
+    let (client, init) = loop {
+        let held = crate::acpmux_daemon::has_keeper(socket);
+        restarting |= held;
+        let wait = query_wait(first && held, remaining());
+        match connect_for_query(socket, wait) {
+            Ok(link) => break link,
+            Err(error) => {
+                restarting |= crate::acpmux_daemon::has_keeper(socket);
+                // We may have arrived during publication without ever
+                // seeing the marker. Allow one fresh, peer-checked dial.
+                if (!restarting && !first) || remaining().is_zero() {
+                    return Err(error);
+                }
+                first = false;
+                // A refused or stale peer can fail immediately.
+                std::thread::sleep(remaining().min(QUERY_RETRY));
+                let discovery = if restarting {
+                    remaining()
+                } else {
+                    Duration::ZERO
+                };
+                if !crate::acpmux_daemon::await_next(socket, discovery) {
+                    return Err(error);
+                }
+            }
+        }
+    };
+    let answer = client.request("_acpmux/harnesses", json!({}));
+    client.close();
+    let mut answer = answer.map_err(|e| format!("harnesses: {e}"))?;
+    // What the daemon can do, for the brains (brain_home.rs `prepare`).
+    if let Some(map) = answer.as_object_mut() {
+        map.insert(
+            DAEMON_FEATURES.to_owned(),
+            json!({
+                "builtinPresets": builtin_presets(&init),
+                "brainPresets": has_feature(&init, BRAIN_PRESETS_FEATURE),
+            }),
+        );
+    }
+    Ok(answer)
+}
+
+fn initialize(client: &RpcClient, socket: &Path, wait: Duration) -> Result<Value, String> {
+    // The daemon may release its lock after we connect. Stop waiting
+    // for a queued response when only a listener keeper remains.
+    client
+        .request_watching(
             "initialize",
             json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
+            wait,
+            &mut |_| !crate::acpmux_daemon::keeper_only(socket),
         )
         .map_err(|e| format!("initialize: {e}"))
-        .and_then(|init| {
-            let mut answer = client
-                .request("_acpmux/harnesses", json!({}))
-                .map_err(|e| format!("harnesses: {e}"))?;
-            // What the daemon can do, for the brains (brain_home.rs `prepare`).
-            if let Some(map) = answer.as_object_mut() {
-                map.insert(
-                    DAEMON_FEATURES.to_owned(),
-                    json!({
-                        "builtinPresets": builtin_presets(&init),
-                        "brainPresets": has_feature(&init, BRAIN_PRESETS_FEATURE),
-                    }),
-                );
-            }
-            Ok(answer)
-        });
-    client.close();
-    result
+}
+
+fn connect_for_query(socket: &Path, wait: Duration) -> Result<(Arc<RpcClient>, Value), String> {
+    let client = crate::acpmux_peer::connect(socket, |_| {})
+        .map_err(|e| format!("connect {}: {e}", socket.display()))?;
+    match initialize(&client, socket, wait) {
+        Ok(init) => Ok((client, init)),
+        Err(error) => {
+            client.close();
+            Err(error)
+        }
+    }
 }
 
 /// The key `query_harnesses` adds to its answer: `{builtinPresets, brainPresets}`.
@@ -420,6 +481,11 @@ pub trait AgentPort: Send + Sync {
         } else {
             self.interrupt_text(session, revision).map(|()| false)
         }
+    }
+    /// Retire a legacy turn with the wrong authority before replay,
+    /// keeping its journal until the last page is safely folded.
+    fn stop_preserving_history(&self, session: &str) -> Result<(), String> {
+        self.cancel_for_recovery(session)
     }
     /// A session's id by name.
     fn find(&self, name: &str) -> Result<Option<String>, String>;
@@ -1054,6 +1120,9 @@ impl Acpmux {
                 // daemon takes its socket within HANDOFF_WAIT, the host's
                 // sessions ended with it, and it never starts another.
                 let mut linked = false;
+                // A failed reconnect must not reset the handoff clock or
+                // discard the longer window of a still-running turn.
+                let mut handoff_until = None;
                 // A refused socket peer (cx-ggai) is logged once, not at every retry.
                 let mut last_error = String::new();
                 loop {
@@ -1061,6 +1130,7 @@ impl Acpmux {
                     match this.connect_once(&sink, &*log, !linked && this.starts) {
                         Ok(closed) => {
                             linked = true;
+                            delay = Duration::from_millis(500);
                             last_error.clear();
                             let _ = closed.recv();
                             log("acpmux connection closed");
@@ -1077,25 +1147,37 @@ impl Acpmux {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .take()
                         .is_some();
-                    let wait = if disconnected && this.link_down() {
-                        crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT
-                    } else {
-                        crate::acpmux_daemon::HANDOFF_WAIT
-                    };
+                    if disconnected {
+                        let wait = if this.link_down() {
+                            crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT
+                        } else {
+                            crate::acpmux_daemon::HANDOFF_WAIT
+                        };
+                        handoff_until = Some(std::time::Instant::now() + wait);
+                    }
                     sink(AgentEvent::Down);
                     // A joining link (Acpmux::joining) owns no sessions: a
                     // daemon that went away may come back, so it retries.
-                    if linked && this.starts && !crate::acpmux_daemon::reachable(&this.socket) {
+                    let remaining = handoff_until.map_or(Duration::ZERO, |until| {
+                        until.saturating_duration_since(std::time::Instant::now())
+                    });
+                    if linked && this.starts && !crate::acpmux_daemon::ready(&this.socket) {
                         // A handoff, not an end (cx-ebm.54): the next daemon,
                         // started by the client that handed this one off,
                         // adopted the sessions. Join it; never start one.
-                        if crate::acpmux_daemon::await_next(&this.socket, wait) {
+                        if crate::acpmux_daemon::await_next(&this.socket, remaining) {
                             log("acpmux daemon was handed off; joining the next one");
                             continue;
                         }
                         log("acpmux daemon ended; the host does not start another");
                         sink(AgentEvent::Ended);
                         return;
+                    }
+                    // An overlap can still answer the probe and fail the
+                    // handshake. Keep checking within the prompt's window.
+                    if this.starts && !remaining.is_zero() {
+                        std::thread::sleep(remaining.min(Duration::from_millis(500)));
+                        continue;
                     }
                     if started.elapsed() > Duration::from_secs(30) {
                         delay = Duration::from_millis(500);
@@ -1130,12 +1212,7 @@ impl Acpmux {
         })
         .map_err(|e| format!("connect {}: {e}", self.socket.display()))?;
         let result = (|| {
-            let init = client
-                .request(
-                    "initialize",
-                    json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
-                )
-                .map_err(|e| format!("initialize: {e}"))?;
+            let init = initialize(&client, &self.socket, crate::rpc::CONTROL_DEADLINE)?;
             // The watch answers with the session list: reading it again at once spent
             // the connection's second paced list (acpmux `hub/list_guard.rs`).
             let watched = whole_list(
@@ -2051,6 +2128,16 @@ impl AgentPort for Acpmux {
         read
     }
 
+    fn stop_preserving_history(&self, session: &str) -> Result<(), String> {
+        self.client()?
+            .request(
+                "_acpmux/kill",
+                json!({"sessionId": session, "purge": false}),
+            )
+            .map(|_| ())
+            .map_err(|e| format!("stop: {e}"))
+    }
+
     fn end_session(&self, session: &str) -> Result<(), String> {
         self.receipts.drain(session);
         self.forget_listener(session);
@@ -2706,6 +2793,22 @@ mod running_processes_tests {
 #[cfg(test)]
 mod wait_start_tests {
     use super::{SessionSpec, chief_tags, session_meta};
+
+    #[test]
+    fn discovery_never_consumes_the_final_peers_service_deadline() {
+        use super::query_wait;
+        use crate::rpc::CONTROL_DEADLINE;
+        use std::time::Duration;
+
+        let late = Duration::from_millis(200);
+        assert_eq!(query_wait(true, late), CONTROL_DEADLINE);
+        assert_eq!(query_wait(false, Duration::ZERO), CONTROL_DEADLINE);
+        assert_eq!(query_wait(false, Duration::from_secs(25)), CONTROL_DEADLINE);
+        assert_eq!(
+            query_wait(true, Duration::from_secs(25)),
+            Duration::from_secs(2)
+        );
+    }
 
     #[test]
     fn a_chiefs_own_session_waits_on_its_harness_and_no_other_does() {

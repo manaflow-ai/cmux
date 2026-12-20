@@ -138,6 +138,7 @@ pub struct Owner {
     /// Models a Cloud or older owner that never supports run storage.
     pub runs_unsupported: bool,
     pub reconnects: usize,
+    pub history_error: Option<OpError>,
     /// When set, `message.send` keys are remembered as the real owner does:
     /// a reused key with the same text replays (posts nothing), with other
     /// text it is refused with `idempotency_conflict`.
@@ -401,6 +402,9 @@ impl ConversationPort for FakeDaemon {
     ) -> Result<Vec<Message>, OpError> {
         let mut owner = self.0.lock().unwrap();
         owner.reads.push(conversation.to_owned());
+        if let Some(error) = owner.history_error.take() {
+            return Err(error);
+        }
         let messages = if owner.is_main(conversation) {
             &owner.messages
         } else {
@@ -1676,6 +1680,10 @@ impl Harness {
 
     pub fn connect_with(&mut self, sessions: Vec<cmux_chief::acp::SessionSummary>) {
         self.brain.step(Input::from(AgentEvent::Up(sessions)));
+        self.connect_home();
+    }
+
+    pub fn connect_home(&mut self) {
         let owner = self.owner.clone();
         let summary = owner.lock().unwrap().summary.clone().unwrap();
         let reconnects = owner.clone();

@@ -8,6 +8,9 @@ public import Foundation
 @MainActor
 public final class MockOnboardingServices: OnboardingServices {
     public var sources: [BrowserSource] = []
+    public var safariImportHelperURL: URL?
+    public var safariProbe: ((URL) -> Bool)?
+    public func canReadSafari(at directory: URL) async -> Bool { safariProbe?(directory) ?? false }
     public var summary = ImportSummary(batches: [])
     /// When set, `runImport` waits here until the test resumes it.
     public var importGate: CheckedContinuation<Void, Never>?

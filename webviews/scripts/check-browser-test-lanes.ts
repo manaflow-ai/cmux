@@ -7,10 +7,13 @@ import { checkFrameReadsSource } from "./check-frame-reads";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const helper = path.join(root, "test/support/requireBrowserLane");
 const browserModule = /^(?:@playwright\/test|playwright(?:-core|-chromium|-webkit|-firefox)?)(?:\/|$)/;
+const ASCII_CHAR_ESCAPE =
+  /\\(?:u(?:00[0-7][0-9a-fA-F]|\{0*[0-7]?[0-9a-fA-F]\})|x[0-7][0-9a-fA-F]|0?[1-7][0-7]|1[0-7][0-7]|\r?\n)/;
 
 /** Parse imports without loading any test module (including its module-level engine probes). */
 export function checkBrowserLaneSource(file: string, text: string): string[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  if (!text.includes("playwright") && !ASCII_CHAR_ESCAPE.test(text)) return [];
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
   let importsBrowser = false;
   let guardBinding: string | undefined;
   function visit(node: ts.Node) {

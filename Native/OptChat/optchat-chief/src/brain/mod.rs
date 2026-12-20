@@ -1415,7 +1415,14 @@ impl Brain {
         // The kept turn session an update's handoff left: prompted again by the next turn
         // when its shape still matches (`turns::KeptTurn::restore`).
         let kept = turns::KeptTurn::restore(&state, state.turn.is_some());
+        let previous_orphans = state.orphans.len();
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
+        recover::restrict_legacy_inbox(
+            &mut state,
+            settings.membership.owner != cmux_chief::rules::USER_LOCAL,
+            previous_orphans,
+        );
+        let unverified = state.restricted_recovery();
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
             && let Err(error) = file.save(&state)
@@ -1496,7 +1503,7 @@ impl Brain {
             turn_ask: false,
             turn_from_automation: false,
             scheduled_only: false,
-            last_turn_ask: false,
+            last_turn_ask: unverified,
             turn_relay: None,
             turn_denied: Vec::new(),
             repeat_denials: 0,
@@ -2545,6 +2552,7 @@ impl Brain {
         // sessions have been adopted. Check the durable list both before
         // settling and when consuming the queue, including across retries.
         self.fatal.is_none()
+            && self.state.inbox_owner_check.is_empty()
             && self
                 .state
                 .orphans

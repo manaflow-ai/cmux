@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -244,10 +245,73 @@ def brace_ends(masked: str) -> dict[int, int]:
     return ends
 
 
+_EXPR_LITERAL = re.compile(r'"[^"\\]*"')
+_EXPR_CATALOG = re.compile(CATALOG + r"\.([A-Za-z_]\w*)(?:\.rawValue)?")
+_EXPR_SELF_RAW = re.compile(r"Self\.([A-Za-z_]\w*)\.rawValue")
+_EXPR_QUAL = re.compile(r"(?:Self|([A-Z]\w*))\.([A-Za-z_]\w*)")
+_EXPR_IDENT = re.compile(r"[A-Za-z_]\w*")
+_CALL_BYTES = (b"supports(", b"require(", b"requires:", b"needsDaemonCapability(")
+_CALL_BYTES_RE = re.compile(rb"\b(?:supports\(|require\(|requires:|needsDaemonCapability\()")
+_CAP_CONST_BYTES_RE = re.compile(rb'\blet\s+(?:[A-Za-z_]\w*Capability|capability)\s*(?::\s*String\s*)?=\s*"')
+
+
+def _decode_utf8(raw: bytes) -> str:
+    text = raw.decode("utf-8")
+    return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
+
+
+def _walk_sorted_ext(base: Path, suffix: str) -> list[Path]:
+    if not base.is_dir():
+        return []
+    found: list[Path] = []
+    for dirpath, _, names in os.walk(base):
+        for name in names:
+            if name.endswith(suffix):
+                found.append(Path(dirpath) / name)
+    found.sort()
+    return found
+
+
+def _walk_sorted_ext_rel(base: Path, repo: Path, suffix: str) -> list[tuple[str, str]]:
+    if not base.is_dir():
+        return []
+    repo_prefix = str(repo).rstrip(os.sep) + os.sep
+    prefix_len = len(repo_prefix)
+    found: list[tuple[str, str]] = []
+    for dirpath, _, names in os.walk(str(base)):
+        for name in names:
+            if name.endswith(suffix):
+                full = os.path.join(dirpath, name)
+                rel = full[prefix_len:] if full.startswith(repo_prefix) else os.path.relpath(full, str(repo))
+                if os.sep != "/":
+                    rel = rel.replace(os.sep, "/")
+                found.append((full, rel))
+    found.sort(key=lambda item: item[0])
+    return found
+
+
+def _needed_key(expr: str, owner: str | None) -> tuple[str, str] | None:
+    """Return the `(owner, name)` key that `resolve` would query in `by_type`, or None."""
+    if _EXPR_LITERAL.fullmatch(expr):
+        return None
+    match = _EXPR_CATALOG.fullmatch(expr)
+    if match:
+        return (CATALOG, match.group(1))
+    match = _EXPR_SELF_RAW.fullmatch(expr)
+    if match and owner == CATALOG:
+        return (CATALOG, match.group(1))
+    match = _EXPR_QUAL.fullmatch(expr)
+    if match:
+        return (match.group(1) or owner or "", match.group(2))
+    if _EXPR_IDENT.fullmatch(expr) and owner:
+        return (owner, expr)
+    return None
+
+
 class SwiftFile:
-    def __init__(self, path: Path, rel: str):
+    def __init__(self, path: Path, rel: str, text: str | None = None):
         self.rel = rel
-        self.text = path.read_text(encoding="utf-8")
+        self.text = path.read_text(encoding="utf-8") if text is None else text
         self.masked = mask(self.text)
         self.scopes = []  # (start, end, type name)
         ends = brace_ends(self.masked)
@@ -255,10 +319,11 @@ class SwiftFile:
             self.scopes.append((match.end(), ends[match.end() - 1], match.group(1).split(".")[-1]))
         # Constants: masked text locates them outside comments, the raw text gives the value.
         self.constants = []  # (pos, name, value, type)
-        for match in CONSTANT.finditer(self.masked):
-            raw = CONSTANT.match(self.text, match.start())
-            if raw:
-                self.constants.append((match.start(), raw.group(1), raw.group(2), self.type_at(match.start())))
+        if "let" in self.masked and '"' in self.masked:
+            for match in CONSTANT.finditer(self.masked):
+                raw = CONSTANT.match(self.text, match.start())
+                if raw:
+                    self.constants.append((match.start(), raw.group(1), raw.group(2), self.type_at(match.start())))
 
     def type_at(self, pos: int) -> str | None:
         inner = [s for s in self.scopes if s[0] <= pos < s[1]]
@@ -269,13 +334,77 @@ class SwiftFile:
 
 
 def collect(repo: Path):
-    files = [SwiftFile(p, str(p.relative_to(repo))) for p in sorted((repo / SWIFT_ROOT).rglob("*.swift"))]
+    swift_paths = _walk_sorted_ext_rel(repo / SWIFT_ROOT, repo, ".swift")
+    catalog = fresh.gen.read_text(repo, None)
+    parsed: dict[int, SwiftFile] = {}
+    catalog_only: dict[int, tuple[str, str]] = {}
+    deferred: dict[int, tuple[str, str, bytes]] = {}
+    call_sites: dict[int, list[tuple[str, int, str, str | None]]] = {}
+    needed_keys: set[tuple[str, str]] = set()
+    endpoint: SwiftFile | None = None
+
+    # Pass 1: parse only files with capability calls, `*Capability` constants, or the endpoint catalog.
+    # Files that only might contribute a cross-file `Type.constant` stay unmasked until Pass 2 proves
+    # a call site actually references that `(Type, constant)`.
+    for idx, (full, rel) in enumerate(swift_paths):
+        with open(full, "rb") as handle:
+            raw = handle.read()
+        has_call = any(needle in raw for needle in _CALL_BYTES) and bool(_CALL_BYTES_RE.search(raw))
+        has_cap_const = (
+            b"let" in raw
+            and b'"' in raw
+            and (b"capability" in raw or b"Capability" in raw)
+            and bool(_CAP_CONST_BYTES_RE.search(raw))
+        )
+        has_catalog = b"DaemonCapability" in raw
+        is_endpoint = catalog is None and rel == ENDPOINT
+        if has_call or has_cap_const or is_endpoint:
+            f = SwiftFile(Path(full), rel, text=_decode_utf8(raw))
+            parsed[idx] = f
+            if is_endpoint:
+                endpoint = f
+            if has_call:
+                sites: list[tuple[str, int, str, str | None]] = []
+                for pattern, kind in CALLS:
+                    if CALL_NAMES[pattern] not in f.masked:
+                        continue
+                    for match in pattern.finditer(f.masked):
+                        expr_start = match.start(1)
+                        expr = f.text[expr_start:match.end(1)].strip()
+                        owner = f.type_at(expr_start)
+                        sites.append((kind, expr_start, expr, owner))
+                        key = _needed_key(expr, owner)
+                        if key is not None:
+                            needed_keys.add(key)
+                if sites:
+                    call_sites[idx] = sites
+        else:
+            if has_catalog:
+                catalog_only[idx] = (rel, _decode_utf8(raw))
+            if b"let" in raw and b'"' in raw:
+                deferred[idx] = (full, rel, raw)
+
+    # Pass 2: parse only deferred files that actually declare `let <name> = "..."` for a needed `(owner, name)` key.
+    if needed_keys and deferred:
+        needed_bytes = [(o.encode("utf-8"), n.encode("utf-8")) for o, n in needed_keys if o]
+        needed_names = sorted({n for o, n in needed_keys if o})
+        if needed_bytes and needed_names:
+            needed_const_re = re.compile(
+                rb'\blet\s+(?:'
+                + b"|".join(re.escape(n.encode("utf-8")) for n in needed_names)
+                + rb')\s*(?::\s*String\s*)?=\s*"'
+            )
+            for idx, (full, rel, raw) in deferred.items():
+                if needed_const_re.search(raw) and any(ob in raw and nb in raw for ob, nb in needed_bytes):
+                    parsed[idx] = SwiftFile(Path(full), rel, text=_decode_utf8(raw))
+                    catalog_only.pop(idx, None)
+
     by_type: dict[tuple[str, str], str] = {}
-    for f in files:
-        for _, name, value, owner in f.constants:
+    for idx in sorted(parsed):
+        for _, name, value, owner in parsed[idx].constants:
             if owner:
                 by_type.setdefault((owner, name), value)
-    catalog = fresh.gen.read_text(repo, None)
+
     refs: list[Ref] = []
     if catalog is not None:
         # The build writes the enum from the catalog JSON; a case's site is its line there.
@@ -290,7 +419,6 @@ def collect(repo: Path):
             line = next((i for i, text in enumerate(json_lines, 1) if f'"case": "{name}"' in text), 1)
             refs.append(Ref(value, LISTED, f"{fresh.CATALOG_JSON}:{line}"))
     else:
-        endpoint = next((f for f in files if f.rel == ENDPOINT), None)
         if endpoint is None:
             sys.exit(f"check-app-capability-references: {ENDPOINT} is missing")
         cases, lists = fresh.swift_catalog(endpoint.text)
@@ -300,39 +428,39 @@ def collect(repo: Path):
             refs.append(Ref(value, LISTED, f"{ENDPOINT}:{endpoint.line(found.start()) if found else 1}"))
     lists = {name: lists[name] for name in ("required", "optional", "unservedByBundledDaemon")}
     strays: list[str] = []
-    for f in files:
+    for idx in range(len(swift_paths)):
+        if idx in catalog_only:
+            rel, text = catalog_only[idx]
+            strays += fresh.catalog_strays(text, rel)
+            continue
+        f = parsed.get(idx)
+        if f is None:
+            continue
         if CATALOG in f.text:
             strays += fresh.catalog_strays(f.text, f.rel)
         for pos, name, value, owner in f.constants:
             if owner != CATALOG and (name == "capability" or name.endswith("Capability")):
                 refs.append(Ref(value, GATE, f"{f.rel}:{f.line(pos)}"))
-        for pattern, kind in CALLS:
-            # Every call pattern starts with its literal name: a file without
-            # it has no match (a substring test is much cheaper than the regex).
-            if CALL_NAMES[pattern] not in f.masked:
-                continue
-            for match in pattern.finditer(f.masked):
-                expr_start = match.start(1)
-                expr = f.text[expr_start:match.end(1)].strip()
-                value = resolve(expr, f.type_at(expr_start), by_type)
-                if value is not None:
-                    refs.append(Ref(value, kind, f"{f.rel}:{f.line(expr_start)}"))
+        for kind, expr_start, expr, owner in call_sites.get(idx, ()):
+            value = resolve(expr, owner, by_type)
+            if value is not None:
+                refs.append(Ref(value, kind, f"{f.rel}:{f.line(expr_start)}"))
     return refs, lists, rust_capabilities(repo), strays
 
 
 def resolve(expr: str, owner: str | None, by_type: dict[tuple[str, str], str]) -> str | None:
-    if re.fullmatch(r'"[^"\\]*"', expr):
+    if _EXPR_LITERAL.fullmatch(expr):
         return expr[1:-1]
-    match = re.fullmatch(CATALOG + r"\.([A-Za-z_]\w*)(?:\.rawValue)?", expr)
+    match = _EXPR_CATALOG.fullmatch(expr)
     if match:
         return by_type.get((CATALOG, match.group(1)))
-    match = re.fullmatch(r"Self\.([A-Za-z_]\w*)\.rawValue", expr)
+    match = _EXPR_SELF_RAW.fullmatch(expr)
     if match and owner == CATALOG:
         return by_type.get((CATALOG, match.group(1)))
-    match = re.fullmatch(r"(?:Self|([A-Z]\w*))\.([A-Za-z_]\w*)", expr)
+    match = _EXPR_QUAL.fullmatch(expr)
     if match:
         return by_type.get((match.group(1) or owner or "", match.group(2)))
-    if re.fullmatch(r"[A-Za-z_]\w*", expr) and owner:
+    if _EXPR_IDENT.fullmatch(expr) and owner:
         return by_type.get((owner, expr))
     return None
 
@@ -351,13 +479,21 @@ def daemon_source_roots(repo: Path) -> list[Path]:
     return roots
 
 
+_RUST_LIST_PAT = re.compile(r'"([a-z][a-z0-9.-]*)"')
+
+
 def rust_capabilities(repo: Path) -> dict[str, str]:
     found: dict[str, str] = {}
     for root in daemon_source_roots(repo):
-        for path in sorted(root.rglob("*.rs")):
-            text = path.read_text(encoding="utf-8", errors="replace")
-            rel = str(path.relative_to(repo))
-            pattern = re.compile(r'"([a-z][a-z0-9.-]*)"') if rel == RUST_LIST else RUST_CONST
+        for full, rel in _walk_sorted_ext_rel(root, repo, ".rs"):
+            with open(full, "rb") as handle:
+                raw = handle.read()
+            if rel != RUST_LIST and b"CAPABILIT" not in raw:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            pattern = _RUST_LIST_PAT if rel == RUST_LIST else RUST_CONST
             for match in pattern.finditer(text):
                 found.setdefault(match.group(match.lastindex), f"{rel}:{text.count(chr(10), 0, match.start()) + 1}")
     if not found:
@@ -368,27 +504,32 @@ def rust_capabilities(repo: Path) -> dict[str, str]:
 RUST_CHAR = re.compile(r"'(\\.[^']*|[^\\'])'")
 
 
+_RUST_TOKEN = re.compile(r'"(?:\\[\s\S]|[^"\\])*(?:"|\\|$)|\'(?:\\.[^\']*|[^\\\'])\'|//[^\n]*|/\*')
+_NOT_NL = re.compile(r"[^\n]")
+
+
 def rust_without_comments(text: str) -> str:
     """`text` with every Rust comment (line, block, nested block) blanked to spaces, newlines kept so line
     numbers hold; string and char literals stay as they are, and a comment marker inside one is not one."""
-    out = list(text)
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == '"':
-            i += 1
-            while i < n and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
-            i += 1
-        elif c == "'" and (char := RUST_CHAR.match(text, i)):
-            i = char.end()
-        elif text.startswith("//", i):
-            end = text.find("\n", i)
-            end = n if end < 0 else end
-            out[i:end] = " " * (end - i)
-            i = end
-        elif text.startswith("/*", i):
-            depth, j = 1, i + 2
+    if "//" not in text and "/*" not in text:
+        return text
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        m = _RUST_TOKEN.search(text, pos)
+        if m is None:
+            out.append(text[pos:])
+            break
+        start = m.start()
+        if start > pos:
+            out.append(text[pos:start])
+        tok = m.group(0)
+        if tok.startswith("//"):
+            out.append(" " * len(tok))
+            pos = m.end()
+        elif tok == "/*":
+            depth, j = 1, m.end()
             while j < n and depth:
                 if text.startswith("/*", j):
                     depth, j = depth + 1, j + 2
@@ -396,10 +537,12 @@ def rust_without_comments(text: str) -> str:
                     depth, j = depth - 1, j + 2
                 else:
                     j += 1
-            out[i:j] = [ch if ch == "\n" else " " for ch in text[i:j]]
-            i = j
+            chunk = text[start:j]
+            out.append(" " * len(chunk) if "\n" not in chunk else _NOT_NL.sub(" ", chunk))
+            pos = j
         else:
-            i += 1
+            out.append(tok)
+            pos = m.end()
     return "".join(out)
 
 

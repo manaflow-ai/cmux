@@ -23,6 +23,13 @@ from unittest import mock
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import next_batch as nb  # noqa: E402
@@ -1970,7 +1977,7 @@ class Landing(unittest.TestCase):
 
 class WorkflowShape(unittest.TestCase):
     def setUp(self):
-        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.jobs = self.workflow["jobs"]
 
     def test_nothing_on_a_pull_request_is_cancelled(self):
@@ -1983,6 +1990,10 @@ class WorkflowShape(unittest.TestCase):
 
     def test_debounce_is_skipped_while_the_queue_is_off(self):
         self.assertIn("vars.CMUX_NEXT_BATCH_ENABLED == '1'", self.jobs["debounce"]["if"])
+
+    def test_debounce_skips_draft_pull_requests(self):
+        self.assertIn("!github.event.pull_request.draft", self.jobs["debounce"]["if"])
+        self.assertIn("ready_for_review", self.workflow[True]["pull_request"]["types"])
 
     def test_debounce_runs_the_trusted_controller(self):
         checkout = self.jobs["debounce"]["steps"][0]

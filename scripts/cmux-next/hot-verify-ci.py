@@ -402,6 +402,22 @@ def phases_text(receipt: dict, step: dict) -> str:
     return " · ".join(shown) or "none recorded"
 
 
+def _render_coverage_line(out: Path, receipt: dict) -> str:
+    plan = receipt.get("plan") if isinstance(receipt, dict) else None
+    if not isinstance(plan, dict) or not isinstance(plan.get("changed"), list):
+        return ""
+    here = Path(__file__).resolve().parent
+    if str(here) not in sys.path:
+        sys.path.insert(0, str(here))
+    try:
+        import proof_relevance  # noqa: PLC0415
+    except ImportError:
+        return ""
+    captures = proof_relevance._captures_from_out(out)
+    cov = proof_relevance.analyze_proof(None, receipt, captures)
+    return proof_relevance.format_coverage_markdown(cov)
+
+
 def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] | None = None,
            run_url: str = "", gallery: bool = False, event_at: float | None = None,
            withheld: list[str] | None = None, now: float | None = None) -> str:
@@ -454,6 +470,9 @@ def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] 
         lines.append("Look errors: " + "; ".join(errors or [" ".join(str(step['error']).split())[:200]]))
     if withheld:
         lines.append(f"Withheld by the privacy check: {len(withheld)} file(s)")
+    cov_line = _render_coverage_line(out, receipt)
+    if cov_line:
+        lines.append(cov_line)
     timing = f"Wall seconds: {phases_text(receipt, step)}"
     if event_at and now:
         timing += f" · push to this comment {round(now - event_at)} s"

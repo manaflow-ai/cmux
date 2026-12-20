@@ -72,6 +72,7 @@ impl Brain {
             }
         }
         self.state.awaiting.push(Awaiting {
+            sender_checked: true,
             retry_requires_approval: Some(requires_approval),
             id: message.id.clone(),
             seq: message.seq,
@@ -142,6 +143,7 @@ impl Brain {
                 self.state.awaiting.push(Awaiting {
                     id: id.clone(),
                     since_ms: now_ms(),
+                    sender_checked: true,
                     retry_requires_approval: Some(true),
                     ..Awaiting::default()
                 });
@@ -276,7 +278,9 @@ impl Brain {
         self.state
             .awaiting
             .iter()
-            .filter(|a| a.final_notice.is_none() && !self.reply_queued(&a.id))
+            // Do not feed an unverified historical preview into an
+            // unrelated owner turn before the watchdog reads its source.
+            .filter(|a| a.sender_checked && a.final_notice.is_none() && !self.reply_queued(&a.id))
             .collect()
     }
 
@@ -404,9 +408,9 @@ impl Brain {
             self.save();
             return;
         }
+        let mut failed = self.recheck_saved_senders(now);
         let waits = self.reply_waits.clone();
         let mut retry: Vec<Awaiting> = Vec::new();
-        let mut failed: Vec<Awaiting> = Vec::new();
         // The owner fingerprints the whole operation, including its
         // reply target and every answer id. A fresh message can share
         // a refused post with an older retry whose deadline is later.
@@ -537,7 +541,63 @@ impl Brain {
         )
     }
 
-    /// Posts the failure note for `a`, out of retries, in its thread.
+    /// Older versions registered every CLI message, including silent agent
+    /// reports. The preview alone is insufficient to authorize a retry.
+    fn recheck_saved_senders(&mut self, now: u64) -> Vec<Awaiting> {
+        let mut unverifiable = Vec::new();
+        let mut removed = Vec::new();
+        let mut budget = 8;
+        for a in &mut self.state.awaiting {
+            if a.sender_checked || a.due_ms.is_none_or(|at| at > now) {
+                continue;
+            }
+            let later = now.saturating_add(5000);
+            let (Some(daemon), Some(main), Some(summary)) =
+                (&mut self.daemon, &self.state.conversation, &self.summary)
+            else {
+                a.due_ms = Some(later);
+                continue;
+            };
+            if budget == 0 {
+                a.due_ms = Some(later);
+                continue;
+            }
+            budget -= 1;
+            let Ok(rows) = daemon.history(main, a.seq.saturating_add(1), 1) else {
+                a.due_ms = Some(later);
+                continue;
+            };
+            let message = rows.iter().find(|m| m.id == a.id && m.seq == a.seq);
+            if message.is_some_and(|m| cmux_conversation::agent_sender::of_message(m).is_some()) {
+                removed.push(a.id.clone());
+                continue;
+            }
+            // Never reissue an unverifiable preview as the owner. Finish
+            // through the ordinary delivery-only failure path instead.
+            if !message.is_some_and(|m| {
+                m.edited_at.is_none()
+                    && super::turn_actions::retry_owner(&self.settings.membership, summary, m)
+            }) {
+                // Keep the true attempt count. A sender mismatch is a
+                // terminal result, not evidence that more retries ran.
+                a.why = Some(
+                    "I couldn’t verify the original sender and message after the update".into(),
+                );
+                a.due_ms = None;
+                unverifiable.push(a.clone());
+                continue;
+            }
+            a.sender_checked = true;
+            a.retry_requires_approval.get_or_insert(false);
+        }
+        if !removed.is_empty() {
+            self.state.awaiting.retain(|a| !removed.contains(&a.id));
+            self.state.carry_answers.retain(|id| !removed.contains(id));
+        }
+        unverifiable
+    }
+
+    /// Posts the failure note in the original thread.
     fn post_reply_failure(&mut self, a: &Awaiting, answers: Vec<String>) {
         // Its failure note answers it: no later turn carries it on.
         self.state.carry_answers.retain(|id| !answers.contains(id));
@@ -545,10 +605,13 @@ impl Brain {
             return;
         };
         let why = a.why.as_deref().unwrap_or(WHY_SILENT);
-        let text = a
-            .final_notice
-            .clone()
-            .unwrap_or_else(|| failure_text(&a.preview, why, a.tries));
+        let text = if let Some(notice) = &a.final_notice {
+            notice.clone()
+        } else if a.sender_checked {
+            failure_text(&a.preview, why, a.tries)
+        } else {
+            format!("{why}. Please send it again if you still need a reply.")
+        };
         (self.log)(&format!(
             "message {} got no reply after {} retries ({why}); posting the failure note",
             a.id, a.tries

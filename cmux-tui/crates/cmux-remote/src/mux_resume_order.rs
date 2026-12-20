@@ -1,7 +1,7 @@
 //! RFD 0164 A6 (no dead view) on the mux path: the receiving half of
 //! snapshot-first resume.
 //!
-//! With [`crate::client::SNAPSHOT_RESUME_ENV`] on, the daemon sends a snapshot
+//! With [`SNAPSHOT_RESUME_ENV`] on, the daemon sends a snapshot
 //! viewer's READY on the control lane, so it can overtake output the bulk lane
 //! still holds from before the link dropped. That reorders one byte stream, so
 //! before a line reaches the local socket this restores the cut the bulk lane
@@ -20,6 +20,22 @@ use std::collections::HashMap;
 use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::Value;
+
+/// RFD 0164 A6 (no dead view), on by default: sends terminal snapshots on the
+/// control lane so a snapshot taken when the link returns is not queued behind
+/// the bulk lane's replay of the output missed during the drop. Set to `0`,
+/// `off`, or `false` to opt out.
+pub const SNAPSHOT_RESUME_ENV: &str = "CMUX_REMOTE_SNAPSHOT_RESUME";
+
+pub(crate) fn snapshot_resume_enabled(value: Option<&str>) -> bool {
+    !value.is_some_and(|raw| {
+        matches!(raw.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false")
+    })
+}
+
+pub(crate) fn snapshot_resume_from_env() -> bool {
+    snapshot_resume_enabled(std::env::var(SNAPSHOT_RESUME_ENV).ok().as_deref())
+}
 
 /// History pages held per surface while its READY is still in flight.
 const MAX_HELD_LINES: usize = 256;

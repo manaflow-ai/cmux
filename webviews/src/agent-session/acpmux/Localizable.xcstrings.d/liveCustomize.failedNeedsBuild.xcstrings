@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "liveCustomize.failedNeedsBuild": {
+      "comment": "Agent pane: safe error when a customization requires a newer app build and cannot apply live",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتطلب هذا التغيير إصداراً أحدث من cmux ولا يمكن تجربته مباشرة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ova promjena zahtijeva noviju verziju cmux-a i ne može se isprobati uživo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne ændring kræver en nyere cmux-version og kan ikke prøves live."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Änderung erfordert eine neuere cmux-Version und kann nicht live getestet werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This change needs a newer cmux build and cannot be tried live."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este cambio requiere una versión más reciente de cmux y no se puede probar en vivo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette modification nécessite une version plus récente de cmux et ne peut pas être essayée en direct."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questa modifica richiede una versione più recente di cmux e non può essere provata dal vivo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この変更にはより新しい cmux ビルドが必要なため、ライブで試すことはできません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការផ្លាស់ប្តូរនេះត្រូវការកំណែ cmux ថ្មីជាងនេះ ហើយមិនអាចសាកល្បងផ្ទាល់បានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 변경 사항은 더 최신 cmux 빌드가 필요하므로 실시간으로 사용해 볼 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne endringen krever en nyere cmux-versjon og kan ikke prøves direkte."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta zmiana wymaga nowszej wersji cmux i nie można jej wypróbować na żywo."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta alteração requer uma versão mais recente do cmux e não pode ser testada ao vivo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Это изменение требует более новой сборки cmux и не может быть применено на лету."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การเปลี่ยนแปลงนี้ต้องใช้ cmux เวอร์ชันใหม่กว่าและไม่สามารถลองใช้แบบสดได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu değişiklik daha yeni bir cmux sürümü gerektirir ve canlı olarak denenemez."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ця зміна потребує новішої збірки cmux і не може бути застосована наживо."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thay đổi này cần bản dựng cmux mới hơn và không thể dùng thử trực tiếp."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此更改需要更新版本的 cmux，无法实时试用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此變更需要較新版本的 cmux，無法即時試用。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

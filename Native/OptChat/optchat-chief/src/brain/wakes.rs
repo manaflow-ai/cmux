@@ -149,6 +149,11 @@ impl Brain {
     /// The `sleep` tool: saves a wake (or clears them all for 0 seconds) and
     /// ends the running turn.
     pub(super) fn sleep(&mut self, call: SleepCall) -> Result<String, String> {
+        // A sleep wake runs later as the Chief's own note. Check the
+        // actual turn again here, including sleep(0) and late calls.
+        if self.turn_is_ask() {
+            return Err("sleep: this turn cannot schedule or clear the owner's wakes".into());
+        }
         if self.phase == Phase::Running && call.seconds > 0 {
             self.refuse_unanswered("sleep")?;
             self.refuse_landed_untold("sleep")?;

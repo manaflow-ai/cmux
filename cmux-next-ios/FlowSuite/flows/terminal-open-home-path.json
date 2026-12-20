@@ -1,0 +1,25 @@
+{
+  "id": "terminal-open-home-path",
+  "title": "A long press on a link or a `~/…` path an agent printed in the terminal selects all of it (its other rows too, and the path under a short row whose blank end the touch hit) and the edit menu offers Open Link, which opens it in the in-app browser; a `~/…` path opens under the Mac's home folder",
+  "source": [
+    "regression:terminal-open-home-path",
+    "aziz:2026-12-19"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/TerminalSelectionOpenLinkTests",
+    "CmuxMobileTerminalTests/TerminalLinkPressTests",
+    "CmuxMobileTerminalTests/TerminalSelectionLinkTests",
+    "CmuxMobileLiveTests/TerminalHomePathOpenTests"
+  ],
+  "ui": ["TerminalLinkSelectionUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalLinkFinder.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalLinkRoute.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalTextSelection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalSelectionController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalLinkDemo.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+    "cmux-next-ios/UITests/TerminalLinkSelectionUITests.swift"
+  ]
+}

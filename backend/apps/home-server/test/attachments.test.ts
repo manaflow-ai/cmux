@@ -74,7 +74,9 @@ describe("self-hosted attachments: conversation storage deletion", () => {
     const alice = client(server, PEERS.alice)
     const b = (await client(server, PEERS.bob).info()).json
     const dm = (await alice.op("dm.open", { peer: b.user_id })).json.value.conversation.id as string
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => i % 211)
+    const body = new Uint8Array(32 * 1024 * 1024 + 17)
+    for (let i = 0; i < 211; i++) body[i] = i
+    for (let filled = 211; filled < body.length; filled *= 2) body.set(body.subarray(0, Math.min(filled, body.length - filled)), filled)
     const intent = await post(server, PEERS.alice, "/v1/home/attachments/intent", { conversation: dm, sha256: sha(body), byte_count: body.byteLength, mime_type: "application/octet-stream", name: "a.bin", multipart: true })
     expect(intent.json.value).toMatchObject({ mode: "multipart", part_count: 2 })
     const size = intent.json.value.part_size as number
