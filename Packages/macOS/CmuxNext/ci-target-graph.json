@@ -2624,6 +2624,7 @@
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextTabsTests",
       "targets": [
         "CmuxNextDesign",
+        "CmuxNextDesignTestSupport",
         "CmuxNextDesignTokens",
         "CmuxNextIcons",
         "CmuxNextResources",
