@@ -10,7 +10,7 @@ import Foundation
 /// | `user_message` (mux), `user_message_chunk` | user `.text` (`msg.text`); each of `msg.images` an `.image` (size only) |
 /// | `agent_message_chunk` | assistant `.text`; a chunk of the same reply segment streams into the newest item |
 /// | `agent_thought_chunk` | assistant `.thought`, streamed the same way |
-/// | `tool_call` | `.tool` (title, status, text output); `.diff` when its content has an ACP diff; `.image` for an image |
+/// | `tool_call` | `.tool` (title, status, text output); `.diff` when its content has an ACP diff; an image it returned is the row's chip (`imageSize`), opening to the picture |
 /// | `tool_call_update` | the same item, merged (status, title, content) and replaced |
 /// | `turn_result`, `turn_started` (mux) | end the streamed run: the next chunk starts a new item |
 /// | `turn_result` (mux) | the turn's work folds as the React pane folds it: one `Worked for Ns` row (a `.tool` item with no
@@ -160,6 +160,9 @@ nonisolated struct AgentPaneMetalRecords {
         if let last = items.indices.last, items[last].title.hasPrefix(cardMark + "footer" + field) {
             items[last].title = items[last].title.replacingOccurrences(of: cardMark + "footer" + field,
                                                                        with: cardMark + "footer-end" + field)
+        } else {
+            // A turn with no footer (it ended on its fold or a row) keeps the same room under it.
+            items.append(TranscriptItem(id: "end-\(seq)", role: .assistant, kind: .tool, title: cardMark + "end", text: []))
         }
         tools = [:]
         // As changes in place: the turn's rows from its first on are replaced (the fold row moved them down one),
@@ -171,9 +174,14 @@ nonisolated struct AgentPaneMetalRecords {
     }
 
     /// The chat's last footer goes back to how an older turn's draws (a reply's at rest, a failed turn's shown),
-    /// without the bottom room: a new prompt goes under it. The replace, when there was one.
+    /// without the bottom room (a turn without a footer drops its `end` room): a new prompt goes under it. The
+    /// replace, when there was one.
     private mutating func endFooter() -> Op? {
         let cardMark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
+        if let index = items.lastIndex(where: { $0.title == cardMark + "end" }) {
+            items[index] = Self.stub(items[index])
+            return .replace(index, items[index])
+        }
         guard let index = items.lastIndex(where: { $0.title.hasPrefix(cardMark + "footer-end" + field) }) else { return nil }
         let rest = items[index].id.hasPrefix("reply-footer-") ? "footer-rest" : "footer"
         items[index].title = items[index].title.replacingOccurrences(of: cardMark + "footer-end" + field,
@@ -272,12 +280,18 @@ nonisolated struct AgentPaneMetalRecords {
             ops.append(add(mark(item)))
         }
         tools[callID]?.call = call
-        if item.kind == .image, let data = Self.imageData(call) { ops.append(.image(id: item.id, base64: data)) }
+        if item.imageSize != .zero, let data = Self.imageData(call) { ops.append(.image(id: item.id, base64: data)) }
         return ops
     }
 
     static func toolItem(_ call: [String: Any], id: String) -> TranscriptItem {
-        let title = call["title"] as? String ?? call["kind"] as? String ?? "Tool"
+        var title = call["title"] as? String ?? call["kind"] as? String ?? "Tool"
+        // A read is labelled by the file it read (ToolRow.tsx: "Read /home/dev/cmux/screenshot.png").
+        if call["kind"] as? String == "read",
+           let path = ((call["locations"] as? [[String: Any]])?.first?["path"] as? String)
+            ?? ((call["rawInput"] as? [String: Any])?["file_path"] as? String) {
+            title = "Read " + path
+        }
         let status: TranscriptItem.Status = switch call["status"] as? String {
         case "completed": .completed
         case "failed": .failed
@@ -290,9 +304,10 @@ nonisolated struct AgentPaneMetalRecords {
                                                       old: diff["oldText"] as? String ?? "",
                                                       new: diff["newText"] as? String ?? ""))
         }
+        // A call that returned a picture stays its row, with the picture as the row's chip (``MacAgentPanePresenter``).
         if let data = imageData(call) {
-            return TranscriptItem(id: id, role: .assistant, kind: .image, title: title, status: status,
-                                  string: title, imageSize: imageSize(data))
+            return TranscriptItem(id: id, role: .assistant, kind: .tool, title: title, status: status,
+                                  string: "", imageSize: imageSize(data))
         }
         var output = content.compactMap { block -> String? in
             ((block["content"] as? [String: Any])?["text"] as? String)

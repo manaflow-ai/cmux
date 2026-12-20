@@ -15,21 +15,25 @@ nonisolated struct AgentPaneMetalInject {
     var seq: Int
     private var call = 0
     private var turn = 0
+    /// Turn and prompt ids unique to this injection: a chat's own turns are `t1`, `p1`, ..., and the page takes a
+    /// prompt with an id it already has for that prompt again (it drew no bubble for the verifier's injected one).
+    private let ids: String
     private(set) var frames: [String] = []
 
     init(session: String, after seq: Int) {
         self.session = session
         self.seq = seq
+        ids = "inject-\(seq)-"
     }
 
     mutating func add(_ items: [TranscriptItem]) {
         for item in items {
             let text = String(decoding: item.text, as: UTF8.self)
             if item.role == .user {
-                if turn > 0 { put("mux", "turn_result", ["status": "completed", "stopReason": "end_turn", "turnId": "t\(turn)"]) }
+                if turn > 0 { put("mux", "turn_result", ["status": "completed", "stopReason": "end_turn", "turnId": "\(ids)t\(turn)"]) }
                 turn += 1
-                put("mux", "user_message", ["text": text, "turnId": "t\(turn)", "promptId": "p\(turn)"])
-                put("mux", "turn_started", ["turnId": "t\(turn)"])
+                put("mux", "user_message", ["text": text, "turnId": "\(ids)t\(turn)", "promptId": "\(ids)p\(turn)"])
+                put("mux", "turn_started", ["turnId": "\(ids)t\(turn)"])
                 continue
             }
             let next: [String: Any]
@@ -61,8 +65,26 @@ nonisolated struct AgentPaneMetalInject {
         }
     }
 
+    /// A fixture's pictures as the chat draws them: each is the `read` call `inject` sends for it, which the chat
+    /// draws as its "Read <path>" row with the picture as its chip (``AgentPaneMetalRecords``), with that PNG.
+    static func pictureRows(_ items: [TranscriptItem]) -> (items: [TranscriptItem], images: [(id: String, base64: String)]) {
+        var images: [(id: String, base64: String)] = []
+        let rows = items.map { item -> TranscriptItem in
+            guard item.kind == .image, item.role == .assistant else { return item }
+            let name = String(decoding: item.text, as: UTF8.self)
+            // At most 200 pictures, each at the 320 wide the opened row draws (the huge sets hold thousands).
+            if images.count < 200 {
+                let scale = min(1, 320 / max(1, item.imageSize.width))
+                images.append((item.id, png(CGSize(width: item.imageSize.width * scale, height: item.imageSize.height * scale))))
+            }
+            return TranscriptItem(id: item.id, role: .assistant, kind: .tool, title: "Read /home/dev/cmux/\(name)",
+                                  status: item.status, string: "", imageSize: item.imageSize)
+        }
+        return (rows, images)
+    }
+
     mutating func finishTurn() {
-        if turn > 0 { put("mux", "turn_result", ["status": "completed", "stopReason": "end_turn", "turnId": "t\(turn)"]) }
+        if turn > 0 { put("mux", "turn_result", ["status": "completed", "stopReason": "end_turn", "turnId": "\(ids)t\(turn)"]) }
     }
 
     private mutating func tool(_ item: TranscriptItem, kind: String, extra: [String: Any]) -> [String: Any] {
