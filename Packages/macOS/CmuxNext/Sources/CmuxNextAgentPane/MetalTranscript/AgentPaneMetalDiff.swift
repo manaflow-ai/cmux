@@ -6,8 +6,12 @@ nonisolated extension AgentPaneMetalRecords {
     /// context), as the React pane counts and draws it. Past 4M line pairs: one hunk, the common head and tail as
     /// context and the middle removed then added.
     static func unifiedDiff(path: String, old: String, new: String) -> String {
-        let a = old.split(separator: "\n", omittingEmptySubsequences: false)
-        let b = new.split(separator: "\n", omittingEmptySubsequences: false)
+        // A final newline ends the last line; it starts no empty one (React's card draws no blank last line).
+        func lines(_ text: String) -> ArraySlice<Substring> {
+            let all = text.split(separator: "\n", omittingEmptySubsequences: false)
+            return text.hasSuffix("\n") ? all.dropLast() : all[...]
+        }
+        let a = Array(lines(old)), b = Array(lines(new))
         var head = 0
         while head < a.count, head < b.count, a[head] == b[head] { head += 1 }
         var tail = 0

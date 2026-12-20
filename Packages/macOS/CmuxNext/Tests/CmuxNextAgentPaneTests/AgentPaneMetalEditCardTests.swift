@@ -102,6 +102,13 @@ struct AgentPaneMetalEditCardTests {
         #expect(folded.dropFirst().allSatisfy { $0.glyphs.isEmpty && $0.text.isEmpty })
     }
 
+    /// A file ending in a newline ends on its last line: no blank context line after it (verify on 37e419be: Metal's
+    /// card drew an empty line at its bottom, 17 px taller than React's).
+    @Test func aFinalNewlineDrawsNoBlankLastLine() {
+        let patch = AgentPaneMetalRecords.unifiedDiff(path: "a.rs", old: "use a;\nstruct Atlas;\n", new: "use a;\nstruct Atlas {}\n")
+        #expect(patch == "--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n use a;\n-struct Atlas;\n+struct Atlas {}")
+    }
+
     /// Unwrapped, a line longer than the card stops at its edge, as React's card scrolls it inside; Wrap lines wraps it.
     @Test func aLongLineStopsAtTheCardsEdge() throws {
         let long = "let label = " + String(repeating: "format!(lines.len()); ", count: 30)
