@@ -165,11 +165,14 @@ import Testing
     // A tool can commit the reply first, followed by the identical last
     // talk and an empty done record. There is no second post to wait for.
     @Test func aCommittedToolReplyClosesOnlyTheMatchingCompletedRun() {
-        for ordering in ["before", "between", "after", "snapshot", "lateRows"] {
+        for ordering in ["before", "between", "after", "snapshot", "lateRows", "caption"] {
             let store = HomeStore(source: MockHomeSource(options: .immediate))
             store.handle(.connection(.online))
             activity(store, "Writing the reply")
-            let sent = directReply()
+            var sent = directReply()
+            if ordering == "caption" {
+                sent.parts.append(.attachment(.init(hash: "a", name: "report.pdf", mimeType: "application/pdf", byteCount: 1)))
+            }
             let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "answer",
                                       isTalk: true, seq: 0, text: ordering == "lateRows" ? "Working" : "Workspace closed.", isFinal: true)
             if ordering == "before" { store.handle(.message(sent, rev: 1)) }
@@ -191,7 +194,9 @@ import Testing
     }
 
     @Test func unrelatedOrIntermediatePostsCannotReplaceTheFinalAnswer() {
-        for message in [directReply(text: "Started."), directReply(turn: "run_10"), directReply(turn: "other"),
+        var file = directReply()
+        file.parts = [.attachment(.init(hash: "a", name: "Workspace closed.", mimeType: "application/pdf", byteCount: 1))]
+        for message in [file, directReply(text: "Started."), directReply(turn: "run_10"), directReply(turn: "other"),
                         directReply(fingerprint: "no"), directReply(author: me), directReply(conversation: "conv_b")] {
             let store = HomeStore(source: MockHomeSource(options: .immediate))
             store.handle(.connection(.online))
@@ -201,6 +206,9 @@ import Testing
             store.handle(.live(.delta(delta)))
             store.handle(.message(message, rev: 1))
             store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+            #expect(store.liveRun(in: conv)?.text == "Workspace closed.")
+            let retry = directReply(turn: "run_10", seq: 2, wrapper: "delivery-2-")
+            store.handle(.message(retry, rev: 2))
             #expect(store.liveRun(in: conv)?.text == "Workspace closed.")
         }
     }
@@ -259,14 +267,18 @@ import Testing
             store.handle(.live(.snapshot(conversation: conv, runs: [snapshot])))
             if final != "NO_REPLY" { store.handle(.message(directReply(), rev: 1)) }
             let row = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: final, place: 8, rowRevision: 4)
-            store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [row])))
+            let progress = HomeLiveRunSnapshot.Step(step: "progress", isTalk: true, seq: 0, text: "Checking.", place: 1, rowRevision: 1)
+            store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [progress, row])))
             store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
             #expect(store.liveRun(in: conv) == nil)
         }
     }
 
     @Test func aPreviewOrJoinedSendChecksTheWholeFinalText() {
-        for (answer, expected) in [("Report\nhttps://example.com\nReady.", true), ("Report", false), ("Workspace closed.", true)] {
+        for (answer, expected) in [("Report\nhttps://example.com\nReady.", true),
+                                   ("Report\n\nhttps://example.com\n\nReady.", true),
+                                   ("Report\n\nhttps://example.com\n\nDifferent.", false),
+                                   ("Report", false), ("Workspace closed.", true)] {
             let store = HomeStore(source: MockHomeSource(options: .immediate))
             store.handle(.connection(.online))
             activity(store, "Writing the reply")
@@ -284,9 +296,9 @@ import Testing
     }
 
     private func directReply(text: String = "Workspace closed.", turn: String = "run_1", fingerprint: String = "3b199e2fd9312f9a",
-                             author: ParticipantID? = nil, conversation: String = "conv_a", seq: Seq = 1) -> Message {
+                             author: ParticipantID? = nil, conversation: String = "conv_a", seq: Seq = 1, wrapper: String = "") -> Message {
         Message(id: MessageID("msg_\(seq)"), conversation: ConversationID(conversation), seq: seq,
-                clientMessageID: IdempotencyKey("send-\(conversation)-\(turn)-\(fingerprint)"),
+                clientMessageID: IdempotencyKey("\(wrapper)send-\(conversation)-\(turn)-\(fingerprint)"),
                 author: author ?? chief, parts: [.text(text)], createdAt: .distantPast)
     }
 
