@@ -94,7 +94,7 @@ public enum TextLayoutEngine {
     public static func layout(_ builder: DisplayBuilder, fonts: TranscriptFonts, left: CGFloat, top: CGFloat,
                               width: CGFloat, lineHeight: LineHeight, wrap: Bool = true,
                               inlineCode: InlineCodeStyle? = nil) -> TextLayout {
-        let attributed = builder.string as CFAttributedString
+        let attributed = BlockLayout.paddingInlineCode(builder.string, pad: inlineCode?.padX ?? 0) as CFAttributedString
         var result = TextLayout(bottom: top, string: builder.string, links: builder.links)
         let length = CFAttributedStringGetLength(attributed)
         guard length > 0 else { return result }

@@ -323,7 +323,7 @@ enum BlockLayout {
         }
 
         // Break lines.
-        let attributed = builder.string as CFAttributedString
+        let attributed = paddingInlineCode(builder.string, pad: InlineCodeStyle(background: 0).padX) as CFAttributedString
         var lines: [LaidLine] = []
         var glyphs: [PlacedGlyph] = []
         var cursorY = top
@@ -449,6 +449,7 @@ enum BlockLayout {
                              lineTop: CGFloat, lineHeight: CGFloat,
                              inlineCode: InlineCodeStyle? = InlineCodeStyle(background: ColorRole.inlineCodeBackground.rawValue)) {
         let runs = (CTLineGetGlyphRuns(line) as? [CTRun]) ?? []
+        var codeSpans: [(start: Int, end: Int, font: CTFont)] = []
         for run in runs {
             let count = CTRunGetGlyphCount(run)
             guard count > 0 else { continue }
@@ -464,17 +465,52 @@ enum BlockLayout {
                 glyphs.append(PlacedGlyph(x: Float(origin.x + positions[index].x), y: Float(origin.y - positions[index].y),
                                           glyph: runGlyphs[index], font: fontID, color: color))
             }
-            if lineHeight > 0, let inlineCode, attributes[TranscriptAttribute.inlineCode.rawValue] != nil {
-                let width = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil)
-                let ascent = CTFontGetAscent(font)
-                let descent = CTFontGetDescent(font)
-                rects.append(PlacedRect(rect: CGRect(x: origin.x + positions[0].x - inlineCode.padX,
-                                                     y: origin.y - ascent - inlineCode.padY,
-                                                     width: width + 2 * inlineCode.padX,
-                                                     height: ascent + descent + 2 * inlineCode.padY),
-                                        color: inlineCode.background, radius: Float(inlineCode.radius), corners: 15))
+            if lineHeight > 0, inlineCode != nil, attributes[TranscriptAttribute.inlineCode.rawValue] != nil {
+                let range = CTRunGetStringRange(run)
+                if let last = codeSpans.last, last.end == range.location {
+                    codeSpans[codeSpans.count - 1].end = range.location + range.length
+                } else {
+                    codeSpans.append((range.location, range.location + range.length, font))
+                }
             }
         }
+        // One chip per code span on the line, from its string offsets: the layout gave the span its padding as kern
+        // (``paddingInlineCode``), so the chip spans the text plus that room, between the neighbours.
+        guard let inlineCode else { return }
+        let lineStart = CTLineGetStringRange(line).location
+        for span in codeSpans {
+            let startX = CTLineGetOffsetForStringIndex(line, span.start, nil)
+            let endX = CTLineGetOffsetForStringIndex(line, span.end, nil)
+            // A span that starts on an earlier line has no room before it here (CSS `box-decoration-break: slice`).
+            let left = startX - (span.start > lineStart ? inlineCode.padX : 0)
+            let ascent = CTFontGetAscent(span.font), descent = CTFontGetDescent(span.font)
+            rects.append(PlacedRect(rect: CGRect(x: origin.x + left, y: origin.y - ascent - inlineCode.padY,
+                                                 width: endX - left, height: ascent + descent + 2 * inlineCode.padY),
+                                    color: inlineCode.background, radius: Float(inlineCode.radius), corners: 15))
+        }
+    }
+
+    /// Room for inline code's padding, as CSS padding takes room: the character before a code span and the span's
+    /// last character each get `pad` more advance (`kCTKern`), so the chip's fill sits between its neighbours rather
+    /// than over the spaces beside it (verifier on bc01a06: Metal drew "Step[on]more" where React has room).
+    static func paddingInlineCode(_ string: NSAttributedString, pad: CGFloat) -> NSAttributedString {
+        guard pad > 0 else { return string }
+        var spans: [NSRange] = []
+        string.enumerateAttribute(TranscriptAttribute.inlineCode, in: NSRange(location: 0, length: string.length)) { value, range, _ in
+            if value != nil { spans.append(range) }
+        }
+        guard !spans.isEmpty else { return string }
+        let padded = NSMutableAttributedString(attributedString: string)
+        let kern = NSAttributedString.Key(kCTKernAttributeName as String)
+        func widen(_ index: Int) {
+            let current = (padded.attribute(kern, at: index, effectiveRange: nil) as? NSNumber)?.doubleValue ?? 0
+            padded.addAttribute(kern, value: NSNumber(value: current + Double(pad)), range: NSRange(location: index, length: 1))
+        }
+        for span in spans {
+            if span.location > 0 { widen(span.location - 1) }
+            widen(span.location + span.length - 1)
+        }
+        return padded
     }
 
     static func appendCode(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage,

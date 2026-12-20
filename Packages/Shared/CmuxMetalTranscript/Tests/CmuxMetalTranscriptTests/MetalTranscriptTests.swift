@@ -1,4 +1,5 @@
 import CmuxMetalTranscriptCore
+import CoreText
 import CryptoKit
 import Foundation
 import Testing
@@ -252,6 +253,25 @@ struct MetalTranscriptTests {
         #expect(!tool.plain.contains("Run tests"))
         // Its HTML keeps the reply's markup, as a browser's own copy does.
         #expect(tool.html?.contains("<strong>green</strong>") == true)
+    }
+
+    /// Inline code's chip takes room as CSS padding does: it sits between the spaces beside it, not over them
+    /// (verifier on bc01a06: Metal drew "Step[on]more" tight where React draws "Step on more" with room).
+    @Test func inlineCodeChipTakesItsOwnRoom() throws {
+        let fonts = TranscriptFonts(metrics: .mac)
+        let document = TranscriptDocument(metrics: .mac, fonts: fonts, width: 700)
+        document.setItems([TranscriptItem(id: "a", role: .assistant, kind: .text, text: Array("Step `on` more\n".utf8))])
+        let laid = document.laidBlock(0).block
+        #expect(laid.text == "Step on more")
+        let line = try #require(laid.lines.first)
+        let chip = try #require(laid.rects.first { $0.color == ColorRole.inlineCodeBackground.rawValue }).rect
+        var space = CGGlyph(0), character = UniChar(32), advance = CGSize.zero
+        #expect(CTFontGetGlyphsForCharacters(fonts.body, &character, &space, 1))
+        CTFontGetAdvancesForGlyphs(fonts.body, .horizontal, &space, &advance, 1)
+        let spaceBefore = line.origin.x + CTLineGetOffsetForStringIndex(line.line, 4, nil)
+        let spaceAfter = line.origin.x + CTLineGetOffsetForStringIndex(line.line, 7, nil)
+        #expect(chip.minX >= spaceBefore + advance.width - 0.5, "chip \(chip) over the space before it at \(spaceBefore)")
+        #expect(chip.maxX <= spaceAfter + 0.5, "chip \(chip) over the space after it at \(spaceAfter)")
     }
 
     /// A prompt is Markdown only when the web pane renders it as Markdown (promptMarkdown.ts): a typed prompt is drawn
