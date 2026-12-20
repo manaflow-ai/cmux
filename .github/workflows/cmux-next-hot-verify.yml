@@ -1129,6 +1129,10 @@ jobs:
             /scripts/ci/apt-no-service-restarts.sh
             /scripts/ci/ensure-system-chrome.sh
             /scripts/ci/pin-browser-test-font.sh
+            /webviews/scripts/visual-proof-daemon.ts
+            /webviews/scripts/visual-proof/
+            /webviews/scripts/ui-invariants/
+            /webviews/test/support/systemChrome.ts
             /.github/actions/ci-infra-lay
       - name: Drop the stalled trusted scripts clone
         if: ${{ steps.checkout-trusted.outcome == 'failure' }}
@@ -1224,6 +1228,16 @@ jobs:
             plan_args+=(--suite "$SUITES")
           fi
           python3 "$trusted/ui_proof_suites.py" "${plan_args[@]}" > "$RUNNER_TEMP/warm-web-plan.json"
+
+          # Overlay feat-cmux-next's trusted visual-proof daemon and invariant engine (after git diff & base
+          # worktree setup) so older PR branches get latest verifier fixes and PR code cannot tamper with its verifier.
+          trusted_wv="$GITHUB_WORKSPACE/.build/node-pin/webviews"
+          mkdir -p "$GITHUB_WORKSPACE/webviews/scripts" "$GITHUB_WORKSPACE/webviews/test/support"
+          cp "$trusted_wv/scripts/visual-proof-daemon.ts" "$GITHUB_WORKSPACE/webviews/scripts/visual-proof-daemon.ts"
+          rm -rf "$GITHUB_WORKSPACE/webviews/scripts/visual-proof" "$GITHUB_WORKSPACE/webviews/scripts/ui-invariants"
+          cp -R "$trusted_wv/scripts/visual-proof" "$GITHUB_WORKSPACE/webviews/scripts/visual-proof"
+          cp -R "$trusted_wv/scripts/ui-invariants" "$GITHUB_WORKSPACE/webviews/scripts/ui-invariants"
+          cp "$trusted_wv/test/support/systemChrome.ts" "$GITHUB_WORKSPACE/webviews/test/support/systemChrome.ts"
 
           mkdir -p "$RUNNER_TEMP/warm-web-artifact"
           rc=0

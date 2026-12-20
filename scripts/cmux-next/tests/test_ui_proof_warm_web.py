@@ -675,6 +675,18 @@ class TestHotVerifyWarmWebWorkflow(unittest.TestCase):
         self.assertIn("vars.CI_OVERFLOW_LINUX || 'cmux-linux'", cap["runs-on"])
         self.assertNotIn("secrets.", yaml.safe_dump(cap))
         self.assertIn("needs.target.outputs.warm_web == 'true'", cap["if"])
+        steps = {s.get("name"): s for s in cap["steps"]}
+        trusted_sparse = steps["Checkout trusted warm-web-daemon scripts"]["with"]["sparse-checkout"]
+        for expected in (
+            "/webviews/scripts/visual-proof-daemon.ts",
+            "/webviews/scripts/visual-proof/",
+            "/webviews/scripts/ui-invariants/",
+            "/webviews/test/support/systemChrome.ts",
+        ):
+            self.assertIn(expected, trusted_sparse)
+        cap_run = steps["Capture warm-web-daemon before/after proof"]["run"]
+        self.assertIn("$GITHUB_WORKSPACE/.build/node-pin/webviews", cap_run)
+        self.assertIn("visual-proof-daemon.ts", cap_run)
 
     def test_publish_handles_warm_web_and_preserves_privacy_and_record_gates(self) -> None:
         self.assertNotIn("publish-web-daemon", self.jobs)
