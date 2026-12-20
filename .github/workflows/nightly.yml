@@ -1,4 +1,5 @@
 name: Nightly macOS build
+# Leo, 2026-11-11: "aren't there things we can just be like 'ok just get this one in asap'".
 # Why: name.md
 run-name: >-
   ${{ inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', inputs.promote_nightly_next_sha)
@@ -511,7 +512,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: &a-app-token actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: &glaeda-app-with-2
+        with:
           app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-contents: read
@@ -641,7 +642,6 @@ jobs:
           sparse-checkout: |
             scripts/ci/promote-nightly-next.mjs
             scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
-            scripts/ci/nightly_next_train.py
             scripts/ci/signing-runner-claim.sh
             .github/release-surface.txt
             scripts/ci/nightly_next_fix_forward.py
@@ -829,9 +829,9 @@ jobs:
   # Why: jobs/build-nightly-ghostty-cli-helper.md
   build-nightly-ghostty-cli-helper:
     permissions: *publish-perms
-    needs: [decide, resolve-nightly-cmux-tui-client, resolve-nightly-ghostty-cli-helper, pick-nightly-build-runner]
+    needs: [decide, resolve-nightly-cmux-tui-client, resolve-nightly-ghostty-cli-helper]
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-ghostty-cli-helper.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true'"
-    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
+    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER != vars.CI_NIGHTLY_NEXT_DEDICATED_LABEL && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
     timeout-minutes: ${{ 30 }}
     env:
       NIGHTLY_FAST_BUILD: &same-nightly-fast-build-34 ${{ needs.decide.outputs.fast_build }}
@@ -1175,168 +1175,12 @@ jobs:
         with: *w-retry-2
       - *drop-mirror-borrowing-git-store
 
-  # Why: jobs/pick-nightly-build-runner.md
-  pick-nightly-build-runner:
-    needs: [runner-preflight, decide]
-    if: ${{ !cancelled() && needs.runner-preflight.result == 'success' && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && (needs.decide.outputs.one_job != 'true' || vars.NIGHTLY_NEXT_PREBUILD == 'on') }}
-    continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
-    runs-on: *nightly-control-runner
-    environment: *routing-env
-    timeout-minutes: ${{ 22 }}
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      dedicated: ${{ steps.pick.outputs.dedicated }}
-      trusted: ${{ steps.pick.outputs.trusted }}
-      owned: ${{ needs.decide.outputs.one_job != 'true' && (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.owned || '' }}
-      prebuild: ${{ needs.decide.outputs.one_job == 'true' && github.run_attempt == 1 && steps.pick.outputs.owned || '' }}
-      helper: ${{ needs.decide.outputs.one_job != 'true' && (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.helper || '' }}
-      blacksmith: ${{ steps.pick.outputs.blacksmith }}
-      attempt: ${{ steps.pick.outputs.attempt }}
-      rc_xl_builder: ${{ steps.rc-xl.outputs.xl_builder }}
-    steps:
-      - *github-token-for-git
-      - *bring-mirror-checkout-action
-      - &pub-tooling-from-mirror
-        name: Checkout publication tooling at the workflow commit (host git mirror)
-        id: mirror-1
-        if: &mirror-action-ready steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: ${{ github.sha }}
-          path: .publish-tooling
-          sparse: scripts
-      - name: Checkout the runner picker at the workflow commit
-        if: (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && steps.mirror-1.outputs.served != 'true'
-        uses: *a-checkout
-        timeout-minutes: 3
-        with: &publish-tooling-scripts-ci
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .publish-tooling
-          sparse-checkout: scripts/ci
-      - name: Use local cmux-infra scripts/ci (zero network)
-        if: github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')
-        timeout-minutes: 2
-        working-directory: .publish-tooling
-        shell: bash
-        env:
-          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: bash -e scripts/ci/nightly-steps/use-local-cmux-infra.sh
-      - name: Mint the owned-pool routing token
-        id: route-token
-        if: &shared-if-6 github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && (inputs.verify_xcode_27_2 || !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == ''))
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: *a-app-token
-        with: &glaeda-app-with
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
-      - &legacy-route-shared-1
-        name: Mint the routing token without the org permission
-        id: route-token-repo
-        if: steps.route-token.outcome == 'failure'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: *a-app-token
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-      - name: Take a CI pool token over the routing App (snapshot-read-token)
-        id: snapshot-read-token-pool
-        if: *shared-if-6
-        continue-on-error: true
-        timeout-minutes: 1
-        env: &nightly-env-dup-2
-          POOL_TOKENS: *pool-tokens
-          POOL_FLOOR: "1000"
-        run: *run-pick-pool-token
-      - name: Mint the CI read token
-        id: snapshot-read-token-mint
-        if: ${{ (github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && (inputs.verify_xcode_27_2 || !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == ''))) && steps.snapshot-read-token-pool.outputs.token == '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: *a-app-token
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-actions: read
-      - name: Routing read token (snapshot-read-token)
-        id: snapshot-read-token
-        if: *shared-if-6
-        env:
-          POOL: ${{ steps.snapshot-read-token-pool.outputs.token }}
-          MINT: ${{ steps.snapshot-read-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
-      - name: Mint the Intel RC xl-pick token
-        id: rc-route-token
-        if: startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && contains(needs.decide.outputs.compile_archs, 'x86_64') && vars.GLAEDA_ROUTE_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: *a-app-token
-        with: *glaeda-app-with
-      - name: Pick an idle xl builder for an Intel RC
-        id: rc-xl
-        if: steps.rc-route-token.outputs.token != ''
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ROUTE_TOKEN: ${{ steps.rc-route-token.outputs.token }}
-        run: python3 .publish-tooling/scripts/ci/nightly_build_runner.py rc-xl
-      - name: Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label
-        id: pick
-        if: github.ref == 'refs/heads/nightly-next'
-        continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
-        timeout-minutes: 4
-        env:
-          VERIFY_XCODE_27_2: ${{ inputs.verify_xcode_27_2 && needs.decide.outputs.build_only == 'true' }}
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ROUTE_TOKEN: ${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}
-          SNAPSHOT_TOKEN: ${{ steps.snapshot-read-token.outputs.token || github.token }}
-          NIGHTLY_ONLY_LABEL: ${{ vars.CI_NIGHTLY_ONLY_RUNNER }}
-          NIGHTLY_ONLY_BUILDER_LABEL: ${{ vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER }}
-          DEDICATED_LABEL: ${{ vars.CI_NIGHTLY_NEXT_DEDICATED_LABEL }}
-          TRUSTED_POOL: ${{ vars.CI_NIGHTLY_NEXT_TRUSTED_POOL }}
-          TRUSTED_RUNNER: ${{ vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER }}
-          OWNED_LABELS: ${{ format('{0} {1}', vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, vars.CI_SIDE_LANE_RUNNER) }}
-          CANDIDATE: ${{ vars.MACOS_RUNNER_26 }}
-          UNREAD_OWNED_FALLBACK: ${{ vars.CI_PR_POOL_OWNED == '1' && (vars.CI_OWNED_POOL_RESCUE || '1') != '0' && '1' || '' }}
-        run: python3 .publish-tooling/scripts/ci/nightly_build_runner.py
-      - name: Write the owned-pool watch marker
-        id: marker
-        if: steps.pick.outputs.owned != '' && (github.event_name != 'push' || github.run_attempt != 1)
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          OWNED: ${{ steps.pick.outputs.owned }}
-        run: bash -e .publish-tooling/scripts/ci/nightly-steps/pick-build-runner-watch-marker.sh
-      - name: Upload the owned-pool watch marker
-        id: upload-marker
-        if: steps.marker.outputs.path != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: *a-upload
-        with:
-          name: owned-pool-watch
-          path: ${{ steps.marker.outputs.path }}
-          retention-days: 1  # retention-class: handoff
-          overwrite: true
-      - name: Require the Xcode 27.2 route receipt
-        if: inputs.verify_xcode_27_2 && (steps.upload-marker.outcome != 'success' || !endsWith(steps.pick.outputs.owned, '-xcode-27.2'))
-        run: exit 1
   # Why: jobs/build-nightly-app.md
   build-nightly-app:
     permissions:
       contents: write
       actions: read
-    needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-build-runner]
+    needs: [decide, resolve-nightly-cmux-tui-client]
     concurrency:
       group: ${{ format('nightly-build-app-{0}', github.run_id) }}
       cancel-in-progress: false
@@ -1346,8 +1190,8 @@ jobs:
       cmux_tui_commit: ${{ steps.install_client.outputs.commit || steps.resume.outputs.cmux_tui_commit }}
       cmux_tui_key: ${{ steps.install_client.outputs.key }}
       browser_data_proven: ${{ steps.browser-data-proof.outcome == 'success' && 'true' || '' }}
-    if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true' && (!inputs.verify_xcode_27_2 || needs.pick-nightly-build-runner.result == 'success' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && github.run_attempt == 1 && endsWith(needs.pick-nightly-build-runner.outputs.owned, '-xcode-27.2'))"
-    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && needs.pick-nightly-build-runner.outputs.rc_xl_builder || inputs.verify_xcode_27_2 && needs.pick-nightly-build-runner.outputs.owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && (needs.pick-nightly-build-runner.outputs.trusted && fromJSON(needs.pick-nightly-build-runner.outputs.trusted) || needs.pick-nightly-build-runner.outputs.owned) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
+    if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true' && (!inputs.verify_xcode_27_2 || github.run_attempt == 1 && endsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, '-xcode-27.2'))"
+    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && vars.CI_NIGHTLY_ONLY_RUNNER || inputs.verify_xcode_27_2 && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && (vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER && fromJSON(vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER) || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || github.ref == 'refs/heads/nightly-next' && 'artifacts' || '' }}
     timeout-minutes: ${{ 150 }}
     env:
@@ -1371,7 +1215,9 @@ jobs:
         if: &same-if-51 (inputs.nightly_next_unsigned_run != '' || needs.decide.outputs.track == 'rc') && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        env: *nightly-env-dup-2
+        env:
+          POOL_TOKENS: *pool-tokens
+          POOL_FLOOR: "1000"
         run: *run-pick-pool-token
       - name: Mint the CI read token for the unsigned restore
         id: resume-read-token-mint
@@ -1516,7 +1362,16 @@ jobs:
           c="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           mkdir -p .github/actions/mirror-checkout
           git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x && echo "ready=true" >> "$GITHUB_OUTPUT"
-      - *pub-tooling-from-mirror
+      - name: Checkout publication tooling at the workflow commit (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse: scripts
       - name: Checkout publication tooling at the workflow commit
         if: (inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly') && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
@@ -2190,9 +2045,9 @@ jobs:
         run: python3 scripts/ci/background_build.py stop --state "$RUNNER_TEMP/nightly-helper-builds"
   # Why: jobs/build-nightly-remote-daemon.md
   build-nightly-remote-daemon:
-    needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-build-runner]
+    needs: [decide, resolve-nightly-cmux-tui-client]
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true' && needs.decide.outputs.build_only != 'true'"
-    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
+    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/nightly-next' && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER != vars.CI_NIGHTLY_NEXT_DEDICATED_LABEL && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
     permissions:
       contents: read
     timeout-minutes: 20
@@ -2351,7 +2206,7 @@ jobs:
       - *bring-mirror-checkout-action
       - name: Check out the build ref from the host's git mirror
         id: mirror
-        if: *mirror-action-ready
+        if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
@@ -2436,7 +2291,9 @@ jobs:
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
         continue-on-error: true
         timeout-minutes: 1
-        env: *nightly-env-dup-2
+        env:
+          POOL_TOKENS: *pool-tokens
+          POOL_FLOOR: "1000"
         run: *run-pick-pool-token
       - name: Mint the CI read token for the build-commit choice
         id: choose-read-token-mint
@@ -3878,8 +3735,21 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
-        with: *glaeda-app-with
-      - *legacy-route-shared-1
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
+      - name: Mint the routing token without the org permission
+        id: route-token-repo
+        if: steps.route-token.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-administration: read
       - name: Pick a drained owned Mac for the recovery jobs
         id: sign-owned
         if: github.repository == 'manaflow-ai/cmux' && vars.CI_SIGN_OWNED == '1' && vars.CI_PR_POOL_OWNED == '1' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'nightly-next'
@@ -4073,11 +3943,11 @@ jobs:
 
   # Why: jobs/verify-recovered-nightly-next.md
   verify-recovered-nightly-next:
-    needs: [decide, recover-nightly-next-notarization, find-nightly-next-recovery, pick-nightly-build-runner]
+    needs: [decide, recover-nightly-next-notarization, find-nightly-next-recovery]
     if: "!cancelled() && needs.recover-nightly-next-notarization.outputs.accepted == 'true'"
     permissions:
       contents: read
-    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.owned || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
+    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
     timeout-minutes: ${{ 40 }}
     env:
       STAPLED_APP_FALLBACK_ID: ${{ needs.recover-nightly-next-notarization.outputs.stapled_app_fallback_id }}
@@ -4255,7 +4125,11 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
-        with: *glaeda-app-with
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
       - name: Pick an idle owned session runner
         id: pick
         if: steps.mode.outputs.mode != 'off' && steps.mode.outputs.mode != 'invalid'
@@ -5539,7 +5413,16 @@ jobs:
     steps:
       - *github-token-for-git
       - *bring-mirror-checkout-action
-      - *pub-tooling-from-mirror
+      - name: Checkout publication tooling at the workflow commit (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse: scripts
       - &checkout-publish-tools
         name: Checkout publication tooling at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
@@ -6012,90 +5895,6 @@ jobs:
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: python3 scripts/ci/nightly_next_signer_admission.py release
 
-  # Why: jobs/pick-nightly-next-signer.md
-  pick-nightly-next-signer:
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-build, nightly-next-prebuild]
-    if: >-
-      !cancelled() && github.repository == 'manaflow-ai/cmux' &&
-      (vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') &&
-      github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' &&
-      needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' &&
-      needs.resolve-nightly-cmux-tui-client.result == 'success' &&
-      needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' &&
-      needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' &&
-      (needs.admit-nightly-next-source.result == 'skipped' ||
-        needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')
-    continue-on-error: true
-    environment: *routing-env
-    runs-on: *nightly-control-runner
-    timeout-minutes: 8
-    env:
-      GH_HTTP_DEADLINE_S: "90"
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      host: ${{ steps.pick.outputs.host }}
-      pin: ${{ steps.pick.outputs.pin }}
-      hedge_host: ${{ steps.pick.outputs.hedge_host }}
-      hedge_pin: ${{ steps.pick.outputs.hedge_pin }}
-      guest_pin: ${{ steps.pick.outputs.guest_pin }}
-      attempt: ${{ github.run_attempt }}
-    steps:
-      - *github-token-for-git
-      - *bring-mirror-checkout-action
-      - *pub-tooling-from-mirror
-      - name: Checkout pick tooling at the workflow commit
-        if: steps.mirror-1.outputs.served != 'true'
-        uses: *a-checkout
-        with: *publish-tooling-scripts-ci
-      - name: Take a CI pool token over the routing App (pick-spare-token)
-        id: pick-spare-token-pool
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
-        continue-on-error: true
-        timeout-minutes: 1
-        env: *nightly-env-dup-2
-        run: *run-pick-pool-token
-      - name: Mint a spare read token for the pick
-        id: pick-spare-token-mint
-        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next') && steps.pick-spare-token-pool.outputs.token == '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: *a-app-token
-        with: *glaeda-app-with-2
-      - name: Routing read token (pick-spare-token)
-        id: pick-spare-token
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
-        env:
-          POOL: ${{ steps.pick-spare-token-pool.outputs.token }}
-          MINT: ${{ steps.pick-spare-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
-      - name: Mint a live runner read token for the pick (pick-live-runners-token)
-        id: pick-live-runners-token
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: *a-app-token
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
-      - name: Pick an idle signer Mac, else the one whose build ends soonest
-        id: pick
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          NIGHTLY_NEXT_SIGNER_ORDER: ${{ vars.NIGHTLY_NEXT_SIGNER_ORDER }}
-          NIGHTLY_NEXT_SIGNER_EXCLUDE: ${{ vars.NIGHTLY_NEXT_SIGNER_EXCLUDE }}
-          NIGHTLY_NEXT_SIGNER_LOAD: ${{ vars.NIGHTLY_NEXT_SIGNER_LOAD }}
-          SPARE_READ_TOKEN: ${{ steps.pick-spare-token.outputs.token }}
-          LIVE_RUNNERS_TOKEN: ${{ steps.pick-live-runners-token.outputs.token }}
-          NIGHTLY_SIGNER_LABEL: mac-trusted-signing
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 .publish-tooling/scripts/ci/nightly_next_signer_pick.py
-
   # Why: jobs/nightly-next-pkg.md
   nightly-next-pkg:
     environment: release-next
@@ -6192,13 +5991,13 @@ jobs:
       - *lint-report
   # Why: jobs/nightly-next-one.md
   nightly-next-one:
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-next-signer, nightly-next-build, nightly-next-prebuild, nightly-next-one-presign]
+    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-build, nightly-next-prebuild, nightly-next-one-presign]
     if: "always() && !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true') && needs.nightly-next-build.result != 'cancelled' && needs.nightly-next-prebuild.result != 'cancelled' && needs.nightly-next-one-presign.result != 'failure'"
     environment: *decided-env
     concurrency:
-      group: ${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || format('nightly-next-one-{0}', github.run_id) }}
+      group: ${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', 'mac-trusted-signing' || github.run_id) || 'nightly-next-one-push') || format('nightly-next-one-{0}', github.run_id) }}
       cancel-in-progress: false
-    runs-on: &next-signer-runner ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && startsWith(needs.pick-nightly-next-signer.outputs.pin, '["mac-trusted-signing",') && fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'mac-trusted-signing' }}
+    runs-on: &next-signer-runner ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || startsWith('["mac-trusted-signing"]', '["mac-trusted-signing",') && fromJSON('["mac-trusted-signing"]') || 'mac-trusted-signing' }}
     timeout-minutes: 360
     permissions:
       contents: write
@@ -6320,7 +6119,16 @@ jobs:
           if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh
           else echo "Signing runner: no checkout yet; the claim gate holds the Mac, the publication-tooling claim runs the script"; fi
       - *bring-mirror-checkout-action
-      - *pub-tooling-from-mirror
+      - name: Checkout publication tooling at the workflow commit (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse: scripts
       - *checkout-publish-tools
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
@@ -6713,11 +6521,6 @@ jobs:
         if: *sign-fresh
         env: *nightly-env-dup-1
         run: ./scripts/ci/signing-keychain.sh create
-      - name: Ask main's nightly-next tick at notarization
-        if: github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && !env.LEFT_SLOT
-        continue-on-error: true
-        env: {GH_TOKEN: "${{ github.token }}", GH_BUDGET_WAIT_MAX_SECONDS: "0"}
-        run: bash .publish-tooling/scripts/ci/timeout.sh 60 gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
       - name: Start the nearest bases and the notes fetch (no key, no token)
         if: &same-if-36 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
         env: &bases-start-env
@@ -7151,9 +6954,9 @@ jobs:
   # Why: jobs/nightly-next-prebuild.md
   nightly-next-prebuild:
     environment: &routing-agent-environment ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
-    needs: &build-needs [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-build-runner]
+    needs: &build-needs [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
     if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER == 'off' && github.repository_owner == 'manaflow-ai' && needs.decide.outputs.track == 'nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
-    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || needs.pick-nightly-build-runner.outputs.prebuild || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
+    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -7359,7 +7162,7 @@ jobs:
     needs: *build-needs
     if: "!cancelled() && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && github.repository_owner == 'manaflow-ai' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     continue-on-error: true
-    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.prebuild || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
+    runs-on: ${{ (needs.decide.outputs.rc_dry_run == 'true') && github.repository_owner == 'manaflow-ai' && 'mac-std' || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -7408,8 +7211,8 @@ jobs:
 
   # Why: jobs/place-nightly-next-hedge.md
   place-nightly-next-hedge:
-    needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-next-signer, nightly-next-build]
-    if: "!cancelled() && vars.NIGHTLY_NEXT_HEDGE != 'off' && needs.nightly-next-build.result == 'skipped' && needs.pick-nightly-next-signer.result == 'success' && needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.hedge_pin != '' && needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
+    needs: [decide, resolve-nightly-cmux-tui-client, nightly-next-build]
+    if: "!cancelled() && vars.NIGHTLY_NEXT_HEDGE != 'off' && needs.nightly-next-build.result == 'skipped' && '[\"mac-trusted-signing\"]' != '' && needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
     continue-on-error: true
     runs-on: *need-secret-runner
     timeout-minutes: 50
@@ -7428,11 +7231,11 @@ jobs:
         env:
           POOL_TOKENS: *pool-tokens
           GITHUB_TOKEN: ${{ github.token }}
-          PICK: ${{ toJSON(needs.pick-nightly-next-signer.outputs) }}
+          PICK: '{"host":"mac-trusted-signing","pin":"[\"mac-trusted-signing\"]"}'
         run: python3 .publish-tooling/scripts/ci/nightly_next_hedge_place.py
   # Why: jobs/nightly-next-hedge.md
   nightly-next-hedge:
-    needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-next-signer, place-nightly-next-hedge]
+    needs: [decide, resolve-nightly-cmux-tui-client, place-nightly-next-hedge]
     if: "!cancelled() && vars.NIGHTLY_NEXT_HEDGE != 'off' && needs.place-nightly-next-hedge.result == 'success' && needs.place-nightly-next-hedge.outputs.pin != '' && needs.decide.outputs.track == 'nightly-next'"
     continue-on-error: true
     environment:
@@ -7516,7 +7319,7 @@ jobs:
 
   # Why: jobs/nightly-next-hedge-verdict.md
   nightly-next-hedge-verdict:
-    needs: [resolve-nightly-cmux-tui-client, pick-nightly-next-signer, nightly-next-one, place-nightly-next-hedge, nightly-next-hedge]
+    needs: [resolve-nightly-cmux-tui-client, nightly-next-one, place-nightly-next-hedge, nightly-next-hedge]
     if: "!cancelled() && needs.nightly-next-hedge.result != 'skipped' && needs.place-nightly-next-hedge.outputs.pin != ''"
     continue-on-error: true
     runs-on: *need-secret-runner
@@ -7533,7 +7336,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TIP_SHA: *build-sha
-          PRIMARY_HOST: ${{ needs.pick-nightly-next-signer.outputs.host }}
+          PRIMARY_HOST: ${{ 'mac-trusted-signing' }}
           PRIMARY_LEFT: ${{ needs.nightly-next-one.outputs.left }}
           PRIMARY_RESULT: ${{ needs.nightly-next-one.result }}
           HEDGE_HOST: ${{ needs.place-nightly-next-hedge.outputs.host }}
@@ -7661,7 +7464,7 @@ jobs:
         if: always()
         run: rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas" "$RUNNER_TEMP/nightly-next-deltas-handoff"
   nightly-next-deltas:
-    needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-next-signer, nightly-next-one, nightly-next-deltas-prebuild]
+    needs: [decide, resolve-nightly-cmux-tui-client, nightly-next-one, nightly-next-deltas-prebuild]
     if: "!cancelled() && needs.nightly-next-deltas-prebuild.outputs.handed == 'true'"
     continue-on-error: true
     environment: *decided-env
@@ -7745,61 +7548,6 @@ jobs:
         env:
           BUILD: ${{ needs.nightly-next-one.outputs.build }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-feed-check.sh"
-
-  # Why: jobs/wake-nightly-next-tick.md
-  wake-nightly-next-tick:
-    environment: *routing-env
-    needs: [decide, resolve-nightly-cmux-tui-client, nightly-next-one, early-nightly-webviews]
-    if: "always() && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.one_job == 'true' && (needs.nightly-next-one.result != 'skipped' || needs.early-nightly-webviews.outputs.red_sha != '')"
-    runs-on: *nightly-jit-runs-on
-    timeout-minutes: ${{ 70 }}
-    continue-on-error: true
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - *github-token-for-git
-      - uses: *a-checkout
-        timeout-minutes: 20
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/ci
-            scripts/cmux-next/lib
-      - &mint-dispatch-pools
-        name: Mint the CI pool's tokens
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
-          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
-          CI_POOL_PERMISSIONS: '{"actions":"write"}'
-        run: python3 scripts/ci/ci_pool_tokens.py
-      - &mint-dispatch-spare
-        name: Mint the dispatch's spare token
-        id: cmux-bot-token
-        if: vars.CMUX_BOT_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: *a-app-token
-        with: *bot-app-with-2
-      - *wait-through-github-api-rate-l
-      - name: Ask main's nightly-next tick
-        env: &dispatch-pools
-          GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
-          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }}
-        run: gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
-      - name: Retry the commit that left the slot unless nightly-next moved
-        if: "!cancelled() && needs.nightly-next-one.outputs.left_pending == 'true'"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
-          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }}
-          TIP_SHA: *same-tip-sha-12
-          REPOSITORY: ${{ github.repository }}
-          RETRY: *same-loop-retry-47
-        run: bash scripts/ci/nightly-steps/slot-left-retry.sh
 
   # Why: jobs/build-live-code-variant.md
   build-live-code-variant:
@@ -7917,7 +7665,7 @@ jobs:
 
   # Why: jobs/sign-live-code-variant.md
   sign-live-code-variant:
-    needs: [decide, pick-nightly-next-signer, build-live-code-variant, prepare-live-code-variant]
+    needs: [decide, build-live-code-variant, prepare-live-code-variant]
     if: "!cancelled() && needs.prepare-live-code-variant.outputs.app != ''"
     continue-on-error: true
     environment: *decided-env
@@ -8216,7 +7964,7 @@ jobs:
       - *bring-mirror-checkout-action
       - name: Checkout the CI scripts (host git mirror)
         id: mirror-1
-        if: *mirror-action-ready
+        if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
@@ -8227,8 +7975,21 @@ jobs:
         uses: *a-checkout
         timeout-minutes: 20
         with: *sparse-scripts-ci
-      - *mint-dispatch-pools
-      - *mint-dispatch-spare
+      - name: Mint the CI pool's tokens
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_PERMISSIONS: '{"actions":"write"}'
+        run: python3 scripts/ci/ci_pool_tokens.py
+      - name: Mint the dispatch's spare token
+        id: cmux-bot-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with: *bot-app-with-2
       - *wait-through-github-api-rate-l
       - name: Read the feed back before saying published
         id: readback
@@ -8260,7 +8021,10 @@ jobs:
         with: *w-retry-27
       - name: Ask for this build's post-publication run
         if: steps.readback.outputs.published == 'true'
-        env: *dispatch-pools
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }}
         run: bash -e scripts/ci/nightly-steps/dispatch-published-in.sh
 
   # Why: jobs/published-in.md
@@ -8284,7 +8048,7 @@ jobs:
       - *bring-mirror-checkout-action
       - name: Checkout the scripts at the build commit (host git mirror)
         id: mirror-1
-        if: *mirror-action-ready
+        if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
@@ -8347,7 +8111,7 @@ jobs:
       - *bring-mirror-checkout-action
       - name: Checkout the build commit (host git mirror)
         id: mirror-1
-        if: *mirror-action-ready
+        if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
@@ -8444,7 +8208,7 @@ jobs:
       - *bring-mirror-checkout-action
       - name: Checkout the build's CI scripts (host git mirror)
         id: mirror-1
-        if: *mirror-action-ready
+        if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
@@ -8461,7 +8225,7 @@ jobs:
           sparse-checkout: scripts/ci
       - name: Checkout the gh token wrapper at the workflow commit (host git mirror)
         id: mirror-2
-        if: *mirror-action-ready
+        if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
@@ -8547,7 +8311,7 @@ jobs:
       - *bring-mirror-checkout-action
       - name: Checkout the scripts and the media action at the workflow commit (host git mirror)
         id: mirror-1
-        if: *mirror-action-ready
+        if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
