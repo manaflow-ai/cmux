@@ -1,6 +1,6 @@
 ---
 name: cmux-computer-use
-description: "Drive macOS desktop apps and inspect the screen with cmux's built-in Computer Use (cu_* tools via cmux_exec)."
+description: "Drive desktop apps and inspect the screen with cmux's built-in Computer Use (cu_* tools via cmux_exec)."
 ---
 
 # cmux Computer Use

@@ -14,9 +14,13 @@ fn the_context_is_static_and_names_the_cli_and_guide() {
         ..Place::default()
     };
     let two = Place { terminal: "term_9".into(), ..Place::default() };
-    let text = text(&one);
-    assert_eq!(text, text(&two), "terminal SessionStart context must stay static across panes");
-    assert!(text.len() <= 350, "SessionStart context bloated: {} B\n{text}", text.len());
+    let rendered = text(&one);
+    assert_eq!(rendered, text(&two), "terminal SessionStart context must stay static across panes");
+    assert!(
+        rendered.len() <= 350,
+        "SessionStart context bloated: {} B\n{rendered}",
+        rendered.len()
+    );
     for needle in [
         "cmux: you run in a cmux terminal",
         "`current` names your own pane",
@@ -24,14 +28,17 @@ fn the_context_is_static_and_names_the_cli_and_guide() {
         "`cmux agent list`",
         "`cmux skill show`",
     ] {
-        assert!(text.contains(needle), "{needle}: {text}");
+        assert!(rendered.contains(needle), "{needle}: {rendered}");
     }
     for banned in ["session_1", "ws_1", "pane_1", "term_1", "Do not move", "SendMessage"] {
-        assert!(!text.contains(banned), "unexpected dynamic id or steer {banned:?}: {text}");
+        assert!(
+            !rendered.contains(banned),
+            "unexpected dynamic id or steer {banned:?}: {rendered}"
+        );
     }
-    let output = output(Some(&text));
+    let output = output(Some(&rendered));
     assert_eq!(output["hookSpecificOutput"]["hookEventName"], "SessionStart");
-    assert_eq!(output["hookSpecificOutput"]["additionalContext"], text.as_str());
+    assert_eq!(output["hookSpecificOutput"]["additionalContext"], rendered.as_str());
     assert_eq!(super::output(None), json!({}));
 }
 
@@ -75,7 +82,7 @@ fn w5q_the_context_says_cmux_without_cmux_tui_cli() {
     assert!(!alone.contains("CMUX_TUI_CLI"), "{alone}");
     assert!(alone.contains("`cmux skill show`"), "{alone}");
     assert!(alone.contains("`cmux agent list`"), "{alone}");
-    assert!(alone.contains("`cmux terminal NAME send"), "{alone}");
+    assert!(alone.contains("`cmux --json identify`"), "{alone}");
 }
 
 /// The operations of one whole read, in the order of [`read`].

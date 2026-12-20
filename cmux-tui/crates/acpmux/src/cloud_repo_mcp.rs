@@ -34,11 +34,11 @@ pub const REPO_WAIT_GITHUB_ACTION: &str = "cloud.repo.wait_github";
 /// same text opens every chat (the cached prompt prefix, `tools_mcp::INSTRUCTIONS_IN_PROMPT_ENV`).
 /// Leo, 2026-11-25, on an empty folder's chat that said nothing comes back to the Mac: "and then
 /// like on an empty folder cloud whatever im not sure".
-pub const INSTRUCTIONS: &str = "cmux Cloud Linux virtual machine: a projected Mac folder syncs back \
-to the Mac; a VM-local folder (cloned repo, or empty when the chat started with none) persists \
-until the machine is deleted and is not copied to the Mac (push work to GitHub). Call this_folder \
-to inspect the working folder, and list_repos / add_repo to attach repositories (needs_github \
-retries after Connect GitHub).";
+pub const INSTRUCTIONS: &str = "cmux Cloud Linux virtual machine: a Mac folder is projected (empty \
+or not, a git repository or not) and returns via Bring Back; a VM-local folder (cloned repo, or \
+empty when the chat started with none) persists until the machine is deleted and is not copied to \
+the Mac (push work to GitHub). To check which case applies, call this_folder; use list_repos / \
+add_repo to attach repositories (needs_github retries after Connect GitHub).";
 
 /// Cloud machines carry the same image marker used by acpmux host updates.
 pub fn is_cloud_machine() -> bool {
