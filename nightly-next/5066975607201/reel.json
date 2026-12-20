@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "build": "5066975607201",
+  "notes": "notes/5066975607201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87402,
+      "title": "perf(webviews): speed up MCP/tool parsing, losesNumbers, relay envelope, paste marks, and sessionSummary (Wave #57)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87402/hv-6b9eeb8e00fd-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87404,
+      "title": "perf(tests): speed up 9 repo-owned test suites + exact-class setUpClass guard (Script Wave 42)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87398,
+      "title": "perf(scripts,tests): speed up check-app-store-rules.py (5.37x) + 9 repo-owned test suites (48.49s -> 16.69s, 2.90x)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87289,
+      "title": "build(diff-sidecar,cmux-cloud-client,cmux-next-ios,cmux-hop-relay,cmux-projection): gate codegen/nfs/server stacks and trim unused default deps",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87289/hv-fc69687cd5bc-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87397,
+      "title": "perf(webviews): speed up backgroundTurns, incomingMessage, nextStepAsk, valueTree, laneReport, and newTabModel (wave 56)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87397/hv-852861b0c55a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87395,
+      "title": "perf(webviews): speed up messageRefs, sentVideos, toolFailure, markdownCut, thoughts, and inlineMedia (wave 55)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87395/hv-ca9d58d70c02-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87358,
+      "title": "perf(webviews): speed up stats shape, headerState, chatDisplay, feed/editor/settings equality (Wave #45)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87358/hv-e83ef6d1c868-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87393,
+      "title": "perf(webviews): speed up agentText, changes/model, diff-languages/detect, fileKinds, viewed-files, and commandActions (wave 54)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87394,
+      "title": "perf(tests): parallelize 9 repo-owned test suites via guarded fork pools (Script Wave 40)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87391,
+      "title": "perf(rust): wave 32 — trim cmux-sidebar ratatui/crossterm, layer cmux-vault-e2e crypto, trim chrono & futures-util",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87391/hv-277ba3b91c58-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87386,
+      "title": "perf(tests): speed up 8 repo-owned test suites + known_red prefilter (43.69s -> 14.53s, 3.01x)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87385,
+      "title": "perf(webviews): speed up diff-language, importHunks, file-filter, file-tree-stats, hunkSummaries, and diff find (wave 53)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87261,
+      "title": "fix(webviews): compact scroll rail context menu and dismiss preview card on open",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87261/hv-0211224c9d54-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87383,
+      "title": "perf(webviews): speed up backgroundTaskOutput, lineDiff, stripAnsi, lineCount, fileResults, and linkDisplay (wave 52)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87233,
+      "title": "perf(rust): consolidate 232 integration test binaries into 13 across 7 crates (2.5x faster clippy, 2.3x faster test build)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87233/hv-11a7991e6bfa-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
