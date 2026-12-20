@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 import Testing
 @testable import CmuxMobileAgentChat
 
@@ -22,6 +23,21 @@ import Testing
         #expect(same(glyph.sendGap, 7))
         #expect(same(glyph.cardRadius, 23))
         #expect(same(glyph.attachmentRadius, 11))
+    }
+
+    /// The bar keeps its default height at every standard text size (it grew to 50 to 58 pt above
+    /// Large); only accessibility sizes grow it.
+    @Test(arguments: [DynamicTypeSize.xSmall, .large, .xLarge, .xxLarge, .xxxLarge])
+    func standardSizesKeepTheDefaultBar(size: DynamicTypeSize) {
+        let glyph = ComposerGlyphs(typeSize: size, scaled: 1.35)
+        #expect(same(glyph.circle, 32))
+        #expect(same(glyph.target + 2 * ChatComposerMetrics.edge, ChatComposerMetrics.restHeight))
+    }
+
+    @Test func accessibilitySizesGrowTheBar() {
+        let glyph = ComposerGlyphs(typeSize: .accessibility3, scaled: 1.6)
+        #expect(glyph.circle > 32)
+        #expect(glyph.target > ChatComposerMetrics.target)
     }
 
     /// Equal to a hundredth of a point: the simulator run reported "23.0 == 23.0" failing on exact

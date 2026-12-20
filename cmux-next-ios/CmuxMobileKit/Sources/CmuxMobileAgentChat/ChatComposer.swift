@@ -80,9 +80,9 @@ struct ChatComposer: View {
     /// Accessibility sizes put a slash command's description under its name.
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var appearance
-    /// The controls' glyphs grow with the text, a little (``ComposerGlyphs``).
+    /// The controls' glyphs grow with the text at accessibility sizes only (``ComposerGlyphs``).
     @ScaledMetric(relativeTo: .body) private var glyphScale: CGFloat = 1
-    private var glyph: ComposerGlyphs { ComposerGlyphs(scale: glyphScale) }
+    private var glyph: ComposerGlyphs { ComposerGlyphs(typeSize: dynamicTypeSize, scaled: glyphScale) }
     /// The capsule at rest: the controls' row (44 pt, more at large text sizes) plus its edges.
     private var restHeight: CGFloat { glyph.target + 2 * ChatComposerMetrics.edge }
 
@@ -1149,6 +1149,14 @@ struct ComposerGlyphs {
     let plus: CGFloat
     /// The factor itself, for marks drawn beside text (the picker's brand mark).
     let scale: CGFloat
+
+    /// The glyphs for a text size: the default ones up to the largest standard size, growing only
+    /// at accessibility sizes. Aziz, 2026-12-19: "why did the composer bar become fatter?": with
+    /// growth from every size above Large, a phone at a larger standard text size drew a 50 to 58
+    /// pt capsule instead of the 46 pt one.
+    init(typeSize: DynamicTypeSize, scaled: CGFloat) {
+        self.init(scale: typeSize.isAccessibilitySize ? scaled : 1)
+    }
 
     init(scale: CGFloat) {
         let factor = min(max(scale, 1), 1.4)
