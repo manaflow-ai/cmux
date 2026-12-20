@@ -73,18 +73,22 @@ fn control_with_message(h: &mut Harness, action: &str, message: Option<String>) 
     }
 }
 
-fn complete(h: &mut Harness, reason: &str) {
+fn append_completion(h: &mut Harness, reason: &str, words: &str) {
     h.agents.append_events(
         "child",
         vec![
             json!({"dir":"mux","kind":"turn_started","msg":{}}),
             update(
                 "agent_message_chunk",
-                json!({"content":{"type":"text","text":"only the side should see this result"}}),
+                json!({"content":{"type":"text","text":words}}),
             ),
             json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":reason}}),
         ],
     );
+}
+
+fn complete(h: &mut Harness, reason: &str) {
+    append_completion(h, reason, "only the side should see this result");
     h.brain
         .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
 }
@@ -651,16 +655,57 @@ fn a_natural_wake_then_a_quiet_ack_still_completes_the_side_result() {
 fn a_natural_wake_then_a_host_restart_before_the_quiet_reply_retains_the_result() {
     natural_wake("reload");
 }
+#[test]
+fn a_natural_wake_while_disconnected_keeps_the_side_reply() {
+    natural_wake("disconnected");
+}
+
+#[test]
+fn a_natural_wake_missed_until_the_wait_tick_keeps_the_side_reply() {
+    natural_wake("missed");
+}
+
+#[test]
+fn a_continuation_ending_with_no_reply_keeps_the_real_answer() {
+    natural_wake("no_reply");
+}
+
+fn reload_after_wake(mut h: Harness) -> Harness {
+    let history = h
+        .agents
+        .inner
+        .lock()
+        .unwrap()
+        .events
+        .get("child")
+        .unwrap()
+        .clone();
+    h = restart_child_harness(h);
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .events
+        .insert("child".into(), history);
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("idle")])));
+    h.connect_home();
+    h
+}
+
 fn natural_wake(followup: &'static str) {
     let script: Script = Box::new(move |turn, blocks| {
         if serde_json::to_string(blocks)
             .unwrap()
             .contains("CEDAR followup for Elm")
         {
+            if followup == "no_reply" {
+                return no_reply()(turn, blocks);
+            }
             if matches!(followup, "empty" | "reload") {
                 return silent()(turn, blocks);
             }
-            if followup == "ack" {
+            if matches!(followup, "ack" | "disconnected" | "missed") {
                 return vec![
                     json!({"dir":"mux","kind":"user_message","msg":{"promptId":"optchat-fyi:a1:12"}}),
                     json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"optchat-fyi:a1:12"}}),
@@ -675,6 +720,10 @@ fn natural_wake(followup: &'static str) {
         extra_run(true)(turn, blocks)
     });
     let mut h = paused_with(false, script);
+    let time = std::sync::Arc::new(std::sync::Mutex::new(1_800_000_000_000u64));
+    let clock = time.clone();
+    h.brain
+        .set_clock(std::sync::Arc::new(move || *clock.lock().unwrap()));
     h.agents.inner.lock().unwrap().steering = true;
     h.agents.hold(true);
     h.connect();
@@ -708,37 +757,35 @@ fn natural_wake(followup: &'static str) {
     assert_eq!(sub.report_run.as_ref().unwrap().0, SIDE);
     control_with_message(&mut h, "restart", Some("CEDAR followup for Elm".into()));
     h.agents.append_events("child", vec![process("exited")]);
-    h.brain
-        .step(Input::from(AgentEvent::SessionChanged(session("running"))));
-    complete(&mut h, "end_turn");
+    if matches!(followup, "disconnected" | "missed") {
+        append_completion(&mut h, "end_turn", "only the side should see this result");
+        if followup == "disconnected" {
+            h = reload_after_wake(h);
+        } else {
+            *time.lock().unwrap() += 11 * 60 * 1000;
+            h.brain.step(Input::SubTick);
+        }
+    } else {
+        h.brain
+            .step(Input::from(AgentEvent::SessionChanged(session("running"))));
+        complete(&mut h, "end_turn");
+    }
     let tasks = prompts(&h);
-    assert_eq!(tasks.len(), 2, "{tasks:?}");
-    assert!(tasks[1].contains("CEDAR") && !tasks[1].contains("BASALT"));
+    assert_eq!(
+        tasks.len(),
+        if followup == "disconnected" { 1 } else { 2 },
+        "{tasks:?}"
+    );
+    assert!(tasks.last().unwrap().contains("CEDAR") && !tasks.last().unwrap().contains("BASALT"));
     let sub = h.brain.state().sub("a1").unwrap().1;
     assert_eq!(sub.report_run.as_ref().map(|r| r.0.as_str()), Some(SIDE));
     assert_eq!(sub.answers, vec![other.id.clone()]);
     if followup == "substantive" {
-        complete(&mut h, "end_turn");
-    } else if followup == "reload" {
-        let history = h
-            .agents
-            .inner
-            .lock()
-            .unwrap()
-            .events
-            .get("child")
-            .unwrap()
-            .clone();
-        h = restart_child_harness(h);
-        h.agents
-            .inner
-            .lock()
-            .unwrap()
-            .events
-            .insert("child".into(), history);
+        append_completion(&mut h, "end_turn", "only the side gets fresh completion");
         h.brain
-            .step(Input::from(AgentEvent::Up(vec![session("idle")])));
-        h.connect_home();
+            .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    } else if followup == "reload" {
+        h = reload_after_wake(h);
     } else {
         h.brain
             .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
@@ -762,7 +809,11 @@ fn natural_wake(followup: &'static str) {
         owner.run_steps.iter().any(|(chat, _, step)| chat == SIDE
             && serde_json::to_string(step)
                 .unwrap()
-                .contains("only the side")),
+                .contains(if followup == "substantive" {
+                    "fresh completion"
+                } else {
+                    "only the side should see this result"
+                })),
         "{:?}",
         owner.run_steps
     );

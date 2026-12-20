@@ -1280,7 +1280,7 @@ impl Brain {
     /// (its harness went away with it, or an end held in its inbox passed its
     /// deadline unread), or it still waits after [`WAIT_SURFACE_AFTER`], its
     /// report reaches the Chief now, once.
-    fn check_waiting(&mut self, id: &str, session: &str, now: u64) {
+    pub(super) fn check_waiting(&mut self, id: &str, session: &str, now: u64) {
         let Some((floor, before, since)) = self
             .state
             .sub(id)
@@ -1303,6 +1303,9 @@ impl Brain {
                 return;
             }
         };
+        if self.finish_sub_events(id, floor, &events) {
+            return;
+        }
         let background = super::children::background_after(&before, &events);
         // An end acpmux holds in its inbox is a wake on its way, until its deadline.
         let held = super::children::held_wake_due(&events)

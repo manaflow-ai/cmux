@@ -1434,10 +1434,22 @@ impl Brain {
                 return;
             }
         };
-        let (mut replies, mut last_end, cancelled) = ended_replies(&events);
-        let goal = super::children::has_goal(&events);
+        self.finish_sub_events(id, floor, &events);
+    }
+
+    /// Reconnect and the wait tick may see an entire run without ever
+    /// receiving its Running notification. Use that same event snapshot
+    /// for its final words and its background state.
+    pub(super) fn finish_sub_events(
+        &mut self,
+        id: &str,
+        floor: u64,
+        events: &[AcpmuxEvent],
+    ) -> bool {
+        let (mut replies, mut last_end, cancelled) = ended_replies(events);
+        let goal = super::children::has_goal(events);
         if goal
-            && let Some((seq, reply)) = super::children::last_background_reply(&events)
+            && let Some((seq, reply)) = super::children::last_background_reply(events)
             && last_end.is_none_or(|end| seq > end)
         {
             replies.push(reply);
@@ -1445,18 +1457,24 @@ impl Brain {
         }
         // Idle before its prompt started (a new session is ready first); the
         // tick settles one that stays idle with no turn end (#7).
-        let Some(last_end) = last_end else { return };
+        let Some(last_end) = last_end else {
+            return false;
+        };
+        if replies.is_empty() && !cancelled && self.state.sub(id).is_some_and(|(_, s)| s.waiting())
+        {
+            return false;
+        }
         // A cut turn with a newer prompt queued behind it (a Chief restart cut
         // the turn, then a tell reopened the session): the next turn ends
         // the run, not this one.
-        if cancelled && super::children::prompt_after(&events, last_end) {
-            return;
+        if cancelled && super::children::prompt_after(events, last_end) {
+            return true;
         }
         // Codex under its goal ends a turn and starts the next by itself
         // while the goal is active: that idle is not its end. One quiet for
         // QUIET_AFTER since reports after all.
         if !cancelled
-            && super::children::goal_goes_on(&events, self.now(), super::control::QUIET_AFTER)
+            && super::children::goal_goes_on(events, self.now(), super::control::QUIET_AFTER)
         {
             if let Some(sub) = self.state.sub_mut(id)
                 && !sub.goal_held
@@ -1465,17 +1483,17 @@ impl Brain {
                 self.save();
                 self.trace.emit("subagent.goal_goes_on", json!({"id": id}));
             }
-            return;
+            return true;
         }
         if let Some(sub) = self.state.sub_mut(id) {
             sub.goal_held = false;
         }
-        self.trace_sub_events(id, &events, floor);
+        self.trace_sub_events(id, events, floor);
         let report = report_of(&replies, cancelled);
         // Its background work still pending now: each such task wakes it
         // again with a notice when it ends.
         let background = self.state.sub(id).map_or_else(Vec::new, |(_, s)| {
-            super::children::background_after(&s.background, &events)
+            super::children::background_after(&s.background, events)
         });
         // Under the goal it ended its last run only with its task done, so a
         // run that only acpmux notices started (its own background command
@@ -1487,24 +1505,24 @@ impl Brain {
             .state
             .sub(id)
             .is_some_and(|(_, s)| s.goal && s.reopened && s.waiting_ms == 0);
-        if !cancelled && after_report && super::children::notice_only(&events) {
+        if !cancelled && after_report && super::children::notice_only(events) {
             (self.log)(&format!(
                 "subagent {id}: a notice turn after its report, passed on quietly"
             ));
             self.trace.emit("subagent.notice_quiet", json!({"id": id}));
-            self.sub_done(id, report, true, Some(last_end), Some(&events));
+            self.sub_done(id, report, true, Some(last_end), Some(events));
             if let Some(sub) = self.state.sub_mut(id) {
                 sub.background = background;
             }
             self.save();
-            return;
+            return true;
         }
         // It ended this run only to wait on work it started (a fleet step, a
         // CI wait, a monitor), which wakes it again: its words reach the
         // Chief quietly, with no turn and no outcome owed (Nov 12-18: 51% of
         // Chief turns had nothing else to wake them). Its next run reports.
         // An end its inbox holds (`mux` `inbox`) wakes it too, at that hold's deadline.
-        let pending = !background.is_empty() || super::children::held_wake_due(&events).is_some();
+        let pending = !background.is_empty() || super::children::held_wake_due(events).is_some();
         let waits = !cancelled && pending && crate::sub_watch::waits(&report);
         if waits {
             (self.log)(&format!(
@@ -1524,9 +1542,10 @@ impl Brain {
             report,
             cancelled || waits,
             Some(last_end),
-            Some(&events),
+            Some(events),
             waits,
         );
+        true
     }
 
     /// A cancel is already the user-visible outcome. Late idle/close events
@@ -1654,9 +1673,11 @@ impl Brain {
             && !stopped
             && let Some(sub) = self.state.sub_mut(id)
         {
-            sub.continuation_result
-                .take()
-                .filter(|_| ack || report.trim().is_empty() || report.trim() == NO_REPLY_TEXT)
+            sub.continuation_result.take().filter(|_| {
+                ack || report.trim().is_empty()
+                    || report.trim() == NO_REPLY_TEXT
+                    || crate::membership::is_no_reply(&report)
+            })
         } else {
             None
         };
@@ -3525,6 +3546,31 @@ impl Brain {
                         None,
                     ),
                 },
+            }
+        }
+        // A waiting child may have resumed and finished between links.
+        // Recover its result before any other conversation can reuse it.
+        let now = self.now();
+        let mut waiting: std::collections::HashMap<_, _> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| {
+                s.waiting()
+                    && !s.paused
+                    && s.daemon.as_deref().is_none_or(|d| self.is_this_daemon(d))
+            })
+            .filter_map(|s| Some((s.session_id.clone()?, s.id.clone())))
+            .collect();
+        for session in sessions {
+            if waiting.is_empty() {
+                break;
+            }
+            if matches!(session.status, SessionStatus::Ready | SessionStatus::Idle)
+                && let Some(id) = waiting.remove(&session.session_id)
+            {
+                self.check_waiting(&id, &session.session_id, now);
             }
         }
         let spawns: Vec<String> = self.state.spawns.keys().cloned().collect();
