@@ -502,19 +502,27 @@ struct ChatComposer: View {
     // MARK: The folder (before the first message)
 
     /// The folder chip above the card, as the inline composer's: the folder the first message starts
-    /// in; its menu lists the Mac's recent folders, then Browse Folders… for any other one. Its own
-    /// view (`ChatFolderMenu`'s values), so typing never rebuilds an open menu.
+    /// in; its menu lists the Mac's recent folders, then Browse Folders… for any other one. Read
+    /// through a `MenuSnapshot`: the recent folders reorder as the Mac's agents work, which re-runs
+    /// only the reader behind the chip, never the card or an open menu.
     private var folderRow: some View {
-        let choices = AgentSessionDirectory.shared.folderChoices?(store.summary.macID, store.summary.macName)
+        let store = store
+        let macID = store.summary.macID
+        let macName = store.summary.macName
         return HStack {
-            ChatFolderChip(store: store, current: store.newChatFolder ?? "", recent: choices?.recent ?? [],
-                           browses: choices?.browser != nil, browsing: $browsingFolders)
-                .equatable()
+            MenuSnapshotHost(same: ChatFolderChipModel.same, read: {
+                let choices = AgentSessionDirectory.shared.folderChoices?(macID, macName)
+                return ChatFolderChipModel(current: store.newChatFolder ?? "", recent: choices?.recent ?? [],
+                                           browses: choices?.browser != nil)
+            }) { model, _ in
+                ChatFolderChip(store: store, model: model, browsing: $browsingFolders)
+                    .equatable()
+            }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, ChatComposerMetrics.sideMargin(keyboardUp: focus.wrappedValue) + 4)
         .sheet(isPresented: $browsingFolders) {
-            if let browser = choices?.browser {
+            if let browser = AgentSessionDirectory.shared.folderChoices?(macID, macName)?.browser {
                 browser { path in
                     browsingFolders = false
                     store.chooseFolder(path)
@@ -1089,9 +1097,10 @@ struct AttachmentThumb: View {
             if attachment.kind == .image {
                 photo
             } else {
-                ComposerFileChip(name: attachment.name, byteCount: attachment.data?.count ?? attachment.byteCount, remove: remove)
-                    // Its upload over the whole chip, the kind tile and name still readable under it.
-                    .attachmentUpload(upload, cornerRadius: ComposerFileChip.corner, blursContent: false, cancel: cancel, retry: retry)
+                // Its upload on the kind tile (a ring in its place) and in the caption; the name and
+                // the remove button stay, so a failed upload can still be removed.
+                ComposerFileChip(name: attachment.name, byteCount: attachment.byteCount ?? attachment.data?.count, remove: remove,
+                                 upload: upload, cancel: cancel, retry: retry)
                     .contentShape(.rect(cornerRadius: ComposerFileChip.corner, style: .continuous))
                     .onTapGesture { open?() }
             }
@@ -1437,15 +1446,29 @@ struct ChatPickerMenu: View, Equatable {
 /// The chat's folder chip before its first message (`ChatComposer.folderRow`): the folder it starts
 /// in; its menu lists the Mac's recent folders, then Browse Folders… for any other one. Equal to
 /// another for the same chat and values, so typing leaves an open menu as it is.
+/// What the chat's folder chip lists (`ChatComposer.folderRow`).
+struct ChatFolderChipModel: Equatable {
+    var current: String
+    var recent: [String]
+    var browses: Bool
+
+    /// The same menu: the recent folders in any order (agents at work reorder them).
+    static func same(_ a: Self, _ b: Self) -> Bool {
+        a.current == b.current && a.browses == b.browses && a.recent.sameMembers(as: b.recent)
+    }
+}
+
 struct ChatFolderChip: View, Equatable {
     let store: AgentChatStore
-    let current: String
-    let recent: [String]
-    let browses: Bool
+    let model: ChatFolderChipModel
     @Binding var browsing: Bool
 
+    private var current: String { model.current }
+    private var recent: [String] { model.recent }
+    private var browses: Bool { model.browses }
+
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.store === rhs.store && lhs.current == rhs.current && lhs.recent == rhs.recent && lhs.browses == rhs.browses
+        lhs.store === rhs.store && lhs.model == rhs.model
     }
 
     var body: some View {

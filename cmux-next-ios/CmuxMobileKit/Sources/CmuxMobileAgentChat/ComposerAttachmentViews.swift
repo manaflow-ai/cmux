@@ -1,5 +1,7 @@
 #if os(iOS)
+import CmuxMobileArtifacts
 import CmuxMobileDesign
+import CmuxMobileTransport
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -145,28 +147,45 @@ public struct ComposerFileChip: View {
     let byteCount: Int?
     let disabled: Bool
     let remove: (() -> Void)?
+    /// Its upload to the Mac (the chat composer's, ``AttachmentUploads``): the ring takes the kind
+    /// tile's place and the caption says how far it got; the name and remove button stay.
+    let upload: AttachmentUploadPhase?
+    let cancel: () -> Void
+    let retry: () -> Void
 
-    public init(name: String, byteCount: Int?, disabled: Bool = false, remove: (() -> Void)? = nil) {
+    public init(name: String, byteCount: Int?, disabled: Bool = false, remove: (() -> Void)? = nil,
+                upload: AttachmentUploadPhase? = nil, cancel: @escaping () -> Void = {}, retry: @escaping () -> Void = {}) {
         self.name = name
         self.byteCount = byteCount
         self.disabled = disabled
         self.remove = remove
+        self.upload = upload
+        self.cancel = cancel
+        self.retry = retry
+    }
+
+    private var failed: Bool {
+        if case .failed = upload { true } else { false }
     }
 
     public var body: some View {
         let kind = ComposerFileKind(name: name)
         HStack(spacing: 10) {
             ComposerFileTile(kind: kind)
+                .attachmentUpload(upload, cornerRadius: 8, blursContent: false, cancel: cancel, retry: retry)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)
                     .font(theme.type.meta.weight(.semibold))
                     .foregroundStyle(theme.colors.label.color)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(verbatim: ComposerFileKind.caption(kind: kind, byteCount: byteCount))
-                    .font(.caption2)
-                    .foregroundStyle(theme.colors.label2.color)
+                // One line in every phase: the chip's size never changes.
+                Text(verbatim: AttachmentUploadText.detail(upload, byteCount: byteCount)
+                    ?? ComposerFileKind.caption(kind: kind, byteCount: byteCount))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(failed ? AnyShapeStyle(Color.red) : AnyShapeStyle(theme.colors.label2.color))
                     .lineLimit(1)
+                    .contentTransition(.numericText())
             }
             .frame(maxWidth: 140, alignment: .leading)
             if let remove {

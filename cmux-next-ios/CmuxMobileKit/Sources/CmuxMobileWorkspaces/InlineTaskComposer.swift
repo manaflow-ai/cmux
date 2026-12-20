@@ -144,6 +144,8 @@ struct InlineTaskComposer: View {
                 if focused == now, !picking, expanded != now { expanded = now }
             }
         }
+        // Torn down while open (the page went away): a held default doesn't stay in the draft.
+        .onDisappear { releaseHeldFolder() }
         .onChange(of: picking) { _, now in
             if !now, expanded { focused = true }
         }
@@ -159,7 +161,9 @@ struct InlineTaskComposer: View {
         }
         // The Mac's agents, once the composer opens (each Mac its own; a switch reloads).
         .task(id: expanded ? mac?.id : nil) {
-            guard expanded, mac != nil else { releaseHeldFolder(); return }
+            // A held default is one Mac's: let it go before holding this Mac's.
+            releaseHeldFolder()
+            guard expanded, mac != nil else { return }
             holdDefaultFolder()
             await loadCatalog()
             // A Mac that couldn't answer is asked again by itself while the composer is open, with
@@ -450,7 +454,17 @@ struct InlineTaskComposer: View {
         actions.effort.run = { level in if let harness = shownHarness { setEffort(level, harness) } }
         actions.chooseMac.run = { creator.taskDraft.chooseMac($0) }
         actions.chooseFolder.run = { path in
-            if let mac { creator.taskDraft.chooseFolder(path, on: mac.id) }
+            guard let mac else { return }
+            // The person's own pick: no longer a held default.
+            heldFolder = nil
+            if creator.taskDraft.macID == nil || creator.taskDraft.macID == mac.id {
+                // The Mac shown is the draft's: naming it keeps the agent, model and effort picked
+                // (`chooseFolder` treats a nil Mac as a switch and clears them).
+                creator.taskDraft.macID = mac.id
+                creator.taskDraft.directory = path
+            } else {
+                creator.taskDraft.chooseFolder(path, on: mac.id)
+            }
         }
         actions.browse.run = { _ in
             if let mac { creator.folders.browse(macID: mac.id, macName: sameNames.displayName(mac), choosing: true) }
@@ -604,11 +618,18 @@ struct InlineTaskComposer: View {
             return pick
         }
         let where_ = creator.taskMac(for: task).map { sameNames.displayName($0) }
+        // The task starts in the held default (`task` keeps it), but the setup remembered for the
+        // next task keeps no folder nobody picked.
+        let held = heldFolder.flatMap { creator.taskDraft.directory == $0 ? $0 : nil }
+        if held != nil { creator.taskDraft.directory = nil }
         let made = creator.startTask(task)
         guard !made.isEmpty else {
+            // Not started: the draft stays open on the folder its chip shows.
+            if let held, creator.taskDraft.directory == nil { creator.taskDraft.directory = held }
             fail(creator.taskBlocker(task)?.message ?? "Couldn't start the task.")
             return
         }
+        heldFolder = nil
         theme.haptics.impactLight()
         failure = nil
         // The keyboard goes first; `onChange(of: focused)` collapses the card on the next turn, so
