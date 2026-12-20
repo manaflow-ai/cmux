@@ -1,3 +1,4 @@
+#if canImport(SystemConfiguration)
 @testable import CmuxNextCompat
 import Testing
 
@@ -64,3 +65,4 @@ struct MacNameCaptureTests {
         #expect(MacName.linkDeviceName(host: "") == "cmux-mac")
     }
 }
+#endif
