@@ -169,6 +169,38 @@ fn workspace_create_runs_its_first_terminal_in_the_given_folder_and_command() {
     assert_eq!(json_error(&refused)["code"], "validation.invalid", "{refused:?}");
 }
 
+/// The Mac opens a surface stream when a tab first appears. Reading the
+/// saved screen through the CLI alone misses a refusal on this path.
+fn check_late_attach(server: &HeadlessServer, terminal: &str, marker: &str) {
+    use base64::Engine as _;
+
+    let tree = raw_json(server, serde_json::json!({"id": "tree", "cmd": "list-workspaces"}));
+    let tab = tree["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|workspace| &workspace["screens"][0]["panes"][0]["tabs"][0])
+        .find(|tab| tab["content_resource_id"] == terminal)
+        .expect("kept terminal in workspace tree");
+    assert_eq!(tab["dead"], true);
+    let mut stream = UnixStream::connect(&server.socket).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let attach = serde_json::json!({
+        "id": 1, "cmd": "attach-surface", "surface": tab["surface"],
+        "cols": 101, "rows": 33,
+        "expected_generation": tree["generation"], "expected_terminal_id": terminal,
+    });
+    writeln!(stream, "{attach}").unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    let event: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(event["event"], "vt-state", "{event}");
+    let bytes =
+        base64::engine::general_purpose::STANDARD.decode(event["data"].as_str().unwrap()).unwrap();
+    let replay = String::from_utf8_lossy(&bytes);
+    assert!(replay.contains(marker), "{replay:?}");
+}
+
 /// Keep the workspace, its output and the actual exit code even when the
 /// command finishes before a client can attach to its terminal.
 fn check_workspace_exit(
@@ -193,6 +225,7 @@ fn check_workspace_exit(
         listed.as_array().unwrap().iter().any(|workspace| workspace["id"] == value["workspace_id"]),
         "{listed}"
     );
+    check_late_attach(server, terminal, marker);
     let text = wait_for_screen(server, terminal, marker);
     assert!(text.contains(marker), "{text}");
     text
