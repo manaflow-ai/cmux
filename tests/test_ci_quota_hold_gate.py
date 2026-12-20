@@ -73,6 +73,8 @@ def _load_workflow(path: Path) -> tuple[str, dict]:
     text = path.read_text(encoding="utf-8")
     parsed = _safe_load_yaml(text)
     return text, parsed if isinstance(parsed, dict) else {}
+
+
 VARIABLE = "CI_QUOTA_HOLD"
 GATE = "vars.CI_QUOTA_HOLD != '1'"
 

@@ -4,10 +4,10 @@ import copy
 import functools
 from pathlib import Path
 import re
-import os as _os, sys as _sys  # noqa: E402
 
 import yaml
 
+import os as _os, sys as _sys  # noqa: E402
 _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "scripts", "ci"))
 import gh_expressions as gh  # noqa: E402
 

@@ -48,6 +48,7 @@ WORKFLOW = ROOT / ".github/workflows/pr-router.yml"
 def _workflow_doc() -> dict:
     return _safe_load_yaml(WORKFLOW.read_text())
 
+
 FAKE_GH = """#!/bin/sh
 echo "$GH_TOKEN $*" >> "$CALLS"
 if [ "$2" = rate_limit ]; then
