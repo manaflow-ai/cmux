@@ -87,6 +87,12 @@ fn priority_start(queue: &std::collections::VecDeque<Queued>, side: Option<&str>
         if q.is_owner_message() {
             return if restricted { index } else { 0 };
         }
+        // Routine notifications can arrive between a report and an
+        // owner edit. Keep them queued together. An urgent note at the
+        // front keeps its place, as do actions and resumes.
+        if restricted && matches!(q.source, Source::Note) {
+            continue;
+        }
         if !matches!(
             q.source,
             Source::Message { .. } | Source::Peer { .. } | Source::Spawn(_) | Source::Child { .. }
@@ -796,6 +802,12 @@ fn owner_priority_keeps_reports_together_without_passing_another_chat_or_action(
     assert_eq!(priority_start(&waiting, None), waiting.len());
     waiting.push_back(message(5, false));
     assert_eq!(priority_start(&waiting, None), 3);
+    let mut notes = queue.clone();
+    notes[1].source = Source::Note;
+    assert_eq!(priority_start(&notes, None), 2);
+    notes.swap(0, 1);
+    notes[0].arrival = 0;
+    assert_eq!(priority_start(&notes, None), 0);
     queue[1].conversation = Some("team".into());
     assert_eq!(priority_start(&queue, None), queue.len());
     queue[1].conversation = None;

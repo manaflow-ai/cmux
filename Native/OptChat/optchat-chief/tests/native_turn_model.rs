@@ -239,6 +239,15 @@ fn wait_for_cleanup(crash: AcpmuxCrash) {
 
 #[test]
 fn one_native_boundary_delivers_both_owner_edits_around_a_waiting_report() {
+    native_edits(false);
+}
+
+#[test]
+fn a_same_chat_watch_note_cannot_delay_the_owners_correction() {
+    native_edits(true);
+}
+
+fn native_edits(with_note: bool) {
     use common::*;
     use optchat_chief::brain::Input;
     #[derive(Default)]
@@ -284,7 +293,7 @@ fn one_native_boundary_delivers_both_owner_edits_around_a_waiting_report() {
         }
         h.brain.step(input);
     };
-    // All three arrive before the brain delivers the tool boundary.
+    // The edits arrive before the brain delivers the tool boundary.
     h.say("user_local", "GO-AHEAD-116");
     let report = {
         let mut owner = h.owner.lock().unwrap();
@@ -300,6 +309,11 @@ fn one_native_boundary_delivers_both_owner_edits_around_a_waiting_report() {
                 message: report.clone(),
             },
         }));
+    if with_note {
+        h.brain.step(Input::SpawnStartNote {
+            text: "ROUTINE-116".into(),
+        });
+    }
     h.say("user_local", "CANCEL-116");
     h.brain.step(boundary);
     h.settle_posts();
@@ -311,6 +325,10 @@ fn one_native_boundary_delivers_both_owner_edits_around_a_waiting_report() {
     );
     assert!(next.find("GO-AHEAD-116") < next.find("CANCEL-116"));
     assert!(!next.contains("REPORT-116"));
+    if with_note {
+        assert!(!next.contains("ROUTINE-116"));
+        assert!(calls[2]["messages"].to_string().contains("ROUTINE-116"));
+    }
     assert_eq!(calls.len(), 3);
     assert!(calls[2]["messages"].to_string().contains("REPORT-116"));
     assert_eq!(h.brain.state().last_answers, [report.id]);
