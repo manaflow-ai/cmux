@@ -117,3 +117,26 @@ fn stopping_an_adopted_relay_retires_only_that_chats_waiter() {
         .into()
     );
 }
+
+#[test]
+fn a_legacy_carried_relay_cannot_inherit_the_next_owners_permission() {
+    // Hosts predating per-ID policy saved a superseded relay as a waiter
+    // without setting either the aggregate floor or the per-ID floor.
+    for relay in [false, true] {
+        let mut saved = HostState {
+            conversation: Some(CONV.into()),
+            carry_answers: vec!["old".into()],
+            carry_conversations: [("old".into(), CONV.into())].into(),
+            ..Default::default()
+        };
+        if relay {
+            saved.relay_waiters.insert("old".into(), CONV.into());
+        }
+        let mut h = restored(saved);
+        h.connect();
+        h.say("user_local", "What about my own task?");
+        h.settle_posts();
+        let policy = h.agents.inner.lock().unwrap().specs[0].policy.clone();
+        assert_eq!(policy, if relay { "ask" } else { "approve-all" });
+    }
+}

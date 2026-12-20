@@ -30,7 +30,11 @@ impl HostState {
     pub(crate) fn carried_needs_approval(&self, ids: &[String]) -> bool {
         !ids.is_empty()
             && ((self.carry_requires_approval && self.carry_approval_ids.is_empty())
-                || ids.iter().any(|id| self.carry_approval_ids.contains(id)))
+                // Older hosts persisted superseded relays as waiters before
+                // tracking their approval floor. A waiter is still agent work.
+                || ids.iter().any(|id| {
+                    self.carry_approval_ids.contains(id) || self.relay_waiters.contains_key(id)
+                }))
     }
 
     fn import_carry_policy(&mut self) {
