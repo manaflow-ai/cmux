@@ -1736,6 +1736,10 @@ pub struct Awaiting {
     /// Stable for delivery retries, distinct for a new explicit Retry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_key: Option<String>,
+    /// A silent child completion must stay a Work::Done marker on
+    /// delivery retries, without a thread or a visible text reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_done_session: Option<String>,
     /// One delivery retry is allowed before waiting for new owner
     /// activity. A rejected notice cannot become a new prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

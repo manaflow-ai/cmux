@@ -106,6 +106,41 @@ impl Brain {
         pending
     }
 
+    /// An accepted progress post already closed the ordinary watchdog.
+    /// Transfer its remaining obligation to a delivery-only record before
+    /// clearing open_answers. A refusal must never start a second command.
+    pub(super) fn retain_child_result(
+        &mut self,
+        answers: &[String],
+        text: &str,
+        key: &str,
+        done: Option<&str>,
+    ) {
+        for id in answers {
+            if self.state.open_answers.contains(id)
+                && !self.state.awaiting.iter().any(|a| &a.id == id)
+            {
+                self.state.awaiting.push(Awaiting {
+                    id: id.clone(),
+                    since_ms: now_ms(),
+                    retry_requires_approval: Some(true),
+                    ..Awaiting::default()
+                });
+            }
+        }
+        self.retain_notice(answers, text, key);
+        if let Some(session) = done {
+            for a in self
+                .state
+                .awaiting
+                .iter_mut()
+                .filter(|a| a.notice_key.as_deref() == Some(key))
+            {
+                a.notice_done_session = Some(session.to_owned());
+            }
+        }
+    }
+
     /// Record a terminal diagnostic separately from execution retries.
     /// Posting can be refused after the originating session was dropped.
     pub(super) fn retain_notice(&mut self, answers: &[String], notice: &str, key: &str) {
@@ -133,13 +168,23 @@ impl Brain {
         let Op::MessageSend {
             parts,
             answers,
+            answers_pending,
             reply_to,
             ..
         } = op
         else {
             return;
         };
-        if !says_something(parts) {
+        let result = crate::pacing::pi_result(key);
+        let done = result
+            && matches!(
+                parts.as_slice(),
+                [Part::Work {
+                    status: cmux_conversation::WorkStatus::Done,
+                    ..
+                }]
+            );
+        if !says_something(parts) && !done {
             return;
         }
         // A report from another session can arrive after a newer
@@ -158,6 +203,17 @@ impl Brain {
             .filter(|a| {
                 // Kept unless the post names it, or it is the Chief's own
                 // post and a turn has seen the message.
+                if done && a.notice_done_session.is_none() {
+                    return true;
+                }
+                if !result
+                    && answers_pending.contains(&a.id)
+                    && a.notice_key
+                        .as_deref()
+                        .is_some_and(crate::pacing::pi_result)
+                {
+                    return true;
+                }
                 !(named.contains(&a.id)
                     || (chief_post && a.final_notice.is_none() && !self.reply_queued(&a.id)))
             })
@@ -473,8 +529,20 @@ impl Brain {
             None => format!("no-reply-{}", a.id),
         };
         let pending = self.recovered_pending(&answers);
+        if let Some(session) = &a.notice_done_session {
+            self.state.outbox.push(super::turns::done_entry(
+                conversation,
+                &key,
+                answers,
+                pending,
+                session.clone(),
+            ));
+            return;
+        }
         let mut entry = super::answer_entry(conversation, &key, &text, answers, pending);
-        if let Op::MessageSend { reply_to, .. } = &mut entry.op {
+        if !crate::pacing::pi_result(&key)
+            && let Op::MessageSend { reply_to, .. } = &mut entry.op
+        {
             *reply_to = Some(cmux_conversation::PartRef {
                 message_id: a.id.clone(),
                 part_index: 0,

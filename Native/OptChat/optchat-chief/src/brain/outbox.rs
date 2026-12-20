@@ -99,6 +99,7 @@ impl Brain {
                     if key.starts_with("send-")
                         || key.starts_with("reply-")
                         || key.starts_with("turn:optchat:")
+                        || pacing::pi_result(&key)
                         || key.starts_with(super::outcome_ledger::HOST_OUTCOME_KEY)
                         || key.starts_with(super::outcome_ledger::HOST_SPAWN_KEY)
                     {

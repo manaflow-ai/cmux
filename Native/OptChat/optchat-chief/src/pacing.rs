@@ -19,9 +19,21 @@ pub(crate) const BACKGROUND_REPLY: &str = "turn:optchat:background:";
 /// The host handles a refused scheduled notice separately from a reply.
 pub(crate) const SCHEDULED_NOTICE: &str = "scheduled-";
 
+/// A recovered Pi result and its subsequent delivery attempts
+/// name the same work. Keep them separate from progress updates.
+pub(crate) fn pi_result(key: &str) -> bool {
+    let original = key.strip_prefix("delivery-").map_or(key, |suffix| {
+        suffix
+            .split_once('-')
+            .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(suffix, |(_, origin)| origin)
+    });
+    original.starts_with("pi-result-")
+}
+
 fn needs_own_delivery(entry: &OutboxEntry) -> bool {
     let key = &entry.idempotency_key;
-    key.starts_with(BACKGROUND_REPLY) || key.starts_with(SCHEDULED_NOTICE)
+    key.starts_with(BACKGROUND_REPLY) || key.starts_with(SCHEDULED_NOTICE) || pi_result(key)
 }
 
 /// The longest wait between two tries of one refused message.

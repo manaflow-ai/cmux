@@ -841,11 +841,6 @@ impl Brain {
                 if answers.is_empty() && !deliver_note {
                     return false;
                 }
-                // Keep a delivery obligation through owner refusal. A
-                // watchdog may post this notice, never run the work again.
-                if !silent {
-                    self.retain_notice(&answers, notice, &result_key);
-                }
                 (self.state.conversation.clone(), answers)
             }
         };
@@ -858,13 +853,18 @@ impl Brain {
         for entry in &self.state.outbox {
             if entry.conversation == conversation
                 && let cmux_conversation::Op::MessageSend {
-                    answers: pending,
+                    answers: covered,
+                    answers_pending,
                     reply_to,
                     ..
                 } = &entry.op
             {
+                // A delayed progress post explicitly leaves the child
+                // open. It cannot stand in for the final result.
                 answers.retain(|id| {
-                    !pending.contains(id) && !reply_to.as_ref().is_some_and(|p| p.message_id == *id)
+                    answers_pending.contains(id)
+                        || (!covered.contains(id)
+                            && !reply_to.as_ref().is_some_and(|p| p.message_id == *id))
                 });
             }
         }
@@ -879,6 +879,9 @@ impl Brain {
             {
                 return false;
             }
+        }
+        if self.state.conversation.as_deref() == Some(&conversation) {
+            self.retain_child_result(&answers, notice, &result_key, silent.then_some(session));
         }
         let pending = self.recovered_pending(&answers);
         let entry = if silent {

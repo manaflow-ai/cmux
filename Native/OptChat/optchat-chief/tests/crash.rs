@@ -1123,6 +1123,10 @@ fn a_recovered_pi_post_leaves_the_working_child_pending() {
 }
 
 fn pi_final_child_result(text: &str) {
+    pi_final_child_delivery(text, false, false, false);
+}
+
+fn pi_final_child_delivery(text: &str, progress: bool, reject: bool, untold: bool) {
     use cmux_conversation::{Op, Part, WorkStatus};
     use optchat_chief::state::{SpawnRecord, SubRecord, SubStatus};
     let work = tempfile::tempdir().unwrap();
@@ -1146,6 +1150,23 @@ fn pi_final_child_result(text: &str) {
                 ..Default::default()
             },
         );
+        if progress {
+            let entry:optchat_chief::state::OutboxEntry=serde_json::from_value(json!({
+                "conversation":state.conversation.clone().unwrap(),
+                "idempotency_key":"turn:optchat:progress",
+                "op":{"kind":"message.send","client_msg_id":"turn:optchat:progress","parts":[{"type":"text","text":"Getting started"}],
+                    "answers":["msg_1"],"answers_pending":["msg_1"]},
+                "attempted":true,"rate_retried":true,"rate_attempts":1,
+                "not_before":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 300
+            })).unwrap();
+            state.outbox.push(entry);
+        }
+        if untold {
+            state.untold.push(optchat_chief::state::Untold {
+                id: "a1".into(),
+                ..Default::default()
+            });
+        }
         file.save(&state).unwrap();
     }
     let mut h = restart(&home, default_script(), &["hello"]);
@@ -1163,12 +1184,24 @@ fn pi_final_child_result(text: &str) {
         ),
     );
     h.agents.set_events("s1", events);
+    if reject {
+        let mut owner = h.owner.lock().unwrap();
+        if progress {
+            owner.rejects.push_back(None);
+        }
+        owner.rejects.push_back(Some("agent_budget".into()));
+    }
     h.connect();
     h.settle_posts();
+    if reject {
+        h.brain.fire_reply_checks_at(u64::MAX / 2);
+        h.settle_posts();
+    }
     let owner = h.owner.lock().unwrap();
     let posts: Vec<_> = owner
         .ops
         .iter()
+        .filter(|(key, _)| owner.messages.iter().any(|m| m.client_msg_id == *key))
         .filter_map(|(_, op)| match op {
             Op::MessageSend {
                 answers,
@@ -1176,8 +1209,7 @@ fn pi_final_child_result(text: &str) {
                 parts,
                 reply_to,
                 ..
-            } if answers.iter().any(|a| a == "msg_1") => {
-                assert!(answers_pending.is_empty());
+            } if answers.iter().any(|a| a == "msg_1") && answers_pending.is_empty() => {
                 assert!(reply_to.is_none());
                 Some(parts)
             }
@@ -1198,6 +1230,8 @@ fn pi_final_child_result(text: &str) {
     }
     assert!(h.agents.inner.lock().unwrap().prompt_sessions.is_empty());
     assert!(h.brain.state().open_answers.is_empty());
+    assert!(h.brain.awaiting_replies().is_empty());
+    assert!(h.brain.state().untold.is_empty());
     assert!(h.brain.state().resumes.is_empty());
 }
 #[test]
@@ -1207,4 +1241,27 @@ fn a_final_pi_child_report_can_close_an_answer_silently() {
 #[test]
 fn a_final_pi_child_report_can_close_an_answer_with_text() {
     pi_final_child_result("Completed task");
+}
+
+#[test]
+fn a_queued_progress_report_cannot_suppress_a_final_pi_child_result() {
+    for text in ["Completed task", "NO_REPLY"] {
+        pi_final_child_delivery(text, true, false, false);
+    }
+}
+#[test]
+fn a_refused_final_pi_child_result_stays_a_delivery_not_a_new_execution() {
+    for text in ["Completed task", "NO_REPLY"] {
+        pi_final_child_delivery(text, false, true, false);
+    }
+}
+#[test]
+fn a_recovered_pi_child_result_marks_the_named_child_told() {
+    pi_final_child_delivery("a1 finished", false, false, true);
+}
+#[test]
+fn a_progress_report_then_a_refused_final_pi_result_retries_only_the_delivery() {
+    for text in ["a1 finished", "NO_REPLY"] {
+        pi_final_child_delivery(text, true, true, text != "NO_REPLY");
+    }
 }
