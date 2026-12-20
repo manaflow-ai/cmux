@@ -374,17 +374,18 @@ def file_texts_at(ref: str, paths: Sequence[str]) -> dict[str, str]:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             check=True,
+            timeout=60,
         )
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
         return {p: file_text_at(ref, p) for p in unique_paths}
     buf = result.stdout
+    buf_len = len(buf)
     pos = 0
     texts: dict[str, str] = {}
     for path in unique_paths:
         nl = buf.find(b"\n", pos)
         if nl < 0:
-            texts[path] = ""
-            continue
+            return {p: file_text_at(ref, p) for p in unique_paths}
         header = buf[pos:nl]
         pos = nl + 1
         spec = f"{ref}:{path}".encode("utf-8")
@@ -392,19 +393,23 @@ def file_texts_at(ref: str, paths: Sequence[str]) -> dict[str, str]:
             texts[path] = ""
             continue
         parts = header.split(b" ")
-        if len(parts) == 3 and parts[2].isdigit():
-            size = int(parts[2])
-            body = buf[pos:pos + size]
-            pos += size + 1
-            if parts[1] == b"blob":
-                text = body.decode("utf-8", errors="replace")
-                if "\r" in text:
-                    text = text.replace("\r\n", "\n").replace("\r", "\n")
-                texts[path] = text
-            else:
-                texts[path] = ""
+        if len(parts) != 3 or not parts[2].isdigit():
+            return {p: file_text_at(ref, p) for p in unique_paths}
+        size = int(parts[2])
+        end = pos + size
+        if end >= buf_len or buf[end:end + 1] != b"\n":
+            return {p: file_text_at(ref, p) for p in unique_paths}
+        body = buf[pos:end]
+        pos = end + 1
+        if parts[1] == b"blob":
+            text = body.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            texts[path] = text
         else:
             texts[path] = ""
+    if pos != buf_len:
+        return {p: file_text_at(ref, p) for p in unique_paths}
     return texts
 
 

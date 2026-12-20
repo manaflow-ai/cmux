@@ -218,7 +218,7 @@ def _check_named_lines(
             matched_names = set(NAME_RE.findall(line)) & single_names
             if not matched_names:
                 continue
-            for name in matched_names:
+            for name in sorted(matched_names):
                 on_re = on_res.get(name)
                 if on_re is None:
                     n = re.escape(name)
@@ -247,7 +247,7 @@ def main(argv: list[str]) -> int:
             "git", "-c", "core.quotePath=false", "-C", root, "ls-files", "-z",
             "--", "plans/*.json", "*.md", *[f"*{e}" for e in EXTS],
         ],
-        capture_output=True, check=True,
+        capture_output=True, check=True, timeout=60,
     )
     tracked = sorted({p for p in listed.stdout.decode("utf-8", "surrogateescape").split("\0") if p})
     found: list[str] = []

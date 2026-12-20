@@ -104,7 +104,7 @@ def _scan_capture_chunk(paths: list[str]) -> list[tuple[str, str]]:
 def _repo_candidate_files() -> dict[str, str]:
     global _CAPTURE_ROOT
     listed = subprocess.run(["git", "ls-files", "-z", "--", *[f"{r}/*.swift" for r in ROOTS]],
-                            cwd=REPO_ROOT, capture_output=True, check=True).stdout.decode().split("\0")
+                            cwd=REPO_ROOT, capture_output=True, check=True, timeout=60).stdout.decode().split("\0")
     paths = [p for p in listed if p]
     workers = min(os.cpu_count() or 1, 8)
     _CAPTURE_ROOT = str(REPO_ROOT)
