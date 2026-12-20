@@ -147,7 +147,7 @@ pub mod wire;
 mod wire_origin_tests;
 pub mod workload;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, feature = "daemon"))]
 mod github_tests;
 #[cfg(all(test, feature = "daemon"))]
 mod tests;
