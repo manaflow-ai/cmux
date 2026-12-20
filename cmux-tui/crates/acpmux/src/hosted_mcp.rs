@@ -488,18 +488,27 @@ impl Bridge {
     /// ([`crate::tool_env`]): the Cloud agent socket on a cmux Cloud machine, else (`CMUX_BIN`,
     /// else the app's bundled CLI, else `cmux` on PATH) to mint the person's token.
     pub fn from_env() -> Result<Self, String> {
+        Self::from_env_with_cloud(cloud_socket)
+    }
+
+    fn from_env_with_cloud(
+        socket: impl FnOnce() -> Option<std::path::PathBuf>,
+    ) -> Result<Self, String> {
         let selection = crate::hosted_mcp_select::Selection::parse(
             crate::tool_env::var(crate::hosted_mcp_select::SESSION_SERVERS_ENV).as_deref(),
         );
         let app = crate::config::chief_builtins::cloud::App::from_env(crate::tool_env::var);
-        let bridge = if let Some(app) = app {
+        let bridge = if app.as_ref().is_some_and(|a| a.machine_only(crate::tool_env::var)) {
+            let socket = socket().ok_or("no Cloud machine agent for this headless Chief")?;
+            Self::cloud(socket)?
+        } else if let Some(app) = app {
             // Neither a launcher's Cloud relay nor its loopback
             // override may receive this app's minted credential.
             let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var(CMUX_BIN_ENV));
             let mut bridge = Self::for_space(cmux, None, app.space()?);
             bridge.owner = Some(app);
             bridge
-        } else if let Some(socket) = cloud_socket() {
+        } else if let Some(socket) = socket() {
             Self::cloud(socket)?
         } else {
             let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var(CMUX_BIN_ENV));

@@ -528,6 +528,27 @@ fn disk_cell(disk: Option<&Value>) -> String {
     std::iter::once(label.to_owned()).chain(split).collect::<Vec<_>>().join(" ")
 }
 
+/// All steps of a Chief VM action belong to one app. A child process
+/// only receives socket flags, so resolve a named daemon here, before
+/// looking at the owner default. A signed-out or missing app cannot
+/// authorize a retry against a separately stored VM API account.
+pub(super) fn pin_owner(global: &mut GlobalArgs) -> Result<bool, i32> {
+    if !std::env::var_os(super::chief_target::OWNER_KEY).is_some_and(|v| !v.is_empty()) {
+        return Ok(false);
+    }
+    *global = super::agent_move_v2::pin_source(global)
+        .map_err(|error| super::wire::print_local_error(&error, global.output, 1))?;
+    if global.app_socket.is_none() {
+        global.app_socket = std::env::var_os(super::chief_target::APP_CONTROL_KEY)
+            .filter(|v| !v.is_empty())
+            .map(Into::into);
+        if global.app_socket.is_none() {
+            return Err(usage(global, "the Chief owner app is unavailable"));
+        }
+    }
+    Ok(true)
+}
+
 /// `Some(exit code)` when `args` is a short `vm` verb and the cmux app is here; `None` leaves
 /// it to the VM API (vm.rs).
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
@@ -551,26 +572,11 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         None if required => return Some(usage(&global, "expected an app VM command")),
         None => return None,
     };
-    let owner = std::env::var_os(super::chief_target::OWNER_KEY).is_some_and(|v| !v.is_empty());
-    if required || owner {
-        // The list runs in a child that only receives socket flags.
-        // Resolve a named session before considering the Chief default,
-        // and pin the very same peer for the eventual mutation.
-        global = match super::agent_move_v2::pin_source(&global) {
-            Ok(pinned) => pinned,
-            Err(error) => return Some(super::wire::print_local_error(&error, global.output, 1)),
-        };
-        if global.app_socket.is_none() {
-            global.app_socket = std::env::var_os(super::chief_target::APP_CONTROL_KEY)
-                .filter(|v| !v.is_empty())
-                .map(Into::into);
-            if global.app_socket.is_none() {
-                return Some(usage(&global, "the Chief owner app is unavailable"));
-            }
-        }
-        // Includes a signed-out owner and a vm_ id absent from the list.
-        // Neither authorizes the direct API's separately stored account.
-        short.api_verb = false;
+    match pin_owner(&mut global) {
+        Ok(true) => short.api_verb = false,
+        Ok(false) if required => short.api_verb = false,
+        Ok(false) => {}
+        Err(code) => return Some(code),
     }
     if short.cloud_verb == "move" {
         restore_machine(&mut short, global.machine.take());

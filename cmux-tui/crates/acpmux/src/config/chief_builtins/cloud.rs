@@ -53,6 +53,26 @@ impl App {
         (home.is_absolute() && control.is_absolute()).then_some(Self { home, control })
     }
 
+    /// A headless Chief box has just the owner's daemon. The
+    /// stand-in control path keeps the CLI from finding another app.
+    /// Only this exact route may use machine-bound hosted tools.
+    pub(crate) fn machine_only(&self, get: impl Fn(&str) -> Option<String>) -> bool {
+        let Some(owner) = get("CMUX_CHIEF_OWNER_SOCKET") else {
+            return false;
+        };
+        let Some(home) = self.control.parent().and_then(Path::parent) else {
+            return false;
+        };
+        let in_home = home == self.home
+            || (home.file_name().is_some() && home.parent() == Some(&self.home.join("c")));
+        in_home
+            && self.control == home.join("optchat/no-app.sock")
+            && Path::new(&owner).is_absolute()
+            && ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET", "CMUX_APP_DAEMON_SOCKET"]
+                .iter()
+                .all(|key| get(key).as_ref() == Some(&owner))
+    }
+
     pub fn space(&self) -> Result<Option<BuildSpace>, String> {
         recorded_space(&self.home)
     }

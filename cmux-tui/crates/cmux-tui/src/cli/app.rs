@@ -1592,12 +1592,33 @@ pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
     let (daemon, _) = super::wire::resolve_socket_with_origin(global)
         .map_err(|error| super::wire::resolve_failure_message(&error))?;
     match identity {
-        Some(identity) if app_owns_daemon(&identity, &daemon) => Ok(identity.control_socket(&home)),
+        Some(identity) if app_owns_daemon(&identity, &daemon) => {
+            named_control(&identity, &home, &daemon, |key| std::env::var_os(key)).ok_or_else(no_app)
+        }
         // A `cmux` in no app (a copied binary, ssh in): the channel app whose daemon this is.
         // A `cmux` of one app never takes another app's (per-build isolation S4, cx-is1kf.5).
         None => channel_owner(&daemon).map(|owner| owner.control_socket(&home)).ok_or_else(no_app),
         Some(_) => Err(no_app()),
     }
+}
+
+fn named_control(
+    identity: &AppIdentity,
+    home: &Path,
+    daemon: &Path,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    // On a restart the CLI may come from another bundle. Its build
+    // identity proves which daemon it owns, not which daemon a control
+    // socket inherited from the old Chief belongs to.
+    if let Some(control) = &identity.socket_override
+        && env(super::chief_target::OWNER_KEY).is_some_and(|v| !v.is_empty())
+    {
+        let linked = env(super::chief_target::APP_DAEMON_KEY)?;
+        return super::agents::chat::same_socket(daemon, Path::new(&linked))
+            .then(|| control.clone());
+    }
+    Some(identity.control_socket(home))
 }
 
 /// The untagged channel apps (release, NIGHTLY, RC, staging): one of them owns a daemon a `cmux`

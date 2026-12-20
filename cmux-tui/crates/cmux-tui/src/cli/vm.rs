@@ -952,7 +952,7 @@ pub(super) fn vm_help(japanese: bool) -> String {
 /// `cmux vm …` and its old spelling `cmux machine VERB …` for this module's verbs. `None` for
 /// any other command.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (global, scope, rest) = prepared(args)?;
+    let (mut global, scope, rest) = prepared(args)?;
     let rest = rest.as_slice();
     if scope == Scope::Machine {
         machine_rename_note(rest);
@@ -1045,6 +1045,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             return Some(super::vm_gcp::run_new(&global, &unprovided));
         }
         let tail = unprovided.as_slice();
+        let pinned = if new_route(tail, true) == NewRoute::App {
+            match super::vm_short::pin_owner(&mut global) {
+                Ok(pinned) => pinned,
+                Err(code) => return Some(code),
+            }
+        } else {
+            false
+        };
         // A `--socket` counts only when it answers as the app: a daemon's socket would refuse
         // the app action (`socket.wrong_kind`), so the VM API takes it as before.
         let app_present = app_present(
@@ -1075,6 +1083,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             && let Some(code) = super::app::run_cli_action(&global, "cloud new-machine", tail)
         {
             return Some(code);
+        }
+        if pinned {
+            return Some(super::app::failure(
+                "app.unreachable",
+                "The selected cmux app could not create the machine.",
+                global.output,
+                3,
+            ));
         }
     }
     // The VM API's create: `--size` and `--persistent` become its words, and a bootstrap,

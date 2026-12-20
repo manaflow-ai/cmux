@@ -475,3 +475,46 @@ async fn a_chief_gateway_rechecks_its_owner_before_returning_a_cached_token() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_standalone_chief_box_keeps_machine_mcp_without_minting_an_app_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let answer = json!({"ok": true, "status": 200, "body": {"jsonrpc": "2.0", "id": 6,
+        "result": {"tools": [{"name": "linear_search"}]}}});
+    let (socket, seen) = cloud_agent(answer).await;
+    let owner = root.join("daemon.sock").display().to_string();
+    let run = |control: &str, daemon: &str, machine: bool| {
+        let env = std::collections::HashMap::from([
+            ("CMUX_CHIEF_HOME".into(), root.display().to_string()),
+            ("CMUX_CHIEF_OWNER_SOCKET".into(), owner.clone()),
+            ("CMUX_SOCKET_PATH".into(), root.join(control).display().to_string()),
+            ("CMUX_APP_DAEMON_SOCKET".into(), daemon.to_owned()),
+            ("CMUX_TUI_SOCKET".into(), owner.clone()),
+            ("CMUX_MUX_SOCKET".into(), owner.clone()),
+            (ORIGIN_ENV.into(), "http://localhost:9300".into()),
+        ]);
+        crate::tool_env::sync_scope(env, || {
+            Bridge::from_env_with_cloud(|| machine.then(|| socket.clone()))
+        })
+    };
+    let absent = "optchat/no-app.sock";
+    assert!(run(absent, &owner, false).is_err());
+    assert!(run(absent, "/some/app.sock", true).is_err());
+    assert!(run("state/app.sock", &owner, true).is_err());
+    assert!(run("other/optchat/no-app.sock", &owner, true).is_err());
+    let list = json!({"jsonrpc": "2.0", "id": 6, "method": "tools/list"});
+    for control in [absent, "c/sub/optchat/no-app.sock"] {
+        let mut bridge = run(control, &owner, true).unwrap();
+        assert!(bridge.owner.is_none() && bridge.origin.is_none());
+        let reply = bridge.handle(&list).await.unwrap();
+        assert_eq!(reply["result"]["tools"][0]["name"], "linear_search");
+    }
+    let lines = seen.lock().unwrap().clone();
+    assert_eq!(lines.len(), 2);
+    for line in lines {
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request, json!({"mcp.call": {"body": list}}));
+    }
+    let _ = std::fs::remove_file(socket);
+}

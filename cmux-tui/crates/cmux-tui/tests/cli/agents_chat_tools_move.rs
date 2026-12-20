@@ -256,7 +256,12 @@ print('{"status":"moved","place":"cloud"}')
 fn a_pinned_machine_never_contacts_the_vm_api_when_its_owner_is_gone() {
     let home = tempfile::tempdir().unwrap();
     let app = home.path().join("gone.sock");
-    for required in [false, true] {
+    for (required, tail) in [
+        (false, &["resume", "vm_lost"][..]),
+        (true, &["resume", "vm_lost"]),
+        (false, &["rm", "vm_lost", "--confirm", "--wait", "--timeout", "1"]),
+        (false, &["new", "--name", "dev", "--wait", "--timeout", "1"]),
+    ] {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         listener.set_nonblocking(true).unwrap();
@@ -286,9 +291,9 @@ fn a_pinned_machine_never_contacts_the_vm_api_when_its_owner_is_gone() {
         if required {
             cmd.arg("--require-app-socket");
         }
-        let result = cmd.args(["resume", "vm_lost", "--json"]).output().unwrap();
+        let result = cmd.args(tail).arg("--json").output().unwrap();
         let _ = tx.send(());
-        assert!(!contacted.join().unwrap(), "unrelated VM API contacted");
+        assert!(!contacted.join().unwrap(), "unrelated VM API contacted: {tail:?}");
         let text = String::from_utf8_lossy(&result.stdout).to_string()
             + &String::from_utf8_lossy(&result.stderr);
         assert!(
@@ -301,6 +306,20 @@ fn a_pinned_machine_never_contacts_the_vm_api_when_its_owner_is_gone() {
 
 #[test]
 fn a_missing_vm_session_never_uses_the_chief_owner_for_a_mutation() {
+    missing_target(&["pause", "dev"]);
+}
+
+#[test]
+fn a_missing_vm_session_cannot_delete_or_wait_via_the_chief_owner() {
+    missing_target(&["rm", "dev", "--confirm", "--wait", "--timeout", "1"]);
+}
+
+#[test]
+fn a_missing_vm_session_cannot_create_via_the_chief_owner() {
+    missing_target(&["new", "--name", "dev", "--wait", "--timeout", "1"]);
+}
+
+fn missing_target(tail: &[&str]) {
     let root = tempfile::tempdir().unwrap();
     let home = root.path();
     let socket = home.join("app.sock");
@@ -335,7 +354,9 @@ fn a_missing_vm_session_never_uses_the_chief_owner_for_a_mutation() {
         .env("CMUX_CHIEF_OWNER_SOCKET", home.join("optchat/owner.sock"))
         .env("CMUX_CHIEF_HOME", home)
         .env("CMUX_SOCKET_PATH", &socket)
-        .args(["--session", "missing", "vm", "pause", "dev", "--json"])
+        .args(["--session", "missing", "vm"])
+        .args(tail)
+        .arg("--json")
         .output()
         .unwrap();
     done.send(()).unwrap();

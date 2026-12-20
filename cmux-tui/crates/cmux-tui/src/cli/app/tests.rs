@@ -2622,3 +2622,23 @@ fn a_close_without_an_outcome_reads_whether_the_tab_is_gone() {
         AfterClose::Unknown
     );
 }
+
+#[test]
+fn a_chief_override_cannot_redirect_an_explicit_daemon_of_the_cli_bundle() {
+    let identity = crate::app_identity::AppIdentity {
+        bundle_id: Some("com.cmuxterm.app.debug.bundle-b".into()),
+        tag: Some("bundle-b".into()),
+        shipped_tag: Some("bundle-b".into()),
+        socket_override: Some("/app-a/state/app.sock".into()),
+    };
+    let env = |key: &str| match key {
+        "CMUX_CHIEF_OWNER_SOCKET" => Some("/app-a/owner.sock".into()),
+        "CMUX_APP_DAEMON_SOCKET" => Some("/app-a/state/daemon.sock".into()),
+        _ => None,
+    };
+    let home = std::path::Path::new("/home/fixture");
+    let daemon = std::path::Path::new("/app-b/daemon.sock");
+    assert_eq!(super::named_control(&identity, home, daemon, env), None);
+    let linked = std::path::Path::new("/app-a/state/daemon.sock");
+    assert_eq!(super::named_control(&identity, home, linked, env), identity.socket_override);
+}

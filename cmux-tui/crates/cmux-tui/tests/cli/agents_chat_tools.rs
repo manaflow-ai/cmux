@@ -1109,6 +1109,15 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
         }
     }
 
+    let mut unpaired = shell_command();
+    unpaired.arg("--socket").arg(&daemon.socket).arg("--app-socket").arg(&legacy_socket);
+    let (code, refused) = chat_json(
+        unpaired,
+        &["new", "--workspace", &app_workspace, "--", "must not cross session boundaries"],
+    );
+    assert_ne!(code, Some(0), "{refused}");
+    assert_eq!(error_of(&refused)["code"], "socket.no_daemon", "{refused}");
+
     let (code, created) = chat_json(
         from_shell(),
         &[

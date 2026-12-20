@@ -140,7 +140,10 @@ impl ChatRoute {
                 not_run("socket.invalid", error.to_string(), json!({"daemon_socket_path": path}))
             })?;
             route.global.paired_daemon_socket = Some(path);
-        } else if app_only && needs_daemon {
+        } else if (app_only && needs_daemon) || global.session.is_some() || global.socket.is_some()
+        {
+            // A legacy app that does not identify its daemon cannot
+            // confirm a second, independently selected destination.
             return Err(no_daemon());
         }
         Ok(route)

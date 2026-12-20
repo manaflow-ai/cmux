@@ -1236,8 +1236,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         print!("{usage}");
         return Some(0);
     }
+    let pinned = match super::vm_short::pin_owner(&mut global) {
+        Ok(pinned) => pinned,
+        Err(code) => return Some(code),
+    };
     let mut runner = super::cloud_start_chat::self_runner(&global);
-    let result = if app_signed_in(&global) {
+    let result = if pinned {
+        execute(&mut AppApi { runner: &mut runner }, &command)
+    } else if app_signed_in(&global) {
         let result = execute(&mut AppApi { runner: &mut runner }, &command);
         // A `vm_…` id the app does not list may be a VM API VM (as vm_short.rs sends it there).
         let env = |name: &str| std::env::var(name).ok();
