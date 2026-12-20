@@ -11,6 +11,7 @@
 
 pub mod bare;
 pub mod edit;
+#[cfg(feature = "full")]
 pub mod owner;
 pub mod stroke;
 

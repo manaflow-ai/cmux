@@ -7,7 +7,13 @@ import {
   markTranscriptSummaryVersion,
 } from "../summary/transcriptPullRequests";
 import { ChildRowView, type ChildEntry } from "./childRows";
-import { mergeSubagentReplies, SUBAGENTS, type Subagent, type SubagentStopReason } from "./subagent";
+import {
+  mergeSubagentReplies,
+  SUBAGENTS,
+  unwrapTruncatedJsonString,
+  type Subagent,
+  type SubagentStopReason,
+} from "./subagent";
 import { hiddenCall, isPlumbingName, showsNothing } from "../hiddenTools";
 import { toolForName } from "../toolNames";
 import { applyRetry, applyRetryStep } from "./retryState";
@@ -1175,14 +1181,15 @@ export class SubagentFold {
       if (change[key] === null) delete agent[key];
       else {
         const value = text(change[key]);
-        if (value !== undefined) agent[key] = value;
+        if (value !== undefined) agent[key] = key === "lastMessage" ? unwrapTruncatedJsonString(value) : value;
       }
     }
     const replies = mergeSubagentReplies(agent.replies, change.parentMessages, event.at);
     if (replies) agent.replies = replies;
     // A completed subagent's whole last reply (for its report card); never overwrites `reduceChild`.
     const said = text(change.result);
-    if (said && change.state === "completed" && !this.recorded.has(agent.id)) agent.result = said;
+    if (said && change.state === "completed" && !this.recorded.has(agent.id))
+      agent.result = unwrapTruncatedJsonString(said);
     // A resumed run's reply is a new one: the last run's result is not it.
     else if (change.state === "running" && !this.recorded.has(agent.id)) delete agent.result;
     if (change.background === true) agent.background = true;
