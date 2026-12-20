@@ -16,6 +16,8 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
     @MainActor func testDarkAttachmentPreviewAndProgress() { walkAttachments(appearance: "dark") }
     @MainActor func testLightAttachmentLimit() { walkAttachmentLimit(appearance: "light") }
     @MainActor func testDarkAttachmentLimit() { walkAttachmentLimit(appearance: "dark") }
+    @MainActor func testLightCombinedLimit() { walkAttachmentLimit(appearance: "light", combined: true) }
+    @MainActor func testDarkCombinedLimit() { walkAttachmentLimit(appearance: "dark", combined: true) }
     @MainActor func testLightMessageLimit() { walkMessageLimit(appearance: "light") }
     @MainActor func testDarkMessageLimit() { walkMessageLimit(appearance: "dark") }
 
@@ -130,16 +132,27 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
         shot(app, "feedback-\(appearance)-attachment-sending")
     }
 
-    @MainActor private func walkAttachmentLimit(appearance: String) {
-        let app = launch(appearance, outcome: "error", selection: "limit")
+    @MainActor private func walkAttachmentLimit(appearance: String, combined: Bool = false) {
+        let app = launch(appearance, outcome: "success", selection: combined ? "combined" : "limit")
         defer { app.terminate() }
         let status = app.staticTexts["settings.feedback.status"].firstMatch
         let send = app.buttons["settings.feedback.send"].firstMatch
-        XCTAssertEqual(status.label, "Each attachment must be 4 MB or smaller.")
-        XCTAssertFalse(send.isEnabled)
-        shot(app, "feedback-\(appearance)-attachment-limit")
-        app.buttons["settings.feedback.dismiss"].firstMatch.tap()
-        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        let field = app.textViews["settings.feedback.field"].firstMatch
+        let warning = combined ? "Attachments must total 4 MB or less." : "Each attachment must be 4 MB or smaller."
+        XCTAssertEqual(status.label, warning)
+        XCTAssertFalse(app.buttons["settings.feedback.dismiss"].exists)
+        XCTAssertTrue(send.isEnabled)
+        shot(app, "feedback-\(appearance)-" + (combined ? "combined" : "attachment-limit"))
+        if combined {
+            XCTAssertEqual(field.value as? String, "Could I pin a workspace?")
+            send.tap()
+            XCTAssertTrue(status.wait(for: \.label, toEqual: "Feedback sent. Thanks for helping improve cmux.", timeout: 10))
+        } else {
+            field.tap()
+            field.typeText(" More details.")
+            XCTAssertTrue(status.wait(for: \.label, toEqual: "Your feedback is sent to cmux with this app’s version.", timeout: 5))
+            XCTAssertTrue(send.isEnabled)
+        }
     }
 
     @MainActor private func walkMessageLimit(appearance: String) {

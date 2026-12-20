@@ -1163,20 +1163,6 @@
         "ja": {"stringUnit": {"state": "translated", "value": "%@を削除"}}
       }
     },
-    "mobile.feedback.dismiss": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Dismiss"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Schließen"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Fermer"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "إغلاق"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Cerrar"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "關閉"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "닫기"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "閉じる"}}
-      }
-    },
     "mobile.settings.appIcon.header": {
       "extractionState": "manual",
       "localizations": {

@@ -106,6 +106,16 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
 
 Hang reports go to cmux.com only after you agree to send them, and the app never asks while telemetry is off.
 
+## iPhone feedback
+
+When you tap Send in Settings, cmux sends your message, reply address and any attached images or videos to
+`cmux.com`. Files can include their original names and embedded metadata. A rejected selection stays out of
+the draft. You can send the message with the attachments still shown in the composer.
+
+Expand **What’s included** to review the diagnostics before sending. These include the app version, build,
+channel, bundle ID, iOS version, device model, locale, paired Mac app version when available, connection state
+and recent error codes. Diagnostics exclude terminal output, chat history, workspace content, filenames and location.
+
 ## Usage patterns (local only)
 
 Usage patterns are off until you turn on Record Usage Patterns (`diagnostics.usagePatterns`, Settings > Privacy and
@@ -247,7 +257,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `cmux-platform-staging.debussy.workers.dev` | connects | cmux Cloud platform API on staging, only when chosen | your cmux account token and the Cloud requests you make | only when you choose staging | release builds use production unless you choose staging |
 | `cmux-staging.vercel.app` | connects | classic cmux Cloud's staging sign-in, only when staging is chosen | your sign-in on staging | only when you choose staging | release builds use production unless you choose staging |
 | `cmux-vnc-signal.debussy.workers.dev` | connects | screen sharing signaling between your devices | connection setup messages between your devices, no screen content | when you share a screen between your devices | don't share a screen |
-| `cmux.com` | connects | cmux's website and API: sign-in callback, hang reports (when telemetry is on), Help > Send Feedback, billing, docs and deep links | sign-in callbacks, billing and docs requests; hang reports only with telemetry on; a Send Feedback report: your reply email and message, plus any images or videos you attach. Files you choose can include filenames and embedded metadata. On iOS, diagnostics include app version, build, channel, bundle ID, iOS version, device model, locale, paired Mac app version when available, connection state and recent error codes. Diagnostics exclude terminal output, chat, workspace content, filenames and location | when you sign in, open billing or docs, or press Send in Send Feedback; hang reports when they happen | `app.sendAnonymousTelemetry` off (the default) stops hang reports; feedback goes only when you press Send |
+| `cmux.com` | connects | cmux's website and API: sign-in callback, hang reports (when telemetry is on), Help > Send Feedback, billing, docs and deep links | sign-in callbacks, billing and docs requests; hang reports only with telemetry on; a Send Feedback report: the email, message and images you entered, with the app's version, build and commit, the macOS version, language, Mac model, chip, memory, architecture and displays | when you sign in, open billing or docs, or press Send in Send Feedback; hang reports when they happen | `app.sendAnonymousTelemetry` off (the default) stops hang reports; feedback goes only when you press Send |
 | `cmux.dev` | connects | cmux Cloud host name check; machine and preview URLs under it | your cmux account token and the Cloud requests you make | when you use cmux Cloud | don't sign in to cmux Cloud |
 | `codeload.github.com` | connects | a GitHub repository's archive at one commit, when you install an extension from it | an archive download request | when you install an extension from a GitHub repository | don't install extensions from GitHub |
 | `commons.wikimedia.org` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |

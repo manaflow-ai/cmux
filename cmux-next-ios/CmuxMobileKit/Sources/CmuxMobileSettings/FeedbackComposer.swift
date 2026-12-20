@@ -54,6 +54,7 @@ final class FeedbackDraft {
             ]
         }
         if env["CMUX_MOBILE_FEEDBACK_DEMO_ATTACH"] == "limit" { message = "My screen recording is too large." }
+        if env["CMUX_MOBILE_FEEDBACK_DEMO_ATTACH"] == "combined" { message = "Could I pin a workspace?" }
         if env["CMUX_MOBILE_FEEDBACK_DEMO_ATTACH"] == "long" { message = String(String(repeating: "Please keep the last tab selected. ", count: 125).prefix(4001)) }
     }
     #endif
@@ -136,8 +137,9 @@ struct FeedbackComposer: View {
     }
 
     private var replyTo: String { accountEmail ?? replyEmail.trimmingCharacters(in: .whitespacesAndNewlines) }
+    // A failed import never adds the rejected batch to the draft.
     private var canSend: Bool {
-        !sending && !importing && attachmentError == nil && FeedbackDraft.isValid(message: message, email: replyTo)
+        !sending && !importing && FeedbackDraft.isValid(message: message, email: replyTo)
     }
 
     private struct MetadataRow: Identifiable {
@@ -220,18 +222,8 @@ struct FeedbackComposer: View {
             }
             .cmuxMobileGlassEffect(.regular, in: RoundedRectangle(cornerRadius: FeedbackMetrics.cardRadius, style: .continuous))
 
-            HStack {
-                status
-                if attachmentError != nil {
-                    Button { attachmentError = nil } label: {
-                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.cmuxPressFill)
-                    .accessibilityLabel(FeedbackStrings.dismiss)
-                    .accessibilityIdentifier("settings.feedback.dismiss")
-                }
-            }
-            .padding(.horizontal, FeedbackMetrics.textInset)
+            status
+                .padding(.horizontal, FeedbackMetrics.textInset)
 
             metadataDisclosure
                 .padding(.horizontal, FeedbackMetrics.textInset)
@@ -243,6 +235,8 @@ struct FeedbackComposer: View {
             guard case .success(let urls) = result else { return }
             importSelection(urls) { url in try await FeedbackMedia.file(url) }
         }
+        .onChange(of: message) { attachmentError = nil }
+        .onChange(of: replyEmail) { attachmentError = nil }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
@@ -256,8 +250,11 @@ struct FeedbackComposer: View {
         #if DEBUG && targetEnvironment(simulator)
         .onAppear {
             let env = ProcessInfo.processInfo.environment
-            if env["CMUX_MOBILE_FEEDBACK_DEMO"] != nil, env["CMUX_MOBILE_FEEDBACK_DEMO_ATTACH"] == "limit" {
-                attachmentError = FeedbackStrings.attachmentTooLarge
+            guard env["CMUX_MOBILE_FEEDBACK_DEMO"] != nil else { return }
+            switch env["CMUX_MOBILE_FEEDBACK_DEMO_ATTACH"] {
+            case "limit": attachmentError = FeedbackStrings.attachmentTooLarge
+            case "combined": attachmentError = FeedbackStrings.attachmentsTooLarge
+            default: break
             }
         }
         #endif
@@ -420,6 +417,7 @@ struct FeedbackComposer: View {
 
     private func send() {
         guard canSend else { return }
+        attachmentError = nil
         focused = false
         editingEmail = false
         enqueue(replyTo, metadata)
@@ -436,7 +434,6 @@ enum FeedbackStrings {
     static let send = String(localized: "mobile.feedback.title", defaultValue: "Send feedback", bundle: .module)
     static let tooLong = String(localized: "mobile.feedback.tooLong", defaultValue: "Shorten your feedback to 4,000 characters or fewer.", bundle: .module)
     static let photos = String(localized: "mobile.feedback.photos", defaultValue: "Photos & videos", bundle: .module)
-    static let dismiss = String(localized: "mobile.feedback.dismiss", defaultValue: "Dismiss", bundle: .module)
     static let files = String(localized: "mobile.feedback.files", defaultValue: "Files", bundle: .module)
     static let uploading = String(localized: "mobile.feedback.uploading", defaultValue: "Uploading attachments…", bundle: .module)
     static let metadataDisclosure = String(localized: "mobile.feedback.metadataDisclosure", defaultValue: "What’s included", bundle: .module)
