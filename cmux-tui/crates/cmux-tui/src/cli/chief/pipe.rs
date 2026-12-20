@@ -212,6 +212,8 @@ pub(super) fn follow(
         printed = turn.replies.len();
         if let UiEvent::Draft(draft) = &event
             && watch.stream
+            // Drafts have no answer IDs. Only the person can see them.
+            && session.sender.is_none()
             && turn.working
             && draft.participant == session.chief
         {

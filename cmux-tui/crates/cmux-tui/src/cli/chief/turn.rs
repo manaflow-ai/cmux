@@ -188,7 +188,7 @@ impl TurnWatch {
                 .collect()
         };
         let answers = ids("answers");
-        if self.exact_reply && answers.is_empty() {
+        if (self.exact_reply || (!self.owner && self.id.is_some())) && answers.is_empty() {
             // The tool post does not answer this question or prove that
             // the turn belongs to somebody else. Keep waiting for the
             // matching answer until the caller's timeout or cancellation.
@@ -234,8 +234,17 @@ impl TurnWatch {
             if linked.is_some() && self.replies.iter().any(|m| m.get("seq") == reply.get("seq")) {
                 return None;
             }
-            let reply = reply.clone();
-            self.replies.push(reply.clone());
+            // A mixed batch acknowledges the agent's question but does
+            // not authorize sharing the other participants' answers.
+            let visible = self.owner
+                || matches!(
+                    message["answers"].as_array().map(Vec::as_slice),
+                    Some([one]) if one.as_str() == Some(id)
+                );
+            let reply = visible.then(|| reply.clone());
+            if let Some(reply) = &reply {
+                self.replies.push(reply.clone());
+            }
             self.answered = true;
             self.open = self.wait_agents && ids("answers_pending").contains(&id);
             if !self.typing {
@@ -243,7 +252,7 @@ impl TurnWatch {
                 // limit held it): that turn has ended.
                 self.answered_turn_ended();
             }
-            return Some(reply);
+            return reply;
         }
         self.replies.push(message.clone());
         if self.ended {

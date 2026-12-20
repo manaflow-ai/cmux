@@ -484,7 +484,7 @@ fn chief_acp_an_explicit_wait_on_an_fyi_still_waits_for_its_own_work() {
     assert_eq!(streamed(&notes, &session), "");
 }
 
-fn overflow_batch(agent: bool, script: bool) {
+fn shared_batch(agent: bool, script: bool, visible: bool) {
     let (server, _home, conversation, token) = chief_daemon("cli-overflow");
     let mut brain = bound_brain(&server.socket, &token);
     let mut args = if script { vec!["send", "status?", "--wait"] } else { vec!["-p", "status?"] };
@@ -499,9 +499,23 @@ fn overflow_batch(agent: bool, script: bool) {
         let seq = row["seq"].as_u64().unwrap();
         brain.request("conversation-op",json!({"conversation":conversation,"idempotency_key":format!("cursor:{seq}"),"op":{"kind":"read_cursor.set","seq":seq}}));
         typing(&mut brain, &conversation, true);
+        if agent {
+            reply(
+                &mut brain,
+                &conversation,
+                "other:optchat:9",
+                text_parts("private Home progress"),
+                &[],
+                &[],
+            );
+        }
         let ids: Vec<_> =
             (1..=cmux_conversation::MAX_ANSWERS).map(|i| format!("msg_other{i}")).collect();
-        let others: Vec<_> = ids.iter().map(String::as_str).collect();
+        let mut others: Vec<_> = ids.iter().map(String::as_str).collect();
+        if visible {
+            others.pop();
+            others.push(row["id"].as_str().unwrap());
+        }
         reply(
             &mut brain,
             &conversation,
@@ -510,32 +524,47 @@ fn overflow_batch(agent: bool, script: bool) {
             &others,
             &[],
         );
-        reply(
-            &mut brain,
-            &conversation,
-            "chief-receipt-af080daa7944b896-0",
-            json!([{"type":"work","session":"chief-receipt-af080daa7944b896","status":"done"}]),
-            &[row["id"].as_str().unwrap()],
-            &[],
-        );
+        if !visible {
+            reply(
+                &mut brain,
+                &conversation,
+                "chief-receipt-af080daa7944b896-0",
+                json!([{"type":"work","session":"chief-receipt-af080daa7944b896","status":"done"}]),
+                &[row["id"].as_str().unwrap()],
+                &[],
+            );
+        }
         typing(&mut brain, &conversation, false);
         pending.join().unwrap()
     });
     assert_success(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("private Home progress"), "{stdout}");
     assert_eq!(stdout.contains("shared Home answer"), !agent, "{stdout}");
 }
 
 #[test]
 fn chief_acp_overflow_pipe_prints_shared_text_only_for_the_person() {
-    overflow_batch(false, false);
-    overflow_batch(true, false);
+    shared_batch(false, false, false);
+    shared_batch(true, false, false);
 }
 
 #[test]
 fn chief_acp_overflow_send_wait_prints_shared_text_only_for_the_person() {
-    overflow_batch(false, true);
-    overflow_batch(true, true);
+    shared_batch(false, true, false);
+    shared_batch(true, true, false);
+}
+
+#[test]
+fn chief_acp_mixed_pipe_prints_shared_text_only_for_the_person() {
+    shared_batch(false, false, true);
+    shared_batch(true, false, true);
+}
+
+#[test]
+fn chief_acp_mixed_send_wait_prints_shared_text_only_for_the_person() {
+    shared_batch(false, true, true);
+    shared_batch(true, true, true);
 }
 
 #[test]
