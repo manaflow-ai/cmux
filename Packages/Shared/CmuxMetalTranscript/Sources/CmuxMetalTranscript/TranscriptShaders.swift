@@ -25,6 +25,7 @@ enum TranscriptShaders {
         float4 position [[position]];
         float2 local;    // pixels from the quad's top-left
         float2 uv;
+        float uvSpan;    // the instance's uv width: an image with none shows its whole texture
         float4 color;
         float2 size;
         float radius;
@@ -44,6 +45,7 @@ enum TranscriptShaders {
         out.position = float4(pixel.x / uniforms.viewport.x * 2.0 - 1.0, 1.0 - pixel.y / uniforms.viewport.y * 2.0, 0, 1);
         out.local = corner * i.size;
         out.uv = i.uv.xy + corner * i.uv.zw;
+        out.uvSpan = i.uv.z;
         out.color = i.color;
         out.size = i.size;
         out.radius = i.radius;
@@ -103,7 +105,10 @@ enum TranscriptShaders {
         }
         default: {
             float coverage = rounded_coverage(in.local, in.size, in.radius, in.corners);
-            float4 texel = image.sample(linear, in.local / in.size);
+            // An image's uv is the normalized part of the texture it shows (a crop that keeps its aspect); zero
+            // means all of it.
+            float2 st = in.size.x > 0 && in.size.y > 0 ? in.local / in.size : float2(0);
+            float4 texel = image.sample(linear, (in.uvSpan > 0) ? in.uv : st);
             return texel * coverage;
         }
         }
