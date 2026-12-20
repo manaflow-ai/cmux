@@ -11,7 +11,7 @@ extension AgentCLIUpdateActions {
     }
 
     public convenience init(daemons: Daemons, unsupported: @escaping @MainActor () -> String, nothingToUpdate: @escaping @MainActor () -> String, stillUpdating: @escaping @MainActor (String) -> String,
-                            personOnlyMessage: @escaping @MainActor () -> String = { "Only you can start this, with a click or key in the page." }, describeError: @escaping (any Error) -> String = { AgentCLIUpdateActions.text($0) }, localMachine: String) {
+                            personOnlyMessage: @escaping @MainActor () -> String = { "Only you can start this, with a click or key in the page." }, describeError: ((any Error) -> String)? = nil, localMachine: String) {
         let registered: @MainActor (any AgentUpdateDaemonTarget) -> Bool = { daemons.machine($0.machineID) === $0 }
         let ledger: @MainActor () async throws -> (AgentCLIIntentLedger, @MainActor () -> Bool) = {
             guard let local = daemons.machine(localMachine) else { throw DaemonError.notConnected }
@@ -28,7 +28,7 @@ extension AgentCLIUpdateActions {
         }, persistence: .ledger(ledger), captureRecovered: { machine, session in
             guard let original = daemons.all().first(where: { $0.identity?.machineResourceID == machine && $0.identity?.sessionResourceID == session }) else { throw DaemonError.notConnected }
             return try Route.capture(original, registered: registered)
-        }, unsupported: unsupported, nothingToUpdate: nothingToUpdate, stillUpdating: stillUpdating, personOnlyMessage: personOnlyMessage, describeError: describeError, localMachine: localMachine)
+        }, unsupported: unsupported, nothingToUpdate: nothingToUpdate, stillUpdating: stillUpdating, personOnlyMessage: personOnlyMessage, describeError: describeError ?? { AgentCLIUpdateActions.text($0) }, localMachine: localMachine)
     }
 }
 
