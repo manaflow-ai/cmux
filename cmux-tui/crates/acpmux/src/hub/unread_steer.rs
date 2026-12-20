@@ -31,6 +31,7 @@ const STEER_KINDS: &[&str] = &[
     "turn_result",
     "stopping",
     "turn_stop_requested",
+    "steer_stop_requested",
     "prompt_stop_requested",
     "turn_started",
 ];
@@ -154,7 +155,10 @@ impl Hub {
                 }
                 withdrawn |= prompt_cancelled(&e, prompt_id);
                 if e.dir == "mux"
-                    && matches!(e.kind.as_str(), "turn_result" | "stopping" | "turn_stop_requested")
+                    && matches!(
+                        e.kind.as_str(),
+                        "turn_result" | "stopping" | "turn_stop_requested" | "steer_stop_requested"
+                    )
                 {
                     if let Some(active) = &steer
                         && active.msg.get("turnId").is_some()
@@ -225,7 +229,10 @@ impl Hub {
                         withdrawn |= prompt_cancelled(&e, prompt_id);
                         if matches!(
                             e.kind.as_str(),
-                            "turn_result" | "stopping" | "turn_stop_requested"
+                            "turn_result"
+                                | "stopping"
+                                | "turn_stop_requested"
+                                | "steer_stop_requested"
                         ) {
                             if e.msg.get("turnId").is_some()
                                 && e.msg.get("turnId") == steer.msg.get("turnId")

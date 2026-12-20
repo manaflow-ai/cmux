@@ -51,7 +51,7 @@ impl Hub {
                         }
                     }
                 }
-                ("out", _) => {
+                ("out", PROMPT | STEERING) => {
                     if let Some(id) = e.msg.get("id") {
                         requests.remove(id);
                         let extension = kind == STEERING;

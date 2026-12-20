@@ -9,6 +9,7 @@ use super::*;
 struct PointStore {
     inner: Arc<dyn Store>,
     keeps: bool,
+    fail_receipts: Arc<std::sync::atomic::AtomicBool>,
     points: Arc<StdMutex<HashMap<String, Vec<u8>>>>,
     /// The seq each scan began past, so a test sees where a load began.
     from: Arc<StdMutex<Vec<u64>>>,
@@ -28,6 +29,7 @@ impl PointStore {
         Self {
             inner: Arc::from(inner),
             keeps,
+            fail_receipts: Default::default(),
             points: Default::default(),
             from: Default::default(),
         }
@@ -68,6 +70,20 @@ impl Store for PointStore {
     ) -> anyhow::Result<()> {
         self.from.lock().unwrap().push(after);
         self.inner.scan(id, after, visit)
+    }
+    fn scan_kinds_after(
+        &self,
+        id: &str,
+        after: u64,
+        kinds: &[&str],
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> anyhow::Result<()> {
+        if kinds.contains(&crate::protocol::SESSION_STEERING)
+            && self.fail_receipts.swap(false, Ordering::SeqCst)
+        {
+            anyhow::bail!("injected receipt read error");
+        }
+        self.scan(id, after, &mut |e| !kinds.contains(&e.kind.as_str()) || visit(e))
     }
     fn delete(&self, id: &str) -> anyhow::Result<()> {
         self.inner.delete(id)
@@ -494,6 +510,11 @@ fn a_late_refusal_after_an_idle_stop_stays_stopped() {
         hub.stop_auto_resume(&s);
         refuse(&hub, &s, extension);
         assert!(load_prompts(&store).is_empty());
+        let (reopened, chat) = store.start();
+        reopened.load_session_log(&chat);
+        let result = reopened.logged_prompt(&chat, "p1").unwrap().unwrap();
+        assert_eq!(result["stopReason"], "end_turn");
+        assert_eq!(result["_meta"]["acpmux"]["status"], "completed");
     }
 }
 
@@ -531,4 +552,56 @@ async fn a_host_lost_after_loading_keeps_an_earlier_refusal_before_the_restored_
     hub.settle_unadopted().await;
     assert_eq!(prompts(), ["correction", "later"]);
     assert_eq!(load_prompts(&store), prompts());
+}
+
+#[test]
+fn a_failed_parent_and_scheduled_retry_do_not_revive_a_stopped_correction() {
+    for scheduled in [false, true] {
+        let store = PointStore::new(false);
+        let (hub, s) = store.start();
+        hub.load_session_log(&s);
+        hub.append(&s, "mux", "turn_started", json!({"turnId":"t1","promptId":"p1"}));
+        hub.append(&s,"mux","user_message",json!({"turnId":"t1","promptId":"correction","steer":true,"client":"acpmux","control":"local","text":"new"}));
+        hub.append_logged(
+            &s,
+            "out",
+            crate::protocol::SESSION_STEERING,
+            json!({"id":17,"params":{"_meta":{"steer":true,"promptId":"correction"}}}),
+            Some(8),
+        );
+        hub.append(&s,"mux","turn_result",json!({"turnId":"t1","promptId":"p1","stopReason":"error","status":"failed","errorText":"bad input"}));
+        if scheduled {
+            hub.append(
+                &s,
+                "mux",
+                "auto_resume_scheduled",
+                json!({"turnId":"t1","promptId":"p1","at":123}),
+            );
+        }
+        hub.stop_auto_resume(&s);
+        refuse(&hub, &s, true);
+        assert!(!load_prompts(&store).iter().any(|p| p == "correction"), "scheduled={scheduled}");
+    }
+}
+
+#[test]
+fn opposite_direction_responses_do_not_clear_outgoing_steer_ids() {
+    for extension in [false, true] {
+        let store = PointStore::new(false);
+        let (hub, s) = split_steer(&store, extension);
+        hub.append_logged(&s, "out", "response", json!({"id":17,"result":{}}), Some(9));
+        refuse(&hub, &s, extension);
+        assert_eq!(load_prompts(&store), ["correction"]);
+    }
+}
+
+#[test]
+fn an_incomplete_receipt_read_does_not_advance_the_checkpoint() {
+    let store = PointStore::new(true);
+    let (hub, s) = split_steer(&store, true);
+    refuse(&hub, &s, true);
+    store.fail_receipts.store(true, Ordering::SeqCst);
+    assert!(load_prompts(&store).is_empty());
+    assert!(!store.fail_receipts.load(Ordering::SeqCst));
+    assert_eq!(load_prompts(&store), ["correction"]);
 }

@@ -804,7 +804,7 @@ impl Hub {
             && (recover || open.is_none())
             && self.clone_of().is_none()
             && !self.settle_steer_receipts(session, seq.saturating_sub(1), recover)
-            && !recover
+            && open.is_none()
         {
             // A hosted read or a quiet-point save cannot cut the
             // journal between a steer and its still-live fallback.

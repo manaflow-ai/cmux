@@ -33,6 +33,7 @@ impl Hub {
             b"auto_resume_settled",
             b"auto_resume_exhausted",
             b"turn_stop_requested",
+            b"steer_stop_requested",
             b"turn_started",
             b"turn_result",
         ];
@@ -53,18 +54,19 @@ impl Hub {
                     && e.msg.get("errorText").and_then(Value::as_str).is_some_and(|error| {
                         crate::turn_errors::resume_cause(error, error).is_some()
                     });
-                // Even ordinary completion can precede a late steer
-                // refusal. An explicit Stop after the result must fence
-                // replay even when the replacement has no cancel epoch.
-                // Only the latest boundary is eligible. A shutdown
-                // sweep never cancels the queued correction.
+                // A refusal can arrive after a result or its retry marker.
+                // Fence that parent's unread corrections independently of
+                // the completed prompt and its retry state.
                 if by.is_none()
-                    && e.kind == "turn_result"
-                    && !retryable_result
-                    && !waiting_mark
-                    && (e.msg.get("textYield") == Some(&Value::Bool(true))
-                        || e.msg.get("status").and_then(Value::as_str) == Some("completed")
-                        || e.msg.get("stopReason").and_then(Value::as_str) == Some("end_turn"))
+                    && matches!(
+                        e.kind.as_str(),
+                        "turn_result"
+                            | "auto_resume_scheduled"
+                            | "auto_resume_stopped"
+                            | "auto_resume_skipped"
+                            | "auto_resume_settled"
+                            | "auto_resume_exhausted"
+                    )
                 {
                     journal_finished =
                         e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
@@ -90,7 +92,7 @@ impl Hub {
             // Shutdown only retires queued retries. A guarded interruption may
             // have settled while the shutdown task was waiting for this lock.
             if by.is_none()
-                && let Some(turn_id) = stopping_turn.or(journal_finished)
+                && let Some(turn_id) = stopping_turn.as_ref()
             {
                 // Ordinary Stop has no retry state or retry watcher update. Its durable
                 // turn-scoped boundary still forbids recovery if the turn later fails,
@@ -116,6 +118,13 @@ impl Hub {
                     "auto_resume_stopped",
                     json!({"turnId": turn_id, "promptId": prompt_id}),
                 );
+            }
+            if by.is_none()
+                && stopping_turn.is_none()
+                && let Some(turn_id) = journal_finished
+            {
+                // A completed request stays completed in the prompt ledger.
+                self.append(session, "mux", "steer_stop_requested", json!({"turnId": turn_id}));
             }
         }
         let settles = settled_by_stop(pending.as_ref());
