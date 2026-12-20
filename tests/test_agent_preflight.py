@@ -18,12 +18,6 @@ from unittest import mock
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_DIR = ROOT / "scripts" / "cmux-next"
 WORKFLOW = ROOT / ".github" / "workflows" / "agent-preflight.yml"
@@ -858,7 +852,7 @@ class AgentPreflightHeadFetchTests(unittest.TestCase):
         gh = self.bin / "gh"
         gh.write_text("#!/bin/sh\n" + (f"echo '{compare}'\n" if compare is not None else "echo 'API rate limit' >&2; exit 1\n"), encoding="utf-8")
         gh.chmod(0o755)
-        doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         run = {step.get("name"): step for step in doc["jobs"]["preflight"]["steps"]}[HEAD_STEP]["run"]
         script = self.tmp / "step.sh"
         script.write_text(run, encoding="utf-8")
@@ -927,7 +921,7 @@ class AgentPreflightHeadFetchTests(unittest.TestCase):
 
 class AgentPreflightWorkflowContractTests(unittest.TestCase):
     def test_workflow_fetches_the_head_to_its_merge_base_and_judges_from_it(self) -> None:
-        doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         steps = {step.get("name"): step for step in doc["jobs"]["preflight"]["steps"]}
         head = steps["Checkout PR head read-only for diff and parity inspection"]
         self.assertEqual(head.get("id"), "head")
@@ -947,7 +941,7 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
 
     def _sparse_paths(self, changed: list[str]) -> list[str]:
         """The paths the head checkout step's sparse list gives for these changed paths (its bash run)."""
-        doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         steps = {step.get("name"): step for step in doc["jobs"]["preflight"]["steps"]}
         run = steps["Checkout PR head read-only for diff and parity inspection"]["run"]
         block = re.search(r"sparse-checkout init --no-cone\n(.*?\} \| awk [^\n]*?> \"\$RUNNER_TEMP/preflight-sparse\.txt\")", run, re.S)
@@ -984,7 +978,7 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
         # (and so this workflow file) was built from. Run 49663939150 ran #84913's workflow with the
         # scripts of base.sha 26cec0a7, 9 commits before #84913: the old no-godfiles measured the
         # sparse trusted checkout ("cannot change to base/Packages/macOS/CmuxNext") as a parity issue.
-        doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         steps = {step.get("name"): step for step in doc["jobs"]["preflight"]["steps"]}
         trusted = steps["Checkout trusted preflight scripts from base branch"]
         self.assertNotIn("pull_request.base.sha", trusted["with"]["ref"])
@@ -995,7 +989,7 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
 
     def test_workflow_permissions_timeout_and_zero_comment_policy(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
-        doc = _safe_load_yaml(text)
+        doc = yaml.safe_load(text)
         self.assertEqual(doc.get("permissions"), {})
         job = doc["jobs"]["preflight"]
         self.assertIn("timeout-minutes", job)
