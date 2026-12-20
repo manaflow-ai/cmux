@@ -654,6 +654,7 @@ pub struct Agents {
     pub killed_processes: Vec<String>,
     /// Queued prompts taken out (`_acpmux/queue_remove`): (session, prompt id).
     pub removed_queued: Vec<(String, String)>,
+    pub already_dequeued: bool,
     /// The next prompt's answer (default `{"stopReason": "end_turn"}`), used once.
     pub answer: Option<Value>,
     /// The next prompt fails with this JSON-RPC error message, used once
@@ -1512,7 +1513,7 @@ impl AgentPort for FakeAgents {
         inner
             .removed_queued
             .push((session.to_owned(), prompt_id.to_owned()));
-        Ok(true)
+        Ok(!inner.already_dequeued)
     }
 
     fn kill_processes(&self, session: &str) -> Result<usize, String> {

@@ -155,3 +155,31 @@ fn a_finished_report_can_send_one_plain_reply_only_to_its_own_message() {
         .collect();
     assert_eq!(ids, [original.id.clone()]);
 }
+
+#[test]
+fn a_stopped_report_cannot_send_during_cancel() {
+    let mut h = two_open_reports();
+    let target = line_of(&h, "send me the other report tomorrow");
+    let sp = spawner(&h);
+    assert!(
+        run(&mut h, move || sp.stop_session("s2"))
+            .unwrap()
+            .starts_with("outcome: done")
+    );
+    let caller = spawner(&h).for_turn_session("s2").unwrap();
+    let args = serde_json::json!({"reply_to":target,"text":"already stopped"});
+    let gate = run(&mut h, move || {
+        caller.turn_gate("mcp__optchat__send", &args)
+    });
+    let caller = spawner(&h).for_turn_session("s2").unwrap();
+    let send = run(&mut h, move || {
+        caller.send(SendCall {
+            text: Some("already stopped".into()),
+            reply_to: Some(target),
+            ..Default::default()
+        })
+    });
+    observed_bracket(&mut h, "s2", "ended", "NO_REPLY");
+    assert!(gate.is_err() && send.is_err(), "{gate:?} {send:?}");
+    assert_eq!(posted(&h, "already stopped"), 0);
+}

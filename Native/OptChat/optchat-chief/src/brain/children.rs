@@ -768,9 +768,9 @@ impl Brain {
                     self.state.orphans.push(orphan);
                 }
                 Ok(crate::turn::Adoption::Done(cursor)) => {
-                    self.state.pending_reuse.remove(&orphan.session);
+                    let queued = self.state.pending_reuse.remove(&orphan.session).is_some();
                     self.stopped_busy.remove(&orphan.session);
-                    self.state.orphan_replies.remove(&orphan.session);
+                    let reply = self.state.orphan_replies.remove(&orphan.session);
                     let conversation = self.state.orphan_conversations.remove(&orphan.session);
                     if let Some(cursor) = cursor {
                         let after = cursor.after;
@@ -779,6 +779,15 @@ impl Brain {
                             .moved_reports
                             .entry(orphan.session.clone())
                             .or_insert_with(|| super::MovedReports::new(after, conversation));
+                        // An admitted session can still owe its original
+                        // caller a report. A queued successor has no rights
+                        // over that earlier reader.
+                        if !queued
+                            && reports.report_route.answers.is_empty()
+                            && let Some(reply) = reply
+                        {
+                            reports.report_route.answers = reply.answers;
+                        }
                         reports.after = reports.after.min(after);
                         reports.drain_idle |= cursor.ordinary;
                         follow.push((orphan.session.clone(), reports.after));

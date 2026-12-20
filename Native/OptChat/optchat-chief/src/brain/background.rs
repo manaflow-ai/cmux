@@ -84,6 +84,15 @@ impl Reports {
         }
     }
 
+    pub(super) fn from_saved(k: crate::state::KeptTurnState) -> Self {
+        let mut reports = Self::new(k.after, k.conversation);
+        reports.report_route = k.report_route;
+        reports.drain_idle = true;
+        reports.asks_after = k.asks_after;
+        reports.stopped = k.stopped;
+        reports
+    }
+
     pub(super) fn retiring(k: &super::turns::KeptTurn) -> Self {
         let mut reports = Self::new(k.kept.after, k.conversation.clone());
         reports.drain_idle = true;
@@ -316,12 +325,27 @@ impl Brain {
         }
     }
 
+    /// Stop commits before its cancellation reaches the model. A
+    /// racing send must honor that receipt even before the end event.
+    fn writable_report(&self, session: &str) -> Option<u64> {
+        let start = *self.background_live.get(session)?;
+        let stopped = if let Some(r) = self.state.moved_reports.get(session) {
+            &r.stopped
+        } else {
+            &self
+                .kept
+                .as_ref()
+                .filter(|k| k.kept.session == session)?
+                .stopped
+        };
+        (start != 0 && !stopped.contains(&0) && !stopped.contains(&start)).then_some(start)
+    }
+
     /// Only the narrow, text-only shape can reach the report sender.
     /// Its authoritative destination check runs again at actual send.
     fn report_send_gate(&self, session: &str, tool: &str, args: &Value) -> bool {
         tool == "mcp__optchat__send"
-            && self.follows(session)
-            && self.background_live.contains_key(session)
+            && self.writable_report(session).is_some()
             && args
                 .get("attachments")
                 .is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty))
@@ -341,12 +365,7 @@ impl Brain {
     ) -> Result<String, String> {
         use cmux_conversation::{Op, PartRef};
         let denied = || why.to_owned();
-        let start = self
-            .background_live
-            .get(session)
-            .copied()
-            .filter(|seq| *seq != 0)
-            .ok_or_else(denied)?;
+        let start = self.writable_report(session).ok_or_else(denied)?;
         let text = call
             .text
             .as_deref()

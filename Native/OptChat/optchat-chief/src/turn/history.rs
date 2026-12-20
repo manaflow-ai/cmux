@@ -260,34 +260,39 @@ pub(crate) fn withdraw_pending(
     if matches!(removed, Ok(true)) {
         return Ok(retired());
     }
-    let mut active = false;
-    let mut pending = false;
+    use crate::fold::QueuedStop;
     let mut events = TurnFold::after(after);
     let read = agents.recovery_pages(
         session,
         after,
-        HistoryPass::Probe,
+        HistoryPass::Admission,
         &mut events,
-        &mut |_, page| {
+        &mut |fold, page| {
             for event in page
                 .iter()
                 .filter(|e| e.valid && e.seq > after && e.dir == "mux")
             {
-                let ours = event.msg["promptId"].as_str() == Some(prompt);
+                let ours = event
+                    .msg
+                    .get("promptId")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(prompt);
                 match event.kind.as_str() {
-                    "turn_started" => {
-                        active = ours;
-                        if ours {
-                            pending = false;
-                        }
+                    "turn_started" if ours => fold.queued_stop = Some(QueuedStop::Running),
+                    "turn_started" | "turn_end" | "turn_error"
+                        if fold.queued_stop == Some(QueuedStop::Running) =>
+                    {
+                        fold.queued_stop = None
                     }
-                    "turn_end" | "turn_error" => active = false,
-                    "user_message" | "queued" | "dequeued" if ours => pending = true,
+                    "user_message" | "queued" | "dequeued"
+                        if ours && fold.queued_stop != Some(QueuedStop::Running) =>
+                    {
+                        fold.queued_stop = Some(QueuedStop::Waiting)
+                    }
                     "queue_removed" | "prompt_refused" | "queue_declined" | "turn_result"
                         if ours =>
                     {
-                        pending = false;
-                        active = false;
+                        fold.queued_stop = None
                     }
                     _ => {}
                 }
@@ -299,8 +304,8 @@ pub(crate) fn withdraw_pending(
             Ok(Some(Adoption::Done(None)))
         }
         Err(e) => Err(e),
-        Ok(()) if active => Ok(None),
-        Ok(()) if pending => Err(removed
+        Ok(()) if events.queued_stop == Some(QueuedStop::Running) => Ok(None),
+        Ok(()) if events.queued_stop == Some(QueuedStop::Waiting) => Err(removed
             .err()
             .unwrap_or_else(|| "the queued prompt is changing hands".into())),
         Ok(()) => Ok(retired()),

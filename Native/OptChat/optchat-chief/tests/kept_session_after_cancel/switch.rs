@@ -74,6 +74,7 @@ fn restart(h: Harness) -> Harness {
 }
 
 fn restart_at(h: Harness, idle: bool) -> Harness {
+    let already_dequeued = h.agents.inner.lock().unwrap().already_dequeued;
     let specs = h.agents.inner.lock().unwrap().specs.clone();
     let events = h.agents.inner.lock().unwrap().events.clone();
     let Harness {
@@ -97,6 +98,7 @@ fn restart_at(h: Harness, idle: bool) -> Harness {
         inner.system_prompts = true;
         inner.events = events;
         inner.specs = specs;
+        inner.already_dequeued = already_dequeued;
         inner.conditional_busy = !idle;
         if idle {
             inner.turn_over.insert("s1".into());
@@ -662,6 +664,10 @@ fn a_catalog_refusal_does_not_kill_a_live_earlier_build() {
 }
 
 fn queued_reuse() -> Harness {
+    queued_with_limit(None)
+}
+
+fn queued_with_limit(limit: Option<Duration>) -> Harness {
     let script: Script = Box::new(|turn, blocks| {
         if turn == 1 {
             vec![
@@ -671,7 +677,24 @@ fn queued_reuse() -> Harness {
             default_script()(turn, blocks)
         }
     });
-    let mut h = harness(script);
+    let mut h = if let Some(limit) = limit {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Settings {
+            turn_limit: Some(limit),
+            keep_turn_session: true,
+            ..settings(dir.path())
+        };
+        let owner = Arc::new(Mutex::new(Owner {
+            summary: Some(summary()),
+            ..Default::default()
+        }));
+        let h = Harness::configured(dir, script, owner, config, Arc::new(|_| {}));
+        h.agents.inner.lock().unwrap().system_prompts = true;
+        fill(&h.chat, 120);
+        h
+    } else {
+        harness(script)
+    };
     h.connect();
     h.say("user_local", "one");
     h.settle_posts();
@@ -879,4 +902,69 @@ fn a_racing_report_posted_before_admission_is_not_reposted_after_restart() {
     h = restart_at(h, true);
     h.settle_posts();
     assert_eq!(posted(&h, "Earlier report."), 1);
+}
+
+#[test]
+fn a_handoff_preserves_the_report_recipient_for_an_explicit_send() {
+    let mut h = start_build(true, false);
+    let line = h
+        .log()
+        .iter()
+        .enumerate()
+        .find(|(i, (_, s))| s.contains("Run the build") && h.chat.logged_key(*i as u64).is_some())
+        .unwrap()
+        .0 as u64;
+    h.agents
+        .append_events("s1", vec![process_from("background", "running")]);
+    h.say("user_local", "Separate question");
+    h.settle();
+    assert!(h.brain.state().moved_reports.contains_key("s1"));
+    observed_bracket(&mut h, "s1", "started", "Build completed.");
+    let caller = spawner(&h).for_turn_session("s1").unwrap();
+    let sent = run(&mut h, move || {
+        caller.send(SendCall {
+            text: Some("Build completed.".into()),
+            reply_to: Some(line),
+            ..Default::default()
+        })
+    });
+    observed_bracket(&mut h, "s1", "ended", "NO_REPLY");
+    assert!(sent.is_ok(), "{sent:?}");
+    reported(&mut h, "Build completed.");
+}
+
+#[test]
+fn a_queued_reuse_with_a_deadline_does_not_leave_the_request_queued() {
+    let mut h = queued_with_limit(Some(Duration::from_millis(750)));
+    h.agents.inner.lock().unwrap().conditional_busy = true;
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while std::time::Instant::now() < deadline
+        && h.agents.inner.lock().unwrap().removed_queued.is_empty()
+    {
+        tick(&mut h);
+    }
+    h.agents.hold(false);
+    let agent = h.agents.inner.lock().unwrap();
+    assert!(agent.cancels.is_empty(), "stopped somebody else's task");
+    assert!(
+        agent.removed_queued.contains(&("s1".to_string(), key)),
+        "the queued request outlived its deadline"
+    );
+}
+
+#[test]
+fn a_queued_reuse_stop_recovers_when_dequeue_won_after_a_keyless_update() {
+    let mut h = queued_reuse();
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.inner.lock().unwrap().already_dequeued = true;
+    let (reply, _) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    h.agents.append_events("s1",vec![
+       serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
+       serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"active"}}),
+    ]);
+    h.agents.hold(false);
+    h = restart_at(h, true);
+    assert_eq!(h.agents.inner.lock().unwrap().cancels, ["s1"]);
 }

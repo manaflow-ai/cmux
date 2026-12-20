@@ -2264,15 +2264,20 @@ impl Brain {
                     // This reader now owns the old session, even if a
                     // replacement never starts or is stopped before its
                     // first progress receipt. Persist only one owner.
-                    if self.state.kept_session.as_deref() == Some(&session) {
+                    let saved = if self.state.kept_session.as_deref() == Some(&session) {
                         self.state.kept_session = None;
-                        self.state.kept_turn = None;
-                    }
-                    let mut reports = MovedReports::new(after, conversation);
+                        self.state.kept_turn.take().filter(|k| k.session == session)
+                    } else {
+                        None
+                    };
+                    let mut reports = saved
+                        .map(MovedReports::from_saved)
+                        .unwrap_or_else(|| MovedReports::new(after, conversation));
                     reports.drain_idle = true;
+                    let cursor = reports.after;
                     self.state.moved_reports.insert(session.clone(), reports);
                     self.save();
-                    self.check_moved(&session, after);
+                    self.check_moved(&session, cursor);
                 }
             }
             Input::ReleaseRetired { session } => {

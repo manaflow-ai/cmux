@@ -20,6 +20,8 @@ const SLICE: Duration = Duration::from_millis(500);
 pub enum HistoryPass {
     /// Identify the latest turn on a retained legacy session.
     Origin,
+    // Own the cursor and the prompt identity together across slow pages.
+    Admission,
     Probe,
     Fold,
     Drain,
@@ -350,6 +352,60 @@ mod tests {
                 "{session}"
             );
         }
+    }
+
+    #[test]
+    fn a_pending_stop_keeps_its_matched_start_across_a_slow_second_page() {
+        use crate::fold::{QueuedStop, TurnFold};
+        let (side, peer) = UnixStream::pair().unwrap();
+        let rpc = RpcClient::over(side, |_| {}).unwrap();
+        let port = Acpmux::new(Default::default(), None, Vec::new());
+        *port.client.lock().unwrap() = Some(super::super::ActiveClient {
+            profile_epoch: Default::default(),
+            profiles: Default::default(),
+            rpc: rpc.clone(),
+            stop_if_idle: true,
+            interrupt_text: true,
+            resume: false,
+            listening: Default::default(),
+            stopped_during_recovery: Default::default(),
+        });
+        let (complete, result) = mpsc::channel();
+        let mut prior = TurnFold::after(3);
+        prior.queued_stop = Some(QueuedStop::Running);
+        // The first page (after 3, through 41) contained our keyed
+        // start. Page two is still waiting for acpmux.
+        let pass = HistoryPass::Admission;
+        port.recovery.pages.lock().unwrap().insert(
+            ("s".to_owned(), pass),
+            Read {
+                link: Arc::downgrade(&rpc),
+                after: 3,
+                cursor: 41,
+                progress: Some(Box::new(prior)),
+                resume: false,
+                id: 1,
+                result,
+                sent: Instant::now(),
+            },
+        );
+        let mut current = TurnFold::after(3);
+        let first = port
+            .recovery
+            .read(&port, "s", 3, pass, &mut current, &mut |_, _| {});
+        assert_eq!(first, Err(READING.to_owned()));
+        let saved = port.recovery.pages.lock().unwrap();
+        assert_eq!(saved.get(&("s".to_owned(), pass)).unwrap().cursor, 41);
+        drop(saved);
+        complete
+            .send(Ok(json!({"events":[],"hasMore":false})))
+            .unwrap();
+        let mut final_fold = TurnFold::after(3);
+        port.recovery
+            .read(&port, "s", 3, pass, &mut final_fold, &mut |_, _| {})
+            .unwrap();
+        assert_eq!(final_fold.queued_stop, Some(QueuedStop::Running));
+        drop(peer);
     }
 
     #[test]

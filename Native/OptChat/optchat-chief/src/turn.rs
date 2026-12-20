@@ -1565,9 +1565,20 @@ pub fn run_with_drafts(
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    // The turn deadline has already expired. Give only
-                    // the final history read its own small cleanup budget.
+                    // A timeout withdraws our prompt just like a Stop.
+                    // Dequeue can race the withdrawal. Preserve its identity
+                    // until recovery confirms removal or the matching start.
+                    let pending = awaiting.borrow().is_some();
+                    let removed = pending
+                        && matches!(agents.remove_queued(&session, &start.prompt_id), Ok(true));
                     let fetched = fetch_before(&mut fold, Instant::now() + LIVE_READ);
+                    if pending && !removed && fold.ended().is_none() {
+                        orphan = Some(Orphan {
+                            session: session.clone(),
+                            after: durable.get(),
+                            owner_stopped: true,
+                        });
+                    }
                     unconfirmed =
                         fetched.is_err() || handoff_until.is_some() || fold.ended().is_some();
                     let limit = start.limit.unwrap_or_default();

@@ -134,10 +134,17 @@ struct Stream {
     start: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueuedStop {
+    Waiting,
+    Running,
+}
 #[derive(Debug, Default)]
 pub struct TurnFold {
     /// Latest opening in a paged legacy handoff lookup.
     pub(crate) origin_prompt: (usize, Option<String>),
+    /// Last matching start or pending queue record during a recovered Stop.
+    pub(crate) queued_stop: Option<QueuedStop>,
     last_seq: u64,
     pi: Option<pi::Retry>,
     routes: pi::Routes,
