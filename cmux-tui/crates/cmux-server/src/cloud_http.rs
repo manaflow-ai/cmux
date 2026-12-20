@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::store::fetch::check_url;
+use crate::url_check::check_url;
 
 #[path = "cloud_http_deadline.rs"]
 mod deadline;
