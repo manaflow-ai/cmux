@@ -1,6 +1,5 @@
 package import AppKit
 import CmuxNextDesign
-package import CmuxNextSettings
 package import WebKit
 
 /// Captures a window with the window server when available, falling back to AppKit drawing. The server
@@ -13,8 +12,9 @@ package import WebKit
 /// DevTools without a page image.
 @MainActor
 package struct WindowSnapshotRenderer {
+    package enum ReportValue: Sendable { case string(String), int(Int) }
     package init() {}
-    package static func captureNative(window: NSWindow, kind: String, path: String) async -> JSONValue {
+    package static func captureNative(window: NSWindow, kind: String, path: String) async -> [String: ReportValue] {
         do {
             // The window with its child windows and the app's menus, cards and popovers over it,
             // composited together as on screen; else AppKit drawing (no child windows).
@@ -24,15 +24,15 @@ package struct WindowSnapshotRenderer {
             let snapshot = try together.map { (image: $0.image, method: WindowSnapshotMethod.composited) } ?? window.snapshotImage()
             let output = snapshot.image
             try await NSWindow.encodeSnapshotPNG(output, to: URL(fileURLWithPath: path))
-            return .object([
-                "path": .string(path), "width": JSONValue(output.width), "height": JSONValue(output.height),
-                "kind": .string(kind), "window_number": JSONValue(window.windowNumber), "method": .string(snapshot.method.rawValue),
-                "child_windows": JSONValue(snapshot.method == .composited ? children : 0),
-                "child_windows_failed": JSONValue(snapshot.method == .composited ? 0 : children),
-                "floating_windows": JSONValue(together?.floating ?? 0),
-            ])
+            return [
+                "path": .string(path), "width": .int(output.width), "height": .int(output.height),
+                "kind": .string(kind), "window_number": .int(window.windowNumber), "method": .string(snapshot.method.rawValue),
+                "child_windows": .int(snapshot.method == .composited ? children : 0),
+                "child_windows_failed": .int(snapshot.method == .composited ? 0 : children),
+                "floating_windows": .int(together?.floating ?? 0),
+            ]
         } catch {
-            return .object(["error": .string("snapshot failed: \(error.localizedDescription)")])
+            return ["error": .string("snapshot failed: \(error.localizedDescription)")]
         }
     }
 
@@ -54,7 +54,7 @@ package struct WindowSnapshotRenderer {
     /// a background, non-key window.
     package static func capturePages(window: NSWindow, kind: String, path: String, includeChromiumPages: Bool,
                                      isSuspended: @MainActor (WKWebView) -> Bool,
-                                     pageLayers: @MainActor (_ skip: Bool) async -> (layers: [WindowImageLayer], pages: Int, failed: Int)) async -> JSONValue {
+                                     pageLayers: @MainActor (_ skip: Bool) async -> (layers: [WindowImageLayer], pages: Int, failed: Int)) async -> [String: ReportValue] {
         do {
             let webViews = visibleWebViews(in: window)
             // The window server's image first: the window as on screen, WebKit
@@ -118,20 +118,20 @@ package struct WindowSnapshotRenderer {
             // The window server captures, the overlay mask, the paint, the PNG compression and
             // the file write run off the main actor; main reads only AppKit state.
             try await NSWindow.encodeSnapshotPNG(output, to: URL(fileURLWithPath: path))
-            return .object([
-                "path": .string(path), "width": JSONValue(output.width), "height": JSONValue(output.height),
-                "kind": .string(kind), "window_number": JSONValue(window.windowNumber), "method": .string(base.method.rawValue),
-                "webviews": JSONValue(webViews.count), "webviews_composited": JSONValue(webViews.count - failed),
-                "webviews_failed": JSONValue(failed), "child_windows": JSONValue(childrenIncluded),
-                "child_windows_failed": JSONValue(children.count - childrenIncluded),
-                "floating_windows": JSONValue(base.method == .composited || painted != nil ? floatingCount : 0),
-                "chromium_pages": JSONValue(pages.pages),
-                "chromium_pages_composited": JSONValue(pages.pages - pagesFailed),
-                "chromium_pages_failed": JSONValue(pagesFailed),
-                "devtools_not_captured": JSONValue(layers.count(where: { if case .notCaptured = $0 { true } else { false } }) - pagesFailed),
-            ])
+            return [
+                "path": .string(path), "width": .int(output.width), "height": .int(output.height),
+                "kind": .string(kind), "window_number": .int(window.windowNumber), "method": .string(base.method.rawValue),
+                "webviews": .int(webViews.count), "webviews_composited": .int(webViews.count - failed),
+                "webviews_failed": .int(failed), "child_windows": .int(childrenIncluded),
+                "child_windows_failed": .int(children.count - childrenIncluded),
+                "floating_windows": .int(base.method == .composited || painted != nil ? floatingCount : 0),
+                "chromium_pages": .int(pages.pages),
+                "chromium_pages_composited": .int(pages.pages - pagesFailed),
+                "chromium_pages_failed": .int(pagesFailed),
+                "devtools_not_captured": .int(layers.count(where: { if case .notCaptured = $0 { true } else { false } }) - pagesFailed),
+            ]
         } catch {
-            return .object(["error": .string("snapshot failed: \(error.localizedDescription)")])
+            return ["error": .string("snapshot failed: \(error.localizedDescription)")]
         }
     }
 

@@ -34,5 +34,6 @@ struct KeepAwakeMenuBarTests {
 
         keepAwake.start(settings: settings, store: services.daemon.store, menuBar: menuBar)
         #expect(menuBar.keepingAwake != nil, "the hold taken before start is not on the menu bar after it")
+        #expect(!SessionSettings().phoneKeepsAwakeWhileConnected)
     }
 }

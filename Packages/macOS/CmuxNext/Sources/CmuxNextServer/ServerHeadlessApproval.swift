@@ -1,6 +1,6 @@
-import CmuxNextActions
-import CmuxNextServer
-import Foundation
+public import CmuxNextActions
+import CmuxNextSettings
+public import Foundation
 
 /// Add Server… from an in-process person action with explicit code and words:
 /// the same intents the approver sheet sends, in the same order. The words are
@@ -11,11 +11,11 @@ import Foundation
 /// it waits for the source's answers, never on a timer (each cloud call has its
 /// own timeout).
 @MainActor
-enum ServerHeadlessApproval {
+public enum ServerHeadlessApproval {
     /// Approves `code` when `words` match the server's fingerprint words; nil on
     /// success, else the refusal text (never the expected words). `runChief` nil
     /// follows the server's capability (a Chief brain takes the Chief).
-    static func run(source: any ServerSource, code: String, words: String?, name: String?, runChief: Bool?) async -> String? {
+    public static func run(source: any ServerSource, code: String, words: String?, name: String?, runChief: Bool?) async -> String? {
         let typed = Self.words(words)
         guard !typed.isEmpty else { return wordsMissing }
         let normalized = PairingCode.normalize(code)
@@ -55,19 +55,19 @@ enum ServerHeadlessApproval {
 
     /// The code and words authenticate the waiting server, not the approver. Only an in-process
     /// user action may turn them into account authority; every socket/page caller is refused.
-    nonisolated static func allows(origin: ActionOrigin) -> Bool {
+    public nonisolated static func allows(origin: ActionOrigin) -> Bool {
         origin == .user
     }
 
     /// Events one headless approval may hold before the oldest are dropped.
-    static let eventBuffer = 64
+    public static let eventBuffer = 64
 
     /// The words as typed, in order: case and separators (spaces, commas, hyphens) ignored.
-    static func words(_ text: String?) -> [String] {
+    public static func words(_ text: String?) -> [String] {
         (text ?? "").lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
     }
 
-    static var notFromThisMac: String {
+    public static var notFromThisMac: String {
         RefusalStrings.text("refusal.server.pairLocalOnly", "Approve servers from this Mac only.")
     }
 

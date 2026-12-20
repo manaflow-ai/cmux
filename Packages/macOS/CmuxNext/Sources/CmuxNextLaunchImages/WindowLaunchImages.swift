@@ -1,7 +1,6 @@
 public import AppKit
 import CCmuxLaunchImageFFI
 import CmuxNextCompat
-public import CmuxNextControl
 public import CmuxNextDesign
 public import CmuxNextWakeups
 import os
@@ -20,8 +19,15 @@ public final class WindowLaunchImages {
     private let liveWindows: @MainActor () -> [(id: String, window: NSWindow)]
     /// True once the app is quitting: no new captures but the quit's own.
     private let isTerminating: @MainActor () -> Bool
+    public struct Image: Sendable {
+        public let key: String, pixelWidth: UInt32, pixelHeight: UInt32
+        public init(key: String, pixelWidth: UInt32, pixelHeight: UInt32) { (self.key, self.pixelWidth, self.pixelHeight) = (key, pixelWidth, pixelHeight) }
+    }
+    public struct WindowStamp: Sendable {
+        public let displayID: UInt32, rgba: (UInt8, UInt8, UInt8, UInt8), backingScale: Double, screenFrame: CGRect, appearance: UInt8, fullscreen: Bool
+    }
     private let work: BackgroundWork
-    private let record: AppLaunchRecord
+    private let setImage: @MainActor (Image?, String) -> Void
     /// The window as the person sees it, Chromium's pages painted in (the app's `AppWindowImage`): the
     /// window server alone leaves a browser tab or app page blank. Nil: no image now.
     private let image: @MainActor (NSWindow) async -> CGImage?
@@ -59,14 +65,15 @@ public final class WindowLaunchImages {
     }
 
     public init(windows: @escaping @MainActor () -> [(id: String, window: NSWindow)], isTerminating: @escaping @MainActor () -> Bool,
-                work: BackgroundWork, image: @escaping @MainActor (NSWindow) async -> CGImage?, record: AppLaunchRecord, bundleID: String?) {
+                work: BackgroundWork, image: @escaping @MainActor (NSWindow) async -> CGImage?,
+                setImage: @escaping @MainActor (Image?, String) -> Void, imagesDirectory: URL?) {
         liveWindows = windows
         self.image = image
         self.isTerminating = isTerminating
         self.work = work
-        self.record = record
+        self.setImage = setImage
         build = LaunchShellPaths.build(info: Bundle.main.infoDictionary ?? [:])
-        directory = bundleID.map { LaunchShellPaths.images(in: LaunchTimesFile.supportDirectory(bundleID: $0)) }
+        directory = imagesDirectory
     }
 
     private static var nowMs: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
@@ -159,7 +166,7 @@ public final class WindowLaunchImages {
         forget(id)
         resizing.remove(id)
         guard let directory else { return }
-        record.setImage(nil, forWindow: id)
+        setImage(nil, id)
         queue(id) { [work] in
             _ = try? await work.run(.bestEffort, mayBlock: .files) { cmux_launch_image_remove_window(directory.path, id) }
         }
@@ -218,8 +225,7 @@ public final class WindowLaunchImages {
             return
         }
         failures[id] = nil
-        record.setImage(LaunchRecordImage(key: "\(build)/\(id)/\(published.generation)", pixelWidth: published.pixelWidth,
-                                          pixelHeight: published.pixelHeight), forWindow: id)
+        setImage(Image(key: "\(build)/\(id)/\(published.generation)", pixelWidth: published.pixelWidth, pixelHeight: published.pixelHeight), id)
         _ = cmux_launch_image_schedule_note(schedule, 7, Self.nowMs)
     }
 
@@ -232,27 +238,11 @@ public final class WindowLaunchImages {
         }
     }
 
-    /// The launch record's entry for `window` (`WindowRecordSaver`): its frame and display, its backdrop colour
-    /// (`background`), its last frame's image, its workspace and shown tabs, stamped for stage 0.
-    public static func snapshot(id: String, window: NSWindow, background color: ThemeRGB, image: LaunchRecordImage?,
-                                workspaceID: String, tabIDs: [String]) -> LaunchRecordWindowSnapshot {
+    /// Display, color, scale, appearance and fullscreen stamp stage 0 checks before drawing an image.
+    public static func stamp(window: NSWindow, background color: ThemeRGB) -> WindowStamp {
         let rgba = (LayoutCacheTheme.byte(color.red), LayoutCacheTheme.byte(color.green), LayoutCacheTheme.byte(color.blue), LayoutCacheTheme.byte(color.alpha))
         let screen = WindowPlacementFallback.screen(for: window.frame, preferred: window.screen)
-        return stamped(LaunchRecordWindowSnapshot(id: id, frame: window.frame, displayID: LayoutCacheDisplay.id(of: screen),
-            backgroundRGBA: rgba, barRGBA: rgba, imageKey: image?.key ?? "", imagePixelSize: (image?.pixelWidth ?? 0, image?.pixelHeight ?? 0),
-            workspaceID: workspaceID, tabIDs: tabIDs), for: window)
-    }
-
-    /// `snapshot` with what stage 0 checks before it draws the image (cmux-launch-shell `plan`): the display's
-    /// frame and scale, the system's appearance (the record's is compared with the launch's), full screen.
-    static func stamped(_ snapshot: LaunchRecordWindowSnapshot, for window: NSWindow) -> LaunchRecordWindowSnapshot {
-        var snapshot = snapshot
-        let screen = WindowPlacementFallback.screen(for: window.frame, preferred: window.screen)
-        snapshot.backingScale = Double(screen?.backingScaleFactor ?? window.backingScaleFactor)
-        snapshot.screenFrame = screen?.frame ?? .zero
-        snapshot.appearance = systemIsDark ? 1 : 0
-        snapshot.appearanceFollowsSystem = true
-        snapshot.fullscreen = window.styleMask.contains(.fullScreen)
-        return snapshot
+        return WindowStamp(displayID: LayoutCacheDisplay.id(of: screen), rgba: rgba, backingScale: Double(screen?.backingScaleFactor ?? window.backingScaleFactor),
+                           screenFrame: screen?.frame ?? .zero, appearance: systemIsDark ? 1 : 0, fullscreen: window.styleMask.contains(.fullScreen))
     }
 }
