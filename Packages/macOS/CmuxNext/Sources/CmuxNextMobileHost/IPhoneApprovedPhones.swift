@@ -5,7 +5,8 @@ import CmuxNextMobile
 /// acpmux record, and so its Full access switch, is named for) and its name. None while Allow iPhone
 /// Connections is off.
 @MainActor
-public enum IPhoneApprovedPhones {
+public struct IPhoneApprovedPhones {
+    public init() {}
     public static func list(_ host: IPhoneHostService) -> [(id: String, name: String)] {
         guard host.allowed else { return [] }
         return (host.paired?.hostdDevices ?? []).filter { $0.kind == "phone" }.map { ($0.id, $0.name) }
