@@ -10,29 +10,57 @@ description = "In-process WireGuard transport for cmux clients: boringtun plus a
 [lints]
 workspace = true
 
+[features]
+# Default enables the full in-process WireGuard + smoltcp userspace TCP/IP stack.
+# Callers that only need `WgConfig`, `TimerSchedule`, `UltraMode`, `UltraChoice`,
+# and `IpNetwork` (such as `cmux-wg-tun`) can disable default features to avoid
+# compiling `smoltcp`, `boringtun`, `tokio-util`, `cmux-transport`, `cmux-braid-*`,
+# `tokio-macros`, and `mio`.
+default = ["stack"]
+stack = [
+    "dep:boringtun",
+    "dep:bytes",
+    "dep:cmux-braid-class",
+    "dep:cmux-braid-path",
+    "dep:cmux-transport",
+    "dep:getrandom",
+    "dep:libc",
+    "dep:smoltcp",
+    "dep:tokio-util",
+    "dep:x25519-dalek",
+    "tokio/io-util",
+    "tokio/macros",
+    "tokio/net",
+    "tokio/rt",
+    "tokio/rt-multi-thread",
+    "tokio/signal",
+    "tokio/sync",
+]
+
 [dependencies]
 base64.workspace = true
-boringtun.workspace = true
-bytes.workspace = true
-cmux-braid-class.workspace = true
-cmux-braid-path.workspace = true
-cmux-transport = { path = "../cmux-transport", features = ["local-networks"] }
+boringtun = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+cmux-braid-class = { workspace = true, optional = true }
+cmux-braid-path = { workspace = true, optional = true }
+cmux-transport = { path = "../cmux-transport", features = ["local-networks"], optional = true }
 # Only the `testing` loopback harness needs randomness (fresh keypairs);
 # production callers bring their own keys.
-getrandom.workspace = true
+getrandom = { workspace = true, optional = true }
 ip_network.workspace = true
 # Each receive buffer tracks up to 32 out-of-order ranges, not smoltcp's 4:
 # past 4 holes (a few percent loss on a full window) it dropped every further
 # out-of-order segment, and SACK can only describe ranges it keeps.
-smoltcp = { workspace = true, features = ["assembler-max-segment-count-32"] }
-tokio.workspace = true
-tokio-util.workspace = true
-x25519-dalek.workspace = true
+smoltcp = { workspace = true, features = ["assembler-max-segment-count-32"], optional = true }
+# Lean mode only needs `tokio::time::Instant` (`TimerSchedule`); `stack` adds the rest.
+tokio = { version = "1", default-features = false, features = ["time"] }
+tokio-util = { workspace = true, optional = true }
+x25519-dalek = { workspace = true, optional = true }
 zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # ENOBUFS, which UDP sends answer on macOS when the interface queue is full.
-libc.workspace = true
+libc = { workspace = true, optional = true }
 
 [dev-dependencies]
 # MAC1 of a handshake initiation the tests forge.
@@ -43,3 +71,139 @@ cmux-rd-core = { path = "../cmux-rd-core" }
 cmux-rd-engine = { path = "../cmux-rd-engine" }
 cmux-rd-link = { path = "../cmux-rd-link" }
 cmux-rd-proto = { path = "../cmux-rd-proto" }
+
+[[example]]
+name = "remote_stream_bench"
+required-features = ["stack"]
+
+[[test]]
+name = "close"
+required-features = ["stack"]
+
+[[test]]
+name = "crossed_initiation"
+required-features = ["stack"]
+
+[[test]]
+name = "datagrams"
+required-features = ["stack"]
+
+[[test]]
+name = "echo_lossy"
+required-features = ["stack"]
+
+[[test]]
+name = "hold"
+required-features = ["stack"]
+
+[[test]]
+name = "idle"
+required-features = ["stack"]
+
+[[test]]
+name = "kernel_queue"
+required-features = ["stack"]
+
+[[test]]
+name = "keys_during_upload"
+required-features = ["stack"]
+
+[[test]]
+name = "keystrokes_exact"
+required-features = ["stack"]
+
+[[test]]
+name = "lost_initiation"
+required-features = ["stack"]
+
+[[test]]
+name = "lost_syn"
+required-features = ["stack"]
+
+[[test]]
+name = "mesh"
+required-features = ["stack"]
+
+[[test]]
+name = "mesh_paths"
+required-features = ["stack"]
+
+[[test]]
+name = "mesh_retired_key"
+required-features = ["stack"]
+
+[[test]]
+name = "mesh_security"
+required-features = ["stack"]
+
+[[test]]
+name = "multipath"
+required-features = ["stack"]
+
+[[test]]
+name = "path_mtu"
+required-features = ["stack"]
+
+[[test]]
+name = "receive_buffer"
+required-features = ["stack"]
+
+[[test]]
+name = "rtt_rise"
+required-features = ["stack"]
+
+[[test]]
+name = "sack"
+required-features = ["stack"]
+
+[[test]]
+name = "single_path"
+required-features = ["stack"]
+
+[[test]]
+name = "spray_backlog"
+required-features = ["stack"]
+
+[[test]]
+name = "stale_ack"
+required-features = ["stack"]
+
+[[test]]
+name = "tail_loss"
+required-features = ["stack"]
+
+[[test]]
+name = "tunnel"
+required-features = ["stack"]
+
+[[test]]
+name = "ultra"
+required-features = ["stack"]
+
+[[test]]
+name = "ultra_auto"
+required-features = ["stack"]
+
+[[test]]
+name = "ultra_saturated"
+required-features = ["stack"]
+
+[[test]]
+name = "upload"
+required-features = ["stack"]
+
+[[test]]
+name = "user_timeout"
+required-features = ["stack"]
+
+[[test]]
+name = "wake"
+required-features = ["stack"]
+
+[[test]]
+name = "watchdog"
+required-features = ["stack"]
+
+[[test]]
+name = "zero_window_upload"
+required-features = ["stack"]

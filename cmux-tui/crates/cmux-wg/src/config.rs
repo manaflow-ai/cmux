@@ -9,8 +9,11 @@
 //! Secrets never appear in errors or in `Debug` output.
 
 use std::fmt;
+#[cfg(feature = "stack")]
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
+#[cfg(feature = "stack")]
+use std::net::SocketAddr;
 
 use base64::Engine;
 use ip_network::IpNetwork;
@@ -63,6 +66,7 @@ pub struct Endpoint {
     pub port: u16,
 }
 
+#[cfg(feature = "stack")]
 impl Endpoint {
     /// Resolve to socket addresses. A literal IP resolves to itself without a
     /// DNS query.

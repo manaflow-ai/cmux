@@ -37,6 +37,7 @@ pub const ACTIVE_WINDOW: Duration = Duration::from_secs(20);
 pub const EXPIRY_SWEEP: Duration = Duration::from_secs(541);
 /// A session younger than REKEY_AFTER_TIME (120 s) is used as it is after a
 /// network change; an older one is replaced by a handshake at once.
+#[cfg(feature = "stack")]
 pub const SESSION_FRESH: Duration = Duration::from_secs(120);
 /// Resolution of a persistent keepalive on an otherwise idle tunnel.
 pub const KEEPALIVE_TICK: Duration = Duration::from_secs(1);
@@ -112,6 +113,7 @@ impl TimerSchedule {
 /// byte counter (which leaves keepalives out) moving between two timer
 /// runs, and dates such a send at the earlier run, so the gap it allows is
 /// never longer than the interval.
+#[cfg(any(test, feature = "stack"))]
 #[derive(Debug)]
 pub struct QuietKeepalive {
     every: Duration,
@@ -120,6 +122,7 @@ pub struct QuietKeepalive {
     last_check: Instant,
 }
 
+#[cfg(any(test, feature = "stack"))]
 impl QuietKeepalive {
     pub fn new(every: Duration, now: Instant) -> Self {
         Self { every, tx_bytes: 0, last_sent: now, last_check: now }
@@ -153,6 +156,7 @@ impl QuietKeepalive {
 /// to sleep is woken once a gap, not once a probe. When the session sent
 /// anything else in a pass (data, an answer), the radio is awake: a probe
 /// due then rides along at once.
+#[cfg(any(test, feature = "stack"))]
 #[derive(Debug, Default)]
 pub struct AirGap {
     gap: Option<Duration>,
@@ -160,6 +164,7 @@ pub struct AirGap {
     tx_bytes: usize,
 }
 
+#[cfg(any(test, feature = "stack"))]
 impl AirGap {
     pub fn set(&mut self, gap: Option<Duration>) {
         self.gap = gap;

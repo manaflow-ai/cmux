@@ -18,10 +18,10 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 boringtun.workspace = true
 # WgConfig (the wg-quick parser the userspace hub uses) and TimerSchedule
-# (zero wakeups on an idle tunnel); smoltcp and the rest are dead-stripped.
-cmux-wg = { path = "../cmux-wg" }
+# (zero wakeups on an idle tunnel), without smoltcp or the userspace TCP stack.
+cmux-wg = { path = "../cmux-wg", default-features = false }
 libc.workspace = true
-tokio.workspace = true
+tokio = { version = "1", default-features = false, features = ["time"] }
 x25519-dalek.workspace = true
 
 [dev-dependencies]

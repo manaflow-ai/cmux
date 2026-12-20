@@ -31,7 +31,7 @@ rustls = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["time", "sync"], optional = true }
+tokio = { version = "1", default-features = false, features = ["sync", "time"], optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]

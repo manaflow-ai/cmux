@@ -15,7 +15,7 @@ workspace = true
 tokio = ["dep:tokio"]
 
 [dependencies]
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "sync", "time"], optional = true }
 
 [dev-dependencies]
 regex.workspace = true
