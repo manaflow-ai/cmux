@@ -158,6 +158,7 @@ class CheckoutLeanTest(unittest.TestCase):
                 "/.github/actions/",
                 "/.node-version",
                 "/scripts/ci/",
+                "/scripts/web_lint_prepush.py",
                 "/webviews/",
                 "/schemas/",
                 "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
@@ -224,6 +225,57 @@ class CheckoutLeanTest(unittest.TestCase):
         self.assertIn("!/cmux-next-ios/", wt_entries)
         self.assertIn("!/webviews/", wt_entries)
         self.assertIn("/webviews/bun.lock", wt_entries)
+
+    def test_sparse_checkout_jobs_calling_fast_gate_webviews_checks_include_web_lint_prepush(self):
+        """Any sparse-checkout job running fast_gate_webviews_checks.py must check out
+        /scripts/web_lint_prepush.py, which fast_gate_webviews_checks.py imports."""
+        checked = 0
+        for wf_path in sorted(WORKFLOWS.glob("*.y*ml")):
+            raw = wf_path.read_text(encoding="utf-8")
+            if "fast_gate_webviews_checks.py" not in raw:
+                continue
+            doc = _safe_load_yaml(raw) or {}
+            for job_id, job in (doc.get("jobs") or {}).items():
+                steps = (job or {}).get("steps") or []
+                if not any("fast_gate_webviews_checks.py" in str((s or {}).get("run") or "") for s in steps):
+                    continue
+                for step in steps:
+                    if not isinstance(step, dict):
+                        continue
+                    if not str(step.get("uses", "")).startswith("actions/checkout@"):
+                        continue
+                    opts = step.get("with") or {}
+                    if opts.get("repository") or opts.get("path"):
+                        continue
+                    entries = patterns(opts)
+                    if entries is None:
+                        continue
+                    checked += 1
+                    with self.subTest(workflow=wf_path.name, job=job_id):
+                        if is_allow_list(opts):
+                            covered = any(
+                                p in ("/scripts/web_lint_prepush.py", "scripts/web_lint_prepush.py", "/scripts/", "scripts/")
+                                for p in entries
+                            )
+                            self.assertTrue(
+                                covered,
+                                f"{wf_path.name} :: {job_id} invokes fast_gate_webviews_checks.py "
+                                f"with allow-list sparse-checkout missing /scripts/web_lint_prepush.py: {entries!r}",
+                            )
+                        else:
+                            excluded = any(
+                                p in ("!/scripts/", "!/scripts/web_lint_prepush.py")
+                                for p in entries
+                            )
+                            reincluded = any(
+                                p in ("/scripts/web_lint_prepush.py", "/scripts/")
+                                for p in entries
+                            )
+                            self.assertFalse(
+                                excluded and not reincluded,
+                                f"{wf_path.name} :: {job_id} excludes scripts/web_lint_prepush.py: {entries!r}",
+                            )
+        self.assertGreaterEqual(checked, 1, "expected at least ci-web.yml :: webviews-typecheck to be checked")
 
     def test_backend_relay_and_web_validation_jobs_keep_sparse_allow_lists(self):
         """High-frequency backend, relay, and web-validation jobs avoid full-tree checkouts
