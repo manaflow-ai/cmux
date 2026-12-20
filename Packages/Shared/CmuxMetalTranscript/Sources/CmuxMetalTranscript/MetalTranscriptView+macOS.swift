@@ -4,16 +4,21 @@ import CmuxMetalTranscriptCore
 import QuartzCore
 
 /// The Mac host: an NSView backed by a CAMetalLayer, redrawn on the display's own link (120 Hz on ProMotion) and
-/// only while something changes. Wheel and trackpad scrolling (with the system's momentum), click-drag selection,
-/// double-click word and triple-click block selection, Copy, links, and a VoiceOver element per visible item.
+/// only while something changes. Wheel and trackpad scrolling (with the system's momentum), selection as a web
+/// page does it (MetalTranscriptView+macOSInput.swift), links, and a VoiceOver element per visible item.
 public final class MetalTranscriptNSView: NSView {
     public let surface: TranscriptSurface
     public var onOpenLink: ((URL) -> Void)?
     private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
     private var link: CADisplayLink?
     private var idleTicks = 0
-    private var dragAnchor: TranscriptPosition?
-    private var mouseDownPoint: CGPoint?
+    // Pointer state (MetalTranscriptView+macOSInput.swift).
+    var mouseDownPoint: CGPoint?
+    /// Where the pointer is during a selection drag, in view coordinates (the display link autoscrolls from it).
+    var dragPointer: CGPoint?
+    /// A press that landed inside the selection: a drag carries the text out, a click clears the selection.
+    var pressedInsideSelection = false
+    var pointerTracking: NSTrackingArea?
     private var accessibilityCache: [NSAccessibilityElement] = []
 
     public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
@@ -54,7 +59,7 @@ public final class MetalTranscriptNSView: NSView {
         startLink()
     }
 
-    private func startLink() {
+    func startLink() {
         if link == nil, window != nil {
             let link = displayLink(target: self, selector: #selector(tick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -68,6 +73,7 @@ public final class MetalTranscriptNSView: NSView {
     @objc private func tick(_ link: CADisplayLink) {
         refreshInterval = link.targetTimestamp - link.timestamp
         onTick?(link)
+        if let pointer = dragPointer { surface.autoscroll(pointer: pointer, frameSeconds: link.targetTimestamp - link.timestamp) }
         if surface.drawIfNeeded(layer: metalLayer, showsIndicator: true) {
             idleTicks = 0
         } else {
@@ -136,66 +142,7 @@ public final class MetalTranscriptNSView: NSView {
     public func replaceItem(at index: Int, with item: TranscriptItem) { surface.replaceItem(at: index, with: item); setNeedsRedraw() }
     public func scrollToBottom() { surface.viewport.scrollToBottom(); setNeedsRedraw() }
 
-    // MARK: Input
-
-    override public func scrollWheel(with event: NSEvent) {
-        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 16
-        surface.scroll(by: -Double(delta))
-        startLink()
-    }
-
-    override public func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
-        let point = convert(event.locationInWindow, from: nil)
-        mouseDownPoint = point
-        switch event.clickCount {
-        case 2: surface.selectWord(at: point); dragAnchor = nil
-        case 3: surface.selectBlock(at: point); dragAnchor = nil
-        default:
-            dragAnchor = surface.viewport.position(at: point)
-            surface.selection = nil
-        }
-        setNeedsRedraw()
-    }
-
-    override public func mouseDragged(with event: NSEvent) {
-        guard let anchor = dragAnchor else { return }
-        var point = convert(event.locationInWindow, from: nil)
-        // Dragging past an edge scrolls.
-        if point.y < 0 { surface.scroll(by: Double(point.y)); point.y = 0 }
-        if point.y > bounds.height { surface.scroll(by: Double(point.y - bounds.height)); point.y = bounds.height }
-        if let focus = surface.viewport.position(at: point) {
-            surface.selection = TranscriptSelection(anchor: anchor, focus: focus)
-        }
-        setNeedsRedraw()
-    }
-
-    override public func mouseUp(with event: NSEvent) {
-        defer { dragAnchor = nil; mouseDownPoint = nil }
-        let point = convert(event.locationInWindow, from: nil)
-        guard event.clickCount == 1, let down = mouseDownPoint, hypot(point.x - down.x, point.y - down.y) < 3,
-              let url = surface.link(at: point) else { return }
-        if let onOpenLink { onOpenLink(url) } else { NSWorkspace.shared.open(url) }
-    }
-
-    @objc public func copy(_ sender: Any?) {
-        guard let text = surface.selectedText else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
-
-    @objc public override func selectAll(_ sender: Any?) {
-        let count = surface.document.blockCount
-        guard count > 0 else { return }
-        let last = surface.document.displayText(count - 1) as NSString
-        surface.selection = TranscriptSelection(anchor: TranscriptPosition(block: 0, index: 0),
-                                                focus: TranscriptPosition(block: count - 1, index: last.length))
-        setNeedsRedraw()
-    }
-
-    override public func resetCursorRects() {
-        addCursorRect(bounds, cursor: .iBeam)
-    }
+    // Input (pointer, selection, menus, Look Up, Services): MetalTranscriptView+macOSInput.swift.
 
     // MARK: Accessibility
 

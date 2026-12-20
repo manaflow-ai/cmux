@@ -242,7 +242,7 @@ final class TranscriptRenderer {
                     instances.append(QuadInstance(
                         origin: SIMD2(Float(rect.minX) * scale, (Float(block.y) + shift + Float(rect.minY)) * scale),
                         size: SIMD2(Float(rect.width) * scale, Float(rect.height) * scale),
-                        uv: .zero, color: selectionColor, radius: 3 * scale, corners: 15, kind: 2))
+                        uv: .zero, color: selectionColor, radius: 0, corners: 0, kind: 2)) // square, as a web page's
                 }
             }
         }
