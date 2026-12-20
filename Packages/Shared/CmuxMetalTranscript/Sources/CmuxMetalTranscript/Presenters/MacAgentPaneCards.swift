@@ -30,11 +30,11 @@ extension MacAgentPanePresenter {
             return fields.first == "error" && fields.count > 1 ? fields[1] + " " : ""
         }
         switch item.kind {
+        // The row's own text already says its title; the kind names only what the words do not.
         case .tool:
-            return "Tool call, \(Self.rowLabel(item).0)\(item.status == .failed ? ", failed" : ""). "
+            return item.status == .failed ? "Tool call, failed. " : "Tool call. "
         case .diff:
-            let title = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field)).first.map(String.init) ?? ""
-            return "Edit, \(title). "
+            return item.status == .failed ? "Edit, failed. " : "Edit. "
         default: return nil
         }
     }
@@ -52,11 +52,11 @@ extension MacAgentPanePresenter {
         let fields = MacAgentPaneMarks.fields(item)
         switch fields.first {
         case "error": return errorCard(item, fields: fields, top: top, col: col, context: context)
-        case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 0)
-        case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false, bottom: 0)
+        case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 0, above: context.previous)
+        case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false, bottom: 0, above: context.previous)
         // The chat's last: the room the pane keeps under its last turn (measured: the composer's band, 146 under
         // the row; the Metal side has no composer of its own, so this stands for the page's bottom inset).
-        case "footer-end": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 146)
+        case "footer-end": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 146, above: context.previous)
         // The same room under a last turn that has no footer (it ended on its fold or a row).
         case "end": return LaidBlock(height: top + 146, glyphs: [], rects: [], lines: [], text: "", links: [], linkRanges: [],
                                      imageFrame: nil)
@@ -136,9 +136,16 @@ extension MacAgentPanePresenter {
     /// error card, 24 under a code card); a retry's model menu is a 12 px chevron beside it. At rest only the chat's
     /// last turn shows its row; an older turn's keeps its room (`footer-rest`; the pane shows it on hover).
     /// A `pad` field: the row follows a reply's last paragraph, which keeps no room of its own below (a code card keeps
-    /// 19); React's row sits 24 under either (measured at 2x), and an older turn's next prompt 74 under it.
-    private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool, bottom: CGFloat) -> LaidBlock {
-        let top = top + (buttons.first == "pad" ? 19 : 0)
+    /// 19); React's row sits 24 under either (measured at 2x), and an older turn's next prompt 74 under it. Under a
+    /// turn that ended in its work (measured at 1x): the row's icons 40 under a closed fold's line, 40 under a tool
+    /// row's and 32 under a Shell card.
+    private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool, bottom: CGFloat,
+                        above: TranscriptItem?) -> LaidBlock {
+        let underFold = above.map { MacAgentPaneMarks.isHidden($0) || MacAgentPaneMarks.isFold($0) || $0.kind == .thought } ?? false
+        let underRow = above.map {
+            ($0.kind == .tool || $0.kind == .diff) && !MacAgentPaneMarks.isCard($0) && !$0.title.hasPrefix("Edited ")
+        } ?? false
+        let top = top + (buttons.first == "pad" || underRow && !underFold ? 19 : underFold ? 27 : 0)
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         var x = col.left - 2
         for button in buttons where button != "pad" {
@@ -167,6 +174,8 @@ extension MacAgentPanePresenter {
         case "copy": "Copy"
         case "speak": "Read aloud"
         case "more": "More"
+        case "copy-turn": "Copy"
+        case "timeline": "Show timeline"
         default: action
         }
     }

@@ -7,7 +7,9 @@ import CmuxMetalTranscriptCore
 /// - `hidden` is a row inside a closed fold: it lays out empty and keeps its place, so opening the fold is a replace
 ///   of each row;
 /// - a title starting with `card` is one of the pane's cards (an error card, a turn's action row): its fields follow,
-///   `field`-separated.
+///   `field`-separated;
+/// - a fold row whose title ends in `field` stands alone (its turn has no reply): closed, it draws no rule;
+/// - a shell call's title is "Run", the command in backticks, `field`, then the row's words ("Ran tests with cargo").
 ///
 /// Icons are the cmux icon pack's, as the pane draws them (`conversation/icons.tsx`), not SF Symbols: the host
 /// registers each pack drawing under `icon(name)` (``packIcons``).
@@ -23,7 +25,7 @@ public enum MacAgentPaneMarks {
     public static var packIcons: [String] {
         ["code", "action.copy", "text.wrap", "disclosure.collapsed", "disclosure.expanded", "disclosure.folded",
          "action.edit", "tool.shell", "tool.read", "tool.group", "diff.file", "action.undo", "action.retry",
-         "agent.fork", "action.close", "status.failure", "media.audio", "action.more"]
+         "agent.fork", "action.close", "status.failure", "media.audio", "action.more", "time.waiting"]
     }
 
     /// The atlas name of pack icon `name`.
@@ -43,7 +45,20 @@ public enum MacAgentPaneMarks {
 
     /// The title as drawn: without the marks.
     static func title(_ item: TranscriptItem) -> String { title(item.title) }
-    static func title(_ title: String) -> String { title.hasSuffix(open) ? String(title.dropLast()) : title }
+    static func title(_ title: String) -> String {
+        let plain = title.hasSuffix(open) ? String(title.dropLast()) : title
+        return plain.hasSuffix(field) ? String(plain.dropLast()) : plain
+    }
+    /// A fold row of a turn with no reply (TurnRows.tsx `data-alone`).
+    static func isAlone(_ item: TranscriptItem) -> Bool { plainTitle(item.title).hasSuffix(field) }
+
+    /// A shell call's command and the row's words, from its title.
+    static func shell(_ item: TranscriptItem) -> (command: String, label: String)? {
+        let title = self.title(item)
+        guard title.hasPrefix("Run `"), let split = title.firstIndex(of: Character(field)) else { return nil }
+        let command = title[title.index(title.startIndex, offsetBy: 5)..<split].dropLast()
+        return (String(command), String(title[title.index(after: split)...]))
+    }
 
     /// A card's fields: its kind first.
     static func fields(_ item: TranscriptItem) -> [String] {

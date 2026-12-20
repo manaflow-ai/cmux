@@ -12,6 +12,8 @@ import CmuxMetalTranscriptCore
 /// | `copy-code:<offset>` | `copyTextResult(code)` | the body of the fence opening at `offset` on the pasteboard |
 /// | `wrap` | the block's Wrap lines (`useState`, per block) | the message's fences wrap (per message, not per block) |
 /// | `copy:<item>` | the turn's markdown (`text/plain` and `text/html`) | the reply's markdown as plain text (no HTML flavour) |
+/// | `copy-shell` | a Shell card's Copy: its output | the row's output |
+/// | `copy-turn`, `timeline` | a reply-less turn's Copy (`turnCopy`), the Timeline toggle (its panel opens on the page) | a click on the page's newest such button |
 /// | `retry:user-<seq>` | page action `chat.retryPrompt {rowId}` | the same page action, the press as the gesture |
 /// | `fork:<seq>` | page action `chat.fork {throughSeq}` | the same page action |
 /// | `compact` | `chat.send {text: "/compact"}` | the same page action |
@@ -36,6 +38,10 @@ struct AgentPaneMetalControls {
             clickPage(".cv-turn-error__dismiss", text: nil)
         case "copy-code":
             if let text = codeText(item: item, offset: Int(argument) ?? 0) { copy(text) }
+        case "copy-shell":
+            if let row = view.surface.document.items.first(where: { $0.id == item }) { copy(String(decoding: row.text, as: UTF8.self)) }
+        case "copy-turn": clickPage(".cv-message-footer-row .cv-iconbtn", text: "Copy")
+        case "timeline": clickPage(".cv-waterfall-toggle", text: nil)
         case "copy":
             if let reply = view.surface.document.items.first(where: { $0.id == argument }) {
                 copy(String(decoding: reply.text, as: UTF8.self))

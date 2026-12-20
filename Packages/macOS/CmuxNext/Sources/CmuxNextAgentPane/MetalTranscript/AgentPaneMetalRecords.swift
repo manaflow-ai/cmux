@@ -10,12 +10,13 @@ import Foundation
 /// | `user_message` (mux), `user_message_chunk` | user `.text` (`msg.text`); each of `msg.images` an `.image` (size only) |
 /// | `agent_message_chunk` | assistant `.text`; a chunk of the same reply segment streams into the newest item |
 /// | `agent_thought_chunk` | assistant `.thought`, streamed the same way |
-/// | `tool_call` | `.tool` (title, status, text output); `.diff` when its content has an ACP diff; an image it returned is the row's chip (`imageSize`), opening to the picture |
+/// | `tool_call` | `.tool` (title, status, text output); `.diff` when its content has an ACP diff; an image it returned is the row's chip (`imageSize`), opening to the picture; a shell call (`kind: execute`) says what it did (``AgentPaneMetalCommandLabel``) and opens to its Shell card |
 /// | `tool_call_update` | the same item, merged (status, title, content) and replaced |
 /// | `turn_result`, `turn_started` (mux) | end the streamed run: the next chunk starts a new item |
 /// | `turn_result` (mux) | the turn's work folds as the React pane folds it: one `Worked for Ns` row (a `.tool` item with no
 ///   text; `.completed` when it hides more than thoughts, drawn with a chevron), then the turn's last reply if it ended
-///   on one, then an `Edited <file>` card (the `.diff` item, counts from its line diff) for each completed edit |
+///   on one, then an `Edited <file>` card (the `.diff` item, counts from its line diff) for each completed edit, then
+///   its footer (Copy, Fork, Timeline when it ran tools, Read aloud with a reply, More) |
 ///
 /// | `turn_result` `status: failed` | the fold reads `Failed after Ns` (no chevron when it hides nothing), then the
 ///   error card (``AgentPaneMetalFailure``: sentence, actions, Details, ×) and the failed turn's footer (Retry, its
@@ -127,7 +128,9 @@ nonisolated struct AgentPaneMetalRecords {
             let ops: [Op] = (endFooter().map { [$0] } ?? []) + [add(room)]
             return ops
         }
-        var row = TranscriptItem(id: rowID, role: .assistant, kind: .tool, title: "\(verb) \(label)",
+        // A turn with no reply: its closed fold draws no rule (``MacAgentPaneMarks``).
+        var row = TranscriptItem(id: rowID, role: .assistant, kind: .tool,
+                                 title: "\(verb) \(label)" + (reply == nil ? MacAgentPaneMarks.field : ""),
                                  status: hides ? .completed : .none, text: [])
         let open = opened.contains(rowID)
         if open { row.title += MacAgentPaneMarks.open }
@@ -153,15 +156,17 @@ nonisolated struct AgentPaneMetalRecords {
         // one keeps its room (conversation.css `acpmux-row--final-footer`).
         let demoted = endFooter()
         let cardMark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
-        if let reply, status != "failed" {
-            // Its row sits 24 under the reply's last line as under a code card, whose own 19 below already counts.
-            let tail = String(decoding: reply.text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            let pad = items.last?.id == reply.id && !(tail.hasSuffix("```") || tail.hasSuffix("~~~"))
+        if status != "failed" {
+            // Its row sits 24 under the reply's last line as under a code card, whose own 19 below already counts; a
+            // turn that ended in its work gets its row too (TurnFooter: Copy, Fork, Timeline when it ran tools, More).
+            let tail = reply.map { String(decoding: $0.text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+            let pad = reply.map { items.last?.id == $0.id } == true && !(tail?.hasSuffix("```") == true || tail?.hasSuffix("~~~") == true)
+            let buttons = [reply.map { "copy:\($0.id)=action.copy" } ?? "copy-turn=action.copy", "fork:\(seq)=agent.fork"]
+                + (folded.contains { $0.kind == .tool || $0.kind == .diff } ? ["timeline=time.waiting"] : [])
+                + (reply.map { ["speak:\($0.id)=media.audio", "more:\($0.id)=action.more"] } ?? ["more=action.more"])
             items.append(TranscriptItem(id: "reply-footer-\(seq)", role: .assistant, kind: .tool,
-                                        title: cardMark + (["footer"] + (pad ? ["pad"] : []) +
-                                            ["copy:\(reply.id)=action.copy", "fork:\(seq)=agent.fork",
-                                             "speak:\(reply.id)=media.audio", "more:\(reply.id)=action.more"])
-                                            .joined(separator: field), text: []))
+                                        title: cardMark + (["footer"] + (pad ? ["pad"] : []) + buttons).joined(separator: field),
+                                        text: []))
         }
         if status == "failed" {
             items += AgentPaneMetalFailure.items(result, prompt: promptSeq, turn: seq,
@@ -309,6 +314,14 @@ nonisolated struct AgentPaneMetalRecords {
         case "failed": .failed
         default: .running
         }
+        // A shell call: its command for the opened Shell card and the pane's words for the row (CommandRow.tsx).
+        let input = call["rawInput"] as? [String: Any]
+        if call["kind"] as? String == "execute", let command = shellCommand(input?["command"]) {
+            let said = status == .running ? command
+                : AgentPaneMetalCommandLabel.said(command: command, description: input?["description"] as? String,
+                                                  succeeded: status == .completed)
+            title = "Run `\(command)`" + MacAgentPaneMarks.field + said
+        }
         let content = call["content"] as? [[String: Any]] ?? []
         if let diff = content.first(where: { $0["type"] as? String == "diff" }) {
             return TranscriptItem(id: id, role: .assistant, kind: .diff, title: title, status: status,
@@ -328,6 +341,17 @@ nonisolated struct AgentPaneMetalRecords {
             output = raw["stdout"] as? String ?? raw["output"] as? String ?? ""
         }
         return TranscriptItem(id: id, role: .assistant, kind: .tool, title: title, status: status, string: output)
+    }
+
+    /// The command line a shell call ran (toolItems.ts `shellCommand`): a string, or an argv whose `sh -c` script
+    /// shows as the script.
+    static func shellCommand(_ command: Any?) -> String? {
+        if let command = command as? String { return command }
+        guard let argv = command as? [String], let program = argv.first else { return nil }
+        if argv.count == 3, ["sh", "bash", "zsh", "dash", "fish"].contains((program as NSString).lastPathComponent),
+           argv[1] == "-c" || argv[1] == "-lc" { return argv[2] }
+        return argv.map { $0.range(of: #"^[\w@%+=:,./-]+$"#, options: .regularExpression) != nil ? $0
+            : "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
     }
 
     static func imageData(_ call: [String: Any]) -> String? {

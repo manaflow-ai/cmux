@@ -92,9 +92,9 @@ enum MacAgentPaneSyntax {
                 if c == ascii("[") {
                     var back = i - 1
                     while back >= range.lowerBound, bytes[back] == 32 { back -= 1 }
-                    let subscript = back >= range.lowerBound && (isIdent(bytes[back]) || bytes[back] == ascii(")") || bytes[back] == ascii("]"))
-                    brackets.append(!subscript)
-                    if !subscript { out.append((i..<i + 1, .list)) }
+                    let indexing = back >= range.lowerBound && (isIdent(bytes[back]) || bytes[back] == ascii(")") || bytes[back] == ascii("]"))
+                    brackets.append(!indexing)
+                    if !indexing { out.append((i..<i + 1, .list)) }
                 } else if brackets.popLast() ?? true {
                     out.append((i..<i + 1, .list))
                 }

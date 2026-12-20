@@ -239,6 +239,9 @@ public final class AgentPaneMetalDebug {
         out["first_content_ms"] = .array(AgentPaneMetalSide.firstContent.map {
             .object(["after_window_shown": .number(Double($0.shown)), "after_launch": .number(Double($0.launched))])
         })
+        // The first frame at the reader's kept place, and the first that drew nothing after content showed (-1: none).
+        out["first_place_ms"] = .array(AgentPaneMetalSide.placeMarks.map { .number(Double($0.atPlace ?? -1)) })
+        out["blank_frame_ms"] = .array(AgentPaneMetalSide.placeMarks.map { .number(Double($0.blank ?? -1)) })
         if let screen, screen.window.isVisible {
             let frame = screen.window.frame
             out["window"] = .object([

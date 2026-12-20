@@ -1,0 +1,103 @@
+import CmuxMetalTranscriptCore
+import CoreGraphics
+import CoreText
+import Foundation
+
+/// An opened shell call's Shell card (ShellBlock.tsx, conversation.css `.cv-shell`), measured off the React pane at
+/// 1x (verify 215a408f tool-open-3): the card 8 under its row, padded 12, its 1 px ring and fill a code card's; the
+/// "Shell" label 13/20 muted with Copy at its end; the command 12/18 mono 39 under the card's top, its `$` muted, its
+/// program blue and flags purple (ShellCommand); a 1 px rule 9 under the command; the output 8 under the rule, 12/18
+/// muted, 12 above the card's bottom. The row's header block draws the card down to the output; each output line is
+/// one slice of it (``shellOutputLine``).
+extension MacAgentPanePresenter {
+    /// The card's top part under a row ending at `rowBottom`: the header block's height and its drawing.
+    func shellCard(command: String, rowBottom: CGFloat, hasOutput: Bool, col: Column, context: BlockLayoutContext)
+        -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl]) {
+        let cardTop = rowBottom + 8, left = col.left + 12, width = col.right - col.left - 24
+        var header = DisplayBuilder()
+        header.append("Shell", font: row, color: MacColor.muted.index)
+        let title = TextLayoutEngine.layout(header, fonts: context.fonts, left: left, top: cardTop + 12, width: width,
+                                            lineHeight: .fixed(20), wrap: false)
+        var line = DisplayBuilder()
+        line.append("$ ", font: code, color: MacColor.muted.index)
+        for (word, role) in Self.shellWords(command) {
+            line.append(word, font: code, color: (role.map(MacAgentPanePalette.syntax) ?? .text).index)
+        }
+        let commandLine = TextLayoutEngine.layout(line, fonts: context.fonts, left: left, top: cardTop + 39, width: width,
+                                                  lineHeight: .fixed(18), wrap: true)
+        var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
+        // Copy takes the output (`CopyButton text={raw.text}`), drawn only when there is some.
+        if hasOutput {
+            let copy = CGRect(x: col.right - 27, y: cardTop + 14, width: 16, height: 16)
+            icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
+            controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-shell", label: "Copy", radius: 6,
+                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+        }
+        let ruleY = commandLine.bottom + 9
+        let bottom = hasOutput ? ruleY + 8 : commandLine.bottom + 12
+        var rects = shellSlice(CGRect(x: col.left, y: cardTop, width: col.right - col.left, height: bottom - cardTop),
+                               top: true, bottom: !hasOutput)
+        if hasOutput {
+            rects.append(PlacedRect(rect: CGRect(x: left, y: ruleY, width: width, height: 1), color: MacColor.shellLine.index))
+        }
+        return (hasOutput ? bottom : bottom + 8, title.glyphs + commandLine.glyphs, rects, icons, controls)
+    }
+
+    /// One output line of a Shell card: 12/18 mono muted, 12 in; the last closes the card 12 under it and keeps 8
+    /// below, as a row's own room.
+    func shellOutputLine(_ text: TextLayout, last: Bool, col: Column) -> LaidBlock {
+        let bottom = text.bottom + (last ? 12 : 0)
+        let rects = shellSlice(CGRect(x: col.left, y: 0, width: col.right - col.left, height: bottom), top: false, bottom: last)
+        return finish(text, height: bottom + (last ? 8 : 0), rects: rects)
+    }
+
+    /// A slice of the card: `.cv-shell`'s 1 px inset ring (`--cv-look-card-ring`) around the card fill, radius 12.
+    private func shellSlice(_ outer: CGRect, top: Bool, bottom: Bool) -> [PlacedRect] {
+        let corners: UInt8 = (top ? 3 : 0) | (bottom ? 12 : 0)
+        let inner = CGRect(x: outer.minX + 1, y: outer.minY + (top ? 1 : 0), width: outer.width - 2,
+                           height: outer.height - (top ? 1 : 0) - (bottom ? 1 : 0))
+        return [PlacedRect(rect: outer, color: MacColor.shellLine.index, radius: corners == 0 ? 0 : 12, corners: corners),
+                PlacedRect(rect: inner, color: MacColor.card.index, radius: corners == 0 ? 0 : 11, corners: corners)]
+    }
+
+    /// The command's words by role, as ShellCommand colours them: each command's program (first word, and the first
+    /// after `|`, `&&`, `||` or `;`) a function, a flag a keyword, a quoted word a string, the rest plain.
+    static func shellWords(_ command: String) -> [(String, MacAgentPaneSyntax.Role?)] {
+        var out: [(String, MacAgentPaneSyntax.Role?)] = []
+        var program = true
+        var index = command.startIndex
+        while index < command.endIndex {
+            let c = command[index]
+            if c == " " || c == "\t" {
+                let end = command[index...].firstIndex { $0 != " " && $0 != "\t" } ?? command.endIndex
+                out.append((String(command[index..<end]), nil))
+                index = end
+                continue
+            }
+            if c == "\"" || c == "'" {
+                var end = command.index(after: index)
+                while end < command.endIndex, command[end] != c { end = command.index(after: end) }
+                end = end < command.endIndex ? command.index(after: end) : end
+                out.append((String(command[index..<end]), .string))
+                index = end
+                program = false
+                continue
+            }
+            let end = command[index...].firstIndex { $0 == " " || $0 == "\t" } ?? command.endIndex
+            let word = String(command[index..<end])
+            if ["|", "&&", "||", ";"].contains(word) {
+                out.append((word, .keyword))
+                program = true
+            } else if program, word.contains("="), !word.hasPrefix("=") {
+                out.append((word, nil))
+            } else if program {
+                out.append((word, .function))
+                program = false
+            } else {
+                out.append((word, word.hasPrefix("-") ? .keyword : nil))
+            }
+            index = end
+        }
+        return out
+    }
+}

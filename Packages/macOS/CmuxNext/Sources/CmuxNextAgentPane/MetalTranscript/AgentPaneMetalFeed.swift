@@ -64,11 +64,18 @@ actor AgentPaneMetalFeed {
     }
 
     private func process(_ frames: [String], session: String?, harness: String?) {
-        if session != self.session { reset(session) }
+        // A batch from before the pane knows its chat (`sessionId` nil while the page boots) is the same chat, not
+        // another: resetting on it blanked the seeded view on a cold launch (verify 215a408f cold-launch).
+        let session = session ?? self.session
+        // Another chat: its records replace this one's in one reset once read, never an empty view first.
+        var rebuild = false
+        if session != self.session {
+            reset(session)
+            rebuild = true
+        }
         // The chat's harness as the page names it (`summary.harness`), for a failure card's words.
         if let harness { model.harness = harness }
         var ops: [AgentPaneMetalRecords.Op] = []
-        var rebuild = false
         for frame in frames {
             for record in frameRecords(frame) where (record["sessionId"] as? String).map({ $0 == session }) ?? true {
                 guard let seq = record["seq"] as? Int, records[seq] == nil else { continue }
@@ -96,13 +103,13 @@ actor AgentPaneMetalFeed {
         }
     }
 
+    /// Forgets the chat's records for `session`'s; the caller applies the rebuilt items (one reset, no blank).
     private func reset(_ session: String?) {
         self.session = session
         records = [:]
         templates = [:]
         newest = 0
         model = AgentPaneMetalRecords(harness: model.harness)
-        apply(.reset([], images: []), 0)
     }
 
     /// A kept tail's packed run of text chunks (webviews `tailCache.ts` `packStreamed`: one record at the run's last

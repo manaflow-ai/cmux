@@ -31,6 +31,11 @@ final class AgentPaneMetalSide {
     /// When the pane's window was first seen on screen, and whether the first frame with content was logged.
     private var windowShown: Date?
     private var loggedFirstContent = false
+    /// Where the reader left the chat (the place React restores, ``AgentPaneScrollAnchors``), until its row is drawn.
+    private var place: AgentPaneScrollAnchor?
+    /// Whether the first frame at the reader's place was logged, and whether a blank frame was.
+    private var loggedPlace = false
+    private var loggedBlank = false
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "metal-transcript")
 
     private init?() {
@@ -151,6 +156,7 @@ final class AgentPaneMetalSide {
     private func seed(_ pane: AgentPaneView) {
         guard let session = pane.model.sessionId, seeded != session else { return }
         seeded = session
+        place = AgentPaneScrollAnchors.shared?.anchor(for: session, tab: pane.model.tabKey())
         if let tail = AgentPaneTailCache.shared.tail(for: session) {
             take(tail, session: session)
             return
@@ -171,20 +177,66 @@ final class AgentPaneMetalSide {
         feed?.take([String(decoding: frame, as: UTF8.self)], session: session)
     }
 
-    /// The verifier's launch mark: the first frame that drew any of the chat, after its window was shown.
+    /// The verifier's launch marks: the first frame that drew any of the chat and the first at the reader's kept
+    /// place, after its window was shown; and any frame after content showed whose view drew nothing.
     private func frameDrawn() {
-        guard !loggedFirstContent, view.surface.document.blockCount > 0 else { return }
-        loggedFirstContent = true
+        let drew = view.surface.lastVisible.contains { !$0.block.glyphs.isEmpty || !$0.block.rects.isEmpty }
         let now = Date()
         let shown = windowShown.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
         let launched = NSRunningApplication.current.launchDate.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
+        if loggedFirstContent, !drew, !loggedBlank {
+            loggedBlank = true
+            blankFrame = shown
+            Self.logger.error("blank Metal frame at \(shown, privacy: .public)ms after window shown, after content showed")
+        }
+        if loggedFirstContent, !loggedPlace, place == nil, drew {
+            loggedPlace = true
+            firstAtPlace = shown
+            Self.logger.notice("first Metal frame at the reader's place at \(shown, privacy: .public)ms after window shown")
+        }
+        guard !loggedFirstContent, drew else { return }
+        loggedFirstContent = true
         firstContent = (shown, launched)
+        if place == nil, !loggedPlace { loggedPlace = true; firstAtPlace = shown }
         Self.logger.notice("first Metal frame with content at \(shown, privacy: .public)ms after window shown (\(launched, privacy: .public)ms after launch)")
+    }
+
+    /// The first frame at the reader's kept place and the first blank one after content, ms after the window showed.
+    private(set) var firstAtPlace: Int?
+    private(set) var blankFrame: Int?
+
+    /// Puts the reader where React puts them, once the kept place's row is in the chat: its record (`seq`) is the
+    /// newest message item at or before it (item ids carry their first record's seq: `u12`, `a13`, `t14`), and the
+    /// view's top `offset` into it. A row React draws itself (a fold) is kept by the row above it, so the place can
+    /// sit that row's height off.
+    private func restorePlace() {
+        guard let wanted = place, let seq = wanted.seq else { place = nil; return }
+        let items = view.surface.document.items
+        let seqs = items.map { item -> Int? in
+            guard let first = item.id.first, "uat".contains(first) else { return nil }
+            return Int(item.id.dropFirst())
+        }
+        var best: (index: Int, seq: Int)?
+        for (index, own) in seqs.enumerated() {
+            guard let own, own <= seq, own >= (best?.seq ?? 0) else { continue }
+            best = (index, own)
+        }
+        // Not read yet (React opens the chat around the place, a page of older records): wait for it, until a
+        // message at or after the place shows its records are in.
+        guard let best, best.seq == seq || seqs.contains(where: { ($0 ?? 0) > seq }) else { return }
+        let viewport = view.surface.viewport, document = view.surface.document
+        viewport.followsBottom = false
+        viewport.setOffset(document.top(of: document.firstBlock(ofItem: best.index)) + wanted.offset, byReader: false)
+        place = nil
+        view.setNeedsRedraw()
     }
 
     /// The first frame with content: ms after the window was shown and after launch (`debug.metal_transcript` state).
     private(set) var firstContent: (shown: Int, launched: Int)?
     static var firstContent: [(shown: Int, launched: Int)] { panes.compactMap { side(of: $0, create: false)?.firstContent } }
+    static var placeMarks: [(atPlace: Int?, blank: Int?)] {
+        panes.compactMap { side(of: $0, create: false) }.map { ($0.firstAtPlace, $0.blankFrame) }
+    }
 
     private func apply(_ change: AgentPaneMetalFeed.Change, newest: Int) {
         newestSeq = newest
@@ -193,6 +245,7 @@ final class AgentPaneMetalSide {
             if items.isEmpty { imagesSet = [] }
             view.setItemsKeepingPlace(items)
             for (id, data) in images where !imagesSet.contains(id) { setImage(data, id) }
+            if place != nil { restorePlace() }
         case .ops(let ops):
             for op in ops {
                 switch op {
@@ -203,6 +256,7 @@ final class AgentPaneMetalSide {
                 case .rebuild: break
                 }
             }
+            if place != nil { restorePlace() }
         }
     }
 

@@ -400,7 +400,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             rowTop += 4
             rects += card(CGRect(x: col.left, y: rowTop, width: col.right - col.left, height: 32), top: true, bottom: false)
         }
-        let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft + 24, top: rowTop + 6,
+        var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft + 24, top: rowTop + 6,
                                            width: col.proseWidth - 24, lineHeight: .fixed(20), wrap: false)
         var icons = [PlacedIcon(rect: CGRect(x: col.proseLeft, y: rowTop + 8, width: 16, height: 16),
                                 name: MacAgentPaneMarks.icon(icon), color: MacColor.activity.index)]
@@ -409,16 +409,30 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         // A call that returned an image (a read of a picture): a 34 x 24 chip at the row's edge, the picture itself
         // (at most 320 wide, 4 above and 8 below) once the row opens (ToolVisualPreview.tsx, ToolRow.tsx ToolImages).
         let picture = item.imageSize.width > 0 && item.imageSize.height > 0
+        let shell = MacAgentPaneMarks.shell(item)
         var height = rowTop + 32
         var imageFrame: CGRect?
-        if picture, opened(item) {
+        var glyphs: [PlacedGlyph] = []
+        if let shell, opened(item) {
+            let card = shellCard(command: shell.command, rowBottom: height, hasOutput: context.itemLength > 0, col: col,
+                                 context: context)
+            height = card.height
+            glyphs = card.glyphs
+            rects += card.rects
+            icons += card.icons
+            controls += card.controls
+        } else if picture, opened(item) {
             let width = min(320, col.proseWidth, item.imageSize.width)
             imageFrame = CGRect(x: col.proseLeft, y: height + 4, width: width, height: width * item.imageSize.height / item.imageSize.width)
             height = (imageFrame?.maxY ?? height) + 8
         } else if picture {
-            imageFrame = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
+            // `.cv-thumb`'s 1 px ring (`--cv-media-outline`) around the picture, which sits inside it.
+            let chip = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
+            rects.append(PlacedRect(rect: chip, color: TranscriptPalette.clear, radius: 4, strokeWidth: 1,
+                                    strokeColor: MacColor.imageOutline.index))
+            imageFrame = chip.insetBy(dx: 1, dy: 1)
         }
-        if context.itemLength > 0 || picture, detail == .normal {
+        if context.itemLength > 0 || picture || shell != nil, detail == .normal {
             let open = MacAgentPaneMarks.isOpen(item)
             icons.append(PlacedIcon(rect: CGRect(x: col.proseLeft + 24 + text.maxLineWidth + 6, y: rowTop + 11, width: 10, height: 10),
                                     name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
@@ -427,10 +441,12 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                           action: "toggle", label: verb, radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))
         }
-        // The chip crops to cover at radius 4 (`.cv-tool-visual`); the opened picture keeps its shape at `.cv-thumb`'s 10.
+        // The chip crops to cover at radius 4 (`.cv-tool-visual`), 3 inside its ring; the opened picture keeps its
+        // shape at `.cv-thumb`'s 10.
         let chip = picture && !opened(item)
+        text.glyphs += glyphs
         return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls,
-                      imageRadius: chip ? 4 : 10, imageFills: chip)
+                      imageRadius: chip ? 3 : 10, imageFills: chip)
     }
 
     /// A finished turn's fold (the Mac mapping's `Worked for Ns` row, `.acpmux-turnSummary`): 14 px muted text at the
@@ -455,12 +471,15 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             ? [PlacedControl(rect: CGRect(x: col.proseLeft, y: top, width: text.maxLineWidth + 15, height: 22.75),
                              action: "toggle", label: MacAgentPaneMarks.title(item), radius: 4)]
             : []
-        // A failed turn's fold has no rule under it: its error card follows (measured off the pane).
-        let rules = MacAgentPaneMarks.title(item).hasPrefix("Failed after ") ? [] : [
+        // A failed turn's fold has no rule under it: its error card follows (measured off the pane); nor has a closed
+        // fold of a turn with no reply (`data-alone`: the rule shows once it opens).
+        let ruled = !MacAgentPaneMarks.title(item).hasPrefix("Failed after ") && (open || !MacAgentPaneMarks.isAlone(item))
+        let rules = !ruled ? [] : [
             PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 28.5, width: col.right - col.proseLeft, height: 1),
                        color: MacColor.rule.index),
         ]
-        return finish(text, height: top + 19, rects: rules, icons: icons, controls: controls)
+        // Opened, its first row's line sits 40 under the fold's (measured off the pane at 1x), 17 more than closed.
+        return finish(text, height: top + 19 + (folds && open ? 17 : 0), rects: rules, icons: icons, controls: controls)
     }
 
     /// A finished turn's edited file (the Mac mapping's `Edited <file>` card, measured off the React pane at 2x): 64 px
@@ -525,6 +544,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let last = block.flags.contains(.lastInItem)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0,
                                            width: col.right - col.left - 24, lineHeight: .fixed(18))
+        if MacAgentPaneMarks.shell(item) != nil { return shellOutputLine(text, last: last, col: col) }
         let slice = card(CGRect(x: col.left, y: 0, width: col.right - col.left, height: text.bottom + (last ? 8 : 0)),
                          top: false, bottom: last)
         return finish(text, height: text.bottom + (last ? 16 : 0), rects: slice)
@@ -582,6 +602,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         if item.kind == .diff {
             let file = title.hasPrefix("Edit ") ? String(title.dropFirst(5)) : title
             return ("Edited " + (file as NSString).lastPathComponent, "action.edit")
+        }
+        // A shell call: the mapping's words for what it did (commandActions.ts), a shell read with the book.
+        if let shell = MacAgentPaneMarks.shell(item) {
+            return (shell.label, shell.label.hasPrefix("Read ") ? "tool.read" : "tool.shell")
         }
         if title.hasPrefix("Run `"), title.hasSuffix("`") { title = String(title.dropFirst(5).dropLast()) ; return ("Ran " + title, "tool.shell") }
         if title.hasPrefix("Read ") { return (title, "tool.read") }
