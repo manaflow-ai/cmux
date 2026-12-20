@@ -42,6 +42,10 @@ public struct TranscriptSelection: Sendable {
             let from = block == lower.block ? min(lower.index, text.length) : 0
             let to = block == upper.block ? min(upper.index, text.length) : text.length
             let item = document.blocks[block].item
+            // A block that draws no text (an action row, an image, a rule) adds no blank lines; a blank line of
+            // code or a diff is text.
+            let kind = document.blocks[block].kind
+            if text.length == 0, kind != .codeLine, kind != .diffLine { continue }
             if let previousItem { out += previousItem == item ? "\n" : "\n\n" }
             previousItem = item
             if to > from { out += text.substring(with: NSRange(location: from, length: to - from)) }
@@ -140,6 +144,26 @@ public struct TranscriptSelectionDrag: Sendable {
         self.granularity = granularity
         anchorLower = selection.anchor
         anchorUpper = selection.anchor
+    }
+
+    private init(_ granularity: TranscriptSelectionGranularity, _ lower: TranscriptPosition, _ upper: TranscriptPosition) {
+        self.granularity = granularity
+        anchorLower = lower
+        anchorUpper = upper
+    }
+
+    /// The drag after the document replaced blocks `old` with `count` new ones; nil when its anchor went away.
+    public func replacingBlocks(_ old: Range<Int>, with count: Int) -> TranscriptSelectionDrag? {
+        guard let moved = TranscriptSelection(anchor: anchorLower, focus: anchorUpper).replacingBlocks(old, with: count)
+        else { return nil }
+        return TranscriptSelectionDrag(granularity, moved.lower, moved.upper)
+    }
+
+    /// The drag with its anchor inside a document of `blockCount` blocks (a tail rescan can end shorter).
+    public func clamped(blockCount: Int) -> TranscriptSelectionDrag? {
+        guard blockCount > 0 else { return nil }
+        let moved = TranscriptSelection(anchor: anchorLower, focus: anchorUpper).clamped(blockCount: blockCount)
+        return TranscriptSelectionDrag(granularity, moved.lower, moved.upper)
     }
 
     /// The selection with the pointer at `position`.

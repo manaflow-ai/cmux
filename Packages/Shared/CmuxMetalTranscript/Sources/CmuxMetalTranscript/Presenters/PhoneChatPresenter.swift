@@ -81,6 +81,11 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         static let function = tertiary + 1
         /// The tint (buttons such as "Show all N lines").
         static let accent = tertiary + 2
+        /// A control held down (UIKit's highlighted cell and `.cmuxPressFill`).
+        static let pressed = tertiary + 3
+        /// A question's chosen option (`cmuxMobileFillSelected`).
+        static let chosen = tertiary + 4
+        static let background = ColorRole.background.rawValue
     }
 
     public func palette(dark: Bool) -> TranscriptPalette {
@@ -113,13 +118,16 @@ public final class PhoneChatPresenter: TranscriptPresenter {
             .statusCompleted: pick(RGBA(hex: 0x34C759), RGBA(hex: 0x30D158)),
             .statusFailed: pick(RGBA(hex: 0xFF3B30), RGBA(hex: 0xFF453A)),
             .quoteBar: separator, .rule: separator, .imageFill: fill,
-            .selection: pick(RGBA(hex: 0x007AFF, alpha: 0.25), RGBA(hex: 0x0A84FF, alpha: 0.32)),
+            // UIKit's text selection in the chat, measured: #CCDDED over white, #001D3A over black.
+            .selection: pick(RGBA(hex: 0x0055A5, alpha: 0.2), RGBA(hex: 0x0074E8, alpha: 0.25)),
             .scrollIndicator: pick(RGBA(hex: 0x000000, alpha: 0.32), RGBA(hex: 0xFFFFFF, alpha: 0.36)),
         ]
         var palette = TranscriptPalette(table)
         palette.colors.append(tertiary)
         palette.colors.append(pick(RGBA(hex: 0x326D74), RGBA(hex: 0x67B7A4)))
         palette.colors.append(pick(RGBA(hex: 0x007AFF), RGBA(hex: 0x0A84FF)))
+        palette.colors.append(pick(RGBA(hex: 0x000000, alpha: 0.08), RGBA(hex: 0xFFFFFF, alpha: 0.12)))
+        palette.colors.append(pick(RGBA(hex: 0x000000, alpha: 0.1), RGBA(hex: 0xFFFFFF, alpha: 0.16)))
         palette.background = background
         return palette
     }
@@ -140,6 +148,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         case .actions: actions(block, item, row, &out)
         case .file: fileChip(block, item, row, &out)
         case .working: working(block, item, row, &out)
+        case .question: question(block, item, row, &out)
         }
         return out.finish()
     }
@@ -164,6 +173,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         case .actions: return block.kind == .toolHeader ? gap + 44 : 0
         case .file: return block.kind == .toolHeader ? gap + 56 : 0
         case .working: return block.kind == .toolHeader ? gap + 28 : 0
+        case .question: return block.kind == .toolHeader ? gap + 80 : 54
         case .edit:
             if block.kind == .toolHeader { return gap + 44 }
             return Double(monoLine) + (block.flags.contains(.lastInItem) ? 16 : 0)
@@ -200,6 +210,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         var links: [String] = []
         var linkRanges: [(NSRange, Int)] = []
         var imageFrame: CGRect?
+        var controls: [PlacedControl] = []
         var height: CGFloat = 0
 
         var left: CGFloat { 20 }
@@ -242,6 +253,11 @@ public final class PhoneChatPresenter: TranscriptPresenter {
             text += layout.string.string
         }
 
+        /// A tappable region (block coordinates): `action` goes to the host's `onControl`, `label` to VoiceOver.
+        mutating func control(_ rect: CGRect, _ action: String, _ label: String, radius: Float = 10) {
+            controls.append(PlacedControl(rect: rect, action: action, label: label, radius: radius, pressed: Color.pressed))
+        }
+
         /// Drops glyphs whose left edge is past `x` (unwrapped code and diff lines end at their card's edge).
         mutating func clipGlyphs(rightOf x: CGFloat) {
             glyphs.removeAll { CGFloat($0.x) > x }
@@ -249,18 +265,18 @@ public final class PhoneChatPresenter: TranscriptPresenter {
 
         func finish() -> LaidBlock {
             LaidBlock(height: ceil(height), glyphs: glyphs, rects: back + rects, icons: icons, lines: lines, text: text,
-                      links: links, linkRanges: linkRanges, imageFrame: imageFrame)
+                      links: links, linkRanges: linkRanges, imageFrame: imageFrame, controls: controls)
         }
     }
 
-    private func builder(_ text: String, _ font: CTFont, _ color: ColorIndex) -> DisplayBuilder {
+    func builder(_ text: String, _ font: CTFont, _ color: ColorIndex) -> DisplayBuilder {
         var builder = DisplayBuilder()
         builder.append(text, font: font, color: color)
         return builder
     }
 
     /// `text`, then `gap` points of room: CoreText's kern spaces every character of its run, so it goes on the last.
-    private func append(_ b: inout DisplayBuilder, _ text: String, _ font: CTFont, _ color: ColorIndex, gap: CGFloat) {
+    func append(_ b: inout DisplayBuilder, _ text: String, _ font: CTFont, _ color: ColorIndex, gap: CGFloat) {
         guard let last = text.last else { return }
         let head = String(text.dropLast())
         if !head.isEmpty { b.append(head, font: font, color: color) }
@@ -274,7 +290,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         if !removed.isEmpty { b.append(removed, font: digits, color: Color.removed) }
     }
 
-    private func measure(_ text: String, _ font: CTFont) -> CGFloat {
+    func measure(_ text: String, _ font: CTFont) -> CGFloat {
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
         ]) as CFAttributedString)
@@ -282,7 +298,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
     }
 
     /// `text` cut at the tail with an ellipsis to fit `maxWidth` in `font`.
-    private func truncated(_ text: String, _ font: CTFont, _ maxWidth: CGFloat) -> String {
+    func truncated(_ text: String, _ font: CTFont, _ maxWidth: CGFloat) -> String {
         guard maxWidth > 0 else { return "" }
         if measure(text, font) <= maxWidth { return text }
         let characters = Array(text)
@@ -312,7 +328,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
 
     /// One slice of a card that spans several blocks (a code fence, a diff, a bubble): its fill, and its border as
     /// an outer fill under an inset inner one, so the blocks' seams draw no line.
-    private func cardSlice(_ out: inout Out, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, first: Bool,
+    func cardSlice(_ out: inout Out, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, first: Bool,
                            last: Bool, fill: ColorIndex, border: ColorIndex?, radius: CGFloat) {
         var corners: UInt8 = 0
         if first { corners |= 3 }
@@ -383,6 +399,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         out.back.append(PlacedRect(rect: rect, color: Color.fill, radius: 16))
         out.imageFrame = rect
         out.text = String(decoding: item.text, as: UTF8.self)
+        if item.role == .user { out.control(rect, "open", out.text.isEmpty ? "Image" : out.text, radius: 16) }
         out.height = rect.maxY
     }
 
@@ -605,6 +622,8 @@ public final class PhoneChatPresenter: TranscriptPresenter {
                                                 lineHeight: .fixed(48), wrap: false)
             label.offset(dx: out.left + (out.width - label.maxLineWidth) / 2, dy: 0)
             out.add(label, selectable: false)
+            out.control(CGRect(x: out.left, y: foot - 48, width: out.width, height: 48), "showAllCode", "Show all \(total) lines",
+                        radius: 0)
             cardSlice(&out, x: out.left, y: 0, width: out.width, height: foot, first: false, last: true,
                       fill: Color.codeBackground, border: Color.border, radius: 20)
             out.height = foot
@@ -621,6 +640,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
             out.add(label, selectable: false)
             out.icons.append(PlacedIcon(rect: CGRect(x: x + width - 46 + 15, y: y + 13.5, width: 14, height: 13),
                                         name: "doc.on.doc", color: Color.secondary))
+            out.control(CGRect(x: x + width - 46, y: y, width: 46, height: 40), "copyCode", "Copy code", radius: 12)
             y += 44
         }
         var b = DisplayBuilder()
@@ -792,6 +812,8 @@ public final class PhoneChatPresenter: TranscriptPresenter {
                 if let chevron = row.symbol {
                     out.icons.append(PlacedIcon(rect: CGRect(x: out.left + layout.maxLineWidth + 4, y: top + 10.5, width: 9, height: 11),
                                                 name: chevron, color: Color.secondary))
+                    // UIKit's 44 pt target, reaching into the gaps around the 32 pt line.
+                    out.control(CGRect(x: out.left - 8, y: top - 6, width: out.width + 16, height: 44), "toggle", label)
                 }
                 out.height = top + 32
                 if row.flags.contains("h") {
@@ -819,6 +841,8 @@ public final class PhoneChatPresenter: TranscriptPresenter {
                 out.add(review, selectable: false)
                 out.icons.append(PlacedIcon(rect: CGRect(x: out.left + out.width - 16 - 9, y: top + 18.5, width: 9, height: 11),
                                             name: "chevron.right", color: Color.tertiary))
+                out.control(CGRect(x: out.left, y: top, width: out.width, height: height), "openDiff",
+                            "\(parts.first ?? ""), \(parts.count > 1 ? parts[1] : "") \(parts.count > 2 ? parts[2] : ""). Review", radius: 20)
                 if !last {
                     out.back.append(PlacedRect(rect: CGRect(x: out.left + 16, y: top + height, width: out.width - 16, height: 1.0 / 3),
                                                color: Color.separator))
@@ -829,10 +853,17 @@ public final class PhoneChatPresenter: TranscriptPresenter {
                 let verb = parts.first ?? ""
                 let object = row.style == .tool && parts.count > 1 ? parts[1] : nil
                 let trailing = parts.count > 2 ? parts[2] : (row.style == .group && parts.count > 1 ? parts[1] : nil)
-                let chevron: String? = row.style == .line ? nil : "chevron.right"
+                let chevron: String? = row.style == .line ? nil : (row.flags.contains("o") ? "chevron.down" : "chevron.right")
+                let asks = row.style == .line && row.flags.contains("c")
                 headerRow(&out, top: top, icon: icon, iconColor: failed ? Color.danger : Color.secondary, verb: verb,
                           verbFont: subheadline, verbColor: Color.secondary, object: object, trailing: trailing,
-                          chevron: chevron, running: running)
+                          chevron: asks ? "chevron.right" : chevron, running: running && !asks)
+                if row.style == .group {
+                    out.control(CGRect(x: out.left - 8, y: top - 6, width: out.width + 16, height: 44), "toggle", verb)
+                } else if asks {
+                    // A permission whose choices left the composer's place (the person is typing): brings them back.
+                    out.control(CGRect(x: out.left - 8, y: top - 6, width: out.width + 16, height: 44), "choices", "Allow or deny\u{2026}")
+                }
                 out.height = top + 32
             }
         case .toolLine where row.style == .files:
@@ -871,6 +902,13 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         for name in names {
             out.icons.append(PlacedIcon(rect: CGRect(x: x + (target - glyph) / 2, y: top + (target - glyph) / 2, width: glyph, height: glyph),
                                         name: name, color: Color.secondary))
+            let (action, label) = switch name {
+            case "doc.on.doc": ("copy", "Copy")
+            case "square.and.arrow.up": ("share", "Share")
+            case "arrow.clockwise": ("retry", "Retry")
+            default: ("more", "More")
+            }
+            out.control(CGRect(x: x, y: top, width: target, height: target), action, label, radius: Float(target / 2))
             x += target
         }
         if !item.title.isEmpty {
@@ -883,7 +921,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         out.height = top + target
     }
 
-    /// One file of the edited-files card (text line `a|m\tname\tfolder\t+N\t−M`): its glyph, the name in SF Mono,
+    /// One file of the edited-files card (text line `a|m\tname\tfolder\t+N\t−M\tindex`): its glyph, the name in SF Mono,
     /// the folder in tertiary footnote, the counts at the trailing edge; 44 pt.
     private func fileRow(_ block: Block, _ item: TranscriptItem, _ out: inout Out) {
         let range = Int(block.start)..<min(Int(block.end), item.text.count)
@@ -892,6 +930,10 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         let last = block.flags.contains(.lastInItem)
         cardSlice(&out, x: out.left, y: 0, width: out.width, height: rowHeight, first: false, last: last,
                   fill: Color.card, border: nil, radius: 20)
+        // The file's place in the card (the line carries it: a block is laid out from its own line alone).
+        let index = parts.count > 5 ? parts[5] : "0"
+        out.control(CGRect(x: out.left, y: 0, width: out.width, height: rowHeight), "openDiff:\(index)",
+                    parts.count > 1 ? parts[1] : "File", radius: last ? 20 : 0)
         out.icons.append(PlacedIcon(rect: CGRect(x: out.left + 16 + 2, y: (rowHeight - 15) / 2, width: 14, height: 15),
                                     name: parts.first == "a" ? "doc.badge.plus" : "doc.text", color: Color.secondary))
         var counts = DisplayBuilder()
@@ -941,6 +983,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         let top = row.gap, width: CGFloat = 174, height: CGFloat = 56
         let x = out.left + out.width - width
         out.back.append(PlacedRect(rect: CGRect(x: x, y: top, width: width, height: height), color: Color.bubble, radius: 16))
+        out.control(CGRect(x: x, y: top, width: width, height: height), "open", parts.first ?? "File", radius: 16)
         out.icons.append(PlacedIcon(rect: CGRect(x: x + 16, y: top + 17, width: 20, height: 22), name: "doc.text", color: Color.label))
         let textX = x + 52, room = width - 52 - 14
         var name = TextLayoutEngine.layout(builder(truncated(parts.first ?? "", subheadline, room), subheadline, Color.label),
@@ -1011,6 +1054,8 @@ public final class PhoneChatPresenter: TranscriptPresenter {
             out.add(layout)
             out.icons.append(PlacedIcon(rect: CGRect(x: x + width - 16 - 12, y: top + 16, width: 12, height: 12),
                                         name: "arrow.up.right", color: Color.secondary))
+            out.control(CGRect(x: x, y: top, width: width, height: 44), "openDiff",
+                        "\(parts.first ?? "Edited") \(name). Open diff", radius: 20)
             bottom = top + 44 + (last ? 4 : 0)
         case .diffLine:
             let range = Int(block.start)..<min(Int(block.end), item.text.count)
@@ -1020,6 +1065,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
                 let layout = TextLayoutEngine.layout(builder("Show \(more)", footnoteSemibold, Color.label), fonts: out.context.fonts,
                                                      left: x + 16, top: top + 4, width: width - 32, lineHeight: .fixed(44), wrap: false)
                 out.add(layout)
+                out.control(CGRect(x: x, y: top, width: width, height: 44 + 4), "showAll", "Show \(more)", radius: 0)
                 bottom = layout.bottom + 2
             } else {
                 let marker = line.first
@@ -1077,6 +1123,8 @@ public struct PhoneChatRowID: Sendable {
         case file
         /// "Working": the thinking dots, the label in body, its elapsed time (title `label\t· 12s`).
         case working
+        /// A question waiting for its answer: its card, one page (`PhoneChatPresenter+Question.swift`).
+        case question
     }
 
     public static let separator: Character = "\u{1F}"

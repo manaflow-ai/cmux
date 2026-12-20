@@ -28,10 +28,16 @@ private final class MetalLayerView: UIView {
 /// rubber band, status-bar tap to top, VoiceOver's three-finger scroll) while every pixel of the transcript is
 /// Metal. The scroll view's content is empty; its content size is the document's height. Redraws on a 120 Hz
 /// display link only while something changes.
-public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMenuInteractionDelegate {
+public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     public let surface: TranscriptSurface
     public let scrollView = UIScrollView()
     public var onOpenLink: ((URL) -> Void)?
+    /// A control in the transcript was tapped (item id, action): the host runs what its UIKit row runs.
+    public var onControl: ((_ itemID: String, _ action: String) -> Void)?
+    /// The control `onControl` runs for, in this view's coordinates (a menu or popover anchors on it).
+    public internal(set) var controlFrame: CGRect?
+    /// The block of the control `onControl` runs for (the host finds which part of its item it is, a code fence).
+    public internal(set) var controlBlock: Int?
     private let metalView = MetalLayerView()
     private var link: CADisplayLink?
     private var idleTicks = 0
@@ -39,8 +45,10 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
     /// not read it as the reader's scroll.
     private var settingOffset = false
     private var lastSyncedOffset: Double = 0
-    private var editMenu: UIEditMenuInteraction?
+    /// The text as UIKit's text system sees it (selection, handles, loupe, edit menu): the scroll view's content.
+    private(set) lazy var textView = TranscriptTextView(host: self)
     private var accessibilityCache: [UIAccessibilityElement]?
+    private(set) lazy var controlPress = TranscriptControlPress(host: self)
 
     public init?(metrics: TranscriptMetrics = .phone, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
         guard let surface = TranscriptSurface(metrics: metrics, scale: UIScreen.main.scale, presenter: presenter) else {
@@ -58,13 +66,13 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
         scrollView.alwaysBounceVertical = true
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.scrollsToTop = true
+        scrollView.addSubview(textView)
+        // Links and ending a selection; beside the text interaction's own taps, never instead of them.
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        tap.delegate = self
         scrollView.addGestureRecognizer(tap)
-        let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
-        scrollView.addGestureRecognizer(press)
-        let menu = UIEditMenuInteraction(delegate: self)
-        scrollView.addInteraction(menu)
-        editMenu = menu
+        controlPress.addTarget(self, action: #selector(controlTapped(_:)))
+        scrollView.addGestureRecognizer(controlPress)
         surface.onFrame = { [weak self] in self?.frameDrawn() }
         // Background layout lands after the link may have paused (idle): the viewport moved (following the bottom,
         // keeping the anchor), so the link runs again to draw it. Without this the first screen of a chat kept the
@@ -156,7 +164,22 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
     /// follows the viewport's anchoring.
     private func frameDrawn() {
         syncScrollView()
+        textView.documentChanged()
         accessibilityCache = nil
+    }
+
+    /// The viewport moved on its own (a block laid out for a selection query): the scroll view follows.
+    func contentMoved() {
+        syncScrollView()
+        setNeedsRedraw()
+    }
+
+    /// A selection handle held past an edge scrolls the transcript, as the reader's scroll would.
+    func autoscroll(by delta: CGFloat) {
+        let maximum = max(0, scrollView.contentSize.height - scrollView.bounds.height)
+        let y = min(max(0, scrollView.contentOffset.y + delta), maximum)
+        guard y != scrollView.contentOffset.y else { return }
+        scrollView.contentOffset.y = y
     }
 
     private func syncScrollView() {
@@ -185,12 +208,21 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
 
     // MARK: Content
 
-    public func setItems(_ items: [TranscriptItem]) { surface.setItems(items); syncScrollView(); setNeedsRedraw() }
-    public func append(_ items: [TranscriptItem]) { surface.append(items); syncScrollView(); setNeedsRedraw() }
-    public func appendText(_ text: [UInt8]) { surface.appendText(text); syncScrollView(); setNeedsRedraw() }
-    public func replaceItem(at index: Int, with item: TranscriptItem) {
-        surface.replaceItem(at: index, with: item)
+    // A selection stays on its text through every change: the surface keeps it through `append`, `appendText` and
+    // `replaceItem`; across `setItems` (which clears it) it is kept by item id here.
+    public func setItems(_ items: [TranscriptItem]) {
+        let saved = textView.save()
+        surface.setItems(items)
+        contentChanged()
+        textView.restore(saved)
+    }
+    public func append(_ items: [TranscriptItem]) { surface.append(items); contentChanged() }
+    public func appendText(_ text: [UInt8]) { surface.appendText(text); contentChanged() }
+    public func replaceItem(at index: Int, with item: TranscriptItem) { surface.replaceItem(at: index, with: item); contentChanged() }
+
+    private func contentChanged() {
         syncScrollView()
+        textView.documentChanged()
         setNeedsRedraw()
     }
     public func scrollToBottom() { surface.viewport.scrollToBottom(); syncScrollView(); setNeedsRedraw() }
@@ -206,40 +238,31 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
         startLink()
     }
 
+    public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { controlPress.cancelPress() }
+
     public func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { true }
 
     // MARK: Gestures, selection, copy
 
+    /// A tap ends a live selection (as in Safari and Notes); with none, a tap on a link opens it. The text
+    /// interaction's own tap may have ended the selection a moment before this runs: that tap is not a link's.
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        let point = gesture.location(in: self)
-        if surface.selection != nil {
-            surface.selection = nil
-            setNeedsRedraw()
+        // A control's tap is the control's (`TranscriptControlPress`): no link under it, and a selection stays.
+        if surface.viewport.control(at: gesture.location(in: self)) != nil { return }
+        // The lift of the hold that made the selection.
+        if textView.selectedThisTouch { return }
+        if textView.hasSelection {
+            textView.clearSelection()
             return
         }
-        guard let url = surface.link(at: point) else { return }
+        guard CACurrentMediaTime() - textView.clearedAt > 0.35 else { return }
+        guard let url = surface.link(at: gesture.location(in: self)) else { return }
         if let onOpenLink { onOpenLink(url) } else { UIApplication.shared.open(url) }
     }
 
-    @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began else { return }
-        let point = gesture.location(in: self)
-        surface.selectBlock(at: point)
-        setNeedsRedraw()
-        let configuration = UIEditMenuConfiguration(identifier: nil, sourcePoint: gesture.location(in: scrollView))
-        editMenu?.presentEditMenu(with: configuration)
-    }
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                                  shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
-    public func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
-                                    suggestedActions: [UIMenuElement]) -> UIMenu? {
-        let copy = UIAction(title: String(localized: "Copy"), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
-            guard let self, let text = self.surface.selectedText else { return }
-            UIPasteboard.general.string = text
-            self.surface.selection = nil
-            self.setNeedsRedraw()
-        }
-        return UIMenu(children: [copy])
-    }
 
     // MARK: Accessibility
 
@@ -251,12 +274,17 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
     override public var accessibilityElements: [Any]? {
         get {
             if let accessibilityCache { return accessibilityCache }
-            let elements = surface.accessibilityItems(width: bounds.width).map { item -> UIAccessibilityElement in
+            let text = surface.accessibilityItems(width: bounds.width).map { item -> UIAccessibilityElement in
                 let element = UIAccessibilityElement(accessibilityContainer: self)
                 element.accessibilityLabel = item.label
                 element.accessibilityTraits = item.links.isEmpty ? .staticText : [.staticText, .link]
                 element.accessibilityFrameInContainerSpace = item.frame
                 return element
+            }
+            // In reading order: a control between the text above and below it.
+            let elements = (text + controlElements()).sorted {
+                let a = $0.accessibilityFrameInContainerSpace, b = $1.accessibilityFrameInContainerSpace
+                return a.minY != b.minY ? a.minY < b.minY : a.minX < b.minX
             }
             accessibilityCache = elements
             return elements

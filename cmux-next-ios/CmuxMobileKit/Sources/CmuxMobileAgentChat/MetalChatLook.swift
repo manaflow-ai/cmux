@@ -30,14 +30,17 @@ enum MetalChatLook {
     }
 
     /// `markdown` with each fence past UIKit's 480 pt cap cut to the lines the card shows, then the presenter's
-    /// "Show all N lines" foot (UIKit lays out only those lines too).
-    static func cappingFences(_ markdown: String) -> String {
+    /// "Show all N lines" foot (UIKit lays out only those lines too). `open`: the fences (by their place in the
+    /// message, from 0) the reader showed in full.
+    static func cappingFences(_ markdown: String, open shown: Set<Int> = []) -> String {
         guard markdown.contains("```") || markdown.contains("~~~") else { return markdown }
         var out: [Substring] = []
         var fence: (marker: Character, length: Int)?
         var code: [Substring] = []
+        var ordinal = 0
         func flush(closing: Substring?) {
-            if let kept = presenter.cappedCodeLines(code.count) {
+            defer { ordinal += 1 }
+            if !shown.contains(ordinal), let kept = presenter.cappedCodeLines(code.count) {
                 out += code.prefix(kept)
                 out.append(Substring(PhoneChatPresenter.codeFoot + "\(code.count) \(kept)"))
             } else {

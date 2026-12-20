@@ -142,8 +142,9 @@ public final class LaidBlock {
             let from = max(lower, lineStart)
             let to = min(upper, lineEnd)
             let x0 = CTLineGetOffsetForStringIndex(line.line, from, nil)
-            var x1 = CTLineGetOffsetForStringIndex(line.line, to, nil)
-            if upper > lineEnd { x1 = max(x1, contentWidth - line.origin.x) }
+            // A line the selection runs past ends at its text, as the pane's Chromium paints it: never out to
+            // the content's edge (a bubble's line would spill past the bubble).
+            let x1 = CTLineGetOffsetForStringIndex(line.line, to, nil)
             rects.append(CGRect(x: line.origin.x + x0, y: line.top, width: max(2, x1 - x0), height: line.bottom - line.top))
         }
         return rects
@@ -160,6 +161,9 @@ public struct BlockLayoutContext {
     public var previous: (role: TranscriptItem.Role, kind: TranscriptItem.Kind)?
     /// A user item's whole text when it is short (a bubble's width spans its blocks); nil otherwise.
     public var itemText: [UInt8]?
+    /// The block's item's whole text length in bytes. A tool header is laid out without the output (snapshot), so
+    /// a presenter reads this to know whether the call has output to open.
+    public var itemLength = 0
 
     public init(width: CGFloat, metrics: TranscriptMetrics, fonts: TranscriptFonts) {
         self.width = width; self.metrics = metrics; self.fonts = fonts
