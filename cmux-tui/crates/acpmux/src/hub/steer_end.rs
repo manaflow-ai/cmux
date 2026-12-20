@@ -595,7 +595,9 @@ impl Hub {
             if self.prompt_is_stopped(session, &prompt_id).unwrap_or(true) {
                 return true;
             }
-            if agent_message && super::cancel::is_stopping(session, turn_id) {
+            if session.recovered_stop(turn_id)
+                || (agent_message && super::cancel::is_stopping(session, turn_id))
+            {
                 stop_held.store(true, std::sync::atomic::Ordering::SeqCst);
                 true
             } else if trigger

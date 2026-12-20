@@ -167,12 +167,15 @@ pub(super) fn forced_answer(restarted: bool) -> Value {
 /// started. Remember which turn each recent Stop fenced, including
 /// the gap before the corresponding journal record is written.
 #[derive(Default)]
-pub(super) struct CancelScopes(std::sync::Mutex<std::collections::VecDeque<(u64, Option<String>)>>);
+pub(super) struct CancelScopes {
+    epochs: std::sync::Mutex<std::collections::VecDeque<(u64, Option<String>)>>,
+    pub(super) recovered: std::sync::Mutex<Option<String>>,
+}
 
 impl Session {
     pub(super) fn record_cancel(&self, turn: Option<&str>) {
         let mut scope =
-            self.cancel_scopes.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.cancel_scopes.epochs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let epoch = self.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if scope.len() >= 64 {
             scope.pop_front();
@@ -181,7 +184,8 @@ impl Session {
     }
 
     pub(super) fn cancelled_since(&self, epoch: u64, turn: Option<&str>) -> bool {
-        let scope = self.cancel_scopes.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let scope =
+            self.cancel_scopes.epochs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut last = epoch;
         for (n, target) in scope.iter().filter(|(n, _)| *n > epoch) {
             if *n != last + 1 || target.is_none() || turn.is_none() || target.as_deref() == turn {
@@ -197,8 +201,7 @@ impl Session {
 /// Whether a Stop is ending turn `turn_id` (it reads `stopping`, or acpmux ended it already):
 /// another agent's message does not go into it (`steer_end.rs` `steer_turn`, `inbox.rs`).
 pub(super) fn is_stopping(session: &Session, turn_id: &str) -> bool {
-    session.stopping.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(turn_id)
-        || forced_turn(session, turn_id)
+    session.marked_stopping(turn_id) || forced_turn(session, turn_id)
 }
 
 /// Whether acpmux ended turn `turn_id` itself, its agent never answering the Stop.

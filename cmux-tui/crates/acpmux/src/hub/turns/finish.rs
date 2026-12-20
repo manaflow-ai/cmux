@@ -70,8 +70,9 @@ impl Hub {
         let carried_next = next.filter(|_| !detached);
         // The turn a Stop was stopping has ended (`cancel.rs`): it no longer reads `stopping`,
         // unless its agent runs on in the turn that takes its place (`carried_turn.rs`).
-        let was_stopping = take_if_turn(&session.stopping, turn_id);
-        if was_stopping && let Some(n) = carried_next {
+        let following = take_if_turn(&session.stopping, turn_id);
+        let was_stopping = take_if_turn(&session.cancel_scopes.recovered, turn_id) || following;
+        if following && let Some(n) = carried_next {
             *session.stopping.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(n.next.turn_id.clone());
         }
@@ -812,7 +813,8 @@ impl Hub {
         session.clear_turn();
         // It no longer reads `stopping`: a Stop that came while its agent started (`cancel.rs`)
         // ends it as stopped, also when the start then failed.
-        let was_stopping = take_if_turn(&session.stopping, turn_id);
+        let following = take_if_turn(&session.stopping, turn_id);
+        let was_stopping = take_if_turn(&session.cancel_scopes.recovered, turn_id) || following;
         {
             let mut delivered = session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner());
             if delivered.as_ref().is_some_and(|d| d.turn_id == turn_id) {

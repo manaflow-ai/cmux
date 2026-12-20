@@ -20,11 +20,21 @@ fn changed_text() -> RpcError {
     )
 }
 
+impl Session {
+    pub(in crate::hub) fn recovered_stop(&self, turn: &str) -> bool {
+        self.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner()).as_deref()
+            == Some(turn)
+    }
+
+    pub(in crate::hub) fn marked_stopping(&self, turn: &str) -> bool {
+        self.recovered_stop(turn)
+            || self.stopping.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(turn)
+    }
+}
+
 impl Hub {
     /// A recovered Stop can arrive after the session has changed hands.
-    /// The first check avoids writing a retry fence for an absent prompt.
-    /// cancel_prompt checks again under the turn lock before recording a
-    /// cancellation, even if the journal work raced a successor.
+    /// A missing host during adoption is not proof the target ended.
     pub(crate) async fn conditional_cancel(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -41,12 +51,165 @@ impl Hub {
                 let id = value.as_str().filter(|v| !v.trim().is_empty()).ok_or_else(|| {
                     RpcError::invalid_params("ifRunningPromptId needs a prompt id")
                 })?;
-                if session.turn().is_some_and(|turn| turn.prompt_id == id) {
-                    self.cancel_prompt(session, id).await?;
-                }
-                Ok(())
+                self.stop_running_prompt(session, id).await
             }
             _ => Err(RpcError::invalid_params("expected one cancellation condition")),
+        }
+    }
+
+    async fn stop_running_prompt(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        prompt: &str,
+    ) -> Result<(), RpcError> {
+        let busy = || {
+            RpcError::new(
+                crate::hub::stop_if_idle::NOT_IDLE_CODE,
+                "the running prompt is not settled yet: retry this Stop",
+            )
+        };
+        let _spawn = session.spawn_lock.try_lock().map_err(|_| busy())?;
+        let child = session.child.try_lock().map_err(|_| busy())?.clone();
+        let Some(turn) = session.turn() else {
+            if session.status() != SessionStatus::Closed
+                && (!*self.startup_work_done.borrow()
+                    || (child.is_none()
+                        && Self::read_live_host_sessions()
+                            .is_none_or(|live| live.contains(&session.id))))
+            {
+                return Err(busy());
+            }
+            return Ok(());
+        };
+        if turn.prompt_id != prompt {
+            return Ok(());
+        }
+        let child = child.ok_or_else(busy)?;
+        let _link = child.try_hold_host_link().map_err(|_| busy())?;
+        let _input = session.input_handoff.try_lock().map_err(|_| busy())?;
+        let _delivery =
+            session.delivery_gate(&turn.turn_id).try_write_owned().map_err(|_| busy())?;
+        let sid = session.meta().agent_session_id.ok_or_else(busy)?;
+        #[cfg(test)]
+        {
+            let seam = self.cancel_write_seam.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some((arrived, release)) = seam {
+                let _ = arrived.send(());
+                let _ = release.await;
+            }
+        }
+        if session.turn().is_none_or(|t| t.turn_id != turn.turn_id || t.prompt_id != prompt) {
+            return Ok(());
+        }
+        if !child.is_alive().await
+            || session
+                .child
+                .try_lock()
+                .map_err(|_| busy())?
+                .as_ref()
+                .is_none_or(|c| !Arc::ptr_eq(c, &child))
+        {
+            return Err(busy());
+        }
+        {
+            // Every steer registers here before its transport handoff.
+            // A successor can already be named before take_turn installs
+            // it. Leave both prompts alone while ownership is ambiguous.
+            let now = session.steer_now.try_lock().map_err(|_| busy())?;
+            if session.marked_stopping(&turn.turn_id) {
+                return Ok(());
+            }
+            if !now.waiting.is_empty()
+                || !now.sent.is_empty()
+                || now.successors.iter().any(|(from, _)| from == &turn.turn_id)
+            {
+                return Err(busy());
+            }
+        }
+        self.stop_prompt_retry(session, prompt)?;
+        {
+            let now = session.steer_now.try_lock().map_err(|_| busy())?;
+            let current = session.turn.try_lock().map_err(|_| busy())?;
+            if current.as_ref().is_none_or(|t| t.turn_id != turn.turn_id || t.prompt_id != prompt) {
+                return Ok(());
+            }
+            if !now.waiting.is_empty()
+                || !now.sent.is_empty()
+                || now.successors.iter().any(|(from, _)| from == &turn.turn_id)
+            {
+                return Err(busy());
+            }
+            session.record_cancel(Some(&turn.turn_id));
+            *session.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(turn.turn_id.clone());
+        }
+        session.start_retry_wake.notify_waiters();
+        self.append(session, "mux", "stopping", json!({"turnId":turn.turn_id,"promptId":prompt}));
+        // The transport is reserved. No later session-wide permission
+        // drain, queue hold, or generic escalation may follow a carry.
+        tokio::spawn(self.clone().escalate_recovered_stop(
+            session.clone(),
+            child.clone(),
+            turn.clone(),
+        ));
+        if !self.cancel_main_only(session, &child, &sid).await {
+            // timeout: fallback owns the same prompt even on a stalled writer.
+            let _ = tokio::time::timeout(
+                CANCEL_GRACE,
+                child.notify(method::SESSION_CANCEL, json!({"sessionId":sid})),
+            )
+            .await;
+        }
+        Ok(())
+    }
+
+    /// Even the second write to an unresponsive harness must be reserved
+    /// against the original host and turn. Never consult carried_on.
+    async fn escalate_recovered_stop(
+        self: Arc<Self>,
+        session: Arc<Session>,
+        child: Arc<ChildAgent>,
+        turn: TurnInfo,
+    ) {
+        let current = || {
+            session
+                .turn()
+                .is_some_and(|t| t.turn_id == turn.turn_id && t.prompt_id == turn.prompt_id)
+        };
+        let end_exact = || {
+            if current() {
+                session.steer_end.send_replace(Some((turn.turn_id.clone(), forced_answer(false))));
+            }
+        };
+        // Never abandon an accepted Stop because the ordinary Stop
+        // path is holding the writer or child slot. End only this turn.
+        for (grace, retry) in [(CANCEL_GRACE, true), (INTERRUPT_GRACE, false)] {
+            sleep_grace(grace).await;
+            if !current() {
+                return;
+            }
+            let Ok(_input) = tokio::time::timeout(SLOT_WAIT, session.input_handoff.lock()).await
+            else {
+                return end_exact();
+            };
+            let Ok(Some(slot)) = slot_agent(&session).await else { return end_exact() };
+            if !current() || !Arc::ptr_eq(&slot, &child) {
+                return;
+            }
+            if retry {
+                if let Some(sid) = session.meta().agent_session_id {
+                    // timeout: an unresponsive harness needs a bounded second attempt.
+                    let _ = tokio::time::timeout(
+                        INTERRUPT_GRACE,
+                        child.notify(method::SESSION_CANCEL, json!({"sessionId":sid})),
+                    )
+                    .await;
+                }
+            } else if self.runs_background_work(&session) {
+                end_exact();
+            } else {
+                self.restart_stopped_agent(&session, &child, &turn).await;
+            }
         }
     }
 
@@ -124,6 +287,7 @@ impl Hub {
                     .stopping
                     .try_lock()
                     .is_ok_and(|stop| stop.as_deref() != Some(&turn.turn_id))
+                || !session.cancel_scopes.recovered.try_lock().is_ok_and(|stop|stop.as_deref()!=Some(&turn.turn_id))
                 // Restoring the cause must not mark a restarted daemon
                 // as already running the old daemon's Stop escalation.
                 || !session.stop_cause.try_lock().is_ok_and(|cause| {

@@ -684,3 +684,29 @@ async fn a_recovered_stop_only_hits_its_exact_running_prompt() {
     assert!(result.to_string().contains("cancelled"), "{result}");
     client.call("_acpmux/kill", json!({"sessionId":session})).await;
 }
+
+#[tokio::test]
+async fn a_recovered_stop_during_adoption_requires_a_retry() {
+    let mut daemon = Daemon::new("exact-adopt", "approve-all");
+    let session = new_session(&daemon).await;
+    let mut rpc = daemon.rpc().await;
+    rpc.send("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":"tool-hang"}],"_meta":{"acpmux":{"promptId":"p-adopting"}}})).await;
+    daemon.wait_event(&session, "started", |e| e["kind"] == "tool_call");
+    daemon.sigterm();
+    drop(rpc);
+    daemon.env = vec![("ACPMUX_TEST_ADOPT_HOLD_MS".into(), "3000".into())];
+    daemon.start();
+    let mut rpc = daemon.rpc().await;
+    let request =
+        json!({"sessionId":session,"_meta":{"acpmux":{"ifRunningPromptId":"p-adopting"}}});
+    assert!(!daemon.events(&session).iter().any(|e| e["kind"] == "host_adopted"));
+    let early = rpc.reply("session/cancel", request.clone()).await;
+    assert_eq!(early["error"]["code"], -32030, "{early}");
+    daemon.wait_event(&session, "reconnected", |e| e["kind"] == "host_adopted");
+    until_turn_restored(&daemon, &session).await;
+    let accepted = rpc.reply("session/cancel", request).await;
+    assert_eq!(accepted["result"]["accepted"], true, "{accepted}");
+    let result = daemon.wait_event(&session, "cancelled", |e| e["kind"] == "turn_result");
+    assert!(result.to_string().contains("cancelled"), "{result}");
+    rpc.call("_acpmux/kill", json!({"sessionId":session})).await;
+}

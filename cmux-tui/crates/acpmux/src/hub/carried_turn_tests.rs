@@ -388,3 +388,57 @@ async fn a_carried_turn_of_mixed_senders_is_never_the_wrong_ones() {
         assert_eq!(next.device.as_deref(), want, "{ids:?}");
     }
 }
+
+/// An ordinary Stop follows a carry. A recovered, prompt-specific
+/// request from an earlier client owns no steer in the successor.
+#[tokio::test]
+async fn a_recovered_stop_cannot_follow_a_carry_at_the_writer() {
+    let (hub, s) = chat().await;
+    let one = TurnInfo::prompted("test", "work", "t-recover", "p-recover", Control::Local);
+    *s.turn.lock().unwrap() = Some(one.clone());
+    let (arrived_tx, arrived) = tokio::sync::oneshot::channel();
+    let (release, release_rx) = tokio::sync::oneshot::channel();
+    *hub.cancel_write_seam.lock().unwrap() = Some((arrived_tx, release_rx));
+    let stop = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.conditional_cancel(
+                &s,
+                &json!({"_meta":{"acpmux":{"ifRunningPromptId":"p-recover"}}}),
+            )
+            .await
+        })
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), arrived).await.unwrap().unwrap();
+    let two =
+        hub.carried_turn(&s, Some(&one), &Carried { seq: 1, prompt_ids: vec!["p-other".into()] }).0;
+    assert_eq!(two.prompt_id, "p-other");
+    hub.take_turn(&s, &one.turn_id, Some(two.clone()));
+    assert_eq!(Hub::carried_on(&s, &one).unwrap().turn_id, two.turn_id);
+    release.send(()).unwrap();
+    stop.await.unwrap().unwrap();
+    assert!(s.cancel_delivered.lock().unwrap().is_none(), "delivered to another prompt");
+    assert!(!s.marked_stopping(&two.turn_id), "scheduled an escalation for another prompt");
+    assert!(!s.marked_stopping(&one.turn_id));
+    assert_eq!(s.turn().unwrap().prompt_id, "p-other");
+}
+
+#[tokio::test]
+async fn a_recovered_stop_is_retryable_while_a_steer_can_carry() {
+    let (hub, s) = chat().await;
+    let turn = TurnInfo::prompted("test", "work", "t", "p", Control::Local);
+    *s.turn.lock().unwrap() = Some(turn);
+    let params = json!({"_meta":{"acpmux":{"ifRunningPromptId":"p"}}});
+    let epoch = s.cancels.load(std::sync::atomic::Ordering::SeqCst);
+    s.steer_now.lock().unwrap().waiting.insert("pending".into(), None);
+    assert_eq!(hub.conditional_cancel(&s, &params).await.unwrap_err().code, -32030);
+    assert!(!s.marked_stopping("t"));
+    assert!(!s.cancelled_since(epoch, Some("t")));
+    assert!(!hub.prompt_is_stopped(&s, "p").unwrap());
+    s.steer_now.lock().unwrap().waiting.clear();
+    hub.conditional_cancel(&s, &params).await.unwrap();
+    assert!(s.marked_stopping("t") && !s.marked_stopping("next"));
+    assert!(s.cancelled_since(epoch, Some("t")) && !s.cancelled_since(epoch, Some("next")));
+    hub.conditional_cancel(&s, &params).await.unwrap();
+    assert_eq!(s.cancels.load(std::sync::atomic::Ordering::SeqCst), epoch + 1);
+}
