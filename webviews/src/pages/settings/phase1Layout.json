@@ -850,7 +850,7 @@
             {
               "key": "appearance.chromeStyle",
               "title": "Window style",
-              "summary": "Choose Flat, Shell, or Connected Tab Sheet window chrome."
+              "summary": "Choose Flat, Shell, Connected Tab Sheet, or Classic."
             },
             {
               "key": "layout.newPanePlacement",
