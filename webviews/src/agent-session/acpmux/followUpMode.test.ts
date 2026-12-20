@@ -22,7 +22,7 @@ function factsOf(s: Situation): FollowUpFacts {
   return { returnSteers: steers, steersAlways: steers && !s.queueing, steersUnseen: !s.working && s.agentSteers };
 }
 
-const KEYS: SendKey[] = ["return", "commandReturn", "menuQueue", "quickOpen"];
+const KEYS: SendKey[] = ["return", "commandReturn", "menuQueue", "menuSteer", "quickOpen"];
 const MODES: FollowUpMode[] = ["steer", "queue"];
 const bools = [false, true];
 const situations: Situation[] = bools.flatMap((working) =>
@@ -43,6 +43,8 @@ function expected(key: SendKey, mode: FollowUpMode, s: Situation): "steer" | "qu
       return mode === "steer" ? "steer" : "queue";
     case "commandReturn":
       return mode === "steer" ? "queue" : "steer";
+    case "menuSteer":
+      return "steer";
     case "menuQueue":
     case "quickOpen":
       return "queue";
