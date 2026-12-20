@@ -167,24 +167,32 @@ final class AgentPaneMetalSide {
         return (id, records.frames.count)
     }
 
-    /// `debug.metal_transcript` `press`: the control at `point` (from the first live side's top-left) runs as a
+    /// `debug.metal_transcript` `press`: the control at `point` (from the shown live side's top-left) runs as a
     /// click's would. Returns its action.
     static func press(at point: CGPoint) -> String? {
-        guard let view = views.first, let ref = view.surface.viewport.control(at: point),
+        guard let view = shownPane.flatMap({ side(of: $0, create: false)?.view }),
+              let ref = view.surface.viewport.control(at: point),
               let (item, control) = view.surface.document.control(ref) else { return nil }
         view.onControl?(item, control.action)
         return control.action
     }
 
     /// `debug.metal_transcript` `page_click`: a click on the `nth` (default the last) element matching `selector` in
-    /// the first live side's React page.
+    /// the shown live side's React page.
     static func clickPage(_ selector: String, nth: Int?) -> Bool {
-        guard let pane = panes.first(where: { side(of: $0, create: false)?.on == true }),
+        guard let pane = shownPane,
               let data = try? JSONSerialization.data(withJSONObject: [selector]) else { return false }
         let json = String(decoding: data, as: UTF8.self).dropFirst().dropLast()
         let index = nth.map(String.init) ?? "all.length - 1"
         pane.evaluateScript("(() => { const all = document.querySelectorAll(\(json)); all[\(index)]?.click(); })();")
         return true
+    }
+
+    /// The live side on screen (its workspace shown), else the first: other workspaces' sides stay live but hidden.
+    private static var shownPane: AgentPaneView? {
+        let live = panes.compactMap { pane in side(of: pane, create: false).flatMap { $0.on ? (pane, $0.view) : nil } }
+        let shown = live.first { $0.1.window?.isVisible == true && !$0.1.isHiddenOrHasHiddenAncestor }
+        return (shown ?? live.first)?.0
     }
 
     /// Every live side's view (DEBUG automation: `debug.metal_transcript` `select`).
