@@ -116,6 +116,38 @@ struct MetalTranscriptTests {
         #expect(abs((document.top(of: anchor) - viewport.offset) - screenY) < 0.5)
     }
 
+    /// A rebuild that pages history in above and drops the newest row (the working line at a turn's end) keeps a
+    /// reader scrolled up on the text they were reading, not following the bottom; a reader at the bottom stays there.
+    @MainActor @Test func readerKeepsTheirItemAcrossARebuild() throws {
+        let items = TranscriptFixtures.items(.mixed(count: 200))
+        let document = TranscriptDocument(metrics: .mac, width: 700)
+        document.setItems(items)
+        let viewport = TranscriptViewport(document: document)
+        viewport.setHeight(800)
+        viewport.setOffset(document.totalHeight / 2, byReader: true)
+        _ = viewport.frame()
+        let anchor = viewport.anchorBlock
+        let topItem = Int(document.blocks[anchor].item)
+        let id = document.items[topItem].id
+        let intoItem = anchor - document.firstBlock(ofItem: topItem)
+        let screenY = document.top(of: anchor) - viewport.offset
+        let older = (0..<30).map { TranscriptItem(id: "older-\($0)", role: .assistant, kind: .text, string: "Paged in \($0).") }
+        let reading = viewport.readingAnchor
+        document.setItems(older + items.dropLast())
+        viewport.restore(reading)
+        _ = viewport.frame()
+        let item = try #require(document.items.firstIndex { $0.id == id })
+        let block = document.firstBlock(ofItem: item) + intoItem
+        #expect(!viewport.followsBottom)
+        #expect(abs((document.top(of: block) - viewport.offset) - screenY) < 0.5)
+
+        viewport.scrollToBottom()
+        let following = viewport.readingAnchor
+        document.setItems(items)
+        viewport.restore(following)
+        #expect(viewport.followsBottom && viewport.offset == viewport.maxOffset)
+    }
+
     /// Selection as a web page does it: a double-click drag extends by whole words, forward across messages and
     /// backward from the pressed word; a triple click on a code line takes that line; copy writes the rendered
     /// text (no markdown markers, a blank line between messages); an edit above keeps the selection on its text.

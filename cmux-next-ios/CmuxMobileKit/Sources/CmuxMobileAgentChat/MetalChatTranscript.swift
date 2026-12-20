@@ -210,13 +210,11 @@ final class MetalChatTranscript {
             if !(old.isEmpty && items.isEmpty) { view.setItems(items) }
             return
         }
-        // Every shown item must still be there, in place: else set them again.
+        // Every shown item must still be there, in place: else set them again, the reader staying on the item they
+        // were reading (history paged in above, the working line gone at a turn's end), at the bottom only if they
+        // were following it.
         guard items.count >= old.count, zip(old, items).allSatisfy({ $0.id == $1.id }) else {
-            let viewport = view.surface.viewport
-            let following = viewport.offset >= viewport.maxOffset - 1
-            let offset = viewport.offset
-            view.setItems(items)
-            if !following { view.surface.setOffset(offset, byReader: false) }
+            view.setItems(items, keepingReader: true)
             return
         }
         for index in old.indices where !Self.same(old[index], items[index]) {
