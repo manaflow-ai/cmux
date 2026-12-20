@@ -140,9 +140,9 @@ class Site:
 def tracked(root: Path) -> list[str]:
     try:
         out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *SURFACES],
-                             check=True, capture_output=True).stdout.decode()
+                             check=True, capture_output=True, timeout=60).stdout.decode()
         names = [n for n in out.split("\0") if n]
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         names = []
     if not names:  # not a git tree (an exported copy): walk it
         names = [p.relative_to(root).as_posix() for pre in SURFACES if (root / pre).is_dir()
@@ -444,26 +444,32 @@ def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
 _SCAN_CTX: tuple[str, set[str], frozenset[bytes]] | None = None
 
 
-def _scan_one_retry(path: str) -> tuple[str, list[Site], int]:
+def _scan_retry_chunk(paths: list[str]) -> tuple[list[tuple[str, list[Site]]], int]:
     assert _SCAN_CTX is not None
     root_str, keys, keys_b = _SCAN_CTX
-    with open(os.path.join(root_str, path), "rb") as handle:
-        raw_b = handle.read()
-    low_b = raw_b.lower()
-    has_word_b = any(stem in low_b for stem in _RETRY_STEMS_B)
-    has_key_b = (
-        not has_word_b
-        and bool(keys_b)
-        and (b"." in raw_b or b"-" in raw_b)
-        and not keys_b.isdisjoint(_KEY_TOKEN_B.findall(raw_b))
-    )
-    if not has_word_b and not has_key_b:
-        return path, [], 0
-    text = raw_b.decode("utf-8", errors="replace")
-    if "\r" in text:
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
-    found, kept = sites_in(path, text, keys)
-    return path, found, kept
+    hits: list[tuple[str, list[Site]]] = []
+    marked = 0
+    for path in paths:
+        with open(os.path.join(root_str, path), "rb") as handle:
+            raw_b = handle.read()
+        low_b = raw_b.lower()
+        has_word_b = any(stem in low_b for stem in _RETRY_STEMS_B)
+        has_key_b = (
+            not has_word_b
+            and bool(keys_b)
+            and (b"." in raw_b or b"-" in raw_b)
+            and not keys_b.isdisjoint(_KEY_TOKEN_B.findall(raw_b))
+        )
+        if not has_word_b and not has_key_b:
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found, kept = sites_in(path, text, keys)
+        marked += kept
+        if found:
+            hits.append((path, found))
+    return hits, marked
 
 
 def scan(root: Path) -> tuple[dict[str, list[Site]], int]:
@@ -475,32 +481,33 @@ def scan(root: Path) -> tuple[dict[str, list[Site]], int]:
     prev_ctx = _SCAN_CTX
     _SCAN_CTX = (str(root), keys, keys_b)
     try:
-        results: list[tuple[str, list[Site], int]]
+        workers = min(os.cpu_count() or 1, 8)
+        parts: list[tuple[list[tuple[str, list[Site]]], int]]
         if (
             len(work) >= 256
-            and sys.modules.get(__name__) is not None
-            and len(threading.enumerate()) == 1
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_retry_chunk", None) is _scan_retry_chunk
         ):
-            workers = min(os.cpu_count() or 1, 8)
-            if workers > 1:
-                try:
-                    ctx = multiprocessing.get_context("fork")
-                    chunk = max(32, min(128, len(work) // (workers * 4)))
-                    with ctx.Pool(processes=workers) as pool:
-                        results = pool.map(_scan_one_retry, work, chunksize=chunk)
-                except Exception:
-                    results = [_scan_one_retry(p) for p in work]
-            else:
-                results = [_scan_one_retry(p) for p in work]
+            step = (len(work) + workers - 1) // workers
+            chunks = [work[i:i + step] for i in range(0, len(work), step)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_retry_chunk, chunks)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_retry_chunk(work)]
         else:
-            results = [_scan_one_retry(p) for p in work]
+            parts = [_scan_retry_chunk(work)]
     finally:
         _SCAN_CTX = prev_ctx
     by_file: dict[str, list[Site]] = {}
     marked = 0
-    for path, found, kept in results:
+    for hits, kept in parts:
         marked += kept
-        if found:
+        for path, found in hits:
             by_file[path] = found
     return by_file, marked
 
@@ -526,12 +533,12 @@ def changed_lines(root: Path, revision: str) -> dict[str, set[int]]:
     """Added lines per file, using NUL-delimited names for unusual Git paths."""
     git = ["git", "-C", str(root), "diff", "--no-ext-diff", "--no-color", "--no-renames"]
     paths = subprocess.check_output([*git, "--name-only", "-z", "--diff-filter=AM",
-                                     revision, "--", *SURFACES])
+                                     revision, "--", *SURFACES], timeout=60)
     result: dict[str, set[int]] = {}
     for path in (os.fsdecode(name) for name in paths.split(b"\0") if name):
         if not path.endswith(SOURCE_SUFFIXES) or SKIP.search(path):
             continue
-        patch = subprocess.check_output([*git, "--unified=0", revision, "--", path])
+        patch = subprocess.check_output([*git, "--unified=0", revision, "--", path], timeout=60)
         lines = set()
         for match in re.finditer(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", patch, re.M):
             start = int(match[1])

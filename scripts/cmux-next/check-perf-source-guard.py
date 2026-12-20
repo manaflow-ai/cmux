@@ -16,9 +16,11 @@ Prints `path:line: rule: source` for each hit and exits 1 when there is one.
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 SOURCES = "Packages/macOS/CmuxNext/Sources"
 ALLOW = re.compile(r"//\s*perf-gate-ok:\s*\S")
@@ -63,16 +65,67 @@ def swift_files(root: str) -> list[str]:
     return sorted(found)
 
 
+_PREFILTER_B = re.compile(
+    rb"CATransaction\.flush\(|CGWindowListCreateImage|CGDisplayCreateImage|SCScreenshotManager"
+    rb"|\.(?:renderSnapshot\(\)|compositedSnapshot\(|childWindowsSnapshot\(|floatingWindowsSnapshot\(\)"
+    rb"|writeSnapshot\(to|screenshotImage\(|screenCaptureKitSnapshot\()"
+)
+_PERF_SCAN_ROOT: str | None = None
+
+
+def _scan_perf_chunk(rels: list[str]) -> list[str]:
+    assert _PERF_SCAN_ROOT is not None
+    root = _PERF_SCAN_ROOT
+    hits: list[str] = []
+    for rel in rels:
+        try:
+            with open(os.path.join(root, rel), "rb") as stream:
+                raw = stream.read()
+        except OSError:
+            continue
+        if _PREFILTER_B.search(raw) is None:
+            continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        hits.extend(scan_file(rel, text))
+    return hits
+
+
 def scan(root: str) -> tuple[list[str], int]:
     """(hits, files scanned) for the tree at `root`."""
+    global _PERF_SCAN_ROOT
     files = swift_files(root)
-    hits = []
-    for rel in files:
-        try:
-            with open(os.path.join(root, rel), encoding="utf-8") as stream:
-                hits += scan_file(rel, stream.read())
-        except (OSError, UnicodeDecodeError):
-            continue
+    prev_root = _PERF_SCAN_ROOT
+    _PERF_SCAN_ROOT = root
+    try:
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            len(files) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_perf_chunk", None) is _scan_perf_chunk
+        ):
+            step = (len(files) + workers - 1) // workers
+            chunks = [files[i:i + step] for i in range(0, len(files), step)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_perf_chunk, chunks)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_perf_chunk(files)]
+        else:
+            parts = [_scan_perf_chunk(files)]
+    finally:
+        _PERF_SCAN_ROOT = prev_root
+    hits: list[str] = []
+    for part in parts:
+        hits.extend(part)
     return hits, len(files)
 
 
