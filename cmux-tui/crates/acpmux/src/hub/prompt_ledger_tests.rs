@@ -560,3 +560,24 @@ async fn a_targeted_stop_before_the_queued_fallback_started_is_withdrawn_on_repl
     assert_eq!(status["_meta"]["acpmux"]["status"], "withdrawn", "{status}");
     hub.shutdown_all().await;
 }
+
+#[tokio::test]
+async fn a_targeted_stop_keeps_a_dequeued_steer_withdrawn_after_its_wrapper_exits() {
+    let (hub, session) = chat();
+    for (kind, msg) in [
+        ("queued", json!({"turnId":"later","promptId":"change"})),
+        ("dequeued", json!({"turnId":"later","promptId":"change"})),
+        ("prompt_stop_requested", json!({"promptId":"change"})),
+        ("user_message", json!({"turnId":"parent","promptId":"change","steer":true})),
+        ("steer_withdrawn", json!({"turnId":"parent","promptId":"change"})),
+        (
+            "prompt_refused",
+            json!({"turnId":"later","promptId":"change","error":"stopped before dispatch","data":{"reason":"stopped"}}),
+        ),
+    ] {
+        hub.append(&session, "mux", kind, msg);
+    }
+    let status = hub.prompt_outcome(&session, "change").await.unwrap();
+    assert_eq!(status["_meta"]["acpmux"]["status"], "withdrawn", "{status}");
+    hub.shutdown_all().await;
+}

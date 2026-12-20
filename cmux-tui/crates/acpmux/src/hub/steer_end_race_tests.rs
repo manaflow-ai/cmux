@@ -742,3 +742,67 @@ async fn a_targeted_stop_before_dispatch_does_not_reach_the_parent_turn() {
     let original = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
     assert_eq!(original["stopReason"], "cancelled");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_targeted_stop_during_the_fallback_probe_preserves_the_parent_turn() {
+    let (hub, session) = codex_session("@agentclientprotocol/codex-acp", "2.4.0").await;
+    let mut events = hub.subscribe();
+    let blocks = |text: &str| vec![json!({"type":"text","text":text})];
+    let running = {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(
+            async move { hub.prompt(&session, blocks("external codex"), "test", false).await },
+        )
+    };
+    tokio::time::timeout(WAIT, async {
+        while events.recv().await.unwrap().record.msg["params"]["update"]["content"]["text"]
+            != "turn: external codex"
+        {}
+    })
+    .await
+    .unwrap();
+
+    // A refused Send now enters prompt admission again with its original
+    // turn identity. Stop the correction while the liveness probe is pending.
+    let parent = session.turn().unwrap().turn_id;
+    let epoch = session.cancels.load(std::sync::atomic::Ordering::SeqCst);
+    let admission = crate::hub::prompt_admission::Admission::for_steer(&session, epoch, &parent);
+    let probe = session.child.lock().await;
+    let fallback = {
+        let (hub, session) = (hub.clone(), session.clone());
+        let opts = PromptOptions {
+            prompt_id: Some("only-this".into()),
+            admission: Some(admission.clone()),
+            interrupt: true,
+            interrupt_turn: Some(parent.clone()),
+            ..Default::default()
+        };
+        tokio::spawn(async move {
+            hub.prompt_with(&session, blocks("replacement"), "test", false, opts).await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        while !matches!(admission.stage_now(), crate::hub::prompt_admission::Stage::Setup("agent"))
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    hub.stop_cancelled_prompt(&session, "only-this").await;
+    drop(probe);
+    let answer = tokio::time::timeout(WAIT, fallback).await.unwrap().unwrap();
+    let rows = hub.events(&session.id, 0, 1000).unwrap();
+    assert!(!rows.iter().any(|r| r.kind == "queued" && r.msg["promptId"] == "only-this"));
+    assert_eq!(answer.unwrap_err().data.unwrap()["reason"], "stopped");
+    // A stale dispatch after its queued replacement has gone must not
+    // retarget the running turn, even without a cancellation tombstone.
+    hub.cancel_turn_for_replacement(&session, &parent, "gone").await;
+    assert_eq!(session.cancels.load(std::sync::atomic::Ordering::SeqCst), epoch);
+    assert_eq!(session.turn().unwrap().turn_id, parent);
+    assert_eq!(session.queued.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(!running.is_finished());
+    hub.cancel(&session).await.unwrap();
+    let original = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
+    assert_eq!(original["stopReason"], "cancelled");
+}

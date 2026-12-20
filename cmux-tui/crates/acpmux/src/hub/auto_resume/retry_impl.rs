@@ -307,7 +307,7 @@ impl Hub {
         // A dead agent took the steers it had not read with it (`unread_steers.rs`). A live one
         // still holds them and runs them itself (`carried_turn.rs`).
         if reason == "agent_exited" {
-            text = unread_steers::with_unread(text, &self.unread_steers(&session.id, cut_turn));
+            text = unread_steers::with_unread(text, &self.unread_steers(session, cut_turn));
         }
         let blocks = vec![json!({"type": "text", "text": text})];
         // An agent sent through an earlier daemon's vault egress proxy cannot reach it

@@ -223,9 +223,14 @@ impl Hub {
         let mut withdrawn = false;
         let mut parent = None;
         let mut active_turn = None;
-        // Unindexed kinds: the whole log, off the runtime's workers (`qos::off_worker`).
+        // A local withdrawal already knows both its decision and exact
+        // receipt. Inspect only that receipt and any superseding records.
+        let after = match expected {
+            Some(Receipt::Withdrawn(seq)) => seq.saturating_sub(1),
+            _ => 0,
+        };
         let scanned = crate::qos::off_worker(|| {
-            self.scan_for_rebuild(session, STEER_KINDS, &mut |e: EventRecord| {
+            self.scan_for_rebuild_after(session, after, STEER_KINDS, &mut |e: EventRecord| {
                 if e.dir == "mux" && e.kind == "turn_started" {
                     active_turn = e
                         .msg

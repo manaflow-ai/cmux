@@ -555,7 +555,7 @@ fn every_unread_steer_is_quoted_past_sixty_four() {
         hub.append(&session, "mux", "user_message", steer);
     }
     hub.append(&session, "mux", "steer_read", json!({"promptId": "s-0"}));
-    let unread = hub.unread_steers(&session.id, "cut");
+    let unread = hub.unread_steers(&session, "cut");
     assert_eq!(unread.len(), 99);
     assert_eq!((unread[0].as_str(), unread[98].as_str()), ("steer 1", "steer 99"));
 }

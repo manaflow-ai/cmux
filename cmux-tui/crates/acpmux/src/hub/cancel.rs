@@ -206,6 +206,13 @@ pub(super) fn forced_turn(session: &Session, turn_id: &str) -> bool {
     session.cancel_forced_turn.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(turn_id)
 }
 
+/// A queued interrupt can be withdrawn before its stop. The continuation
+/// logged by a chat move belongs to the destination and never queues here.
+enum Replacement<'a> {
+    Queued(&'a str),
+    Move(&'a str),
+}
+
 impl Hub {
     /// Publish one forced answer for a turn. Multiple Stop presses can race
     /// their timers, but a turn has one and only one forced settlement.
@@ -661,7 +668,7 @@ impl Hub {
         if let Some(stopped) = self.stop_in_terminal(session).await {
             return stopped;
         }
-        self.cancel_preserving_queued(session, None).await
+        self.cancel_matching(session, None, None).await
     }
 
     /// Cancel exactly a workflow's accepted prompt. A completed prompt never retargets the
@@ -694,6 +701,10 @@ impl Hub {
                 "a cancelled prompt's stop: {}",
                 e.message
             );
+        } else {
+            // Queue admission may have won between the first removal and
+            // the durable prompt fence. No new fallback can join after it.
+            self.remove_queued(session, prompt);
         }
     }
 
@@ -701,20 +712,45 @@ impl Hub {
     /// prompts, a prompt promoted with Send now included, except `replacement` (an interrupt's
     /// own prompt); other agents' messages are held, never dropped (`hold_agent_messages`).
     /// Any other Stop withdraws nothing: the queue runs on once the turn ends.
-    pub(super) async fn cancel_preserving_queued(
+    pub(super) async fn cancel_turn_for_replacement(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        replacement: Option<&str>,
-    ) -> Result<(), RpcError> {
-        self.cancel_matching(session, replacement, None).await
+        turn_id: &str,
+        prompt_id: &str,
+    ) {
+        let replacement = Replacement::Queued(prompt_id);
+        if let Err(e) = self.cancel_matching(session, Some((turn_id, replacement)), None).await {
+            tracing::warn!(session = %session.id, "interrupt for a queued prompt: {}", e.message);
+        }
+    }
+
+    pub(super) async fn cancel_turn_for_move(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        turn_id: &str,
+        prompt_id: &str,
+    ) {
+        let replacement = Replacement::Move(prompt_id);
+        if let Err(e) = self.cancel_matching(session, Some((turn_id, replacement)), None).await {
+            tracing::warn!(session = %session.id, "interrupt for a chat move: {}", e.message);
+        }
     }
 
     async fn cancel_matching(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        replacement: Option<&str>,
+        target: Option<(&str, Replacement<'_>)>,
         expected_prompt: Option<&str>,
     ) -> Result<(), RpcError> {
+        let replacement = match &target {
+            Some((_, Replacement::Queued(id))) => {
+                // Load a cold stop index outside both critical sections.
+                self.prompt_is_stopped(session, id)?;
+                Some(*id)
+            }
+            Some((_, Replacement::Move(id))) => Some(*id),
+            None => None,
+        };
         // Match and fence while holding the turn identity lock. A workflow's stale
         // child record must not cancel a queued/person turn that replaced its prompt.
         let turn = {
@@ -723,6 +759,22 @@ impl Hub {
                 .is_some_and(|expected| turn.as_ref().is_none_or(|turn| turn.prompt_id != expected))
             {
                 return Ok(());
+            }
+            // Linearize an interrupt with withdrawal and promotion of
+            // the next queued prompt. A stale interrupt cannot stop it.
+            if let Some((expected, source)) = target {
+                if turn.as_ref().is_none_or(|t| t.turn_id != expected) {
+                    return Ok(());
+                }
+                if let Replacement::Queued(id) = source {
+                    let queue =
+                        session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if !queue.iter().any(|q| q.prompt_id == id && q.sent_now)
+                        || self.prompt_is_stopped(session, id)?
+                    {
+                        return Ok(());
+                    }
+                }
             }
             // First: a prompt about to be written sees it (`turns.rs`).
             session.record_cancel(turn.as_ref().map(|t| t.turn_id.as_str()));

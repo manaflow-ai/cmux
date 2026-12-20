@@ -827,20 +827,6 @@ impl Hub {
         }
     }
 
-    /// Stops only the targeted turn and preserves the prompt that requested its replacement.
-    pub(super) async fn cancel_turn_for_replacement(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        turn_id: &str,
-        prompt_id: &str,
-    ) {
-        if session.turn().is_some_and(|t| t.turn_id == turn_id)
-            && let Err(e) = self.cancel_preserving_queued(session, Some(prompt_id)).await
-        {
-            tracing::warn!(session = %session.id, "interrupt for a queued prompt: {}", e.message);
-        }
-    }
-
     /// Puts a prompt that waits for the running turn in the queue and tells every client right
     /// away. The returned `Notify` fires when `remove_queued` withdraws it or it joins an earlier
     /// agent message's turn (then `joined` is set, `digest.rs`). Also returns its place in the
@@ -987,6 +973,12 @@ impl Hub {
         }
         // Read before the queue's lock, as every other reader of the turn takes it.
         let behind_compact = queue_after_compaction::after_compaction(session, p);
+        // A cold stop index can require disk I/O. Load it before taking the queue.
+        if p.admitted || p.interrupt {
+            self.prompt_is_stopped(session, p.prompt_id).inspect_err(|_| {
+                session.queued.fetch_sub(1, Ordering::SeqCst);
+            })?;
+        }
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Check and insert under one lock: simultaneous prompts cannot all reserve the last
         // held slot. Rejection precedes superseding and logging, so it has no queue side effects.
@@ -994,7 +986,12 @@ impl Hub {
         let refused = |_: &RpcError| {
             session.queued.fetch_sub(1, Ordering::SeqCst);
         };
-        if p.steer_epoch.is_some_and(|start| start.stopped(session)) {
+        // A correction can be stopped during the asynchronous liveness
+        // probe. Its epoch covers a whole-turn Stop, not a targeted one.
+        if p.steer_epoch.is_some_and(|start| start.stopped(session))
+            || ((p.steer_epoch.is_some() || p.admitted || p.interrupt)
+                && self.prompt_is_stopped(session, p.prompt_id).inspect_err(refused)?)
+        {
             session.queued.fetch_sub(1, Ordering::SeqCst);
             return Err(super::turns::stopped_before_prompt());
         }

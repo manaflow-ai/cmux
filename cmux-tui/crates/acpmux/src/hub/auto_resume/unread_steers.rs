@@ -11,7 +11,7 @@
 //! (`steer_withdrawn`) or went back to the queue (`steer_returned`): none of those is quoted. Read
 //! newest first, back to the cut turn's start only, so a long chat costs only its last turn.
 
-use super::Hub;
+use super::{Hub, Session};
 use crate::store::EventRecord;
 use serde_json::Value;
 
@@ -34,12 +34,12 @@ const KINDS: [&[u8]; 9] = [
 
 impl Hub {
     /// The texts of the steers into `turn_id` its agent never read, oldest first.
-    pub(super) fn unread_steers(&self, session_id: &str, turn_id: &str) -> Vec<String> {
+    pub(super) fn unread_steers(&self, session: &Session, turn_id: &str) -> Vec<String> {
         let mut settled = std::collections::HashSet::<String>::new();
         let mut stopped = std::collections::HashSet::new();
-        let mut unread: Vec<String> = Vec::new();
+        let mut unread: Vec<(String, String)> = Vec::new();
         let _ = self.store.scan_back(
-            session_id,
+            &session.id,
             0,
             u64::MAX,
             &|_, kind| !KINDS.contains(&kind),
@@ -65,10 +65,8 @@ impl Hub {
                         if e.msg.get("steer").and_then(Value::as_bool) == Some(true)
                             && e.msg.get("hiddenContext").is_none()
                             && field("turnId") == Some(turn_id)
-                            && prompt_id.as_deref().is_some_and(|id| {
-                                !settled.contains(id)
-                                    && !stopped.contains(super::split_attempt(id).0)
-                            }) =>
+                            && let Some(id) = prompt_id
+                            && !settled.contains(&id) =>
                     {
                         let images =
                             e.msg.get("images").and_then(Value::as_array).map_or(0, Vec::len);
@@ -77,15 +75,26 @@ impl Hub {
                             Some(t) => Some(t.chars().take(MAX_QUOTE_CHARS).collect()),
                             None => (images > 0).then(|| format!("({images} image(s))")),
                         };
-                        unread.extend(quoted);
+                        if let Some(quote) = quoted {
+                            unread.push((id, quote));
+                        }
                     }
                     _ => {}
                 }
                 true
             },
         );
-        unread.reverse();
+        // Cancellation can win before the steer is recorded. Finish the
+        // reverse scan first. The durable root also covers an earlier turn.
         unread
+            .into_iter()
+            .rev()
+            .filter_map(|(id, quote)| {
+                (!stopped.contains(super::split_attempt(&id).0)
+                    && matches!(self.prompt_is_stopped(session, &id), Ok(false)))
+                .then_some(quote)
+            })
+            .collect()
     }
 }
 

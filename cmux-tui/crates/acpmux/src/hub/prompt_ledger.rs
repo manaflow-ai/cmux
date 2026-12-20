@@ -673,6 +673,16 @@ impl Hub {
                     turn_id = None;
                     ended = None;
                 }
+                // Send now's queue wrapper has a different turn ID from
+                // the running turn. Its final stopped error reports the
+                // same withdrawal. A fresh submission above resets this.
+                ("prompt_refused", None)
+                    if field("promptId") == Some(prompt_id)
+                        && rec.msg.pointer("/data/reason").and_then(Value::as_str)
+                            == Some("stopped")
+                        && refused_steer
+                            .as_ref()
+                            .is_some_and(|(_, prior)| prior["status"] == "withdrawn") => {}
                 // A hidden parent can be eligible for a complete resend.
                 // That must not reopen a correction with no receipt.
                 ("prompt_refused", _)
