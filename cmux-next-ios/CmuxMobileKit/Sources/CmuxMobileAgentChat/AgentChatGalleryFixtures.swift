@@ -396,6 +396,11 @@ enum AgentChatGalleryFixtures {
             .init(id: "answer-two-turns", group: g, title: "Two turns, the second with code (text selection across messages)",
                   events: turn("t1", "Why does the reconnect take so long?", [say("The phone waits for ICE to time out before it redials: eight seconds on every Wi-Fi handoff. Redialing on a path change fixes it.", "t1-m")])
                       + turn("t2", "Show me the change.", at: 2, [say(codeAnswer, "t2-m")])),
+            .init(id: "answer-two-turns-streaming", group: g, title: "Two turns, the second streaming slowly (a selection held while a reply streams)",
+                  status: .running,
+                  events: turn("t1", "Why does the reconnect take so long?", [say("The phone waits for ICE to time out before it redials: eight seconds on every Wi-Fi handoff. Redialing on a path change fixes it.", "t1-m")])
+                      + prompt("t2", "Show me the change.", at: 2),
+                  live: [.stream(codeAnswer, messageID: "t2-m", chunk: 3, every: 120), .event(end("t2", at: 3))], liveDelay: 1500, runningTurn: "t2"),
             one("answer-table", "Tables: a narrow one and a wide one", "Compare the transports.", tableAnswer),
             one("answer-lists", "Lists, task list, quote, rule, inline styles, math", "Make me a release checklist.", listsAnswer),
             one("answer-links-images", "Links, file paths and markdown images", "Where did you get that?", linksAnswer),
