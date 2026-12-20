@@ -25,6 +25,7 @@ struct OpenAsPaneFolderTests {
             #expect(target == PaneID(rawValue: 1))
             #expect(direction == .right)
             #expect(provisional.tab?.conversation?.page == InternalPageID.filesPane.rawValue)
+            #expect(provisional.tab?.conversation?.route == services.viewers.filesPanes.route(for: key))
         }
     }
 
@@ -82,7 +83,7 @@ struct OpenAsPaneFolderTests {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-open-as-pane-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let (services, controller) = try Self.services()
+        let (services, controller) = try Self.services(capabilities: [.pageTabs, .conversationTabSplit, .splitClientKeys])
         defer { controller.teardown(); controller.window?.close() }
         for await _ in ObservationStream({ services.paneMounts.generation }) where controller.workspaceContent?.panes.isEmpty == false { break }
         services.pages.createStoreTab = { _, _, _, _, _, _ in throw DaemonError.notConnected }
@@ -90,8 +91,11 @@ struct OpenAsPaneFolderTests {
         let work = services.registry.capturingWork {
             #expect(services.registry.perform("palette.openFilesPane", invocation: invocation))
         }
-        let failure = try #require(await work.first?.value)
-        #expect(failure.message.contains("open files-pane"))
+        let task = try #require(work.first)
+        let result = await task.value
+        let failure = try #require(result)
+        #expect(failure.cause == .connection)
+        #expect(services.machines.local.store.pendingIntents.isEmpty)
         #expect(services.pages.keys(of: .filesPane).isEmpty)
     }
 
@@ -113,7 +117,7 @@ struct OpenAsPaneFolderTests {
     }
 
     private static func run(_ id: ActionID, origin: ActionOrigin, path: Bool,
-                            capabilities: [DaemonCapability] = [.pageTabs, .conversationTabSplit, .splitClientKeys],
+                            capabilities: [DaemonCapability] = [.pageTabs, .conversationTabSplit, .splitClientKeys, .pageTabRoute],
                             inspect: (AppServices, String, DaemonStore) throws -> Void) async throws {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-open-as-pane-\(UUID().uuidString)", isDirectory: true)
@@ -135,12 +139,17 @@ struct OpenAsPaneFolderTests {
         }
         for await _ in ObservationStream({ services.paneMounts.generation }) where controller.workspaceContent?.panes.isEmpty == false { break }
         try #require(controller.workspaceContent?.panes.isEmpty == false, "the window never showed the workspace's pane")
+        if id == "palette.openFilesPane", origin == .user {
+            #expect(TopPages.show(.page(.history), services: services) != nil)
+            #expect(controller.shownTopPage == .page(.history))
+        }
         var invocation = ActionInvocation(origin: origin)
         if path { invocation.arguments["path"] = .string(folder.path) }
         let refusal = services.registry.capturingRefusal {
             #expect(services.registry.perform(id, invocation: invocation))
         }
         #expect(refusal == nil)
+        #expect(controller.shownTopPage == nil)
         let page: InternalPageID = id == "palette.openFindPane" ? .findPane : .filesPane
         let key = try #require(services.pages.keys(of: page).first)
         let route = page == .findPane ? services.fileExplorers.findPanes.route(for: key) : services.viewers.filesPanes.route(for: key)

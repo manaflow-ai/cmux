@@ -61,13 +61,11 @@ final class FilesPaneService: InternalPageProvider {
         }
     }
 
-    /// Opens a Files page in a new pane to the right of the focused page-tab pane.
-    /// This path intentionally requires the atomic conversation-tab split protocol so
-    /// `palette.openFilesPane` has the same destination from the palette and the CLI.
+    /// Open a Files page in a new right split, even for automation that leaves focus alone.
     func openInSplit(folder: URL? = nil, focus: Bool) throws {
         guard let services, let window = services.windows.active else { throw ActionFailure(message: RefusalStrings.noWindowOpen) }
-        guard let content = window.workspaceContent, let model = content.pageTabModelPane,
-              let pane = content.controller(for: model) else {
+        if focus { window.leaveTopPage() }
+        guard let content = window.workspaceContent, let model = content.pageTabModelPane else {
             throw ActionFailure(message: RefusalStrings.topPageHasNoPanes)
         }
         let daemon = content.daemon
@@ -78,16 +76,13 @@ final class FilesPaneService: InternalPageProvider {
             where !daemon.supports(capability.rawValue) {
             throw ActionFailure.needsDaemonCapability(capability.rawValue)
         }
-        if focus { window.leaveTopPage() }
-        pendingFolder = (folder ?? defaultFolder(in: window)).standardizedFileURL
-        let reportsFailure = !services.registry.isCapturingWork
-        guard services.pages.openStoreTab(.filesPane, in: pane, window: window, focus: focus,
-                                          failed: { [weak services] error in
-                                              guard reportsFailure, let error, let services else { return }
-                                              services.registry.reportFailure(of: "palette.openFilesPane",
-                                                                             ActionWorkFailure("open Files as Pane", error))
-                                          }, requiresSurface: true, splitRight: true) != nil else {
-            pendingFolder = nil
+        // The daemon reads the route before the page view is made.
+        let key = LocalPageTab.makeKey(.filesPane)
+        tabs[key] = Tab(folder: (folder ?? defaultFolder(in: window)).standardizedFileURL)
+        guard services.pages.openStoreTab(.filesPane, in: model, of: daemon, services: services,
+                                          controller: content.controller(for: model), window: window, focus: focus,
+                                          key: key, splitRightFor: "palette.openFilesPane") != nil else {
+            tabs[key] = nil
             throw ActionFailure(message: RefusalStrings.topPageHasNoPanes)
         }
     }
