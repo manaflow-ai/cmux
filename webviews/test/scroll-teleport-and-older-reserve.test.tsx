@@ -249,6 +249,9 @@ test("Bug 3: older page landing during active reader scroll defers reserve refin
   const rootEl = dom.window.document.createElement("div");
   dom.window.document.body.appendChild(rootEl);
   const root = createRoot(rootEl);
+  let now = 20_000;
+  const origPerfNow = performance.now.bind(performance);
+  performance.now = () => now;
   try {
     // Start with 10 very tall turns at the tail so initial per-prompt estimate is large,
     // and 40 older prompts unloaded.
@@ -300,13 +303,15 @@ test("Bug 3: older page landing during active reader scroll defers reserve refin
 
     // Once scrolling settles (past HOLD_SETTLE_MS + SCROLL_GUARD_IDLE_MS + input hold), deferred refinement runs!
     await act(async () => {
+      now += HOLD_SETTLE_MS + 1_500;
       jest.advanceTimersByTime(HOLD_SETTLE_MS + 1_500);
-      flushRaf();
+      flushRaf(now);
     });
     const roomAfterRest = roomAttr();
     expect(roomAfterRest).toBeLessThan(roomDuringScroll);
   } finally {
     releaseReaderScroll();
+    performance.now = origPerfNow;
     jest.useRealTimers();
     await act(async () => {
       root.unmount();
