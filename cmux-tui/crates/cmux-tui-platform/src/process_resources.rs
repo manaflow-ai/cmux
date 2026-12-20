@@ -319,7 +319,7 @@ mod imp {
     use std::collections::HashMap;
     use std::path::PathBuf;
 
-    use super::{ChildIndex, ProcStat, ProcessSample, parse_proc_stat, parse_statm_resident_pages};
+    use super::{ChildIndex, ProcStat, ProcessSample, parse_statm_resident_pages};
 
     pub(super) fn monotonic_now_ns() -> u64 {
         // SAFETY: timespec is plain old data; all-zero is valid.
