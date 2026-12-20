@@ -157,7 +157,20 @@ fn changing_harness_resets_only_the_previous_turn_options() {
     assert_eq!(explicit.model.as_deref(), Some("gpt-6.3-astra"));
     assert_eq!(explicit.effort.as_deref(), Some("medium"));
     assert_eq!(explicit.speed.as_deref(), Some("fast"));
-    let reset = set(prior, &["--harness", "default"]).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_str().unwrap();
+    optchat_chief::engine::save_resolved(
+        dir.path(),
+        &optchat_chief::engine::ResolvedEngine {
+            turn: Some(optchat_chief::engine::ResolvedHarness {
+                harness: "claude".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let reset = set(prior, &["--mux-home", home, "--harness", "default"]).unwrap();
     assert_eq!(reset.harness, None);
     assert_eq!(reset.model, None);
     assert_eq!(reset.speed, None);
@@ -199,4 +212,25 @@ fn reselecting_the_host_default_harness_preserves_explicit_options() {
         assert_eq!(other.effort, None);
         assert_eq!(other.speed, None);
     }
+}
+
+#[test]
+fn a_host_alias_is_the_turn_default_even_when_it_resolves_to_a_different_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = optchat_chief::engine::resolved_path(dir.path());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        serde_json::json!({
+            "turn_route": "claude-sr",
+            "turn": {"harness":"claude","kind":"claude-stdio","argv0":"claude"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let home = dir.path().to_str().unwrap();
+    let prior = set(EngineChoice::default(), &["--model", "selected"]).unwrap();
+    let apply = |h| set(prior.clone(), &["--mux-home", home, "--harness", h]).unwrap();
+    assert_eq!(apply("claude-sr").model, prior.model);
+    assert_eq!(apply("claude").model, None);
 }

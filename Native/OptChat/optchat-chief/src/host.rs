@@ -190,7 +190,11 @@ pub fn default_harness(_answer: &serde_json::Value) -> &'static str {
 /// Records which executable (and its `--version`) the turns, compactor and
 /// subagents run, for `engine show` and host.log (Lawrence 2026-10-19: show
 /// which Claude the Chief talks to). A refused role is left out.
-fn record_resolved(home: &std::path::Path, plans: [&crate::harness_gate::Plan; 3]) {
+fn record_resolved(
+    home: &std::path::Path,
+    turn_route: &str,
+    plans: [&crate::harness_gate::Plan; 3],
+) {
     let mut versions: BTreeMap<String, String> = BTreeMap::new();
     let mut resolve = |plan: &crate::harness_gate::Plan| {
         plan.admitted.as_ref().ok().map(|a| {
@@ -207,6 +211,7 @@ fn record_resolved(home: &std::path::Path, plans: [&crate::harness_gate::Plan; 3
         })
     };
     let resolved = crate::engine::ResolvedEngine {
+        turn_route: Some(turn_route.to_owned()),
         turn: resolve(plans[0]),
         compactor: resolve(plans[1]),
         subagent: resolve(plans[2]),
@@ -1142,6 +1147,7 @@ fn start(
         .map(|h| crate::harness_gate::plan(&answer, &h));
         record_resolved(
             home,
+            &harness,
             [&turn, active_compactor.as_ref().unwrap_or(&compactor), &sub],
         );
         (

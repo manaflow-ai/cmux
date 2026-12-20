@@ -324,6 +324,10 @@ pub struct ResolvedHarness {
 /// so `engine show` names the CLI each one runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedEngine {
+    /// The configured turn route can resolve to another acpmux profile.
+    /// Older hosts recorded only the profile shown by engine show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_route: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<ResolvedHarness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -459,8 +463,7 @@ pub fn apply_flags(
         // A named Chief can start with a different default from this
         // shell's. Prefer the turn harness recorded at host startup.
         let default = load_resolved(&engine_home(flags))
-            .and_then(|r| r.turn)
-            .map(|t| t.harness)
+            .and_then(|r| r.turn_route.or_else(|| r.turn.map(|t| t.harness)))
             .filter(|h| !h.is_empty())
             .or_else(|| crate::cli::env("OPTCHAT_CHIEF_HARNESS"))
             .or_else(|| crate::cli::env("MUX_HARNESS"));
