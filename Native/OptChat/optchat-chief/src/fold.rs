@@ -159,7 +159,7 @@ pub struct TurnFold {
     pub(crate) queued_stop: Option<QueuedStop>,
     /// An observed withdrawal ends predecessor discovery even if a
     /// later page starts another prompt before recovery finishes.
-    pub(crate) queued_withdrawn: bool,
+    queued_withdrawn: bool,
     last_seq: u64,
     pi: Option<pi::Retry>,
     routes: pi::Routes,
@@ -521,6 +521,22 @@ impl TurnFold {
     /// text or terminal state to the foreground answer.
     pub(crate) fn earlier_caller_changed(&self) -> bool {
         self.earlier_scope.root != self.earlier_start
+    }
+
+    /// The admission worker and crash recovery must use the same
+    /// boundary. A caller after withdrawal cannot be the predecessor,
+    /// even if the prompt waiter still has not received its answer.
+    pub(crate) fn after_withdrawal(&mut self, event: &AcpmuxEvent, prompt: &str) -> bool {
+        if event.dir == "mux"
+            && matches!(
+                event.kind.as_str(),
+                "queue_removed" | "prompt_refused" | "queue_declined" | "turn_result"
+            )
+            && event.msg.get("promptId").and_then(Value::as_str) == Some(prompt)
+        {
+            self.queued_withdrawn = true;
+        }
+        self.queued_withdrawn
     }
 
     pub(crate) fn observe_earlier_process(&mut self, event: &AcpmuxEvent) {

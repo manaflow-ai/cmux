@@ -2911,6 +2911,13 @@ fn foreign_report_gap(restart: bool, build: bool) {
 
 #[test]
 fn a_gap_process_dequeue_after_a_crash_respects_the_withdrawal_receipt() {
+    dequeue_with_receipt(true);
+}
+#[test]
+fn a_gap_process_dequeue_live_respects_the_withdrawal_receipt() {
+    dequeue_with_receipt(false);
+}
+fn dequeue_with_receipt(crash: bool) {
     use serde_json::json;
     let mut h = queued_with_predecessor(None, false);
     let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
@@ -2926,10 +2933,18 @@ fn a_gap_process_dequeue_after_a_crash_respects_the_withdrawal_receipt() {
         update("agent_message_chunk",json!({"content":{"type":"text","text":"After removal 341."}})),
         json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","reason":"result","quiet":false}})
     ]);
-    let (reply, _) = std::sync::mpsc::channel();
-    h.brain.step(Input::Stop { reply });
-    h.agents.hold(false);
-    let mut h = restart_at(h, true);
+    let mut h = if crash {
+        let (reply, _) = std::sync::mpsc::channel();
+        h.brain.step(Input::Stop { reply });
+        h.agents.hold(false);
+        restart_at(h, true)
+    } else {
+        h.agents.inner.lock().unwrap().answer = Some(
+            json!({"stopReason":"cancelled","_meta":{"acpmux":{"promptId":key,"turnId":"withdrawn","withdrawn":true}}}),
+        );
+        h.agents.hold(false);
+        h
+    };
     h.settle_posts();
     assert_eq!(posted(&h, "After removal 341."), 0);
     assert!(h.agents.inner.lock().unwrap().cancels.is_empty());

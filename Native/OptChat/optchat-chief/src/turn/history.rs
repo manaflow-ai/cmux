@@ -355,7 +355,7 @@ pub(crate) fn pending_admission(
         &mut events,
         &mut |fold, page| {
             for event in page.iter().filter(|e| e.valid && e.seq > after) {
-                if fold.admitted_at.is_none() && !fold.queued_withdrawn {
+                if fold.admitted_at.is_none() && !fold.after_withdrawal(event, prompt) {
                     fold.observe_earlier_process(event);
                 }
                 if event.dir != "mux" {
@@ -385,7 +385,6 @@ pub(crate) fn pending_admission(
                     "queue_removed" | "prompt_refused" | "queue_declined" | "turn_result"
                         if ours =>
                     {
-                        fold.queued_withdrawn = true;
                         fold.queued_stop = None
                     }
                     _ => {}

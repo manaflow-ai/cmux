@@ -234,6 +234,11 @@ pub(super) fn before_start(
         *waiting = None;
         return false;
     }
+    if fold.after_withdrawal(event, prompt) {
+        // Only the independent reader can still publish work here.
+        fold.skip_foreign_ask(event.seq);
+        return true;
+    }
     if event.dir != "mux" || event.kind != "user_message" || !ours {
         gap.log.record(event, out);
     }
