@@ -36,9 +36,12 @@ extension MacAgentPanePresenter {
         }
         let end = shown ? previewLeft + cut.maxLineWidth : chip.maxX
         let chevron = CGRect(x: end + 5.5, y: mid - 5, width: 10, height: 10)
+        // React draws the mark at 14 px on a label line (Icon `row`: the 24 grid cropped to `2.5 2.5 19 19`); the
+        // atlas draws the whole grid, so the same ink is 14 × 24 / 19 px.
+        let glyph: CGFloat = 14 * 24 / 19
         let icons = [
-            PlacedIcon(rect: CGRect(x: col.left + 1, y: mid - 7, width: 14, height: 14), name: MacAgentPaneMarks.icon("task.ai"),
-                       color: MacColor.tone0.index + UInt8(tone)),
+            PlacedIcon(rect: CGRect(x: col.left + 8 - glyph / 2, y: mid - glyph / 2, width: glyph, height: glyph),
+                       name: MacAgentPaneMarks.icon("task.ai"), color: MacColor.tone0.index + UInt8(tone)),
             PlacedIcon(rect: chevron, name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
                        color: MacColor.muted.index),
         ]

@@ -93,4 +93,23 @@ struct AgentPaneMetalReceivedTests {
         #expect(AgentPaneMetalReceived.preview("> **Bold** `code`  here") == "Bold code here")
         #expect(AgentPaneMetalReceived.tone("cli") == 0)
     }
+
+    /// The sender's mark draws React's ink and size: the pane's lifted terminal green mixed toward the text (React
+    /// drew #114C1B on light and #6CC179 on dark on 907628b, where Metal drew a paler, smaller mark from the default
+    /// terminal green), 14 px of row-cropped ink centred 8 into the column.
+    @Test func theMarkHasReactsInkAndSize() throws {
+        let line = try #require(Self.receivedTurn("thought text r1").items.dropFirst().first)
+        let block = try #require(Self.laid(line))
+        let mark = try #require(block.icons.first { $0.name == MacAgentPaneMarks.icon("task.ai") })
+        #expect(abs(mark.rect.width - 14 * 24 / 19) < 0.01 && abs(mark.rect.height - mark.rect.width) < 0.01)
+        let chip = try #require(block.rects.first)
+        #expect(abs(chip.rect.minX - mark.rect.midX - 11.75) < 0.01)
+        let presenter = MacAgentPanePresenter()
+        for (dark, hex) in [(false, UInt32(0x114C1B)), (true, UInt32(0x6CC179))] {
+            let ink = presenter.palette(dark: dark)[mark.color]
+            let want = RGBA(hex: hex)
+            #expect(abs(ink.r - want.r) < 1.5 / 255 && abs(ink.g - want.g) < 1.5 / 255 && abs(ink.b - want.b) < 1.5 / 255,
+                    "dark \(dark): \(ink) is not React's \(want)")
+        }
+    }
 }

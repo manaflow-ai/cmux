@@ -56,10 +56,12 @@ enum MacAgentPanePalette {
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
         // `--cv-chip-bg`: the text at 7% over the page; `--cv-chip-ink`: 53% text, 47% muted. A tone's ink: the
-        // terminal colour mixed toward the text, 72% of it on dark, 58% on light.
+        // pane's terminal colour (`--agent-ansi-N`, lifted to read on the code card: slots 2, 5, 3, 6 are the syntax
+        // roles' above, 13 lifted the same way) mixed toward the text, 72% of it on dark, 58% on light. React's
+        // light green tone draws #114C1B, its dark one #6CC179 (cold-real chat on 907628b).
         colors[Int(MacColor.agentTag.rawValue)] = dark ? RGBA(hex: 0x2E2E2E) : RGBA(hex: 0xECEDED)
         colors[Int(MacColor.agentTagInk.rawValue)] = dark ? RGBA(hex: 0xD7D7D7) : RGBA(hex: 0x2E2E2E)
-        let tones: [UInt32] = [0x3FB950, 0xA371F7, 0xD29922, 0x39C5CF, 0xDB61A2]
+        let tones = [table[.string], table[.keyword], table[.constant], table[.type]].map { $0 ?? 0 } + [dark ? 0xC76EF4 : 0xA04CCB]
         for (n, tone) in tones.enumerated() {
             let share = dark ? 0.72 : 0.58, text = dark ? 255.0 : 0
             let mix = { (shift: UInt32) in UInt32((Double((tone >> shift) & 0xFF) * share + text * (1 - share)).rounded()) }
