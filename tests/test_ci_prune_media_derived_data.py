@@ -431,7 +431,7 @@ def scenario_workflow_step():
         expect_kept_everywhere(root, outside, names)
 
 
-def scenario_old_head_prunes_with_the_lock(head_kind):
+def scenario_old_head_prunes_with_the_lock(head_kind, git_bin_dir=None):
     """A pull request branched before the slots checks out a head with no lock script (head_kind "no-lock")
     or one that can only `hold` a tag ("hold-only"), and a prune that ignores held tags. The claim step takes
     both scripts from the run's commit then, so the tour claims a slot and the prune step keeps a tag another
@@ -463,11 +463,14 @@ def scenario_old_head_prunes_with_the_lock(head_kind):
             with open(os.path.join(head, "scripts", "ci", "media_tag_lock.py"), "w") as handle:
                 handle.write("import sys\n# hold --tag only\nsys.exit(0 if sys.argv[1:2] == ['hold'] else 2)\n")
         # git fetch is a no-op and git show reads this checkout: the run's commit is the one under test.
-        bin_dir = os.path.join(temp, "bin")
-        os.makedirs(bin_dir)
-        with open(os.path.join(bin_dir, "git"), "w") as handle:
-            handle.write(f"#!/bin/sh\n[ \"$1\" = show ] || exit 0\nexec cat \"{ROOT}/${{2#*:}}\"\n")
-        os.chmod(os.path.join(bin_dir, "git"), 0o755)
+        if git_bin_dir is None:
+            bin_dir = os.path.join(temp, "bin")
+            os.makedirs(bin_dir)
+            with open(os.path.join(bin_dir, "git"), "w") as handle:
+                handle.write(f"#!/bin/sh\n[ \"$1\" = show ] || exit 0\nexec cat \"{ROOT}/${{2#*:}}\"\n")
+            os.chmod(os.path.join(bin_dir, "git"), 0o755)
+        else:
+            bin_dir = git_bin_dir
         github_env = os.path.join(temp, "github_env")
         open(github_env, "w").close()
         env = dict(os.environ, HOME=home, CMUX_MEDIA_TOUR_SLOTS="2", GITHUB_SHA="0" * 40, RUNNER_TEMP=temp,
@@ -525,27 +528,34 @@ def _run_scenario(fn, *, capture_stdout=False):
 
 def checks():
     _load_workflow()
-    # scenario_tag_held_while_removing monkeypatches process-global shutil.rmtree and sys.argv,
-    # so run it serially on the main thread before starting the thread pool, then emit in original order.
-    serial_result = _run_scenario(scenario_tag_held_while_removing, capture_stdout=True)
-    parallel_scenarios = (
-        scenario_keep_four,
-        scenario_keep_zero,
-        scenario_held_tag,
-        scenario_slots,
-        lambda: scenario_old_head_prunes_with_the_lock("no-lock"),
-        lambda: scenario_old_head_prunes_with_the_lock("hold-only"),
-        scenario_workflow_step,
-        scenario_dead_tours_app,
-    )
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(parallel_scenarios), os.cpu_count() or 4)) as pool:
-        parallel_results = list(pool.map(_run_scenario, parallel_scenarios))
+    # Run scenario_tag_held_while_removing (patches process-global shutil.rmtree/sys.argv) and
+    # scenario_dead_tours_app (copies and executes a sleep binary) serially on the main thread
+    # to avoid global state and Linux multithreaded fork/exec ETXTBSY races, then emit in original order.
+    serial_held_result = _run_scenario(scenario_tag_held_while_removing, capture_stdout=True)
+    serial_dead_result = _run_scenario(scenario_dead_tours_app)
+    with tempfile.TemporaryDirectory() as git_bin_dir:
+        git_stub = os.path.join(git_bin_dir, "git")
+        with open(git_stub, "w", encoding="utf-8") as handle:
+            handle.write(f"#!/bin/sh\n[ \"$1\" = show ] || exit 0\nexec cat \"{ROOT}/${{2#*:}}\"\n")
+        os.chmod(git_stub, 0o755)
+        parallel_scenarios = (
+            scenario_keep_four,
+            scenario_keep_zero,
+            scenario_held_tag,
+            scenario_slots,
+            lambda: scenario_old_head_prunes_with_the_lock("no-lock", git_bin_dir=git_bin_dir),
+            lambda: scenario_old_head_prunes_with_the_lock("hold-only", git_bin_dir=git_bin_dir),
+            scenario_workflow_step,
+        )
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(parallel_scenarios), os.cpu_count() or 4)) as pool:
+            parallel_results = list(pool.map(_run_scenario, parallel_scenarios))
     ordered_results = [
         parallel_results[0],
         parallel_results[1],
         parallel_results[2],
-        serial_result,
+        serial_held_result,
         *parallel_results[3:],
+        serial_dead_result,
     ]
     for output, local_failures in ordered_results:
         if output:

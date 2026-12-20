@@ -43,7 +43,7 @@ def step_running(script: str) -> dict:
 
 
 @functools.lru_cache(maxsize=1)
-def _base_git_repos() -> tuple[Path, Path]:
+def _base_git_repos() -> tuple[Path, Path, Path]:
     td = tempfile.TemporaryDirectory(prefix="nightly-sim-git-tmpl-")
     atexit.register(td.cleanup)
     root = Path(td.name)
@@ -56,23 +56,25 @@ def _base_git_repos() -> tuple[Path, Path]:
     shutil.copytree(one, two)
     git_two = ["git", "-C", str(two), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
     subprocess.run(git_two + ["commit", "-q", "--allow-empty", "-m", "2"], check=True, timeout=60)
-    return one, two
+    stub = root / "bin"
+    stub.mkdir()
+    (stub / "python3").write_text('#!/bin/sh\nprintf "%s\n" "$*" >> "$RECORD"\n')
+    (stub / "curl").write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done\n')
+    for f in stub.iterdir():
+        f.chmod(0o755)
+    return one, two, stub
 
 
 def argv_of(script: str, event: str) -> str:
     step = step_running(script)
-    _, two_commit_repo = _base_git_repos()
+    _, two_commit_repo, stub = _base_git_repos()
     with tempfile.TemporaryDirectory() as tmp:
-        work, stub, temp = Path(tmp) / "repo", Path(tmp) / "bin", Path(tmp) / "runner-temp"
+        work, temp = Path(tmp) / "repo", Path(tmp) / "runner-temp"
         shutil.copytree(two_commit_repo, work)
-        for d in (stub, temp):
-            d.mkdir()
+        temp.mkdir()
         record = Path(tmp) / "argv"
-        (stub / "python3").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{record}"\n')
-        (stub / "curl").write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done\n')
-        for f in stub.iterdir():
-            f.chmod(0o755)
         env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}", "RUNNER_TEMP": str(temp),
+               "RECORD": str(record),
                **{k: str(v).replace("${{ github.event_name }}", event) for k, v in (step.get("env") or {}).items()}}
         subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work, env=env, check=True)
         return record.read_text()
@@ -107,7 +109,7 @@ class TestNightlySimWorkflowFastPath(unittest.TestCase):
         scope_steps = [s for s in steps if s.get("id") == "scope"]
         self.assertEqual(len(scope_steps), 1)
         step = scope_steps[0]
-        one_commit_repo, _ = _base_git_repos()
+        one_commit_repo, _, _ = _base_git_repos()
         with tempfile.TemporaryDirectory() as tmp:
             work, out = Path(tmp) / "repo", Path(tmp) / "github_output"
             shutil.copytree(one_commit_repo, work)

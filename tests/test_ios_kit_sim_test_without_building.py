@@ -73,14 +73,22 @@ def steps() -> dict:
 
 
 class ScriptTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._bin_tmp = tempfile.TemporaryDirectory(prefix="ios-kit-sim-bin-")
+        cls._bin_dir = Path(cls._bin_tmp.name)
+        for name, body in (("xcrun", FAKE_XCRUN), ("xcodebuild", FAKE_XCODEBUILD)):
+            (cls._bin_dir / name).write_text(body, encoding="utf-8")
+            (cls._bin_dir / name).chmod(0o755)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._bin_tmp.cleanup()
+
     def run_script(self, prebuilt: str, xctestrun: bool) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            bin_dir = tmp_path / "bin"
-            bin_dir.mkdir()
-            for name, body in (("xcrun", FAKE_XCRUN), ("xcodebuild", FAKE_XCODEBUILD)):
-                (bin_dir / name).write_text(body, encoding="utf-8")
-                (bin_dir / name).chmod(0o755)
+            bin_dir = self._bin_dir
             derived = tmp_path / "dd"
             (derived / "Build/Products").mkdir(parents=True)
             if xctestrun:

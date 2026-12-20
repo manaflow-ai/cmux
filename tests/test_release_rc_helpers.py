@@ -199,21 +199,29 @@ esac
         )
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
+            # Pre-create read-only executable stub dirs on the main thread before spawning worker threads
+            # to avoid Linux multithreaded fork/exec ETXTBSY races.
+            tools_default = base / "tools-default"
+            tools_wrong_node = base / "tools-wrong-node"
+            for tdir in (tools_default, tools_wrong_node):
+                tdir.mkdir(parents=True)
+                for tool in ("node", "npm", "xcrun", "xcodebuild", "codesign", "ditto", "spctl", "hdiutil"):
+                    body = "#!/bin/bash\n" + fake
+                    if tdir is tools_wrong_node and tool == "node":
+                        body += "\n# different node build\n"
+                    (tdir / tool).write_text(body)
+                    (tdir / tool).chmod(0o755)
 
             def _run_pkg_case(item):
                 idx, (fault, _message, _installs, code) = item
                 root = base / f"case-{idx}"
-                tools = root / "tools"
-                tools.mkdir(parents=True)
                 store = root / "store/create-dmg-kit"
                 store.mkdir(parents=True)
-                for tool in ("node", "npm", "xcrun", "xcodebuild", "codesign", "ditto", "spctl", "hdiutil"):
-                    (tools / tool).write_text("#!/bin/bash\n" + fake)
-                    (tools / tool).chmod(0o755)
-                env = dict(PATH=f"{tools}:/usr/bin:/bin", RUNNER_TEMP=str(root), CMUX_TOOLCHAIN_STORE=str(store.parent),
-                           NODE_VERSION=node_version, CREATE_DMG_VERSION=version, INSTALL_VERSION=version,
-                           NPM_CALLS=str(root / "npm.calls"), UNEXPECTED=str(root / "unexpected"),
-                           GITHUB_PATH=str(root / "path"), GITHUB_ENV=str(root / "env"))
+                pack_env = dict(PATH=f"{tools_default}:/usr/bin:/bin", RUNNER_TEMP=str(root),
+                                CMUX_TOOLCHAIN_STORE=str(store.parent), NODE_VERSION=node_version,
+                                CREATE_DMG_VERSION=version, INSTALL_VERSION=version,
+                                NPM_CALLS=str(root / "npm.calls"), UNEXPECTED=str(root / "unexpected"),
+                                GITHUB_PATH=str(root / "path"), GITHUB_ENV=str(root / "env"))
                 for path_name in ("path", "env", "npm.calls"):
                     (root / path_name).write_text("")
                 cli = root / "npm-global/lib/node_modules/create-dmg/cli.js"
@@ -221,7 +229,7 @@ esac
                 cli.write_text("0.0.1" if fault == "wrong-kit" else version)
                 archive = root / "pack.tar.gz"
                 subprocess.run(["bash", "scripts/create-dmg-kit.sh", "pack"], cwd=ROOT, check=True,
-                               env=dict(env, FAULT=fault, CREATE_DMG_KIT=str(archive)), timeout=10)
+                               env=dict(pack_env, FAULT=fault, CREATE_DMG_KIT=str(archive)), timeout=10)
                 if fault == "bad-tar":
                     archive.write_bytes(b"invalid archive")
                 pin = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -235,9 +243,8 @@ esac
                     archive.replace(store / f"{pin}.tar.gz")
                 if fault == "tamper":
                     (store / f"{pin}.tar.gz").write_bytes(b"broken")
-                if fault == "wrong-node":
-                    with (tools / "node").open("a") as out:
-                        out.write("\n# different node build\n")
+                tools = tools_wrong_node if fault == "wrong-node" else tools_default
+                env = dict(pack_env, PATH=f"{tools}:/usr/bin:/bin")
                 result = subprocess.run(
                     ["bash", "-e", "-c", step["run"]], cwd=ROOT, capture_output=True, text=True, timeout=10,
                     env=dict(env, FAULT=fault, RELEASE_CREATE_DMG_KIT_SHA256=pin,
@@ -317,9 +324,10 @@ esac
         )
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-
-            def _run_notary_case(item):
-                idx, (fault, _phase, _submissions) = item
+            # Pre-create all per-case executable stubs on the main thread before ThreadPoolExecutor
+            # to avoid Linux multithreaded fork/exec ETXTBSY races.
+            prepared = []
+            for idx, (fault, _phase, _submissions) in enumerate(cases):
                 root = base / f"case-{idx}"
                 (root / "scripts/ci/lib").mkdir(parents=True)
                 (root / "scripts/ci/lib/notary-auth.sh").write_text(
@@ -337,6 +345,10 @@ esac
                 stale.write_text("unrelated")
                 (root / "submissions").write_text("")
                 owner_only.chmod(0o600 if fault == "unreadable" else 0o644)
+                prepared.append((fault, root, owner_only, stale))
+
+            def _run_notary_case(item):
+                fault, root, owner_only, stale = item
                 variant = "universal" if fault in {"timeout", "verify", "pending"} else "arm64"
                 result = subprocess.run(
                     ["bash", "-e", "-c", script], cwd=root, capture_output=True, text=True, timeout=10,
@@ -355,7 +367,7 @@ esac
                 )
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(cases), os.cpu_count() or 4)) as pool:
-                outcomes = list(pool.map(_run_notary_case, enumerate(cases)))
+                outcomes = list(pool.map(_run_notary_case, prepared))
 
             for (fault, phase, submissions), (variant, result, mode, sub_lines, notary_left, stale_text) in zip(cases, outcomes):
                 with self.subTest(fault=fault):

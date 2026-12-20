@@ -89,11 +89,13 @@ for a in "$@"; do
     *) p="$a" ;;
   esac
 done
-if [ -z "$p" ] || [ ! -r "$p" ]; then
+if [ -z "$p" ] || [ ! -f "$p" ] || [ ! -r "$p" ]; then
   printf 'data\n'
   exit 0
 fi
-IFS= read -r line < "$p" || line=""
+line=""
+IFS= read -r line < "$p" || true
+line="${line%"$(printf '\r')"}"
 case "$line" in
   FAKE_MACHO:*)
     rest="${line#FAKE_MACHO:}"
@@ -115,11 +117,13 @@ esac
         """#!/bin/sh
 set -f
 read_archs() {
-  if [ ! -r "$1" ]; then
+  if [ -z "$1" ] || [ ! -f "$1" ] || [ ! -r "$1" ]; then
     printf "lipo: can't figure out architecture of %s\n" "$1" >&2
     exit 1
   fi
-  IFS= read -r first < "$1" || first=""
+  first=""
+  IFS= read -r first < "$1" || true
+  first="${first%"$(printf '\r')"}"
   case "$first" in
     FAKE_MACHO:*) ARCHS="${first#FAKE_MACHO:}" ;;
     *)
