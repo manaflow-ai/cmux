@@ -109,11 +109,8 @@ fn a_threaded_owner_correction_must_not_steer_the_relay_excerpt() {
     h.agents.hold(false);
     h.settle_posts();
     let inner = h.agents.inner.lock().unwrap();
-    assert!(
-        !serde_json::to_string(&inner.steers)
-            .unwrap()
-            .contains("RELAY-ONLY-116")
-    );
+    let steers = serde_json::to_string(&inner.steers).unwrap();
+    assert!(!steers.contains("RELAY-ONLY-116"), "{steers}");
     assert!(inner.specs.iter().any(|s| s.policy == "ask"));
 }
 
@@ -256,11 +253,11 @@ fn a_threaded_correction_while_settling_cannot_promote_a_queued_report() {
     let first = prompt_text(&h, 0);
     assert!(!first.contains("RELAY-SETTLING-116"), "{first}");
     assert!(first.contains("replying to") && first.contains("correct my direction"));
-    assert!(
-        !h.log()
-            .iter()
-            .any(|(_, text)| text.contains("RELAY-SETTLING-116"))
-    );
+    let logged_relay = h
+        .log()
+        .iter()
+        .any(|(_, text)| text.contains("RELAY-SETTLING-116"));
+    assert!(!logged_relay);
     assert_eq!(
         h.brain.state().turn.as_ref().unwrap().answers,
         [correction.id]
@@ -289,20 +286,13 @@ fn native_tool_boundaries_leave_an_incoming_report_for_its_own_turn() {
             reply,
         });
         assert!(rx.recv().unwrap().is_empty());
-        assert!(
-            !h.brain
-                .state()
-                .turn
-                .as_ref()
-                .unwrap()
-                .answers
-                .contains(&report)
-        );
-        assert!(
-            !h.log()
-                .iter()
-                .any(|(_, s)| s.contains("private report for later"))
-        );
+        let turn = h.brain.state().turn.as_ref().unwrap();
+        assert!(!turn.answers.contains(&report));
+        let logged_private = h
+            .log()
+            .iter()
+            .any(|(_, s)| s.contains("private report for later"));
+        assert!(!logged_private);
     }
     h.agents.hold(false);
     h.settle_posts();
