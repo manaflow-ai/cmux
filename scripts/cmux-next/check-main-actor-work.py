@@ -240,6 +240,24 @@ _ARGUMENT_LABEL = re.compile(r"\s*([A-Za-z_]\w*)\s*:")
 _PLAIN_LITERAL = re.compile(r'"([^"\\]*)"')
 
 
+_MASK_OPEN = re.compile(r'//|/\*|(#*)("""|")')
+_BLOCK_COMMENT_TOKEN = re.compile(r"/\*|\*/")
+_INTERP_TOKEN = re.compile(r'//|/\*|(#*)("""|")|[()]')
+_NON_NL = re.compile(r"[^\n]")
+_STRING_STOPS: dict[tuple[str, str], re.Pattern[str]] = {}
+
+
+def _string_stop_re(hashes: str, quotes: str) -> re.Pattern[str]:
+    key = (hashes, quotes)
+    pat = _STRING_STOPS.get(key)
+    if pat is None:
+        alts = [re.escape("\\" + hashes), re.escape(quotes + hashes)]
+        if quotes == '"':
+            alts.append("\n")
+        pat = _STRING_STOPS[key] = re.compile("|".join(alts))
+    return pat
+
+
 def mask_code(text: str) -> str:
     """TEXT with comments and string-literal contents blanked (same length; line breaks and quote delimiters
     kept), so the parentheses, brackets and commas left are code.
@@ -247,12 +265,21 @@ def mask_code(text: str) -> str:
     Handles nested block comments, multi-line and raw (`#"..."#`) strings, and strings inside `\\( ... )`
     interpolations.
     """
-    n, out = len(text), list(text)
+    if "//" not in text and "/*" not in text and '"' not in text:
+        return text
+    n = len(text)
+    out: list[str] = []
+    kept = 0
 
     def blank(start: int, end: int) -> None:
-        for k in range(start, min(end, n)):
-            if out[k] != "\n":
-                out[k] = " "
+        nonlocal kept
+        end = min(end, n)
+        if end <= start:
+            return
+        out.append(text[kept:start])
+        seg = text[start:end]
+        out.append(" " * len(seg) if "\n" not in seg else _NON_NL.sub(" ", seg))
+        kept = end
 
     def comment_end(i: int) -> int:
         if text.startswith("//", i):
@@ -260,54 +287,69 @@ def mask_code(text: str) -> str:
             return n if j < 0 else j
         depth, j = 1, i + 2
         while j < n and depth:
-            if text.startswith("/*", j):
-                depth, j = depth + 1, j + 2
-            elif text.startswith("*/", j):
-                depth, j = depth - 1, j + 2
-            else:
-                j += 1
+            m = _BLOCK_COMMENT_TOKEN.search(text, j)
+            if m is None:
+                return n
+            depth += 1 if m.group(0) == "/*" else -1
+            j = m.end()
         return j
 
-    def string_end(literal: re.Match) -> tuple[int, int]:
-        """(end of the contents, end of the closing delimiter) of the literal LITERAL opens."""
-        hashes, quotes = literal.groups()
-        close, escape, j = quotes + hashes, "\\" + hashes, literal.end()
+    def string_end(hashes: str, quotes: str, j: int) -> tuple[int, int]:
+        """(end of the contents, end of the closing delimiter) of the literal opened before J."""
+        close, escape = quotes + hashes, "\\" + hashes
+        escape_len = len(escape)
+        close_len = len(close)
+        stops = _string_stop_re(hashes, quotes)
         while j < n:
-            if text.startswith(escape + "(", j):
-                j = interpolation_end(j + len(escape) + 1)
-            elif text.startswith(escape, j):
-                j += len(escape) + 1
+            m = stops.search(text, j)
+            if m is None:
+                return n, n
+            j = m.start()
+            if text.startswith(escape, j):
+                if j + escape_len < n and text[j + escape_len] == "(":
+                    j = interpolation_end(j + escape_len + 1)
+                else:
+                    j += escape_len + 1
             elif text.startswith(close, j):
-                return j, j + len(close)
-            elif quotes == '"' and text[j] == "\n":
-                return j, j  # an unterminated one-line literal ends at its line break
+                return j, j + close_len
             else:
-                j += 1
+                return j, j  # an unterminated one-line literal ends at its line break
         return n, n
 
     def interpolation_end(j: int) -> int:
         depth = 1
         while j < n and depth:
-            if text.startswith(("//", "/*"), j):
-                j = comment_end(j)
-            elif (literal := _STRING_OPEN.match(text, j)) is not None:
-                j = string_end(literal)[1]
+            m = _INTERP_TOKEN.search(text, j)
+            if m is None:
+                return n
+            tok = m.group(0)
+            if tok == "//" or tok == "/*":
+                j = comment_end(m.start())
+            elif tok == "(":
+                depth += 1
+                j = m.end()
+            elif tok == ")":
+                depth -= 1
+                j = m.end()
             else:
-                depth += (text[j] == "(") - (text[j] == ")")
-                j += 1
+                j = string_end(m.group(1), m.group(2), m.end())[1]
         return j
 
     i = 0
     while i < n:
-        if text.startswith(("//", "/*"), i):
-            j = comment_end(i)
-            blank(i, j)
+        m = _MASK_OPEN.search(text, i)
+        if m is None:
+            break
+        tok = m.group(0)
+        if tok == "//" or tok == "/*":
+            start = m.start()
+            j = comment_end(start)
+            blank(start, j)
             i = j
-        elif (literal := _STRING_OPEN.match(text, i)) is not None:
-            contents, i = string_end(literal)
-            blank(literal.end(), contents)
         else:
-            i += 1
+            contents, i = string_end(m.group(1), m.group(2), m.end())
+            blank(m.end(), contents)
+    out.append(text[kept:])
     return "".join(out)
 
 
