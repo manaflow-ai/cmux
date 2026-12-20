@@ -713,3 +713,96 @@ async fn a_second_replay_can_close_orphaned_receipts_but_never_forge_an_acknowle
         let _ = std::fs::remove_dir_all(root);
     }
 }
+
+#[tokio::test]
+async fn a_withdrawn_correction_keeps_its_outcome_when_the_parent_later_finishes() {
+    for rerun in [true, false] {
+        let (hub, root) = hub_with(1, &private_log("ack")).await;
+        let session = hub.resolve("chat0").unwrap();
+        let input = json!({"turnId":"open","promptId":"line","text":"local","client":"acpmux","steer":true,"steerOnly":true,"hiddenContext":true});
+        let seq = hub.append(&session, "mux", "user_message", input).seq;
+        hub.unconfirmed_steer(&session, "line", seq);
+        hub.append(&session,"mux","turn_result",json!({"turnId":"open","promptId":"parent","status":"completed","stopReason":"end_turn","rerunOnResend":rerun}));
+        let logged = hub.logged_prompt(&session, "line");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(logged.unwrap().unwrap()["_meta"]["acpmux"]["status"], "withdrawn");
+    }
+}
+
+#[tokio::test]
+async fn a_concurrent_outcome_reader_skips_a_duplicate_still_waiting_for_a_receipt() {
+    let log = private_log("pending");
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let (seq, _) = hub.recovery_work(&session, "inc", log.host_seq).private_steers["private"];
+    let snapshot = hub.logged_prompt(&session, "private").unwrap().unwrap();
+    let (tx, rx) = tokio::sync::watch::channel(None);
+    drop(rx);
+    let tx = std::sync::Arc::new(tx);
+    session.prompts.lock().unwrap().push_back(("private".into(), tx.clone()));
+    let mut wait = Box::pin(hub.prompt_outcome(&session, "private"));
+    let first = tokio::time::timeout(std::time::Duration::from_millis(100), &mut wait).await;
+    assert!(first.is_err() && tx.receiver_count() > 0);
+    session.prompts.lock().unwrap().retain(|(id, _)| id != "private");
+    tx.send_replace(Some(Ok(snapshot)));
+    hub.unconfirmed_steer(&session, "private", seq);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(3), wait).await.unwrap();
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(
+        result.expect_err("must await the failure").data.unwrap()["errorCode"],
+        "correction_unconfirmed"
+    );
+}
+
+#[tokio::test]
+async fn a_late_refusal_on_the_second_drain_cannot_leave_a_private_steer_hanging() {
+    let mut log = private_log("pending");
+    log.push(
+        "in",
+        "response",
+        json!({"jsonrpc":"2.0","id":78,"result":{"outcome":"promptRequired"}}),
+        true,
+    );
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let mut idle = vec![];
+    for _ in 0..2 {
+        idle.push(hub.check_drained_replay(&session, "inc".into()).await);
+    }
+    let rows = hub.events(&session.id, 0, 1000).unwrap();
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(idle, [true, true]);
+    let refusals: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "prompt_refused" && r.msg["promptId"] == "private")
+        .collect();
+    assert_eq!(refusals.len(), 1);
+    assert_eq!(refusals[0].msg["errorCode"], "correction_incomplete");
+}
+
+#[tokio::test]
+async fn a_settlement_after_a_private_index_snapshot_is_not_a_parent_delivery_ack() {
+    for withdraw in [true, false] {
+        let log = private_log("pending");
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let (seq, _) = hub.recovery_work(&session, "inc", log.host_seq).private_steers["private"];
+        let kind = if withdraw { "steer_withdrawn" } else { "prompt_refused" };
+        hub.append(&session,"mux",kind,json!({"promptId":"private","steerSeq":seq,"turnId":"t0","errorCode":"correction_unconfirmed"}));
+        // Simulate a duplicate lookup that already read the parent's
+        // completed result but has not yet read the wire receipts.
+        let unsafe_to_cache = hub.waiting_for_steer(&session, "private", seq);
+        let logged = hub.logged_prompt(&session, "private");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(root);
+        assert!(unsafe_to_cache, "a terminal decision cannot validate an earlier stale result");
+        let after = logged.unwrap().unwrap();
+        assert_eq!(
+            after["_meta"]["acpmux"]["status"],
+            if withdraw { "withdrawn" } else { "failed" }
+        );
+    }
+}

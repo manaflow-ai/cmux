@@ -21,7 +21,24 @@ impl Hub {
         else {
             return false;
         };
-        if !work.settle_private_steers(self, session) {
+        if work.receipts_unproven {
+            return false;
+        }
+        // A second read may discover a request and its refusal that had
+        // no receiver in the first replay. Settle the exact input once
+        // and check the durable state again before retiring this host.
+        let mut attempted = work.settle_private_steers(self, session);
+        for super::super::open_work::LateSteer(_, prompt, logged, native) in
+            work.late_steers.values()
+        {
+            if let Some(answer) = logged
+                && let Some(&(seq, _)) = work.private_steers.get(prompt)
+            {
+                self.recovered_answer(session, Some(prompt), answer, !*native, Some(seq));
+                attempted = true;
+            }
+        }
+        if !attempted {
             return work.can_end_replayed_host();
         }
         self.read_whole_log(session, move |hub, s| {

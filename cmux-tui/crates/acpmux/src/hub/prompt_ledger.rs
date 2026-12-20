@@ -136,12 +136,17 @@ impl Hub {
                 .find(|(id, _)| id == prompt_id)
                 .map(|(_, outcome)| outcome.subscribe());
             if let Some(mut pending) = pending {
-                return pending
+                let result = pending
                     .wait_for(Option::is_some)
                     .await
                     .map_err(|_| RpcError::internal("the first run of this prompt was dropped"))?
                     .clone()
-                    .ok_or_else(|| RpcError::internal("prompt outcome is missing"))?;
+                    .ok_or_else(|| RpcError::internal("prompt outcome is missing"))??;
+                // The duplicate caller can publish a snapshot to existing
+                // subscribers even after evicting it from the ledger.
+                if result.pointer("/_meta/acpmux/awaitingSteer") != Some(&Value::Bool(true)) {
+                    return Ok(result);
+                }
             }
             let (result, settled) =
                 self.logged_prompt_state(session, prompt_id, true).ok_or_else(|| {
@@ -622,9 +627,17 @@ impl Hub {
                     if field("promptId") == Some(prompt_id)
                         && field("turnId") == Some(id.as_str()) =>
                 {
-                    ended = Some(json!({"stopReason":"cancelled","status":"withdrawn"}));
+                    // Preserve the terminal decision separately. No later
+                    // result (or retry) of the parent owns this correction.
+                    let withdrawn = json!({"stopReason":"cancelled","status":"withdrawn"});
+                    refused_steer = Some((id.clone(), withdrawn));
+                    started = false;
                     steered = false;
+                    declined = false;
+                    digest = None;
                     private_seq = None;
+                    turn_id = None;
+                    ended = None;
                 }
                 // A refused steer with omitted context can run only
                 // when its sender supplies the whole prompt again. Do

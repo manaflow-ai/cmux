@@ -6,6 +6,8 @@ use super::*;
 use std::collections::HashMap;
 
 struct Receipts {
+    /// Positive delivery evidence for the queried incarnation only.
+    delivered: bool,
     accepted: HashMap<String, (u64, bool)>,
     refused: HashMap<String, u64>,
     unconfirmed: HashMap<String, u64>,
@@ -53,7 +55,8 @@ impl Hub {
         after: u64,
         recover: bool,
     ) -> bool {
-        let Some(Receipts { accepted, refused, unconfirmed }) = self.steer_receipts(session, after)
+        let Some(Receipts { accepted, refused, unconfirmed, .. }) =
+            self.steer_receipts(session, after, None)
         else {
             return false;
         };
@@ -85,11 +88,22 @@ impl Hub {
     /// wire receipts as restart. A parent can end while a private steer
     /// still has a host request outstanding.
     pub(in crate::hub) fn waiting_for_steer(&self, session: &Session, id: &str, seq: u64) -> bool {
-        crate::qos::off_worker(|| self.steer_receipts(session, seq.saturating_sub(1)))
-            .is_none_or(|seen| seen.accepted.get(id).is_some_and(|(s, _)| *s == seq))
+        // A newer refusal, withdrawal or admission can land between
+        // the prompt index read and this scan. Its disappearance from
+        // "accepted" is not an acknowledgement of the earlier input.
+        crate::qos::off_worker(|| {
+            self.steer_receipts(session, seq.saturating_sub(1), Some((id, seq)))
+        })
+        .is_none_or(|seen| !seen.delivered)
     }
 
-    fn steer_receipts(&self, session: &Session, after: u64) -> Option<Receipts> {
+    fn steer_receipts(
+        &self,
+        session: &Session,
+        after: u64,
+        tracked: Option<(&str, u64)>,
+    ) -> Option<Receipts> {
+        let mut delivered = false;
         const PROMPT: &str = crate::rpc::method::SESSION_PROMPT;
         const STEERING: &str = crate::protocol::SESSION_STEERING;
         const KINDS: &[&str] = &[
@@ -127,6 +141,15 @@ impl Hub {
                 }
                 ("mux", _) => {
                     if let Some(id) = e.msg.get("promptId").and_then(Value::as_str) {
+                        if let Some((watch, seq)) = tracked
+                            && watch == id
+                        {
+                            if kind == "steer_read" {
+                                delivered |= accepted.get(id).is_some_and(|&(s, _)| s == seq);
+                            } else {
+                                delivered = false;
+                            }
+                        }
                         accepted.remove(id);
                         refused.remove(id);
                         unconfirmed.remove(id);
@@ -173,6 +196,7 @@ impl Hub {
                             .get("result")
                             .is_some_and(|r| super::received(r, extension, read))
                         {
+                            delivered |= tracked == Some((prompt.as_str(), seq));
                             unconfirmed.remove(&prompt);
                             accepted.remove(&prompt);
                         } else if !unconfirmed.contains_key(&prompt) {
@@ -187,6 +211,6 @@ impl Hub {
         if result.is_err() || self.shutting_down() {
             return None;
         }
-        Some(Receipts { accepted, refused, unconfirmed })
+        Some(Receipts { delivered, accepted, refused, unconfirmed })
     }
 }
