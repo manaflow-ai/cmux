@@ -17,6 +17,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 # A repository path at a command position: line start, after `bash`/`sh`/`python3`/`source`/`.`, or after `&&`/`;`/`|`.
@@ -34,7 +41,7 @@ def is_checkout(step: dict) -> bool:
 def offenders() -> list[str]:
     found: list[str] = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text()) or {}
+        doc = _safe_load_yaml(path.read_text()) or {}
         for job_id, job in (doc.get("jobs") or {}).items():
             steps = (job or {}).get("steps") or []
             if not any(is_checkout(s) for s in steps if isinstance(s, dict)):
