@@ -601,7 +601,7 @@ class TestWarmWebDaemonExecution(unittest.TestCase):
             "log_file = os.environ.get('FAKE_DAEMON_LOG')\n"
             "if log_file:\n"
             "    with open(log_file, 'a', encoding='utf-8') as fh:\n"
-            "        fh.write(json.dumps(args) + '\n')\n"
+            "        print(json.dumps(args), file=fh)\n"
             "if cmd != 'shot':\n"
             "    print(json.dumps({'ok': True, 'cmd': cmd}))\n"
             "    sys.exit(0)\n"
