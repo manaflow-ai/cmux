@@ -7,6 +7,7 @@ GHOSTTY_BIN_DIR is unset and PATH later prefers another binary.
 
 from __future__ import annotations
 
+import concurrent.futures
 import os
 import shutil
 import subprocess
@@ -372,109 +373,85 @@ printf 'current-wrapper:%s\n' "$*" >> "$CMUX_TEST_LOG"
 """,
         )
 
-        zsh_log = tmp / "zsh.log"
-        rc, output, lines = run_zsh(shell_dir, real_bin, zsh_log)
-        if rc != 0:
-            failures.append(f"zsh exited non-zero rc={rc}: {output}")
-        elif lines != ["wrapper:zsh-case"]:
-            failures.append(f"zsh expected wrapper dispatch, saw {lines!r}")
-
-        bash_log = tmp / "bash.log"
-        rc, output, lines = run_bash(shell_dir, real_bin, bash_log)
-        if rc != 0:
-            failures.append(f"bash exited non-zero rc={rc}: {output}")
-        elif lines != ["wrapper:bash-case"]:
-            failures.append(f"bash expected wrapper dispatch, saw {lines!r}")
-
-        zsh_alias_log = tmp / "zsh-alias.log"
-        rc, output, lines = run_zsh_with_alias(shell_dir, real_bin, zsh_alias_log)
-        if rc != 0:
-            failures.append(f"zsh alias case exited non-zero rc={rc}: {output}")
-        elif lines != ["wrapper:zsh-alias-case"]:
-            failures.append(f"zsh alias case expected wrapper dispatch, saw {lines!r}")
-
-        zsh_late_function_log = tmp / "zsh-late-function.log"
-        rc, output, lines = run_zsh_with_late_user_function(shell_dir, real_bin, zsh_late_function_log)
-        if rc != 0:
-            failures.append(f"zsh late function case exited non-zero rc={rc}: {output}")
-        elif lines != ["wrapper:zsh-late-function-case"]:
-            failures.append(f"zsh late function case expected wrapper dispatch, saw {lines!r}")
-
-        bash_alias_log = tmp / "bash-alias.log"
-        rc, output, lines = run_bash_with_alias(shell_dir, real_bin, bash_alias_log)
-        if rc != 0:
-            failures.append(f"bash alias case exited non-zero rc={rc}: {output}")
-        elif lines != ["user-alias:bash-alias-case"]:
-            failures.append(f"bash alias case should preserve user alias, saw {lines!r}")
-
-        bash_function_log = tmp / "bash-function.log"
-        rc, output, lines = run_bash_with_function(shell_dir, real_bin, bash_function_log)
-        if rc != 0:
-            failures.append(f"bash function case exited non-zero rc={rc}: {output}")
-        elif lines != ["user-function:bash-function-case"]:
-            failures.append(f"bash function case should preserve user function, saw {lines!r}")
-
-        write_executable(
-            bundle_bin / "cmux-claude-wrapper",
-            """#!/bin/sh
+        wrapper_script = """#!/bin/sh
 set -eu
 printf 'wrapper:%s\n' "$*" >> "$CMUX_TEST_LOG"
-""",
-        )
-        zsh_stale_wrapper_log = tmp / "zsh-stale-wrapper.log"
-        rc, output, lines = run_zsh_with_stale_original_wrapper(
-            shell_dir,
-            real_bin,
-            bundle_bin / "cmux-claude-wrapper",
-            current_bin / "cmux",
-            zsh_stale_wrapper_log,
-        )
-        if rc != 0:
-            failures.append(f"zsh stale wrapper case exited non-zero rc={rc}: {output}")
-        elif lines != ["current-wrapper:zsh-stale-wrapper-case"]:
-            failures.append(f"zsh stale wrapper case expected current wrapper dispatch, saw {lines!r}")
+"""
 
-        write_executable(
-            bundle_bin / "cmux-claude-wrapper",
-            """#!/bin/sh
-set -eu
-printf 'wrapper:%s\n' "$*" >> "$CMUX_TEST_LOG"
-""",
-        )
-        bash_stale_wrapper_log = tmp / "bash-stale-wrapper.log"
-        rc, output, lines = run_bash_with_stale_original_wrapper(
-            shell_dir,
-            real_bin,
-            bundle_bin / "cmux-claude-wrapper",
-            current_bin / "cmux",
-            bash_stale_wrapper_log,
-        )
-        if rc != 0:
-            failures.append(f"bash stale wrapper case exited non-zero rc={rc}: {output}")
-        elif lines != ["current-wrapper:bash-stale-wrapper-case"]:
-            failures.append(f"bash stale wrapper case expected current wrapper dispatch, saw {lines!r}")
+        def _make_stale_bundle(tag: str) -> tuple[Path, Path]:
+            sub = tmp / f"stale-{tag}"
+            sub.mkdir(parents=True, exist_ok=True)
+            s_dir, s_bin = prepare_bundle(sub)
+            write_executable(s_bin / "cmux-claude-wrapper", wrapper_script)
+            return s_dir, s_bin / "cmux-claude-wrapper"
 
-        write_executable(
-            bundle_bin / "cmux-claude-wrapper",
-            """#!/bin/sh
-set -eu
-printf 'wrapper:%s\n' "$*" >> "$CMUX_TEST_LOG"
-""",
-        )
-        fish_stale_wrapper_log = tmp / "fish-stale-wrapper.log"
-        rc, output, lines = run_fish_with_stale_original_wrapper(
-            shell_dir,
-            real_bin,
-            bundle_bin / "cmux-claude-wrapper",
-            current_bin / "cmux",
-            fish_stale_wrapper_log,
-        )
-        if lines == ["skip:fish-not-installed"]:
-            print("SKIP: fish is not installed; fish stale-wrapper dispatch was not exercised")
-        elif rc != 0:
-            failures.append(f"fish stale wrapper case exited non-zero rc={rc}: {output}")
-        elif lines != ["current-wrapper:fish-stale-wrapper-case"]:
-            failures.append(f"fish stale wrapper case expected current wrapper dispatch, saw {lines!r}")
+        zsh_stale_dir, zsh_stale_wrapper = _make_stale_bundle("zsh")
+        bash_stale_dir, bash_stale_wrapper = _make_stale_bundle("bash")
+        fish_stale_dir, fish_stale_wrapper = _make_stale_bundle("fish")
+
+        cases = [
+            ("zsh", "expected wrapper dispatch", ["wrapper:zsh-case"], lambda: run_zsh(shell_dir, real_bin, tmp / "zsh.log")),
+            ("bash", "expected wrapper dispatch", ["wrapper:bash-case"], lambda: run_bash(shell_dir, real_bin, tmp / "bash.log")),
+            (
+                "zsh alias case",
+                "expected wrapper dispatch",
+                ["wrapper:zsh-alias-case"],
+                lambda: run_zsh_with_alias(shell_dir, real_bin, tmp / "zsh-alias.log"),
+            ),
+            (
+                "zsh late function case",
+                "expected wrapper dispatch",
+                ["wrapper:zsh-late-function-case"],
+                lambda: run_zsh_with_late_user_function(shell_dir, real_bin, tmp / "zsh-late-function.log"),
+            ),
+            (
+                "bash alias case",
+                "should preserve user alias",
+                ["user-alias:bash-alias-case"],
+                lambda: run_bash_with_alias(shell_dir, real_bin, tmp / "bash-alias.log"),
+            ),
+            (
+                "bash function case",
+                "should preserve user function",
+                ["user-function:bash-function-case"],
+                lambda: run_bash_with_function(shell_dir, real_bin, tmp / "bash-function.log"),
+            ),
+            (
+                "zsh stale wrapper case",
+                "expected current wrapper dispatch",
+                ["current-wrapper:zsh-stale-wrapper-case"],
+                lambda: run_zsh_with_stale_original_wrapper(
+                    zsh_stale_dir, real_bin, zsh_stale_wrapper, current_bin / "cmux", tmp / "zsh-stale-wrapper.log"
+                ),
+            ),
+            (
+                "bash stale wrapper case",
+                "expected current wrapper dispatch",
+                ["current-wrapper:bash-stale-wrapper-case"],
+                lambda: run_bash_with_stale_original_wrapper(
+                    bash_stale_dir, real_bin, bash_stale_wrapper, current_bin / "cmux", tmp / "bash-stale-wrapper.log"
+                ),
+            ),
+            (
+                "fish stale wrapper case",
+                "expected current wrapper dispatch",
+                ["current-wrapper:fish-stale-wrapper-case"],
+                lambda: run_fish_with_stale_original_wrapper(
+                    fish_stale_dir, real_bin, fish_stale_wrapper, current_bin / "cmux", tmp / "fish-stale-wrapper.log"
+                ),
+            ),
+        ]
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(cases), os.cpu_count() or 4)) as pool:
+            results = list(pool.map(lambda item: item[3](), cases))
+
+        for (label, desc, expected, _), (rc, output, lines) in zip(cases, results):
+            if label == "fish stale wrapper case" and lines == ["skip:fish-not-installed"]:
+                print("SKIP: fish is not installed; fish stale-wrapper dispatch was not exercised")
+            elif rc != 0:
+                failures.append(f"{label} exited non-zero rc={rc}: {output}")
+            elif lines != expected:
+                failures.append(f"{label} {desc}, saw {lines!r}")
 
     if failures:
         print("FAIL: shell integration did not keep claude on the cmux wrapper")

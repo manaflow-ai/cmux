@@ -32,9 +32,11 @@ blue, period", #22345); its two literals are its baseline row.
 import argparse
 import functools
 import math
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -145,8 +147,41 @@ _HEX_BYTES = re.compile(HEX.pattern.encode("ascii"))
 _RGB_BYTES = re.compile(RGB.pattern.encode("ascii"))
 
 
+_SB_SCAN_WORK = None
+
+
+def _scan_system_blue_slice(args):
+    start, stride = args
+    work = _SB_SCAN_WORK
+    found = []
+    for pos in range(start, len(work), stride):
+        rel, full, name = work[pos]
+        with open(full, "rb") as handle:
+            raw = handle.read()
+        may_match = (
+            (b"#" in raw and bool(_HEX_BYTES.search(raw)))
+            or (b"rgb" in raw and bool(_RGB_BYTES.search(raw)))
+            or (
+                name.endswith(".swift")
+                and (b"Color" in raw or b"Blue" in raw or b"blue" in raw)
+                and bool(_SWIFT_API_BYTES.search(raw))
+            )
+            or (
+                name.endswith(".css")
+                and any(tok in raw for tok in _CSS_BYTES)
+                and bool(_CSS_SYSTEM_BYTES.search(raw))
+            )
+        )
+        if not may_match:
+            continue
+        count = hits(rel, raw.decode("utf-8", errors="replace"))
+        if count:
+            found.append((rel, count))
+    return found
+
+
 def scan(root):
-    counts = {}
+    work = []
     for tree in TREES:
         base = os.path.join(root, tree)
         for directory, dirs, files in os.walk(base):
@@ -162,28 +197,35 @@ def scan(root):
                 rel = prefix + name
                 if rel.startswith(SKIP):
                     continue
-                full = os.path.join(directory, name)
-                with open(full, "rb") as handle:
-                    raw = handle.read()
-                may_match = (
-                    (b"#" in raw and bool(_HEX_BYTES.search(raw)))
-                    or (b"rgb" in raw and bool(_RGB_BYTES.search(raw)))
-                    or (
-                        name.endswith(".swift")
-                        and (b"Color" in raw or b"Blue" in raw or b"blue" in raw)
-                        and bool(_SWIFT_API_BYTES.search(raw))
-                    )
-                    or (
-                        name.endswith(".css")
-                        and any(tok in raw for tok in _CSS_BYTES)
-                        and bool(_CSS_SYSTEM_BYTES.search(raw))
-                    )
-                )
-                if not may_match:
-                    continue
-                count = hits(rel, raw.decode("utf-8", errors="replace"))
-                if count:
-                    counts[rel] = count
+                work.append((rel, os.path.join(directory, name), name))
+    global _SB_SCAN_WORK
+    prev_work = _SB_SCAN_WORK
+    _SB_SCAN_WORK = work
+    try:
+        workers = min(os.cpu_count() or 1, 8)
+        if (
+            len(work) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_system_blue_slice", None) is _scan_system_blue_slice
+        ):
+            slices = [(w, workers) for w in range(workers)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_system_blue_slice, slices)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_system_blue_slice((0, 1))]
+        else:
+            parts = [_scan_system_blue_slice((0, 1))]
+    finally:
+        _SB_SCAN_WORK = prev_work
+    counts = {}
+    for part in parts:
+        for rel, count in part:
+            counts[rel] = count
     return counts
 
 
