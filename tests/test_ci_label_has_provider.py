@@ -51,8 +51,13 @@ def load_providers(path: Path = PROVIDERS) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _runs_on_labels() -> dict[str, set[str]]:
-    docs = {p.name: workflow_jobs.document(p) for p in sorted(WORKFLOWS.glob("*.y*ml"))}
+def _workflow_documents() -> dict[str, dict]:
+    return {p.name: workflow_jobs.document(p) for p in sorted(WORKFLOWS.glob("*.y*ml"))}
+
+
+def _runs_on_labels(docs: dict[str, dict] | None = None) -> dict[str, set[str]]:
+    if docs is None:
+        docs = _workflow_documents()
     tree = workflow_jobs.Workflows(docs)
     out: dict[str, set[str]] = {}
     for name, doc in docs.items():
@@ -93,10 +98,12 @@ def _walk_keys(value, where: str, out: dict[str, set[str]]) -> None:
             _walk_keys(item, where, out)
 
 
-def _workflow_constants() -> dict[str, set[str]]:
+def _workflow_constants(docs: dict[str, dict] | None = None) -> dict[str, set[str]]:
+    if docs is None:
+        docs = _workflow_documents()
     out: dict[str, set[str]] = {}
-    for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        _walk_keys(workflow_jobs.document(path), path.name, out)
+    for name, doc in docs.items():
+        _walk_keys(doc, name, out)
     return out
 
 
@@ -104,6 +111,8 @@ def python_constants(source: str, where: str) -> dict[str, set[str]]:
     """Label-shaped string constants (or tuples, lists and sets of them) assigned to a FLEET_LINUX / RUNNER / LABEL
     name anywhere in a module."""
     out: dict[str, set[str]] = {}
+    if not LABEL_NAME.search(source) and source.isascii():
+        return out
     try:
         tree = ast.parse(source)
     except SyntaxError:
@@ -153,8 +162,9 @@ def _script_constants() -> dict[str, set[str]]:
 
 def every_label() -> dict[str, set[str]]:
     """label -> where it is named."""
+    docs = _workflow_documents()
     out: dict[str, set[str]] = {}
-    for part in (_runs_on_labels(), _runners_json_labels(), _workflow_constants(), _script_constants()):
+    for part in (_runs_on_labels(docs), _runners_json_labels(), _workflow_constants(docs), _script_constants()):
         for label, sources in part.items():
             out.setdefault(label, set()).update(sources)
     return out

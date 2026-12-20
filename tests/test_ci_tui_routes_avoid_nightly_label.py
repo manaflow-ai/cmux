@@ -17,12 +17,15 @@ for every owner, event, ref and attempt the workflows see.
 """
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import sys
 from pathlib import Path
 
 import yaml
+
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -147,14 +150,20 @@ def _truthy(value: object) -> bool:
     return value not in (None, False, "", 0, 0.0)
 
 
+@functools.lru_cache(maxsize=128)
+def _parse_route(source: str) -> tuple:
+    return parse_expression(source)
+
+
 def route(expression: str, context: dict) -> str:
     source = expression.strip()
     assert source.startswith("${{") and source.endswith("}}"), source
-    return str(_value(parse_expression(source[3:-2]), context))
+    return str(_value(_parse_route(source[3:-2]), context))
 
 
-def contexts(**overrides: str):
-    for owner, event, ref, attempt in itertools.product(OWNERS, EVENTS, REFS, ATTEMPTS):
+def contexts(*, owners=OWNERS, events=EVENTS, refs=REFS, **overrides: str):
+    vars_items = tuple((f"vars.{name}", value) for name, value in {**LIVE_VARS, **overrides}.items())
+    for owner, event, ref, attempt in itertools.product(owners, events, refs, ATTEMPTS):
         context = {
             "github.repository_owner": owner,
             "github.event_name": event,
@@ -164,13 +173,19 @@ def contexts(**overrides: str):
             "github.event.pull_request.head.repo.full_name": "manaflow-ai/cmux",
             "github.repository": "manaflow-ai/cmux",
         }
-        for name, value in {**LIVE_VARS, **overrides}.items():
-            context[f"vars.{name}"] = value
+        context.update(vars_items)
         yield context
 
 
+@functools.lru_cache(maxsize=16)
+def _load_cached(path_str: str, mtime_ns: int, size: int) -> dict:
+    return yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_BASE_LOADER)
+
+
 def load(name: str) -> dict:
-    return yaml.load((WORKFLOWS / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    path = WORKFLOWS / name
+    st = path.stat()
+    return _load_cached(str(path), st.st_mtime_ns, st.st_size)
 
 
 def test_dogfood_artifacts_never_take_the_nightly_label() -> None:
@@ -242,10 +257,7 @@ def test_pin_pushes_never_share_the_side_lane_or_the_promotion_daemon_pool() -> 
         side = overrides["CI_SIDE_LANE_RUNNER"]
         promotion = overrides["CI_NEXT_DAEMON_POOL"] or overrides["CI_NEXT_PROMOTE_POOL"]
         light_fallback = overrides["CI_LIGHT_LANE_RUNNER"] if overrides["CI_PR_POOL_OWNED"] == "1" else ""
-        for context in contexts(**overrides):
-            if (context["github.repository_owner"], context["github.event_name"], context["github.ref"]) != (
-                    "manaflow-ai", "push", PIN_REF):
-                continue
+        for context in contexts(owners=("manaflow-ai",), events=("push",), refs=(PIN_REF,), **overrides):
             for name, runs_on in routes:
                 label = route(runs_on, context) if runs_on.strip().startswith("${{") else runs_on
                 where = (name, context["github.run_attempt"], overrides)

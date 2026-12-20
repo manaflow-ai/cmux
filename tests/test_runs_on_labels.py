@@ -42,9 +42,13 @@ def _lint_row(document: dict) -> dict:
     return row
 
 
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+_SAFE_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
+
 def _load(text: str) -> dict:
     # BaseLoader keeps every scalar a string, as GitHub reads them.
-    return yaml.load(text, Loader=yaml.BaseLoader)
+    return yaml.load(text, Loader=_BASE_LOADER)
 
 
 def daemon_runs_on(text: str) -> str:
@@ -59,7 +63,7 @@ def mutate(text: str, node, key: str, value: str) -> str:
     """The workflow with `node(document)[key]` set to `value`, serialized as YAML (quoting is YAML's job)."""
     document = _load(text)
     node(document)[key] = value
-    return yaml.safe_dump(document, sort_keys=False)
+    return yaml.dump(document, Dumper=_SAFE_DUMPER, sort_keys=False)
 
 
 # (workflow, how to read the runs-on, where it lives, the values each described variable may hold)

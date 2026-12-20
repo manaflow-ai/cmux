@@ -75,7 +75,7 @@ def load(name: str):
     return importlib.import_module(name)
 
 
-@functools.lru_cache(maxsize=16)
+@functools.lru_cache(maxsize=512)
 def _parse_workflow(text: str):
     return yaml.safe_load(text)
 
@@ -1453,7 +1453,7 @@ class Rerun(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def setUp(self):
-        self.jobs = workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        self.jobs = _parse_workflow(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
     def context(self, attempt: str = "1", actor: str = "teamleaderleo", large: str = "", small: str = "",
                 retry: str = "", runner: str = SIDE, fork: bool = False, hosted: str = "",
@@ -1908,7 +1908,7 @@ class CarriedPlacement(unittest.TestCase):
     OWNED = (SIDE, GUI, "glaeda-session-std-xcode-26.6", "glaeda-dev-std-xcode-26.6")
 
     def setUp(self):
-        self.jobs = workflow_document(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        self.jobs = _parse_workflow(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
     def context(self, event: str, attempt: str, actor: str, placed: str) -> dict:
         side, gui, session, fresh = self.OWNED
@@ -2826,7 +2826,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
             return set(self.BLACKSMITH_MACOS.findall(text))
 
     def routes(self, path: Path = WORKFLOW) -> dict[str, str]:
-        jobs = workflow_document(path.read_text())["jobs"]
+        jobs = _parse_workflow(path.read_text(encoding="utf-8"))["jobs"]
         out = {}
         for name, job in jobs.items():
             resolved = workflow_jobs.resolve(job)
@@ -2878,7 +2878,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
 
     def test_the_incident_rerun_takes_the_owned_label(self):
         """Run 43590543702's attempt 3: a bot re-run with attempt 1's placement carried, CI_PR_POOL_OWNED on."""
-        jobs = workflow_document(WORKFLOW.read_text())["jobs"]
+        jobs = _parse_workflow(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         # cmux#75070 folded the switch out of the workflow: `on` keeps the owned label too.
         for switch, side, expected in (("", SIDE, SIDE), ("on", SIDE, SIDE)):
             context = github_context("pull_request", CI_PR_POOL_OWNED="1", CI_SIDE_LANE_RUNNER=side,
@@ -2958,7 +2958,7 @@ def rerun_capped_workflows() -> list[Path]:
 
 
 def rerun_routes(path: Path) -> dict[str, str]:
-    jobs = (workflow_document(path.read_text()) or {}).get("jobs") or {}
+    jobs = (_parse_workflow(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
     out = {}
     for name, job in jobs.items():
         if not isinstance(job, dict):

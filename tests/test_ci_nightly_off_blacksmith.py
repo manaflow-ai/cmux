@@ -11,10 +11,27 @@ builder tuple.
 
 from __future__ import annotations
 
+import functools
 import re
 import sys
 import unittest
 from pathlib import Path
+
+import yaml
+
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@functools.lru_cache(maxsize=4)
+def _load_nightly_doc(expanded: bool = False) -> dict:
+    text = nightly_source()
+    if expanded:
+        text = nightly_expand(text)
+    return yaml.load(text, Loader=_SAFE_LOADER)
+
+
+def _load_yaml(text: str):
+    return yaml.load(text, Loader=_SAFE_LOADER)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
 
@@ -154,7 +171,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
     def test_resolver_and_recovery_use_overflow_without_current_placement(self) -> None:
         import yaml
         from nightly_expr_eval import evaluate, parse_expression
-        jobs = yaml.safe_load(nightly_source())["jobs"]
+        jobs = _load_nightly_doc()["jobs"]
         # The resolver holds the CI pool tokens as GH_TOKEN_SPARES and the recovery finder reads the routing App
         # key, so off its first attempt each takes the nightly-only minis. Never hosted Ubuntu or Blacksmith,
         # except a fork's hosted Ubuntu.
@@ -175,7 +192,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
     def test_loop_retries_use_the_same_linux_pool_as_reruns(self) -> None:
         import yaml
         from nightly_expr_eval import evaluate, parse_expression
-        jobs = yaml.safe_load(nightly_source())["jobs"]
+        jobs = _load_nightly_doc()["jobs"]
         for name in NIGHTLY_PINNED_JOBS:
             expression = parse_expression(runs_on_text(jobs[name], name).removeprefix("${{").removesuffix("}}"))
             # A job holding the CI pool tokens retries on the nightly-only minis, never the shared cmux-linux pool.
@@ -197,7 +214,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
 
     def test_mini_jobs_install_gh_before_their_gh_calls(self) -> None:
         import yaml
-        jobs = yaml.safe_load(nightly_source())["jobs"]
+        jobs = _load_nightly_doc()["jobs"]
         for name, first_gh_step in (("resolve-nightly-cmux-tui-client", "Wait through GitHub API rate limits in this job's gh calls"),
                                     ("find-nightly-next-recovery", "List newer pending nightly-next notarizations")):
             steps = jobs[name]["steps"]
@@ -292,7 +309,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         in verify-signed-nightly. llvm-lipo thins, which gives Apple lipo's bytes.
         """
         import yaml
-        document = yaml.safe_load(nightly_expand(nightly_source()))
+        document = _load_nightly_doc(expanded=True)
         jobs = document["jobs"]
         # Our persistent Linux pool, never Blacksmith; a fork takes hosted Ubuntu.
         for name in ("prepare-nightly-variant-primary", "prepare-nightly-variant"):
@@ -336,7 +353,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         Ubuntu). The prepare steps run on Linux or a Mac (Apple's lipo, the Mac's tar).
         """
         import yaml
-        jobs = yaml.safe_load(nightly_expand(nightly_source()))["jobs"]
+        jobs = _load_nightly_doc(expanded=True)["jobs"]
         owned = set(NIGHTLY_ONLY_LABELS)
         # The one nightly mini's light runners while vars.CI_NIGHTLY_MINI is set (tests/test_nightly_one_mini.py).
         one_mini = {"glaeda-nightly-mini"}
@@ -383,7 +400,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
     def test_nightly_never_queues_on_unverified_generic_fleet_label(self) -> None:
         """Fleet admission supplies unique reservations, never an unserved pool label."""
         import yaml
-        jobs = yaml.safe_load(nightly_expand(nightly_source()))["jobs"]
+        jobs = _load_nightly_doc(expanded=True)["jobs"]
         for name, job in jobs.items():
             with self.subTest(job=name):
                 cells = workflow_jobs.runs_on_cells(job or {})
@@ -397,7 +414,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         The light-job test above only checked that these jobs stay on Linux, so decide's literal
         blacksmith-32vcpu-ubuntu-2404 pin passed it. This ratchets BLACKSMITH_LINUX_ONLY_DEBT down."""
         import yaml
-        jobs = yaml.safe_load(nightly_expand(nightly_source()))["jobs"]
+        jobs = _load_nightly_doc(expanded=True)["jobs"]
         import json
         light = json.loads((ROOT / ".github/runners.json").read_text()).get("hosted_light_jobs", {})
         unresolved = sorted(name for name, job in jobs.items() if workflow_jobs.runs_on_cells(job or {}) is None)
@@ -419,7 +436,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
     def test_publication_controls_use_declared_light_routing_without_stale_dependencies(self) -> None:
         import json
         import yaml
-        jobs = yaml.safe_load(nightly_expand(nightly_source()))["jobs"]
+        jobs = _load_nightly_doc(expanded=True)["jobs"]
         declared = json.loads((ROOT / ".github/runners.json").read_text())["hosted_light_jobs"]
         for name in PUBLICATION_POOL_JOBS:
             with self.subTest(job=name):
@@ -455,7 +472,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         record = {"CI_CLOUD_OVERFLOW_SAVED": [OVERFLOW_RECORD]}
         checked, unread = 0, set()
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            jobs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+            jobs = (_load_yaml(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
             for name, job in jobs.items():
                 job = job or {}
                 key = f"{path.name}#{name}"
@@ -495,7 +512,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
 
     def test_the_canary_takes_cmux_mac_behind_the_overflow_switch(self) -> None:
         import yaml
-        jobs = yaml.safe_load((WORKFLOWS / "nightly-next-canary.yml").read_text(encoding="utf-8"))["jobs"]
+        jobs = _load_yaml((WORKFLOWS / "nightly-next-canary.yml").read_text(encoding="utf-8"))["jobs"]
         # The one own-branch Mac label (docs/design/ci-v2.md); CI v2 R5 (#75070) folded the unset vars.CI_OVERFLOW_MAC
         # switch out, so no manaflow-ai route names Blacksmith at all.
         canary = runs_on_text(jobs["canary"], "canary")

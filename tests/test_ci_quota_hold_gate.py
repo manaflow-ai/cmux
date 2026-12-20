@@ -46,7 +46,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from test_ci_required_checks_are_bounded import context_of, load  # noqa: E402
+from test_ci_required_checks_are_bounded import _parse_workflow, context_of, load  # noqa: E402
 from test_ci_required_checks_have_no_path_filters import REQUIRED_CHECKS  # noqa: E402
 
 WORKFLOWS = ROOT / ".github/workflows"
@@ -176,7 +176,7 @@ def events(workflow: dict) -> dict:
 def draft_violations(paths: list[Path] | None = None, listed: dict[str, tuple[str, ...]] = DRAFT_SKIPPED) -> list[str]:
     paths = workflow_files() if paths is None else paths
     by_name = {path.name: path for path in paths}
-    workflows = {path: load(path) for path in paths}
+    workflows = {path: _parse_workflow(path.read_text(encoding="utf-8")) for path in paths}
     owners = {path.name for path in required_owners(workflows)}
     failures: list[str] = []
     for name in listed:
@@ -213,7 +213,7 @@ def draft_violations(paths: list[Path] | None = None, listed: dict[str, tuple[st
 def violations(paths: list[Path] | None = None, gated: dict[str, tuple[str, ...]] = HOLD_GATED) -> list[str]:
     paths = workflow_files() if paths is None else paths
     texts = {path: path.read_text(encoding="utf-8") for path in paths}
-    workflows = {path: load(path) for path in paths}
+    workflows = {path: _parse_workflow(texts[path]) for path in paths}
     by_name = {path.name: path for path in paths}
     failures: list[str] = []
 
@@ -292,7 +292,9 @@ class QuotaHoldGateTests(unittest.TestCase):
         self.assertEqual(violations(), [])
 
     def test_the_gated_workflows_produce_no_required_check(self) -> None:
-        owners = {path.name for path in required_owners({p: load(p) for p in workflow_files()})}
+        owners = {path.name for path in required_owners(
+            {p: _parse_workflow(p.read_text(encoding="utf-8")) for p in workflow_files()}
+        )}
         self.assertTrue(owners, "no workflow owns a required check; the mirror is unreadable")
         self.assertFalse(owners & {name for name, jobs in HOLD_GATED.items() if not jobs})
 

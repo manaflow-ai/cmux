@@ -52,8 +52,14 @@ def unbound_calls(name="run_bounded"):
     found = []
     for path in sorted(SCRIPTS.rglob("*.py")):
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        if name not in text and text.isascii():
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
             continue
         if module_binds(tree, name):
             continue

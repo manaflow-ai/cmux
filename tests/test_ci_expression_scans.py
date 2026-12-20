@@ -57,16 +57,52 @@ def _allowed(path: str, source: str) -> str | None:
     return next((key for key in ALLOWED if key[0] == path and source.startswith(key[1])), None)
 
 
-def _scanning_regexes_in(tree: ast.AST) -> list[tuple[int, str]]:
-    docstrings = set()
+def _scan_tree(tree: ast.AST, guards: bool) -> tuple[list[tuple[int, str]], list[int]]:
+    """Single-pass AST scan returning both scanning regexes and expression substitutions."""
+    docstrings: set[int] = set()
+    regex_hits: list[tuple[int, int, str]] = []
+    compiled: set[str] = set()
+    call_hits: list[tuple[int, str, ast.AST | None, list[ast.expr] | None]] = []
+
     for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            body = getattr(node, "body", [])
-            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+        node_type = type(node)
+        if node_type is ast.Constant:
+            val = node.value
+            if isinstance(val, str) and OPEN in val and any(GENERIC.search(body) for body in SCAN.findall(val)):
+                regex_hits.append((id(node), node.lineno, val))
+        elif node_type in (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef):
+            body = node.body
+            if body and type(body[0]) is ast.Expr and type(body[0].value) is ast.Constant:
                 docstrings.add(id(body[0].value))
-    return [(node.lineno, node.value) for node in ast.walk(tree)
-            if (isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings
-                and any(GENERIC.search(body) for body in SCAN.findall(node.value)))]
+        elif node_type is ast.Assign:
+            val = node.value
+            if (type(val) is ast.Call and type(val.func) is ast.Attribute
+                    and val.func.attr == "compile" and val.args and _holds_open(val.args[0])):
+                compiled.update(target.id for target in node.targets if type(target) is ast.Name)
+        elif node_type is ast.Call and type(node.func) is ast.Attribute:
+            name = node.func.attr
+            if name in _SUB_CALLS:
+                call_hits.append((node.lineno, "sub", node.func.value, node.args))
+            elif (guards and name == "replace" and node.args
+                  and type(node.args[0]) is ast.Constant
+                  and isinstance(node.args[0].value, str) and "${{" in node.args[0].value):
+                call_hits.append((node.lineno, "replace", None, None))
+
+    scans = [(lineno, val) for node_id, lineno, val in regex_hits if node_id not in docstrings]
+    lines: list[int] = []
+    for lineno, kind, owner, args in call_hits:
+        if kind == "replace":
+            lines.append(lineno)
+        elif type(owner) is ast.Name:
+            if owner.id == "re" and args and _holds_open(args[0]):
+                lines.append(lineno)
+            elif owner.id in compiled:
+                lines.append(lineno)
+    return scans, lines
+
+
+def _scanning_regexes_in(tree: ast.AST) -> list[tuple[int, str]]:
+    return _scan_tree(tree, guards=False)[0]
 
 
 def _scanning_regexes() -> tuple[tuple[str, int, str], ...]:
@@ -171,25 +207,7 @@ def _substitutions_in(source: str, guards: bool) -> list[int]:
 
 
 def _substitutions_in_tree(tree: ast.AST, guards: bool) -> list[int]:
-    compiled = set()
-    for node in ast.walk(tree):
-        if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
-                and isinstance(node.value.func, ast.Attribute) and node.value.func.attr == "compile"
-                and node.value.args and _holds_open(node.value.args[0])):
-            compiled.update(target.id for target in node.targets if isinstance(target, ast.Name))
-    lines = []
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
-            continue
-        owner, name = node.func.value, node.func.attr
-        if name in _SUB_CALLS and isinstance(owner, ast.Name) and owner.id == "re" and node.args and _holds_open(node.args[0]):
-            lines.append(node.lineno)
-        elif name in _SUB_CALLS and isinstance(owner, ast.Name) and owner.id in compiled:
-            lines.append(node.lineno)
-        elif guards and name == "replace" and node.args and isinstance(node.args[0], ast.Constant) \
-                and isinstance(node.args[0].value, str) and "${{" in node.args[0].value:
-            lines.append(node.lineno)
-    return lines
+    return _scan_tree(tree, guards=guards)[1]
 
 
 _EXPR_ESCAPES = (
@@ -254,8 +272,9 @@ def _scan_repository(root: Path, own_file: Path) -> tuple[tuple[tuple[str, int, 
             except (SyntaxError, UnicodeDecodeError):
                 continue
             relative = str(path.relative_to(root))
-            scans.extend((relative, line, source) for line, source in _scanning_regexes_in(tree))
-            substitutions.extend(f"{relative}:{line}" for line in _substitutions_in_tree(tree, guards=guards))
+            file_scans, file_subs = _scan_tree(tree, guards=guards)
+            scans.extend((relative, line, source) for line, source in file_scans)
+            substitutions.extend(f"{relative}:{line}" for line in file_subs)
     return tuple(scans), tuple(substitutions)
 
 
@@ -332,9 +351,9 @@ class SharedRepositoryScan(unittest.TestCase):
             self.assertEqual(fast_subs, ref_subs)
 
     def test_both_assertions_share_the_immutable_snapshot(self) -> None:
-        _repository_findings.cache_clear()
-        self.addCleanup(_repository_findings.cache_clear)
-        with mock.patch(__name__ + "._scan_repository", return_value=((), ())) as scan:
+        fresh = cache(lambda: _scan_repository(ROOT, Path(__file__)))
+        with mock.patch(__name__ + "._repository_findings", fresh), \
+                mock.patch(__name__ + "._scan_repository", return_value=((), ())) as scan:
             self.assertEqual(_scanning_regexes(), ())
             self.assertEqual(_scanning_regexes(), ())
             self.assertEqual(_regex_substitutions(), [])

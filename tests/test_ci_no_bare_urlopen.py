@@ -157,7 +157,10 @@ GITHUB_API = ("api.github.com", "GITHUB_API_URL")
 
 def deadline_http_calls(path: Path) -> list[int]:
     """The lines of PATH that call deadline_http.request (or an imported request from it)."""
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    text = path.read_text(encoding="utf-8")
+    if "deadline_http" not in text and text.isascii():
+        return []
+    tree = ast.parse(text, filename=str(path))
     return sorted(node.lineno for node in ast.walk(tree)
                   if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                   and node.func.attr == "request" and isinstance(node.func.value, ast.Name)
@@ -166,7 +169,10 @@ def deadline_http_calls(path: Path) -> list[int]:
 
 def urlopen_calls(path: Path) -> list[int]:
     """The lines of PATH that call urlopen (urllib.request.urlopen, an imported urlopen, any x.urlopen)."""
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    text = path.read_text(encoding="utf-8")
+    if "urlopen" not in text and text.isascii():
+        return []
+    tree = ast.parse(text, filename=str(path))
     lines = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
