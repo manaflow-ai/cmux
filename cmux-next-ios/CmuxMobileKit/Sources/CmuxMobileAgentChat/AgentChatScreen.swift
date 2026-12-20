@@ -1372,9 +1372,13 @@ private struct UserBubbleHold: ViewModifier {
 
     func body(content: Content) -> some View {
         if let menu {
-            content
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
-                .contextMenu { UserBubbleMenuItems(menu: menu) }
+            // The menu's rows from a snapshot (`UserBubbleMenu.reading()`): what they are worked
+            // out from, the chat's turns, changes with every token another turn streams.
+            MenuSnapshotHost(read: { menu.reading() }) { facts, _ in
+                content
+                    .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
+                    .contextMenu { UserBubbleMenuItems(menu: menu, facts: facts) }
+            }
         } else {
             content.textSelection(.enabled)
         }
@@ -1392,10 +1396,25 @@ struct UserBubbleMenu {
     var turnID: String?
     var isLast = false
     let context: ChatRowContext
+
+    /// What the menu shows beyond its text: an earlier prompt's Edit and Resend, Bookmark and
+    /// Read Aloud.
+    struct Facts: Equatable {
+        var editsEarlier = false
+        var polish: ChatPolishMenuButtons.Facts?
+    }
+
+    /// The facts as the store has them now (in the menu's snapshot reader).
+    @MainActor func reading() -> Facts {
+        guard let turnID else { return Facts() }
+        return Facts(editsEarlier: !isLast && context.canEditEarlier(turnID: turnID),
+                     polish: ChatPolishMenuButtons(store: context.store, turnID: turnID, prompt: text).reading())
+    }
 }
 
 private struct UserBubbleMenuItems: View {
     let menu: UserBubbleMenu
+    let facts: UserBubbleMenu.Facts
 
     var body: some View {
         #if DEBUG
@@ -1411,14 +1430,14 @@ private struct UserBubbleMenuItems: View {
             if let turnID = menu.turnID {
                 if menu.isLast {
                     Button(PromptMenuText.editAndResend, systemImage: "pencil") { menu.context.editAndResend(turnID: turnID) }
-                } else if menu.context.canEditEarlier(turnID: turnID) {
+                } else if facts.editsEarlier {
                     Button(PromptMenuText.editAndResend, systemImage: "pencil") { menu.context.editEarlier(turnID: turnID) }
                 }
             }
             Button(PromptMenuText.share, systemImage: "square.and.arrow.up") { ChatShare.present(menu.text) }
         }
         if let turnID = menu.turnID {
-            Section { ChatPolishMenuButtons(store: menu.context.store, turnID: turnID, prompt: menu.text) }
+            Section { ChatPolishMenuButtons(store: menu.context.store, turnID: turnID, prompt: menu.text, facts: facts.polish) }
         }
     }
 }
@@ -1672,6 +1691,12 @@ struct RetryModelChoice {
     }
 }
 
+/// What an answer's More shows beyond its turn (`AnswerActionRow`).
+struct AnswerMenuFacts: Equatable {
+    var polish: ChatPolishMenuButtons.Facts?
+    var prompt: PromptMenuButtons.Facts?
+}
+
 /// SPEC 4.4 action row: copy, share, retry, more; trailing duration.
 struct AnswerActionRow: View {
     let turn: AgentTurn
@@ -1708,24 +1733,30 @@ struct AnswerActionRow: View {
             if isLast {
                 IconAction("arrow.clockwise", label: "Retry", action: retry)
             }
-            // A card's picture draws its label (`StillMenu`).
-            StillMenu {
-                #if DEBUG
-                let _ = MenuBuildProbe.built("chat.answer.more")
-                #endif
-                Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
-                    Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
-                    Button("Retry", systemImage: "arrow.clockwise", action: retry)
-                    retryWith?.menu
-                    polish
+            // A card's picture draws its label (`StillMenu`). Its Pin, Bookmark, Read Aloud and
+            // Edit and Resend rows from a snapshot (`AnswerMenuFacts`): the chat's turns they are
+            // worked out from change with every token another turn streams.
+            let polish = polish
+            let prompt = prompt
+            MenuSnapshotHost(read: { AnswerMenuFacts(polish: polish?.reading(), prompt: prompt?.reading()) }) { facts, _ in
+                StillMenu {
+                    #if DEBUG
+                    let _ = MenuBuildProbe.built("chat.answer.more")
+                    #endif
+                    Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
+                        Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
+                        Button("Retry", systemImage: "arrow.clockwise", action: retry)
+                        retryWith?.menu
+                        polish?.with(facts.polish)
+                    }
+                    if let prompt, prompt.hasRows {
+                        Section(AgentTurn.menuTimestamp(turn.promptAt)) { prompt.with(facts.prompt ?? .init()) }
+                    }
+                } label: {
+                    IconActionLabel("ellipsis")
                 }
-                if let prompt, prompt.hasRows {
-                    Section(AgentTurn.menuTimestamp(turn.promptAt)) { prompt }
-                }
-            } label: {
-                IconActionLabel("ellipsis")
+                .accessibilityLabel("More")
             }
-            .accessibilityLabel("More")
             Spacer()
             if let duration = ToolWording().shown(turn.duration) {
                 Text(ToolWording().duration(duration)).font(.footnote.monospacedDigit()).foregroundStyle(.tertiary)

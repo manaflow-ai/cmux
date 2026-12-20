@@ -64,6 +64,18 @@ struct ChiefTranslationMenuStillTests {
                 "the indicator's menu was built \(MenuBuildProbe.count("chief.translation") - built) more times over 20 changes of the conversation")
         #expect(indicator.menu === menu, "the indicator's menu was replaced while the conversation changed")
     }
+
+    /// What the menu shows still follows the indicator: its rows are read when it opens.
+    @Test func theMenuReadsTheIndicatorWhenItOpens() async throws {
+        let (controller, window) = try await translating()
+        defer { window.isHidden = true; controller.store.stop() }
+        let built = MenuBuildProbe.count("chief.translation")
+        let titles = controller.translationIndicatorActions().compactMap { ($0 as? UIAction)?.title }
+        #expect(titles == ["Stop Translation"], "the menu lists \(titles)")
+        #expect(MenuBuildProbe.count("chief.translation") == built + 1)
+        controller.store.translations.stopTranslating()
+        #expect(controller.translationIndicatorActions().isEmpty, "a stopped translation still lists rows")
+    }
 }
 
 /// Translates every text to itself with a mark, on a phone with every language installed.

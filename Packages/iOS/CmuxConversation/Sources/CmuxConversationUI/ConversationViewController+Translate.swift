@@ -129,6 +129,11 @@ extension ConversationViewController {
         let indicator = ConversationTranslationIndicatorView()
         indicator.translatesAutoresizingMaskIntoConstraints = false
         indicator.isHidden = true
+        // Its rows are read when it opens: a menu set again on each change of the conversation (a
+        // Chief at work changes it with every typing tick and message) was rebuilt while open.
+        indicator.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+            completion(self?.translationIndicatorActions() ?? [])
+        }])
         view.insertSubview(indicator, belowSubview: composerContainer)
         NSLayoutConstraint.activate([
             // Centred on the safe band, clear of an iPhone Duo's vertical
@@ -160,25 +165,32 @@ extension ConversationViewController {
         let wasHidden = indicatorView.isHidden
         indicatorView.isHidden = indicator == nil
         if let indicator {
-            indicatorView.setTitle(ConversationTranslationText.indicatorTitle(indicator))
-            #if DEBUG
-            MenuBuildProbe.built("chief.translation")
-            #endif
-            var actions: [UIMenuElement] = []
-            if case let .waitingForDownload(source) = indicator {
-                let title = String(format: String(localized: "conversation.translate.indicator.download", defaultValue: "Download %@", bundle: .module), ConversationTranslationText.languageName(source))
-                actions.append(UIAction(title: title, image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
-                    self?.store.translations.retryAutomaticTranslation()
-                })
-            }
-            actions.append(UIAction(title: String(localized: "conversation.translate.indicator.stop", defaultValue: "Stop Translation", bundle: .module), image: UIImage(systemName: "xmark.circle")) { [weak self] _ in
-                self?.store.translations.stopTranslating()
-            })
-            indicatorView.menu = UIMenu(children: actions)
+            let title = ConversationTranslationText.indicatorTitle(indicator)
+            if indicatorView.configuration?.title != title { indicatorView.setTitle(title) }
         }
         if wasHidden != indicatorView.isHidden {
             view.setNeedsLayout()
         }
+    }
+
+    /// The indicator's menu as it is now: Download (while the language waits for its download)
+    /// and Stop Translation. Built when the menu opens, never on a change of the conversation.
+    func translationIndicatorActions() -> [UIMenuElement] {
+        #if DEBUG
+        MenuBuildProbe.built("chief.translation")
+        #endif
+        guard let indicator = store.translations.indicator else { return [] }
+        var actions: [UIMenuElement] = []
+        if case let .waitingForDownload(source) = indicator {
+            let title = String(format: String(localized: "conversation.translate.indicator.download", defaultValue: "Download %@", bundle: .module), ConversationTranslationText.languageName(source))
+            actions.append(UIAction(title: title, image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+                self?.store.translations.retryAutomaticTranslation()
+            })
+        }
+        actions.append(UIAction(title: String(localized: "conversation.translate.indicator.stop", defaultValue: "Stop Translation", bundle: .module), image: UIImage(systemName: "xmark.circle")) { [weak self] _ in
+            self?.store.translations.stopTranslating()
+        })
+        return actions
     }
 
     // MARK: Long-press menu

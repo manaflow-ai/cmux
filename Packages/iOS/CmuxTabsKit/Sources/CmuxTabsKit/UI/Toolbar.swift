@@ -213,6 +213,8 @@ struct TabsToolbar: View {
     @GestureState private var swipeDown = false
     @State private var progressShown: CGFloat = 0
     @State private var progressOpacity: Double = 0
+    /// The history controls' taps and menu rows, kept for the toolbar's life (``TabsHistoryMenu``).
+    @State private var historyActions = MenuActions<TabsHistoryChoice>()
     @Environment(\.tabsKitTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.tabsKitLeadingCorner) private var leadingCorner
@@ -252,6 +254,7 @@ struct TabsToolbar: View {
     private var bandWidth: CGFloat { ToolbarLayout.bandSize(size, safeLeading: safeLeading, safeTrailing: safeTrailing).width }
 
     var body: some View {
+        let _ = setHistoryActions()
         let m = theme.metrics
         let layout = ToolbarLayout.make(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                                         editing: chrome.editing, splitBack: splitBack, labelWidth: labelWidth,
@@ -449,17 +452,13 @@ struct TabsToolbar: View {
     @ViewBuilder private func pageArrows(height: CGFloat, each: CGFloat, back: String, forward: String, size: CGFloat) -> some View {
         let pc = pageControls
         HStack(spacing: 0) {
-            historyControl(.back, action: onPageBack) {
-                Image(systemName: back).font(.system(size: size, weight: .semibold))
-                    .frame(width: each, height: height).contentShape(.rect)
-            }
+            historyControl(.back, step: .pageBack,
+                           glyph: TabsHistoryGlyph(systemName: back, size: size, weight: .semibold, width: each, height: height))
             .disabled(!pc.backEnabled)
             .tabsKitHistoryGlyph(enabled: pc.backEnabled)
             .accessibilityLabel("Page Back")
-            historyControl(.forward, action: onForward) {
-                Image(systemName: forward).font(.system(size: size, weight: .semibold))
-                    .frame(width: each, height: height).contentShape(.rect)
-            }
+            historyControl(.forward, step: .forward,
+                           glyph: TabsHistoryGlyph(systemName: forward, size: size, weight: .semibold, width: each, height: height))
             .disabled(!pc.forwardEnabled)
             .tabsKitHistoryGlyph(enabled: pc.forwardEnabled)
             .accessibilityLabel("Page Forward")
@@ -495,11 +494,8 @@ struct TabsToolbar: View {
         let control = theme.metrics.control
         let half = splitBack ? r.width / 2 : control
         ZStack(alignment: .leading) {
-            historyControl(.back, action: onBack) {
-                Image(systemName: "chevron.left").font(.system(size: 19, weight: .medium))
-                    .frame(width: half, height: r.height)
-                    .contentShape(.rect)
-            }
+            historyControl(.back, step: .back,
+                           glyph: TabsHistoryGlyph(systemName: "chevron.left", size: 19, weight: .medium, width: half, height: r.height))
             .disabled(!canBack)
             .tabsKitHistoryGlyph(enabled: canBack)
             .frame(width: half, height: r.height)
@@ -513,12 +509,10 @@ struct TabsToolbar: View {
                 // stayed in the accessibility tree as a stray "Forward".
                 HStack(spacing: 0) {
                     Spacer(minLength: 0).frame(width: half)
-                    historyControl(.forward, action: onForward) {
-                        Image(systemName: "chevron.right").font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(theme.colors.label)
-                            .frame(width: max(1, r.width - half), height: r.height)
-                            .contentShape(.rect)
-                    }
+                    historyControl(.forward, step: .forward,
+                                   glyph: TabsHistoryGlyph(systemName: "chevron.right", size: 19, weight: .medium,
+                                                           width: max(1, r.width - half), height: r.height))
+                        .foregroundStyle(theme.colors.label)
                     .accessibilityLabel("Forward")
                 }
                 .transition(.opacity.combined(with: .offset(x: control / 2 - r.width / 2)))
@@ -533,29 +527,28 @@ struct TabsToolbar: View {
     }
 
     /// A back or forward button; with history menus, a menu whose tap is
-    /// the step and whose long press lists the history.
-    @ViewBuilder private func historyControl<Label: View>(_ direction: TabsKitHistoryDirection, action: @escaping () -> Void,
-                                                         @ViewBuilder label: () -> Label) -> some View {
+    /// the step and whose long press lists the history (``TabsHistoryMenu``, its own view of plain
+    /// values: this toolbar runs again with every run of the tab view, which reads every tab).
+    @ViewBuilder private func historyControl(_ direction: TabsKitHistoryDirection, step: TabsHistoryStep,
+                                             glyph: TabsHistoryGlyph) -> some View {
         if let history {
-            Menu {
-                #if DEBUG
-                let _ = MenuBuildProbe.built("tabs.history")
-                #endif
-                ForEach(history(direction)) { item in
-                    Button { onHistoryItem(item) } label: {
-                        Text(item.title)
-                        if !item.subtitle.isEmpty { Text(item.subtitle) }
-                    }
-                }
-            } label: {
-                label()
-            } primaryAction: {
-                action()
-            }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
+            TabsHistoryMenu(direction: direction, step: step, items: history(direction), glyph: glyph, actions: historyActions)
+                .equatable()
         } else {
-            Button(action: action, label: label)
+            Button { historyActions(.step(step)) } label: { glyph }
+        }
+    }
+
+    /// What a history control's tap and its menu's rows do (``historyActions``), set on each run.
+    private func setHistoryActions() {
+        let onBack = onBack, onPageBack = onPageBack, onForward = onForward, onHistoryItem = onHistoryItem
+        historyActions.run = { choice in
+            switch choice {
+            case .step(.back): onBack()
+            case .step(.pageBack): onPageBack()
+            case .step(.forward): onForward()
+            case .item(let item): onHistoryItem(item)
+            }
         }
     }
 
@@ -984,6 +977,64 @@ struct AddressField: UIViewRepresentable {
             parent.onGo(f.text ?? "")
             return false
         }
+    }
+}
+/// Which step a history control takes on a tap.
+enum TabsHistoryStep: Hashable { case back, pageBack, forward }
+
+/// A history control's tap (its step) or a row of its menu.
+enum TabsHistoryChoice { case step(TabsHistoryStep), item(TabsKitHistoryItem) }
+
+/// A back or forward glyph, as plain values (a history menu's label).
+struct TabsHistoryGlyph: View, Equatable {
+    let systemName: String
+    let size: CGFloat
+    let weight: Font.Weight
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        Image(systemName: systemName).font(.system(size: size, weight: weight))
+            .frame(width: width, height: height)
+            .contentShape(.rect)
+    }
+}
+
+/// A page's back or forward with its history on a long press: a menu whose tap is the step. Its
+/// fields are plain values and a kept `MenuActions`, so the toolbar's runs for other tabs' titles
+/// and loads skip it and an open history menu holds still (cmux-next-ios/CLAUDE.md, "Menus that
+/// hold still").
+struct TabsHistoryMenu: View, Equatable {
+    let direction: TabsKitHistoryDirection
+    let step: TabsHistoryStep
+    let items: [TabsKitHistoryItem]
+    let glyph: TabsHistoryGlyph
+    let actions: MenuActions<TabsHistoryChoice>
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.direction == b.direction && a.step == b.step && a.items == b.items && a.glyph == b.glyph && a.actions === b.actions
+    }
+
+    var body: some View {
+        let actions = actions
+        let step = step
+        Menu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("tabs.history")
+            #endif
+            ForEach(items) { item in
+                Button { actions(.item(item)) } label: {
+                    Text(item.title)
+                    if !item.subtitle.isEmpty { Text(item.subtitle) }
+                }
+            }
+        } label: {
+            glyph
+        } primaryAction: {
+            actions(.step(step))
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
     }
 }
 #endif
