@@ -168,6 +168,10 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   does not fit is dropped and counted in a `cmux: output dropped lines=<n> bytes=<b>` line; the app makes one at
   launch (`AppEnvironment.output`) and hands it to what writes lines; the quit awaits what is queued as its last
   step, `output`, for at most 250 ms, holding no thread)
+- A wired iPhone's live screen: `com.cmuxterm.next.iphone-live` (IPhoneLiveStream, userInitiated, serial: one per
+  shown phone pane; reads the Computer Use worker's loopback frame connection and fills pooled pixel buffers; it
+  blocks only on that socket's reads, never the main thread, which gets only the newest frame (a frame that arrives
+  while one waits replaces it); it ends when the pane hides or the worker closes the connection)
 - Main and frame: `cmux-next main-thread watchdog`, `cmux-next quit deadline`, `cmux-next crash deadline`
 - Hang reports: `com.cmuxterm.app.next.hang-resolve` (HangReportCollector's stack resolution, utility, serial:
   started by a user-data-or source the main thread signals at a sampled stall's end, no allocation on main; it

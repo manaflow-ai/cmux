@@ -79,7 +79,7 @@ final class IPhoneLiveFrameReader: Sendable {
         var end: (@MainActor @Sendable () -> Void)?
     }
 
-    let queue = DispatchQueue(label: "com.cmuxterm.next.iphone-live", qos: .userInteractive)
+    let queue = DispatchQueue(label: "com.cmuxterm.next.iphone-live", qos: .userInitiated)
     private let state = Mutex(State())
 
     var deliver: (@MainActor @Sendable () -> Void)? {
