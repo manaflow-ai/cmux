@@ -507,13 +507,13 @@ impl Brain {
                 .filter(|id| *id != cmux_chief::rules::USER_LOCAL);
             // `from`, `images`, `files`, `remote`: content-free flags for
             // product analytics (analytics/catalog.rs).
-            let from = message_from(summary, &message);
+            let sender = self.settings.membership.agent_sender(summary, &message);
+            let from = message_from(summary, &message, sender.is_some());
             self.trace.emit(
                 "usage.message",
                 serde_json::json!({"id": message.id, "person": person, "from": from,
                     "images": has_images, "files": has_files, "remote": remote.is_some(), "side": false}),
             );
-            let sender = self.settings.membership.agent_sender(summary, &message);
             let relay = sender
                 .as_ref()
                 .filter(|s| self.chief.trusts_agent(&s.name))
@@ -726,7 +726,11 @@ impl Brain {
 pub(super) fn message_from(
     summary: &cmux_conversation::Summary,
     message: &cmux_conversation::Message,
+    agent: bool,
 ) -> &'static str {
+    if agent {
+        return "agent";
+    }
     match summary
         .participants
         .iter()

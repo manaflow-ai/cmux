@@ -120,6 +120,23 @@ pub(super) fn who(summary: Option<&Summary>, id: &str, me: &str) -> String {
         .unwrap_or_else(|| id.to_owned())
 }
 
+/// The daemon records CLI sends under the posting owner's participant.
+/// Use the verified message origin for transcripts and quoted replies.
+pub(super) fn message_who(
+    summary: Option<&Summary>,
+    message: &Message,
+    me: &str,
+    owner: &str,
+) -> String {
+    if message.author != me
+        && let Some(sender) =
+            summary.and_then(|s| cmux_chief::rules::agent_sender_as(s, message, owner))
+    {
+        return format!("{} (agent)", sender.name);
+    }
+    who(summary, &message.author, me)
+}
+
 fn bytes(n: u64) -> String {
     match n {
         n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / (1 << 20) as f64),
@@ -213,6 +230,7 @@ pub fn render(
     message: &Message,
     summary: Option<&Summary>,
     me: &str,
+    owner: &str,
     line: Option<u64>,
     seq_of: &dyn Fn(&str) -> Option<u64>,
 ) -> String {
@@ -220,7 +238,7 @@ pub fn render(
         "#{} {} {}",
         message.seq,
         message.created_at,
-        who(summary, &message.author, me)
+        message_who(summary, message, me, owner)
     );
     let mut flags: Vec<String> = Vec::new();
     if let Some(line) = line {
@@ -327,7 +345,14 @@ impl Brain {
             .iter()
             .map(|m| {
                 let line = self.chat.logged_id(&format!("{conversation}#{}", m.seq));
-                render(m, summary.as_ref(), &me, line, &seq_of)
+                render(
+                    m,
+                    summary.as_ref(),
+                    &me,
+                    &self.settings.membership.owner,
+                    line,
+                    &seq_of,
+                )
             })
             .collect();
         // Over the cap: the newest messages stay.
@@ -477,7 +502,7 @@ mod tests {
         // The message as the daemon stored it (seq 1745, 2026-10-21 21:20 PDT).
         let stored: Message = serde_json::from_str(r#"{"id":"msg_01M5GXDBBEC5E52K5YJWJGNCWT","conversation":"conv_01M48Z7KT7N1A0EVSVXCZB5HZW","seq":1745,"client_msg_id":"turn:optchat:9041:202610212119084400700","author":"agent_mux","parts":[{"type":"work","session":"optchat-2e448bc2-9041","status":"done"}],"reply_to":{"message_id":"msg_01M5GHEZVBKM5Y91MHWZ317V50","part_index":0},"answers":["msg_01M5GXB40HZ122JBD2E6H3Q2V5","msg_01M5GHEZVBKM5Y91MHWZ317V50"],"thread_root":"msg_01M5GHEZVBKM5Y91MHWZ317V50","created_at":"2026-10-22T04:20:21.486Z","reactions":[]}"#).unwrap();
         let seq_of = |id: &str| (id == "msg_01M5GHEZVBKM5Y91MHWZ317V50").then_some(1700);
-        let out = render(&stored, None, "agent_mux", None, &seq_of);
+        let out = render(&stored, None, "agent_mux", "user_local", None, &seq_of);
         assert!(
             out.starts_with("#1745 2026-10-22T04:20:21.486Z Chief ["),
             "{out}"

@@ -328,25 +328,71 @@ fn legacy_cli_key(id: &str) -> bool {
         .is_some_and(|n| n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// A sender key is authoritative only after the caller verifies the
+/// posting participant. Legacy labels can restrict access, never grant
+/// access to the session named in free text.
+pub fn of_message(message: &crate::Message) -> Option<AgentSender> {
+    let id = &message.client_msg_id;
+    if let Some(sender) = of_client_msg_id(id) {
+        return Some(sender);
+    }
+    if !legacy_cli_key(id) {
+        return None;
+    }
+    let parts = &message.parts;
+    if legacy_inbox_parts(id, parts)
+        || (message.thread_root.is_some()
+            && message.reply_to.is_some()
+            && (parts
+                .iter()
+                .find_map(|p| match p {
+                    crate::Part::Text { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+                .is_some_and(thread_label)
+                || legacy_excerpt(parts).is_some_and(thread_label)))
+    {
+        return AgentSender::new("acpmux", None, None);
+    }
+    None
+}
+
+fn thread_label(text: &str) -> bool {
+    let Some((label, _)) = text.strip_prefix("[from ").and_then(|s| s.split_once("] ")) else {
+        return false;
+    };
+    let (app, persona) =
+        label.split_once(PERSONA_SEPARATOR).map_or((label, None), |(a, b)| (a, Some(b)));
+    display_label(app, persona).as_deref() == Some(label)
+        || (label.len() <= MAX_NAME && label.chars().all(keep) && label.chars().any(|c| c != '-'))
+}
+
 /// A previously spilled notice has a text attachment and the owner's
 /// generated preview. Match the attachment, header and the start of the
 /// first fenced excerpt, never a mention elsewhere in an owner paste.
 pub fn legacy_inbox_parts(id: &str, parts: &[crate::Part]) -> bool {
+    if let [crate::Part::Text { text, .. }] = parts {
+        return legacy_inbox(id, text);
+    }
+    legacy_cli_key(id) && legacy_excerpt(parts).is_some_and(|body| notice(body, true))
+}
+
+fn legacy_excerpt(parts: &[crate::Part]) -> Option<&str> {
     use crate::Part;
     match parts {
-        [Part::Text { text, .. }] => legacy_inbox(id, text),
-        [Part::Attachment { hash, name, mime_type, byte_count, .. }, Part::Text { text, .. }]
-            if mime_type == "text/plain"
-                && *byte_count > crate::MAX_TEXT_BYTES as u64
-                && hash.len() == 64
-                && hash.bytes().all(|c| c.is_ascii_hexdigit())
-                && hash
-                    .get(..12)
-                    .is_some_and(|prefix| *name == format!("message-{prefix}.txt")) =>
+        [
+            ..,
+            Part::Attachment { hash, name, mime_type, byte_count, .. },
+            Part::Text { text, .. },
+        ] if mime_type == "text/plain"
+            && *byte_count > crate::MAX_TEXT_BYTES as u64
+            && hash.len() == 64
+            && hash.bytes().all(|c| c.is_ascii_hexdigit())
+            && hash.get(..12).is_some_and(|prefix| *name == format!("message-{prefix}.txt")) =>
         {
-            legacy_cli_key(id) && spill_excerpt(text, name).is_some_and(|body| notice(body, true))
+            spill_excerpt(text, name)
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -354,7 +400,20 @@ pub fn legacy_inbox_parts(id: &str, parts: &[crate::Part]) -> bool {
 /// metadata. This check can restrict a replay, never identify a sender
 /// or grant access to a named session.
 pub fn logged_inbox_notice(text: &str) -> bool {
-    if is_inbox_notice(text) {
+    // Before recovery the side conversation and reply labels were
+    // attached to the actual words. Peel at most one of each.
+    let text = text
+        .strip_prefix("[in conv ")
+        .and_then(|s| s.split_once("] "))
+        .filter(|(h, _)| h.ends_with('"') && !h.contains(['[', '\n', '\r']))
+        .map_or(text, |(_, body)| body);
+    let reply = text
+        .strip_prefix("[replying to ")
+        .and_then(|s| s.split_once("]\n"))
+        .filter(|(h, _)| !h.contains(['[', '\n', '\r']))
+        .map(|(_, body)| body);
+    let text = reply.unwrap_or(text);
+    if is_inbox_notice(text) || (reply.is_some() && thread_label(text)) {
         return true;
     }
     let Some(name) = text
@@ -365,7 +424,8 @@ pub fn logged_inbox_notice(text: &str) -> bool {
     else {
         return false;
     };
-    spill_excerpt(text, name).is_some_and(|body| notice(body, true))
+    spill_excerpt(text, name)
+        .is_some_and(|body| notice(body, true) || (reply.is_some() && thread_label(body)))
 }
 
 fn spill_excerpt<'a>(text: &'a str, name: &str) -> Option<&'a str> {

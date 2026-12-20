@@ -516,7 +516,9 @@ impl Session {
         }
         let key = match &self.sender {
             Some(sender) => sender.client_msg_id(&uuid::Uuid::new_v4().simple().to_string()),
-            None => link::new_message_id(),
+            // Old CLI relays and people shared cli-<uuid>. Give a fresh
+            // owner paste an unambiguous key even after attachment spill.
+            None => format!("cli-person-{}", uuid::Uuid::new_v4().simple()),
         };
         (key, parts)
     }

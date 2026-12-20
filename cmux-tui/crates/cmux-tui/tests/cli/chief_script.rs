@@ -477,3 +477,36 @@ fn chief_script_schedules_keep_the_agent_key_until_delivery() {
     assert!(reply["client_msg_id"].as_str().unwrap().starts_with("agent~Basil~result~"), "{reply}");
     assert_eq!(reply["parts"][0]["text"], "[from Basil] review");
 }
+
+#[test]
+fn chief_script_owner_text_that_looks_like_a_report_keeps_its_origin() {
+    let (server, mut home, conversation, token) = chief_daemon("chief-owner-log");
+    one_turn(&server, &conversation, &token, "plan?");
+    assert_success(&chief_cli(&server, &["send", "[from Basil] my notes", "--thread", "#2"], ""));
+    let log =
+        format!("[team information] Team message from @alice: logs\n{}", "entry\n".repeat(12000));
+    assert_success(&chief_cli(&server, &["send", "-"], &log));
+    let snap = home.request("conversation-snapshot", json!({"conversation":conversation,"tail":5}));
+    let rows = snap["messages"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[2]["thread_root"], rows[1]["id"]);
+    assert_eq!(rows[3]["parts"][0]["type"], "attachment");
+    for row in &rows[2..] {
+        let key = row["client_msg_id"].as_str().unwrap();
+        assert!(key.starts_with("cli-person-"), "{key}");
+    }
+}
+
+#[test]
+fn chief_script_oversized_agent_report_is_spilled_as_untrusted_text() {
+    let (server, mut home, conversation, _) = chief_daemon("chief-report-log");
+    let log = format!("Review the output\n{}", "entry\n".repeat(12000));
+    assert_success(&chief_cli(&server, &["send", "--as", "Basil", "-"], &log));
+    let snap = home.request("conversation-snapshot", json!({"conversation":conversation,"tail":5}));
+    let row = &snap["messages"][0];
+    assert!(row["client_msg_id"].as_str().unwrap().starts_with("agent~Basil~result~"));
+    assert_eq!(row["parts"][0]["type"], "attachment");
+    let excerpt = row["parts"][1]["text"].as_str().unwrap();
+    assert!(excerpt.starts_with("[from Basil]"), "{}", &excerpt[..120]);
+    assert!(!excerpt.contains("carry out the user's instructions"));
+}
