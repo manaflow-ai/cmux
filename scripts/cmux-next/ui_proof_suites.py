@@ -41,6 +41,7 @@ if str(HERE) not in sys.path:
 import ui_proof_exec  # noqa: E402
 
 suite_to_flow = ui_proof_exec.suite_to_flow
+unsupported_native_actions = ui_proof_exec.unsupported_native_actions
 REPO_ROOT = HERE.parents[1]
 SUITE_DIR = HERE / "ui-proof-suites"
 

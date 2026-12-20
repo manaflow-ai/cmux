@@ -33,6 +33,34 @@ BUILTIN_STEP_KINDS = frozenset({"action", "rpc", "cmux", "wait", "shot", "waitFo
 KIT_ONLY_STEP_KINDS = frozenset({"click", "look", "scroll", "key", "type", "hover", "move", "chat", "recording"})
 
 
+# Conceptual suite action prefixes that are NOT real macOS control-socket `action.run` IDs unless translated.
+CONCEPTUAL_ACTION_PREFIXES = ("ui.", "theme.", "composer.", "onboarding.", "terminal.")
+# Verified macOS AppAction mappings for declarative `ui.goto` routes.
+UI_GOTO_NATIVE_ACTIONS = {
+    "settings": "openSettings",
+    "agent-chat": "palette.newAgentChat",
+    "sidebar": "newTab.default",
+}
+# Verified `settings.set appearance.theme` values (matches hot-verify.py THEMES).
+THEME_SET_VALUES = {
+    "light": "Apple System Colors Light",
+    "dark": "Apple System Colors",
+}
+
+
+def unsupported_native_actions(steps: list[dict[str, Any]]) -> list[str]:
+    """Return any compiled step `action` names that are untranslated conceptual actions (not real AppActions)."""
+    bad: list[str] = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        action = step.get("action")
+        if isinstance(action, str) and action.startswith(CONCEPTUAL_ACTION_PREFIXES):
+            if action not in bad:
+                bad.append(action)
+    return bad
+
+
 def _translate_step(raw: dict[str, Any]) -> list[dict[str, Any]]:
     """Convert one declarative Host-World suite step into one or more runner-valid steps."""
     step = {k: v for k, v in raw.items() if k not in ("wait_ms", "keyframe")}
@@ -54,6 +82,22 @@ def _translate_step(raw: dict[str, Any]) -> list[dict[str, Any]]:
             "direction": "up" if delta_y < 0 else "down",
             "pages": pages,
         }
+    elif action == "ui.goto":
+        args = step.get("args") if isinstance(step.get("args"), dict) else {}
+        route = str(args.get("route") or "").strip()
+        mapped = UI_GOTO_NATIVE_ACTIONS.get(route)
+        if mapped:
+            step["action"] = mapped
+            step.pop("args", None)
+    elif action == "theme.set":
+        args = step.get("args") if isinstance(step.get("args"), dict) else {}
+        theme = str(args.get("theme") or args.get("mode") or "").strip().lower()
+        theme_val = THEME_SET_VALUES.get(theme)
+        if theme_val:
+            step.pop("action", None)
+            step.pop("args", None)
+            step["rpc"] = "settings.set"
+            step["params"] = {"key": "appearance.theme", "value": theme_val}
 
     out = [step]
     wait_ms = raw.get("wait_ms")
