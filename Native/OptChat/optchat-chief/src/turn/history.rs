@@ -72,15 +72,20 @@ impl Pending {
 
     pub(super) fn changes(self, session: &str, fold: &TurnFold) -> Vec<optchat_host::StateWrite> {
         let mut writes = Vec::new();
-        if fold.sealed_retry_failure() {
-            let diagnostic = fold
-                .ended()
-                .and_then(|e| e.error.as_deref())
-                .map(super::recovery_notice);
-            writes.push((
-                crate::state::pi_failed_key(session),
-                Some(diagnostic.unwrap_or_else(|| "1".into())),
-            ));
+        if fold.sealed_retry() {
+            let error = fold.ended().and_then(|e| e.error.as_deref());
+            let result = if let Some(error) = error {
+                Some(super::recovery_notice(error))
+            } else if fold.retry_failure().is_some() {
+                Some("1".into())
+            } else {
+                fold.final_text()
+                    .filter(|text| !text.trim().is_empty() && !crate::membership::is_no_reply(text))
+                    .map(|text| format!("answer:{text}"))
+            };
+            if result.is_some() {
+                writes.push((crate::state::pi_failed_key(session), result));
+            }
         }
         if fold.profile_revision() > self.profile_revision {
             writes.push(fold.profile_write(session));

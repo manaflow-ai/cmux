@@ -205,6 +205,10 @@ pub struct HostState {
     /// answers it too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carry_answers: Vec<String>,
+    /// A replacement turn inherits the strictest policy of the
+    /// requests it explicitly continues, even across a restart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub carry_requires_approval: bool,
     /// The Chief conversation's person messages that no posted reply has
     /// answered yet (brain/reply_ledger.rs, user 2026-10-21: "the Chief never
     /// forgets to respond"). Kept across restarts; a message leaves only when
@@ -1725,6 +1729,9 @@ pub struct Awaiting {
     /// require another notice, but never another execution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_notice: Option<String>,
+    /// Stable for delivery retries, distinct for a new explicit Retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_key: Option<String>,
     /// One delivery retry is allowed before waiting for new owner
     /// activity. A rejected notice cannot become a new prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

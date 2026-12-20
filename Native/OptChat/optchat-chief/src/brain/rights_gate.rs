@@ -480,11 +480,21 @@ impl Brain {
 
     /// The people of a turn about to run `items`: the persons behind its
     /// messages, plus [`UNKNOWN`] for a gated item no message names.
-    pub(super) fn begin_turn_people(&mut self, items: &[super::Queued], key: &str) {
+    pub(super) fn begin_turn_people(
+        &mut self,
+        items: &[super::Queued],
+        key: &str,
+        carried_floor: bool,
+    ) {
         let Some(ctx) = self.rights.as_mut() else {
             return;
         };
         ctx.turn_people.clear();
+        if carried_floor {
+            // The carried author may have left the in-memory map.
+            // Preserve the restrictive principal across replacement.
+            ctx.turn_people.push(UNKNOWN.to_owned());
+        }
         ctx.turn_key = Some(key.to_owned());
         self.add_turn_people(items);
         self.forget_authors(items);

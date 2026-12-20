@@ -347,6 +347,26 @@ fn a_reply_whose_card_the_owner_refuses_goes_again_as_its_text() {
         sends[0].0, sends[1].0,
         "a new key: the refused one is spent"
     );
+    let records = h.owner.lock().unwrap();
+    let ids: Vec<_> = records
+        .ops
+        .iter()
+        .filter_map(|(key, op)| match op {
+            Op::MessageSend {
+                answers,
+                answers_pending,
+                reply_to,
+                ..
+            } if key.starts_with("turn:") => Some((answers, answers_pending, reply_to)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(!ids[0].0.is_empty());
+    assert_eq!(
+        ids[0], ids[1],
+        "a refused card cannot drop thread and answer ids"
+    );
 }
 
 #[test]

@@ -336,6 +336,36 @@ fn ending_the_service_recovers_only_the_unfinished_receipt() {
 }
 
 #[test]
+fn a_missing_idle_receipt_cannot_block_delivery_of_the_diagnostic() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    h.agents.inner.lock().unwrap().events_error = Some("daemon has not loaded the receipt".into());
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("agent_budget".into()));
+    h.say("user_local", "use the command once");
+    wait_for_outcome(&mut h);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Some(at) = h.brain.next_timer() {
+        assert!(at <= deadline, "an idle receipt cannot pin Home");
+        std::thread::sleep(at.saturating_duration_since(Instant::now()));
+        h.brain.on_timer();
+    }
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    let owner = h.owner.lock().unwrap();
+    assert_eq!(owner.messages.len(), 2, "{:?}", owner.sends());
+    assert!(owner.sends().last().unwrap().1.contains("confirm"));
+    assert!(h.brain.awaiting_replies().is_empty());
+}
+
+#[test]
 fn an_idle_receipt_can_be_recovered_after_a_new_owner_question() {
     let mut h = Harness::new(default_script());
     h.connect();

@@ -769,6 +769,12 @@ fn a_pi_retry_progress_page_cannot_seal_an_answer_while_the_agent_is_busy() {
     h.settle();
     let posts = h.owner.lock().unwrap().sends();
     assert!(
+        h.agents.inner.lock().unwrap().prompt_sessions.is_empty(),
+        "reissued a published ticket: {posts:?}"
+    );
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].1, "Succeeded on retry.");
+    assert!(
         !posts.iter().any(|(_, s)| s.contains("no answer")),
         "{posts:?}"
     );

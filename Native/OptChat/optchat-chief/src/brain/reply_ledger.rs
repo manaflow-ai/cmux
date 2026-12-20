@@ -91,10 +91,11 @@ impl Brain {
 
     /// Record a terminal diagnostic separately from execution retries.
     /// Posting can be refused after the originating session was dropped.
-    pub(super) fn retain_notice(&mut self, answers: &[String], notice: &str) {
+    pub(super) fn retain_notice(&mut self, answers: &[String], notice: &str, key: &str) {
         for a in &mut self.state.awaiting {
             if answers.contains(&a.id) && a.final_notice.is_none() {
                 a.final_notice = Some(notice.to_owned());
+                a.notice_key = Some(key.to_owned());
             }
         }
         self.rearm_reply_checks();
@@ -286,11 +287,12 @@ impl Brain {
             }
             // An adopted command still owns this request. Do not
             // enqueue a competing retry or count the wait as a failure.
-            if self
-                .state
-                .orphan_replies
-                .values()
-                .any(|r| r.answers.contains(&a.id))
+            if a.final_notice.is_none()
+                && self
+                    .state
+                    .orphan_replies
+                    .values()
+                    .any(|r| r.answers.contains(&a.id))
             {
                 a.due_ms = Some(now.saturating_add(first.as_millis() as u64));
                 continue;
@@ -316,8 +318,24 @@ impl Brain {
             .map(|a| a.id.clone())
             .collect();
         self.state.awaiting.retain(|a| !failed_ids.contains(&a.id));
+        // A turn can answer more than one message. One accepted post
+        // finishes the group, retaining its idempotency key even when
+        // delivery takes several attempts.
+        let mut sent = std::collections::HashSet::new();
         for a in &failed {
-            self.post_reply_failure(a);
+            if let Some(key) = &a.notice_key
+                && !sent.insert(key)
+            {
+                continue;
+            }
+            let answers = failed
+                .iter()
+                .filter(|b| {
+                    b.id == a.id || (a.notice_key.is_some() && b.notice_key == a.notice_key)
+                })
+                .map(|b| b.id.clone())
+                .collect();
+            self.post_reply_failure(a, answers);
         }
         if !retry.is_empty() {
             let text = self.nudge_text(&retry);
@@ -379,9 +397,9 @@ impl Brain {
     }
 
     /// Posts the failure note for `a`, out of retries, in its thread.
-    fn post_reply_failure(&mut self, a: &Awaiting) {
+    fn post_reply_failure(&mut self, a: &Awaiting, answers: Vec<String>) {
         // Its failure note answers it: no later turn carries it on.
-        self.state.carry_answers.retain(|id| id != &a.id);
+        self.state.carry_answers.retain(|id| !answers.contains(id));
         let Some(conversation) = self.state.conversation.clone() else {
             return;
         };
@@ -394,13 +412,11 @@ impl Brain {
             "message {} got no reply after {} retries ({why}); posting the failure note",
             a.id, a.tries
         ));
-        let mut entry = super::answer_entry(
-            conversation,
-            &format!("no-reply-{}", a.id),
-            &text,
-            vec![a.id.clone()],
-            Vec::new(),
-        );
+        let key = match &a.notice_key {
+            Some(origin) => format!("delivery-{origin}"),
+            None => format!("no-reply-{}", a.id),
+        };
+        let mut entry = super::answer_entry(conversation, &key, &text, answers, Vec::new());
         if let Op::MessageSend { reply_to, .. } = &mut entry.op {
             *reply_to = Some(cmux_conversation::PartRef {
                 message_id: a.id.clone(),

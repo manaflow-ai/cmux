@@ -1976,7 +1976,19 @@ fn kept_report_on_final_page(restart_before_registration: bool) {
     next.agents.inner.lock().unwrap().events = log;
     next.connect();
     reported(&mut next, "One early report.");
-    next.settle_posts();
+    // Registration can race a scheduled orphan retry. The production
+    // loop services that timer even when the brain has not gone idle.
+    // Wait for both the input queue and the timers, with a single
+    // bound even if a bug re-arms a timer indefinitely.
+    let deadline = std::time::Instant::now() + Duration::from_secs(6);
+    while !next.brain.is_idle() || next.brain.next_timer().is_some() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "restart did not settle"
+        );
+        tick(&mut next);
+    }
+    assert!(next.brain.is_idle());
     assert_eq!(posted(&next, "One early report."), 1);
     assert_eq!(logged(&next, "talk", "One early report.").len(), 0);
 }

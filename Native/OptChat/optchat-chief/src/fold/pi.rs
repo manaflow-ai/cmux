@@ -10,6 +10,7 @@ pub(super) struct Retry {
     pub(super) after: Option<u64>,
     open: bool,
     awaiting_answer: bool,
+    pub(super) sealed: bool,
 }
 
 impl Retry {
@@ -38,16 +39,12 @@ impl Retry {
         }
         if anonymous && self.open && text == "Retry finished, resuming." {
             self.open = false;
-            if !self.awaiting_answer {
-                self.after = None;
-            }
+            // Keep the receipt cursor until the terminal record, even
+            // if the next answer and its end arrive on different pages.
             return true;
         }
         if !text.trim().is_empty() {
             self.awaiting_answer = false;
-            if !self.open {
-                self.after = None;
-            }
         }
         false
     }

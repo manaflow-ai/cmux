@@ -2024,3 +2024,29 @@ fn a_reconnected_permission(reissued: bool) {
     ]);
     finish(&mut h);
 }
+
+#[test]
+fn a_teammates_watchdog_retry_keeps_the_floor_on_unsupported_owner_steer() {
+    let mut h = shared(Box::new(|turn, _| {
+        let text = if turn == 0 { "NO_REPLY" } else { "again" };
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":text}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+        ]
+    }));
+    deliver_mention(&mut h, TEAMMATE, "run this from a teammate");
+    h.settle_posts();
+    assert_eq!(policy(&h, 0), "ask");
+    h.agents.hold(true);
+    h.brain.fire_reply_checks_at(u64::MAX / 3);
+    h.step_to_prompts(2);
+    assert_eq!(policy(&h, 1), "ask");
+    deliver_mention(&mut h, "user_local", "add the date");
+    finish(&mut h);
+    assert_eq!(h.brain.state().last_answers, vec!["msg_1", "msg_2"]);
+    assert_eq!(policy(&h, 2), "ask");
+}

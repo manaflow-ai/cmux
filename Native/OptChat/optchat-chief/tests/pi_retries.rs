@@ -325,6 +325,18 @@ fn pi_queue_and_ui_progress_cannot_hide_retry_exhaustion() {
 
 #[test]
 fn a_refused_live_pi_failure_after_a_tool_cannot_launch_another_prompt() {
+    refused_after_a_tool(exhausted(), "no answer");
+}
+
+#[test]
+fn a_refused_live_pi_answer_after_a_tool_cannot_launch_another_prompt() {
+    refused_after_a_tool(
+        vec![chunk(START), chunk(END), chunk("Published ticket IVY-704")],
+        "Published ticket IVY-704",
+    );
+}
+
+fn refused_after_a_tool(tail: Vec<Value>, expected: &str) {
     let mut events = vec![
         update(
             "tool_call",
@@ -335,7 +347,7 @@ fn a_refused_live_pi_failure_after_a_tool_cannot_launch_another_prompt() {
             json!({"toolCallId":"x","status":"completed","rawOutput":{"exit_code":0}}),
         ),
     ];
-    events.extend(exhausted());
+    events.extend(tail);
     let mut h = ready("pi-acp", "pi-acp", events);
     h.owner
         .lock()
@@ -354,6 +366,36 @@ fn a_refused_live_pi_failure_after_a_tool_cannot_launch_another_prompt() {
     );
     let owner = h.owner.lock().unwrap();
     assert_eq!(owner.messages.len(), 2, "{:?}", owner.sends());
-    assert!(owner.sends().last().unwrap().1.contains("no answer"));
+    assert!(owner.sends().last().unwrap().1.contains(expected));
     assert!(h.brain.awaiting_replies().is_empty());
+}
+
+#[test]
+fn a_new_explicit_retry_gets_its_own_diagnostic_delivery_key() {
+    let mut h = ready("pi-acp", "pi-acp", exhausted());
+    h.owner.lock().unwrap().ledger = Some(Default::default());
+    for n in 1..=2 {
+        h.owner
+            .lock()
+            .unwrap()
+            .rejects
+            .push_back(Some("agent_budget".into()));
+        if n == 1 {
+            h.say("user_local", "Retry when I ask.");
+        } else {
+            let (reply, answer) = std::sync::mpsc::channel();
+            h.brain.step(optchat_chief::brain::Input::Retry {
+                message: "msg_1".into(),
+                reply,
+            });
+            assert_eq!(answer.try_recv().unwrap()["retried"], true);
+        }
+        h.step_to_prompts(n);
+        h.settle_posts();
+        h.brain.fire_reply_checks_at(u64::MAX / 2);
+        h.settle_posts();
+        let owner = h.owner.lock().unwrap();
+        assert_eq!(owner.messages.len(), n + 1, "{:?}", owner.sends());
+        assert!(h.brain.awaiting_replies().is_empty());
+    }
 }

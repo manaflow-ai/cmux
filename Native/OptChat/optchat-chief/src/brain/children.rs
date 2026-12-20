@@ -634,7 +634,7 @@ impl Brain {
                     Ok(Some(diagnostic)) => {
                         // The terminal page can commit immediately before
                         // host replacement, or arrive during adoption.
-                        failed_reply |= self.finish_pi_failure(
+                        failed_reply |= self.finish_pi_result(
                             &orphan.session,
                             current_conversation && latest.as_ref() == Some(&orphan.session),
                             &diagnostic,
@@ -789,11 +789,11 @@ impl Brain {
         }
     }
 
-    fn finish_pi_failure(&mut self, session: &str, latest: bool, diagnostic: &str) -> bool {
-        let notice = if diagnostic == "1" {
-            NOTICE
-        } else {
-            diagnostic
+    fn finish_pi_result(&mut self, session: &str, latest: bool, diagnostic: &str) -> bool {
+        let result_key = format!("pi-result-{session}");
+        let notice = match diagnostic {
+            "1" => NOTICE,
+            value => value.strip_prefix("answer:").unwrap_or(value),
         };
         const NOTICE: &str = "Pi retried the request but returned no answer. Check any work already done before retrying.";
         // The execution is over even when a prior send already answered
@@ -831,7 +831,7 @@ impl Brain {
                 }
                 // Keep a delivery obligation through owner refusal. A
                 // watchdog may post this notice, never run the work again.
-                self.retain_notice(&answers, notice);
+                self.retain_notice(&answers, notice, &result_key);
                 (self.state.conversation.clone(), answers)
             }
         };
@@ -859,7 +859,7 @@ impl Brain {
         }
         self.state.outbox.push(super::answer_entry(
             conversation,
-            &format!("pi-retry-failed-{session}"),
+            &result_key,
             notice,
             answers,
             Vec::new(),

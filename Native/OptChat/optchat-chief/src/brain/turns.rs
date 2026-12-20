@@ -400,7 +400,16 @@ impl Brain {
         let first_id = self.chat.status().messages;
         let session = format!("{}-{first_id}", self.settings.turn_prefix);
         let conversation = side.clone().or_else(|| self.state.conversation.clone());
-        let opening: Vec<Item> = items.iter().map(item).collect();
+        let carried_floor = !self.state.carry_answers.is_empty()
+            && (self.state.carry_requires_approval
+                || self.state.awaiting.iter().any(|a| {
+                    self.state.carry_answers.contains(&a.id)
+                        && a.retry_requires_approval.unwrap_or(true)
+                }));
+        let mut opening: Vec<Item> = items.iter().map(item).collect();
+        if carried_floor && let Some(first) = opening.first_mut() {
+            first.requires_approval = true;
+        }
         // The engine of this turn, read now (engine.rs): a change applies
         // from this turn on and is logged as a note after its messages.
         let engine = self.turn_engine_choice(&items);
@@ -468,6 +477,7 @@ impl Brain {
         let held_news = self.end_budget_hold(side.as_deref(), &items);
         let Some(done) = self.log_items(&items, move |next, done| {
             next.carry_answers.clear();
+            next.carry_requires_approval = false;
             let first = done.ids.first().copied().unwrap_or(first_id);
             let stamp = done.stamps.first().map(String::as_str).unwrap_or("");
             next.turn = Some(PendingTurn {
@@ -547,12 +557,12 @@ impl Brain {
         // a turn that carries another person's text runs with policy `ask`
         // and every local effect it asks for is refused at once
         // (`turn_permission`), with no question to anyone.
-        self.turn_ask = items.iter().any(Queued::requires_approval);
+        self.turn_ask = carried_floor || items.iter().any(Queued::requires_approval);
         self.last_turn_ask = self.turn_ask;
         // A turn only wake notes started is a wake run (memory.rs): its
         // outcome and cost are recorded, and a cost limit applies.
         let budget = self.begin_wake_run(&items, &key, family == crate::acpmux::Family::Codex);
-        self.turn_relay = if self.turn_ask {
+        self.turn_relay = if self.turn_ask && !carried_floor {
             super::steer::trusted_relays(&items)
         } else {
             None
@@ -563,7 +573,7 @@ impl Brain {
             ));
         }
         // Who this turn speaks for (rights_gate.rs): the hook and the audit.
-        self.begin_turn_people(&items, &key);
+        self.begin_turn_people(&items, &key, carried_floor);
         self.turn_denied.clear();
         self.counted_denials.clear();
         self.repeat_denials = 0;
@@ -1855,10 +1865,13 @@ impl Brain {
                     .find_map(|id| self.state.awaiting.iter().find(|a| &a.id == id))
             })
             .map(|a| a.preview.clone());
-        let terminal_notice =
-            (outcome.no_replay && !superseded && !owner_stopped && self.turn_side().is_none())
-                .then(|| outcome.error.as_deref().map(crate::turn::recovery_notice))
-                .flatten();
+        let retain_result =
+            outcome.no_replay && !superseded && !owner_stopped && self.turn_side().is_none();
+        let terminal_notice = outcome
+            .error
+            .as_deref()
+            .filter(|_| retain_result)
+            .map(crate::turn::recovery_notice);
         let text = if ((stalled && !held) || hung_after_run) && !(quiet || tool_stopped) {
             UNSTARTED_TEXT.to_owned()
         } else {
@@ -1963,6 +1976,14 @@ impl Brain {
         // A turn that never started carries its messages to the turn that
         // answers them, as a superseded one does.
         if superseded || unstarted {
+            if !answers.is_empty() && self.last_turn_ask {
+                self.state.carry_requires_approval = true;
+                for a in &mut self.state.awaiting {
+                    if answers.contains(&a.id) {
+                        a.retry_requires_approval = Some(true);
+                    }
+                }
+            }
             add_answers(&mut self.state.carry_answers, answers.clone());
         } else if !answers.is_empty() {
             self.state.last_answers = answers.clone();
@@ -2025,10 +2046,10 @@ impl Brain {
         match conversation {
             Some(conversation) if !text.is_empty() => {
                 // Every mention of a subagent is its link (Lawrence 2026-10-10).
-                if let Some(notice) = terminal_notice.as_deref() {
-                    self.retain_notice(&answers, notice);
-                }
                 let text = self.link_subagents(&text);
+                if retain_result {
+                    self.retain_notice(&answers, terminal_notice.as_deref().unwrap_or(&text), key);
+                }
                 let mut entry = answer_entry(conversation, key, &text, answers, pending);
                 in_thread(&mut entry, thread);
                 let entry = self.reply_with_previews(entry);

@@ -181,7 +181,14 @@ impl Brain {
                                 .cloned(),
                         );
                     }
-                    *head = fallback;
+                    // Only the cards changed. Retain answer IDs, the
+                    // thread and any outstanding subagent work.
+                    if let (Op::MessageSend { parts, .. }, Op::MessageSend { parts: plain, .. }) =
+                        (&mut head.op, fallback.op)
+                    {
+                        *parts = plain;
+                        head.idempotency_key = fallback.idempotency_key;
+                    }
                     self.save();
                     (self.log)(&format!(
                         "op {key}: the owner refused its link cards ({reason}); sending the text"
