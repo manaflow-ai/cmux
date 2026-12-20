@@ -40,9 +40,11 @@ Usage: scripts/cmux-next/check-keychain-no-prompt.py [repo-root] [--list]
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 SCOPES = ("Packages/macOS", "Packages/Shared")
 SKIP_DIRS = {".build", "Tests", "tests", "vendor", "node_modules", "fixtures"}
@@ -99,7 +101,13 @@ def _guarded(lines: list[str], index: int) -> bool:
     return False
 
 
+_CALL_NEEDLES = ("SecItem", "SecKeychain", "evaluatePolicy", "evaluateAccessControl")
+_CALL_NEEDLES_B = tuple(tok.encode("ascii") for tok in _CALL_NEEDLES)
+
+
 def unguarded_calls(text: str) -> list[tuple[int, str]]:
+    if not any(tok in text for tok in _CALL_NEEDLES):
+        return []
     lines = text.splitlines()
     found = []
     for index, line in enumerate(lines):
@@ -110,10 +118,32 @@ def unguarded_calls(text: str) -> list[tuple[int, str]]:
     return found
 
 
+def _scan_keychain_chunk(chunk: list[tuple[str, str]]) -> list[tuple[str, list[tuple[int, str]]]]:
+    out: list[tuple[str, list[tuple[int, str]]]] = []
+    for path, rel in chunk:
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        if not any(tok in raw for tok in _CALL_NEEDLES_B):
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found = unguarded_calls(text)
+        if found:
+            out.append((rel, found))
+    return out
+
+
 def scan(root: str) -> dict[str, list[tuple[int, str]]]:
-    hits: dict[str, list[tuple[int, str]]] = {}
+    work: list[tuple[str, str]] = []
+    root_norm = os.path.normpath(root)
+    root_prefix = root_norm.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
     for scope in SCOPES:
-        base = os.path.join(root, scope)
+        base = os.path.join(root_norm, scope)
         if not os.path.isdir(base):
             continue
         for dirpath, dirnames, filenames in os.walk(base):
@@ -122,17 +152,34 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
                 if not name.endswith(".swift") or name.endswith("Tests.swift"):
                     continue
                 path = os.path.join(dirpath, name)
-                rel = os.path.relpath(path, root).replace(os.sep, "/")
+                rel = path[prefix_len:] if path.startswith(root_prefix) else os.path.relpath(path, root)
+                if os.sep != "/":
+                    rel = rel.replace(os.sep, "/")
                 if "/Tests/" in rel or "/vendor/" in rel:
                     continue
-                try:
-                    with open(path, encoding="utf-8", errors="replace") as f:
-                        text = f.read()
-                except OSError:
-                    continue
-                found = unguarded_calls(text)
-                if found:
-                    hits[rel] = found
+                work.append((path, rel))
+
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_keychain_chunk", None) is _scan_keychain_chunk
+    ):
+        chunk_size = max(64, (len(work) + workers * 4 - 1) // (workers * 4))
+        chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                parts = pool.map(_scan_keychain_chunk, chunks)
+        except (OSError, ValueError):
+            parts = [_scan_keychain_chunk(work)]
+    else:
+        parts = [_scan_keychain_chunk(work)]
+    hits: dict[str, list[tuple[int, str]]] = {}
+    for part in parts:
+        for rel, found in part:
+            hits[rel] = found
     return hits
 
 

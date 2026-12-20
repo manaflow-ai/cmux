@@ -16,12 +16,22 @@ The trigger is read as GitHub reads it (branches, branches-ignore, paths, paths-
 """
 from __future__ import annotations
 
+import functools
 import re
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+
+import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -75,16 +85,34 @@ def runs_rd_host_on_macos(run: str) -> bool:
     return False
 
 
+@functools.lru_cache(maxsize=1)
+def _repo_workflows() -> tuple[tuple[str, object], ...]:
+    loaded = []
+    for workflow in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
+        try:
+            document = _safe_load_yaml(workflow.read_text(encoding="utf-8")) if workflow.is_file() else None
+        except Exception:  # noqa: BLE001 - matches detector.load_quietly
+            document = None
+        loaded.append((workflow.relative_to(ROOT).as_posix(), document))
+    return tuple(loaded)
+
+
 def routes(root: Path, path: str) -> list[str]:
     """The workflows (repo paths) whose feat-cmux-next push run for a change to `path` runs the macOS rd-host check."""
     repo = detector.Repo(root)  # steps_for reads only its root (to follow local reusable workflows)
     found = []
-    for workflow in sorted((root / ".github" / "workflows").glob("*.y*ml")):
-        document = detector.load_quietly(workflow, None)
+    if root == ROOT:
+        items = _repo_workflows()
+    else:
+        items = [
+            (workflow.relative_to(root).as_posix(), detector.load_quietly(workflow, None))
+            for workflow in sorted((root / ".github" / "workflows").glob("*.y*ml"))
+        ]
+    for rel, document in items:
         if not isinstance(document, dict) or not admits_push(document, path):
             continue
         if any(runs_rd_host_on_macos(run) for run, _, _ in detector.steps_for(repo, document, EVENT)):
-            found.append(workflow.relative_to(root).as_posix())
+            found.append(rel)
     return found
 
 

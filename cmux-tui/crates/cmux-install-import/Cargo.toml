@@ -14,7 +14,7 @@ workspace = true
 # Which build owns which state roots (per-build isolation).
 cmux-agent-pane-policy.workspace = true
 # The settings schema (where a setting's value ends) and comment-preserving JSONC edits.
-cmux-config.workspace = true
+cmux-config = { path = "../cmux-config", default-features = false, features = ["schema"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # An app bundle's Info.plist (bundle id, shipped tag).
