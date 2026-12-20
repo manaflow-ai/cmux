@@ -467,3 +467,87 @@ fn records_multiple_parent_messages_across_wakeups_and_ignores_peer_sends() {
     assert_eq!(msgs[1].text, "Second report back");
     assert!(msgs[1].at_ms.is_some());
 }
+
+#[test]
+fn unescapes_truncated_json_send_message_in_parent_messages_and_replay_args() {
+    let mut tail = TranscriptTail::default();
+    let parent = "parent-conv-trunc";
+    // Compact transcript.jsonl truncates long JSON-quoted tool args before the closing quote
+    // and appends `\n<truncated N bytes>`.
+    let truncated_msg = "\"Wave 49A shipped and verified on Linux — Ready-for-Review PR is live!\\n\\n### PR & Branch\\n- PR: #123\\n- Branch: `feat/foo`\\nci te\n<truncated 603 bytes>";
+    let line = json!({
+        "step_index": 5,
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": "2026-12-20T01:00:00Z",
+        "tool_calls": [
+            {
+                "name": "send_message",
+                "args": {
+                    "Recipient": format!("\"{parent}\""),
+                    "Message": truncated_msg
+                }
+            }
+        ]
+    });
+    tail.ingest_line(&line, Some(parent));
+    tail.ingest_line(
+        &json!({
+            "step_index": 6,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": "Done."
+        }),
+        Some(parent),
+    );
+
+    let expected = "Wave 49A shipped and verified on Linux — Ready-for-Review PR is live!\n\n### PR & Branch\n- PR: #123\n- Branch: `feat/foo`\nci te\n\n<truncated 603 bytes>";
+    let snap = tail.snapshot();
+    assert_eq!(snap.parent_messages.len(), 1);
+    assert_eq!(snap.parent_messages[0].text, expected);
+    assert_eq!(snap.last_message.as_deref(), Some(expected));
+    assert_eq!(snap.result.as_deref(), Some(expected));
+
+    // decode_args (used for replayed tool_call rawInput) must also unescape truncated args.
+    let decoded = decode_args(line["tool_calls"][0].get("args"));
+    assert_eq!(decoded["Recipient"], json!(parent));
+    assert_eq!(decoded["Message"], json!(expected));
+}
+
+#[test]
+fn unwrap_json_string_handles_escapes_surrogates_mid_escape_truncation_and_normal_quotes() {
+    // Escaped quotes, backslashes, tabs, and UTF-16 surrogate pairs (including plane 2 U+20000).
+    assert_eq!(
+        unwrap_json_string(
+            "\"Rocket \\uD83D\\uDE80 \\uD840\\uDC00 \\\"ok\\\" \\\\path\\t1\n<truncated 12 bytes>"
+        ),
+        "Rocket 🚀 𠀀 \"ok\" \\path\t1\n\n<truncated 12 bytes>"
+    );
+    // Mid-escape truncations are dropped cleanly instead of failing back to raw JSON.
+    assert_eq!(
+        unwrap_json_string("\"Hello\\nworld\\\n<truncated 5 bytes>"),
+        "Hello\nworld\n\n<truncated 5 bytes>"
+    );
+    assert_eq!(
+        unwrap_json_string("\"Hello\\nworld\\u12\n<truncated 5 bytes>"),
+        "Hello\nworld\n\n<truncated 5 bytes>"
+    );
+    assert_eq!(
+        unwrap_json_string("\"Rocket \\uD83D\n<truncated 5 bytes>"),
+        "Rocket \n\n<truncated 5 bytes>"
+    );
+    assert_eq!(
+        unwrap_json_string("\"Rocket \\uD83D\\uDE\n<truncated 5 bytes>"),
+        "Rocket \n\n<truncated 5 bytes>"
+    );
+    // CRLF truncation marker and single-line truncated string with no escapes.
+    assert_eq!(
+        unwrap_json_string("\"Long single line\r\n<truncated 99 bytes>"),
+        "Long single line\n\n<truncated 99 bytes>"
+    );
+    // Normal non-JSON prose starting with a quotation mark stays untouched.
+    assert_eq!(unwrap_json_string("\"Hello\" world"), "\"Hello\" world");
+    assert_eq!(unwrap_json_string("\"Hello"), "\"Hello");
+    // Valid complete JSON string still unwraps via serde_json.
+    assert_eq!(unwrap_json_string("\"Line 1\\nLine 2\""), "Line 1\nLine 2");
+}

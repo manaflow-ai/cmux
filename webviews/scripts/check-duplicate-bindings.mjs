@@ -24,7 +24,7 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { availableParallelism } from "node:os";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { parseSync } from "oxc-parser";
+import { parseSync, rawTransferSupported } from "oxc-parser";
 
 const HERE = fileURLToPath(new URL("..", import.meta.url));
 const SOURCE = /\.(?:[cm]?[jt]sx?)$/;
@@ -80,12 +80,17 @@ function patternNames(node) {
 }
 
 function lineOf(text, offset) {
+  const end = Math.min(offset, text.length);
   let line = 1;
-  for (let i = 0; i < offset && i < text.length; i++) if (text.charCodeAt(i) === 10) line++;
+  let idx = text.indexOf("\n");
+  while (idx !== -1 && idx < end) {
+    line++;
+    idx = text.indexOf("\n", idx + 1);
+  }
   return line;
 }
 
-const OPTIONS = { showSemanticErrors: true };
+const OPTIONS = { showSemanticErrors: true, experimentalRawTransfer: rawTransferSupported() };
 
 export function duplicates(filename, text, result = parseSync(filename, text, OPTIONS)) {
   const found = [];
@@ -171,20 +176,65 @@ async function main(argv) {
     const root = resolve(HERE, dir);
     return statSync(root).isDirectory() ? [...walk(root)] : [root];
   });
-  // Turning oxc's AST into JS objects is most of the cost (~5 s on one thread for src), so slices of the
-  // files go to worker threads, one per core.
-  const count = Math.max(1, Math.min(availableParallelism(), 16, Math.ceil(paths.length / 200)));
-  const slices = Array.from({ length: count }, (_, i) => paths.filter((_, j) => j % count === i));
-  const results = await Promise.all(
-    slices.map(
-      (slice) =>
-        new Promise((done, fail) => {
-          const worker = new Worker(fileURLToPath(import.meta.url), { workerData: slice });
-          worker.once("message", done);
-          worker.once("error", fail);
-        }),
-    ),
-  );
+  // Even with oxc's binary raw transfer, parsing 6k+ modules scales across cores, so slices go to bounded
+  // worker threads (CMUX_WEB_AST_WORKERS=0|1 forces strictly serial execution).
+  let cap = Math.min(availableParallelism(), 6);
+  const envRaw = process.env.CMUX_WEB_AST_WORKERS;
+  if (envRaw !== undefined) {
+    const trimmed = envRaw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const parsed = Number.parseInt(trimmed, 10);
+      cap = parsed <= 1 ? 1 : Math.min(parsed, 16);
+    }
+  }
+  const count = paths.length < 400 ? 1 : Math.max(1, Math.min(cap, Math.ceil(paths.length / 200)));
+  let results;
+  if (count <= 1) {
+    results = [readSlice(paths)];
+  } else {
+    // Round-robin slices balance file sizes across threads; main thread processes slice 0 while
+    // count - 1 worker threads boot and run slices 1..count-1.
+    const slices = Array.from({ length: count }, (_, i) => paths.filter((_, j) => j % count === i));
+    const workers = [];
+    let allWorkers;
+    try {
+      const workerPromises = slices.slice(1).map(
+        (slice) =>
+          new Promise((done, fail) => {
+            const worker = new Worker(fileURLToPath(import.meta.url), { workerData: slice });
+            workers.push(worker);
+            let settled = false;
+            worker.once("message", (msg) => {
+              if (!settled) {
+                settled = true;
+                done(msg);
+              }
+            });
+            worker.once("error", (err) => {
+              if (!settled) {
+                settled = true;
+                fail(err);
+              }
+            });
+            worker.once("exit", (code) => {
+              if (!settled) {
+                settled = true;
+                fail(new Error(`duplicate-bindings worker exited before posting a result (code ${code})`));
+              }
+            });
+          }),
+      );
+      allWorkers = Promise.all(workerPromises);
+      allWorkers.catch(() => {});
+      const mainResult = readSlice(slices[0]);
+      results = [mainResult, ...(await allWorkers)];
+    } catch (err) {
+      if (allWorkers) await allWorkers.catch(() => {});
+      throw err;
+    } finally {
+      await Promise.allSettled(workers.map((w) => w.terminate()));
+    }
+  }
   const bad = results.flat();
   const files = paths.length;
   bad.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

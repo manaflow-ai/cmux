@@ -229,7 +229,7 @@ cmux-transport = { path = "../cmux-transport" }
 # Where the running cmux link registers its socket (`peer_carriers.rs`).
 cmux-tui-platform.workspace = true
 # SKILL.md frontmatter, read as YAML (`agent_guidance::frontmatter`), shared with `cmux agent-config skills`.
-cmux-agent-customize.workspace = true
+cmux-agent-customize = { path = "../cmux-agent-customize", default-features = false }
 cmux-file-lock.workspace = true
 # Session Info's per-chat usage stats, invalidated by chat and transcript tag (`hub/usage_view.rs`),
 # and the model picker's lists, served stale while a probe refreshes them (`hub/model_lists.rs`).
@@ -237,7 +237,7 @@ cmux-tag-cache.workspace = true
 cmux-supervise-core.workspace = true
 cmux-git.workspace = true
 # The trusted session-flag hook a Codex start at a repository head gets (src/codex_repo_gate.rs).
-cmux-tui-hooks.workspace = true
+cmux-tui-hooks = { path = "../cmux-tui-hooks", default-features = false }
 cmux-worktree-care.workspace = true
 cmux-wg.workspace = true
 anyhow = "1"
