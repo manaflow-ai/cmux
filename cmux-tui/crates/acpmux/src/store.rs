@@ -35,7 +35,7 @@ pub use cold::{COLD_FILE, ColdStats, RehydrateHook, StagedCold};
 pub use cold_segments::{ColdMoved, ColdWarmed, SealHook, StagedColdSegments};
 mod superseded;
 mod write_if_changed;
-pub use superseded::{Superseded, starts_prompt};
+pub use superseded::{Superseded, SupersededVerdict, starts_prompt};
 mod forward_scan;
 mod kind_heads;
 mod kind_index;

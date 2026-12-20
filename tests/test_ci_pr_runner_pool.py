@@ -19,6 +19,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -535,12 +541,12 @@ class OwnedPools(unittest.TestCase):
             self.assertIn("using the snapshot", stdout.getvalue())
 
     def test_the_route_token_is_minted_for_same_repository_pull_requests_only(self):
-        steps = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["changes"]["steps"]
+        steps = _safe_load_yaml((WORKFLOWS / "ci.yml").read_text())["jobs"]["changes"]["steps"]
         ids = [step.get("id") for step in steps]
         mint = steps[ids.index("route-token")]
         self.assertLess(ids.index("route-token"), ids.index("macos-pool"))
         self.assertIn("contains(fromJSON(env.CI_OWNED_HEAD_REPOS)", mint["if"])
-        self.assertIn("teamleaderleo/cmux", yaml.safe_load((WORKFLOWS / "ci.yml").read_text()).get("env", {}).get("CI_OWNED_HEAD_REPOS", ""))
+        self.assertIn("teamleaderleo/cmux", _safe_load_yaml((WORKFLOWS / "ci.yml").read_text()).get("env", {}).get("CI_OWNED_HEAD_REPOS", ""))
         self.assertIs(mint["continue-on-error"], True)
         self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
         self.assertEqual(mint["with"]["permission-administration"], "read")
@@ -550,14 +556,14 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(mint["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
         self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
         self.assert_repo_fallback_mint(steps, "read")
-        late = yaml.safe_load((WORKFLOWS / "ci-macos.yml").read_text())
+        late = _safe_load_yaml((WORKFLOWS / "ci-macos.yml").read_text())
         # Placement is routed before ci-macos runs; its retired pickers must not mint tokens.
         for name, job in late["jobs"].items():
             with self.subTest(job=name):
                 ids = [step.get("id") for step in job.get("steps") or []]
                 self.assertNotIn("route-token", ids)
                 self.assertNotIn("route-token-repo", ids)
-        ios = yaml.safe_load((WORKFLOWS / "test-ios.yml").read_text())["jobs"]["runner"]["steps"]
+        ios = _safe_load_yaml((WORKFLOWS / "test-ios.yml").read_text())["jobs"]["runner"]["steps"]
         ios_ids = [step.get("id") for step in ios]
         self.assertEqual(ios[ios_ids.index("route-token")]["with"]
                          ["permission-organization-self-hosted-runners"], "read")
@@ -1570,7 +1576,7 @@ class QueueBehindBusyRunners(unittest.TestCase):
         self.assertNotIn("queued", outputs)
 
     def test_workflows_pass_the_variable(self):
-        ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
+        ci = _safe_load_yaml((WORKFLOWS / "ci.yml").read_text())
         step = next(step for step in ci["jobs"]["changes"]["steps"] if step.get("id") == "macos-pool")
         self.assertEqual(step["env"]["POOL_QUEUE_ROUNDS"], "${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}")
 
@@ -2388,7 +2394,7 @@ class Wiring(unittest.TestCase):
     """Every pull-request macOS route in one CI run reads the one chosen pool."""
 
     def workflow(self, name):
-        return yaml.safe_load((WORKFLOWS / name).read_text())
+        return _safe_load_yaml((WORKFLOWS / name).read_text())
 
     def test_changes_job_chooses_once(self):
         changes = self.workflow("ci.yml")["jobs"]["changes"]
@@ -2854,7 +2860,7 @@ class MainFullSuite(unittest.TestCase):
             self.assertEqual((values["runner"], values["owned_jobs"]), ("", ""))
 
     def test_ci_yml_routes_main_dispatch_through_the_picker(self):
-        steps = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["changes"]["steps"]
+        steps = _safe_load_yaml((WORKFLOWS / "ci.yml").read_text())["jobs"]["changes"]["steps"]
         ids = [step.get("id") for step in steps]
         mint, picker = steps[ids.index("route-token")], steps[ids.index("macos-pool")]
         self.assertNotIn("if", picker)
@@ -3225,7 +3231,7 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual((route.persistent, calls), (False, 0))
 
     def test_the_workflow_passes_the_queue_rounds(self):
-        step = next(step for step in yaml.safe_load((WORKFLOWS / "test-ios.yml").read_text())["jobs"]["runner"]["steps"]
+        step = next(step for step in _safe_load_yaml((WORKFLOWS / "test-ios.yml").read_text())["jobs"]["runner"]["steps"]
                     if step.get("id") == "pool")
         self.assertEqual(step["env"]["POOL_QUEUE_ROUNDS"], "${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}")
         self.assertIn('--queue-rounds "$POOL_QUEUE_ROUNDS"', step["run"])
@@ -3409,7 +3415,7 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(ios_pool.charged_sim_jobs(kit, ios_pool.Placements(frozenset()), NOW), 0)
 
     def test_kit_workflow_wiring_and_simulator_hold(self):
-        workflow = yaml.safe_load((WORKFLOWS / "cmux-next-ios-kit.yml").read_text())
+        workflow = _safe_load_yaml((WORKFLOWS / "cmux-next-ios-kit.yml").read_text())
         picker = workflow["jobs"]["runner"]
         self.assertEqual(picker.get("name", "runner"), ios_pool.PICKER_JOB)
         steps = picker["steps"]
@@ -3438,7 +3444,7 @@ class IOSRouting(unittest.TestCase):
         # The phone cells hold the simulator only while they run, like the kit's job; read as a
         # build, a finished phone job kept one runner and one simulator charged until the run ended.
         # The matrix has no picker job any more (CI v2 grant), but a run still in flight is read the same way.
-        workflow = yaml.safe_load((WORKFLOWS / "ios-reliability-matrix.yml").read_text())
+        workflow = _safe_load_yaml((WORKFLOWS / "ios-reliability-matrix.yml").read_text())
         self.assertNotIn("runner", workflow["jobs"])
         matrix = {"id": 1, "path": ".github/workflows/ios-reliability-matrix.yml", "run_attempt": 1}
         job = {"name": workflow["jobs"]["ios"]["name"], "labels": [MINI, IOS_SIM],
@@ -3453,11 +3459,11 @@ class IOSRouting(unittest.TestCase):
         # glaeda's sim-first runner takes only simulator-class jobs; the phone cells are one, and
         # the matrix's runs_on serves that job alone, so its lane may take the sim-first label.
         # The matrix itself now takes a per-run simulator grant (CI v2), so no job of it reads a pick.
-        workflow = yaml.safe_load((WORKFLOWS / "ios-reliability-matrix.yml").read_text())
+        workflow = _safe_load_yaml((WORKFLOWS / "ios-reliability-matrix.yml").read_text())
         self.assertIn("cmux-sim-1", str(workflow["jobs"]["ios"]["runs-on"]))
         self.assertIn("phone-cells", ios_pool.SIM_FIRST_LANES)
         # The kit workflow's runs_on serves only kit-tests, a simulator-step job: its lane may take the label.
-        kit = yaml.safe_load((WORKFLOWS / "cmux-next-ios-kit.yml").read_text())
+        kit = _safe_load_yaml((WORKFLOWS / "cmux-next-ios-kit.yml").read_text())
         kit_pick = next(step for step in kit["jobs"]["runner"]["steps"] if step.get("id") == "pool")
         self.assertIn("--lane kit", kit_pick["run"])
         self.assertIn("kit", ios_pool.SIM_FIRST_LANES)
@@ -3469,7 +3475,7 @@ class IOSRouting(unittest.TestCase):
         # cmux#48629 review: reviewer-path starts one leg per planned family (iPhone and iPad on a
         # push), so the picker budgets that many simulator minis; it runs in plan (no extra job),
         # from the gate's own checkout, so a call from main's pipeline picks with the gate's script.
-        workflow = yaml.safe_load((WORKFLOWS / "ios-review-gate.yml").read_text())
+        workflow = _safe_load_yaml((WORKFLOWS / "ios-review-gate.yml").read_text())
         self.assertNotIn("runner", workflow["jobs"])
         plan = workflow["jobs"]["plan"]
         self.assertEqual(plan.get("name", "plan"), ios_pool.REVIEW_GATE_PICKER_JOB)
@@ -4282,7 +4288,7 @@ class IrohReleaseGateWiring(unittest.TestCase):
     choose a label for another (CI v2 R2)."""
 
     def setUp(self):
-        self.jobs = yaml.safe_load((WORKFLOWS / "iroh-release-gate.yml").read_text())["jobs"]
+        self.jobs = _safe_load_yaml((WORKFLOWS / "iroh-release-gate.yml").read_text())["jobs"]
 
     def test_the_tailscale_job_asks_for_cmux_mac_and_no_picker_runs(self):
         self.assertNotIn("runner", self.jobs)
@@ -4309,7 +4315,7 @@ class IOSWiring(unittest.TestCase):
         f"fromJSON(github.run_attempt > 1 && {BOT} && needs.runner.outputs.bot_retry_runs_on || github.run_attempt > 1 ")
 
     def workflow(self, name):
-        return yaml.safe_load((WORKFLOWS / name).read_text())
+        return _safe_load_yaml((WORKFLOWS / name).read_text())
 
     def picker_step(self, runner):
         return next(step for step in runner["steps"] if step.get("id") == "pool")
@@ -4404,7 +4410,7 @@ class IOSWiring(unittest.TestCase):
         writes = re.compile(r'>\s*"\$HOME/(\.secrets/[A-Za-z0-9._-]+)"')
         checked = set()
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            for job_name, job in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+            for job_name, job in (_safe_load_yaml(path.read_text()).get("jobs") or {}).items():
                 steps = job.get("steps") or []
                 for index, step in enumerate(steps):
                     for secret in writes.findall(str(step.get("run") or "")):
@@ -4862,7 +4868,7 @@ class SharedRunnerStateTests(unittest.TestCase):
 
         for name, scripts in expected.items():
             with self.subTest(workflow=name):
-                doc = yaml.safe_load((WORKFLOWS / name).read_text())
+                doc = _safe_load_yaml((WORKFLOWS / name).read_text())
                 # The variable is deliberately step scoped: workflow-wide
                 # inheritance would expose repository context to unrelated
                 # build and test steps.
@@ -4906,7 +4912,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             "ios_internal_runner.py",
         }
         for workflow in WORKFLOWS.glob("*.yml"):
-            doc = yaml.safe_load(workflow.read_text())
+            doc = _safe_load_yaml(workflow.read_text())
             for step in mappings(doc):
                 if "CI_RUNNER_STATE" not in (step.get("env") or {}):
                     continue

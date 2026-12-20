@@ -277,6 +277,9 @@ extension AppOnboardingServices {
     /// Restores classic's per-window Dock into the window's right dock, hidden by default until Cmd-Opt-B opens it
     /// (cmux#74660). Runs quietly so it never takes focus from the window's selected stage workspace.
     func makeClassicDock(_ saved: ClassicSessionWorkspace, window index: Int, run: ClassicMigrationRunState<DaemonService>) async throws {
+        // A Dock occupies a slot in the migration plan and advances the same
+        // progress counter as an ordinary workspace.
+        defer { run.handled() }
         let frame = index == 0 ? nil : run.plan.windows[index].frame(onScreens: NSScreen.screens.map(\.visibleFrame))
         let client = run.client, target = run.targets[index]
         try await client.record(.workspace(key: saved.key, stage: .pending))

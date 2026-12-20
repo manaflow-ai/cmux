@@ -543,4 +543,13 @@ async fn antigravity_graceful_takeover_after_steer_handoff_keeps_turn_open() {
         bg.is_empty(),
         "reply after graceful takeover must stay inside the turn, not open background_turn: {bg:#?}"
     );
+    let steer_reads: Vec<String> = kind_events(&daemon, &session, "steer_read")
+        .into_iter()
+        .filter_map(|e| e["msg"]["promptId"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        steer_reads,
+        vec!["p-steer-to-1", "p-steer-to-2"],
+        "graceful takeover must preserve adopted steer promptId and emit steer_read once per handoff"
+    );
 }
