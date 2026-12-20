@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50624328867",
+  "recorded_at": "2026-12-20T12:39:25Z",
+  "reason": "cmux-tui f891e5e95262 changes the image's cmux-tui (pinned 4703002c2d26)",
+  "dry_run": false,
+  "cmux_tui": "f891e5e9526298e71f624ecfb6fea56f05b8f93c",
+  "fixes": [
+    {
+      "sha": "f891e5e9526298e71f624ecfb6fea56f05b8f93c",
+      "mergedAt": "2026-12-20T04:04:27-08:00",
+      "subject": "build(cmux-tui-platform,cmux-tui-hooks,cmux-agent-customize,cmux-browser-host,optchat-chief): trim default builds via granular platform, hooks, and managed-read features (#87282)"
+    },
+    {
+      "sha": "c520b70ff25aa2fa858324498dd65fd88ea78201",
+      "mergedAt": "2026-12-20T11:49:35Z",
+      "subject": "build(cmux-server,cmux-host,cmux-apps): gate heavy daemon/server/png stacks for lean callers (#87238)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T12:39:25Z",
+    "snapshot_id": "sh-cad2a61dc4b14232806146034a6e4ba7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50624328867): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8baeb1e38f8381e1916206e0977095ff8900d02e",
+    "image": "cloud-native-auto-f891e5e9-50624328867-1",
+    "revision": "ci-50624328867-1",
+    "at": "2026-12-20T12:39:25Z"
+  },
+  "rolled_back": false
+}
