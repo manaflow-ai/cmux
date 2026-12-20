@@ -18,6 +18,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
@@ -236,14 +242,14 @@ class FollowThrough(unittest.TestCase):
 
 class Workflows(unittest.TestCase):
     def load(self, path):
-        data = yaml.safe_load(path.read_text())
+        data = _safe_load_yaml(path.read_text())
         return data, data.get("on", data.get(True))
 
     def test_attribution_follows_the_probe_runs_by_name(self):
         """This branch has no seed-derived-data.yml (#53395), so only the probe's runs trigger it here."""
         data, on = self.load(ATTRIBUTION)
         self.assertEqual(on["workflow_run"]["workflows"], [mca.PROBE_WORKFLOW])
-        self.assertEqual(yaml.safe_load(PROBE.read_text())["name"], mca.PROBE_WORKFLOW)
+        self.assertEqual(_safe_load_yaml(PROBE.read_text())["name"], mca.PROBE_WORKFLOW)
 
     def test_only_later_jobs_write_and_analyze_reads(self):
         data, _ = self.load(ATTRIBUTION)
@@ -253,11 +259,11 @@ class Workflows(unittest.TestCase):
         self.assertEqual(data["jobs"]["report"]["name"], "${{ needs.analyze.outputs.headline || 'report' }}")
 
     def test_the_verdict_steps_exist_where_attribution_reads_them(self):
-        probe = yaml.safe_load(PROBE.read_text())["jobs"]["compile"]
+        probe = _safe_load_yaml(PROBE.read_text())["jobs"]["compile"]
         self.assertIn(mca.COMPILE_STEPS[mca.PROBE_WORKFLOW_FILE], [s.get("name") for s in probe["steps"]])
 
     def test_the_probe_is_named_by_its_commit(self):
-        data = yaml.safe_load(PROBE.read_text())
+        data = _safe_load_yaml(PROBE.read_text())
         self.assertEqual(data["run-name"], "Main compile probe ${{ inputs.sha }}")
 
 

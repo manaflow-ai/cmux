@@ -122,7 +122,7 @@ def _wraps(t: str) -> bool:
 
 class CiInfraLayCheckoutSparse(unittest.TestCase):
     def test_a_lay_after_gated_checkouts_carries_their_gate(self) -> None:
-        workflows = {p.name: yaml.load(p.read_text(), Loader=yaml.BaseLoader)
+        workflows = {p.name: yaml.load(p.read_text(), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
                      for p in sorted((ROOT / ".github/workflows").glob("*.yml"))}
         self.assertEqual(ungated_lays(workflows), [])
         gate = "needs.p.outputs.owner_run_id != ''"
@@ -159,7 +159,7 @@ class CiInfraLayCheckoutSparse(unittest.TestCase):
 
 
     def test_every_sparse_checkout_before_the_lay_carries_the_action(self) -> None:
-        workflows = {p.name: yaml.load(p.read_text(), Loader=yaml.BaseLoader)
+        workflows = {p.name: yaml.load(p.read_text(), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
                      for p in sorted((ROOT / ".github/workflows").glob("*.yml"))}
         self.assertEqual(missing_lay_paths(workflows), [])
 

@@ -29,6 +29,11 @@ activity, deployment approvals) and checks the decision the workflow acts on:
 from __future__ import annotations
 
 import json
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 import os
 import subprocess
 import sys
@@ -920,7 +925,7 @@ def dispatch_inputs(**set_inputs) -> dict:
     """nightly.yml's workflow_dispatch inputs at their defaults, with set_inputs over them."""
     import yaml
 
-    document = yaml.safe_load(WORKFLOW)
+    document = _safe_load_yaml(WORKFLOW)
     declared = (document.get("on") or document.get(True))["workflow_dispatch"]["inputs"]
     inputs = {name: spec.get("default", False if spec.get("type") == "boolean" else "")
               for name, spec in declared.items()}
@@ -948,7 +953,7 @@ def promotion_title_failures(run_name: str) -> list[str]:
         match = pattern.fullmatch(title)
         if not match or match.group(1) != PROMOTE_SHA:
             failures.append(f"a promotion dispatch {extra or ''} is titled {title!r}")
-    document = yaml.safe_load(WORKFLOW)
+    document = _safe_load_yaml(WORKFLOW)
     declared = (document.get("on") or document.get(True))["workflow_dispatch"]["inputs"]
     others = []
     for name, spec in declared.items():
@@ -974,7 +979,7 @@ def run_name_with(first_clause: str) -> str:
     """nightly.yml's run-name with first_clause put ahead of its first clause."""
     import yaml
 
-    run_name = yaml.safe_load(WORKFLOW)["run-name"]
+    run_name = _safe_load_yaml(WORKFLOW)["run-name"]
     assert run_name.startswith("${{ "), run_name
     return "${{ " + first_clause + " || " + run_name[len("${{ "):]
 
@@ -982,7 +987,7 @@ def run_name_with(first_clause: str) -> str:
 def test_the_request_title_rule_reads_the_run_name_not_its_text() -> None:
     import yaml
 
-    assert promotion_title_failures(yaml.safe_load(WORKFLOW)["run-name"]) == []
+    assert promotion_title_failures(_safe_load_yaml(WORKFLOW)["run-name"]) == []
     # A clause a promotion dispatch never sets may come first (#80173 put rc_dry=intel there): no test edit.
     assert promotion_title_failures(run_name_with("inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'")) == []
     assert promotion_title_failures(run_name_with("inputs.nightly_next_loop_retry && format('Retry ({0})', "
@@ -995,7 +1000,7 @@ def test_a_title_that_hides_the_promotion_fails() -> None:
     # A promotion title the guard cannot parse.
     import yaml
 
-    run_name = yaml.safe_load(WORKFLOW)["run-name"].replace("'Promote nightly-next to {0}'", "'Promote {0}'")
+    run_name = _safe_load_yaml(WORKFLOW)["run-name"].replace("'Promote nightly-next to {0}'", "'Promote {0}'")
     assert promotion_title_failures(run_name) != []
     # Another dispatch titled as a promotion: the guard would evict a promotion that never ran.
     assert promotion_title_failures(run_name_with(
@@ -1005,7 +1010,7 @@ def test_a_title_that_hides_the_promotion_fails() -> None:
 def test_the_request_title_names_its_commit() -> None:
     import yaml
 
-    data = yaml.safe_load(WORKFLOW)
+    data = _safe_load_yaml(WORKFLOW)
     # guard.evictedPromotions() parses this title (REQUEST_TITLE).
     run_name = data["run-name"]
     assert promotion_title_failures(run_name) == [], promotion_title_failures(run_name)
@@ -1023,7 +1028,7 @@ def test_workflow_runs_the_guard_from_main_and_gates_the_move() -> None:
     # on the condition (&promote-or-ack-if) does not hide it.
     import yaml
 
-    promote_steps = yaml.safe_load(WORKFLOW)["jobs"]["promote-nightly-next"]["steps"]
+    promote_steps = _safe_load_yaml(WORKFLOW)["jobs"]["promote-nightly-next"]["steps"]
     promote_or_ack = ("(steps.decide.outputs.action == 'promote' || steps.decide.outputs.action == 'needs-ack') && "
                       "steps.decide.outputs.dry_run != 'true'")
     mint = [step for step in promote_steps if step.get("id") == "app-token"]
@@ -1046,7 +1051,7 @@ def test_workflow_runs_the_guard_from_main_and_gates_the_move() -> None:
 def test_only_the_wait_for_the_approval_is_cancellable() -> None:
     import yaml
 
-    jobs = yaml.safe_load(WORKFLOW)["jobs"]
+    jobs = _safe_load_yaml(WORKFLOW)["jobs"]
     wait, move, decide_job = jobs["await-release-surface-ack"], jobs["promote-nightly-next-acked"], jobs["promote-nightly-next"]
     # The waiter: one shared non-cancelling group (a per-run group when the
     # scan failed), the approval environment only for needs-ack, no secrets.
@@ -1180,7 +1185,7 @@ def test_both_promote_decisions_pass_the_train_verifier() -> None:
         assert required_script(name).count("verifyTrain: guard.trainVerifier(") == 1, name
     # Each job that verifies the train checks out the verifier and the script. Read the parsed workflow: the
     # two jobs share their checkout step through a YAML anchor (#30471), so its text appears once.
-    jobs = yaml.safe_load(WORKFLOW)["jobs"]
+    jobs = _safe_load_yaml(WORKFLOW)["jobs"]
     verifying = [job for job in jobs.values()
                  if any(f"require('./.github/scripts/nightly/{name}')" in yaml.safe_dump(job, width=10**9) for name in names)]
     assert len(verifying) == 2

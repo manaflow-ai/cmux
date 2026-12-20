@@ -13,6 +13,12 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -43,7 +49,7 @@ def job_block(name: str) -> str:
 
 class IOSWorkflowDispatchRefTests(unittest.TestCase):
     def test_workflow_reports_the_ios_aggregate_for_pull_requests_and_merge_groups(self) -> None:
-        workflow = yaml.safe_load(WORKFLOW.read_text())
+        workflow = _safe_load_yaml(WORKFLOW.read_text())
         triggers = workflow.get("on", workflow.get(True))
 
         self.assertIn("pull_request", triggers)
@@ -55,7 +61,7 @@ class IOSWorkflowDispatchRefTests(unittest.TestCase):
         self.assertNotIn("merge_group", ios_tests.get("if", ""))
 
     def test_requested_family_matrix_is_selected_on_linux(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
         detect = jobs["detect-ios-changes"]
         cells = workflow_jobs.runs_on_cells(detect)
         self.assertTrue(cells, "detect-ios-changes: runs-on reads a matrix value nothing resolves, or is missing")
@@ -97,7 +103,7 @@ class IOSWorkflowDispatchRefTests(unittest.TestCase):
                     self.assertEqual(json.loads(value), expected)
 
     def test_run_name_identifies_the_requested_workload(self) -> None:
-        run_name = yaml.safe_load(WORKFLOW.read_text())["run-name"]
+        run_name = _safe_load_yaml(WORKFLOW.read_text())["run-name"]
         for field in ("ref", "test_filter", "swift_package", "device_family", "ios_version"):
             self.assertIn(f"inputs.{field}", run_name)
         self.assertIn("github.ref_name", run_name)
@@ -146,7 +152,7 @@ class IOSWorkflowDispatchRefTests(unittest.TestCase):
         # including the retry after a failed seeded checkout, is pinned to the
         # one resolved commit SHA.
         routing = {"runner", "detect-ios-changes", "full-carry"}
-        jobs = yaml.safe_load(workflow)["jobs"]
+        jobs = _safe_load_yaml(workflow)["jobs"]
         pinned = 0
         for name, job in jobs.items():
             for index, step in enumerate(job.get("steps", [])):
@@ -226,7 +232,7 @@ def job_admitted(jobs, name, results, outputs, inputs, *, cancelled=False):
 
 class IOSNativeLintAdmissionTests(unittest.TestCase):
     def setUp(self):
-        self.jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        self.jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
 
     def admitted(self, job, *, lint="success", should_lint="true", should_run="true",
                  should_build="true", detect="success", producer="success", package="", test_filter="",
@@ -353,7 +359,7 @@ class IOSChangeDetectionTests(unittest.TestCase):
         git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
         self.assertEqual(git(work, "rev-parse", "--is-shallow-repository"), "true")
 
-        step = next(step for step in yaml.safe_load(WORKFLOW.read_text())["jobs"]["detect-ios-changes"]["steps"]
+        step = next(step for step in _safe_load_yaml(WORKFLOW.read_text())["jobs"]["detect-ios-changes"]["steps"]
                     if step.get("id") == "detect")
         script = (step["run"].replace("${{ github.event_name }}", "pull_request")
                   .replace("${{ (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}", str(full_ci).lower())
@@ -405,7 +411,7 @@ class IOSChangeDetectionTests(unittest.TestCase):
                          {"should_run": "false", "should_build": "false", "should_lint": "false"})
 
     def test_the_pool_pick_waits_for_routing_and_skips_without_ios_files(self) -> None:
-        runner = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["runner"]
+        runner = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["runner"]
         self.assertEqual(runner["needs"], "detect-ios-changes")
         self.assertIn("needs.detect-ios-changes.outputs.should_run == 'true'", runner["if"])
 
@@ -455,7 +461,7 @@ class IOSPushDetectionTests(unittest.TestCase):
         git(work, "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin", head)
         git(work, "checkout", "-q", "--detach", "FETCH_HEAD")
 
-        step = next(step for step in yaml.safe_load(WORKFLOW.read_text())["jobs"]["detect-ios-changes"]["steps"]
+        step = next(step for step in _safe_load_yaml(WORKFLOW.read_text())["jobs"]["detect-ios-changes"]["steps"]
                     if step.get("id") == "detect")
         lookup = "timeout 60 python3 scripts/ci/ios_simulator_inputs.py last-green"
         self.assertIn(lookup, step["run"])
@@ -509,7 +515,7 @@ class IOSPushDetectionTests(unittest.TestCase):
         self.assertEqual(module.last_green_sha([{"id": 1, "event": "push", "conclusion": "success", "head_sha": "zz"}], 0), "")
 
     def test_the_detect_job_may_read_runs(self) -> None:
-        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["detect-ios-changes"]
+        job = _safe_load_yaml(WORKFLOW.read_text())["jobs"]["detect-ios-changes"]
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
 
 

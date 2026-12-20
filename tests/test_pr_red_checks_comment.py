@@ -6,6 +6,11 @@ line of the PR's status comment naming each red web/size check, an in-place edit
 pass, the old red-checks comment edited into the status comment, and no write for a clean PR or an unchanged red list.
 """
 import json
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 import os
 import subprocess
 import tempfile
@@ -442,22 +447,20 @@ def test_a_green_caller_keeps_another_workflows_red():
 
 
 def test_the_callers_pass_whether_their_own_checks_passed():
-    import yaml
-    reusable = yaml.safe_load((ROOT / ".github/workflows/pr-red-checks-comment.yml").read_text())
+    reusable = _safe_load_yaml((ROOT / ".github/workflows/pr-red-checks-comment.yml").read_text())
     trigger = reusable.get("on", reusable.get(True))
     assert "own_checks_green" in trigger["workflow_call"]["inputs"]
     steps = reusable["jobs"]["comment"]["steps"]
     env = next(s for s in steps if s.get("name") == "Update the red checks line")["env"]
     assert env["OWN_CHECKS_GREEN"] == "${{ inputs.own_checks_green }}"
     for workflow in ("ci.yml", "cmux-next.yml", "cmux-next-guards.yml"):
-        job = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"]["pr-red-checks"]
+        job = _safe_load_yaml((ROOT / ".github/workflows" / workflow).read_text())["jobs"]["pr-red-checks"]
         assert job["with"]["own_checks_green"] == (
             "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}"), workflow
 
 
 def test_comment_source_checkout_is_cached_by_the_exact_base_sha():
-    import yaml
-    workflow = yaml.safe_load((ROOT / ".github/workflows/pr-red-checks-comment.yml").read_text())
+    workflow = _safe_load_yaml((ROOT / ".github/workflows/pr-red-checks-comment.yml").read_text())
     steps = workflow["jobs"]["comment"]["steps"]
     restore = next(step for step in steps if step.get("id") == "red-checks-cache")
     checkout = next(step for step in steps if step.get("name") == "Checkout the comment script from the base commit")
@@ -472,8 +475,7 @@ def test_comment_source_checkout_is_cached_by_the_exact_base_sha():
 def test_ci_yml_runs_the_comment_on_a_label_event_only_with_a_red_to_recompute():
     # 2026-11-25: a green label-event call with no red line on the status comment changed nothing. ci.yml's call
     # (the writer) runs on a label event only on its own red, a re-run, or when changes read a red line.
-    import yaml
-    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    ci = _safe_load_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     own_red = "contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')"
     assert "changes" in ci["pr-red-checks"]["needs"]
     assert "needs.web.result != 'skipped'" in ci["pr-red-checks"]["if"]
@@ -489,8 +491,7 @@ def test_one_writer_per_head_and_green_callers_start_no_runner():
     cmux-next-guards.yml call whose own checks passed starts no runner on a first attempt (2026-11-25 13Z..23Z:
     about 7,800 calls and 10.7k runner-min across the callers, 0 real catches). A red call or a rerun still runs."""
     import re
-    import yaml
-    reusable = yaml.safe_load((ROOT / ".github/workflows/pr-red-checks-comment.yml").read_text())
+    reusable = _safe_load_yaml((ROOT / ".github/workflows/pr-red-checks-comment.yml").read_text())
     trigger = reusable.get("on", reusable.get(True))
     assert trigger["workflow_call"]["inputs"]["writer"] == {**trigger["workflow_call"]["inputs"]["writer"],
                                                            "type": "boolean", "default": False}
@@ -512,7 +513,7 @@ def test_one_writer_per_head_and_green_callers_start_no_runner():
     assert runs(False, True, 2)                    # a rerun clears the red it fixed
     writers = {}
     for workflow in ("ci.yml", "cmux-next.yml", "cmux-next-guards.yml"):
-        job = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"]["pr-red-checks"]
+        job = _safe_load_yaml((ROOT / ".github/workflows" / workflow).read_text())["jobs"]["pr-red-checks"]
         writers[workflow] = job["with"].get("writer", False)
     assert writers == {"ci.yml": True, "cmux-next.yml": False, "cmux-next-guards.yml": False}
 
@@ -666,15 +667,14 @@ def test_the_fleet_release_compile_is_marked_and_a_merge_without_it_is_listed():
     assert red.unverified([run(1, "completed", "cancelled")]) == [(name, "cancelled")]
     assert red.unverified([run(1, "completed", "failure", "some untracked job")]) == []
     assert red.unverified([]) == []  # not routed (no native change): nothing to record
-    import yaml
-    jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
+    jobs = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
     assert jobs["compile-status"]["name"] == name
     call = jobs["pr-red-checks-compile"]
     assert call["needs"] == ["compile-status"] and "needs.compile-status.result != 'skipped'" in call["if"]
     assert call["uses"] == "./.github/workflows/pr-red-checks-comment.yml"
     assert call["with"]["own_checks_green"] == (
         "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}")
-    recorder = yaml.safe_load((ROOT / ".github/workflows/cmux-next-head-compile.yml").read_text())["jobs"]
+    recorder = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-head-compile.yml").read_text())["jobs"]
     assert "unverified" in recorder["merged-unverified"]["steps"][-1]["run"]
     # A superseded or queued compile never drops the record: the recorder waits on no job (it lays ci-stable
     # scripts/ci itself, RFD 0284).
@@ -684,13 +684,12 @@ def test_the_fleet_release_compile_is_marked_and_a_merge_without_it_is_listed():
 def test_ci_and_cmux_next_call_only_after_their_tracked_job_ran():
     # A call after a skipped tracked job has no red of its own to add; cmux-next-guards.yml's call on every
     # head writes the `ran` line and clears an older head's red (about 12k runner-min a day, 11-25).
-    import yaml
     for workflow, need in (("ci.yml", "web"), ("cmux-next.yml", "checks")):
-        job = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"]["pr-red-checks"]
+        job = _safe_load_yaml((ROOT / ".github/workflows" / workflow).read_text())["jobs"]["pr-red-checks"]
         assert need in job["needs"], workflow
         assert set(job["needs"]) <= {need, "changes"}, workflow  # ci.yml also reads changes' red_line
         assert f"needs.{need}.result != 'skipped'" in job["if"], workflow
-    guards = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())["jobs"]["pr-red-checks"]
+    guards = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())["jobs"]["pr-red-checks"]
     assert "skipped" not in guards["if"]
 
 

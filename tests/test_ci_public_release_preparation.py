@@ -13,6 +13,12 @@ from unittest.mock import patch
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 import public_release_prepare as prep  # noqa: E402
@@ -224,7 +230,7 @@ class TagRoute(unittest.TestCase):
             self.route()
 
     def test_every_mac_root_requires_an_explicit_build_result(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+        jobs = _safe_load_yaml((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
         for name in ("generate-ios-screenshots", "resolve-release-ghostty-cli-helper", "build-ghostty-cli-helper", "resolve-release-cmux-tui-client"):
             self.assertIn("pick-sign-runner", jobs[name]["needs"])
             self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs[name]["if"])
@@ -439,14 +445,14 @@ class TagPreparedReuseBridge(unittest.TestCase):
             parsed = json.loads(out["prepared_plan"])
             self.assertEqual(parsed["route"], "partial")
 
-        jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+        jobs = _safe_load_yaml((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
         tag_route = next(s for s in jobs["pick-sign-runner"]["steps"] if s.get("id") == "tag-route")
         self.assertIn("--reuse-bridge", tag_route["run"])
         self.assertEqual(jobs["resolve-variants"]["needs"], "pick-sign-runner")
         self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs["resolve-variants"]["if"])
 
     def test_release_workflow_prunes_ios_screenshots_on_dispatch_gates_ghostty_and_allows_partial_draft(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+        jobs = _safe_load_yaml((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
         ios_if = jobs["generate-ios-screenshots"]["if"]
         self.assertIn("github.event_name == 'push'", ios_if)
         self.assertIn("startsWith(github.ref, 'refs/tags/v')", ios_if)
@@ -577,7 +583,7 @@ def _eval_gha_run_name(template: str, *, event_name: str, inputs: dict[str, str]
 
 class ReleaseRunNameTests(unittest.TestCase):
     def _render(self, *, event_name: str, inputs: dict[str, str]) -> str:
-        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        doc = _safe_load_yaml((ROOT / ".github/workflows/release.yml").read_text())
         return _eval_gha_run_name(
             doc["run-name"],
             event_name=event_name,
@@ -631,7 +637,7 @@ class ReleaseRunNameTests(unittest.TestCase):
 
 class ReleasePostNotarizeOverlapTests(unittest.TestCase):
     def test_sentry_dsym_upload_starts_in_background_and_joins_after_sparkle_and_upload(self) -> None:
-        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        doc = _safe_load_yaml((ROOT / ".github/workflows/release.yml").read_text())
         steps = doc["jobs"]["build-sign-notarize"]["steps"]
         names = [step.get("name", "") for step in steps]
 
@@ -671,7 +677,7 @@ if __name__ == "__main__":
 
 class ReleaseWarmDerivedDataAndCacheTests(unittest.TestCase):
     def test_build_app_release_wires_persistent_slot_and_compilation_cache_with_retry(self) -> None:
-        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        doc = _safe_load_yaml((ROOT / ".github/workflows/release.yml").read_text())
         steps = doc["jobs"]["build-sign-notarize"]["steps"]
         build_step = next(step for step in steps if step.get("name") == "Build app (Release)")
         script = build_step["run"]
@@ -790,7 +796,7 @@ class ZeroRestAndAppTokenRouting(unittest.TestCase):
         for wf in (release_path, stable_path):
             self.assertLess(wf.stat().st_size, 512_000 - 4_000, f"{wf.name} exceeds safe workflow size headroom")
 
-        release = yaml.safe_load(release_path.read_text(encoding="utf-8"))["jobs"]
+        release = _safe_load_yaml(release_path.read_text(encoding="utf-8"))["jobs"]
 
         # build-ghostty-cli-helper stays secretless/environmentless (test_ci_release_sdk_lane.sh)
         self.assertNotIn("environment", release["build-ghostty-cli-helper"])
@@ -847,7 +853,7 @@ class ZeroRestAndAppTokenRouting(unittest.TestCase):
             self.assertIn("steps.publish-app-token.outputs.token", step["env"]["GH_APP_TOKEN"])
 
         # stable-next.yml: tick, plan, slack-*, report all route through CI pool tokens
-        stable = yaml.safe_load(stable_path.read_text(encoding="utf-8"))["jobs"]
+        stable = _safe_load_yaml(stable_path.read_text(encoding="utf-8"))["jobs"]
         tick_pool = next(s for s in stable["tick"]["steps"] if "ci_pool_tokens.py" in s.get("run", ""))
         self.assertIn("CI_POOL_TOKEN_1", tick_pool["env"]["CI_POOL_TOKENS"])
         self.assertIn("CI_POOL_TOKEN_2", tick_pool["env"]["CI_POOL_TOKENS"])
@@ -868,7 +874,7 @@ class ZeroRestAndAppTokenRouting(unittest.TestCase):
 
 class ReleaseWebBundleCacheTests(unittest.TestCase):
     def test_release_checks_shared_r2_and_local_web_bundle_cache_before_building(self) -> None:
-        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        doc = _safe_load_yaml((ROOT / ".github/workflows/release.yml").read_text())
         steps = doc["jobs"]["build-sign-notarize"]["steps"]
         names = [step.get("name", "") for step in steps]
         key_idx = names.index("Source key of the cmux-next web bundles")
@@ -888,7 +894,7 @@ class ReleaseWebBundleCacheTests(unittest.TestCase):
 
 class ReleaseRestorePinnedGoTests(unittest.TestCase):
     def test_release_restores_pinned_go_from_toolchain_cache_before_setup_go(self) -> None:
-        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        doc = _safe_load_yaml((ROOT / ".github/workflows/release.yml").read_text())
         steps = doc["jobs"]["build-sign-notarize"]["steps"]
         names = [step.get("name", "") for step in steps]
         restore_idx = names.index("Restore pinned Go from the CI cache bucket")
