@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The packed_str! macro of cmux-embed: compresses an include_str! file at compile time"
+description = "The packed_str! and minified_json! macros of cmux-embed: compress or minify an include_str! file at compile time"
 
 [lints]
 workspace = true
@@ -14,4 +14,5 @@ workspace = true
 proc-macro = true
 
 [dependencies]
+serde_json.workspace = true
 zstd.workspace = true

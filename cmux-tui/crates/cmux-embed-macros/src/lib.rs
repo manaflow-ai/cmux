@@ -8,6 +8,11 @@
 //! it rebuilds the crate), and scripts/ci/check_cmux_tui_tree_inputs.py still
 //! sees the embed. Nothing uses that constant, so its text is not in the
 //! binary.
+//!
+//! `minified_json!` takes the same `include_str!` call for a JSON file that is
+//! kept as plain text (borrowed for the life of the process, so not packed):
+//! it drops the whitespace between tokens at compile time and expands to the
+//! minified `&'static str`.
 
 use std::path::PathBuf;
 
@@ -52,6 +57,59 @@ fn expand(input: TokenStream) -> Result<TokenStream, String> {
     ]);
     body.extend([TokenTree::Group(Group::new(Delimiter::Parenthesis, args))]);
     Ok(TokenStream::from(TokenTree::Group(Group::new(Delimiter::Brace, body))))
+}
+
+/// `minified_json!(include_str!("path"))`: the JSON file with the whitespace
+/// between its tokens dropped, as a `&'static str` literal.
+#[proc_macro]
+pub fn minified_json(input: TokenStream) -> TokenStream {
+    match expand_minified(input) {
+        Ok(tokens) => tokens,
+        Err(message) => error(&message),
+    }
+}
+
+fn expand_minified(input: TokenStream) -> Result<TokenStream, String> {
+    let path = embedded_path(input.clone())?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| format!("minified_json!: cannot read {}: {error}", path.display()))?;
+    let minified = minify(&text);
+    // Prove, once per build, that only whitespace between tokens went.
+    let parse = |json: &str| serde_json::from_str::<serde_json::Value>(json);
+    let before = parse(&text)
+        .map_err(|error| format!("minified_json!: {} is not JSON: {error}", path.display()))?;
+    if parse(&minified).ok() != Some(before) {
+        return Err(format!("minified_json!: {} does not round-trip", path.display()));
+    }
+
+    let mut body = TokenStream::new();
+    body.extend(tokens("const _: &str ="));
+    body.extend(input);
+    body.extend(tokens(";"));
+    body.extend([TokenTree::Literal(Literal::string(&minified))]);
+    Ok(TokenStream::from(TokenTree::Group(Group::new(Delimiter::Brace, body))))
+}
+
+/// JSON text without the whitespace outside its strings.
+fn minify(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    let (mut in_string, mut escaped) = (false, false);
+    for c in json.chars() {
+        if in_string {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if !matches!(c, ' ' | '\t' | '\n' | '\r') {
+            in_string = c == '"';
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The file the `include_str!` argument names, resolved as rustc resolves it.
