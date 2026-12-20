@@ -75,6 +75,8 @@ extension TranscriptSelection {
             let kind = document.blocks[block].kind
             if kind == .toolHeader || kind == .toolMore { continue }
             let text = document.displayText(block) as NSString
+            // A block that draws no text (an action row, an image, a rule) adds no blank lines (text(in:)).
+            if text.length == 0, kind != .codeLine, kind != .diffLine { continue }
             let from = block == lower.block ? min(lower.index, text.length) : 0
             let to = block == last ? min(upper.index, text.length) : text.length
             let item = document.blocks[block].item
