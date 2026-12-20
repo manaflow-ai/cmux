@@ -367,12 +367,52 @@ import Testing
             let snapshot = HomeLiveRunSnapshot(author: chief, run: "run_1", steps: steps, activity: nil)
             store.handle(.live(.snapshot(conversation: conv, runs: [snapshot])))
         }
+        let older = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: "The actual", place: 8, rowRevision: 2)
+        store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [older])))
         store.handle(.message(directReply(), rev: 1))
         let tail = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "p",
                                  isTalk: true, seq: 1, text: ".", isFinal: true)
         store.handle(.live(.delta(tail)))
         store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
         #expect(store.liveRun(in: conv) != nil)
+    }
+
+    @Test func snapshotProgressCannotOvertakeAnUnchangedAnswer() {
+        for silent in [true, false] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            let answer = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: silent ? "NO_REPLY" : "A different answer")
+            for seq: UInt64 in [0, 1] {
+                let p = HomeLiveRunSnapshot.Step(step: "p", isTalk: true, seq: seq, text: seq == 0 ? "Workspace closed" : "Workspace closed.")
+                let snapshot = HomeLiveRunSnapshot(author: chief, run: "run_1", steps: [p, answer], activity: nil)
+                store.handle(.live(.snapshot(conversation: conv, runs: [snapshot])))
+            }
+            store.handle(.message(directReply(), rev: 1))
+            store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+            #expect((store.liveRun(in: conv) == nil) == silent)
+        }
+    }
+
+    @Test func aReleasedRestartSettlesForAnyOrderOfReadSendAndDone() {
+        for order in ["rsd", "rds", "dsr", "drs", "srd", "sdr"] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            let progress = HomeLiveRunSnapshot.Step(step: "p", isTalk: true, seq: 0, text: "Checking.", place: 1)
+            let partial = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: "Working")
+            for steps in [[progress, partial], [progress]] {
+                let snapshot = HomeLiveRunSnapshot(author: chief, run: "run_1", steps: steps, activity: nil)
+                store.handle(.live(.snapshot(conversation: conv, runs: [snapshot])))
+            }
+            let row = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: "Workspace closed.", place: 8, rowRevision: 3)
+            for event in order {
+                switch event {
+                case "r": store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [row])))
+                case "s": store.handle(.message(directReply(), rev: 1))
+                default: store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+                }
+            }
+            #expect(store.liveRun(in: conv) == nil, "Order \(order)")
+        }
     }
 
     @Test func anOldSendThatIsAPrefixCannotDismissTheFullReply() {
