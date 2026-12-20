@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileSupport
 import SwiftUI
 import UIKit
 
@@ -537,6 +538,9 @@ struct TabsToolbar: View {
                                                          @ViewBuilder label: () -> Label) -> some View {
         if let history {
             Menu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("tabs.history")
+                #endif
                 ForEach(history(direction)) { item in
                     Button { onHistoryItem(item) } label: {
                         Text(item.title)

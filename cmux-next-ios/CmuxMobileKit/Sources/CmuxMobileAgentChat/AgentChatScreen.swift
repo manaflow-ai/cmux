@@ -1398,6 +1398,9 @@ private struct UserBubbleMenuItems: View {
     let menu: UserBubbleMenu
 
     var body: some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("chat.bubble.menu")
+        #endif
         Section(AgentTurn.menuTimestamp(menu.at)) {
             Button(PromptMenuText.copy, systemImage: "doc.on.doc") { UIPasteboard.general.string = menu.text }
             Button(PromptMenuText.selectText, systemImage: "selection.pin.in.out") {
@@ -1707,6 +1710,9 @@ struct AnswerActionRow: View {
             }
             // A card's picture draws its label (`StillMenu`).
             StillMenu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("chat.answer.more")
+                #endif
                 Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
                     Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
                     Button("Retry", systemImage: "arrow.clockwise", action: retry)

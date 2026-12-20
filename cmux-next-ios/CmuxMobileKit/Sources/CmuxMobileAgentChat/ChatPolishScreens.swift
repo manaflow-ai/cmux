@@ -285,13 +285,14 @@ struct EventInspectorList: View {
     /// How the pill's jump to the newest row moves.
     static func jumpAnimation(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : .default }
     #if DEBUG
-    /// Body evaluations (tests: one per keystroke's landing, none for the keystroke itself).
-    static var bodies = 0
+    /// Body evaluations by journal (tests: one per keystroke's landing, none for the keystroke
+    /// itself), so another test's inspector on screen at the same time does not count.
+    static var bodies: [ObjectIdentifier: Int] = [:]
     #endif
 
     var body: some View {
         #if DEBUG
-        let _ = Self.bodies += 1
+        let _ = Self.bodies[ObjectIdentifier(journal), default: 0] += 1
         #endif
         // Kept as records arrive (one redraw per frame; a record costs one match, a
         // drop costs itself), not filtered and reversed over every record per redraw.
@@ -356,6 +357,9 @@ struct EventInspectorList: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+                        #if DEBUG
+                        let _ = MenuBuildProbe.built("inspector.more")
+                        #endif
                         Button("Copy as JSON Lines", systemImage: "doc.on.doc") {
                             // Raw tool output: kept on this iPhone (no Universal Clipboard) and
                             // gone from the pasteboard after ten minutes.

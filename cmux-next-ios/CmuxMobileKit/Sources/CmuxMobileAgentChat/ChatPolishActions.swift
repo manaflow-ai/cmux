@@ -2,6 +2,7 @@
 import enum CmuxMobileModel.UserFacingError
 import AVFoundation
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxSpinner
 import NaturalLanguage
 import Observation
@@ -454,6 +455,9 @@ struct ChatPolishMenuButtons: View {
     let prompt: String?
 
     var body: some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("chat.polish")
+        #endif
         if let turn = store.turns.first(where: { $0.id == turnID }) {
             if prompt != nil {
                 if store.canBookmark(turn) {
