@@ -317,8 +317,8 @@ pub struct TurnStart {
     pub reuse: Option<Reuse>,
     /// Keep this turn's session when it ends well ([`TurnOutcome::kept`]).
     pub keep: bool,
-    /// A kept session this turn does not reuse: ended before it starts.
-    pub retire: Option<String>,
+    /// The previous session, released after this turn submits its prompt.
+    pub retire: Option<Retiring>,
     /// A wake run's cost limit (check_in.rs): the turn is stopped when its
     /// estimated cost reaches it. None: no limit.
     pub budget: Option<Budget>,
@@ -431,17 +431,54 @@ impl PartialEq for Reuse {
     }
 }
 
+/// One retirement across all retries of a new prompt. A kept session
+/// with a cursor has a durable report reader waiting for this first
+/// conditional close. The daemon may still own work invisible to Chief.
+#[derive(Clone, Debug)]
+pub struct Retiring {
+    pub(crate) session: String,
+    drain: Option<(u64, Sender<crate::brain::Input>)>,
+    spent: std::sync::Arc<AtomicBool>,
+}
+
+impl Retiring {
+    pub(crate) fn new(session: String, drain: Option<(u64, Sender<crate::brain::Input>)>) -> Self {
+        Self {
+            session,
+            drain,
+            spent: Default::default(),
+        }
+    }
+
+    pub(crate) fn finish(&self, agents: &dyn AgentPort) {
+        if self.spent.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Some((after, tx)) = &self.drain {
+            let result = agents.end_moved_if_idle(&self.session, *after);
+            let _ = tx.send(crate::brain::Input::DrainingClosed {
+                session: self.session.clone(),
+                after: *after,
+                result,
+            });
+        } else {
+            // Old state without a saved kept turn has no report cursor.
+            let _ = agents.end_session(&self.session);
+        }
+    }
+}
+
 /// The kept session a turn ends (`TurnStart::retire`): at `end`, after the
 /// turn's prompt went out, or when the turn returns before that.
 struct Retire<'a> {
     agents: &'a dyn AgentPort,
-    session: Option<String>,
+    session: Option<&'a Retiring>,
 }
 
 impl Retire<'_> {
     fn end(&mut self) {
         if let Some(old) = self.session.take() {
-            let _ = self.agents.end_session(&old);
+            old.finish(self.agents);
         }
     }
 }
@@ -737,6 +774,12 @@ pub fn run_with_drafts(
     run: &dyn Fn(crate::run::RunUpdate),
     starting: &dyn Fn(Option<u64>),
 ) -> TurnOutcome {
+    // Release the old session after submitting the prompt so its
+    // shutdown never delays a new turn. Cover preflight failures too.
+    let mut retire = Retire {
+        agents,
+        session: start.retire.as_ref(),
+    };
     let scope = serde_json::json!({"turn": start.key});
     let began = Instant::now();
     // The limit covers the session's start too: a harness that never
@@ -755,16 +798,6 @@ pub fn run_with_drafts(
     let spec = SessionSpec {
         harness: admitted.profile.clone(),
         ..start.session.clone()
-    };
-    // The kept session this turn does not take is ended once the turn's
-    // prompt is out, not before its session starts: ending it (a cancel,
-    // then the process group's TERM grace) sat in front of every first turn
-    // after a host restart. It is a Claude Code session (only those are
-    // kept), so it never shares a CODEX_HOME with the new one (E18). Every
-    // early return below ends it too (`Retire`'s drop).
-    let mut retire = Retire {
-        agents,
-        session: start.retire.clone(),
     };
     // The kept session, while acpmux still has it and nothing waits in it.
     let reused = start.reuse.as_ref().and_then(Reuse::take).and_then(|r| {

@@ -320,6 +320,9 @@ impl Brain {
                         })
                     }
                     Engine::Native(native) => {
+                        if let Some(old) = start.retire.as_ref() {
+                            old.finish(&*agents);
+                        }
                         let mailbox = || {
                             let (reply, texts) = channel();
                             let asked = tx.send(Input::Boundary {
@@ -823,10 +826,21 @@ impl Brain {
             _ => None,
         };
         let retire = match (&kept, &reuse) {
-            (Some(k), None) => Some(k.kept.session.clone()),
-            _ => None,
-        }
-        .or(stale);
+            (Some(k), None) => {
+                // A shell started by the model can outlive its prompt
+                // without a background_turn until it finishes. Register
+                // the reader before the old session can be released.
+                let session = k.kept.session.clone();
+                let after = k.kept.after;
+                let mut reports = super::MovedReports::new(after, k.conversation.clone());
+                reports.drain_idle = true;
+                reports.reading = true;
+                self.state.moved_reports.insert(session.clone(), reports);
+                self.save();
+                Some(turn::Retiring::new(session, Some((after, self.tx.clone()))))
+            }
+            _ => stale.map(|session| turn::Retiring::new(session, None)),
+        };
         // Compare with the old prefix above, but persist a matching
         // signature and identity for the next comparison. After growth a
         // shorter signature would retire this session one turn too early.
@@ -918,7 +932,7 @@ impl Brain {
         if keep {
             layout["kept"] = serde_json::json!({
                 "reuse": reuse.as_ref().map(|r| r.kept.session.clone()),
-                "retire": retire,
+                "retire": retire.as_ref().map(|old| &old.session),
                 "from": kept.as_ref().map(|k| k.seen_end),
             });
         }
