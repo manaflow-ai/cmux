@@ -13,7 +13,7 @@
 //! - `keybindings` (`keybindings`): keybindings.json (R59): entries with
 //!   per-entry diagnostics and comment-preserving edits.
 //! - [`jsonc`]: a comment-preserving JSONC parser and in-place editor.
-//! - `managed` (`managed-read` / `full`), `effective` (`full`): MDM and team
+//! - `managed` (`managed-read` / `schema` / `full`), `effective` (`schema`): MDM and team
 //!   policy layers and the merge.
 //! - `migrations` (`schema`): settings written for another cmux, rewritten
 //!   through the retired-keys table (renamed and removed keys).
@@ -21,7 +21,7 @@
 //!   from a working directory and merged with the global `actions`.
 //! - `youtube` (`schema`): the `youtube:` background id and reading a pasted
 //!   YouTube address into it.
-//! - `store` (`full`): the pure reducer `apply(&State, Op)`; `owner` (`full`):
+//! - `store` (`schema`): the pure reducer `apply(&State, Op)`; `owner` (`full`):
 //!   the single writer with IO (atomic publish, cold-start cache); `watch`
 //!   (`watch`): kernel file events.
 

@@ -13,8 +13,8 @@ workspace = true
 [dependencies]
 cmux-action-catalog.workspace = true
 cmux-app-manifest.workspace = true
-# Embedded schema, migrations, refusal, and fsio without `notify`, `chrono-tz`, `plist`, or `url`.
-cmux-config = { path = "../cmux-config", default-features = false, features = ["schema"] }
+# Embedded schema, keybindings parser, migrations, refusal, and fsio without `notify`, `chrono-tz`, `plist`, or `url`.
+cmux-config = { path = "../cmux-config", default-features = false, features = ["schema", "keybindings"] }
 cmux-theme-tokens.workspace = true
 fs4.workspace = true
 cmux-file-lock.workspace = true

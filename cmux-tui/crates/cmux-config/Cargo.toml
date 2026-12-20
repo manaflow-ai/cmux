@@ -31,11 +31,12 @@ managed-read = [
     "dep:core-foundation",
     "dep:core-foundation-sys",
 ]
-# Embedded settings schema, validation, theme files, key migrations, and atomic writes
-# (`schema`, `theme_file`, `migrations`, `fsio`, `domains`, `refusal`), skipping `watch`,
-# `backdrop_switch` (`chrono`, `chrono-tz`), `managed` readers (`plist`, `core-foundation`),
-# `link_rules` (`url`/`idna`/`icu_*`), `app_ops` (`cmux-message-preview`, `unicode-segmentation`),
-# `font_faces`/`notifications` (`base64`), and `owner`/`store` (`cmux-json`).
+# Embedded settings schema, validation, theme files, font faces, key migrations, pure reducer,
+# and atomic writes (`schema`, `theme_file`, `font_faces`, `migrations`, `fsio`, `domains`,
+# `refusal`, `store`, `effective`, `diagnostics`, `history`, `guard`, `sidebar_look`), skipping
+# `watch` (`notify`), `backdrop_switch` (`chrono`, `chrono-tz`), `managed` readers (`plist`,
+# `core-foundation`), `link_rules` (`url`/`idna`/`icu_*`), `app_ops` (`cmux-message-preview`,
+# `unicode-segmentation`), `notifications`, and `owner`.
 schema = [
     "theme-tone",
     "app-manifest-schema",
