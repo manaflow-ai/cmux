@@ -243,7 +243,7 @@ impl Hub {
         let busy = || {
             RpcError::new(
                 crate::hub::stop_if_idle::NOT_IDLE_CODE,
-                "the running prompt is not settled yet: retry this Stop",
+                "the running prompt is still changing",
             )
         };
         let _spawn = session.spawn_lock.try_lock().map_err(|_| busy())?;
