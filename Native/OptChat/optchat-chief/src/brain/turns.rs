@@ -2075,6 +2075,7 @@ impl Brain {
                     pending,
                 );
                 in_thread(&mut entry, thread);
+                self.record_final_post(&mut entry);
                 let entry = self.reply_with_previews(entry);
                 self.state.outbox.push(entry);
             }

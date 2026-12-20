@@ -100,6 +100,7 @@ impl Brain {
                 self.state.awaiting.push(awaiting);
             }
         }
+        self.reopen_answers(&ids);
         super::turns::add_answers(&mut self.state.carry_answers, ids);
         self.save();
         self.queue(
@@ -131,6 +132,7 @@ impl Brain {
             super::files::read_files(daemon.as_mut(), &message, &self.file.attachments_dir());
         let contents =
             super::files::logged_text(&super::images::logged_text(&text, &images), &files);
+        self.reopen_answers(std::slice::from_ref(&message.id));
         self.state.awaiting.retain(|a| a.id != id);
         self.await_reply(&message, &text, false);
         super::turns::add_answers(&mut self.state.carry_answers, vec![id.into()]);
@@ -142,6 +144,18 @@ impl Brain {
             Source::OwnerAction { requires_approval: false },
         );
         json!({"retried": true})
+    }
+
+    /// An old entry can still post after Retry/Continue, including
+    /// through a restart or a new transport key on a thread fallback.
+    fn reopen_answers(&mut self, ids: &[String]) {
+        for entry in &mut self.state.outbox {
+            if self.state.conversation.as_ref() == Some(&entry.conversation)
+                && matches!(entry.op, cmux_conversation::Op::MessageSend { .. })
+            {
+                super::turns::add_answers(&mut entry.reopened, ids.to_vec());
+            }
+        }
     }
 
     /// Read from the conversation owner, including older pages: an arbitrary

@@ -216,7 +216,7 @@ impl Brain {
                 page = daemon.history(conversation, before, cmux_chief::rules::PAGE)?;
             }
         }
-        self.reply_not_needed(answers);
+        self.reply_retracted(answers);
         Ok(false)
     }
 }

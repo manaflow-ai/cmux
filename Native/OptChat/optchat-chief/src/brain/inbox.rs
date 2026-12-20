@@ -169,7 +169,7 @@ impl Brain {
         };
         let (text, change) = match (&message.retracted_at, &message.edited_at) {
             (Some(_), _) => {
-                self.reply_not_needed(std::slice::from_ref(&message.id));
+                self.reply_retracted(std::slice::from_ref(&message.id));
                 // The key stays `:retracted`, so a deletion an older build
                 // logged is not logged again.
                 (optchat_core::deleted(target), "retracted".to_owned())
@@ -266,7 +266,7 @@ impl Brain {
             if let Some(turn) = &mut self.state.turn {
                 retract_main_steer(turn, &message.conversation, message.seq, &message.id);
             }
-            self.reply_not_needed(std::slice::from_ref(&message.id));
+            self.reply_retracted(std::slice::from_ref(&message.id));
             if !self.queued_messages_of(None) {
                 self.state.set_logged_seq(self.handled);
                 self.save();

@@ -3074,6 +3074,7 @@ fn op_entry(conversation: String, key: &str, op: Op) -> OutboxEntry {
         plain_text: None,
         pending_media: Vec::new(),
         tool_post: None,
+        reopened: Vec::new(),
     }
 }
 
@@ -3123,6 +3124,7 @@ fn answer_entry(
         plain_text: None,
         pending_media: Vec::new(),
         tool_post: None,
+        reopened: Vec::new(),
     }
 }
 

@@ -1263,3 +1263,73 @@ fn turn_tools_reply_records_progress_for_the_named_message() {
     h.agents.release();
     h.settle_posts();
 }
+
+/// A late acknowledgement must still deliver the old post, without
+/// closing the watchdog of a request the earlier turn never saw.
+fn delayed_ack(tool: bool, retry: bool) {
+    let mut h = Harness::new(if tool {
+        endless_first_turn()
+    } else {
+        default_script()
+    });
+    running(&mut h, "Check the first request.");
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .extend(std::iter::repeat_n(Some("agent_rate".into()), 8));
+    if tool {
+        let sp = spawner(&h);
+        let receipt = run(&mut h, move || sp.send(send("First request handled."))).unwrap();
+        assert!(receipt.starts_with("outcome: queued"), "{receipt}");
+        let sp = spawner(&h);
+        let answer = run(&mut h, move || sp.stop_turn()).unwrap();
+        assert!(answer.starts_with("outcome: done"), "{answer}");
+        h.agents.wait_cancels(1);
+    }
+    h.agents.release();
+    h.settle();
+    assert_eq!(h.brain.state().outbox.len(), 1);
+    let target = if retry {
+        let (reply, answer) = std::sync::mpsc::channel();
+        h.brain.step(Input::Retry {
+            message: "msg_1".into(),
+            reply,
+        });
+        let outcome = answer.recv().unwrap();
+        assert_eq!(outcome["retried"], true, "{outcome}");
+        "msg_1".to_owned()
+    } else {
+        h.say("user_local", "Check a different request.").id
+    };
+    h.step_to_prompts(2);
+    h.owner.lock().unwrap().rejects.clear();
+    assert_eq!(h.brain.state().outbox.len(), 1);
+    let at = h.brain.next_timer().expect("queued post");
+    std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
+    h.brain.on_timer();
+    assert!(h.brain.state().outbox.is_empty());
+    let awaiting = h.brain.awaiting_replies();
+    assert!(
+        awaiting.iter().any(|a| a.id == target),
+        "{target} pending after old ACK: {awaiting:?}"
+    );
+    h.agents.hold(false);
+    h.settle_posts();
+    assert!(h.brain.awaiting_replies().is_empty());
+}
+
+#[test]
+fn turn_tools_old_send_cannot_settle_explicit_retry() {
+    delayed_ack(true, true);
+}
+
+#[test]
+fn turn_tools_old_final_cannot_settle_explicit_retry() {
+    delayed_ack(false, true);
+}
+
+#[test]
+fn turn_tools_old_final_cannot_settle_later_question() {
+    delayed_ack(false, false);
+}

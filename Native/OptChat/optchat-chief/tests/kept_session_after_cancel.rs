@@ -2254,7 +2254,12 @@ fn a_late_background_report_does_not_answer_the_new_question() {
         after.iter().any(|a| a.preview.contains("unrelated")),
         "a background report was counted as the foreground answer"
     );
-    assert!(h.brain.awaiting_replies().is_empty());
+    assert!(
+        h.brain.awaiting_replies().is_empty(),
+        "unfinished at the end: {:?}, last answers {:?}",
+        h.brain.awaiting_replies(),
+        h.brain.state().last_answers,
+    );
 }
 
 #[test]
@@ -2398,7 +2403,12 @@ fn overlapping_reports_cannot_send_into_another_turn_or_end_it() {
     h.agents.release();
     h.settle_posts();
     assert_eq!(posted(&h, "Your second report."), 1);
-    assert!(h.brain.awaiting_replies().is_empty());
+    assert!(
+        h.brain.awaiting_replies().is_empty(),
+        "unfinished at the end: {:?}, last answers {:?}",
+        h.brain.awaiting_replies(),
+        h.brain.state().last_answers,
+    );
 }
 
 #[test]

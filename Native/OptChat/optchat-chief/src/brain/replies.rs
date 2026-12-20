@@ -576,6 +576,7 @@ fn op_entry(conversation: String, key: String, op: Op) -> OutboxEntry {
         plain_text: None,
         pending_media: Vec::new(),
         tool_post: None,
+        reopened: Vec::new(),
     }
 }
 

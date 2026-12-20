@@ -926,10 +926,15 @@ pub struct OutboxEntry {
     pub conversation: String,
     pub idempotency_key: String,
     pub op: Op,
-    /// The tool's source survives the end of its turn and a host
+    /// The post's source survives the end of its turn and a host
     /// restart. Local metadata only, outside the owner's op fingerprint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_post: Option<ToolPost>,
+    /// These messages reopened through an owner action after this
+    /// post was queued. Keep its wire contents and idempotency intact,
+    /// but a later acknowledgement cannot answer the new attempt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reopened: Vec<String>,
     /// Set after one retry of an `agent_rate` reject.
     #[serde(default)]
     pub rate_retried: bool,

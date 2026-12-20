@@ -199,18 +199,57 @@ impl Brain {
         });
     }
 
+    /// A foreground answer also covers earlier ordinary requests the
+    /// Chief saw in context. Freeze that set at enqueue time. The queue
+    /// may drain and a later request may start before the owner replies.
+    pub(super) fn record_final_post(&self, entry: &mut crate::state::OutboxEntry) {
+        let Some(turn) = self.state.turn.as_ref() else {
+            return;
+        };
+        if turn.answers.is_empty()
+            || self.state.conversation.as_ref() != Some(&entry.conversation)
+            || !entry.idempotency_key.starts_with("turn:optchat:")
+            || entry
+                .idempotency_key
+                .starts_with(crate::pacing::BACKGROUND_REPLY)
+        {
+            return;
+        }
+        let unseen: std::collections::HashSet<_> = self
+            .unread_inputs()
+            .filter_map(|q| match &q.source {
+                Source::Message { id, .. } if q.conversation.is_none() && !q.logged => {
+                    Some(id.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        let seen = self
+            .state
+            .awaiting
+            .iter()
+            .filter(|a| {
+                a.sender_checked && a.final_notice.is_none() && !unseen.contains(a.id.as_str())
+            })
+            .map(|a| a.id.clone())
+            .collect();
+        entry.tool_post = Some(crate::state::ToolPost {
+            turn: turn.key.clone(),
+            seen,
+        });
+    }
+
     /// The owner took `op` under `key` in `conversation`: the messages it
     /// answers leave the ledger. A post with text (or an attachment) answers
-    /// the messages it names (`answers`, `reply_to`); a Chief's own post (a
-    /// `send`, a turn's reply, a retry turn's reply) answers every message a
-    /// turn has seen. The host's own notices and the desk's voice answer
-    /// nothing.
+    /// the messages it names or that its own turn had seen. Newer
+    /// turns may start before a delayed post reaches the owner.
     pub(super) fn reply_posted(
         &mut self,
         conversation: &str,
         key: &str,
         op: &Op,
         tool_post: Option<&crate::state::ToolPost>,
+        reopened: &[String],
     ) {
         if self.state.awaiting.is_empty()
             || self.state.conversation.as_deref() != Some(conversation)
@@ -259,8 +298,6 @@ impl Brain {
                         .map(|o| &o.answers)
                 })
         });
-        let chief_post =
-            key.starts_with("turn:optchat:") && !key.starts_with(crate::pacing::BACKGROUND_REPLY);
         let mut named: Vec<String> = answers.clone();
         if let Some(parent) = reply_to {
             named.push(parent.message_id.clone());
@@ -273,7 +310,7 @@ impl Brain {
             .filter(|a| {
                 // Kept unless the post names it, or it is the Chief's own
                 // post and a turn has seen the message.
-                if done && a.notice_done_session.is_none() {
+                if reopened.contains(&a.id) || (done && a.notice_done_session.is_none()) {
                     return true;
                 }
                 if let Some(origin) = a.notice_key.as_deref()
@@ -284,7 +321,7 @@ impl Brain {
                     return true;
                 }
                 let answered = named.contains(&a.id)
-                    || ((chief_post || seen.is_some_and(|ids| ids.contains(&a.id)))
+                    || (seen.is_some_and(|ids| ids.contains(&a.id))
                         && a.final_notice.is_none()
                         && !self.reply_queued(&a.id));
                 if answered && source.is_some() {
@@ -337,16 +374,30 @@ impl Brain {
             .collect()
     }
 
+    /// A retraction also removes the pending work marker. Stop or a
+    /// reaction can leave a child running and still owe its completion.
+    pub(super) fn reply_retracted(&mut self, ids: &[String]) {
+        self.forget_reply(ids, true);
+    }
+
     /// Messages the person retracted, or whose turn the owner stopped
     /// (chief.stop: the person asked for the silence), need no reply.
     pub(super) fn reply_not_needed(&mut self, ids: &[String]) {
+        self.forget_reply(ids, false);
+    }
+
+    fn forget_reply(&mut self, ids: &[String], retracted: bool) {
         let before = self.state.awaiting.len();
         self.state.awaiting.retain(|a| !ids.contains(&a.id));
         // Nor does a turn carry it on (a start that stalled carried it).
+        let carried = self.state.carry_answers.len();
         self.state.carry_answers.retain(|id| !ids.contains(id));
-        let open = self.state.open_answers.len();
-        self.state.open_answers.retain(|id| !ids.contains(id));
-        let mut changed = open != self.state.open_answers.len();
+        let mut changed = carried != self.state.carry_answers.len();
+        if retracted {
+            let open = self.state.open_answers.len();
+            self.state.open_answers.retain(|id| !ids.contains(id));
+            changed |= open != self.state.open_answers.len();
+        }
         for sent in self
             .state
             .turn
@@ -753,6 +804,7 @@ fn says_something(parts: &[Part]) -> bool {
     parts.iter().any(|p| match p {
         Part::Text { text, .. } => !text.trim().is_empty(),
         Part::Attachment { .. } => true,
+        Part::LinkPreview { url, .. } => !url.trim().is_empty(),
         _ => false,
     })
 }

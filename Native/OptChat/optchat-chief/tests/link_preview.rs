@@ -455,7 +455,11 @@ fn the_exact_url_inside_a_longer_sentence_gets_a_card() {
         "<https://example.com/x>",
     ] {
         let counting = Arc::new(Counting::default());
-        let (parts, _) = reply_to(asked, "https://example.com/x", counting.clone(), |_| {});
+        let (parts, h) = reply_to(asked, "https://example.com/x", counting.clone(), |_| {});
+        assert!(
+            h.brain.awaiting_replies().is_empty(),
+            "the URL card is the answer"
+        );
         assert_eq!(counting.0.load(Ordering::SeqCst), 1, "{asked}");
         assert_eq!(parts, vec![card("https://example.com/x")], "{asked}");
     }

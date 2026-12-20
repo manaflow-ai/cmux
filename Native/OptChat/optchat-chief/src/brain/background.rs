@@ -906,3 +906,14 @@ fn a_scheduled_warning_keeps_its_key_before_or_after_an_unsent_reply() {
         assert_eq!(posts.len(), 2);
     }
 }
+
+#[test]
+fn a_pending_preview_cannot_consume_the_next_post_or_be_consumed_by_it() {
+    let mut link = super::reply_entry("home".into(), "turn:optchat:link", "https://example.com/");
+    link.previews_until = Some(1);
+    let detail = super::reply_entry("home".into(), "turn:optchat:detail", "The follow-up.");
+    for mut posts in [vec![link.clone(), detail.clone()], vec![detail, link]] {
+        assert!(crate::pacing::coalesce(&mut posts).is_empty());
+        assert_eq!(posts.len(), 2);
+    }
+}
