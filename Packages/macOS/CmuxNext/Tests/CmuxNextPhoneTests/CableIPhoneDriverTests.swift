@@ -29,10 +29,18 @@ final class FakeCableHelper: CableHelping, Sendable {
     }
 }
 
-/// A screen that answers at once (no devicectl).
-struct FixedCableScreen: IPhoneCableScreen {
-    func screenshot(_ udid: String, to file: URL) async throws {}
+/// A screen that answers at once (no devicectl), and counts its stills.
+final class FixedCableScreen: IPhoneCableScreen, Sendable {
+    private let shots = Mutex(0)
+    var stills: Int { shots.withLock { $0 } }
+
+    func screenshot(_ udid: String, to file: URL) async throws {
+        shots.withLock { $0 += 1 }
+        FileManager.default.createFile(atPath: file.path, contents: Data("png".utf8))
+    }
+
     func screenPoints(_ udid: String) async throws -> PhonePoint { PhonePoint(x: 430, y: 932) }
+    func displayID(_ udid: String) async -> String? { "display-1" }
 }
 
 /// The Cable driver's app side (plans/cmux-next/iphone-wired-stream.md): it reaches `cmux-iphone-cable` through
@@ -149,34 +157,31 @@ struct FixedCableScreen: IPhoneCableScreen {
     }
 
     /// Stills come through the helper's open session; anything it can't (an older helper, a dropped session, no file
-    /// written) takes the still from devicectl, so a screenshot never fails because of the helper.
-    @Test func screenshotsUseTheSessionThenDevicectl() async throws {
+    /// written) takes the still from the fallback (devicectl's), so a screenshot never fails because of the helper.
+    @Test func screenshotsUseTheSessionThenTheFallback() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cable-screen-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let displays = BluetoothIPhoneDriverOpenTests.displays
 
-        // The helper wrote the still: devicectl takes none.
+        // The helper wrote the still: the fallback takes none.
         let written = dir.appendingPathComponent("session.png")
         FileManager.default.createFile(atPath: written.path, contents: Data("png".utf8))
-        let runner = FakePhoneRunner()
-        runner.answer(["devicectl", "device", "info", "displays"], PhoneCommandResult(status: 0, stdout: Data(displays.utf8)))
         let helper = FakeCableHelper(["screenshot": ["ok": true, "ms": 180]])
-        let screen = CableSessionScreen(helper: helper, fallback: DevicectlStillScreen(runner: runner))
-        try await screen.screenshot(Self.udid, to: written)
+        let fallback = FixedCableScreen()
+        try await CableSessionScreen(helper: helper, fallback: fallback).screenshot(Self.udid, to: written)
         #expect(helper.requests.first?["path"] as? String == written.path)
-        #expect(!runner.runs.contains { $0.contains("screenshot") })
+        #expect(helper.requests.first?["display"] as? String == "display-1", "the lit display, as the fallback names it")
+        #expect(fallback.stills == 0)
 
-        // An older helper (unknown op), a capture that failed, or an answer with no file: devicectl's still.
-        for answer: [String: Any] in [["ok": false, "error": "unknown_op"], ["ok": false, "error": "tunnel closed"],
-                                      ["ok": true]] {
+        // An older helper (unknown op), a capture that failed, an answer with no file, or no helper: the fallback's.
+        let helpers = [FakeCableHelper(["screenshot": ["ok": false, "error": "unknown_op"]]),
+                       FakeCableHelper(["screenshot": ["ok": false, "error": "tunnel closed"]]),
+                       FakeCableHelper(["screenshot": ["ok": true]]), FakeCableHelper(failure: .missing)]
+        for helper in helpers {
             let file = dir.appendingPathComponent("\(UUID().uuidString).png")
-            let runner = FakePhoneRunner()
-            runner.answer(["devicectl", "device", "info", "displays"], PhoneCommandResult(status: 0, stdout: Data(displays.utf8)))
-            let screen = CableSessionScreen(helper: FakeCableHelper(["screenshot": answer]),
-                                            fallback: DevicectlStillScreen(runner: runner))
-            try await screen.screenshot(Self.udid, to: file)
-            #expect(runner.runs.contains { $0.starts(with: ["devicectl", "device", "capture", "screenshot"]) }, "\(answer)")
+            let fallback = FixedCableScreen()
+            try await CableSessionScreen(helper: helper, fallback: fallback).screenshot(Self.udid, to: file)
+            #expect(fallback.stills == 1)
             #expect(FileManager.default.fileExists(atPath: file.path))
         }
     }

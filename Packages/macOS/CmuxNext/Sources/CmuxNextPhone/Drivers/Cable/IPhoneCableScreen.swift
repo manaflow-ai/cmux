@@ -10,6 +10,12 @@ public protocol IPhoneCableScreen: Sendable {
     func screenshot(_ udid: String, to file: URL) async throws
     /// The lit screen in points, as turned.
     func screenPoints(_ udid: String) async throws -> PhonePoint
+    /// The lit display's id, when the source knows one (nil: the main display).
+    func displayID(_ udid: String) async -> String?
+}
+
+extension IPhoneCableScreen {
+    public func displayID(_ udid: String) async -> String? { nil }
 }
 
 /// Stills through the helper's open CoreDevice session (its `screenshot` op): no process per still, and the session
@@ -18,9 +24,9 @@ public protocol IPhoneCableScreen: Sendable {
 public final class CableSessionScreen: IPhoneCableScreen, Sendable {
     static let deadline: Duration = .seconds(10)
     private let helper: any CableHelping
-    private let fallback: DevicectlStillScreen
+    private let fallback: any IPhoneCableScreen
 
-    public init(helper: any CableHelping, fallback: DevicectlStillScreen) {
+    public init(helper: any CableHelping, fallback: any IPhoneCableScreen) {
         self.helper = helper
         self.fallback = fallback
     }
@@ -37,7 +43,7 @@ public final class CableSessionScreen: IPhoneCableScreen, Sendable {
     /// Whether the helper wrote the still.
     private func captured(_ udid: String, to file: URL) async -> Bool {
         var request: [String: Any] = ["op": "screenshot", "udid": udid, "path": file.path]
-        request["display"] = try? await fallback.litDisplay(udid)
+        request["display"] = await fallback.displayID(udid)
         guard let data = try? JSONSerialization.data(withJSONObject: request),
               let answer = try? await helper.call(data, deadline: Self.deadline),
               let object = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any] else { return false }
@@ -79,9 +85,8 @@ public final class DevicectlStillScreen: IPhoneCableScreen, Sendable {
         }
     }
 
-    /// The lit display's id, when devicectl names one.
-    func litDisplay(_ udid: String) async throws -> String? {
-        try await display(udid).display
+    public func displayID(_ udid: String) async -> String? {
+        try? await display(udid).display
     }
 
     public func screenPoints(_ udid: String) async throws -> PhonePoint {
