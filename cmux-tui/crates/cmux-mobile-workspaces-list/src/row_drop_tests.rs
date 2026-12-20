@@ -134,17 +134,21 @@ fn s1(doc: &Doc) -> Vec<String> {
     outline(doc, &machine_section_id(S1))
 }
 
+fn neighbor(id: impl Into<String>) -> Neighbor {
+    Neighbor { id: id.into(), ..Default::default() }
+}
+
 fn row(id: String) -> Option<Neighbor> {
-    Some(Neighbor { id, header: false, open: false })
+    Some(neighbor(id))
 }
 
 fn header(name: &str, open: bool) -> Option<Neighbor> {
     // The phone keeps a group's id without `itm_g_`.
-    Some(Neighbor { id: name.into(), header: true, open })
+    Some(Neighbor { header: true, open, ..neighbor(name) })
 }
 
 fn drop(item: String, above: Option<Neighbor>, below: Option<Neighbor>) -> DropRequest {
-    DropRequest { item, above, below, inner: false, into: None }
+    DropRequest { item, above, below, ..Default::default() }
 }
 
 /// Plans `request` on `doc`, applies its ops with the reducer (the Mac's `sidebar.apply`) and
@@ -406,7 +410,7 @@ fn dragged_row_gone_is_refused() {
     assert_eq!(refused(&base(), &drop(ws(S1, "gone"), row(ws(S1, "w4")), None)), "unknown_item");
 }
 
-fn ops_of(outcome: Outcome) -> (Vec<cmux_layout_reducer::sidebar_doc::Op>, Vec<u8>) {
+fn ops_of(outcome: Outcome) -> (Vec<Op>, Vec<u8>) {
     match outcome {
         Outcome::Move { ops, document, .. } => (ops, document),
         other => panic!("not a move: {other:?}"),

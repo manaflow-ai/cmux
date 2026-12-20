@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// A row the phone shows next to the gap.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Neighbor {
     /// A workspace's document item id, or a group's id (the item id, or the id the phone keeps
     /// with `itm_g_` dropped).
@@ -44,7 +44,7 @@ pub struct Neighbor {
 }
 
 /// One drop, as the phone saw it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DropRequest {
     /// The dragged workspace's document item id.
     pub item: String,
@@ -196,18 +196,20 @@ fn allowed(doc: &Doc, dragged: &Item, to: &Target) -> Result<(), String> {
     }
     let machine = doc.item_machine(dragged);
     let anchor = to.before.as_deref().or(to.after.as_deref()).or(to.parent.as_deref());
-    if let (Some(machine), Some(anchor)) = (machine, anchor.and_then(|id| doc.item(id))) {
-        if let Some(other) = doc.item_machine(anchor) {
-            if other != machine {
-                return Err("cross_machine".into());
-            }
-        }
+    if let (Some(machine), Some(anchor)) = (machine, anchor.and_then(|id| doc.item(id)))
+        && let Some(other) = doc.item_machine(anchor)
+        && other != machine
+    {
+        return Err("cross_machine".into());
     }
     Ok(())
 }
 
-/// The place of `id`: its section, parent and the siblings before and after it.
-fn place(doc: &Doc, id: &str) -> Option<(String, Option<String>, Option<String>, Option<String>)> {
+/// A row's section, parent and the siblings before and after it.
+type Place = (String, Option<String>, Option<String>, Option<String>);
+
+/// The place of `id`.
+fn place(doc: &Doc, id: &str) -> Option<Place> {
     let item = doc.item(id)?;
     let siblings = doc.children(&item.section, item.parent.as_deref());
     let at = siblings.iter().position(|sibling| sibling.id == id)?;
