@@ -87,6 +87,7 @@ yaml-rust = "0.4.5"
 
 [dev-dependencies]
 # The composed bootstrap journey reuses cmux-server’s signed-channel fixtures.
+cmux-server = { path = "../cmux-server" }
 flate2.workspace = true
 ring.workspace = true
 tar = { version = "0.4", default-features = false }
