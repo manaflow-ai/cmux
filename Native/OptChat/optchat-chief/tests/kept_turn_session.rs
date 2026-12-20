@@ -423,12 +423,18 @@ fn a_turn_the_chief_ends_with_its_own_stop_keeps_its_session_for_the_next_turn()
         }
         .expect("the tool answers");
         assert!(answer.starts_with("outcome: done"), "{how}: {answer}");
-        h.agents.hold(false);
+        // The tool acknowledges the stop request before the turn worker
+        // sends it. Let cancel release the first prompt. Unholding it here
+        // can instead let the fake finish normally before cancellation.
+        let agents = Arc::clone(&h.agents);
+        run_beside(&mut h, move || agents.wait_cancels(1));
         h.settle_posts();
-        assert!(
-            !h.agents.inner.lock().unwrap().cancels.is_empty(),
-            "{how}: the session was cancelled"
+        assert_eq!(
+            h.agents.inner.lock().unwrap().cancels,
+            ["s1"],
+            "{how}: exactly the running session was cancelled"
         );
+        h.agents.hold(false);
         h.say("user_local", "two");
         h.settle();
         let two = logged(&h, "user", "two")[0];
