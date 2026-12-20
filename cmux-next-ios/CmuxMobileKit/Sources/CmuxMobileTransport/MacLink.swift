@@ -437,10 +437,10 @@ public struct LinkError: Error, Equatable, Sendable {
     /// User-facing copy for an explicitly reported pairing availability gate.
     public var pairingAvailabilitySentence: String? {
         if isPairingPlanFailure {
-            return "iOS pairing requires a supported cmux plan. Check your plan and try again."
+            return "iOS pairing requires a supported cmux plan. Check your plan to pair."
         }
         if isPairingCompatibilityFailure {
-            return "This Mac needs a supported cmux build to pair. Update cmux on your Mac and try again."
+            return "This Mac needs a supported cmux build to pair. Update cmux on your Mac."
         }
         return nil
     }
@@ -454,10 +454,10 @@ extension LinkError: LocalizedError {
         switch code {
         case _ where isPairingPlanFailure:
             return (reason: "iOS pairing needs a supported cmux plan",
-                    sentence: pairingAvailabilitySentence ?? "iOS pairing requires a supported cmux plan. Check your plan and try again.")
+                    sentence: pairingAvailabilitySentence ?? "iOS pairing requires a supported cmux plan. Check your plan to pair.")
         case _ where isPairingCompatibilityFailure:
             return (reason: "the Mac needs a supported cmux build",
-                    sentence: pairingAvailabilitySentence ?? "This Mac needs a supported cmux build to pair. Update cmux on your Mac and try again.")
+                    sentence: pairingAvailabilitySentence ?? "This Mac needs a supported cmux build to pair. Update cmux on your Mac.")
         case _ where isTimeout:
             return (reason: LinkError.timeoutReason, sentence: LinkError.timeoutSentence)
         case "not_admitted":
