@@ -231,3 +231,76 @@ fn a_send_to_a_line_with_no_message_behind_it_goes_to_the_top_level() {
     assert_eq!(reply_to, None);
     assert_eq!(root, None);
 }
+
+#[test]
+fn a_restarted_chief_can_address_the_first_of_513_saved_reports() {
+    use optchat_chief::state::{
+        HostState, SpawnRecord, StateFile, SubRecord, SubStatus, UnreadResult,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = HostState {
+        conversation: Some(CONV.into()),
+        logged_seq: 1,
+        ..Default::default()
+    };
+    for group in 0..22 {
+        let mut sub = SubRecord {
+            id: format!("a{}", group + 1),
+            status: SubStatus::Reported,
+            ..Default::default()
+        };
+        for receipt in 0..24 {
+            let n = group * 24 + receipt;
+            if n > 512 {
+                break;
+            }
+            sub.previous_results.insert(
+                receipt,
+                UnreadResult {
+                    text: format!("Report {n} complete."),
+                    answers: vec!["msg_1".into()],
+                    conversation: Some(CONV.into()),
+                    requires_approval: false,
+                },
+            );
+        }
+        state.spawns.insert(
+            format!("batch-{group:03}"),
+            SpawnRecord {
+                subs: vec![sub],
+                conversation: Some(CONV.into()),
+                ..Default::default()
+            },
+        );
+    }
+    StateFile::new(&dir.path().join("host.json"))
+        .save(&state)
+        .unwrap();
+    let owner = Arc::new(std::sync::Mutex::new(Owner {
+        summary: Some(summary()),
+        messages: vec![message(1, "user_local", "Check progress.")],
+        ..Default::default()
+    }));
+    let mut h = Harness::in_dir(dir, default_script(), owner);
+    h.agents.hold(true);
+    h.connect();
+    h.step_to_prompts(1);
+    let lines = h.log();
+    let reports: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, t))| t.contains("] Report "))
+        .collect();
+    assert_eq!(reports.len(), 513);
+    let line = reports[0].0 as u64;
+    let sp = spawner(&h);
+    let result = run(&mut h, move || {
+        sp.reply(line, "The earliest task finished.")
+    });
+    h.agents.hold(false);
+    h.agents.release();
+    result.expect("the oldest live report still has a route");
+    let (_, parent, root) = wait_send(&mut h, "The earliest task finished.");
+    assert_eq!(parent.map(|p| p.message_id).as_deref(), Some("msg_1"));
+    assert_eq!(root.as_deref(), Some("msg_1"));
+}

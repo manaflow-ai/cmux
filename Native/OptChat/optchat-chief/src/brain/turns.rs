@@ -1030,9 +1030,6 @@ impl Brain {
                     next.report_routes.insert(line, route.clone());
                 }
             }
-            while next.report_routes.len() > crate::state::MESSAGE_ROOTS_KEPT {
-                next.report_routes.pop_first();
-            }
             for item in items {
                 if let Source::Child { session_id, floor } = &item.source
                     && let Some(record) = next.children.get_mut(session_id)
@@ -1063,6 +1060,7 @@ impl Brain {
             }
             next.set_logged_seq(handled);
             update(&mut next, done);
+            next.prune_report_routes();
             // Register only accepted input, in the transaction that records
             // its turn. An uncertain steer logs the text without delivery.
             for q in delivered {

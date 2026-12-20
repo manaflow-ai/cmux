@@ -359,6 +359,42 @@ impl HostState {
         self.logged_ahead.retain(|at, _| *at > seq);
     }
 
+    /// Protect the whole live batch, including reports delivered while
+    /// the agent is answering. A resume quotes lines from a previous
+    /// turn, so keep the chat's routes until that resume finishes.
+    pub(crate) fn prune_report_routes(&mut self) {
+        let mut older = self.report_routes.len().saturating_sub(MESSAGE_ROOTS_KEPT);
+        if older == 0 {
+            return;
+        }
+        let main = self.conversation.as_deref();
+        let turn = self.turn.as_ref();
+        let resumed = turn.is_some_and(|t| {
+            t.items
+                .iter()
+                .chain(t.mid.iter().flat_map(|b| &b.items))
+                .any(|i| i.resume)
+        });
+        self.report_routes.retain(|line, route| {
+            if older == 0 {
+                return true;
+            }
+            older -= 1;
+            let chat = Some(route.conversation.as_str());
+            turn.is_some_and(|t| {
+                t.conversation.as_deref().or(main) == chat
+                    && (resumed || t.first_id.is_none_or(|first| *line >= first))
+            }) || self
+                .resumes
+                .iter()
+                .any(|r| r.conversation.as_deref().or(main) == chat)
+                || route
+                    .message
+                    .as_ref()
+                    .is_some_and(|id| self.carry_answers.contains(id))
+        });
+    }
+
     /// The recent-history limit must not orphan live work. A busy
     /// conversation can otherwise displace a thread just before a
     /// report is addressed, including across a restart.
@@ -387,6 +423,8 @@ impl HostState {
         if extra == 0 {
             return;
         }
+        // A late spawn still inherits the last completed assignment.
+        queued.extend(self.last_answers.iter().cloned());
         queued.extend(self.open_answers.iter().cloned());
         queued.extend(self.relay_waiters.keys().cloned());
         queued.extend(self.carry_answers.iter().cloned());
@@ -1784,6 +1822,7 @@ mod auto_resume_tests {
         let mut state = HostState {
             open_answers: vec!["pending".into()],
             carry_answers: vec!["carried".into()],
+            last_answers: vec!["late".into()],
             relay_waiters: [("relay".into(), "room".into())].into(),
             ..Default::default()
         };
@@ -1798,7 +1837,7 @@ mod auto_resume_tests {
                 ..Default::default()
             },
         );
-        for id in ["pending", "carried", "relay", "working", "old"] {
+        for id in ["pending", "carried", "relay", "working", "late", "old"] {
             state.note_side_thread("room", id, "original");
             state.note_root(id, "original");
         }
@@ -1811,7 +1850,7 @@ mod auto_resume_tests {
         churn(&mut state);
         let mut restored: HostState =
             serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
-        for id in ["pending", "carried", "relay", "working"] {
+        for id in ["pending", "carried", "relay", "working", "late"] {
             assert_eq!(restored.side_root("room", id), Some("original"), "{id}");
             assert_eq!(restored.root_of(id), "original", "{id}");
         }
@@ -1819,6 +1858,7 @@ mod auto_resume_tests {
         restored.spawns.clear();
         restored.open_answers.clear();
         restored.carry_answers.clear();
+        restored.last_answers.clear();
         restored.relay_waiters.clear();
         churn(&mut restored);
         assert!(restored.side_threads.len() <= super::MESSAGE_ROOTS_KEPT);
