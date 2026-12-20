@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+import threading
 
 # A test-only cfg: `cfg(test)`, or `cfg(all(...))` with `test` as one of its top-level predicates
 # (`cfg(all(test, unix))`); never `any(test, ...)` or `not(test)`, which also compile outside tests.
@@ -52,11 +54,18 @@ class TestModules:
     def __init__(self) -> None:
         self.files: set[str] = set()
         self.folders: set[str] = set()
+        self._dir_cache: dict[str, bool] = {}
+
+    def _add_folder(self, folder: str) -> None:
+        if folder not in self.folders:
+            self.folders.add(folder)
+            if self._dir_cache:
+                self._dir_cache.clear()
 
     def add_file(self, path: str, raw: bytes) -> None:
         """Notes PATH (its bytes RAW): a test-named file's own modules, and its `#[cfg(test)] mod x;`s."""
         if is_test_name(os.path.basename(path)):
-            self.folders.add(module_folder(path))
+            self._add_folder(module_folder(path))
             return
         if b"#[cfg(" in raw and b"mod " in raw:
             self._add_decls(path, raw.decode("utf-8", errors="replace"))
@@ -83,30 +92,61 @@ class TestModules:
             if attr:
                 target = os.path.normpath(os.path.join(here, attr.group("path")))
                 self.files.add(target)
-                self.folders.add(os.path.dirname(target) if os.path.basename(target) == "mod.rs" else target[:-3])
+                self._add_folder(os.path.dirname(target) if os.path.basename(target) == "mod.rs" else target[:-3])
                 continue
             module = os.path.join(module_folder(path), decl.group("name"))
             self.files.update((module + ".rs", os.path.join(module, "mod.rs")))
-            self.folders.add(module)
+            self._add_folder(module)
 
     def contains(self, path: str) -> bool:
         """True when PATH compiles only in tests (by its name, its parent's cfg, or a test module above it)."""
-        if is_test_name(os.path.basename(path)) or os.path.normpath(path) in self.files:
+        norm = os.path.normpath(path)
+        parent, base = os.path.split(norm)
+        if is_test_name(base) or norm in self.files:
             return True
-        parent = os.path.dirname(os.path.normpath(path))
-        while parent:
-            if parent in self.folders:
-                return True
-            up = os.path.dirname(parent)
-            if up == parent:
-                return False
-            parent = up
-        return False
+        if not self.folders:
+            return False
+        cached = self._dir_cache.get(parent)
+        if cached is not None:
+            return cached
+        cur = parent
+        trail: list[str] = []
+        result = False
+        while cur:
+            hit = self._dir_cache.get(cur)
+            if hit is not None:
+                result = hit
+                break
+            if cur in self.folders:
+                result = True
+                break
+            trail.append(cur)
+            up = os.path.dirname(cur)
+            if up == cur:
+                break
+            cur = up
+        for folder in trail:
+            self._dir_cache[folder] = result
+        return result
+
+
+def _scan_rust_chunk(paths: list[str]) -> tuple[set[str], set[str]]:
+    local = TestModules()
+    for path in paths:
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        if b"#[cfg(" in raw and b"mod " in raw:
+            local._add_decls(path, raw.decode("utf-8", errors="replace"))
+    return local.files, local.folders
 
 
 def scan(top: str) -> TestModules:
     """Every test-only file and folder below TOP (a crate, or cmux-tui/crates), read once."""
     modules = TestModules()
+    non_test: list[str] = []
     for dirpath, dirnames, filenames in os.walk(top):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for name in filenames:
@@ -114,14 +154,34 @@ def scan(top: str) -> TestModules:
                 continue
             path = os.path.join(dirpath, name)
             if is_test_name(name):
-                modules.add_file(path, b"")
-                continue
-            try:
-                with open(path, "rb") as f:
-                    raw = f.read()
-            except OSError:
-                continue
-            modules.add_file(path, raw)
+                modules._add_folder(module_folder(path))
+            else:
+                non_test.append(path)
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(non_test) >= 512
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_rust_chunk", None) is _scan_rust_chunk
+    ):
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(128, (len(non_test) + workers * 2 - 1) // (workers * 2))
+            chunks = [non_test[i:i + chunk_size] for i in range(0, len(non_test), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for files, folders in pool.map(_scan_rust_chunk, chunks):
+                    modules.files.update(files)
+                    for folder in folders:
+                        modules._add_folder(folder)
+            return modules
+        except (OSError, ValueError):
+            pass
+    files, folders = _scan_rust_chunk(non_test)
+    modules.files.update(files)
+    for folder in folders:
+        modules._add_folder(folder)
     return modules
 
 

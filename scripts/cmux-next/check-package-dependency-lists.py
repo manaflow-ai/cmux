@@ -475,7 +475,8 @@ def manifest_targets(text: str, _code: str | None = None,
     return targets
 
 
-_RAW_IMPORT_MOD_B = re.compile(rb"\bimport[\t\x0b\x0c\r ]+([A-Za-z0-9_]+)")
+# Prefilter regex: omitting leading \b lets CPython SRE use fast C literal search for b"import" (superset, exact check follows).
+_RAW_IMPORT_MOD_B = re.compile(rb"import[\t\x0b\x0c\r ]+([A-Za-z0-9_]+)")
 _SCAN_INTERESTING_B: dict[str, tuple[frozenset[bytes], frozenset[str]]] = {}
 
 
@@ -633,23 +634,42 @@ def missing_imports(text: str, package_root: Path, found: list[str] | None = Non
     return [tuple(pair.split(": ", 1)) for pair in found if pair not in IMPORT_BASELINE]
 
 
-def import_problems(text: str, package_root: Path, found: list[str] | None = None) -> list[str]:
+def _scan_manifest_imports(
+    text: str,
+    package_root: Path,
+) -> tuple[list[str], list[tuple[str, str, str]]]:
+    """Scan every target's Swift sources once for both undeclared local imports and unlinked external products."""
     code = without_comments(text)
     spans = target_spans(code, _code=code)
     targets = manifest_targets(code, _code=code, _spans=spans)
     packages, direct = _product_tables(code, spans, targets)
     external = {product for product in packages if product not in targets}
+    want_by_target: dict[str, set[str]] = {}
+    for name, (_kind, declared, _path) in targets.items():
+        want = {module for module in targets if module != name and module not in declared}
+        if external:
+            want |= external - _linked_closure(name, targets, direct)
+        want_by_target[name] = want
+    hits = _scan_targets_imports(targets, package_root, want_by_target)
+    found = sorted(f"{name}: {module}" for name, module in hits if module in targets)
+    unlinked = sorted((name, module, packages[module]) for name, module in hits if module in external)
+    return found, unlinked
+
+
+def import_problems(
+    text: str,
+    package_root: Path,
+    found: list[str] | None = None,
+    _unlinked: list[tuple[str, str, str]] | None = None,
+) -> list[str]:
     if found is None:
-        want_by_target: dict[str, set[str]] = {}
-        for name, (_kind, declared, _path) in targets.items():
-            want = {module for module in targets if module != name and module not in declared}
-            if external:
-                want |= external - _linked_closure(name, targets, direct)
-            want_by_target[name] = want
-        hits = _scan_targets_imports(targets, package_root, want_by_target)
-        found = sorted(f"{name}: {module}" for name, module in hits if module in targets)
-        unlinked = sorted((name, module, packages[module]) for name, module in hits if module in external)
+        found, unlinked = _scan_manifest_imports(text, package_root)
+    elif _unlinked is not None:
+        unlinked = _unlinked
     else:
+        code = without_comments(text)
+        spans = target_spans(code, _code=code)
+        targets = manifest_targets(code, _code=code, _spans=spans)
         unlinked = unlinked_products(text, package_root, _code=code, _spans=spans, _targets=targets)
     problems = [f"{target}: imports {module} but does not declare it in its dependencies (an incremental build then "
                 f"keeps objects compiled against its old interface). Fix: add \"{module}\" to the dependencies of {target}, "
@@ -756,8 +776,8 @@ def main() -> int:
         problems, _ = check(fixed, False)
         text = fixed
     package_tree = (args.manifest.parent / "Sources").is_dir()  # a package tree, not a bare manifest (the tests' --fix runs)
-    # One scan of every source per manifest text: `missing` and the import problems both come from it.
-    found = undeclared_imports(text, args.manifest.parent) if package_tree else []
+    # One scan of every source per manifest text: `missing`, undeclared imports and unlinked products all come from it.
+    found, unlinked = _scan_manifest_imports(text, args.manifest.parent) if package_tree else ([], [])
     missing = missing_imports(text, args.manifest.parent, found)
     if args.fix_imports and missing:
         declared = text
@@ -771,10 +791,10 @@ def main() -> int:
         args.manifest.write_text(declared, encoding="utf-8")
         text = declared
         problems, _ = check(text, False)
-        found = undeclared_imports(text, args.manifest.parent)
+        found, unlinked = _scan_manifest_imports(text, args.manifest.parent)
         missing = missing_imports(text, args.manifest.parent, found)
     if package_tree:
-        problems += import_problems(text, args.manifest.parent, found)
+        problems += import_problems(text, args.manifest.parent, found, _unlinked=unlinked)
     if args.json:
         print(json.dumps({"problems": problems, "missing": [{"target": t, "module": m} for t, m in missing]}))
     for problem in problems:

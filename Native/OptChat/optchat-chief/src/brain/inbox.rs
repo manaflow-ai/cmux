@@ -581,6 +581,7 @@ impl Brain {
                     remote,
                     // An approver's word counts as the owner's (rights.rs).
                     requires_approval: !owner_msg && !lifts_floor,
+                    report: sender.is_some(),
                     relay,
                 },
             );

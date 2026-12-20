@@ -33,7 +33,7 @@ extension HomeProjection {
     /// Only a committed card from a Chief participant in a local conversation is actionable.
     func decideApproval(_ ref: PartRef, allow: Bool) -> Bool {
         guard !stopped, let item = shown.first(where: { HomeMapping.id($0, aliases: aliases) == ref.messageId }) else { return false }
-        let index = HomeMapping.homeIndex(ref.partIndex, HomeMapping.projectedParts(item, summary: shownSummary).owners)
+        let index = HomeMapping.homeIndex(ref.partIndex, HomeMapping.projectedParts(item, me: me, summary: shownSummary).owners)
         guard shownSummary?.owner == .local, HomeMapping.isChief(item.author, shownSummary), let message = item.messageID,
               case .question(let question)? = item.parts[checked: index], question.isPending,
               HomeApprovalRowProvider.digest(question) != nil, let permission = question.source.permission,
