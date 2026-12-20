@@ -4,6 +4,7 @@ import { FOLDER_MAX_BYTES } from "@cloud-ts/protocol/ext/folder";
 import { MOVE_MAX_BYTES } from "@cloud-ts/protocol/ext/move";
 import { INFERENCE_REFUSAL_CODES, type InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
 import { PLAN_REFUSAL_CODES, type PlanResponse } from "@cloud-ts/protocol/ext/plan";
+import { cloudV3RuntimeCapability } from "./cloud-v3.ts";
 import type { Feature, FeatureCtx } from "./types.ts";
 
 // Capabilities: one answer with everything a client would otherwise keep a table of.
@@ -57,13 +58,21 @@ export function capabilitiesFeature(o: CapabilitiesOpts = {}): Feature {
             harnesses: ctx.control.harnesses(undefined, rc.principal),
             caps: { folderBytes: FOLDER_MAX_BYTES, moveBytes: MOVE_MAX_BYTES },
             // `folderLink`: a folder of the person's computer is linked (read from there, live), not copied, by default.
-            features: { ...Object.fromEntries(ctx.control.features.map((f) => [f.name, true])), folderLink: ctx.control.linksFolders(), netEgress: true },
+            features: {
+              ...Object.fromEntries(
+                ctx.control.features
+                  .filter((f) => f.name !== "cloud-v3" || cloudV3RuntimeCapability(ctx).enabled)
+                  .map((f) => [f.name, true]),
+              ),
+              folderLink: ctx.control.linksFolders(),
+              netEgress: true,
+            },
             refusalCodes: [...PLAN_REFUSAL_CODES, ...(inference ? INFERENCE_REFUSAL_CODES : [])],
             ...(inference ? { inference } : {}),
             runtimes: {
               default: "machine",
               machine: { enabled: true },
-              workspace: { enabled: false, forkModes: [] },
+              workspace: cloudV3RuntimeCapability(ctx),
             },
           };
           return Response.json(o.extend ? await o.extend(base, rc.principal, ctx) : base);

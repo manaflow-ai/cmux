@@ -32,6 +32,7 @@ import { type AccountAuth, accountAuth } from "./auth.ts";
 import { SharedBrowser, type ProxyOwner } from "./browser-shared.ts";
 import { BrowserProxy, type BrowserRoute, streamDial, egressAsk, type Egress } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
+import { CloudV3Bridge } from "./cloud-v3.ts";
 import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
 import { defaultMachineSize } from "./github.ts";
@@ -273,6 +274,8 @@ export class Bridge {
   private readonly browserAsked = new Set<string>();
   /** The cmux account's latest token (sendAccountToken). */
   private accountToken: string | undefined;
+  /** Cloud v3 capability probe and Home/OAuth helpers (inert when `runtimes.workspace.enabled` is false). */
+  private readonly cloudV3: CloudV3Bridge;
   /** The person's own model login, sent with a start and kept fresh (model-login.ts). */
   private readonly logins: ModelLogins;
   /** Where a start's time goes, said on stderr with CMUX_CLOUD_V2_TIMING=1 (timing.ts). */
@@ -287,6 +290,7 @@ export class Bridge {
     this.account = opts;
     this.auth = accountAuth(opts, o.tokenCommand, { log: o.log, onToken: (token) => this.sendAccountToken(token) });
     this.client = new CloudClient(opts);
+    this.cloudV3 = new CloudV3Bridge(this.client, (line) => this.log(line));
     const dial = streamDial(opts);
     this.egress = egressAsk(() => this.client.call("GET", "/v1/capabilities"), dial);
     const own = new BrowserProxy(dial, (line) => this.log(line), undefined, this.egress);
@@ -307,6 +311,17 @@ export class Bridge {
       baseUrl: o.baseUrl,
       log: (line) => this.log(line),
       included: (agent, model) => this.includedPick(agent, model),
+      refreshSingleflight: async ({ agent, threadId, connection, expiresAt }) => {
+        if (!(await this.cloudV3.workspaceEnabled())) return undefined;
+        const res = await this.cloudV3.refreshOAuthSingleflight({
+          provider: agent,
+          ...(connection ? { accountKey: connection } : {}),
+          ...(threadId ? { threadId } : {}),
+          ...(expiresAt ? { expiresAt } : {}),
+        });
+        if (!res?.ok || !res.env || !Object.keys(res.env).length) return undefined;
+        return { env: res.env, ...(res.expiresAt ? { expiresAt: res.expiresAt } : {}), ...(connection ? { connection } : {}) };
+      },
     });
     // Folders too big to copy are served from this computer as their machines read them (folders.ts).
     resumeProjections(this.client, o.statePath, (line) => this.log(line));
@@ -328,6 +343,7 @@ export class Bridge {
         // A moved chat's login is the local chat's own connection, read as a start reads it.
         login: (key, agent, model) => this.logins.forStart(key, agent, model),
         registerGithubProxy: () => this.registerGithubProxies(),
+        cloudV3: this.cloudV3,
       },
       o.env ?? process.env,
       o.localChats,
@@ -785,20 +801,33 @@ export class Bridge {
   }
 
   private meta(s: Session): Json {
+    const workspaceId = s.thread?.runtime?.kind === "workspace" ? s.thread.runtime.workspaceId : undefined;
     return {
       "cmux.cloud": {
         backend: "v2",
         threadId: s.threadId ?? null,
         machineId: s.thread?.machineId ?? null,
+        ...(workspaceId ? { workspaceId } : {}),
         marks: s.thread?.marks ?? null,
         stage: s.stage ?? null,
         status: s.thread?.status ?? null,
         // What kind of machine the chat is on: its size by name and in numbers, for the page's machine card.
         size: { id: s.size, ...SIZES[s.size] },
-        terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}` : null,
+        terminal:
+          s.threadId && this.o.terminalCommand
+            ? `${this.o.terminalCommand} --thread ${s.threadId}${workspaceId ? ` --workspace ${workspaceId}` : ""}`
+            : null,
         // The same terminal as argv: a host that knows it runs it as the tab's program and types nothing.
-        // The machine is named too when known: the terminal then opens without asking which machine the chat is on.
-        terminalArgv: s.threadId && this.o.terminalArgv ? [...this.o.terminalArgv, "--thread", s.threadId, ...(s.thread?.machineId ? ["--machine", s.thread.machineId] : [])] : null,
+        // The machine (or Cloud v3 workspace) is named too when known: the terminal then opens without asking where the chat runs.
+        terminalArgv:
+          s.threadId && this.o.terminalArgv
+            ? [
+                ...this.o.terminalArgv,
+                "--thread",
+                s.threadId,
+                ...(workspaceId ? ["--workspace", workspaceId] : s.thread?.machineId ? ["--machine", s.thread.machineId] : []),
+              ]
+            : null,
         browser: this.browserRoute(s),
         // A start Cloud refused by a rule the page has a card for (sign in, a plan, a size, a limit): its code,
         // words and details, as the control plane said them (protocol ext/plan.ts).
@@ -1105,6 +1134,13 @@ export class Bridge {
           this.endTurn(s, "cancelled");
           return done;
         }
+        let workspaceRuntime: CreateThreadRequest["runtime"] | undefined;
+        let workspaceCwd: string | undefined;
+        if (!extra.machineId && !s.start?.snapshot && (await this.cloudV3.workspaceEnabled())) {
+          const home = await this.t.span("start.cloud_v3_home", () => this.cloudV3.ensureHome());
+          workspaceRuntime = { kind: "workspace", workspaceId: home.workspaceId };
+          if (!extra.cwd && home.cwd) workspaceCwd = home.cwd;
+        }
         const req: CreateThreadRequest = {
           prompt: text,
           agent: s.agent,
@@ -1120,6 +1156,8 @@ export class Bridge {
           // The chat's own id: another computer, or this one without its state file, finds the thread by it.
           clientRef: s.id,
           ...extra,
+          ...(workspaceCwd ? { cwd: workspaceCwd } : {}),
+          ...(workspaceRuntime ? { runtime: workspaceRuntime } : {}),
           ...(forked ? { context: forked } : {}),
         };
         // The account's token reaches the model route before the thread's first model call.

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { CloudClient } from "@cloud-ts/client";
+import { type CloudClient, SpeculativePrewarmClient, createWorkspacePrewarmTransport } from "@cloud-ts/client";
 import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
@@ -11,6 +11,7 @@ import { type GithubPicker, GithubLogin, ghAccountsSoon, githubPicker, useMyGitH
 import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
 import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
+import type { CloudV3Bridge } from "./cloud-v3.ts";
 import { PREWARM_ASK_WAIT_MS, Prewarmer, prewarmTarget } from "./prewarm.ts";
 import type { SessionRecord, SessionStore } from "./state.ts";
 
@@ -88,6 +89,8 @@ export type BridgeHost = {
   login?(key: string, agent: AgentKind, model?: string): Promise<ModelCredentials | undefined>;
   /** Notify the live socket when Mac GitHub proxy registrations change. */
   registerGithubProxy?(): void;
+  /** Cloud v3 capability probe and Home/OAuth helpers (inert when `runtimes.workspace.enabled` is false). */
+  cloudV3?: CloudV3Bridge;
 };
 
 type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; /** When the move was asked for: names this move among the chat's. */ at?: number; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
@@ -107,6 +110,7 @@ export class Extras {
   private readonly lists = new Map<string, { at: number; list: MachineList }>();
   private readonly auto: AutoCloud;
   private readonly prewarmer: Prewarmer;
+  private readonly workspacePrewarmer: SpeculativePrewarmClient;
   private readonly deps: MoveDeps;
   private local: LocalChats | null = null;
   private hosting: { stop(): void } | null = null;
@@ -121,6 +125,11 @@ export class Extras {
     this.registry = new MoveRegistry(paths.registry);
     this.github = new GithubLogin(host.client, env, host.log, () => host.registerGithubProxy?.());
     this.prewarmer = new Prewarmer(host.client, host.log);
+    this.workspacePrewarmer = new SpeculativePrewarmClient({
+      cloudWorkspaceV3Enabled: false,
+      debounceMs: Number(env.CMUX_CLOUD_V3_PREWARM_DEBOUNCE_MS) || 0,
+      transport: createWorkspacePrewarmTransport(host.client),
+    });
     this.local = local ?? null;
     const self = this;
     this.deps = {
@@ -133,6 +142,7 @@ export class Extras {
       home: env.CMUX_CLOUD_V2_HARNESS_HOME || undefined,
       size: host.size,
       ...(host.login ? { login: (key: string, agent: AgentKind, model?: string) => host.login!(key, agent, model) } : {}),
+      ...(host.cloudV3 ? { cloudV3: host.cloudV3 } : {}),
       log: host.log,
     };
     this.auto = new AutoCloud(this.deps, { lockPath: paths.lock, renewMs: Number(env.CMUX_CLOUD_V2_AUTO_RENEW_MS) || undefined });
@@ -145,6 +155,7 @@ export class Extras {
   }
 
   close() {
+    this.workspacePrewarmer.dispose();
     this.auto.stop();
     this.hosting?.stop();
     this.local?.close();
@@ -201,10 +212,20 @@ export class Extras {
         // The person writes a Cloud draft: a standby for the start that follows. Said to nobody. Answered once the
         // backend has the ask (or PREWARM_ASK_WAIT_MS passed): the page asks from a session of its own and ends it
         // on the answer, which ends this process, and an ask still on its way then never arrived.
-        const target = prewarmTarget(value);
-        const warm = this.prewarmer.warm({ size: target.size ?? this.host.defaultSize?.() ?? this.host.size, agent: target.agent ?? (this.env.CMUX_CLOUD_V2_AGENT || "claude") });
+        const waitMs = Number(this.env.CMUX_CLOUD_V2_PREWARM_ASK_WAIT_MS) || PREWARM_ASK_WAIT_MS;
+        const warm = (async () => {
+          if (this.host.cloudV3 && (await this.host.cloudV3.workspaceEnabled())) {
+            const explicitWs = value.trim().startsWith("workspace:") ? value.trim().slice("workspace:".length).trim() : "";
+            const workspaceId = explicitWs || (await this.host.cloudV3.ensureHome()).workspaceId;
+            this.workspacePrewarmer.setEnabled(true);
+            await this.workspacePrewarmer.prewarmOnFocus(workspaceId);
+            return;
+          }
+          const target = prewarmTarget(value);
+          await this.prewarmer.warm({ size: target.size ?? this.host.defaultSize?.() ?? this.host.size, agent: target.agent ?? (this.env.CMUX_CLOUD_V2_AGENT || "claude") });
+        })();
         let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([warm, new Promise<void>((done) => (timer = setTimeout(done, Number(this.env.CMUX_CLOUD_V2_PREWARM_ASK_WAIT_MS) || PREWARM_ASK_WAIT_MS)))]);
+        await Promise.race([warm, new Promise<void>((done) => (timer = setTimeout(done, waitMs)))]);
         clearTimeout(timer);
         return;
       }

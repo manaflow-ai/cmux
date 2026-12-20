@@ -200,7 +200,7 @@ export function firstLogin(sources: ModelLoginSource[], log: (line: string) => v
 /** A fresh login is read this long before the one a thread holds runs out, at the latest (the app's `lead`). */
 const LEAD_MS = 600_000;
 
-type Held = { threadId?: string; agent: AgentKind; model?: string; expiresAt?: number; since: number; timer?: ReturnType<typeof setTimeout> };
+type Held = { threadId?: string; agent: AgentKind; model?: string; connection?: string; expiresAt?: number; since: number; timer?: ReturnType<typeof setTimeout> };
 
 /**
  * The logins of this bridge's chats: read for a start, sent again before a later prompt (a control plane that
@@ -226,6 +226,18 @@ export class ModelLogins {
        * never pins the chat to it.
        */
       included?: (agent: AgentKind, model: string) => Promise<boolean>;
+      /**
+       * Optional Cloud v3 singleflight OAuth refresh coordinator (`POST /v1/cloud-v3/oauth/refresh-singleflight`).
+       * Called during expiring-token refreshes when `runtimes.workspace.enabled` is active; returns refreshed
+       * credentials or undefined to fall back to the ordinary source read.
+       */
+      refreshSingleflight?: (req: {
+        agent: AgentKind;
+        model?: string;
+        threadId?: string;
+        connection?: string;
+        expiresAt?: number;
+      }) => Promise<ModelLogin | undefined>;
     },
   ) {}
 
@@ -261,7 +273,7 @@ export class ModelLogins {
     const login = await this.read(key, agent, model);
     if (!login) return undefined;
     this.d.log?.(`model login: sent with the start (${Object.keys(login.env).join(", ")}${login.connection ? `, connection ${login.connection}` : ""})`);
-    this.hold(key, { agent, model, expiresAt: login.expiresAt, since: this.now() });
+    this.hold(key, { agent, model, connection: login.connection, expiresAt: login.expiresAt, since: this.now() });
     return { env: login.env, ...(login.expiresAt ? { expiresAt: login.expiresAt } : {}) };
   }
 
@@ -284,7 +296,7 @@ export class ModelLogins {
       this.d.log?.(`model login: not delivered to ${threadId} (${(e as Error).message.slice(0, 160)})`);
       return false;
     }
-    this.hold(key, { threadId, agent, model, expiresAt: login.expiresAt, since: this.now() });
+    this.hold(key, { threadId, agent, model, connection: login.connection, expiresAt: login.expiresAt, since: this.now() });
     return true;
   }
 
@@ -306,16 +318,49 @@ export class ModelLogins {
     (h.timer as { unref?: () => void }).unref?.();
   }
 
-  private async refresh(key: string) {
+  /** Refreshes `key`'s expiring login on its thread (using Cloud v3 singleflight when configured). */
+  async refresh(key: string): Promise<boolean> {
     const h = this.held.get(key);
-    if (!h?.threadId || this.closed) return;
-    const sent = await this.deliver(key, h.threadId, h.agent, h.model);
+    if (!h?.threadId || this.closed) return false;
+    let sent = false;
+    if (this.d.refreshSingleflight && loginMayGoTo(this.d.baseUrl)) {
+      try {
+        const coordinated = await this.d.refreshSingleflight({
+          agent: h.agent,
+          model: h.model,
+          threadId: h.threadId,
+          connection: h.connection,
+          expiresAt: h.expiresAt,
+        });
+        if (coordinated && Object.keys(coordinated.env).length > 0) {
+          await this.d.put(h.threadId, {
+            env: coordinated.env,
+            ...(coordinated.expiresAt ? { expiresAt: coordinated.expiresAt } : {}),
+          });
+          this.hold(key, {
+            threadId: h.threadId,
+            agent: h.agent,
+            model: h.model,
+            connection: coordinated.connection ?? h.connection,
+            expiresAt: coordinated.expiresAt,
+            since: this.now(),
+          });
+          sent = true;
+        }
+      } catch (e) {
+        this.d.log?.(`model login: singleflight refresh fallback (${(e as Error).message.slice(0, 160)})`);
+      }
+    }
+    if (!sent) {
+      sent = await this.deliver(key, h.threadId, h.agent, h.model);
+    }
     // Not read this time (the daemon is restarting): asked again in a while, until the token has run out.
     const again = this.held.get(key);
     if (!sent && again && again.expiresAt && again.expiresAt > this.now()) {
       again.timer = setTimeout(() => void this.refresh(key), 60_000);
       (again.timer as { unref?: () => void }).unref?.();
     }
+    return sent;
   }
 
   drop(key: string) {

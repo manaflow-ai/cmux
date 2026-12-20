@@ -2,9 +2,10 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { CloudClient } from "@cloud-ts/client";
-import type { FromControl } from "@cloud-ts/protocol";
+import { CloudClient, resolveWorkspaceTerminalTarget } from "@cloud-ts/client";
+import type { FromControl, ThreadInfo } from "@cloud-ts/protocol";
 import { accountAuth } from "./auth.ts";
+import { CloudV3Bridge } from "./cloud-v3.ts";
 import { serveShared } from "./browser-shared.ts";
 import { type Dial, egressAsk, streamDial } from "./browser.ts";
 import { DEFAULT_URL, HARNESS_ID, backendEnv, cmuxBeside, optionsFromEnv } from "./config.ts";
@@ -122,6 +123,43 @@ async function browserProxy(f: Record<string, string | true>) {
 
 export { TERM_WIPE, termWipes } from "./term.ts";
 
+export type ResolvedBridgeTermTarget =
+  | { kind: "machine"; machineId: string; threadId?: string }
+  | { kind: "workspace"; workspaceId: string; threadId?: string };
+
+/**
+ * Resolves the target for `cmux-cloud-v2 term`: legacy machine-bound threads keep using `machineId`,
+ * while workspace-bound threads (`thread.runtime?.kind === "workspace"`, where `thread.machineId` is null)
+ * or `--workspace <id>` resolve through `@cloud-ts/client` `resolveWorkspaceTerminalTarget`.
+ */
+export function resolveBridgeTermTarget(input: {
+  machineId?: string;
+  workspaceId?: string;
+  thread?: Pick<ThreadInfo, "id" | "machineId" | "runtime">;
+  workspaceRuntimeEnabled?: boolean;
+}): ResolvedBridgeTermTarget {
+  const threadId = input.thread?.id;
+  const threadWorkspaceId = input.thread?.runtime?.kind === "workspace" ? input.thread.runtime.workspaceId : undefined;
+  const workspaceEnabled = input.workspaceRuntimeEnabled === true || Boolean(threadWorkspaceId);
+
+  if (workspaceEnabled && (threadWorkspaceId || input.workspaceId)) {
+    const resolved = resolveWorkspaceTerminalTarget({
+      cloudWorkspaceV3Enabled: true,
+      workspaceTarget: threadWorkspaceId ? { kind: "cloud", workspaceId: threadWorkspaceId } : undefined,
+      explicitOverride: input.workspaceId ? { kind: "cloud", workspaceId: input.workspaceId } : undefined,
+    });
+    if (resolved.kind === "cloud") {
+      return { kind: "workspace", workspaceId: resolved.workspaceId, ...(threadId ? { threadId } : {}) };
+    }
+  }
+
+  const machineId = input.machineId ?? input.thread?.machineId ?? undefined;
+  if (machineId) {
+    return { kind: "machine", machineId, ...(threadId ? { threadId } : {}) };
+  }
+  throw new Error("name a machine or workspace: --machine ID, --workspace ID, --thread ID or --session CMUX_CHAT_ID (a chat that has started)");
+}
+
 async function term(f: Record<string, string | true>) {
   const tty = process.stdout.isTTY === true;
   const size = () => ({ cols: process.stdout.columns || 120, rows: process.stdout.rows || 30 });
@@ -149,22 +187,38 @@ async function term(f: Record<string, string | true>) {
   accountAuth(opts, o.tokenCommand);
   const client = new CloudClient(opts);
   let machineId = typeof f.machine === "string" ? f.machine : undefined;
+  const workspaceFlag = typeof f.workspace === "string" ? f.workspace : undefined;
   let threadId = typeof f.thread === "string" ? f.thread : undefined;
+  const cloudV3 = new CloudV3Bridge(client);
   // The first second shows nothing; a lookup that takes longer says it connects.
   let shown: string | undefined;
   const early = setInterval(() => {
     const line = run ? undefined : termStatus(undefined, Date.now() - started);
     if (line && tty) process.stdout.write(`\r\x1b[2K\x1b[2m${(shown = line)}\x1b[0m`);
   }, 500);
+  let target: ResolvedBridgeTermTarget;
   try {
     if (typeof f.session === "string") threadId = new SessionStore(o.statePath).get(f.session)?.threadId;
-    if (!machineId && threadId) machineId = (await client.thread(threadId)).machineId ?? undefined;
-    if (!machineId) throw new Error("name a machine: --machine ID, --thread ID or --session CMUX_CHAT_ID (a chat that has started)");
+    const thread = !machineId && threadId ? await client.thread(threadId) : undefined;
+    const workspaceRuntimeEnabled = workspaceFlag || thread?.runtime?.kind === "workspace" ? await cloudV3.workspaceEnabled() : false;
+    target = resolveBridgeTermTarget({ machineId, workspaceId: workspaceFlag, thread, workspaceRuntimeEnabled });
   } catch (e) {
     clearInterval(early);
     return refuse((e as Error).message);
   }
   clearInterval(early);
+  if (target.kind === "workspace") {
+    try {
+      const command = typeof f.run === "string" && f.run.trim() ? f.run : "pwd";
+      const res = await cloudV3.execHome({ workspaceId: target.workspaceId, threadId: target.threadId, command });
+      if (res.stdout) io.out(res.stdout);
+      if (res.stderr) io.err(res.stderr);
+      return exit(res.exitCode ?? (res.ok ? 0 : 1));
+    } catch (e) {
+      return refuse((e as Error).message);
+    }
+  }
+  machineId = target.machineId;
   let termId = "";
   const newTermId = () => (termId = `t_${crypto.randomUUID().slice(0, 12)}`);
   const live = client.live(

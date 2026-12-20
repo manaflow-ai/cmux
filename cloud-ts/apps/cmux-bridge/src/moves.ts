@@ -6,6 +6,7 @@ import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, getChat, moveToCloud, presence, readyForMove, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
 import type { LocalChats } from "./acpmux.ts";
+import type { CloudV3Bridge } from "./cloud-v3.ts";
 
 // Move to Cloud, Bring Back and AutoCloud for cmux chats, on Cloud v2.
 //
@@ -30,6 +31,8 @@ export type MoveEntry = {
   /** The agent daemon's id of that chat, when the daemon opened it for a move. */
   shown?: string;
   threadId?: string;
+  /** Cloud v3 workspace id when the chat moved onto Cloud Home. */
+  workspaceId?: string;
   policy: MovePolicy;
   place: "local" | "cloud";
   updatedAt: number;
@@ -134,6 +137,7 @@ export type MoveDeps = {
   /** Times each stage of a move (the `move --json` answer's `steps`); see `stepper`. */
   step?: MoveStep;
   login?: (key: string, agent: AgentKind, model?: string) => Promise<ModelCredentials | undefined>;
+  cloudV3?: CloudV3Bridge;
   log?: (line: string) => void;
 };
 
@@ -160,6 +164,46 @@ export function failureOf(e: unknown): MoveFailure {
 export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: MovePolicy; interrupt?: boolean; prompt?: string } = {}): Promise<{ entry: MoveEntry; thread: ThreadInfo; skipped: string[] }> {
   const chat = await runStep(d, "local_get", () => d.local.get(sessionId));
   if (chat.working && !o.interrupt) throw new CloudError(409, "a turn is running in this chat; wait for it to end, then move the chat");
+  if (d.cloudV3 && (await d.cloudV3.workspaceEnabled())) {
+    const versions = await runStep(d, "cloud_v3_versions", () => d.cloudV3!.versions());
+    const home = await runStep(d, "cloud_v3_home", () => d.cloudV3!.ensureHome());
+    await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt }));
+    try {
+      const credentials = await runStep(d, "model_login", async () => d.login?.(sessionId, chat.agent, chat.model ?? undefined).catch(() => undefined));
+      const thread = await runStep(d, "cloud_v3_thread", () =>
+        d.client.createThread({
+          agent: chat.agent,
+          ...(chat.model ? { model: chat.model } : {}),
+          ...(chat.title ? { title: chat.title } : {}),
+          ...(o.prompt ? { prompt: o.prompt } : {}),
+          cwd: home.cwd ?? chat.cwd,
+          clientRef: `move:${chat.agentSessionId}`,
+          runtime: { kind: "workspace", workspaceId: home.workspaceId },
+          ...(credentials ? { credentials } : {}),
+        } as Parameters<CloudClient["createThread"]>[0]),
+      );
+      const chatId = `mv_${chat.agentSessionId}`;
+      const before = d.registry.find(chatId);
+      const entry = d.registry.put({
+        chatId,
+        agent: chat.agent,
+        agentSessionId: chat.agentSessionId,
+        cwd: chat.cwd,
+        local: sessionId,
+        session: before?.session,
+        threadId: thread.id,
+        workspaceId: home.workspaceId,
+        policy: o.policy ?? before?.policy ?? "cloud",
+        place: "cloud",
+        updatedAt: 0,
+      });
+      d.log?.(`moved ${sessionId} to Cloud Home (${home.workspaceId}, ${versions.version}): ${thread.id}`);
+      return { entry, thread, skipped: [] };
+    } catch (e) {
+      await runStep(d, "local_resume_after_failure", () => d.local.resume(sessionId).catch(() => {}));
+      throw e;
+    }
+  }
   const ready = await runStep(d, "cloud_ready", () => readyForMove(d.client, { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId }, { size: d.size }));
   await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt }));
   try {
