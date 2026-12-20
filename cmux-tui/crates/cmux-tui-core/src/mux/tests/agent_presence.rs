@@ -273,3 +273,35 @@ fn an_idle_agent_report_clears_presence() {
     mux.report_agent(surface.id, AgentState::Idle, AgentSource::Socket, None).unwrap();
     assert_eq!(next_presence(&events, surface.id), None);
 }
+
+#[test]
+fn child_presence_does_not_cancel_a_pending_parent_checkout() {
+    let mux = test_mux();
+    let surface = mux.new_workspace(None, None).unwrap();
+    let terminal = surface.terminal_public_id().unwrap();
+    let root = std::env::temp_dir()
+        .join(format!("cmux-checkout-{}", crate::workspace_registry::new_uuid_v4()));
+    let linked = root.join("linked");
+    std::fs::create_dir_all(linked.join(".git")).unwrap();
+    surface.commit_published_directory(Some(root.to_string_lossy().into_owned()));
+    let start = hook("claude", terminal, "SessionStart", serde_json::json!({"session_id":"root"}));
+    mux.apply_agent_hook_record(&start, 10).unwrap();
+    let moved = hook(
+        "claude",
+        terminal,
+        "PostToolUse",
+        serde_json::json!({"session_id":"root","cwd":linked}),
+    );
+    let child = hook(
+        "claude",
+        terminal,
+        "PreToolUse",
+        serde_json::json!({"session_id":"root","agent_id":"child","cwd":root}),
+    );
+    // A second connection can publish child activity before the root hook finishes.
+    mux.apply_agent_presence(&moved, 11);
+    mux.apply_agent_presence(&child, 12);
+    mux.apply_agent_hook_record(&moved, 11).unwrap();
+    assert_eq!(mux.tab_directory(&surface).as_deref(), linked.canonicalize().unwrap().to_str());
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -65,6 +65,7 @@ pub(super) struct PresenceSlot {
     presence: Option<AgentPresence>,
     /// Unlike the tool target, a checkout lasts until the session ends.
     checkout: Option<String>,
+    checkout_sequence: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -266,6 +267,9 @@ impl Mux {
         let mut table = self.agent_presence.lock().unwrap();
         let slot = table.entry(terminal_id.clone()).or_default();
         if let Some(sequence) = sequence {
+            if sequence > slot.checkout_sequence && checkout::report(ingress).is_some() {
+                slot.checkout_sequence = sequence;
+            }
             if slot.sequence >= sequence && slot.sequence != 0 {
                 return;
             }

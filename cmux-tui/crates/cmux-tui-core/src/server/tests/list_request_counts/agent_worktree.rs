@@ -74,6 +74,8 @@ fn agent_worktree_follows_the_live_session_and_leaves_the_shell_alone() {
     );
     hook("PostToolUse", moved.clone(), "enter");
     assert!(changed_tabs(&events).is_empty(), "replayed hook");
+    // The launch subdirectory can disappear while the linked worktree stays valid.
+    std::fs::remove_dir(&shell).unwrap();
     hook("PostToolUse", moved.clone(), "again");
     assert_eq!(changed_tabs_on_branch(&events, "feature/sunrise"), [(surface, true)]);
     hook("SessionEnd", moved.clone(), "end");

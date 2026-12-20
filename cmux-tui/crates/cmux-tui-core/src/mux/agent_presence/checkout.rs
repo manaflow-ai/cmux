@@ -10,6 +10,26 @@ fn checkout(directory: &Path) -> Option<&Path> {
     directory.ancestors().find(|dir| dir.join(".git").exists())
 }
 
+/// Only a root directory report can supersede another one. Child tool activity
+/// advances the presence sequence independently, even while a root path resolves.
+pub(super) fn report(ingress: &crate::JournalIngress) -> Option<(&str, &str)> {
+    let fields = ingress.payload.get("normalized")?;
+    let text = |key: &str| fields.get(key).and_then(Value::as_str);
+    let adapter = ingress.payload.pointer("/adapter/id").and_then(Value::as_str);
+    if !matches!(adapter, Some("claude" | "claude-code"))
+        || text("agent_relation") != Some("root")
+        || fields.get("native_agent_id").is_some()
+        || ingress.kind == "agent.session.ended"
+    {
+        return None;
+    }
+    let cwd = text("cwd")?;
+    if !Path::new(cwd).is_absolute() || cwd.len() > 4096 || cwd.chars().any(char::is_control) {
+        return None;
+    }
+    Some((text("agent_session_id")?, cwd))
+}
+
 impl Mux {
     pub(in crate::mux) fn tab_directory(&self, surface: &Surface) -> Option<String> {
         if let Some(id) = surface.terminal_public_id()
@@ -34,22 +54,7 @@ impl Mux {
         ingress: &crate::JournalIngress,
         sequence: u64,
     ) {
-        let Some(fields) = ingress.payload.get("normalized") else { return };
-        let text = |key: &str| fields.get(key).and_then(Value::as_str);
-        let adapter = ingress.payload.pointer("/adapter/id").and_then(Value::as_str);
-        if !matches!(adapter, Some("claude" | "claude-code"))
-            || text("agent_relation") != Some("root")
-            || fields.get("native_agent_id").is_some()
-            || ingress.kind == "agent.session.ended"
-        {
-            return;
-        }
-        let (Some(session), Some(cwd)) = (text("agent_session_id"), text("cwd")) else {
-            return;
-        };
-        if !Path::new(cwd).is_absolute() || cwd.len() > 4096 || cwd.chars().any(char::is_control) {
-            return;
-        }
+        let Some((session, cwd)) = report(ingress) else { return };
         let observed = crate::journal_reducers::hook_observed_at_ms(&ingress.payload);
         let owns = |fence: &HookFence| {
             !fence.ended
@@ -70,7 +75,7 @@ impl Mux {
         {
             let table = self.agent_presence.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(slot) = table.get(terminal) else { return };
-            if slot.sequence != sequence || slot.checkout.as_deref() == Some(cwd) {
+            if slot.checkout_sequence != sequence || slot.checkout.as_deref() == Some(cwd) {
                 return;
             }
         }
@@ -86,7 +91,8 @@ impl Mux {
             if !path.is_dir() {
                 return;
             }
-            let Ok(launch) = Path::new(&shell).canonicalize() else { return };
+            // A removed launch directory must not hide a live worktree.
+            let launch = Path::new(&shell).canonicalize().unwrap_or_else(|_| shell.into());
             checkout(&path)
                 .filter(|root| Some(*root) != checkout(&launch))
                 .and_then(Path::to_str)
@@ -99,7 +105,7 @@ impl Mux {
             }
             let mut table = self.agent_presence.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(slot) = table.get_mut(terminal) else { return };
-            if slot.sequence != sequence || slot.checkout == root {
+            if slot.checkout_sequence != sequence || slot.checkout == root {
                 return;
             }
             slot.checkout = root;
