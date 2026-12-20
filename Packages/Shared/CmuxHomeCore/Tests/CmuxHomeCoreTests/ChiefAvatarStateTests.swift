@@ -205,6 +205,26 @@ import Testing
         }
     }
 
+    @Test func aToolReplyInTheTranscriptSettlesOnlyAfterTheRunEnds() {
+        for pageFirst in [true, false] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            var summary = ConversationSummary(id: conv, participants: [], createdAt: .distantPast, updatedAt: .distantPast)
+            summary.lastSeq = 1
+            summary.rev = 2
+            let page = ConversationPage(conversation: summary, messages: [directReply()])
+            if pageFirst { store.handle(.conversationPage(page)) }
+            activity(store, "Writing the reply")
+            let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "answer",
+                                      isTalk: true, seq: 0, text: "Workspace closed.", isFinal: true)
+            store.handle(.live(.delta(delta)))
+            #expect(store.liveRun(in: conv) != nil)
+            store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+            if !pageFirst { store.handle(.conversationPage(page)) }
+            #expect(store.liveRun(in: conv) == nil)
+        }
+    }
+
     private func directReply(text: String = "Workspace closed.", turn: String = "run_1", fingerprint: String = "3b199e2fd9312f9a",
                              author: ParticipantID? = nil, conversation: String = "conv_a") -> Message {
         Message(id: MessageID("msg_1"), conversation: ConversationID(conversation), seq: 1,

@@ -61,10 +61,11 @@ struct HomeLiveBook {
         /// The run ended `done`: its text waits for the reply.
         var awaitingReply = false
         /// The terminal summary can have no steps. Remember only the
-        /// latest persisted talk's identity and silence marker, without
+        /// latest persisted talk and the last explicit send, without
         /// introducing a stream for a row that was never displayed.
         var lastTalkRow: HomeLiveRunChange.TalkRow?
         var newerTalkFrame = false
+        var sentReply: String?
 
         mutating func observe(_ row: HomeLiveRunChange.TalkRow) {
             if let previous = lastTalkRow {
@@ -120,6 +121,7 @@ struct HomeLiveBook {
                 var run = Run(activity: entry.activity, touched: touch())
                 run.begun = old?.begun ?? begin()
                 run.done = old?.done ?? []
+                run.sentReply = old?.sentReply
                 run.lastTalkRow = old?.lastTalkRow
                 run.newerTalkFrame = old?.newerTalkFrame ?? false
                 run.lastThought = entry.steps.last { !$0.isTalk }?.text ?? old?.lastThought
@@ -184,7 +186,7 @@ struct HomeLiveBook {
             }
             guard changed else { return .ignored }
             if live.awaitingReply {
-                if live.lastTalkRow?.silent == true { return end(key) ? .changed : .ignored }
+                if delivered(live) { return end(key) ? .changed : .ignored }
                 runs[key] = live
                 return .ignored
             }
@@ -208,10 +210,9 @@ struct HomeLiveBook {
                 runs[key] = run
             }
             if change.status == "done", var run = runs[key], run.hasTalk {
-                // Chief consumes this exact final reply without posting a message
-                // (optchat-chief, membership::is_no_reply). No hand-off will arrive.
-                let saved = run.newerTalkFrame ? nil : run.lastTalkRow?.silent
-                if saved ?? (talk(in: run).last?.trimmingCharacters(in: .whitespacesAndNewlines) == "NO_REPLY") {
+                // A silent turn or a tool that sent this answer already
+                // leaves no further post for the live bubble to wait on.
+                if delivered(run) {
                     return end(key) ? .changed : .ignored
                 }
                 // The line keeps its row until the reply took the bubble's place (the view closes it after).
@@ -274,12 +275,72 @@ struct HomeLiveBook {
         return .changed
     }
 
+    static func replyText(_ text: String) -> String? {
+        // Keep a complete answer only. A matching truncated tail cannot
+        // prove that the beginning of the message was the same.
+        guard text.utf16.count <= stepCap else { return nil }
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.isEmpty ? nil : body
+    }
+
+    private func delivered(_ run: Run) -> Bool {
+        if !run.newerTalkFrame, let row = run.lastTalkRow {
+            return row.silent || (row.replyText != nil && row.replyText == run.sentReply)
+        }
+        guard let answer = talk(in: run).last.flatMap(Self.replyText) else { return false }
+        return answer == "NO_REPLY" || answer == run.sentReply
+    }
+
+    /// An explicit Chief send has its own idempotency key (brain/send.rs).
+    /// It may be progress. Only the last talk of the matching completed
+    /// run can turn it into a final answer.
+    private func sentText(_ message: Message, for key: Key) -> String? {
+        guard message.conversation == key.conversation, message.author == key.author,
+              message.editedAt == nil, message.retractedAt == nil else { return nil }
+        let id = message.clientMessageID.rawValue
+        let prefix = "send-\(key.conversation.rawValue)-\(turn(of: key).rawValue)-"
+        guard id.hasPrefix(prefix) else { return nil }
+        let token = id.dropFirst(prefix.count)
+        let suffix = token.dropFirst(16)
+        guard token.count >= 16, token.prefix(16).allSatisfy({ $0.isHexDigit }),
+              ["", ":top", ":text", ":text:top", ":top:text"].contains(String(suffix)),
+              let first = message.parts.first, case .text(let body, _) = first else { return nil }
+        return Self.replyText(body)
+    }
+
+    /// A page can bring the post before the live run is known. Check the
+    /// visible history only for a completed run still missing its reply.
+    mutating func settleSend(_ key: Key, in mirror: HomeMirror) -> Bool {
+        guard var run = runs[key], run.awaitingReply, run.sentReply == nil else { return false }
+        let latest = mirror.conversations[key.conversation]?.lastMessage
+        let visible = mirror.windows[key.conversation]?.messages
+        let reply = latest.flatMap { sentText($0, for: key) }
+            ?? visible?.last(where: { sentText($0, for: key) != nil }).flatMap { sentText($0, for: key) }
+        guard let reply else { return false }
+        run.sentReply = reply
+        if delivered(run) { return end(key) }
+        runs[key] = run
+        return false
+    }
+
     /// A message was committed: the run whose reply it is ends.
     mutating func posted(_ message: Message) -> Bool {
         let mine = runs.keys.filter { $0.conversation == message.conversation && $0.author == message.author }
         var changed = false
-        for key in mine where turn(of: key) == message.clientMessageID || runs[key]?.awaitingReply == true {
-            changed = end(key) || changed
+        for key in mine {
+            if turn(of: key) == message.clientMessageID {
+                changed = end(key) || changed
+            } else if let sent = sentText(message, for: key), var run = runs[key] {
+                run.sentReply = sent
+                if run.awaitingReply && delivered(run) {
+                    changed = end(key) || changed
+                } else {
+                    runs[key] = run
+                }
+            } else if runs[key]?.awaitingReply == true,
+                      !message.clientMessageID.rawValue.hasPrefix("send-") {
+                changed = end(key) || changed
+            }
         }
         return changed
     }

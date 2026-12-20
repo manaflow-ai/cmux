@@ -125,12 +125,14 @@ public struct HomeLiveRunChange: Hashable, Sendable {
         public var place: UInt64?
         public var revision: UInt64?
         public var silent: Bool
+        let replyText: String?
 
         public init(id: String, place: UInt64?, revision: UInt64?, text: String?) {
             self.id = id
             self.place = place
             self.revision = revision
-            self.silent = text?.trimmingCharacters(in: .whitespacesAndNewlines) == "NO_REPLY"
+            self.replyText = text.flatMap(HomeLiveBook.replyText)
+            self.silent = replyText == "NO_REPLY"
         }
     }
 
