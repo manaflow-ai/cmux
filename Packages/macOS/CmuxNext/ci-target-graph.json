@@ -318,7 +318,6 @@
         "CmuxNextActions",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextPages",
         "CmuxNextSettings"
       ],
@@ -489,7 +488,6 @@
         "CmuxNextCompat",
         "CmuxNextControl",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextPages",
         "CmuxNextServer",
@@ -1223,7 +1221,6 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextWakeups"
       ],
@@ -1641,7 +1638,6 @@
       "targets": [
         "CmuxNextBrowserAutomation",
         "CmuxNextCompat",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextHistory",
         "CmuxNextPages",
@@ -2196,8 +2192,7 @@
         "CCmuxAppFFI",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextMobile",
-        "CmuxNextSettings"
+        "CmuxNextMobile"
       ],
       "packages": []
     },
@@ -2544,7 +2539,6 @@
         "CmuxNextDesign",
         "CmuxNextIcons",
         "CmuxNextPages",
-        "CmuxNextPalette",
         "CmuxNextResources",
         "CmuxNextSettings",
         "CmuxNextSignposts",
@@ -2564,6 +2558,7 @@
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
         "CmuxNextPages",
+        "CmuxNextPalette",
         "CmuxNextSettings",
         "CmuxNextSettingsWindow",
         "CmuxNextSidebar"
@@ -2578,7 +2573,6 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
-        "CmuxNextPalette",
         "CmuxNextSidebar",
         "CmuxNextWakeups"
       ],
