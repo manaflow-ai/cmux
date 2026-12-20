@@ -205,3 +205,22 @@ fn the_bridge_gets_the_minted_token_and_nothing_else_of_the_answer() {
     assert_eq!(token_seed(&json!({"error": "not_signed_in"})), None);
     assert!(DROPPED_ENV.contains(&"CMUX_CLOUD_V2_TOKEN_SEED"));
 }
+
+#[test]
+fn a_pinned_move_keeps_its_scope_when_the_app_link_moves_before_discovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("app.sock");
+    let first = dir.path().join("original.sock");
+    let second = dir.path().join("other.sock");
+    let _a = std::os::unix::net::UnixListener::bind(&first).unwrap();
+    let _b = std::os::unix::net::UnixListener::bind(&second).unwrap();
+    std::os::unix::fs::symlink(&first, &link).unwrap();
+    let source =
+        move_source(&GlobalArgs { app_socket: Some(link.clone()), ..Default::default() }).unwrap();
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&second, &link).unwrap();
+    assert_eq!(source.args.app_socket.as_ref().unwrap(), &first.canonicalize().unwrap());
+    assert!(source.owns(&link));
+    assert!(source.owns(&first));
+    assert!(!source.owns(&second));
+}

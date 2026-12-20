@@ -276,6 +276,26 @@ fn token_seed(answer: &Value) -> Option<String> {
 /// either a daemon or its app, which connect_command distinguishes.
 /// Keep its actual app peer for daemon lookup, the seed and refresh.
 pub(super) fn pin_source(global: &GlobalArgs) -> Result<GlobalArgs, Value> {
+    Ok(move_source(global)?.args)
+}
+
+struct Source {
+    args: GlobalArgs,
+    control_link: Option<PathBuf>,
+}
+
+impl Source {
+    fn owns(&self, path: &Path) -> bool {
+        // Preserve the selected owner's scope even when the app
+        // publishes a replacement link before the first mint.
+        self.control_link.as_deref() == Some(path)
+            || self.args.app_socket.as_ref().is_some_and(|socket| {
+                socket == path || path.canonicalize().is_ok_and(|p| p == *socket)
+            })
+    }
+}
+
+fn move_source(global: &GlobalArgs) -> Result<Source, Value> {
     let mut pinned = global.clone();
     if pinned.app_socket.is_none() && (global.socket.is_some() || global.session.is_some()) {
         let app = super::app::connect_command(global)?;
@@ -309,12 +329,13 @@ pub(super) fn pin_source(global: &GlobalArgs) -> Result<GlobalArgs, Value> {
             );
         }
     }
+    let control_link = pinned.app_socket.clone();
     if let Some(path) = &pinned.app_socket {
         pinned.app_socket = Some(path.canonicalize().map_err(|error| {
             json!({"code":"socket.no_app","message":format!("The selected app is unavailable: {error}"),"details":{},"retryable":false})
         })?);
     }
-    Ok(pinned)
+    Ok(Source { args: pinned, control_link })
 }
 
 /// Runs `cmux move` on Cloud v2 when it is this move's route; None leaves it to the other routes.
@@ -332,25 +353,17 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
             .collect();
         return Some(print(global, &json!({"dry_run": true, "moves": moves}), ask.timings, began));
     }
-    let pinned = match pin_source(global) {
+    let pinned = match move_source(global) {
         Ok(source) => source,
         Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
     };
-    let global = &pinned;
+    let global = &pinned.args;
     let app = acpmux::config::chief_builtins::cloud::App::from_env(|k| std::env::var(k).ok())
-        .filter(|app| {
-            global
-                .app_socket
-                .as_ref()
-                .is_some_and(|socket| super::agents::chat::same_socket(socket, &app.control))
-        });
+        .filter(|app| pinned.owns(&app.control));
     let own_terminal = app.is_none()
         && std::env::var_os("CMUX_CHIEF_OWNER_SOCKET").is_none()
-        && global.app_socket.as_deref().is_some_and(|socket| {
-            std::env::var_os("CMUX_SOCKET_PATH").is_some_and(|ambient| {
-                super::agents::chat::same_socket(socket, Path::new(&ambient))
-            })
-        });
+        && std::env::var_os("CMUX_SOCKET_PATH")
+            .is_some_and(|ambient| pinned.owns(Path::new(&ambient)));
     let env = match bridge_env(global, &exe, app.as_ref()) {
         Ok(env) => env,
         Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
