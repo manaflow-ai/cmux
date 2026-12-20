@@ -80,10 +80,15 @@ final class MetalChatTranscript {
     private var bottom: NSLayoutConstraint?
     private weak var container: UIView?
     private var restsOnStack = false
+    private var restInset: CGFloat?
+    private var trailingGap: CGFloat = 24
 
     /// Where the UIKit list's content rests: `inset` above the controller view's bottom (the composer stack's top
     /// plus the content gap, `ChatTranscriptController.bottomInset`).
-    func rest(bottom inset: CGFloat) {
+    /// The view's foot is that less the list's room under its last row, which the Metal transcript does not draw.
+    func rest(bottom stack: CGFloat) {
+        restInset = stack
+        let inset = stack + trailingGap
         guard let container, let bottom else { return }
         if !restsOnStack {
             restsOnStack = true
@@ -144,6 +149,12 @@ final class MetalChatTranscript {
                                   startLabels: store.startLabels,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
         let items = MetalChatRows.items(built, messages: MetalChatRows.messages(turns), memo: &memo, imageIDs: &imageIDs)
+        // The UIKit list's room under its last row (18 pt under the action row, else 24).
+        let tail = CGFloat(ChatTranscriptBuilder.trailingGap(after: built.last?.rows.last))
+        if tail != trailingGap {
+            trailingGap = tail
+            if let restInset { rest(bottom: restInset) }
+        }
         apply(items)
         images.load(turns: turns, itemIDs: imageIDs, into: view, source: store.source)
     }
