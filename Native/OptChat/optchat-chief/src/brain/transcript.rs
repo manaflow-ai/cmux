@@ -421,10 +421,17 @@ impl Brain {
             key: Some(format!("{conversation}#delivered:{key}")),
             ..optchat_host::NewMessage::new(optchat_core::Kind::Note, &text)
         };
-        if let Err(e) = self.chat.append_with(&[entry], |_| Vec::new()) {
-            (self.log)(&format!(
+        match self.chat.append_with(&[entry], |_| Vec::new()) {
+            Ok(added) => {
+                if let ([id], [true]) = (added.ids.as_slice(), added.fresh.as_slice())
+                    && let Some(pending) = &mut self.keep_pending
+                {
+                    pending.first_unseen.get_or_insert(*id);
+                }
+            }
+            Err(e) => (self.log)(&format!(
                 "logging the delivered background result failed: {e}"
-            ));
+            )),
         }
     }
 

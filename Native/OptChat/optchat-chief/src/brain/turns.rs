@@ -812,7 +812,12 @@ impl Brain {
             _ => None,
         }
         .or(stale);
-        self.keep_pending = sig.map(|sig| (key.clone(), sig, view_identity));
+        self.keep_pending = sig.map(|sig| super::KeepPending {
+            key: key.clone(),
+            sig,
+            view_identity,
+            first_unseen: None,
+        });
         let image_count = image_blocks.len();
         if self.settings.turn_preset.is_some() && family == crate::acpmux::Family::Claude {
             // The system prompt carries the instructions in the cached
@@ -3405,7 +3410,7 @@ impl Brain {
     /// it should not serve one (its first request ran uncached, or its
     /// context is too large).
     fn keep_turn_session(&mut self, key: &str, outcome: &mut TurnOutcome) {
-        let pending = self.keep_pending.take().filter(|(k, _, _)| k == key);
+        let pending = self.keep_pending.take().filter(|p| p.key == key);
         let Some(kept) = outcome.kept.take() else {
             return;
         };
@@ -3467,16 +3472,18 @@ impl Brain {
             }
             return;
         }
-        if let Some((_, sig, view_identity)) = pending {
+        if let Some(pending) = pending {
             self.state.kept_session = Some(kept.session.clone());
             let turn = KeptTurn {
                 asks_after: outcome.follow_after,
                 stopped: Default::default(),
                 retry_read: None,
                 kept,
-                sig,
-                view_identity,
-                seen_end: self.chat.status().messages,
+                sig: pending.sig,
+                view_identity: pending.view_identity,
+                seen_end: pending
+                    .first_unseen
+                    .unwrap_or_else(|| self.chat.status().messages),
                 tokens,
                 conversation,
             };

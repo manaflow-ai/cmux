@@ -1015,8 +1015,15 @@ pub(crate) struct MachineLimit {
     pub(crate) load: Box<dyn Fn() -> Option<String> + Send + Sync>,
 }
 
-/// A running turn's keep check (`Brain::keep_pending`): its key, session shape, and view identity.
-type KeepPending = (String, u64, Vec<(optchat_core::NodeId, bool)>);
+/// A running turn's candidate for session reuse.
+struct KeepPending {
+    key: String,
+    sig: u64,
+    view_identity: Vec<(optchat_core::NodeId, bool)>,
+    /// An out-of-band result that arrived after this session's last
+    /// prompt. Its next delta must start no later than this log line.
+    first_unseen: Option<u64>,
+}
 
 pub struct Brain {
     chat: Arc<OptChat>,

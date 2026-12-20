@@ -171,8 +171,15 @@ fn running(h: &mut Harness, text: &str) {
 }
 
 fn tick(h: &mut Harness) {
+    tick_with_receipt(h, None);
+}
+fn tick_with_receipt(h: &mut Harness, held: Option<&mut Option<Input>>) {
     if let Ok(input) = h.rx.recv_timeout(Duration::from_millis(20)) {
-        h.brain.step(input);
+        if let (Some(slot), Input::Steered { .. }) = (held, &input) {
+            *slot = Some(input);
+        } else {
+            h.brain.step(input);
+        }
     }
     if h.brain
         .next_timer()
@@ -937,6 +944,13 @@ fn a_turn_in_a_kept_session_costs_only_its_own_rise() {
 /// Freeze the handoff after the last foreground fetch, before the brain
 /// registers the session. No further live notification is guaranteed.
 fn move_before_registration(keep: bool, processes: &[&str]) -> (Harness, Input) {
+    move_with_receipt(keep, processes, None)
+}
+fn move_with_receipt(
+    keep: bool,
+    processes: &[&str],
+    mut held: Option<&mut Option<Input>>,
+) -> (Harness, Input) {
     let mut h = if keep {
         harness(long_tool_script())
     } else {
@@ -961,21 +975,24 @@ fn move_before_registration(keep: bool, processes: &[&str]) -> (Harness, Input) 
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while h.agents.inner.lock().unwrap().background_answers == 0 {
         assert!(std::time::Instant::now() < deadline, "no background move");
-        tick(&mut h);
+        tick_with_receipt(&mut h, held.as_deref_mut());
     }
     for tool in processes {
         moved_process(&h, tool, "running");
     }
     h.agents.hold(false);
     h.agents.release();
-    loop {
+    let mut end = None;
+    while end.is_none() || held.as_ref().is_some_and(|slot| slot.is_none()) {
         let input = h.rx.recv_timeout(WAIT).unwrap();
-        if matches!(input, Input::TurnEnded { .. }) {
-            return (h, input);
+        match (held.as_deref_mut(), &input) {
+            (_, Input::TurnEnded { .. }) => end = Some(input),
+            (Some(slot), Input::Steered { .. }) => *slot = Some(input),
+            _ => h.brain.step(input),
         }
-        h.brain.step(input);
         assert!(std::time::Instant::now() < deadline);
     }
+    (h, end.unwrap())
 }
 fn moved_process(h: &Harness, tool: &str, state: &str) {
     h.agents.append_events("s1", vec![serde_json::json!({"dir":"mux","kind":"process_update","msg":{"process":{"origin":"user_backgrounded","toolCallId":tool,"id":format!("s1/{tool}"),"state":state}}})]);
@@ -1213,12 +1230,27 @@ fn aggregated_report(cause: Value) {
 
 #[test]
 fn a_moved_report_completed_before_a_host_handoff_survives_on_disk() {
-    let (mut h, input) = move_before_registration(false, &[]);
+    for late in [false, true] {
+        moved_report_across_handoff(late);
+    }
+}
+
+fn moved_report_across_handoff(late: bool) {
+    // A move releases two workers. Exercise both arrival orders explicitly.
+    let mut receipt = None;
+    let (mut h, input) = move_with_receipt(false, &[], Some(&mut receipt));
     report(&h, "task_notification", Value::Null, "Survived the update.");
+    if !late {
+        h.brain.step(receipt.take().unwrap());
+    }
     h.brain.step(input);
     // A background reader is in flight. Do not deliver its message
     // to this host before the binary is replaced.
     h.brain.step(Input::HandoffWhenIdle);
+    if late {
+        assert!(h.brain.fatal().is_none());
+        h.brain.step(receipt.unwrap());
+    }
     assert!(h.brain.fatal().is_some());
     let log = h.agents.inner.lock().unwrap().events.clone();
     let Harness {
@@ -2218,14 +2250,12 @@ fn rejected_background_text_is_never_remembered_as_delivered() {
         && t.contains("Your second report.")));
     // The owner saw the attempt but rejected the write.
     assert_eq!(posted(&h, "Your second report."), 1);
-    assert!(
-        !h.owner
-            .lock()
-            .unwrap()
-            .messages
-            .iter()
-            .any(|m| cmux_chief::rules::message_text(m).contains("Your second report."))
-    );
+    let owner = h.owner.lock().unwrap();
+    let delivered = owner.messages.iter().map(cmux_chief::rules::message_text);
+    let leaked = delivered
+        .filter(|t| t.contains("Your second report."))
+        .count();
+    assert_eq!(leaked, 0);
 }
 
 #[test]
@@ -2270,17 +2300,13 @@ fn check_silent_first_turn_retries(h: &mut Harness) {
     let current = h.brain.state().last_answers.clone();
     assert_eq!(current.len(), 1);
     assert!(!ids.contains(&current[0]));
-    assert!(
-        h.owner
-            .lock()
-            .unwrap()
-            .ops
-            .iter()
-            .any(|(_, op)| matches!(op,
-                Op::MessageSend { answers, parts, .. } if answers == &current
-                    && parts.iter().any(|p| matches!(p, Part::Text { .. }))
-            ))
-    );
+    let answered = h.owner.lock().unwrap().ops.iter().any(|(_, op)| {
+        matches!(op,
+            Op::MessageSend { answers, parts, .. } if answers == &current
+                && parts.iter().any(|p| matches!(p, Part::Text { .. }))
+        )
+    });
+    assert!(answered);
     h.brain.fire_reply_checks_at(u64::MAX / 2);
     h.settle_posts();
     let owner = h.owner.lock().unwrap();
@@ -2421,6 +2447,28 @@ fn report_during_question() -> Harness {
         tick(&mut h);
     }
     h
+}
+
+#[test]
+fn a_mid_turn_delivery_reaches_the_reused_foreground_session_on_its_next_prompt() {
+    let mut h = report_during_question();
+    observed_bracket(&mut h, "s2", "ended", "Your second report.");
+    reported(&mut h, "Your second report.");
+    let first = texts(h.agents.inner.lock().unwrap().prompts.last().unwrap()).join("\n");
+    assert!(!first.contains("Your second report."));
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    assert_eq!(h.brain.state().kept_session.as_deref(), Some("s3"));
+    h.say("user_local", "What finished?");
+    h.settle_posts();
+    assert_eq!(h.brain.state().kept_session.as_deref(), Some("s3"));
+    let next = texts(h.agents.inner.lock().unwrap().prompts.last().unwrap()).join("\n");
+    assert_eq!(next.matches("Your second report.").count(), 1, "{next}");
+    h.say("user_local", "And a new question.");
+    h.settle_posts();
+    let later = texts(h.agents.inner.lock().unwrap().prompts.last().unwrap()).join("\n");
+    assert!(!later.contains("Your second report."), "{later}");
 }
 
 #[test]
