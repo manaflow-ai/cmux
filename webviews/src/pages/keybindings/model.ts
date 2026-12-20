@@ -1,3 +1,4 @@
+import { intl } from "../../ui/intl";
 // Pure presentation model of the Keyboard Shortcuts page: sort, search, key filters, conflict
 // filter, selection and the Reset rule. The provider owns the table and the conflict facts.
 import type { Binding, BindingSource } from "./types";
@@ -211,8 +212,31 @@ const GENERAL_PALETTE_PREFIXES = [
   "remote.",
 ];
 
-function startsWithAny(value: string, prefixes: readonly string[]): boolean {
-  return prefixes.some((prefix) => value.startsWith(prefix));
+function buildPrefixBuckets(prefixes: readonly string[]): ReadonlyMap<number, readonly string[]> {
+  const buckets = new Map<number, string[]>();
+  for (const prefix of prefixes) {
+    if (!prefix) continue;
+    const code = prefix.charCodeAt(0);
+    const list = buckets.get(code);
+    if (list) list.push(prefix);
+    else buckets.set(code, [prefix]);
+  }
+  return buckets;
+}
+
+const AGENT_CHIEF_BUCKETS = buildPrefixBuckets(AGENT_CHIEF_PREFIXES);
+const BROWSER_TERMINAL_BUCKETS = buildPrefixBuckets(BROWSER_TERMINAL_PREFIXES);
+const TABS_PANES_BUCKETS = buildPrefixBuckets(TABS_PANES_PREFIXES);
+const GENERAL_PALETTE_BUCKETS = buildPrefixBuckets(GENERAL_PALETTE_PREFIXES);
+
+function startsWithAnyBucket(value: string, buckets: ReadonlyMap<number, readonly string[]>): boolean {
+  if (!value) return false;
+  const list = buckets.get(value.charCodeAt(0));
+  if (!list) return false;
+  for (let i = 0; i < list.length; i += 1) {
+    if (value.startsWith(list[i]!)) return true;
+  }
+  return false;
 }
 
 /** Strips trailing menu ellipsis (`…` or `...`) while keeping internal ranges like `Select Tab 1…9`. */
@@ -230,16 +254,16 @@ export function shortcutCategory(binding: Pick<Binding, "command" | "source" | "
   if (binding.heldElsewhere || SYSTEM_WIDE_COMMANDS.has(command) || lower.includes("fromanyapp")) {
     return "System-Wide";
   }
-  if (AGENT_CHIEF_COMMANDS.has(command) || startsWithAny(lower, AGENT_CHIEF_PREFIXES)) {
+  if (AGENT_CHIEF_COMMANDS.has(command) || startsWithAnyBucket(lower, AGENT_CHIEF_BUCKETS)) {
     return "Agent Chat & Chief";
   }
-  if (BROWSER_TERMINAL_COMMANDS.has(command) || startsWithAny(lower, BROWSER_TERMINAL_PREFIXES)) {
+  if (BROWSER_TERMINAL_COMMANDS.has(command) || startsWithAnyBucket(lower, BROWSER_TERMINAL_BUCKETS)) {
     return "Browser & Terminal";
   }
-  if (startsWithAny(lower, TABS_PANES_PREFIXES)) {
+  if (startsWithAnyBucket(lower, TABS_PANES_BUCKETS)) {
     return "Tabs & Panes";
   }
-  if (startsWithAny(lower, GENERAL_PALETTE_PREFIXES)) {
+  if (startsWithAnyBucket(lower, GENERAL_PALETTE_BUCKETS)) {
     return "General & Palette";
   }
   if (binding.source === "ghostty" || binding.source === "ghostty-fallback") {
@@ -313,8 +337,17 @@ export function isModifiedBinding(binding: Pick<Binding, "source" | "removed">):
 
 /** The rows shown when no filter is active: hides replaced defaults whose action already has a row. */
 export function visibleBindings(bindings: readonly Binding[]): Binding[] {
-  const keyed = new Set(bindings.filter((binding) => !binding.removed).map((binding) => binding.command));
-  return bindings.filter((binding) => !(binding.removed && keyed.has(binding.command)));
+  const keyed = new Set<string>();
+  for (let i = 0; i < bindings.length; i += 1) {
+    const binding = bindings[i]!;
+    if (!binding.removed) keyed.add(binding.command);
+  }
+  const out: Binding[] = [];
+  for (let i = 0; i < bindings.length; i += 1) {
+    const binding = bindings[i]!;
+    if (!(binding.removed && keyed.has(binding.command))) out.push(binding);
+  }
+  return out;
 }
 
 export interface BindingCounts {
@@ -379,49 +412,137 @@ export function displayStrokes(display: string): string[] {
   return display.trim().split(/\s+/).filter(Boolean);
 }
 
+type BindingSearchEntry = {
+  title: string;
+  command: string;
+  key: string;
+  display: string;
+  when: string | null | undefined;
+  source: BindingSource;
+  category: string | undefined;
+  heldElsewhere: boolean | undefined;
+  titleLower: string;
+  formattedTitleLower: string;
+  commandLower: string;
+  keyLower: string;
+  displayLower: string;
+  whenLower: string;
+  sourceLower: string;
+  categoryLower: string;
+  keyStrokes?: string[];
+};
+
+const bindingSearchCache = new WeakMap<Binding, BindingSearchEntry>();
+
+function bindingSearchEntry(binding: Binding): BindingSearchEntry {
+  const cached = bindingSearchCache.get(binding);
+  if (
+    cached &&
+    cached.title === binding.title &&
+    cached.command === binding.command &&
+    cached.key === binding.key &&
+    cached.display === binding.display &&
+    cached.when === binding.when &&
+    cached.source === binding.source &&
+    cached.category === binding.category &&
+    cached.heldElsewhere === binding.heldElsewhere
+  ) {
+    return cached;
+  }
+  const entry: BindingSearchEntry = {
+    title: binding.title,
+    command: binding.command,
+    key: binding.key,
+    display: binding.display,
+    when: binding.when,
+    source: binding.source,
+    category: binding.category,
+    heldElsewhere: binding.heldElsewhere,
+    titleLower: binding.title.toLowerCase(),
+    formattedTitleLower: formatCommandTitle(binding.title).toLowerCase(),
+    commandLower: binding.command.toLowerCase(),
+    keyLower: binding.key.toLowerCase(),
+    displayLower: binding.display.toLowerCase(),
+    whenLower: (binding.when ?? "").toLowerCase(),
+    sourceLower: binding.source.toLowerCase(),
+    categoryLower: shortcutCategory(binding).toLowerCase(),
+  };
+  bindingSearchCache.set(binding, entry);
+  return entry;
+}
+
+function strokesMatch(have: readonly string[], want: readonly string[], exact: boolean): boolean {
+  if (want.length === 0) return true;
+  if (exact ? have.length !== want.length : have.length < want.length) return false;
+  for (let i = 0; i < want.length; i += 1) {
+    if (have[i] !== want[i]) return false;
+  }
+  return true;
+}
+
 /** Whether `key` starts with every stroke of `prefix` (whole strokes; equal when `exact`). */
 export function keyMatches(key: string, filter: KeyFilter): boolean {
-  const have = strokes(key);
-  const want = strokes(filter.key);
-  if (want.length === 0) return true;
-  if (filter.exact ? have.length !== want.length : have.length < want.length) return false;
-  return want.every((stroke, index) => have[index] === stroke);
+  return strokesMatch(strokes(key), strokes(filter.key), Boolean(filter.exact));
+}
+
+function entryMatchesNeedle(entry: BindingSearchEntry, needle: string): boolean {
+  return (
+    entry.titleLower.includes(needle) ||
+    entry.formattedTitleLower.includes(needle) ||
+    entry.commandLower.includes(needle) ||
+    entry.keyLower.includes(needle) ||
+    entry.displayLower.includes(needle) ||
+    entry.whenLower.includes(needle) ||
+    entry.sourceLower.includes(needle) ||
+    entry.categoryLower.includes(needle)
+  );
 }
 
 /** Case-insensitive match on title, command id, key text, display, when clause, source or category. */
 export function textMatches(binding: Binding, text: string): boolean {
   const needle = text.trim().toLowerCase();
   if (!needle) return true;
-  return [
-    binding.title,
-    formatCommandTitle(binding.title),
-    binding.command,
-    binding.key,
-    binding.display,
-    binding.when ?? "",
-    binding.source,
-    shortcutCategory(binding),
-  ].some((field) => field.toLowerCase().includes(needle));
+  return entryMatchesNeedle(bindingSearchEntry(binding), needle);
 }
+
+const TITLE_COLLATOR = intl.Collator(undefined, { sensitivity: "base" });
+const KEY_COLLATOR = intl.Collator();
 
 /** By title, then key; the id breaks ties so the order is stable. */
 export function sortBindings(bindings: readonly Binding[]): Binding[] {
-  return [...bindings].sort(
+  if (bindings.length <= 1) return [...bindings];
+  const keyed = bindings.map((binding) => ({ binding, title: formatCommandTitle(binding.title) }));
+  keyed.sort(
     (a, b) =>
-      formatCommandTitle(a.title).localeCompare(formatCommandTitle(b.title), undefined, { sensitivity: "base" }) ||
-      a.key.localeCompare(b.key) ||
-      a.id - b.id,
+      TITLE_COLLATOR.compare(a.title, b.title) ||
+      KEY_COLLATOR.compare(a.binding.key, b.binding.key) ||
+      a.binding.id - b.binding.id,
   );
+  return keyed.map((item) => item.binding);
 }
 
 export function filterBindings(bindings: readonly Binding[], query: BindingQuery): Binding[] {
   const filter: BindingFilter = query.filter ?? (query.conflictsOnly ? "conflicts" : "all");
-  return visibleBindings(bindings).filter((binding) => {
-    if (filter === "conflicts" && (binding.removed || binding.conflicts.length === 0)) return false;
-    if (filter === "modified" && !isModifiedBinding(binding)) return false;
-    if (query.keyFilter) return keyMatches(binding.key, query.keyFilter);
-    return textMatches(binding, query.text);
-  });
+  const visible = visibleBindings(bindings);
+  const keyFilter = query.keyFilter;
+  const wantStrokes = keyFilter ? strokes(keyFilter.key) : undefined;
+  const exactKey = Boolean(keyFilter?.exact);
+  const needle = keyFilter ? "" : query.text.trim().toLowerCase();
+  const out: Binding[] = [];
+  for (let i = 0; i < visible.length; i += 1) {
+    const binding = visible[i]!;
+    if (filter === "conflicts" && (binding.removed || binding.conflicts.length === 0)) continue;
+    if (filter === "modified" && !isModifiedBinding(binding)) continue;
+    if (wantStrokes) {
+      const entry = bindingSearchEntry(binding);
+      const have = (entry.keyStrokes ??= strokes(binding.key));
+      if (!strokesMatch(have, wantStrokes, exactKey)) continue;
+    } else if (needle && !entryMatchesNeedle(bindingSearchEntry(binding), needle)) {
+      continue;
+    }
+    out.push(binding);
+  }
+  return out;
 }
 
 /** The Source column's label key: a removed default says who removed it. */
@@ -504,17 +625,108 @@ export function keepUnchanged(previous: readonly Binding[], next: readonly Bindi
   });
 }
 
+function isOmittedJsonProp(value: unknown): boolean {
+  return value === undefined || typeof value === "function" || typeof value === "symbol";
+}
+
+function normalizeJsonValue(value: unknown, key: string): unknown {
+  let current = value;
+  if (current !== null && (typeof current === "object" || typeof current === "bigint")) {
+    const toJson = (current as { toJSON?: unknown }).toJSON;
+    if (typeof toJson === "function") current = toJson.call(current, key);
+  }
+  if (current !== null && typeof current === "object") {
+    const proto = Object.getPrototypeOf(current);
+    if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) {
+      if (current instanceof Number) return Number(current);
+      if (current instanceof String) return String(current);
+      if (current instanceof Boolean) return current.valueOf();
+    }
+  }
+  return current;
+}
+
+function sameJsonValue(a: unknown, b: unknown, key = ""): boolean {
+  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key));
+}
+
+function sameNormalizedJsonValue(a: unknown, b: unknown): boolean {
+  if (typeof a === "bigint" || typeof b === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
+    const aNullish =
+      a === null ||
+      a === undefined ||
+      typeof a === "function" ||
+      typeof a === "symbol" ||
+      (typeof a === "number" && !Number.isFinite(a));
+    const bNullish =
+      b === null ||
+      b === undefined ||
+      typeof b === "function" ||
+      typeof b === "symbol" ||
+      (typeof b === "number" && !Number.isFinite(b));
+    return aNullish && bNullish;
+  }
+  const aArr = Array.isArray(a);
+  if (aArr !== Array.isArray(b)) return false;
+  if (aArr) {
+    const left = a as readonly unknown[];
+    const right = b as readonly unknown[];
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!sameJsonValue(left[i], right[i], String(i))) return false;
+    }
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftDefined = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    const lv = normalizeJsonValue(left[key], key);
+    if (isOmittedJsonProp(lv)) continue;
+    leftDefined += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const rv = normalizeJsonValue(right[key], key);
+    if (isOmittedJsonProp(rv) || !sameNormalizedJsonValue(lv, rv)) return false;
+  }
+  let rightDefined = 0;
+  for (const key in right) {
+    if (!Object.prototype.hasOwnProperty.call(right, key)) continue;
+    if (!isOmittedJsonProp(normalizeJsonValue(right[key], key))) rightDefined += 1;
+  }
+  return leftDefined === rightDefined;
+}
+
 function sameBinding(a: Binding, b: Binding): boolean {
-  const keys = Object.keys(a) as (keyof Binding)[];
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => {
-    const x = a[key];
-    const y = b[key];
-    if (x === y) return true;
-    if (Array.isArray(x) && Array.isArray(y)) return x.length === y.length && x.every((item, at) => item === y[at]);
+  const left = a as unknown as Record<string, unknown>;
+  const right = b as unknown as Record<string, unknown>;
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    leftCount += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const x = left[key];
+    const y = right[key];
+    if (x === y) continue;
+    if (Array.isArray(x) && Array.isArray(y)) {
+      if (x.length !== y.length) return false;
+      for (let i = 0; i < x.length; i += 1) {
+        if (x[i] !== y[i]) return false;
+      }
+      continue;
+    }
     // `args` (a plain JSON object from the wire).
-    return typeof x === "object" && typeof y === "object" && JSON.stringify(x) === JSON.stringify(y);
-  });
+    if (typeof x !== "object" || typeof y !== "object" || !sameJsonValue(x, y)) return false;
+  }
+  let rightCount = 0;
+  for (const key in right) {
+    if (Object.prototype.hasOwnProperty.call(right, key)) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 /** Keeps a selection whose row is still shown; else nothing is selected. */
