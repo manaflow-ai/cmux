@@ -7,6 +7,8 @@ import Foundation
 /// | React row | item |
 /// | --- | --- |
 /// | `user-<seq>`, `assistant-<seq>` | `u<seq>`, `a<seq>` |
+/// | `assistant-<segment>` (a reply acpmux stamped, ``AgentPaneMetalReply``) | `a<segment>` |
+/// | `activity-<seq>` (a run of thoughts and calls, by its first record) | the thought `t<seq>` |
 /// | `worked-<row>`, `working-<row>` (a turn's fold, by its prompt's row) | the first fold row after that prompt |
 /// | a tool call (its `toolCallId`) | `c<toolCallId>` |
 /// | anything else (a row React draws itself) | the newest message item at or before the anchor's `seq` |
@@ -53,6 +55,7 @@ nonisolated enum AgentPaneMetalPlace {
             }
             return nil
         }
+        if rowId.hasPrefix("activity-") { return index(of: "t" + rowId.dropFirst("activity-".count)) }
         return index(of: "c" + rowId)
     }
 }

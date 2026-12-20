@@ -134,9 +134,10 @@ final class AgentPaneMetalSide {
         if side.windowShown == nil, pane.window?.isVisible == true { side.windowShown = Date() }
         side.seed(pane)
         if side.matchSelection(pane) { side.view.refreshPalette() }
+        if let half = AgentPaneMetalResize.half(of: frame, current: side.view.frame) {
+            AgentPaneMetalResize.move(side.view, cover: side.cover, to: half)
+        }
         let half = (frame.width / 2).rounded(.down)
-        side.view.frame = NSRect(x: frame.minX + half, y: frame.minY, width: frame.width - half, height: frame.height)
-        side.cover.frame = side.view.frame
         return NSRect(x: frame.minX, y: frame.minY, width: half, height: frame.height)
     }
 
@@ -262,6 +263,9 @@ final class AgentPaneMetalSide {
         if loggedFirstContent, !drew, !loggedBlank {
             loggedBlank = true
             blankFrame = shown
+            let size = view.bounds.size, offset = view.surface.viewport.offset, total = view.surface.document.totalHeight
+            blankWhy = "\(Int(size.width))x\(Int(size.height)) at \(Int(offset)) of \(Int(total)), "
+                + "\(view.surface.document.items.count) items"
             Self.logger.error("blank Metal frame at \(shown, privacy: .public)ms after window shown, after content showed")
         }
         if loggedFirstContent, !loggedPlace, place == nil, drew {
@@ -279,6 +283,8 @@ final class AgentPaneMetalSide {
     /// The first frame at the reader's kept place and the first blank one after content, ms after the window showed.
     private(set) var firstAtPlace: Int?
     private(set) var blankFrame: Int?
+    /// What the view was when it drew nothing: its size, offset, the chat's height and items (`blank_why`).
+    private(set) var blankWhy: String?
 
     /// Covers the view until the place for `session` is decided, for at most ``placeWait``: then the reader goes to
     /// the bottom, once.
@@ -321,8 +327,8 @@ final class AgentPaneMetalSide {
     /// The first frame with content: ms after the window was shown and after launch (`debug.metal_transcript` state).
     private(set) var firstContent: (shown: Int, launched: Int)?
     static var firstContent: [(shown: Int, launched: Int)] { panes.compactMap { side(of: $0, create: false)?.firstContent } }
-    static var placeMarks: [(atPlace: Int?, blank: Int?, how: String?)] {
-        panes.compactMap { side(of: $0, create: false) }.map { ($0.firstAtPlace, $0.blankFrame, $0.placeHow) }
+    static var placeMarks: [(atPlace: Int?, blank: Int?, how: String?, why: String?)] {
+        panes.compactMap { side(of: $0, create: false) }.map { ($0.firstAtPlace, $0.blankFrame, $0.placeHow, $0.blankWhy) }
     }
 
     private func apply(_ change: AgentPaneMetalFeed.Change, newest: Int) {

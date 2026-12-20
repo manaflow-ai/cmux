@@ -261,6 +261,7 @@ public final class AgentPaneMetalDebug {
         // The first frame at the reader's kept place, and the first that drew nothing after content showed (-1: none).
         out["first_place_ms"] = .array(AgentPaneMetalSide.placeMarks.map { .number(Double($0.atPlace ?? -1)) })
         out["blank_frame_ms"] = .array(AgentPaneMetalSide.placeMarks.map { .number(Double($0.blank ?? -1)) })
+        out["blank_why"] = .array(AgentPaneMetalSide.placeMarks.map { .string($0.why ?? "") })
         // How each pane's place was decided: its row, the anchor's record, or the bottom when the row never came.
         out["place_how"] = .array(AgentPaneMetalSide.placeMarks.map { .string($0.how ?? "") })
         if let screen, screen.window.isVisible {
