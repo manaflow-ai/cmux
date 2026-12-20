@@ -18,6 +18,11 @@ import tempfile
 import textwrap
 import time
 import unittest
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,8 +103,7 @@ class ShardSize(unittest.TestCase):
     SETUP = 8 * 60
 
     def setUp(self):
-        import yaml
-        self.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        self.jobs = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         self.shard = self.jobs["react-apps-check-shard"]
         self.test_step = next(s for s in self.shard["steps"] if s["name"] == "Test webviews")
 
@@ -641,8 +645,7 @@ class OneBaseCheck(unittest.TestCase):
             self.assertEqual(fits(str(Path(tmp, "shards.json"))), 1)
 
     def test_the_one_job_joins_every_head_shard_before_it_reads_them(self):
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         check = jobs["react-apps-base-check"]
         self.assertNotIn("strategy", check)
         self.assertEqual(check["name"], "react-apps-base-check")
@@ -1240,8 +1243,7 @@ class SharedBaseReplay(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_base_materializes_only_for_replay_or_unreadable_results(self):
-        import yaml
-        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["react-apps-base-check"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW.read_text())["jobs"]["react-apps-base-check"]["steps"]
         by_name = {s["name"]: s for s in steps}
         sparse = by_name["Checkout the sparse merge commit"]
         full = by_name["Checkout the full merge commit"]
@@ -1322,8 +1324,7 @@ class Workflow(unittest.TestCase):
 
     def test_bundle_consumers_install_once_built_outputs_and_reject_bad_manifests(self):
         """Execute each consumer with instrumented builders: shards/replays never silently recompile artifacts."""
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
         cases = [("react-apps-check-shard", "Build the web bundles", "head", "head", "", False),
                  ("react-apps-base-early", "Build base web bundles", "base", "head", "base", False),
                  ("react-apps-base-check", "Build head web bundles", "head", "head", "", False),
@@ -1368,8 +1369,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(source.count("build-webviews-app.sh"), 1)
 
     def test_non_pr_historical_sources_keep_their_old_build_path_when_producer_skips(self):
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
         shard = jobs["react-apps-check-shard"]
         steps = {s.get("id"): s for s in shard["steps"]}
         def enabled(expression, event_name):
@@ -1400,8 +1400,7 @@ class Workflow(unittest.TestCase):
                 self.assertEqual((root / "builds").read_text().splitlines(), ["--check --skip-typecheck", "--force"])
 
     def test_early_bundle_plan_builds_only_for_known_red_files_and_distinct_sources(self):
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
         plan = next(s["run"] for s in jobs["web-subarea-scope"]["steps"] if s.get("id") == "base-bundle-plan")
         producer = jobs["react-apps-base-bundles"]
         self.assertIn("base_bundle_ref != ''", producer["if"])
@@ -1468,8 +1467,7 @@ class Workflow(unittest.TestCase):
             self.assertEqual(run("pull_request", "failure"), 0)
 
     def test_cache_only_history_stays_out_of_the_artifact_across_pushes(self):
-        import yaml
-        steps = {s["name"]: s for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["webviews-test-history"]["steps"]}
+        steps = {s["name"]: s for s in _safe_load_yaml(WORKFLOW.read_text())["jobs"]["webviews-test-history"]["steps"]}
         restore = steps["Restore the history"]["run"]
         stage = steps["Stage the history for the cache"]
         self.assertIn("steps.history-restore.outputs.fresh", stage["env"]["CACHE_ONLY"])
@@ -1733,8 +1731,7 @@ class Workflow(unittest.TestCase):
             self.assertEqual(json.loads(Path(temp, "base-known.json").read_text(encoding="utf-8")), {})
 
     def test_only_full_ci_enumerates_the_early_replay_files(self):
-        import yaml
-        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["web-subarea-scope"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW.read_text())["jobs"]["web-subarea-scope"]["steps"]
         pick = next(step for step in steps if step.get("id") == "react-shards")
         plan = next(step for step in steps if step.get("id") == "base-bundle-plan")
         self.assertEqual(plan["if"], "${{ steps.react-shards.outputs.early_base == 'true' }}")
@@ -1764,8 +1761,7 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(files.read_text() if files.exists() else None, "picked.ts\n" if full == "true" else None)
 
     def test_direct_shard_uses_the_graph_only_without_a_plan(self):
-        import yaml
-        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["react-apps-check-shard"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW.read_text())["jobs"]["react-apps-check-shard"]["steps"]
         run = next(step["run"] for step in steps if step["name"] == "Test webviews")
         start = run.index('affected_files="$RUNNER_TEMP/webviews-affected-files"')
         select = run[start:run.index('\nfi\n', start)].replace("${{ matrix.shard }}", "1")
@@ -1788,8 +1784,7 @@ class Workflow(unittest.TestCase):
                 self.assertEqual((root / "webviews/graph").exists(), direct is None)
 
     def test_the_early_base_job_runs_the_replay_its_way_and_never_blocks_the_check(self):
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         early, check = jobs["react-apps-base-early"], jobs["react-apps-base-check"]
         self.assertIn("web-subarea-scope", early["needs"])
         self.assertIn("react-apps-base-bundles", early["needs"])
@@ -1854,8 +1849,7 @@ class Workflow(unittest.TestCase):
             lambda line: line.startswith(" " * 10) or not line.strip(), body))
 
     def compare_env(self):
-        import yaml
-        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["react-apps-base-check"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["react-apps-base-check"]["steps"]
         return {k: str(v) for k, v in next(s for s in steps if s["name"] == "Run base reds and compare")["env"].items()}
 
     def replay(self, head, results, rerun=None, elapsed=0, source="test\n"):
@@ -1945,8 +1939,7 @@ class Workflow(unittest.TestCase):
         # and a job cut at its timeout gives the required check no verdict. The replays after the first share one
         # budget, what is left of timeout-minutes less REPLAY_RESERVE for the head re-run and the verdict; this sums
         # that worst case against timeout-minutes, as cmuxterm-hq#9496's test_skills_workflow_budget does.
-        import yaml
-        job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["react-apps-base-check"]
+        job = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["react-apps-base-check"]
         env = self.compare_env()
         timeout = int(job["timeout-minutes"]) * 60
         self.assertEqual(int(env["JOB_TIMEOUT_MINUTES"]) * 60, timeout, "the budget must read this job's timeout-minutes")
@@ -2003,8 +1996,7 @@ class Workflow(unittest.TestCase):
         self.assertIn(f"webview test red step (new): {broken}", again)
 
     def test_only_the_install_build_and_browsers_wait_on_the_replay(self):
-        import yaml
-        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["react-apps-base-check"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["react-apps-base-check"]["steps"]
         gated = {s["name"] for s in steps if "steps.history.outputs.replay != '0'" in str(s.get("if", ""))}
         # The caches restore either way: a head re-run after an all-answered replay installs from them.
         self.assertEqual(gated, {"Use the base's bun", "Install webview dependencies", "Build base web bundles",
@@ -2019,8 +2011,7 @@ class Workflow(unittest.TestCase):
     def test_every_run_the_history_job_records_writes_the_inputs_key(self):
         # Keyed on push alone, batch ticks wrote no key and their history job failed "no single inputs key"
         # (run 44980099868), so the base reds froze and pull request shards alone-retried base reds to the deadline.
-        import yaml
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         steps = jobs["react-apps-check-shard"]["steps"]
         test = next(s for s in steps if s.get("id") == "webview-tests")
         upload = next(s for s in steps if s.get("id") == "history-upload")
@@ -2083,8 +2074,7 @@ class NoDataIsNoGreen(unittest.TestCase):
     def outcome_of_job(self, record_outcome: str) -> tuple[bool, list[str]]:
         """Whether the job ends red when the record step's outcome is `record_outcome` (the steps before it read
         success), and the names of the steps that ran and failed it. A step with continue-on-error never fails it."""
-        import yaml
-        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["webviews-test-history"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["webviews-test-history"]["steps"]
         ids = [s.get("id") for s in steps]
         record = ids.index("history-record")
         outcomes = {i: "success" for i in ids[:record] if i}
@@ -2114,8 +2104,7 @@ class NoDataIsNoGreen(unittest.TestCase):
         return bool(failed), failed
 
     def test_the_record_step_says_no_results_and_fails_when_no_shard_recorded(self):
-        import yaml
-        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["webviews-test-history"]["steps"]
+        steps = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["webviews-test-history"]["steps"]
         record = next(s for s in steps if s.get("id") == "history-record")
         with tempfile.TemporaryDirectory() as tmp:
             done = subprocess.run(["bash", "-e", "-c", record["run"]], cwd=tmp, capture_output=True, text=True,

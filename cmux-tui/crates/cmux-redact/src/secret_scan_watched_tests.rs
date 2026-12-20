@@ -3,12 +3,12 @@ use std::sync::Mutex;
 static MARKERS: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
 
 /// Counts the scans of texts starting with `marker` from now on.
-pub(crate) fn watch(marker: &str) {
+pub fn watch(marker: &str) {
     MARKERS.lock().unwrap_or_else(|e| e.into_inner()).push((marker.to_owned(), 0));
 }
 
 /// The scans of texts starting with `marker` since `watch(marker)`.
-pub(crate) fn scans_of(marker: &str) -> usize {
+pub fn scans_of(marker: &str) -> usize {
     let markers = MARKERS.lock().unwrap_or_else(|e| e.into_inner());
     markers.iter().filter(|(m, _)| m == marker).map(|(_, n)| n).sum()
 }
