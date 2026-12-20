@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50629536366",
+  "recorded_at": "2026-12-20T13:29:31Z",
+  "reason": "cmux-tui c9006ba69e3d changes the image's cmux-tui (pinned 67e8627f0862)",
+  "dry_run": false,
+  "cmux_tui": "c9006ba69e3dab86f7349270d134895ddc7b9c8d",
+  "fixes": [
+    {
+      "sha": "c9006ba69e3dab86f7349270d134895ddc7b9c8d",
+      "mergedAt": "2026-12-20T13:02:39Z",
+      "subject": "CLI: Show how to find agent transcripts in chat read and wait help (#87305)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T13:29:31Z",
+    "snapshot_id": "sh-46f17834673040308a178fb4882a34c1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50629536366): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e0ea5b00864bbe98f4a5dd431acf9ec77911e007",
+    "image": "cloud-native-auto-c9006ba6-50629536366-1",
+    "revision": "ci-50629536366-1",
+    "at": "2026-12-20T13:29:31Z"
+  },
+  "rolled_back": false
+}
