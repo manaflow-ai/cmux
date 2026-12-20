@@ -1312,12 +1312,8 @@ fn a_moved_report_for_a_stopped_bracket_preserves_the_previous_reply() {
     ));
     let (tx, rx) = std::sync::mpsc::channel();
     h.brain.step(Input::StopTurn { reply: tx });
-    assert!(
-        rx.recv_timeout(WAIT)
-            .unwrap()
-            .unwrap()
-            .starts_with("outcome: done")
-    );
+    let outcome = rx.recv_timeout(WAIT).unwrap().unwrap();
+    assert!(outcome.starts_with("outcome: done"), "{outcome}");
     let end = std::time::Instant::now() + Duration::from_secs(2);
     while h.agents.inner.lock().unwrap().cancels.is_empty() {
         assert!(
@@ -1486,12 +1482,8 @@ fn a_moved_report_stop_targets_an_open_turn_recovered_by_catchup() {
     h.settle_posts();
     let (tx, rx) = std::sync::mpsc::channel();
     h.brain.step(Input::StopTurn { reply: tx });
-    assert!(
-        rx.recv_timeout(WAIT)
-            .unwrap()
-            .unwrap()
-            .starts_with("outcome: done")
-    );
+    let outcome = rx.recv_timeout(WAIT).unwrap().unwrap();
+    assert!(outcome.starts_with("outcome: done"), "{outcome}");
     h.agents.wait_cancels(1);
     h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"recovered","trigger":"task_notification","reason":"cancelled"}})]);
     report_ended(&mut h);
@@ -2148,12 +2140,8 @@ fn a_stopped_kept_report_stays_silent_across_a_new_question_and_restart() {
     observed_bracket(&mut h, "s1", "started", "This must stay hidden.");
     let (reply, rx) = std::sync::mpsc::channel();
     h.brain.step(Input::StopTurn { reply });
-    assert!(
-        rx.recv_timeout(WAIT)
-            .unwrap()
-            .unwrap()
-            .starts_with("outcome: done")
-    );
+    let outcome = rx.recv_timeout(WAIT).unwrap().unwrap();
+    assert!(outcome.starts_with("outcome: done"), "{outcome}");
     h.agents.wait_cancels(1);
     h.agents.inner.lock().unwrap().answer = None;
     h.say("user_local", "what about the other request?");
@@ -2189,15 +2177,8 @@ fn a_stopped_kept_report_stays_silent_across_a_new_question_and_restart() {
     next.agents.inner.lock().unwrap().events = log;
     next.connect();
     next.settle_posts();
-    assert!(
-        next.agents
-            .inner
-            .lock()
-            .unwrap()
-            .ended
-            .iter()
-            .any(|s| s == "s1")
-    );
+    let ended = next.agents.inner.lock().unwrap().ended.clone();
+    assert!(ended.iter().any(|s| s == "s1"), "{ended:?}");
     assert_eq!(posted(&next, "This must stay hidden."), 0);
 }
 
@@ -2207,11 +2188,8 @@ fn overlapping_reports_only_the_identified_caller_stops() {
     let sp = spawner(&h);
     let caller = sp.clone();
     assert!(run(&mut h, move || caller.stop_session("other")).is_err());
-    assert!(
-        run(&mut h, move || sp.stop_session("s2"))
-            .unwrap()
-            .starts_with("outcome: done")
-    );
+    let outcome = run(&mut h, move || sp.stop_session("s2")).unwrap();
+    assert!(outcome.starts_with("outcome: done"), "{outcome}");
     h.agents.wait_cancels(1);
     assert_eq!(h.agents.inner.lock().unwrap().cancels, ["s2"]);
     observed_bracket(&mut h, "s2", "ended", "Your second report.");
@@ -2395,12 +2373,8 @@ fn overlapping_reports_cannot_send_into_another_turn_or_end_it() {
     assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
     observed_bracket(&mut h, "s2", "ended", "Your second report.");
     reported(&mut h, "Your second report.");
-    assert!(
-        h.brain
-            .awaiting_replies()
-            .iter()
-            .any(|a| a.preview.contains("earlier report"))
-    );
+    let pending = h.brain.awaiting_replies();
+    assert!(pending.iter().any(|a| a.preview.contains("earlier report")));
     h.agents.hold(false);
     h.agents.release();
     h.settle_posts();

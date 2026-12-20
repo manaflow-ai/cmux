@@ -365,12 +365,11 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
     h.agents.set_events("s1", events);
     if route == "untrusted_missing_low_info" {
         h.agents.inner.lock().unwrap().session_state_seq = 0;
-        h.connect_with(vec![
-            serde_json::from_value(json!({
-                "sessionId":"s1","name":"old","harness":"claude","status":"idle","stateSeq":40
-            }))
-            .unwrap(),
-        ]);
+        let prior = serde_json::from_value(json!({
+            "sessionId":"s1","name":"old","harness":"claude","status":"idle","stateSeq":40
+        }))
+        .unwrap();
+        h.connect_with(vec![prior]);
     } else if route == "untrusted_missing_before_up" {
         use optchat_chief::{acpmux::AgentEvent, brain::Input};
         let info = |profile: &str, status: &str, seq| {
@@ -578,11 +577,8 @@ fn a_pi_warning_retry_without_children_cannot_settle_the_recovered_final() {
 fn a_pi_warning_does_not_release_a_saved_reply_from_a_refused_harness() {
     let h = pi_post_send(true, "untrusted");
     let owner = h.owner.lock().unwrap();
-    assert!(
-        !serde_json::to_string(&owner.messages)
-            .unwrap()
-            .contains("Published ticket 216")
-    );
+    let messages = serde_json::to_string(&owner.messages).unwrap();
+    assert!(!messages.contains("Published ticket 216"));
     assert!(h.brain.state().resumes.is_empty());
 }
 

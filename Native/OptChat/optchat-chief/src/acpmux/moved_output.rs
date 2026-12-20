@@ -2,8 +2,9 @@
 //! The caller's path is only a check against two daemon records. Only the
 //! process API can supply bytes and only for this session's current wake.
 
-use super::{RpcClient, Value, json};
+use super::{RpcClient, Value};
 use base64::Engine;
+use serde_json::json;
 use std::time::Duration;
 
 const MAX_BYTES: usize = 12 * 1024;

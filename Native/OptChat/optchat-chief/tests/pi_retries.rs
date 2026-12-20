@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use optchat_chief::acpmux::Family;
-use serde_json::{Value, json};
+use serde_json::{json, value::Value};
 use std::sync::{Arc, Mutex};
 
 const START: &str = "Retrying (attempt 1/3, waiting 2s)...";
@@ -171,11 +171,11 @@ fn other_adapters_quoted_notices_and_identified_messages_remain_text() {
 
 #[test]
 fn adopting_a_pi_retry_skips_progress_even_when_the_profile_changed_during_restart() {
-    use optchat_chief::turn::{Orphan, adopt_orphan};
+    use optchat_chief::turn;
     for before in [1, 2, 3] {
         for text in [false, true] {
             let h = Harness::new(default_script());
-            let orphan = Orphan {
+            let orphan = turn::Orphan {
                 session: "orphan-pi".into(),
                 after: before,
                 owner_stopped: true,
@@ -197,10 +197,10 @@ fn adopting_a_pi_retry_skips_progress_even_when_the_profile_changed_during_resta
             }
             h.chat.put_state(&writes).unwrap();
             h.agents.inner.lock().unwrap().events_error = Some("lost page".into());
-            assert!(adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).is_err());
+            assert!(turn::adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).is_err());
             assert!(h.chat.state(key).unwrap().is_some());
             h.agents.inner.lock().unwrap().events_error = None;
-            adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+            turn::adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
             let log = h.log();
             assert!(
                 !log.iter()
@@ -234,11 +234,11 @@ fn pi_retries_follow_an_auth_failover_in_either_direction() {
 
 #[test]
 fn a_pi_failover_uses_the_original_profile_set_on_restart() {
-    use optchat_chief::turn::{Orphan, adopt_orphan};
+    use optchat_chief::turn;
     for (to, initial) in [("replacement", false), ("ordinary", true)] {
         for after in [0, 1, 2] {
             let h = Harness::new(default_script());
-            let orphan = Orphan {
+            let orphan = turn::Orphan {
                 session: "recover".into(),
                 after,
                 owner_stopped: true,
@@ -261,7 +261,7 @@ fn a_pi_failover_uses_the_original_profile_set_on_restart() {
                 writes.push(("fold-reply/recover".into(), Some("1".into())));
             }
             h.chat.put_state(&writes).unwrap();
-            adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+            turn::adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
             let log = h.log();
             assert_eq!(
                 log.iter()
@@ -550,13 +550,9 @@ fn a_pi_retry_detaches_its_old_orphan_before_the_history_arrives() {
         h.poll_step();
         h.brain.on_timer();
     }
-    assert!(
-        h.brain
-            .state()
-            .orphan_replies
-            .values()
-            .any(|a| a.answers.contains(&"msg_1".into()))
-    );
+    let mut outstanding = h.brain.state().orphan_replies.values();
+    let tracked = outstanding.any(|a| a.answers.contains(&"msg_1".into()));
+    assert!(tracked);
     let (reply, answer) = std::sync::mpsc::channel();
     h.brain.step(Input::Retry {
         message: "msg_1".into(),
@@ -564,13 +560,9 @@ fn a_pi_retry_detaches_its_old_orphan_before_the_history_arrives() {
     });
     assert_eq!(answer.try_recv().unwrap()["retried"], true);
     assert!(h.brain.state().carry_answers.contains(&"msg_1".into()));
-    assert!(
-        !h.brain
-            .state()
-            .orphan_replies
-            .values()
-            .any(|a| a.answers.contains(&"msg_1".into()))
-    );
+    let mut outstanding = h.brain.state().orphan_replies.values();
+    let tracked = outstanding.any(|a| a.answers.contains(&"msg_1".into()));
+    assert!(!tracked);
     h.agents.inner.lock().unwrap().events_error = None;
     h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
     h.step_to_prompts(2);

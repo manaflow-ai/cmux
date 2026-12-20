@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use cmux_chief::acp::AcpmuxEvent;
 use optchat_chief::fold::{Entry, TurnFold};
-use optchat_core::{CAP, Kind};
-use serde_json::{Value, json};
+use optchat_core::Kind;
+use serde_json::{json, value::Value};
 
 fn send(fold: &mut TurnFold, seq: u64, id: &str, mut body: Value) -> Vec<Entry> {
     let kind = if body.get("title").is_some() {
@@ -166,12 +166,12 @@ fn long_terminal_output_keeps_both_ends_within_the_memory_budget() {
     let mut fold = TurnFold::new();
     begin(&mut fold, 1, "a");
     chunk(&mut fold, 2, "a", "start");
-    chunk(&mut fold, 3, "a", &"山".repeat(CAP * 5));
+    chunk(&mut fold, 3, "a", &"山".repeat(optchat_core::CAP * 5));
     chunk(&mut fold, 4, "a", "end ✓");
     let result = send(&mut fold, 5, "a", finish("a", 0));
     let text = echo(&result);
     assert!(text.starts_with("start") && text.contains("end ✓"));
-    assert!(text.chars().count() <= CAP);
+    assert!(text.chars().count() <= optchat_core::CAP);
     assert!(text.contains("..."));
 }
 
@@ -180,14 +180,14 @@ fn failed_stream_fits_the_budget_with_a_single_marker_and_reports_truncation() {
     let mut fold = TurnFold::new();
     begin(&mut fold, 1, "a");
     chunk(&mut fold, 2, "a", "start");
-    chunk(&mut fold, 3, "a", &"x".repeat(CAP * 2));
+    chunk(&mut fold, 3, "a", &"x".repeat(optchat_core::CAP * 2));
     chunk(&mut fold, 4, "a", "end");
     let result = send(&mut fold, 5, "a", finish("a", 9));
     let text = echo(&result);
     assert!(text.starts_with("error: start") && text.contains("end"));
     assert!(text.contains('9'));
     assert_eq!(text.matches("[...]").count(), 1);
-    assert!(text.chars().count() <= CAP);
+    assert!(text.chars().count() <= optchat_core::CAP);
     let steps = fold.take_run_steps(Instant::now(), true);
     let tool = &steps.iter().find(|s| s["kind"] == "tool").unwrap()["tool"];
     assert_eq!(tool["output_truncated"], true);

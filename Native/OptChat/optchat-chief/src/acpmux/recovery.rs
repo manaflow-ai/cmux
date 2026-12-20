@@ -3,11 +3,12 @@
 //! request on the same link and poll it on the next adoption pass. No
 //! worker can write history or retire the session behind the brain's back.
 
-use super::{Acpmux, AcpmuxEvent, EVENT_LIMIT, RpcClient, RpcError, event_page};
+use super::{Acpmux, AcpmuxEvent, RpcClient, RpcError};
 use crate::rpc::CONTROL_DEADLINE;
-use serde_json::{Value, json};
+use serde_json::{json, value::Value};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak, mpsc};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 pub(crate) const READING: &str = "events: waiting for an adoption page";
@@ -179,7 +180,7 @@ impl Reads {
             } else {
                 client.send(
                     "_acpmux/events",
-                    json!({"sessionId":session,"afterSeq":cursor,"limit":EVENT_LIMIT}),
+                    json!({"sessionId":session,"afterSeq":cursor,"limit":super::EVENT_LIMIT}),
                 )
             }
         };
@@ -232,7 +233,7 @@ impl Reads {
                 port.listening(&client, session);
                 read.resume = false;
             } else {
-                let (page, more, last) = event_page(&result, read.cursor);
+                let (page, more, last) = super::event_page(&result, read.cursor);
                 visit(progress, &page);
                 if !more {
                     return Ok(());

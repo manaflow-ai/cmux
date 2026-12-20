@@ -3,7 +3,7 @@
 
 use cmux_chief::acp::AcpmuxEvent;
 use optchat_chief::fold::TurnFold;
-use serde_json::{Value, json};
+use serde_json::{json, value::Value};
 
 fn event(seq: u64, kind: &str, msg: Value) -> AcpmuxEvent {
     let dir = if kind == "agent_message_chunk" {
