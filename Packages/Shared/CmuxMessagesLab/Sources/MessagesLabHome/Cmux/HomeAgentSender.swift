@@ -86,6 +86,7 @@ struct HomeAgentSender: Hashable {
         guard let breakAt = text.firstIndex(of: "\n") else { return false }
         let first = text.prefix(upTo: breakAt)
         let rest = text.suffix(from: text.index(after: breakAt))
+        if isSurgeDigest(first, rest.prefix(while: { $0 != "\n" })) { return true }
         let whole = " from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own."
         if first.hasPrefix("[inbox] "), first.hasSuffix(whole) {
             let countAndUnit = first.dropFirst("[inbox] ".count).dropLast(whole.count)
@@ -106,6 +107,35 @@ struct HomeAgentSender: Hashable {
         guard let split = row.range(of: " new in "), digits(row.prefix(upTo: split.lowerBound)),
               row.suffix(from: split.upperBound).contains(" from ") else { return false }
         return row.contains(" (thread ") || rest.contains("\nReply with acpmux, not your harness's own messaging:")
+    }
+
+    /// Both historical surge renderers supplied a generated first row.
+    /// A long read command can leave only the overflow line in the digest.
+    private static func isSurgeDigest(_ header: Substring, _ row: Substring) -> Bool {
+        let start = "Held during a message surge: "
+        let end = " thread(s) need you. Routine and handled ones stay in your inbox archive."
+        let ownerEnd = "'s inbox are for threads you own."
+        if header.hasPrefix(start), header.hasSuffix(end) {
+            let counts = header.dropFirst(start.count).dropLast(end.count)
+            guard let split = counts.range(of: " message(s) in "),
+                  digits(counts.prefix(upTo: split.lowerBound)),
+                  digits(counts.suffix(from: split.upperBound)) else { return false }
+        } else if header.hasSuffix(ownerEnd), let split = header.range(of: " message(s) held in ") {
+            guard digits(header.prefix(upTo: split.lowerBound)),
+                  header.suffix(from: split.upperBound).count > ownerEnd.count else { return false }
+        } else {
+            return false
+        }
+        if row.hasPrefix("+"), let split = row.range(of: " more threads") {
+            let tail = row.suffix(from: split.upperBound)
+            return digits(row.prefix(upTo: split.lowerBound).dropFirst())
+                && (tail.isEmpty || tail.hasPrefix(": acpmux session inbox "))
+        }
+        guard row.hasPrefix("- ["), let split = row.range(of: " msg from ") else { return false }
+        let topic = row.prefix(upTo: split.lowerBound)
+        guard let close = topic.range(of: "] ", options: .backwards) else { return false }
+        return digits(topic.suffix(from: close.upperBound))
+            && row.suffix(from: split.upperBound).contains(":")
     }
 
     private static func strippingAttribution(_ text: String) -> String {

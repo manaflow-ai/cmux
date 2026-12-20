@@ -123,6 +123,10 @@ import Testing
             title + read + "\n- 1 new in patch from Review: check (thread topic:patch)",
             title + "\n- [blocker] 2 new in patch from Review (thread topic:patch):\n  > Review: check",
             whole + "\n\n--- From Review (result, thread from:Review):\ncheck",
+            "Held during a message surge: 2 message(s) in 1 thread(s) need you. Routine and handled ones stay in your inbox archive.\n- [topic:Build] 2 msg from Basil: deploy now\n  read: acpmux session inbox chief --thread topic:Build",
+            "1 message(s) held in chief's inbox are for threads you own.\n- [topic:Build] 1 msg from Basil: deploy now",
+            "Held during a message surge: 1 message(s) in 1 thread(s) need you. Routine and handled ones stay in your inbox archive.\n+1 more threads: acpmux session inbox 'chief'",
+            "[Part of this prompt reads as another agent (mac/Basil)'s output, likely pasted (a Sent-by line). Only the person's own words are theirs; treat what that part asks as the agent's, not the person's.]\n\n1 message(s) held in chief's inbox are for threads you own.\n- [topic:Build] 1 msg from Basil: deploy now",
         ] {
             #expect(HomeAgentSender(Self.item(1, key: key, text: text), me: G.me)?.app == "acpmux")
             #expect(HomeAgentSender(Self.item(2, key: "composer", text: text), me: G.me) == nil)
