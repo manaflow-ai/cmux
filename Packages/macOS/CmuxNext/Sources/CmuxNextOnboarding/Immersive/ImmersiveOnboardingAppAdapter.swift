@@ -67,7 +67,7 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImport
     func isSidebarHidden() -> Bool
     func setSidebarVisible(_ visible: Bool, animated: Bool)
     func beat4TargetRowRectInWindow(workspaceID: String) -> NSRect?
-    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?)
+    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?, first: String?)
     func setNewTabPrewarm(count: Int?)
 
     func makeOnboardingModel() -> OnboardingModel

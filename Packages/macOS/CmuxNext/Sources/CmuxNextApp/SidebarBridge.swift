@@ -14,6 +14,27 @@ import CmuxNextSidebar
 import CmuxNextSidebarActions
 import Observation
 
+/// The tour's jump-to-unread example must not write to the user's sidebar document.
+struct TourSidebar: Hashable {
+    let members: Set<String>
+    let first: String?
+
+    func applying(to sections: [SidebarRowSection]) -> [SidebarRowSection] {
+        var result = SidebarRowSection.filter(sections, members: members)
+        guard let first else { return result }
+        for index in result.indices {
+            let nodes = result[index].nodes
+            guard let source = nodes.firstIndex(where: { $0.id == .workspace(.init(first)) }),
+                  let start = nodes.firstIndex(where: { if case .workspace = $0 { true } else { false } }),
+                  source > start else { continue }
+            let row = result[index].nodes.remove(at: source)
+            result[index].nodes.insert(row, at: start)
+            break
+        }
+        return result
+    }
+}
+
 /// Feeds one window's sidebar from the daemon store and turns sidebar
 /// intents into daemon commands (SidebarBridge+Intents). Selection is
 /// client-local: it only changes which workspace this window shows.
@@ -173,7 +194,7 @@ final class SidebarBridge {
             self.model.sectionCustomization = projection
             self.showProfiles(profiles, active: active, launching: launching)
             let creating = PendingWorkspaceRows.shared.rows(in: windowState.id).filter { row in
-                windowState.onboardingVisibleWorkspaceIDs.map { $0.contains(row.id) } ?? true
+                windowState.tourSidebar?.members.contains(row.id) ?? true
             }
             BenchSpans.measure("sidebar.pass") { self.show(decor.decorated(feed.fill(sections), decorations.0, version: decorations.1), shownAt: shownAt, layout: shown, launching: launching, failed: failed,
                                                            creating: creating) }
@@ -195,7 +216,7 @@ final class SidebarBridge {
         PendingWorkspaceRows.shared.redraws.add(self) { [weak self] in
             guard let self, let id = self.state?.id else { return }
             let creating = PendingWorkspaceRows.shared.rows(in: id).filter { row in
-                self.state?.onboardingVisibleWorkspaceIDs.map { $0.contains(row.id) } ?? true
+                self.state?.tourSidebar?.members.contains(row.id) ?? true
             }
             BenchSpans.measure("sidebar.pendingRow.show") { self.rows.show(creating: (creating, NewWorkspacePlacements.home(services.machines))) }
             self.selectionHold.flush() // a selection waiting on the new row takes it in this turn, as `show` does
@@ -308,19 +329,19 @@ final class SidebarBridge {
     static func passSections(_ services: AppServices, window: WindowState, feed: SidebarRowFeed? = nil, faces: SidebarFaceBatch? = nil, rows: SidebarMapping.RowSource? = nil,
                              pageFace: PageFace? = nil) -> ([SidebarRowSection], Bool, Set<MachineID>) {
         let machines = services.machines, layout = services.sidebarLayout, muted = services.notifications.mutedCells
-        let onboardingVisible = window.onboardingVisibleWorkspaceIDs
-        feed?.beginPass(inputs: [DesignSettings.shared.attention.showsOnSidebar, onboardingVisible] as [AnyHashable])
+        let tour = window.tourSidebar
+        feed?.beginPass(inputs: [DesignSettings.shared.attention.showsOnSidebar, tour] as [AnyHashable])
         let (rawSections, launching, failed) = liveSections(
             machines, doc: services.sidebarDoc, registry: services.windows.registry, window: window,
             rowNewTabPages: services.agentTabs, mutedCells: muted,
             top: .make(layout, machines: machines, room: window.profileID.rawValue), pageFace: pageFace ?? services.sidebarPageFace,
             tabTitle: tabTitle(services), rows: rows, listing: feed?.listingSource, groupConfig: services.settings?.snapshot.workspaceGroups ?? WorkspaceGroupConfig(),
             workspaceFilter: { workspace in
-                if let onboardingVisible, !onboardingVisible.contains(workspace.id) { return false }
+                if let tour, !tour.members.contains(workspace.id) { return false }
                 return AgentLaneStore.shared.keepsWorkspace(workspace, turns: AgentTurnStateStore.shared)
             },
             harnessIcons: { [weak services] in services?.harnessIconLookup ?? .none }, faces: faces)
-        let sections = onboardingVisible.map { SidebarRowSection.filter(rawSections, members: $0) } ?? rawSections
+        let sections = tour?.applying(to: rawSections) ?? rawSections
         return (SidebarScreenActions(macs: services.macScreenPages.hub?.macScreenAvailability ?? [:], aliases: DaemonService.screenDeviceAliases(in: services.machines.daemons), sharing: services.macScreenPages.hub?.sharesMacScreen ?? false).applying(to: sections), launching && services.windows.restoresSession(window.id), failed) // a new window shows its own rows (#38128)
     }
 

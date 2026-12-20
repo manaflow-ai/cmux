@@ -162,10 +162,14 @@ final class ImmersiveWindowLockCoordinator {
         if c.savedAppWindowCollectionBehavior == nil { c.savedAppWindowCollectionBehavior = appWindow.collectionBehavior }
         OnboardingWindowLock.applyStaticLock(to: appWindow)
         appWindow.styleMask.insert(.miniaturizable)
-        // Hide duplicate inner traffic lights while embedded in the Theater Window; restored on exit.
+        // Keep the preview's native titlebar layout. OnboardingPointerGuard handles hits on these buttons.
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            appWindow.standardWindowButton(kind)?.isHidden = true
-            appWindow.standardWindowButton(kind)?.isEnabled = true
+            guard let button = appWindow.standardWindowButton(kind) else { continue }
+            if button.isHidden {
+                button.isHidden = false
+                appWindow.contentView?.needsLayout = true
+            }
+            button.isEnabled = true
         }
     }
 

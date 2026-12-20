@@ -9,6 +9,23 @@ import Testing
 /// Verifies Theater Window geometry, collection behavior, and child surface locking.
 @MainActor
 @Suite struct ImmersiveWindowLockTests {
+    @Test func notificationRaisesOnlyTheDemoWorkspaceAndKeepsTheOtherRowsInOrder() {
+        let ids = ["dark-mode", "webapp", "checkout-api", "docs-site"]
+        let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
+        func rows(_ names: [String]) -> [SidebarSection] {
+            [SidebarSection(kind: .machine(machine), nodes: names.map { .workspace(SidebarWorkspace(id: WorkspaceID($0), title: $0)) })]
+        }
+        let original = rows(["personal"] + ids)
+        let before = TourSidebar(members: Set(ids), first: nil)
+        let notified = TourSidebar(members: Set(ids), first: "checkout-api")
+        #expect(before.applying(to: original) == rows(ids))
+        let shown = notified.applying(to: original)
+        #expect(shown == rows(["checkout-api", "dark-mode", "webapp", "docs-site"]))
+        #expect(notified.applying(to: shown) == shown)
+        #expect(before.applying(to: original) == rows(ids))
+        #expect(original == rows(["personal"] + ids))
+    }
+
     @Test func theaterAndChildCollectionBehaviorsAllowSpacesWhileBlockingTiling() {
         let theater = OnboardingWindowLock.theaterCollectionBehavior
         #expect(theater.contains(.managed))

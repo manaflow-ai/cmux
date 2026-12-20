@@ -264,6 +264,26 @@ struct FirstLaunchOnboardingTests {
         #expect(state.step == .makeItYours)
     }
 
+    @Test func lockedTourPreviewShowsNativeTrafficLights() async throws {
+        try await withTempDefaults("preview-lights") { defaults in
+            let host = ImmersiveOnboardingHostImpl(adapter: FakeImmersiveAdapter(), opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
+            let controller = ImmersiveOnboardingController(host: host)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            let buttons = try [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].map {
+                try #require(window.standardWindowButton($0))
+            }
+            for button in buttons { button.isHidden = true }
+            controller.lockFeaturedAppWindow(window)
+            for button in buttons {
+                #expect(!button.isHidden)
+                #expect(button.isEnabled)
+            }
+            #expect(!window.isMovable)
+            #expect(!window.isMovableByWindowBackground)
+        }
+    }
+
     @Test func demoWorkspaceSweepClosesOnlyRecordedDemoIDsNeverRealUserWorkspaces() async throws {
         try await withTempDefaults("sweep") { defaults in
             let adapter = FakeImmersiveAdapter()
@@ -656,7 +676,7 @@ private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     func isSidebarHidden() -> Bool { false }
     func setSidebarVisible(_ visible: Bool, animated: Bool) {}
     func beat4TargetRowRectInWindow(workspaceID: String) -> NSRect? { nil }
-    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?) {}
+    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?, first: String?) {}
     func setNewTabPrewarm(count: Int?) {}
     func makeOnboardingModel() -> OnboardingModel { OnboardingModel(services: MockOnboardingServices(), step: .importData) }
     func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage? { nil }

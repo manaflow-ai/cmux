@@ -192,7 +192,15 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func splashSidebarMetricsData() -> Data? { guard let c = activeOnboardingController(), !c.sidebar.model.isHidden, !c.state.sidebarHidden else { return nil }; c.root.layoutSubtreeIfNeeded(); return c.sidebar.container.sidebarView.splashGeometryJSON(dividerX: c.root.contentHost.frame.minX, toggleFrame: c.root.sidebarToggleFrame, backFrame: c.root.historyButtonFrame(.back), forwardFrame: c.root.historyButtonFrame(.forward)) }
     func setSidebarVisible(_ visible: Bool, animated: Bool) { guard let c = activeOnboardingController() else { return }; let w = Double(c.sidebar.model.width) >= 160 ? Double(c.sidebar.model.width) : 222; if animated { c.sidebar.model.width = w; c.sidebar.model.presentation = visible ? .shown : .hidden; c.state.sidebarHidden = !visible; c.root.sidebarHidden = !visible; c.window?.layoutIfNeeded() } else { c.sidebar.restore(width: w, hidden: !visible); c.state.sidebarHidden = !visible; c.root.sidebarHidden = !visible; c.root.layoutSubtreeIfNeeded(); c.relayoutTopRowStrips() } }
     func beat4TargetRowRectInWindow(workspaceID: String) -> NSRect? { guard let c = activeOnboardingController(), !c.state.sidebarHidden, let win = c.window, let r = c.sidebar.container.sidebarView.rowFrameOnScreen(for: CmuxNextSidebar.WorkspaceID(workspaceID)) else { return nil }; return NSRect(x: r.minX - win.frame.minX, y: r.minY - win.frame.minY, width: r.width, height: r.height) }
-    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?) { if let ids { activeOnboardingController()?.state.onboardingVisibleWorkspaceIDs = ids } else { for c in services.windows.controllers where c.state.onboardingVisibleWorkspaceIDs != nil { c.state.onboardingVisibleWorkspaceIDs = nil } } }
+    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?, first: String?) {
+        if let ids {
+            activeOnboardingController()?.state.tourSidebar = TourSidebar(members: ids, first: first)
+        } else {
+            for controller in services.windows.controllers where controller.state.tourSidebar != nil {
+                controller.state.tourSidebar = nil
+            }
+        }
+    }
     func setNewTabPrewarm(count: Int?) { services.newTabSpares.setOnboardingPrewarm(count: count, in: count == nil ? nil : activeOnboardingController()?.window) }
     func makeOnboardingModel() -> OnboardingModel { OnboardingModel(services: AppOnboardingServices(owner: self), step: .makeItYours, choices: firstRunChoices) }
     func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage? { signInHarnesses.agentIcon(agent, side: side) }

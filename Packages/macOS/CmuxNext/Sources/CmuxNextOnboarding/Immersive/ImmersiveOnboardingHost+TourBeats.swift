@@ -456,6 +456,7 @@ extension ImmersiveOnboardingHostImpl {
             await OnboardingClock.pause(milliseconds: 350)
             guard !Task.isCancelled, !isClosingForExit else { return }
             if !beat4JumpRequested {
+                applyTourSidebarFilter(first: targetID)
                 adapter.sendDaemonNotification(
                     inWorkspace: targetID,
                     title: "checkout-api finished",
