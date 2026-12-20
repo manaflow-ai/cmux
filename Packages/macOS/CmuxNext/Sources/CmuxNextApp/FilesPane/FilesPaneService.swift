@@ -78,9 +78,15 @@ final class FilesPaneService: InternalPageProvider {
             where !daemon.supports(capability.rawValue) {
             throw ActionFailure.needsDaemonCapability(capability.rawValue)
         }
+        if focus { window.leaveTopPage() }
         pendingFolder = (folder ?? defaultFolder(in: window)).standardizedFileURL
+        let reportsFailure = !services.registry.isCapturingWork
         guard services.pages.openStoreTab(.filesPane, in: pane, window: window, focus: focus,
-                                          requiresSurface: true, splitRight: true) != nil else {
+                                          failed: { [weak services] error in
+                                              guard reportsFailure, let error, let services else { return }
+                                              services.registry.reportFailure(of: "palette.openFilesPane",
+                                                                             ActionWorkFailure("open Files as Pane", error))
+                                          }, requiresSurface: true, splitRight: true) != nil else {
             pendingFolder = nil
             throw ActionFailure(message: RefusalStrings.topPageHasNoPanes)
         }

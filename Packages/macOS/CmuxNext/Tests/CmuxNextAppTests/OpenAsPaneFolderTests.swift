@@ -78,6 +78,23 @@ struct OpenAsPaneFolderTests {
         #expect(refusal == RefusalStrings.noWindowOpen)
     }
 
+    @Test func openFilesAsPaneReportsARejectedSplit() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-open-as-pane-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (services, controller) = try Self.services()
+        defer { controller.teardown(); controller.window?.close() }
+        for await _ in ObservationStream({ services.paneMounts.generation }) where controller.workspaceContent?.panes.isEmpty == false { break }
+        services.pages.createStoreTab = { _, _, _, _, _, _ in throw DaemonError.notConnected }
+        let invocation = ActionInvocation(arguments: ["path": .string(folder.path)], origin: .cli)
+        let work = services.registry.capturingWork {
+            #expect(services.registry.perform("palette.openFilesPane", invocation: invocation))
+        }
+        let failure = try #require(await work.first?.value)
+        #expect(failure.message.contains("open files-pane"))
+        #expect(services.pages.keys(of: .filesPane).isEmpty)
+    }
+
     @Test func openFindAsPaneSearchesTheNamedFolder() async throws {
         try await Self.run("palette.openFindPane", origin: .cli, path: true, capabilities: []) { services, key, _ in
             _ = try #require(services.fileExplorers.findPanes.route(for: key))

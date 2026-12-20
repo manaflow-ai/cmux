@@ -303,7 +303,8 @@ final class InternalPageTabStore {
             } catch {
                 if homePlacement, !splits { HomeDockOpens.cancel(model, services: services) }
                 daemon.logger.error("new-conversation-tab (page) failed: \(String(describing: error), privacy: .public)")
-                onFailed?(store.creations.wasCancelled(transaction) ? nil : error)
+                let failure = store.creations.wasCancelled(transaction) ? nil : ActionWorkFailure("open \(page.rawValue)", error)
+                onFailed?(failure == nil ? nil : error)
                 if requiresSurface {
                     self?.setKey(provisional.id, nil)
                     self?.storeTabStores[provisional.id] = nil
@@ -313,6 +314,7 @@ final class InternalPageTabStore {
                                         focus: fallbackIntent.map { pane?.workspace?.focus.state.generation == $0 } == true)
                 }
                 store.rejectIntent(transaction)
+                return requiresSurface ? failure : nil
             }
             return nil
         })
