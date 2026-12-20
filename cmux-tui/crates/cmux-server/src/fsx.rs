@@ -220,7 +220,7 @@ fn write_fresh_if(
 /// also when another process creates it first (decision SV-R4: the server
 /// never changes a directory it did not just create; the policy paths in
 /// `cmux_server_core::access` are checked, and refused when wider, by
-/// [`crate::access`]).
+/// `crate::access`).
 pub fn ensure_dir(path: &Path, mode: u32) -> Result<()> {
     if fs::metadata(path).is_ok_and(|m| m.is_dir()) {
         return Ok(());

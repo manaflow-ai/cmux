@@ -22,16 +22,16 @@
 //! - resume: the supervisor's `Resumed` event (clock-set wake, id
 //!   confirmed) sends one report named `resume`.
 //!
-//! Modules: [`wire`] (contracts, pure), [`workload`] (the workload probe), [`sender`] (the two senders, sans
+//! Modules: `wire` (contracts, pure), [`workload`] (the workload probe), `sender` (the two senders, sans
 //! I/O), `session` (inputs to requests, sans I/O), `client` (bind and
-//! auth over the `client::Http` and `client::Store` traits), [`github`]
+//! auth over the `client::Http` and `client::Store` traits), `github`
 //! (GitHub tokens for the machine's git and `gh` over the agent socket),
 //! `github_repos` (repository discovery through cmux-api, as the machine),
-//! [`github_status`] (the person's connected GitHub account, no token),
+//! `github_status` (the person's connected GitHub account, no token),
 //! `carrier_ticket` (the session host's relay Register ticket),
 //! `carrier_server` (the thread and socket that answer it off the poll loop),
 //! `handoff` (hand-off reports for the machine's agent sessions, over the
-//! same socket), [`mcp_call`] (cmux Cloud's hosted MCP server for the machine's agent
+//! same socket), `mcp_call` (cmux Cloud's hosted MCP server for the machine's agent
 //! sessions, the bearer kept here), `github_minter` (the thread that answers both off the poll
 //! loop), `auto_session` (Auto mode's store for the machine's daemon: one line per store
 //! route) and `auto_session_server` (its own socket and threads),

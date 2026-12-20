@@ -11,7 +11,7 @@
 //! token is the one cmux-host itself uses; it acts only as this machine's install, and lives minutes. It is never
 //! logged.
 //!
-//! The paths ([`TOKEN_FILE`], [`marker`]) build on every OS, so a reader that only names them (acpmux's vault audit)
+//! The paths ([`TOKEN_FILE`], `marker`) build on every OS, so a reader that only names them (acpmux's vault audit)
 //! builds on macOS too; the thread is Linux-only.
 
 #[cfg(all(target_os = "linux", feature = "daemon"))]

@@ -26,7 +26,6 @@
 
 #[cfg(feature = "full")]
 pub mod access;
-#[cfg(feature = "full")]
 pub mod acl;
 #[cfg(feature = "full")]
 pub mod cli;

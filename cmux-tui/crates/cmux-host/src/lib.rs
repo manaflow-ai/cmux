@@ -95,7 +95,6 @@ mod json;
 pub mod linux;
 #[cfg(feature = "daemon")]
 pub mod machine;
-#[cfg(feature = "daemon")]
 pub mod metadata;
 #[cfg(all(target_os = "linux", feature = "daemon"))]
 pub mod package_upgrade;
