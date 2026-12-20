@@ -883,6 +883,9 @@ enum Source {
         id: String,
         remote: Option<String>,
         requires_approval: bool,
+        /// A relay has a transport waiter even if unverified. This flag
+        /// grants no rights and must not be inferred from the text.
+        report: bool,
         /// The trusted acpmux session that sent it through the owner's CLI
         /// (`relay.trustedAgents`): its turn may tell and spawn the Chief's
         /// own subagents. None for every other message.

@@ -152,6 +152,10 @@ pub struct HostState {
     /// marker), so a waiting `cmux chief -p` ends.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_answers: Vec<String>,
+    /// Delivered agent messages waiting for an exact ACP completion.
+    /// A silent reply ends the wait without satisfying a person's watchdog.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relay_waiters: Vec<String>,
     /// Child sessions (acpmux session id) the Chief started.
     #[serde(default)]
     pub children: BTreeMap<String, ChildRecord>,

@@ -951,6 +951,7 @@ impl Brain {
     ) -> Option<Appended> {
         // Items logged already (a failed steer on a harness that answers at
         // the turn's end) are not logged again.
+        let delivered = items;
         let fresh: Vec<Queued> = items.iter().filter(|q| !q.logged).cloned().collect();
         let items = &fresh[..];
         let main = self.state.conversation.clone().unwrap_or_default();
@@ -1013,6 +1014,18 @@ impl Brain {
             }
             next.set_logged_seq(handled);
             update(&mut next, done);
+            // Register only accepted input, in the transaction that records
+            // its turn. An uncertain steer logs the text without delivery.
+            for q in delivered {
+                if let Source::Message {
+                    report: true, id, ..
+                } = &q.source
+                    && next.turn.as_ref().is_some_and(|t| t.answers.contains(id))
+                    && !next.relay_waiters.contains(id)
+                {
+                    next.relay_waiters.push(id.clone());
+                }
+            }
             writes = file.writes(&next);
             writes.clone()
         });
@@ -1930,10 +1943,27 @@ impl Brain {
             .collect();
         // Work announced as pending that this turn closes: a silent turn
         // still answers with a done marker, unless the owner stopped it.
-        let closes = !(quiet || stalled)
-            && answers
-                .iter()
-                .any(|id| self.state.open_answers.contains(id) && !pending.contains(id));
+        // An ACP relay waits for its exact message ID, even for NO_REPLY.
+        // Complete only the IDs that the invisible marker can acknowledge.
+        // An owner message in the same batch still needs its own reply.
+        let mut completed = Vec::new();
+        if !quiet && !unstarted && text.is_empty() {
+            completed.extend(
+                answers
+                    .iter()
+                    .filter(|id| {
+                        self.state.relay_waiters.contains(id)
+                            || self.state.open_answers.contains(id)
+                    })
+                    .cloned(),
+            );
+        }
+        let closes = completed
+            .iter()
+            .any(|id| self.state.relay_waiters.contains(id) || !pending.contains(id));
+        if !superseded && !unstarted {
+            self.state.relay_waiters.retain(|id| !answers.contains(id));
+        }
         // An owner-stopped turn posts no done marker, so the work it would
         // close stays open for a later turn to close; so does a turn that
         // never started.
@@ -1942,7 +1972,10 @@ impl Brain {
                 .open_answers
                 .retain(|id| !answers.contains(id) || pending.contains(id));
             if conversation.is_some() && (!text.is_empty() || closes) {
-                add_answers(&mut self.state.open_answers, pending.clone());
+                let announced = pending
+                    .iter()
+                    .filter(|id| !text.is_empty() || completed.contains(id));
+                add_answers(&mut self.state.open_answers, announced.cloned().collect());
             }
         }
         let session = self
@@ -1993,7 +2026,11 @@ impl Brain {
                 // reply, so a threaded marker gave the person's message a
                 // reply that opens to nothing, and Home quoted that message
                 // above it (cmux#23810). Its `answers` close the work alone.
-                let mut entry = answer_entry(conversation, key, "", answers, pending);
+                let pending = pending
+                    .into_iter()
+                    .filter(|id| completed.contains(id))
+                    .collect();
+                let mut entry = answer_entry(conversation, key, "", completed, pending);
                 if let cmux_conversation::Op::MessageSend { parts, .. } = &mut entry.op {
                     *parts = vec![cmux_conversation::Part::Work {
                         session,
@@ -2442,6 +2479,7 @@ fn in_thread(entry: &mut crate::state::OutboxEntry, thread: Option<(String, Stri
 /// A queued item's source in the trace.
 fn source_name(source: &Source) -> &'static str {
     match source {
+        Source::Message { report: true, .. } => "relay",
         Source::Message { .. } => "human",
         Source::Child { .. } => "child",
         Source::Spawn(_) => "subagents",

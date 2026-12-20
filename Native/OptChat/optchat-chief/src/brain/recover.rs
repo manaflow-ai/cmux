@@ -293,6 +293,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
         // The stop may have committed just before the worker exited. Do
         // not reconstruct a resume or let the reply watchdog restart it.
         state.awaiting.retain(|a| !turn.answers.contains(&a.id));
+        state.relay_waiters.retain(|id| !turn.answers.contains(id));
         state.carry_answers.retain(|id| !turn.answers.contains(id));
     } else if !turn.pending_steer.is_empty()
         && let Some(conversation) = &turn.conversation

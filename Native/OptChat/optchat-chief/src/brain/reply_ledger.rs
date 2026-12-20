@@ -150,7 +150,9 @@ impl Brain {
         self.state.awaiting.retain(|a| !ids.contains(&a.id));
         // Nor does a turn carry it on (a start that stalled carried it).
         self.state.carry_answers.retain(|id| !ids.contains(id));
-        if self.state.awaiting.len() != before {
+        let waiting = self.state.relay_waiters.len();
+        self.state.relay_waiters.retain(|id| !ids.contains(id));
+        if self.state.awaiting.len() != before || self.state.relay_waiters.len() != waiting {
             self.save();
         }
     }

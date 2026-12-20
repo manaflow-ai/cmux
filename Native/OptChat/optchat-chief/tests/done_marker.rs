@@ -79,3 +79,157 @@ fn a_done_marker_closes_its_message_outside_that_messages_thread() {
     assert_eq!(thread_root, &None, "no reply in msg_1's thread");
     assert_eq!(reply_to, &None, "it quotes nothing");
 }
+
+fn no_reply() -> Script {
+    Box::new(|_, _| {
+        vec![
+            json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
+            update(
+                "agent_message_chunk",
+                json!({"content": {"type": "text", "text": "NO_REPLY"}}),
+            ),
+            json!({"dir": "mux", "kind": "turn_end", "msg": {}}),
+        ]
+    })
+}
+
+fn report(h: &mut Harness, key: &str) -> String {
+    let mut owner = h.owner.lock().unwrap();
+    let seq = owner.messages.len() as u64 + 1;
+    let mut m = message(
+        seq,
+        "user_local",
+        "[inbox] New messages from other agents in 1 thread.\n- 1 new in Build from Basil: finished (thread topic:Build)",
+    );
+    m.client_msg_id = key.into();
+    owner.messages.push(m.clone());
+    drop(owner);
+    let id = m.id.clone();
+    h.brain.step(optchat_chief::brain::Input::from(
+        optchat_chief::daemon::DaemonEvent::Changed {
+            conversation: CONV.into(),
+            change: cmux_conversation::Change::Message { message: m },
+        },
+    ));
+    id
+}
+
+#[test]
+fn each_silent_relay_finishes_its_own_waiter_without_speaking_for_the_owner() {
+    for script in [no_reply(), silent()] {
+        let mut h = Harness::new(script);
+        h.connect();
+        let mut expected = vec![];
+        for key in ["agent~Basil~fyi~~x", "cli-1234567890abcdef1234567890abcdef"] {
+            let id = report(&mut h, key);
+            h.settle_posts();
+            expected.push((vec![id], None, None));
+            assert_eq!(markers(&h), expected);
+            assert!(h.owner.lock().unwrap().sends().is_empty());
+            assert!(h.brain.state().relay_waiters.is_empty());
+            assert!(h.brain.state().open_answers.is_empty());
+            assert!(h.brain.state().awaiting.is_empty());
+        }
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
+    }
+}
+
+#[test]
+fn visible_reply_to_a_relay_needs_no_second_completion() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    let id = report(&mut h, "agent~Basil~question~~y");
+    h.settle_posts();
+    assert!(markers(&h).is_empty());
+    assert!(h.brain.state().relay_waiters.is_empty());
+    assert!(h.brain.state().open_answers.is_empty());
+    assert!(h.owner.lock().unwrap().ops.iter().any(|(_, op)|
+        matches!(op, Op::MessageSend { answers, .. } if answers == std::slice::from_ref(&id))));
+}
+
+#[test]
+fn a_silent_side_relay_closes_only_the_matching_conversation() {
+    let mut h = Harness::new(no_reply());
+    h.connect();
+    let side = "conv_side";
+    h.add_side(side, "user_local");
+    let m = h.post_side(side, "user_local", "Fyi, the build finished");
+    h.owner
+        .lock()
+        .unwrap()
+        .stores
+        .get_mut(side)
+        .unwrap()
+        .messages[0]
+        .client_msg_id = "agent~Basil~result~~y".into();
+    h.wake(&[(side, m.seq)]);
+    h.settle_posts();
+    assert!(markers(&h).is_empty());
+    let owner = h.owner.lock().unwrap();
+    assert!(owner.stores[side].ops.iter().any(|(_, op)|
+        matches!(op, Op::MessageSend { answers, parts, .. } if answers == std::slice::from_ref(&m.id)
+        && matches!(parts.as_slice(), [Part::Work { status: WorkStatus::Done, preview: None, .. }]))));
+}
+
+fn hold_report(h: &mut Harness) -> String {
+    h.agents.inner.lock().unwrap().steering = true;
+    h.agents.hold(true);
+    h.connect();
+    let id = report(h, "agent~Basil~fyi~~held");
+    h.step_to_prompts(1);
+    while h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .and_then(|t| t.session_id.as_ref())
+        .is_none()
+    {
+        h.poll_step();
+    }
+    assert_eq!(h.brain.state().relay_waiters, [id.clone()]);
+    id
+}
+
+#[test]
+fn mixed_silence_acknowledges_only_the_relay_and_keeps_the_owner_watchdog() {
+    let mut h = Harness::new(no_reply());
+    let id = hold_report(&mut h);
+    let person = h.say("user_local", "Tell me why the build failed");
+    h.agents.wait_steers(1);
+    while !h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .unwrap()
+        .answers
+        .contains(&person.id)
+    {
+        h.poll_step();
+    }
+    h.agents.hold(false);
+    h.settle();
+    assert_eq!(markers(&h), vec![(vec![id], None, None)]);
+    assert!(h.brain.state().relay_waiters.is_empty());
+    assert!(
+        h.brain
+            .awaiting_replies()
+            .iter()
+            .any(|a| a.id == person.id && a.due_ms.is_some())
+    );
+}
+
+#[test]
+fn stopping_a_relay_never_creates_a_later_synthetic_owner_reply() {
+    let mut h = Harness::new(no_reply());
+    hold_report(&mut h);
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(optchat_chief::brain::Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    h.agents.hold(false);
+    h.settle_posts();
+    assert!(h.brain.state().relay_waiters.is_empty());
+    assert!(h.brain.awaiting_replies().is_empty());
+    assert!(h.owner.lock().unwrap().sends().is_empty());
+}
