@@ -198,3 +198,64 @@ test("the image viewer keeps closing on a click beside the image, not on the ima
   escape(document);
   expect(closed).toBe(2);
 });
+
+// Leo, 2026-12-09: "do we have a scrubber? does it look good?" The video viewer's row under the
+// video: play, a scrub bar with the clock, sound, then speed, frame step and loop. No native bar.
+test("the video viewer has a scrub bar with its clock, and its own play", () => {
+  const document = render(<VideoViewer src="clip.mp4" name="clip.mp4" onError={() => {}} onClose={() => {}} />);
+  const row = document.querySelector(".acpmux-image-viewer .cv-media-viewer__controls .cv-playback")!;
+  expect(row.querySelector("input[type=range].cv-playback__scrub")).not.toBeNull();
+  expect(row.querySelector(".cv-playback__clock")?.textContent).toBe("0:00.0 / 0:00.0");
+  expect(row.querySelector(".cv-playback__play")).not.toBeNull();
+  expect(row.querySelector(".cv-playback__mute")).not.toBeNull();
+  expect(row.querySelectorAll(".cv-playback__rate").length).toBe(3);
+  expect(row.querySelector(".cv-playback__loop")).not.toBeNull();
+  expect(video(document).hasAttribute("controls")).toBe(false);
+});
+
+test("a drag or click on the scrub bar seeks the video, and Left and Right seek five seconds", () => {
+  const document = render(<VideoViewer src="clip.mp4" name="clip.mp4" onError={() => {}} onClose={() => {}} />);
+  const view = document.defaultView!;
+  const element = video(document);
+  Object.defineProperty(element, "duration", { configurable: true, value: 60 });
+  act(() => {
+    element.dispatchEvent(new view.Event("loadedmetadata"));
+  });
+  const scrub = document.querySelector<HTMLInputElement>(".acpmux-image-viewer .cv-playback__scrub")!;
+  expect(scrub.max).toBe("60");
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, "value")!.set!;
+    setter.call(scrub, "30");
+    scrub.dispatchEvent(new view.Event("input", { bubbles: true }));
+  });
+  expect(element.currentTime).toBe(30);
+  const dialog = document.querySelector<HTMLElement>(".acpmux-image-viewer")!;
+  act(() => {
+    dialog.dispatchEvent(new view.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  });
+  expect(element.currentTime).toBe(35);
+  act(() => {
+    dialog.dispatchEvent(new view.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    dialog.dispatchEvent(new view.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  });
+  expect(element.currentTime).toBe(25);
+});
+
+test("the viewer's Play starts it with sound, as the poster's would, and M mutes it", () => {
+  const document = render(<VideoViewer src="clip.mp4" name="clip.mp4" onError={() => {}} onClose={() => {}} />);
+  const view = document.defaultView!;
+  const element = video(document);
+  // Never a muted preview here: Mute shows the sound it will play with.
+  expect(element.muted).toBe(false);
+  expect(document.querySelector(".acpmux-image-viewer .cv-playback__mute")?.getAttribute("aria-pressed")).toBe("false");
+  act(() => {
+    element.dispatchEvent(new view.Event("play"));
+  });
+  expect(element.muted).toBe(false);
+  expect(document.querySelector(".acpmux-image-viewer .cv-media__poster")).toBeNull();
+  const dialog = document.querySelector<HTMLElement>(".acpmux-image-viewer")!;
+  act(() => {
+    dialog.dispatchEvent(new view.KeyboardEvent("keydown", { key: "m", bubbles: true }));
+  });
+  expect(element.muted).toBe(true);
+});

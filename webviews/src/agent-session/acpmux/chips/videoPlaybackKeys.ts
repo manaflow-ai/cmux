@@ -1,13 +1,23 @@
 import type { KeyboardEvent } from "react";
 import { nextRate, playbackKey, steppedTime, type PlaybackKey } from "./videoPlaybackModel";
 
+/// Plays `video`; one the page may not start with sound (no user activation reached it) starts
+/// muted, as the poster's Play does, so Play never silently does nothing. Its Mute gives the sound.
+function playOrMuted(video: HTMLVideoElement) {
+  void video.play()?.catch((error: unknown) => {
+    if ((error as { name?: unknown } | undefined)?.name !== "NotAllowedError") return;
+    video.muted = true;
+    void video.play()?.catch(() => {});
+  });
+}
+
 /// Applies a viewer key to `videos` (the first leads); true when it was the viewer's.
 export function applyPlaybackKey(key: PlaybackKey, videos: HTMLVideoElement[]): boolean {
   const lead = videos[0];
   if (!lead) return false;
   switch (key.kind) {
     case "toggle":
-      if (lead.paused) for (const video of videos) void video.play()?.catch(() => {});
+      if (lead.paused) for (const video of videos) playOrMuted(video);
       else for (const video of videos) video.pause();
       return true;
     case "step": {
@@ -27,6 +37,18 @@ export function applyPlaybackKey(key: PlaybackKey, videos: HTMLVideoElement[]): 
       for (const video of videos) video.loop = loop;
       return true;
     }
+    case "mute": {
+      // The lead carries the sound; a compare viewer's second clip stays muted.
+      lead.muted = !lead.muted;
+      return true;
+    }
+    case "seek": {
+      const duration = Number.isFinite(lead.duration) ? lead.duration : undefined;
+      const time = Math.max(0, Math.min(lead.currentTime + key.seconds, duration ?? Infinity));
+      for (const video of videos)
+        video.currentTime = Math.min(time, Number.isFinite(video.duration) ? video.duration : time);
+      return true;
+    }
   }
 }
 
@@ -37,6 +59,8 @@ export function onPlaybackKeyDown(event: KeyboardEvent<HTMLElement>, videos: () 
   if (!key) return;
   const target = event.target as HTMLElement | null;
   if (key.kind === "toggle" && target?.closest("button, input, video")) return;
+  // The scrub's own arrows move it; the dialog's arrows seek everywhere else.
+  if (key.kind === "seek" && target?.closest("input")) return;
   if (applyPlaybackKey(key, videos())) {
     event.preventDefault();
     event.stopPropagation();
