@@ -68,7 +68,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use crate::udp;
-use crate::ultra::{ENV, UltraMode};
+use crate::ultra::UltraMode;
 use crate::ultra_hello::HELLO_PORT;
 use crate::ultra_period::LossPeriod;
 
@@ -97,73 +97,9 @@ const OFF_PATH_VERSION: u8 = 1;
 /// probe (15) or a hello (9 or 33), so neither reads it as one.
 const OFF_PATH_MAX: usize = 16;
 
-/// What a person's setting asks of a tunnel: Off, Auto or Always.
-#[derive(Debug, Clone, Copy, Default)]
-pub enum UltraChoice {
-    /// No repair data.
-    #[default]
-    Off,
-    /// No repair data on a clean link; [`UltraMode::SETTING`] from the first
-    /// loss. While `metered` is set and true (the app says the network is
-    /// cellular), repair bytes stay within the data bytes.
-    Auto { metered: Option<&'static AtomicBool> },
-    /// This mode on every datagram ("Always", or `CMUX_WG_ULTRA=rs:4:4`).
-    Always(UltraMode),
-}
-
-impl PartialEq for UltraChoice {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Off, Self::Off) => true,
-            (Self::Auto { metered: a }, Self::Auto { metered: b }) => match (a, b) {
-                (None, None) => true,
-                (Some(a), Some(b)) => std::ptr::eq(*a, *b),
-                _ => false,
-            },
-            (Self::Always(a), Self::Always(b)) => a == b,
-            _ => false,
-        }
-    }
-}
-
-impl Eq for UltraChoice {}
+pub(crate) use crate::ultra_mode::UltraChoice;
 
 impl UltraChoice {
-    /// Auto on a network that is never metered (a desktop).
-    pub const AUTO: Self = Self::Auto { metered: None };
-    /// What "Always" turns on.
-    pub const ALWAYS: Self = Self::Always(UltraMode::SETTING);
-
-    /// `auto`, `always`, or any [`UltraMode::parse`] mode (`off` is Off);
-    /// `None` for anything else.
-    pub fn parse(text: &str) -> Option<Self> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "auto" => Some(Self::AUTO),
-            "always" | "on" => Some(Self::ALWAYS),
-            other => UltraMode::parse(other).map(Self::from),
-        }
-    }
-
-    /// The choice a tunnel starts with: [`ENV`] when it is set and not empty
-    /// (`CMUX_WG_ULTRA=off` turns a setting off for one run, `auto` and any
-    /// mode override it), else the app's `setting`. An unreadable [`ENV`] is
-    /// reported and the setting applies.
-    pub fn resolve(setting: Self) -> Self {
-        Self::resolve_with(std::env::var(ENV).ok().as_deref(), setting)
-    }
-
-    pub(crate) fn resolve_with(env: Option<&str>, setting: Self) -> Self {
-        match env.map(str::trim).filter(|text| !text.is_empty()) {
-            None => setting,
-            Some(text) => Self::parse(text).unwrap_or_else(|| {
-                eprintln!(
-                    "{ENV}={text:?} is not off, auto, always, dup, dupN, fec, fec:K:M, rs or rs:K:M; using {setting:?}"
-                );
-                setting
-            }),
-        }
-    }
-
     /// The mode a tunnel starts sending in: Auto starts off.
     pub(crate) fn start_mode(self) -> UltraMode {
         match self {
@@ -178,12 +114,6 @@ impl UltraChoice {
             Self::Auto { metered } => Some(AutoUltra::new(metered)),
             Self::Off | Self::Always(_) => None,
         }
-    }
-}
-
-impl From<UltraMode> for UltraChoice {
-    fn from(mode: UltraMode) -> Self {
-        if mode == UltraMode::Off { Self::Off } else { Self::Always(mode) }
     }
 }
 

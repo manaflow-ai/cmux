@@ -21,7 +21,7 @@ serde_json.workspace = true
 cmux-json.workspace = true
 sha2.workspace = true
 tempfile = "3"
-tokio = { workspace = true, features = ["time", "rt"] }
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
 unicode-segmentation.workspace = true
 uuid.workspace = true
 zeroize.workspace = true

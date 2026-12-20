@@ -25,7 +25,7 @@ capture = ["http", "dep:bytes", "dep:cmux-scope", "dep:http-body-util", "dep:hyp
 [dependencies]
 reqwest = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["net"], optional = true }
+tokio = { version = "1", default-features = false, features = ["net"], optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 cmux-scope = { workspace = true, optional = true }

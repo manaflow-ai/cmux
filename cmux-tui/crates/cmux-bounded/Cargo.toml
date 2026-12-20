@@ -17,7 +17,7 @@ tokio = ["dep:tokio", "cmux-deadline/tokio"]
 [dependencies]
 cmux-deadline.workspace = true
 serde = { workspace = true, features = ["derive"] }
-tokio = { workspace = true, optional = true }
+tokio = { version = "1", default-features = false, features = ["macros", "sync", "time"], optional = true }
 tracing = "0.1"
 
 [dev-dependencies]
