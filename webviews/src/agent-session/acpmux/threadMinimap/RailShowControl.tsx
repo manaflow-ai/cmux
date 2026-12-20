@@ -2,7 +2,7 @@ import React from "react";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../../ui/Menu";
 import { useT, type StringKey } from "../i18n";
 import { setRailShow } from "../chatDisplay";
-import { isRailShow, RAIL_SHOWS, type RailShow } from "./railShow";
+import { isRailShow, railShowMenuItems, type RailShow } from "./railShow";
 
 /// The head control's own name for each choice, short enough for the rail's head.
 const SHORT_LABEL = {
@@ -34,6 +34,7 @@ export function RailShowControl({
   onOpen: () => void;
 }) {
   const t = useT();
+  const items = railShowMenuItems(show, offered);
   return (
     <Menu onOpenChange={(open) => open && onOpen()}>
       <MenuButton
@@ -51,11 +52,11 @@ export function RailShowControl({
         className="acpmux-quick-menu"
       >
         <MenuRadioGroup value={show} onValueChange={(next) => isRailShow(next) && setRailShow(next)}>
-          {RAIL_SHOWS.map((each, at) => (
-            <React.Fragment key={each}>
-              {(at === 3 || at === 5) && <MenuSeparator />}
-              <MenuRadioItem value={each} disabled={!offered.has(each)} closeOnClick>
-                {t(labels[each])}
+          {items.map((each) => (
+            <React.Fragment key={each.show}>
+              {each.separatorBefore && <MenuSeparator />}
+              <MenuRadioItem value={each.show} disabled={each.disabled} closeOnClick>
+                {t(labels[each.show])}
               </MenuRadioItem>
             </React.Fragment>
           ))}
