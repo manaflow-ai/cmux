@@ -18,7 +18,7 @@ slot_dd="${slot_dd%/}"
 [[ ! -d "$slot_dd/Build" ]] || exit 0
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-apfs_clone="$repo_root/scripts/ci/apfs_clone.py"
+apfs_clone="${CMUX_APFS_CLONE_BIN:-$repo_root/scripts/ci/apfs_clone.py}"
 [[ -f "$apfs_clone" ]] || exit 0
 
 slot_parent="$(dirname "$slot_root")"

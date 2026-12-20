@@ -489,9 +489,17 @@ class FleetCacheTests(unittest.TestCase):
         os.utime(fresher / "Products", (1_700_000_500, 1_700_000_500))
         os.utime(fresher / "Intermediates.noindex", (1_700_000_500, 1_700_000_500))
 
+        env = dict(os.environ)
+        if sys.platform != "darwin":
+            # apfs_clone.py uses macOS clonefile(2); substitute copytree on Linux CI
+            # so this test exercises the full helper end-to-end on both OSes.
+            clone_stub = self.root / "clone_stub.py"
+            clone_stub.write_text("import shutil, sys\nshutil.copytree(sys.argv[1], sys.argv[2])\n")
+            env["CMUX_APFS_CLONE_BIN"] = str(clone_stub)
+
         res = subprocess.run(
             ["bash", str(helper), str(slot_root), str(slot_dd)],
-            cwd=ROOT, text=True, capture_output=True,
+            cwd=ROOT, env=env, text=True, capture_output=True,
         )
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         self.assertTrue((slot_dd / "Build").is_dir())
@@ -509,7 +517,7 @@ class FleetCacheTests(unittest.TestCase):
         (slot_dd / "Build/Intermediates.noindex/origin.txt").write_text("keep-existing")
         res2 = subprocess.run(
             ["bash", str(helper), str(slot_root), str(slot_dd)],
-            cwd=ROOT, text=True, capture_output=True,
+            cwd=ROOT, env=env, text=True, capture_output=True,
         )
         self.assertEqual(res2.returncode, 0, res2.stderr + res2.stdout)
         self.assertEqual(
