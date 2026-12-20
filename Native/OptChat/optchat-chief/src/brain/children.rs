@@ -552,8 +552,12 @@ impl Brain {
         let mut running = false;
         let mut follow = Vec::new();
         for orphan in orphans {
-            let unverified =
-                self.state.unverified_inbox_session.as_deref() == Some(&orphan.session);
+            let unverified = self.state.unverified_inbox_session.as_deref()
+                == Some(&orphan.session)
+                || self
+                    .state
+                    .unverified_relay_sessions
+                    .contains(&orphan.session);
             let mut prior = prior_tools.remove(&orphan.session);
             let mut pending = false;
             let status = if unverified || orphan.owner_stopped {
@@ -855,6 +859,9 @@ impl Brain {
         {
             self.state.unverified_inbox_session = None;
         }
+        self.state
+            .unverified_relay_sessions
+            .retain(|id| self.state.orphans.iter().any(|o| &o.session == id));
         self.orphan_profile_revisions.retain(|id, _| {
             self.state.orphans.iter().any(|o| &o.session == id)
                 || self.state.turn.as_ref().and_then(|t| t.session_id.as_ref()) == Some(id)

@@ -40,7 +40,7 @@ impl HostState {
     /// An older host may already have moved a carried relay into the
     /// interrupted replacement's answer list. Its opening can name only
     /// the owner. Reconcile both fresh recoveries and persisted resumes.
-    pub(crate) fn restore_relay_approval(&mut self) {
+    pub(crate) fn restore_relay_approval(&mut self, saved_resume: bool) {
         let relay = |ids: &[String], chat: Option<&String>| {
             ids.iter().any(|id| {
                 self.relay_waiters.get(id).is_some_and(|origin| {
@@ -49,8 +49,37 @@ impl HostState {
                 })
             })
         };
+        let sessions = &mut self.unverified_relay_sessions;
+        sessions.retain(|id| self.orphans.iter().any(|o| &o.session == id));
         for resume in &mut self.resumes {
             if relay(&resume.answers, resume.conversation.as_ref()) {
+                // Changing a saved flag cannot lower the permissions of
+                // an already-running harness. Retire only the handoff
+                // originally launched without the required restriction.
+                if !resume.requires_approval {
+                    let target = resume.from_session.as_ref().or_else(|| {
+                        // Older saves have neither a source ID nor an
+                        // adopted reply. Only pair an unambiguous cut.
+                        let [only] = self.orphans.as_slice() else {
+                            return None;
+                        };
+                        let id = &only.session;
+                        (saved_resume
+                            && !only.owner_stopped
+                            && !self.orphan_replies.contains_key(id)
+                            && !self.moved_reports.contains_key(id)
+                            && self.orphan_conversations.get(id).is_none_or(|chat| {
+                                Some(chat)
+                                    == resume.conversation.as_ref().or(self.conversation.as_ref())
+                            }))
+                        .then_some(id)
+                    });
+                    if let Some(id) =
+                        target.filter(|id| self.orphans.iter().any(|o| &o.session == *id))
+                    {
+                        sessions.insert(id.clone());
+                    }
+                }
                 resume.requires_approval = true;
                 // Confirming the author's opening never authenticates the
                 // additional relay. Do not later clear its approval floor.
@@ -58,8 +87,14 @@ impl HostState {
             }
         }
         for (session, reply) in &mut self.orphan_replies {
-            reply.requires_approval |=
-                relay(&reply.answers, self.orphan_conversations.get(session));
+            if !reply.requires_approval
+                && relay(&reply.answers, self.orphan_conversations.get(session))
+            {
+                reply.requires_approval = true;
+                if self.orphans.iter().any(|o| &o.session == session) {
+                    sessions.insert(session.clone());
+                }
+            }
         }
     }
 
@@ -98,6 +133,40 @@ impl HostState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relay_upgrade_retires_only_the_matching_live_handoff() {
+        use crate::state::Resume;
+        use crate::turn::Orphan;
+        let orphan = |session: &str| Orphan {
+            session: session.to_owned(),
+            after: 0,
+            owner_stopped: false,
+        };
+        let mut saved = HostState {
+            conversation: Some("home".into()),
+            relay_waiters: [("old".into(), "home".into())].into(),
+            orphans: vec![orphan("other"), orphan("affected")],
+            resumes: vec![Resume {
+                answers: vec!["old".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut ambiguous = saved.clone();
+        ambiguous.restore_relay_approval(true);
+        assert!(ambiguous.resumes[0].requires_approval);
+        assert!(ambiguous.unverified_relay_sessions.is_empty());
+        saved.resumes[0].from_session = Some("affected".into());
+        saved.restore_relay_approval(true);
+        let mut saved: HostState =
+            serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+        saved.restore_relay_approval(true);
+        assert_eq!(saved.unverified_relay_sessions, ["affected".into()].into());
+        saved.orphans.pop();
+        saved.restore_relay_approval(true);
+        assert!(saved.unverified_relay_sessions.is_empty());
+    }
 
     #[test]
     fn finishing_a_restricted_side_turn_keeps_homes_own_policy_after_restart() {

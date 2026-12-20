@@ -2317,6 +2317,25 @@ fn upgrade_rechecks_old_live_dropped_journal() {
     upgrade_live_session("user_local", OLD_NOTICE, "cmk_journal", false, false, true);
 }
 
+#[test]
+fn upgrade_rechecks_the_policy_of_live_relay_replacements() {
+    for (sender, restricted, cancel) in [
+        ("cmk_live_owner", false, false),
+        ("cmk_live_relay", true, true),
+        ("cmk_live_saved", true, true),
+        ("cmk_restricted_relay", true, false),
+    ] {
+        upgrade_live_session(
+            "user_local",
+            "Owner correction",
+            sender,
+            true,
+            restricted,
+            cancel,
+        );
+    }
+}
+
 fn upgrade_live_session(
     who: &str,
     text: &str,
@@ -2382,11 +2401,34 @@ fn upgrade_live_session(
             .id = who.into();
     }
     let turn = state.turn.as_mut().unwrap();
-    if current {
+    if matches!(
+        sender,
+        "cmk_live_relay" | "cmk_restricted_relay" | "cmk_live_saved"
+    ) {
+        turn.answers.push("carried".into());
+        state
+            .relay_waiters
+            .insert("carried".into(), turn.conversation.clone().unwrap());
+    }
+    if current && !sender.starts_with("cmk_live_") {
         turn.items[0].requires_approval = true;
     }
     turn.session_id = Some("s1".into());
     let key = turn.key.clone();
+    if sender == "cmk_live_saved" {
+        // This older save predates Resume.from_session and AdoptedReply.
+        let turn = state.turn.take().unwrap();
+        state.resumes.push(optchat_chief::state::Resume {
+            answers: turn.answers,
+            messages: vec![text.into()],
+            ..Default::default()
+        });
+        state.orphans.push(optchat_chief::turn::Orphan {
+            session: "s1".into(),
+            after: 0,
+            owner_stopped: false,
+        });
+    }
     file.save(&state).unwrap();
     chat.shutdown();
     drop(chat);
@@ -2396,7 +2438,7 @@ fn upgrade_live_session(
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
         root.join("rights-turn.json"),
-        json!({"turn":key,"people":[if current {"agent-via-owner-cli"} else {who}]}).to_string(),
+        json!({"turn":key,"people":[if current && !sender.starts_with("cmk_live_") {"agent-via-owner-cli"} else {who}]}).to_string(),
     )
     .unwrap();
     let mut h = Harness::configured(dir, started(), owner, settings, Arc::new(|_| {}));

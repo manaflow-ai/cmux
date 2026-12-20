@@ -183,6 +183,10 @@ pub struct HostState {
     /// Retire just that session before retrying with restricted rights.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unverified_inbox_session: Option<String>,
+    /// Interrupted replacements launched by a host which lost the
+    /// carried relay's policy. Keep the exact IDs until adoption finishes.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub unverified_relay_sessions: std::collections::BTreeSet<String>,
     /// An ambiguous pre-upgrade cut may be an owner's own paste. Hold
     /// the original rows until Home verifies their immutable sender keys.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -469,6 +473,7 @@ impl HostState {
     /// until Home proves the sender or the new turn takes over.
     pub(crate) fn restricted_recovery(&self) -> bool {
         self.unverified_inbox_session.is_some()
+            || !self.unverified_relay_sessions.is_empty()
             || !self.inbox_owner_check.is_empty()
             || self.resumes.iter().any(|r| r.requires_approval)
             // Stop removes the resume. A surviving session may still

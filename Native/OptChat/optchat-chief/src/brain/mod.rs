@@ -1448,13 +1448,14 @@ impl Brain {
         // when its shape still matches (`turns::KeptTurn::restore`).
         let kept = turns::KeptTurn::restore(&state, state.turn.is_some());
         let previous_orphans = state.orphans.len();
+        let saved_resume = state.turn.is_none() && state.resumes.len() == 1;
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
         recover::restrict_legacy_inbox(
             &mut state,
             settings.membership.owner != cmux_chief::rules::USER_LOCAL,
             previous_orphans,
         );
-        state.restore_relay_approval();
+        state.restore_relay_approval(saved_resume);
         let unverified = state.restricted_recovery();
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
