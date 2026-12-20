@@ -19,8 +19,9 @@ nonisolated struct RemotePushConnection: DeviceHubSocketConnection {
 /// The app hub's socket while cmux Remote serves this Mac: a subscription to the worker.
 nonisolated struct RemotePushConnector: DeviceHubSocketConnector {
     let devices: CmuxRemoteDevices
+    let owner: UUID
 
     func connect() async throws -> any DeviceHubSocketConnection {
-        try await devices.subscribe()
+        try await devices.subscribe(owner: owner)
     }
 }

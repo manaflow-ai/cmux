@@ -14,10 +14,12 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
     let open: @Sendable () async throws -> Int32
     private let control = Mutex<RemoteDeviceChannel?>(nil)
     /// One subscription channel's pushes, for this app's hub socket.
-    private let subscription = Mutex<RemoteDeviceChannel?>(nil)
+    private let subscription: Mutex<SubscriptionState>
+    private let subscriptionHandshake = RemoteSubscriptionLock()
 
     init(open: @escaping @Sendable () async throws -> Int32) {
         self.open = open
+        self.subscription = Mutex(SubscriptionState(owner: nil, channel: nil))
     }
 
     /// This Mac's join consent now (the App sets it): sent first on every new channel, so a
@@ -79,10 +81,23 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
     /// and the acpmux daemon's share host (ShareHostDevice.swift) alike.
     @MainActor func makeHub(url: URL, identity: DeviceIdentity, bundleID: String, loginKeychain: LoginKeychain,
                             buildSpace: DeviceHubBuildSpace, tokens: @escaping @Sendable () async throws -> String) -> DeviceHub {
+        let owner = beginSubscription()
         let client = DeviceHubClient(baseURL: url, identity: identity, tokens: DeviceHubAccountToken(tokens), buildSpace: buildSpace)
-        return DeviceHub(client: client, socket: DeviceHubSocket(connector: RemotePushConnector(devices: self)),
+        return DeviceHub(client: client, socket: DeviceHubSocket(connector: RemotePushConnector(devices: self, owner: owner)),
                          secrets: KeychainRelaySecretStore(bundleIdentifier: bundleID, loginKeychain: loginKeychain), deviceName: MacScreenShareHost.computerName,
                          renewIdentity: { [self] in try blockingIdentity(renew: true) })
+    }
+
+    func beginSubscription() -> UUID {
+        let owner = UUID()
+        let previous = subscription.withLock { state -> RemoteDeviceChannel? in
+            let previous = state.channel
+            state.owner = owner
+            state.channel = nil
+            return previous
+        }
+        previous?.close()
+        return owner
     }
 
     private func makeIdentity(_ answer: [String: Any]) throws -> DeviceIdentity {
@@ -158,19 +173,36 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
 
     /// The hub's pushes from the worker's socket, as a socket this app's hub reads.
     func subscribe() async throws -> any DeviceHubSocketConnection {
+        try await subscribe(owner: beginSubscription())
+    }
+
+    func subscribe(owner: UUID) async throws -> any DeviceHubSocketConnection {
+        await subscriptionHandshake.acquire()
+        defer { subscriptionHandshake.release() }
+        guard subscription.withLock({ $0.owner == owner }) else {
+            throw DeviceHubError.transport("cmux Remote subscription was replaced")
+        }
         let fresh = RemoteDeviceChannel(socket: try await open())
         do {
+            guard subscription.withLock({ $0.owner == owner }) else { throw DeviceHubError.transport("cmux Remote subscription was replaced") }
             _ = try await fresh.call("host.mode", ["mode": "relay-only"])
+            guard subscription.withLock({ $0.owner == owner }) else { throw DeviceHubError.transport("cmux Remote subscription was replaced") }
             _ = try await fresh.call("hub.subscribe")
         } catch {
             fresh.close()
             throw error
         }
-        let previous = subscription.withLock { current in
-            defer { current = fresh }
-            return current
+        let result = subscription.withLock { state -> (accepted: Bool, previous: RemoteDeviceChannel?) in
+            guard state.owner == owner else { return (false, nil) }
+            let previous = state.channel
+            state.channel = fresh
+            return (true, previous)
         }
-        previous?.close()
+        guard result.accepted else {
+            fresh.close()
+            throw DeviceHubError.transport("cmux Remote subscription was replaced")
+        }
+        result.previous?.close()
         return RemotePushConnection(channel: fresh)
     }
 }
