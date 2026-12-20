@@ -97,7 +97,21 @@ struct HomeLiveBook {
         /// latest persisted talk and the last explicit send, without
         /// introducing a stream for a row that was never displayed.
         var lastTalkRow: HomeLiveRunChange.TalkRow?
-        var newerTalkFrame = false
+        // The owner frees a step before an earlier read can return.
+        // Keep the last bounded frame for ordering, not for display.
+        struct Frame: Equatable {
+            let id: String
+            let text: String
+            var place: UInt64?
+        }
+        var newerTalkFrame: Frame?
+
+        mutating func streamed(_ id: String) {
+            guard let step = steps[id], step.isTalk, !step.fromRow,
+                  (step.place ?? .max) >= (lastTalkRow?.place ?? 0),
+                  newerTalkFrame?.id == id || (step.place ?? .max) >= (newerTalkFrame?.place ?? 0) else { return }
+            newerTalkFrame = Frame(id: id, text: step.text, place: step.place)
+        }
         var sentReply: SentReply?
 
         mutating func observe(_ row: HomeLiveRunChange.TalkRow) {
@@ -107,7 +121,7 @@ struct HomeLiveBook {
                    next <= before { return }
             }
             lastTalkRow = row
-            newerTalkFrame = false
+            newerTalkFrame = nil
         }
 
         /// The newest thought's text, kept after its step ended (a thought's final frame drops the step):
@@ -156,7 +170,7 @@ struct HomeLiveBook {
                 run.done = old?.done ?? []
                 run.sentReply = old?.sentReply
                 run.lastTalkRow = old?.lastTalkRow
-                run.newerTalkFrame = old?.newerTalkFrame ?? false
+                run.newerTalkFrame = old?.newerTalkFrame
                 run.lastThought = entry.steps.last { !$0.isTalk }?.text ?? old?.lastThought
                 // Ended steps the owner freed, and steps seeded from rows, keep the text this client holds.
                 let listed = Set(entry.steps.map(\.step))
@@ -173,10 +187,7 @@ struct HomeLiveBook {
                     } else {
                         run.steps[step.step] = fresh
                     }
-                    if step.isTalk, old?.steps[step.step] != run.steps[step.step],
-                       (fresh.place ?? .max) >= (run.lastTalkRow?.place ?? 0) {
-                        run.newerTalkFrame = true
-                    }
+                    if old?.steps[step.step] != run.steps[step.step] { run.streamed(step.step) }
                     if !run.order.contains(step.step) { run.order.append(step.step) }
                 }
                 next[key] = run
@@ -191,18 +202,18 @@ struct HomeLiveBook {
             // a seq-0 frame replaces it, a later frame asks for the snapshot (cx-kdm25).
             let key = Key(conversation: conversation, author: author, run: run)
             guard var live = runs[key] else { return .ignored }
-            // Snapshot the current stream before the oldest-first read
-            // inserts earlier steps into order. Seeds are not live frames.
-            let current = live.newerTalkFrame ? live.order.enumerated()
-                .filter { live.steps[$0.element]?.isTalk == true && live.steps[$0.element]?.fromRow == false }
-                .max { (Self.place(live.steps[$0.element]), $0.offset) < (Self.place(live.steps[$1.element]), $1.offset) }?.element : nil
-            // A released earlier step can be the last one we saw
-            // stream. Once its position is known, higher positions
-            // in this read are later even if revision order differs.
-            let position = current.flatMap { id in
-                live.steps[id]?.place ?? rows.first { $0.isTalk && $0.step == id }?.place
+            // Resolve position before iterating. Persisted rows can
+            // arrive in revision order, and an empty second snapshot
+            // can release the latest step before either read finishes.
+            let current = live.newerTalkFrame
+            let position = current.flatMap { frame in
+                frame.place ?? rows.first { $0.isTalk && $0.step == frame.id }?.place
             }
             var changed = false
+            if current?.place == nil, let position {
+                live.newerTalkFrame?.place = position
+                changed = true
+            }
             for row in rows where row.isTalk {
                 // A reconnect can miss an append while still holding
                 // its predecessor. A delayed fetch cannot supersede a
@@ -210,7 +221,8 @@ struct HomeLiveBook {
                 // Accept completion of a partial, or a replacement the
                 // committed send confirms for this step after done. If
                 // a second snapshot freed the step, only rows remain.
-                let confirmsCurrent = current == row.step && live.steps[row.step].map { step in
+                let confirmsCurrent = current.map { step in
+                    guard step.id == row.step else { return false }
                     if row.text.hasPrefix(step.text) { return true }
                     guard live.awaitingReply, !step.text.hasPrefix(row.text),
                           let body = Self.replyText(row.text) else { return false }
@@ -311,9 +323,7 @@ struct HomeLiveBook {
             // Joined mid-step: the snapshot has the text before this frame.
             return .resync
         }
-        if delta.isTalk, (run.steps[delta.step]?.place ?? .max) >= (run.lastTalkRow?.place ?? 0) {
-            run.newerTalkFrame = true
-        }
+        run.streamed(delta.step)
         if !delta.isTalk, let text = run.steps[delta.step]?.text { run.lastThought = text }
         if delta.isFinal {
             run.done.insert(delta.step)
@@ -336,10 +346,10 @@ struct HomeLiveBook {
     }
 
     private func delivered(_ run: Run) -> Bool {
-        if !run.newerTalkFrame, let row = run.lastTalkRow {
+        if run.newerTalkFrame == nil, let row = run.lastTalkRow {
             return row.silent || row.replyText.flatMap { run.sentReply?.containsFinal($0) } == true
         }
-        guard let answer = talk(in: run).last.flatMap(Self.replyText) else { return false }
+        guard let answer = (run.newerTalkFrame?.text ?? talk(in: run).last).flatMap(Self.replyText) else { return false }
         return answer == "NO_REPLY" || run.sentReply?.containsFinal(answer) == true
     }
 
