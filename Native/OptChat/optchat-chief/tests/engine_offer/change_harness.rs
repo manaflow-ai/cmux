@@ -1,5 +1,6 @@
-use super::{EngineRequest, brain, engine};
+use super::{brain, engine};
 use optchat_chief::acpmux::Family;
+use optchat_chief::brain::EngineRequest;
 
 #[test]
 fn switching_from_antigravity_to_claude_drops_the_gemini_turn_model() {
