@@ -1,0 +1,216 @@
+#if os(macOS)
+import AppKit
+import CmuxMetalTranscriptCore
+
+/// Pointer input on the Mac, matching what a web page's text does:
+/// - press-drag selects by character; a double click selects a word and its drag extends by words; a triple
+///   click selects a paragraph (a code line) and its drag extends by paragraphs;
+/// - shift-click extends the selection from its anchor;
+/// - holding the pointer past the top or bottom edge keeps scrolling (faster the further past) and extends;
+/// - a press inside the selection and a drag carries the text out (to the composer, Notes, a terminal); a plain
+///   click there clears it;
+/// - the context menu: Look Up, Copy, Copy Link, Open Link, Select All, and the system's Services. A right
+///   click outside the selection selects the word under it first, as Safari and Chrome do;
+/// - a force click (or three-finger tap) looks up the word under the pointer;
+/// - the I-beam over text, the pointing hand over links, the arrow over padding and card chrome.
+/// The transcript stops following a streaming reply while a press is held, so the text under the pointer stays
+/// still.
+extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServicesMenuRequestor {
+    private func point(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
+
+    // MARK: Press, drag, release
+
+    override public func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let point = point(event)
+        mouseDownPoint = point
+        pressedInsideSelection = false
+        let shift = event.modifierFlags.contains(.shift)
+        let granularity: TranscriptSelectionGranularity = switch event.clickCount {
+        case 2: .word
+        case 3...: .paragraph
+        default: .character
+        }
+        if granularity == .character, !shift, let selection = surface.selection,
+           let position = surface.viewport.position(at: point), selection.contains(position) {
+            pressedInsideSelection = true // decided on drag (carry it out) or release (clear)
+            return
+        }
+        surface.beginSelection(at: point, granularity: granularity, extending: shift)
+        dragPointer = point
+        setNeedsRedraw()
+    }
+
+    override public func mouseDragged(with event: NSEvent) {
+        let point = point(event)
+        if pressedInsideSelection {
+            guard let down = mouseDownPoint, hypot(point.x - down.x, point.y - down.y) >= 4,
+                  let text = surface.selectedText else { return }
+            pressedInsideSelection = false
+            beginDraggingText(text, from: down, event: event)
+            return
+        }
+        guard surface.isSelecting else { return }
+        dragPointer = point
+        surface.extendSelection(to: point)
+        setNeedsRedraw() // also wakes the link, which autoscrolls while the pointer is past an edge
+    }
+
+    override public func mouseUp(with event: NSEvent) {
+        let point = point(event)
+        defer { mouseDownPoint = nil; dragPointer = nil; pressedInsideSelection = false }
+        if pressedInsideSelection {
+            surface.selection = nil
+            setNeedsRedraw()
+        }
+        surface.endSelection()
+        setNeedsRedraw()
+        guard event.clickCount == 1, !event.modifierFlags.contains(.shift), let down = mouseDownPoint,
+              hypot(point.x - down.x, point.y - down.y) < 3, let url = surface.link(at: point) else { return }
+        open(url)
+    }
+
+    private func open(_ url: URL) {
+        if let onOpenLink { onOpenLink(url) } else { NSWorkspace.shared.open(url) }
+    }
+
+    // MARK: Copy, Select All, Services
+
+    @objc public func copy(_ sender: Any?) {
+        guard let text = surface.selectedText else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    @objc public override func selectAll(_ sender: Any?) {
+        surface.selectAll()
+        setNeedsRedraw()
+    }
+
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(copy(_:)), #selector(lookUpSelection(_:)): surface.selectedText != nil
+        case #selector(selectAll(_:)): surface.document.blockCount > 0
+        default: true
+        }
+    }
+
+    override public func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?,
+                                        returnType: NSPasteboard.PasteboardType?) -> Any? {
+        if returnType == nil, sendType == .string, surface.selectedText != nil { return self }
+        return super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
+    public func writeSelection(to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard types.contains(.string), let text = surface.selectedText else { return false }
+        pasteboard.clearContents()
+        return pasteboard.setString(text, forType: .string)
+    }
+
+    // MARK: Context menu and Look Up
+
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        let point = point(event)
+        if let position = surface.viewport.position(at: point), !(surface.selection?.contains(position) ?? false) {
+            surface.selectWord(at: point)
+            setNeedsRedraw()
+        }
+        let menu = NSMenu()
+        if let text = surface.selectedText {
+            let shown = text.count > 24 ? String(text.prefix(24)) + "…" : text
+            let lookUp = NSMenuItem(title: String(localized: "Look Up “\(shown.replacingOccurrences(of: "\n", with: " "))”"),
+                                    action: #selector(lookUpSelection(_:)), keyEquivalent: "")
+            lookUp.representedObject = NSValue(point: point)
+            menu.addItem(lookUp)
+            menu.addItem(.separator())
+            menu.addItem(withTitle: String(localized: "Copy"), action: #selector(copy(_:)), keyEquivalent: "")
+        }
+        if let url = surface.link(at: point) {
+            let copyLink = NSMenuItem(title: String(localized: "Copy Link"), action: #selector(copyLink(_:)), keyEquivalent: "")
+            copyLink.representedObject = url
+            menu.addItem(copyLink)
+            let openLink = NSMenuItem(title: String(localized: "Open Link"), action: #selector(openLink(_:)), keyEquivalent: "")
+            openLink.representedObject = url
+            menu.addItem(openLink)
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(withTitle: String(localized: "Select All"), action: #selector(selectAll(_:)), keyEquivalent: "")
+        for item in menu.items where item.action != nil { item.target = self }
+        return menu
+    }
+
+    @objc private func lookUpSelection(_ sender: NSMenuItem) {
+        guard let text = surface.selectedText else { return }
+        let at = (sender.representedObject as? NSValue)?.pointValue ?? .zero
+        showDefinition(for: NSAttributedString(string: text), at: at)
+    }
+
+    @objc private func copyLink(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([url as NSURL])
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    }
+
+    @objc private func openLink(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        open(url)
+    }
+
+    override public func quickLook(with event: NSEvent) {
+        let point = point(event)
+        guard let word = surface.word(at: point) else { return }
+        showDefinition(for: NSAttributedString(string: word), at: point)
+    }
+
+    // MARK: Dragging the selection out
+
+    private func beginDraggingText(_ text: String, from point: CGPoint, event: NSEvent) {
+        let item = NSDraggingItem(pasteboardWriter: text as NSString)
+        let preview = String(text.prefix(80)).replacingOccurrences(of: "\n", with: " ")
+        let attributed = NSAttributedString(string: preview, attributes: [
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor])
+        let size = attributed.size()
+        let image = NSImage(size: NSSize(width: ceil(size.width) + 8, height: ceil(size.height) + 4), flipped: false) { rect in
+            attributed.draw(at: NSPoint(x: 4, y: 2))
+            return !rect.isEmpty
+        }
+        item.setDraggingFrame(NSRect(x: point.x, y: point.y - image.size.height / 2, width: image.size.width,
+                                     height: image.size.height), contents: image)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    public func draggingSession(_ session: NSDraggingSession,
+                                sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy
+    }
+
+    // MARK: Cursor
+
+    override public func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerTracking { removeTrackingArea(pointerTracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        pointerTracking = area
+    }
+
+    override public func cursorUpdate(with event: NSEvent) { updateCursor(at: point(event)) }
+    override public func mouseMoved(with event: NSEvent) { updateCursor(at: point(event)) }
+
+    private func updateCursor(at point: CGPoint) {
+        if surface.link(at: point) != nil {
+            NSCursor.pointingHand.set()
+        } else if surface.viewport.isText(at: point) {
+            NSCursor.iBeam.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
+    // MARK: Accessibility
+
+    override public func accessibilitySelectedText() -> String? { surface.selectedText }
+}
+#endif

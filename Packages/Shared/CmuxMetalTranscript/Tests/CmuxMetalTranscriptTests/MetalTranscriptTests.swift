@@ -90,4 +90,50 @@ struct MetalTranscriptTests {
         }
         #expect(abs((document.top(of: anchor) - viewport.offset) - screenY) < 0.5)
     }
+
+    /// Selection as a web page does it: a double-click drag extends by whole words, forward across messages and
+    /// backward from the pressed word; a triple click on a code line takes that line; copy writes the rendered
+    /// text (no markdown markers, a blank line between messages); an edit above keeps the selection on its text.
+    @Test func selectionExtendsLikeAWebPageAndCopiesRenderedText() throws {
+        let document = TranscriptDocument(metrics: .mac, width: 700)
+        document.setItems([
+            TranscriptItem(id: "u", role: .user, kind: .text, text: Array("Please **rename** the helper".utf8)),
+            TranscriptItem(id: "a", role: .assistant, kind: .text,
+                           text: Array("Done.\n\n```swift\nlet a = 1\nlet b = 2\n```\n".utf8)),
+        ])
+        func find(_ needle: String) throws -> TranscriptPosition {
+            for block in 0..<document.blockCount {
+                let range = (document.displayText(block) as NSString).range(of: needle)
+                if range.location != NSNotFound { return TranscriptPosition(block: block, index: range.location) }
+            }
+            throw CocoaError(.fileReadUnknown)
+        }
+        func inside(_ needle: String, by offset: Int = 2) throws -> TranscriptPosition {
+            var position = try find(needle)
+            position.index += offset
+            return position
+        }
+
+        let forward = TranscriptSelectionDrag(at: try inside("rename"), .word, in: document)
+            .selection(to: try inside("Done"), in: document)
+        #expect(forward.text(in: document) == "rename the helper\n\nDone")
+
+        let backward = TranscriptSelectionDrag(at: try inside("helper"), .word, in: document)
+            .selection(to: try inside("Please"), in: document)
+        #expect(backward.text(in: document) == "Please rename the helper")
+
+        let line = TranscriptSelectionDrag(at: try inside("let b"), .paragraph, in: document)
+            .selection(to: try inside("let b"), in: document)
+        #expect(line.text(in: document) == "let b = 2")
+
+        let extended = TranscriptSelectionDrag(extending: line, .character).selection(to: try find("let a"), in: document)
+        #expect(extended.text(in: document) == "let a = 1\n")
+
+        // The first message is edited into two paragraphs: the selection in the reply stays on "let b = 2".
+        let firstBlocks = document.itemRange(ofItem: 0)
+        document.replaceItem(at: 0, with: TranscriptItem(id: "u", role: .user, kind: .text,
+                                                         text: Array("Please rename\n\nthe helper".utf8)))
+        let moved = try #require(line.replacingBlocks(firstBlocks, with: document.itemRange(ofItem: 0).count))
+        #expect(moved.text(in: document) == "let b = 2")
+    }
 }
