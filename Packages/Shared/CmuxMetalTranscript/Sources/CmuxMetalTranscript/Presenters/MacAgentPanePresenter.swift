@@ -357,7 +357,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             case UInt8(ascii: "@"): ink = .muted; lineHeight = 24
             default: break
             }
-            let body = range.isEmpty ? range : (range.lowerBound + 1)..<range.upperBound
+            // The +, - or space mark is drawn as the tint and bar; a hunk header (@@) keeps its whole text.
+            let body = range.isEmpty || mark == UInt8(ascii: "@") ? range : (range.lowerBound + 1)..<range.upperBound
             if body.isEmpty { builder.append(" ", font: code, color: ink.index) }
             else { builder.append(bytes: bytes, body, font: code, color: ink.index) }
             let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0,
