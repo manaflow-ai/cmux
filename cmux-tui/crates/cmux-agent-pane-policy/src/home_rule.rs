@@ -6,7 +6,7 @@
 //! `/` and every folder above the user's home folder are never trusted from there, and the home
 //! folder itself only once the person chose it as the chat's folder (Use Home Folder), so one
 //! Trust never covers a whole home folder. The Mac's own pane holds the same line with its roots
-//! ([`crate::path_policy`]: the home folder is a root only when the person granted it, and no
+//! (`crate::path_policy`: the home folder is a root only when the person granted it, and no
 //! folder above it ever is).
 //!
 //! Pure: each caller resolves both folders first (symlinks, `..`, a trailing slash, and on macOS

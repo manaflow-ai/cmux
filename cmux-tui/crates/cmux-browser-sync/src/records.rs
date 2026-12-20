@@ -293,12 +293,14 @@ pub async fn sync_once<T: Transport>(
 }
 
 /// The account store over HTTPS: `POST {origin}/v1/sync/browser/records` with a person's cmux access token.
+#[cfg(feature = "http")]
 pub struct HttpTransport {
     origin: String,
     token: String,
     http: reqwest::Client,
 }
 
+#[cfg(feature = "http")]
 impl HttpTransport {
     pub fn new(origin: &str, token: &str) -> anyhow::Result<Self> {
         let origin = origin.trim_end_matches('/');
@@ -314,6 +316,7 @@ impl HttpTransport {
     }
 }
 
+#[cfg(feature = "http")]
 impl Transport for HttpTransport {
     async fn exchange(&self, since: u64, push: &[Record]) -> anyhow::Result<PullResult> {
         let url = format!("{}/v1/sync/browser/records", self.origin);
@@ -337,6 +340,6 @@ impl Transport for HttpTransport {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "http"))]
 #[path = "records_seeded_tests.rs"]
 mod seeded_tests;

@@ -108,7 +108,7 @@ pub const ANTHROPIC_CLICK_GAP: Duration = Duration::from_millis(10);
 pub const WAIT_DEFAULT: Duration = Duration::from_millis(2000);
 pub const WAIT_MAX: Duration = Duration::from_secs(100);
 /// The most actions one `batch` runs.
-pub const BATCH_MAX: usize = 20;
+pub const BATCH_MAX: usize = crate::limits::BATCH_MAX;
 /// The longest one `batch` runs: its waits and `wait_for` timeouts together
 /// are refused past it before anything runs, and no step starts after it.
 pub const BATCH_TIME_MAX: Duration = Duration::from_secs(120);

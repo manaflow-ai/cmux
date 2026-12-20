@@ -49,7 +49,8 @@ use crate::tools;
 pub use crate::policy::OriginKind as Origin;
 #[path = "engine_types.rs"]
 mod engine_types;
-pub use engine_types::{CallContext, OUTLINE_META, ToolOutput};
+pub(crate) use engine_types::{BATCHABLE, set_key};
+pub use engine_types::{CallContext, LABEL_MAX_CHARS, OUTLINE_META, ToolOutput, safe_label};
 
 /// The deny list and protected apps, for menu items that open other apps.
 struct PolicyMenuGuard(Arc<RwLock<PolicyConfig>>);
@@ -95,10 +96,6 @@ fn refusal_caption(code: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-
-/// The tools a `batch` may run (and `wait_for`, which only a batch has).
-pub(crate) const BATCHABLE: &[&str] =
-    &["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait"];
 
 pub struct EngineParts {
     pub desktop: Arc<dyn Desktop>,
@@ -1798,33 +1795,6 @@ impl Engine {
     }
 }
 
-/// Most characters of an agent label shown to the person.
-pub const LABEL_MAX_CHARS: usize = 60;
-
-/// An agent label fit to show the person: no control characters, one line,
-/// at most [`LABEL_MAX_CHARS`] characters, never empty.
-pub fn safe_label(label: &str) -> String {
-    let mut out = String::new();
-    let mut space = false;
-    for c in label.chars() {
-        if c.is_control() || c.is_whitespace() {
-            space = !out.is_empty();
-            continue;
-        }
-        if space {
-            out.push(' ');
-            space = false;
-        }
-        out.push(c);
-    }
-    let mut out: String = out.chars().take(LABEL_MAX_CHARS).collect();
-    if label.chars().filter(|c| !c.is_control()).count() > LABEL_MAX_CHARS {
-        out.pop();
-        out.push('\u{2026}');
-    }
-    if out.is_empty() { "Agent".into() } else { out }
-}
-
 /// Whether the live preview runs under `config`.
 fn previews_on(config: &PolicyConfig) -> bool {
     config.live_preview && config.mode != policy::Mode::Off
@@ -1863,18 +1833,6 @@ mod menus_glue;
 
 /// How long after its last accessibility signal an app counts as quiet.
 const QUIET_MS: u64 = 60;
-
-/// Sets `key` on a JSON object, as `target[key] = value` does (a `Null`
-/// becomes an empty object first), without its panic on any other value:
-/// a non-object is left as it is.
-pub(crate) fn set_key(target: &mut Value, key: &str, value: Value) {
-    if target.is_null() {
-        *target = Value::Object(serde_json::Map::new());
-    }
-    if let Value::Object(map) = target {
-        map.insert(key.to_string(), value);
-    }
-}
 
 /// The note a `delivered` result gets when nothing visible changed through
 /// a real settle wait: the window's pixels, and the windows over it (sheets,

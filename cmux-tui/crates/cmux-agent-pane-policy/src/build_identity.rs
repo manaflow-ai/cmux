@@ -473,6 +473,6 @@ pub fn path_identity(path: &Path) -> std::borrow::Cow<'_, Path> {
 #[path = "build_identity_path_identity_tests.rs"]
 mod path_identity_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "full"))]
 #[path = "build_identity_daemon_state_dir_tests.rs"]
 mod daemon_state_dir_tests;

@@ -10,20 +10,31 @@ description = "cmux browser sync (RFD 0125 D8): the profile list and its space a
 [lints]
 workspace = true
 
+[features]
+default = ["http", "e2e"]
+# HTTPS transport (`records::HttpTransport`) over cmux-egress + reqwest.
+http = ["dep:cmux-egress", "dep:reqwest"]
+# End-to-end encrypted tab envelopes and X25519/ChaCha20-Poly1305 key wrapping (`envelope`, `keys` crypto).
+e2e = ["dep:base64", "dep:getrandom", "dep:ring", "dep:x25519-dalek", "dep:zeroize"]
+
 [dependencies]
 anyhow.workspace = true
-cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }
-base64.workspace = true
-getrandom.workspace = true
-reqwest.workspace = true
-ring.workspace = true
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"], optional = true }
+base64 = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+ring = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-x25519-dalek.workspace = true
-zeroize.workspace = true
+x25519-dalek = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 rustls.workspace = true
 tokio.workspace = true
+
+[[test]]
+name = "tabs_envelope"
+required-features = ["e2e"]
