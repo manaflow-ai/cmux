@@ -641,7 +641,8 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
           persist-credentials: false
           # Typecheck runs protocol codegen, string catalog postinstall, and vp/tsc
-          # under webviews/. Keep every lockfile in the shared Bun cache key.
+          # under webviews/, via fast_gate_webviews_checks.py (which imports
+          # /scripts/web_lint_prepush.py). Keep every lockfile in the shared Bun cache key.
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -649,6 +650,7 @@ jobs:
             /.github/actions/
             /.node-version
             /scripts/ci/
+            /scripts/web_lint_prepush.py
             /webviews/
             /schemas/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
