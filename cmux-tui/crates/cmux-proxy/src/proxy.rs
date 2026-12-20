@@ -385,7 +385,7 @@ mod net_lookup {
         cache.get(key).filter(|(at, _)| at.elapsed() < CACHE_FOR).map(|(_, hops)| hops.clone())
     }
 
-    fn remember(key: CacheKey, hops: &[Hop]) {
+    pub(super) fn remember(key: CacheKey, hops: &[Hop]) {
         let mut cache = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         cache.retain(|_, (at, _)| at.elapsed() < CACHE_FOR);
         cache.insert(key, (Instant::now(), hops.to_vec()));
@@ -546,6 +546,8 @@ mod net_lookup {
 
 #[cfg(feature = "net")]
 use net_lookup::read_head;
+#[cfg(all(test, feature = "net"))]
+use net_lookup::remember;
 #[cfg(feature = "net")]
 pub use net_lookup::{cached_hops, forget, hops, hops_now, http_proxy_url, warm};
 
@@ -904,6 +906,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "net")]
     #[test]
     fn forget_clears_cached_answers() {
         remember(("forget.example".into(), 443, true), &[http("p", 1)]);
