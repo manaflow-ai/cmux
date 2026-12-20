@@ -21,6 +21,33 @@ extension MacAgentPanePresenter {
         return kind.hasPrefix("footer") || kind == "end"
     }
 
+    /// What VoiceOver says before an item's text, from the drawn titles, never the mapping's marks or card fields: a
+    /// fold row says only its line ("Worked for 0s", once), the error card its sentence, a row its label.
+    public func accessibilityKind(_ item: TranscriptItem) -> String? {
+        if MacAgentPaneMarks.isFold(item) { return "" }
+        if MacAgentPaneMarks.isCard(item) {
+            let fields = MacAgentPaneMarks.fields(item)
+            return fields.first == "error" && fields.count > 1 ? fields[1] + " " : ""
+        }
+        switch item.kind {
+        case .tool:
+            return "Tool call, \(Self.rowLabel(item).0)\(item.status == .failed ? ", failed" : ""). "
+        case .diff:
+            let title = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field)).first.map(String.init) ?? ""
+            return "Edit, \(title). "
+        default: return nil
+        }
+    }
+
+    /// A selection running into a code card from above copies its header line too ("TypeScript", as React's page
+    /// copy does); a fence with no tag draws no header.
+    public func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String? {
+        guard block.kind == .codeLine, block.flags.contains(.firstInGroup) else { return nil }
+        let language = CodeLanguage(rawValue: block.meta) ?? .plain
+        guard language != .plain else { return nil }
+        return Self.languageLabel(Self.fenceTag(item.text, at: Int(block.extra)) ?? Self.languageName(language))
+    }
+
     func cardBlock(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let fields = MacAgentPaneMarks.fields(item)
         switch fields.first {
