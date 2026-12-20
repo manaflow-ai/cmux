@@ -99,6 +99,36 @@ actor AgentPaneMetalFeed {
         apply(.reset([], images: []), 0)
     }
 
+    /// A kept tail's packed run of text chunks (webviews `tailCache.ts` `packStreamed`: one record at the run's last
+    /// seq, its texts joined, `chunks` `[seq, at, UTF-16 length]` each) as the records it packed, so the page's own
+    /// copies of them later are the same seqs, not new ones.
+    private static func unpacked(_ record: [String: Any]) -> [[String: Any]] {
+        guard let chunks = record["chunks"] as? [[Any]],
+              var msg = record["msg"] as? [String: Any], var params = msg["params"] as? [String: Any],
+              var update = params["update"] as? [String: Any], var content = update["content"] as? [String: Any],
+              let text = content["text"] as? String else { return [record] }
+        let units = Array(text.utf16)
+        var at = 0
+        var out: [[String: Any]] = []
+        for chunk in chunks {
+            guard chunk.count == 3, let seq = (chunk[0] as? NSNumber)?.intValue, let length = (chunk[2] as? NSNumber)?.intValue
+            else { return [record] }
+            let end = min(units.count, at + length)
+            content["text"] = String(decoding: units[at..<end], as: UTF16.self)
+            update["content"] = content
+            params["update"] = update
+            msg["params"] = params
+            var one = record
+            one.removeValue(forKey: "chunks")
+            one["seq"] = seq
+            one["at"] = chunk[1]
+            one["msg"] = msg
+            out.append(one)
+            at = end
+        }
+        return out
+    }
+
     /// The session records one page frame carries.
     private func frameRecords(_ frame: String) -> [[String: Any]] {
         guard frame.contains("\"seq\""),
@@ -133,7 +163,7 @@ actor AgentPaneMetalFeed {
             // A reply to the page's `_acpmux/events` or `_acpmux/attach`: a page of the chat's records.
             let result = object["result"] as? [String: Any]
             if let agent = result?["agent"] as? String { model.harness = agent }
-            return result?["events"] as? [[String: Any]] ?? []
+            return (result?["events"] as? [[String: Any]] ?? []).flatMap(Self.unpacked)
         default:
             return []
         }

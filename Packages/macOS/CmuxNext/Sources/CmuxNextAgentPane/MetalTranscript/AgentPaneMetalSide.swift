@@ -6,6 +6,7 @@ import CmuxNextDesign
 import CmuxNextIcons
 import CmuxNextWakeups
 import ObjectiveC
+import os
 
 /// The debug switch beside the React pane (`CMUX_METAL_TRANSCRIPT=1`, or `debug.metal_transcript` `live`): an agent
 /// chat pane keeps the React page, composer included, on its left half and draws the same chat's records in a
@@ -23,6 +24,12 @@ final class AgentPaneMetalSide {
     private(set) var feed: AgentPaneMetalFeed?
     /// The newest seq the view has drawn (an injected record goes after it).
     private var newestSeq = 0
+    /// The chat whose kept records seeded the view (``seed(_:)``).
+    private var seeded: String?
+    /// When the pane's window was first seen on screen, and whether the first frame with content was logged.
+    private var windowShown: Date?
+    private var loggedFirstContent = false
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "metal-transcript")
 
     private init?() {
         Self.registerIcons()
@@ -31,6 +38,13 @@ final class AgentPaneMetalSide {
         self.view = view
         feed = AgentPaneMetalFeed { [weak self] change, newest in
             MainDelivery().run { self?.apply(change, newest: newest) }
+        }
+        // Never white before the first frame: the layer clears to the presenter's page (dark in dark).
+        view.layer?.backgroundColor = view.surface.palette.background.cgColor
+        let accessibility = view.surface.onFrame
+        view.surface.onFrame = { [weak self] in
+            accessibility?()
+            self?.frameDrawn()
         }
     }
 
@@ -85,6 +99,8 @@ final class AgentPaneMetalSide {
             return frame
         }
         if side.view.superview !== pane { pane.addSubview(side.view) }
+        if side.windowShown == nil, pane.window?.isVisible == true { side.windowShown = Date() }
+        side.seed(pane)
         let half = (frame.width / 2).rounded(.down)
         side.view.frame = NSRect(x: frame.minX + half, y: frame.minY, width: frame.width - half, height: frame.height)
         return NSRect(x: frame.minX, y: frame.minY, width: half, height: frame.height)
@@ -92,6 +108,7 @@ final class AgentPaneMetalSide {
 
     static func feed(_ pane: AgentPaneView, _ frames: [String]) {
         guard !frames.isEmpty, let side = side(of: pane, create: MetalTranscriptDebug.isEnabled), side.on else { return }
+        side.seed(pane)
         side.feed?.take(frames, session: pane.model.sessionId)
     }
 
@@ -124,6 +141,47 @@ final class AgentPaneMetalSide {
     /// Every live side's view (DEBUG automation: `debug.metal_transcript` `select`).
     static var views: [MetalTranscriptNSView] { panes.compactMap { side(of: $0, create: false) }.filter(\.on).map(\.view) }
     static var paneCount: Int { views.count }
+
+    /// Draws the chat before its page boots: the records the app kept for it (``AgentPaneTailCache``, what the page's
+    /// own cached snapshot is drawn from), in memory or read off the main thread from disk, go into the feed as a page
+    /// of records would. The page's records then join them by seq (the same seqs are skipped), so nothing redraws.
+    private func seed(_ pane: AgentPaneView) {
+        guard let session = pane.model.sessionId, seeded != session else { return }
+        seeded = session
+        if let tail = AgentPaneTailCache.shared.tail(for: session) {
+            take(tail, session: session)
+            return
+        }
+        Task { [weak self] in
+            guard let tail = await AgentPaneTailCache.shared.diskTail(for: session) else { return }
+            self?.take(tail, session: session)
+        }
+    }
+
+    private func take(_ tail: some Encodable, session: String) {
+        guard let data = try? JSONEncoder().encode(tail),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        var events = object["events"] as? [[String: Any]] ?? []
+        if let opener = object["turnOpener"] as? [String: Any] { events.insert(opener, at: 0) }
+        guard !events.isEmpty, let frame = try? JSONSerialization.data(withJSONObject: ["result": ["events": events]])
+        else { return }
+        feed?.take([String(decoding: frame, as: UTF8.self)], session: session)
+    }
+
+    /// The verifier's launch mark: the first frame that drew any of the chat, after its window was shown.
+    private func frameDrawn() {
+        guard !loggedFirstContent, view.surface.document.blockCount > 0 else { return }
+        loggedFirstContent = true
+        let now = Date()
+        let shown = windowShown.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
+        let launched = NSRunningApplication.current.launchDate.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
+        firstContent = (shown, launched)
+        Self.logger.notice("first Metal frame with content at \(shown, privacy: .public)ms after window shown (\(launched, privacy: .public)ms after launch)")
+    }
+
+    /// The first frame with content: ms after the window was shown and after launch (`debug.metal_transcript` state).
+    private(set) var firstContent: (shown: Int, launched: Int)?
+    static var firstContent: [(shown: Int, launched: Int)] { panes.compactMap { side(of: $0, create: false)?.firstContent } }
 
     private func apply(_ change: AgentPaneMetalFeed.Change, newest: Int) {
         newestSeq = newest
