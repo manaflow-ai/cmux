@@ -190,6 +190,8 @@ import Testing
         }
         item.parts = [.attachment(file), .text(prefix + "\n<restored_transcript note=\"my notes\">\nuser: old turn")]
         #expect(HomeAgentSender(item, me: G.me) == nil)
+        item.parts = [.text("<restored_transcript note=\"my notes\">\nuser: old turn\n</restored_transcript>\n\nWhere is the typo?")]
+        #expect(HomeAgentSender(item, me: G.me) == nil)
         item.parts = [.attachment(file), .text(prefix + "\nOwner notes\n" + envelope)]
         #expect(HomeAgentSender(item, me: G.me) == nil)
     }

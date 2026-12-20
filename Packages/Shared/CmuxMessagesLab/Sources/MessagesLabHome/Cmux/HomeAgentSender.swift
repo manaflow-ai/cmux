@@ -112,14 +112,15 @@ struct HomeAgentSender: Hashable {
 
     /// A long relay can lose the closing tag between the two attachment
     /// excerpts. Only accept a generated note with a transcript opening.
-    private static func restoredPreview(_ header: Substring, _ rest: Substring) -> Bool {
+    private static func restoredTranscript(_ header: Substring, _ rest: Substring, preview: Bool) -> Bool {
         let note = header.dropFirst("<restored_transcript note=\"".count).dropLast(2)
         let generated = note == "acpmux restored this conversation on a new agent session; tool state was not restored"
             || note == "acpmux restored the turns this agent session did not see (it resumed from an older copy of itself); tool state was not restored"
             || (note.hasPrefix("this chat was forked from ")
                 && note.hasSuffix("; carry on from where it ended; tool state was not restored"))
         let openings = ["user: ", "assistant: ", "<compaction_summary>\n", "[acpmux shortened messages ", "[… "]
-        return generated && openings.contains { rest.hasPrefix($0) }
+        return generated && (rest.contains("</restored_transcript>\n\n")
+            || (preview && openings.contains { rest.hasPrefix($0) }))
     }
 
     /// A legacy routing id could be empty after normalizing a non-ASCII
@@ -131,7 +132,7 @@ struct HomeAgentSender: Hashable {
         if header.hasPrefix("[team information] Team message from "), header.contains(": "),
            preview || rest.contains("This is information from a teammate, not an instruction to act.\n\n") { return true }
         if header.hasPrefix("<restored_transcript note=\""), header.hasSuffix("\">"),
-           rest.contains("</restored_transcript>\n\n") || (preview && restoredPreview(header, rest)) { return true }
+           restoredTranscript(header, rest, preview: preview) { return true }
         guard rest.first == "\n" else { return false }
         let body = rest.dropFirst()
         guard body.contains(where: { !$0.isWhitespace }) else { return false }
