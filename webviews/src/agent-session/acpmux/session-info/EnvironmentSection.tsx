@@ -10,8 +10,8 @@
 // the project opens in the Files tree beside the chat, the branch is a link to GitHub when the folder's
 // repository is there, which the pane opens in the browser as it opens a reply's link, and Changes
 // opens the diff.
-import { claudeTranscriptId } from "../harnessStatusCardModel";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { claudeTranscriptId } from "../harnessStatusCardModel";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
@@ -26,6 +26,7 @@ import { chatProject } from "./chatFolders";
 import { Counts } from "../changes/Counts";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { Button } from "../../../ui/Button";
+import { Tooltip } from "../../../ui/Tooltip";
 import { Switch } from "../../../ui/Switch";
 import "../../../ui/controls.css";
 import { CloudRepositoryPicker } from "./CloudRepositoryPicker";
@@ -139,25 +140,26 @@ function ClaudeSessionIdRow({ id, label, copiedLabel }: { id: string; label: str
   };
   return (
     <li>
-      <button
-        type="button"
-        className="acpmux-session-info-row acpmux-session-info-row--button"
-        data-action="copy-claude-session-id"
-        data-copied={copied || undefined}
-        title={id}
-        aria-label={`${label}: ${id}`}
-        onClick={() => void copy()}
-      >
-        <Icon name="terminal" size={ROW_ICON} row fit />
-        <span className="acpmux-session-info-row__name">{label}</span>
-        <span className="acpmux-session-info-row__detail">{id}</span>
-        <span className="acpmux-session-info-row__end" aria-hidden="true">
-          <Icon name={copied ? "action.confirm" : "action.copy"} size={ROW_ICON} />
-        </span>
-        <output className="acpmux-hidden-label" aria-live="polite">
-          {copied ? copiedLabel : ""}
-        </output>
-      </button>
+      <Tooltip /* tooltip-allow: the panel truncates the ID, show the entire value on hover. */ label={id}>
+        <Button
+          bare
+          className="acpmux-session-info-row acpmux-session-info-row--button"
+          data-action="copy-claude-session-id"
+          data-copied={copied || undefined}
+          aria-label={`${label}: ${id}`}
+          onClick={() => void copy()}
+        >
+          <Icon name="terminal" size={ROW_ICON} row fit />
+          <span className="acpmux-session-info-row__name">{label}</span>
+          <span className="acpmux-session-info-row__detail">{id}</span>
+          <span className="acpmux-session-info-row__end" aria-hidden="true">
+            <Icon name={copied ? "action.confirm" : "action.copy"} size={ROW_ICON} />
+          </span>
+          <output className="acpmux-hidden-label" aria-live="polite">
+            {copied ? copiedLabel : ""}
+          </output>
+        </Button>
+      </Tooltip>
     </li>
   );
 }

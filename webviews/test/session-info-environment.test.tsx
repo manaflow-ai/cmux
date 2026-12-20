@@ -192,7 +192,7 @@ test("Claude Code's resumable session id is visible and copyable", async () => {
   );
   expect(row).not.toBeUndefined();
   expect(row?.textContent).toContain(translate("sessionInfo.environment.claudeSessionId"));
-  expect(row?.title).toBe(id);
+  expect(row?.getAttribute("aria-label")).toBe(`${translate("sessionInfo.environment.claudeSessionId")}: ${id}`);
   await act(async () => row!.click());
   expect(copied).toEqual([id]);
 
