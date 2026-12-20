@@ -73,7 +73,7 @@ public final class ChiefConversationOwner {
     nonisolated static func ownerEnvironment(home: ChiefHome, process: [String: String], brains: String?,
                                              debugTunablesFile: URL? = nil) -> [String: String] {
         var environment = process
-        recordBuildSpace(home: home, environment: process)
+        recordBuildSpace(home: home, environment: process, debugTunablesFile: debugTunablesFile)
         environment["CMUX_TUI_CHIEF_TOOLS_SOCKET"] = home.muxHome.appendingPathComponent("optchat/tools.sock").path
         environment["CMUX_TUI_CHIEF_BRAINS"] = brains
         if let debugTunablesFile {
@@ -176,7 +176,8 @@ public final class ChiefConversationOwner {
             if let replaced = await Self.restartIfReplaced(launcher: launcher, connection: connection,
                                                            identity: identity, logger: logger) {
                 restart = replaced
-            } else if let otherSpace = await Self.restartIfOtherSpace(home: self.home, environment: environment, launcher: launcher,
+            } else if let otherSpace = await Self.restartIfOtherSpace(home: self.home, environment: environment,
+                                                                      debugTunablesFile: debugTunablesFile, launcher: launcher,
                                                                       connection: connection, identity: identity, logger: logger) {
                 restart = otherSpace
             } else {
