@@ -29,7 +29,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     private let label = MacAgentPanePresenter.system(14, bold: false)
     private let inlineCode = MacAgentPanePresenter.mono(13)
     private let code = MacAgentPanePresenter.mono(12)
-    private let tableFont = MacAgentPanePresenter.mono(12.25)
+    // `.cv-table`: 0.875 of the chat font; its inline code 0.875 of prose code's 13.
+    private let tableFont = MacAgentPanePresenter.system(12.25, bold: false)
+    private let tableBold = MacAgentPanePresenter.system(12.25, bold: true)
+    private let tableCode = MacAgentPanePresenter.mono(11.375)
     private let headings: [(CTFont, CGFloat)] = [(21, 28), (17.5, 24), (15.75, 22), (14, 22.75), (14, 22.75), (14, 22.75)]
         .map { (MacAgentPanePresenter.system($0.0, bold: true), $0.1) }
     private let prose: LineHeight = .fixed(22.75)
@@ -128,6 +131,13 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                           link: MacColor.link.index, codeText: MacColor.text.index)
     }
 
+    private func tableStyle(bold: Bool) -> MarkdownTextStyle {
+        let base = bold ? tableBold : tableFont
+        return MarkdownTextStyle(body: base, bold: tableBold, italic: Self.italic(base), boldItalic: Self.italic(tableBold),
+                                 code: tableCode, text: MacColor.text.index, secondary: MacColor.text.index,
+                                 link: MacColor.link.index, codeText: MacColor.text.index)
+    }
+
     private var inlineCodeStyle: InlineCodeStyle {
         InlineCodeStyle(background: MacColor.inlineCodeBackground.index, radius: 5, padX: 5, padY: 0.75)
     }
@@ -144,19 +154,36 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
 
     private func finish(_ text: TextLayout, height: CGFloat, rects: [PlacedRect] = [], icons: [PlacedIcon] = [],
                         imageFrame: CGRect? = nil) -> LaidBlock {
-        LaidBlock(height: height, glyphs: text.glyphs, rects: rects + text.rects, icons: icons, lines: text.lines,
-                  text: text.string.string, links: text.links, linkRanges: text.linkRanges, imageFrame: imageFrame)
+        LaidBlock(height: height, glyphs: text.glyphs, rects: rects + text.rects + underlines(text), icons: icons,
+                  lines: text.lines, text: text.string.string, links: text.links, linkRanges: text.linkRanges,
+                  imageFrame: imageFrame)
+    }
+
+    /// The pane underlines links (text-decoration: underline): 1 px in the link colour, 2.5 px under the baseline.
+    private func underlines(_ text: TextLayout) -> [PlacedRect] {
+        var rects: [PlacedRect] = []
+        for (range, _) in text.linkRanges {
+            for line in text.lines {
+                let from = max(range.location, line.range.location)
+                let to = min(NSMaxRange(range), NSMaxRange(line.range))
+                guard from < to else { continue }
+                let x0 = CTLineGetOffsetForStringIndex(line.line, from, nil)
+                let x1 = CTLineGetOffsetForStringIndex(line.line, to, nil)
+                rects.append(PlacedRect(rect: CGRect(x: line.origin.x + x0, y: line.origin.y + 2.5, width: x1 - x0, height: 1),
+                                        color: MacColor.link.index))
+            }
+        }
+        return rects
     }
 
     /// Markdown blocks (cc:1562-2115): a flex column with a 12 px gap; headings, lists, quotes, rules, tables.
     private func markdown(_ block: Block, item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         item.text.withUnsafeBufferPointer { bytes in
             let range = Int(block.start)..<min(Int(block.end), bytes.count)
-            let gap: CGFloat = block.flags.contains(.lastInItem) ? 0 : 12
+            var gap: CGFloat = block.flags.contains(.lastInItem) ? 0 : 12
             var builder = DisplayBuilder()
             var left = col.proseLeft, width = col.proseWidth, lineHeight = prose
             var rects: [PlacedRect] = []
-            var wrap = true
             var marker: TextLayout?
             switch block.kind {
             case .heading:
@@ -171,6 +198,14 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                 while start < range.upperBound, bytes[start] == 32 || bytes[start] == 9 { start += 1 }
                 var markerEnd = start
                 while markerEnd < range.upperBound, bytes[markerEnd] != 32 { markerEnd += 1 }
+                // A nested list sits inside its parent's <li>: no gap between the parent and its first child.
+                var next = range.upperBound
+                if next < bytes.count, bytes[next] == 10 { next += 1 }
+                var nextText = next
+                while nextText < bytes.count, bytes[nextText] == 32 || bytes[nextText] == 9 { nextText += 1 }
+                if nextText - next > start - range.lowerBound, nextText < bytes.count,
+                   [UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+")].contains(bytes[nextText])
+                    || (48...57).contains(bytes[nextText]) { gap = 0 }
                 let depth = CGFloat(block.meta)
                 left += 28 * (depth + 1)
                 width -= 28 * (depth + 1)
@@ -211,15 +246,19 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                 return LaidBlock(height: top + 1 + gap, glyphs: [], rects: rects, lines: [], text: "", links: [],
                                  linkRanges: [], imageFrame: nil)
             case .table:
-                // The pane draws a grid of 12.25/23 cells; the shared scanner gives the table's raw rows.
-                builder.append(bytes: bytes, range, font: tableFont, color: MacColor.text.index)
-                lineHeight = .fixed(23)
-                wrap = false
+                // `.cv-table-block` margin 6.5 above and 14 below, on top of the column's gap.
+                let table = MacAgentPaneTable(regular: tableStyle(bold: false), bold: tableStyle(bold: true),
+                                              inlineCode: InlineCodeStyle(background: MacColor.inlineCodeBackground.index,
+                                                                          radius: 4, padX: 3, padY: 0.5),
+                                              fonts: context.fonts)
+                    .layout(bytes, range, left: col.proseLeft, width: col.proseWidth, top: top + 6.5)
+                return LaidBlock(height: table.bottom + 14 + gap, glyphs: table.glyphs, rects: table.rects, lines: [],
+                                 text: "", links: [], linkRanges: [], imageFrame: nil)
             default:
                 InlineMarkdown.append(bytes, range, style: markdownStyle, color: MacColor.text.index, into: &builder)
             }
             let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: width,
-                                               lineHeight: lineHeight, wrap: wrap, inlineCode: inlineCodeStyle)
+                                               lineHeight: lineHeight, wrap: true, inlineCode: inlineCodeStyle)
             if block.kind == .quote {
                 rects.append(PlacedRect(rect: CGRect(x: col.proseLeft, y: top, width: 3.5, height: text.bottom - top),
                                         color: MacColor.strongRule.index, radius: 2))
