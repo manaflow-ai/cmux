@@ -2502,8 +2502,10 @@ pub(super) fn item(queued: &Queued) -> Item {
             id,
             remote,
             requires_approval,
+            report,
             ..
         } => Item {
+            report: *report,
             seq: Some(*seq),
             images,
             conversation: queued.conversation.clone(),

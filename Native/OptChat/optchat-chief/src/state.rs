@@ -921,6 +921,9 @@ impl PendingTurn {
 /// read as the owner's.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
+    /// A confirmed steer may need its relay waiter rebuilt after restart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub report: bool,
     /// The conversation seq of a human message.
     #[serde(default)]
     pub seq: Option<u64>,

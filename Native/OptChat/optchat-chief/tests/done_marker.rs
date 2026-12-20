@@ -300,3 +300,63 @@ fn an_upstream_retry_then_silence_closes_the_original_relay() {
     assert_eq!(markers(&h), vec![(vec![id], None, None)]);
     assert!(h.brain.state().relay_waiters.is_empty());
 }
+
+#[test]
+fn restart_between_two_receipts_completes_only_the_confirmed_reports() {
+    use optchat_chief::{
+        acpmux::Family,
+        brain::{Brain, Input},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = settings(dir.path());
+    config.harness = "opencode".into();
+    config.families.insert("opencode".into(), Family::Other);
+    config.other_preset = Some("optchat-chief-other-1a2b3c4d".into());
+    let owner = std::sync::Arc::new(std::sync::Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Default::default()
+    }));
+    let mut h = Harness::configured(dir, no_reply(), owner, config, std::sync::Arc::new(|_| {}));
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.steer_at_end = true;
+        inner.system_prompts = true;
+        inner.catalog = Some(json!({"defaultHarness":"opencode","harnesses":{
+            "opencode":{"kind":"acp","family":"other","argv":["/usr/bin/opencode"]}
+        }}));
+    }
+    let initial = hold_report(&mut h);
+    let missing = report(&mut h, "agent~Ash~fyi~~missing");
+    let later = report(&mut h, "agent~Elm~fyi~~confirmed");
+    h.agents.wait_steers(2);
+    h.brain.step(Input::Steered {
+        id: 2,
+        result: Ok(()),
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    let peer = FakeAgents::new(no_reply());
+    let restored = Brain::new(
+        h.chat.clone(),
+        peer.clone(),
+        settings(h.dir.path()),
+        StateFile::new(&h.dir.path().join("host.json")),
+        tx.clone(),
+        std::sync::Arc::new(|_| {}),
+    );
+    h.agents.hold(false);
+    h.agents = peer;
+    h.brain = restored;
+    h.tx = tx;
+    h.rx = rx;
+    let state = h.brain.state();
+    assert_eq!(state.relay_waiters, [initial.clone(), later.clone()]);
+    assert_eq!(state.resumes[0].answers, [initial.clone(), later.clone()]);
+    assert!(state.outbox.iter().any(|entry|matches!(&entry.op, Op::MessageSend{answers,..} if answers==std::slice::from_ref(&missing))));
+    h.connect();
+    h.settle_posts();
+    assert!(h.brain.state().relay_waiters.is_empty());
+    let done = markers(&h);
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].0.len(), 2);
+    assert!(done[0].0.contains(&initial) && done[0].0.contains(&later));
+}
