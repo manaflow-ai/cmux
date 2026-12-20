@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 const primes = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307, 311]
 
 /** SHA-256 constants (FIPS 180-4): fractional bits of the primes' cube and square roots. */
-const K = Int32Array.from(primes, (p) => Math.floor((Math.cbrt(p) % 1) * 2 ** 32) | 0)
+const K = Uint32Array.from(primes, (p) => (Math.cbrt(p) % 1) * 2 ** 32)
 const H0 = Uint32Array.from(primes.slice(0, 8), (p) => (Math.sqrt(p) % 1) * 2 ** 32)
 const hex = (words: Uint32Array) => Array.from(words, (w) => w.toString(16).padStart(8, "0")).join("")
 
@@ -15,7 +15,7 @@ const hex = (words: Uint32Array) => Array.from(words, (w) => w.toString(16).padS
 export class ResumableSha256 {
   private readonly h: Uint32Array
   private readonly block = new Uint8Array(64)
-  private readonly w = new Int32Array(64)
+  private readonly w = new Uint32Array(64)
   private fill = 0
   bytes: number
 
@@ -46,91 +46,49 @@ export class ResumableSha256 {
   }
 
   private absorb(data: Uint8Array): void {
-    const len = data.length
-    if (len === 0) return
     let i = 0
     if (this.fill) {
-      i = Math.min(64 - this.fill, len)
+      i = Math.min(64 - this.fill, data.length)
       this.block.set(data.subarray(0, i), this.fill)
       this.fill += i
       if (this.fill < 64) return
-      this.compressBlocks(this.block, 0, 64)
+      this.compress(this.block, 0)
       this.fill = 0
     }
-    const rem = (len - i) % 64
-    const end = len - rem
-    if (i < end) {
-      this.compressBlocks(data, i, end)
-      i = end
-    }
-    if (rem > 0) {
-      this.block.set(data.subarray(i), 0)
-      this.fill = rem
-    }
+    for (; i + 64 <= data.length; i += 64) this.compress(data, i)
+    this.fill = data.length - i
+    this.block.set(data.subarray(i), 0)
   }
 
-  private compressBlocks(d: Uint8Array, start: number, end: number): void {
+  private compress(d: Uint8Array, o: number): void {
     const { w, h } = this
-    let h0 = h[0]! | 0
-    let h1 = h[1]! | 0
-    let h2 = h[2]! | 0
-    let h3 = h[3]! | 0
-    let h4 = h[4]! | 0
-    let h5 = h[5]! | 0
-    let h6 = h[6]! | 0
-    let h7 = h[7]! | 0
-    for (let o = start; o < end; o += 64) {
-      for (let t = 0, p = o; t < 16; t++, p += 4) {
-        w[t] = (d[p]! << 24) | (d[p + 1]! << 16) | (d[p + 2]! << 8) | d[p + 3]!
-      }
-      for (let t = 16; t < 64; t++) {
-        const x = w[t - 15]!
-        const y = w[t - 2]!
-        const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)
-        const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10)
-        w[t] = (w[t - 16]! + s0 + w[t - 7]! + s1) | 0
-      }
-      let a = h0
-      let b = h1
-      let c = h2
-      let dd = h3
-      let e = h4
-      let f = h5
-      let g = h6
-      let hh = h7
-      for (let t = 0; t < 64; t++) {
-        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))
-        const ch = (e & f) ^ (~e & g)
-        const t1 = (hh + S1 + ch + K[t]! + w[t]!) | 0
-        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))
-        const maj = (a & b) ^ (a & c) ^ (b & c)
-        const t2 = (S0 + maj) | 0
-        hh = g
-        g = f
-        f = e
-        e = (dd + t1) | 0
-        dd = c
-        c = b
-        b = a
-        a = (t1 + t2) | 0
-      }
-      h0 = (h0 + a) | 0
-      h1 = (h1 + b) | 0
-      h2 = (h2 + c) | 0
-      h3 = (h3 + dd) | 0
-      h4 = (h4 + e) | 0
-      h5 = (h5 + f) | 0
-      h6 = (h6 + g) | 0
-      h7 = (h7 + hh) | 0
+    for (let t = 0; t < 16; t++) w[t] = (d[o + 4 * t]! << 24) | (d[o + 4 * t + 1]! << 16) | (d[o + 4 * t + 2]! << 8) | d[o + 4 * t + 3]!
+    for (let t = 16; t < 64; t++) {
+      const x = w[t - 15]!
+      const y = w[t - 2]!
+      w[t] = w[t - 16]! + (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) + w[t - 7]! + (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10))
     }
-    h[0] = h0 >>> 0
-    h[1] = h1 >>> 0
-    h[2] = h2 >>> 0
-    h[3] = h3 >>> 0
-    h[4] = h4 >>> 0
-    h[5] = h5 >>> 0
-    h[6] = h6 >>> 0
-    h[7] = h7 >>> 0
+    let a = h[0]!, b = h[1]!, c = h[2]!, dd = h[3]!, e = h[4]!, f = h[5]!, g = h[6]!, hh = h[7]!
+    for (let t = 0; t < 64; t++) {
+      const t1 = (hh + (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) + ((e & f) ^ (~e & g)) + K[t]! + w[t]!) | 0
+      const t2 = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) + ((a & b) ^ (a & c) ^ (b & c))) | 0
+      hh = g
+      g = f
+      f = e
+      e = (dd + t1) | 0
+      dd = c
+      c = b
+      b = a
+      a = (t1 + t2) | 0
+    }
+    h[0] = h[0]! + a
+    h[1] = h[1]! + b
+    h[2] = h[2]! + c
+    h[3] = h[3]! + dd
+    h[4] = h[4]! + e
+    h[5] = h[5]! + f
+    h[6] = h[6]! + g
+    h[7] = h[7]! + hh
   }
 }
 
