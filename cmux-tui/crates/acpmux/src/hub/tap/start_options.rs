@@ -5,20 +5,35 @@
 use super::*;
 use std::sync::{Arc, Weak};
 
+/// Only OpenCode needs the picker. Discovery outlives an individual
+/// write, but the order of a reply matters only to its own request.
 #[derive(Default)]
-struct Wire {
-    advertised: bool,
-    request: Option<Id>,
-    acknowledged: bool,
-    newer: Option<Value>,
+pub(in crate::hub) struct Picker {
+    discovery: std::sync::OnceLock<Weak<StartModel>>,
+    write: StdMutex<Weak<Write>>,
+    pub(in crate::hub) serial: tokio::sync::Mutex<()>,
 }
 
 pub(in crate::hub) struct StartModel {
     tap: u64,
     sid: String,
     model: String,
-    wire: StdMutex<Wire>,
+    advertised: std::sync::atomic::AtomicBool,
     changed: tokio::sync::Notify,
+}
+
+#[derive(Default)]
+struct Wire {
+    request: Option<Id>,
+    acknowledged: bool,
+    newer: Option<Value>,
+}
+
+pub(in crate::hub) struct Write {
+    tap: u64,
+    sid: String,
+    option: Value,
+    wire: StdMutex<Wire>,
 }
 
 pub(in crate::hub) fn advertises(options: Option<&Value>, id: &str) -> bool {
@@ -27,88 +42,112 @@ pub(in crate::hub) fn advertises(options: Option<&Value>, id: &str) -> bool {
     })
 }
 
-fn current(options: Option<&Value>) -> Option<&str> {
-    crate::hub::model_options::model_config_option(options)
-        .and_then(|option| option.get("currentValue"))
-        .and_then(Value::as_str)
-}
-
 impl Session {
-    /// A single new session owns the live listener. The tap holds
-    /// only a weak reference, including when the creation is cancelled.
+    pub(in crate::hub) fn enable_picker(&self) {
+        self.inbound_channel().picker.get_or_init(Default::default);
+    }
+
+    pub(in crate::hub) fn picker(&self) -> Option<&Picker> {
+        self.inbound.get()?.picker.get().map(Box::as_ref)
+    }
+
     pub(in crate::hub) fn watch_start_model(&self, model: &str) -> Option<Arc<StartModel>> {
-        let sid = self.read_meta(|m| {
-            crate::hub::model_options::model_config_option(m.config_options.as_deref())?;
-            m.agent_session_id.clone()
-        })?;
+        // Legacy session/new may contain only models. A later update
+        // can introduce configOptions for the first time.
         let watcher = Arc::new(StartModel {
             tap: self.taps.load(Ordering::SeqCst),
-            sid,
+            sid: self.read_meta(|m| m.agent_session_id.clone())?,
             model: model.to_owned(),
-            wire: Default::default(),
+            advertised: Default::default(),
             changed: Default::default(),
         });
-        self.inbound_channel().start_model.set(Arc::downgrade(&watcher)).ok()?;
+        self.picker()?.discovery.set(Arc::downgrade(&watcher)).ok()?;
         Some(watcher)
-    }
-
-    pub(in crate::hub) fn starting_model(&self) -> Option<Arc<StartModel>> {
-        self.inbound.get()?.start_model.get().and_then(Weak::upgrade)
     }
 }
 
-impl StartModel {
-    pub(in crate::hub) fn observe(&self, tap: u64, dir: Direction, msg: &Message) {
-        if tap != self.tap {
-            return;
+impl Picker {
+    /// Wake discovery only once the ordered inbox has installed
+    /// the catalog. A tap runs before an update even enters the queue.
+    pub(in crate::hub) fn applied(&self, session: &Session, sid: Option<&str>) {
+        if let Some(w) = self.discovery.get().and_then(Weak::upgrade)
+            && sid == Some(w.sid.as_str())
+        {
+            let offered = w.current(session);
+            w.advertised.store(offered, Ordering::Release);
+            if offered {
+                w.changed.notify_one();
+            }
         }
+    }
+
+    pub(in crate::hub) fn begin(&self, session: &Session, option: &Value) -> Option<Arc<Write>> {
+        let id = option.get("id")?.as_str()?;
+        if id != "model" && !crate::hub::start_defaults::is_effort_id(id) {
+            return None;
+        }
+        let write = Arc::new(Write {
+            tap: session.taps.load(Ordering::SeqCst),
+            sid: session.read_meta(|m| m.agent_session_id.clone())?,
+            option: option.clone(),
+            wire: Default::default(),
+        });
+        *self.write.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(&write);
+        Some(write)
+    }
+
+    pub(in crate::hub) fn observe(&self, tap: u64, dir: Direction, msg: &Message) {
+        let write =
+            self.write.lock().unwrap_or_else(|e| e.into_inner()).upgrade().filter(|w| w.tap == tap);
         match (dir, msg) {
             (Direction::Out, Message::Request { id, method, params: Some(p) })
-                if method == method::SESSION_SET_CONFIG_OPTION
-                    && p["sessionId"] == self.sid
-                    && p["configId"] == "model"
-                    && p["value"] == self.model =>
+                if method == method::SESSION_SET_CONFIG_OPTION =>
             {
-                let mut w = self.wire.lock().unwrap_or_else(|e| e.into_inner());
-                w.request = Some(id.clone());
-                w.acknowledged = false;
-                w.newer = None;
+                if let Some(w) = write
+                    && p["sessionId"] == w.sid
+                    && p["configId"] == w.option["id"]
+                    && p["value"] == w.option["currentValue"]
+                {
+                    w.wire.lock().unwrap_or_else(|e| e.into_inner()).request = Some(id.clone());
+                }
             }
             (Direction::In, Message::Response { id, .. }) => {
-                let mut w = self.wire.lock().unwrap_or_else(|e| e.into_inner());
-                if w.request.as_ref() == Some(id) {
-                    w.request = None;
-                    w.acknowledged = true;
-                    w.newer = None;
+                if let Some(w) = write {
+                    let mut state = w.wire.lock().unwrap_or_else(|e| e.into_inner());
+                    if state.request.as_ref() == Some(id) {
+                        state.request = None;
+                        state.acknowledged = true;
+                    }
                 }
             }
             (Direction::In, Message::Notification { method, params: Some(p) })
                 if method == method::SESSION_UPDATE
-                    && p["sessionId"] == self.sid
                     && p.pointer("/update/sessionUpdate").and_then(Value::as_str)
                         == Some("config_option_update") =>
             {
                 let Some(opts) = p.pointer("/update/configOptions").filter(|o| o.is_array()) else {
                     return;
                 };
-                let mut w = self.wire.lock().unwrap_or_else(|e| e.into_inner());
-                w.advertised = advertises(Some(opts), &self.model);
-                if w.acknowledged {
-                    w.newer = Some(opts.clone());
-                }
-                if w.advertised {
-                    self.changed.notify_one();
+                if let Some(w) = write
+                    && p["sessionId"] == w.sid
+                {
+                    let mut state = w.wire.lock().unwrap_or_else(|e| e.into_inner());
+                    if state.acknowledged {
+                        state.newer = Some(opts.clone());
+                    }
                 }
             }
             _ => {}
         }
     }
+}
 
+impl StartModel {
     pub(in crate::hub) async fn offered(&self) -> bool {
-        // timeout: this is optional provider discovery. Preserve the
-        // original refusal if no matching catalog arrives.
+        // timeout: optional provider discovery, with the original
+        // error retained when no matching catalog arrives.
         tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            while !self.wire.lock().unwrap_or_else(|e| e.into_inner()).advertised {
+            while !self.advertised.load(Ordering::Acquire) {
                 self.changed.notified().await;
             }
         })
@@ -116,31 +155,45 @@ impl StartModel {
         .is_ok()
     }
 
-    pub(in crate::hub) fn asked(&self, option: &Value) -> bool {
-        option["id"] == "model" && option["currentValue"] == self.model
+    pub(in crate::hub) fn current(&self, s: &Session) -> bool {
+        self.tap == s.taps.load(Ordering::SeqCst)
+            && s.read_meta(|m| {
+                m.agent_session_id.as_deref() == Some(self.sid.as_str())
+                    && advertises(m.config_options.as_deref(), &self.model)
+            })
     }
+}
 
-    /// The normal inbound queue has already applied older updates.
-    /// If a newer one was observed, prefer it even before its async
-    /// handler wakes. Otherwise publish this reply before the reader
-    /// observes the next model update.
-    pub(in crate::hub) fn publish(&self, options: &Value, write: impl FnOnce(Value)) {
-        let w = self.wire.lock().unwrap_or_else(|e| e.into_inner());
-        write(w.newer.as_ref().unwrap_or(options).clone());
-    }
-
-    pub(in crate::hub) fn confirm(&self, response: &Value) -> Result<(), RpcError> {
-        let w = self.wire.lock().unwrap_or_else(|e| e.into_inner());
-        let wanted = Some(self.model.as_str());
-        if !w.acknowledged
-            || current(response.get("configOptions")) != wanted
-            || (w.newer.is_some() && current(w.newer.as_ref()) != wanted)
-        {
-            return Err(RpcError::invalid_params(format!(
-                "OpenCode did not select {}",
-                self.model
-            )));
+impl Write {
+    /// Apply the latest options before releasing the tap, even when
+    /// rejecting a change. A rejected choice never enters the journal.
+    pub(in crate::hub) fn publish(
+        &self,
+        reply: &Value,
+        apply: impl FnOnce(Value),
+    ) -> Result<(), RpcError> {
+        let state = self.wire.lock().unwrap_or_else(|e| e.into_inner());
+        let options = reply.get("configOptions").filter(|v| v.is_array());
+        let selected = |opts: &Value| {
+            opts.as_array().is_some_and(|list| {
+                list.iter().any(|o| {
+                    o["id"] == self.option["id"] && o["currentValue"] == self.option["currentValue"]
+                })
+            })
+        };
+        if let Some(latest) = state.newer.as_ref().or(options) {
+            apply(latest.clone());
         }
-        Ok(())
+        if state.acknowledged
+            && options.is_some_and(selected)
+            && state.newer.as_ref().is_none_or(selected)
+        {
+            Ok(())
+        } else {
+            Err(RpcError::invalid_params(format!(
+                "OpenCode did not select {} {}",
+                self.option["id"], self.option["currentValue"]
+            )))
+        }
     }
 }

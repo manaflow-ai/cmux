@@ -3,6 +3,19 @@
 use super::*;
 
 impl ChildAgent {
+    /// FIFO with the actual ACP reader, including a pool or hold
+    /// relay before the session channel. A barrier sent to just the
+    /// session can overtake notices still waiting in that relay.
+    pub(crate) async fn drain_updates(&self) -> bool {
+        let (done, handled) = tokio::sync::oneshot::channel();
+        // timeout: an inactive relay must not hold a picker forever.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            self.inbound.send(Inbound::Barrier(done)).await.is_ok() && handled.await.is_ok()
+        })
+        .await
+        .unwrap_or(false)
+    }
+
     /// Send a request and wait for its response.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         self.request_with_hook(method, params, None, || {}).await

@@ -86,6 +86,13 @@ impl Hub {
         let asked_option = (m == method::SESSION_SET_CONFIG_OPTION)
             .then(|| super::full_access_bound::asked_option(&params))
             .flatten();
+        let picker =
+            session.picker().filter(|_| asked_option.is_some() || m == method::SESSION_SET_MODE);
+        let _ordered = match picker {
+            Some(picker) => Some(picker.serial.lock().await),
+            None => None,
+        };
+        let selected = picker.and_then(|p| p.begin(session, asked_option.as_ref()?));
         // Bounded (`forward_wait.rs`): an agent alive that never answers ends this request, and
         // the `harness_use` read it holds, at its start budget instead of never.
         let bound = self.config.read().await.agent_start_timeout();
@@ -155,21 +162,19 @@ impl Hub {
             }
             method::SESSION_SET_CONFIG_OPTION => {
                 let mut writes = Vec::new();
-                if let Some(opts) = res.get("configOptions") {
-                    if let Some(start) = session.starting_model()
-                        && asked_option.as_ref().is_some_and(|o| start.asked(o))
-                    {
-                        if !Self::drain_inbound(session).await {
-                            return Err(RpcError::internal(
-                                "OpenCode model updates did not settle",
-                            ));
-                        }
-                        start.publish(opts, |v| {
-                            self.write_mode_state(session, vec![ModeWrite::ConfigOptions(v)]);
-                        });
-                    } else {
-                        writes.push(ModeWrite::ConfigOptions(opts.clone()));
+                if let Some(write) = selected {
+                    if !child.drain_updates().await {
+                        return Err(RpcError::internal("OpenCode picker updates did not settle"));
                     }
+                    let confirmed = write.publish(&res, |options| {
+                        self.write_mode_state(session, vec![ModeWrite::ConfigOptions(options)]);
+                    });
+                    if let Err(err) = confirmed {
+                        self.save_meta(session);
+                        return Err(err);
+                    }
+                } else if let Some(opts) = res.get("configOptions") {
+                    writes.push(ModeWrite::ConfigOptions(opts.clone()));
                 }
                 // A bare answer took the value asked (`record_option_answer`).
                 super::full_access_bound::record_option_answer(session, &res, asked_option);
@@ -347,19 +352,13 @@ impl Hub {
             )
             .await?
         };
-        let starting = session.starting_model().filter(|_| config_id == "model");
-        if let Some(start) = &starting {
-            // A soft default may be skipped. Never journal a rejected
-            // selection as applied or force it into legacy models.
-            start.confirm(&r)?;
-        }
         self.append(session, "mux", "config", json!({"configId": config_id, "value": value}));
         // A harness that reports its model both ways (Codex: a `model` option and ACP `models`)
         // runs the one this option set: the report says so too. Left behind, it stayed on the
         // model the chat started on, and every fork and restart (`replay_config`, where the
         // report wins) ran that one: a Codex chat on gpt-6-luna forked onto gpt-6.2-sol.
         if config_id == "model"
-            && starting.is_none()
+            && session.picker().is_none()
             && let Some(model) = value.as_str()
         {
             let changed =

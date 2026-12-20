@@ -234,19 +234,25 @@ async fn delayed_catalog(
     let req = NewRequest {
         harness: Some(harness.into()),
         cwd: Some(dir.path().into()),
-        model: (case != "soft").then(|| LATE.into()),
+        model: (case != "soft" && !case.starts_with("interactive")).then(|| LATE.into()),
+        effort: case.starts_with("effort").then(|| "high".to_owned()),
         ..NewRequest::default()
     };
-    let answer = hub
-        .new_session(req)
-        .await
+    let mut created = hub.new_session(req).await;
+    if case.starts_with("interactive")
+        && let Ok(s) = &created
+        && let Err(err) = hub.set_model(s, LATE).await
+    {
+        created = Err(err);
+    }
+    let answer = created
         .map(|s| {
             let m = s.meta();
             if case == "soft" {
                 assert_ne!(s.applied.lock().unwrap().model.as_deref(), Some(LATE));
                 assert_eq!(m.models.as_ref().unwrap()["currentModelId"], "origin/current");
             }
-            if case == "richer" {
+            if case == "richer" || case == "interactive-richer" {
                 assert!(
                     advertises(m.config_options.as_deref(), "extra/provider"),
                     "a stale answer replaced newer options"
@@ -315,4 +321,40 @@ async fn opencode_respects_the_option_update_after_the_answer() {
     let (answer, calls) = delayed_catalog("opencode", "richer").await;
     assert_eq!(calls.len(), 2);
     assert_eq!(answer, Ok(LATE.into()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_legacy_session_can_learn_the_config_picker() {
+    let (answer, calls) = delayed_catalog("opencode", "legacy").await;
+    assert_eq!(answer, Ok(LATE.into()), "{calls:?}");
+    assert_eq!(calls, vec![("model".to_owned(), LATE.to_owned()); 2]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_effort_ack_must_confirm_the_actual_level() {
+    let (answer, calls) = delayed_catalog("opencode", "effort-wrong").await;
+    assert!(answer.is_err(), "{answer:?}, {calls:?}");
+    assert_eq!(calls.last(), Some(&("effort".into(), "high".into())));
+    let (answer, calls) = delayed_catalog("opencode", "effort-ok").await;
+    assert_eq!(answer, Ok(LATE.into()), "{calls:?}");
+    assert_eq!(calls.last(), Some(&("effort".into(), "high".into())));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_effort_cannot_silently_replace_the_requested_model() {
+    let (answer, calls) = delayed_catalog("opencode", "effort-reset").await;
+    assert!(answer.is_err(), "{answer:?}, {calls:?}");
+    assert_eq!(calls.last(), Some(&("effort".into(), "high".into())));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_interactive_selection_also_honors_wire_order() {
+    for case in ["interactive-wrong", "interactive-reset"] {
+        let (answer, calls) = delayed_catalog("opencode", case).await;
+        assert!(answer.is_err(), "{case}: {answer:?} {calls:?}");
+        assert_eq!(calls.len(), 1);
+    }
+    let (answer, calls) = delayed_catalog("opencode", "interactive-richer").await;
+    assert_eq!(answer, Ok(LATE.into()), "{calls:?}");
+    assert_eq!(calls.len(), 1);
 }

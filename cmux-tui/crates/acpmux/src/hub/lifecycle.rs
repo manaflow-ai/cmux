@@ -703,10 +703,9 @@ impl Hub {
             let starter = limits_from.as_deref();
             Box::pin(self.hold_to_starter(&session, starter, inherits_policy, mode_eligible))
                 .await?;
-            // Every chat, eligible or not: a preset's or a pinned profile's policy holds too.
+            Self::confirm_picker(&session,model_soft,effort_soft || restored)?;
             let cfg = self.config.read().await;
-            // Any policy narrower than approve-all, however the chat got it, holds or the chat is
-            // not created (`policy_mode.rs` `require_enforced`).
+            // A pinned or inherited policy must still hold at publication.
             super::policy_mode::require_enforced_as(&session.meta(), &cfg, true)?;
             self.note_unenforced_policy(&session, &cfg);
             Ok(())

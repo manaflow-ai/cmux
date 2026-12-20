@@ -93,10 +93,41 @@ impl Hub {
             return Err(error);
         }
         let Some(watch) = watch.filter(|_| missing) else { return Err(error) };
-        if !watch.offered().await {
+        if !watch.offered().await
+            || !self.child_for(session).await?.drain_updates().await
+            || !watch.current(session)
+        {
             return Err(error);
         }
         self.set_model(session, model).await.map(|_| ())
+    }
+
+    /// Startup can set an effort and change mode after the model
+    /// selection. Validate what the provider actually retained before
+    /// publishing this session or sending the first prompt.
+    pub(super) fn confirm_picker(
+        session: &Session,
+        model_soft: bool,
+        effort_soft: bool,
+    ) -> Result<(), RpcError> {
+        if session.picker().is_none() {
+            return Ok(());
+        }
+        let meta = session.meta();
+        let mut applied = session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if applied.model.as_deref().is_some_and(|id| !already_on_start_model(&meta, id)) {
+            applied.model = None;
+            if !model_soft {
+                return Err(RpcError::invalid_params("OpenCode changed the model during startup"));
+            }
+        }
+        if applied.effort.as_deref().is_some_and(|id| !already_on_start_effort(&meta, id, false)) {
+            applied.effort = None;
+            if !effort_soft {
+                return Err(RpcError::invalid_params("OpenCode changed the effort during startup"));
+            }
+        }
+        Ok(())
     }
 
     /// Applies the requested start `model` and `effort` to a newly created session, skipping any
@@ -107,6 +138,10 @@ impl Hub {
         session: &Arc<Session>,
         cfg: StartConfig<'_>,
     ) -> Result<bool, RpcError> {
+        let opencode = super::super::policy_mode::is_opencode(&session.meta(), cfg.profile);
+        if opencode {
+            session.enable_picker();
+        }
         let mut model_changed = false;
         if let Some(m) = cfg.model
             && !cfg.spawn_model
@@ -139,7 +174,6 @@ impl Hub {
                 crate::lockdown::check_model(&m)?;
                 super::super::start_defaults::model_applied(session, &m);
             } else {
-                let opencode = super::super::policy_mode::is_opencode(&session.meta(), cfg.profile);
                 match self.select_start_model(session, &m, opencode).await {
                     Ok(_) => model_changed = true,
                     Err(e) => {

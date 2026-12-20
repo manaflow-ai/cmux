@@ -620,6 +620,12 @@ impl Hub {
         // Default deny on drift: also a mode the harness changes by itself.
         if let Some(w) = mode_write {
             self.write_mode_state_settling(session, [w], settles);
+            if !replayed
+                && kind == "config_option_update"
+                && let Some(picker) = session.picker()
+            {
+                picker.applied(session, sid);
+            }
         } else if settles {
             let _m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             settle_full_access_report(session);

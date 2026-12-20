@@ -193,8 +193,8 @@ impl Hub {
                 return true;
             }
             let muted = tap_number <= tap_session.muted_taps.load(Ordering::SeqCst);
-            if !muted && let Some(start) = tap_session.starting_model() {
-                start.observe(tap_number, dir, msg);
+            if !muted && let Some(picker) = tap_session.picker() {
+                picker.observe(tap_number, dir, msg);
             }
             // The sign of work is published before a tool call's end can bring the stalled
             // deadline nearer and wake the reaper (`stalled_turn.rs`).

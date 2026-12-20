@@ -4,8 +4,7 @@ use super::*;
 
 /// A chat's inbound channel ([`Session::inbound`]).
 pub(in crate::hub) struct InboundChannel {
-    pub(in crate::hub) start_model:
-        std::sync::OnceLock<std::sync::Weak<crate::hub::tap::start_options::StartModel>>,
+    pub(in crate::hub) picker: std::sync::OnceLock<Box<crate::hub::tap::start_options::Picker>>,
     pub(in crate::hub) tx: mpsc::Sender<Inbound>,
     pub(in crate::hub) rx: Mutex<Option<mpsc::Receiver<Inbound>>>,
 }
@@ -18,7 +17,7 @@ impl Session {
     pub(in crate::hub) fn inbound_channel(&self) -> &InboundChannel {
         self.inbound.get_or_init(|| {
             let (tx, rx) = mpsc::channel(INBOUND_CAPACITY);
-            InboundChannel { start_model: Default::default(), tx, rx: Mutex::new(Some(rx)) }
+            InboundChannel { picker: Default::default(), tx, rx: Mutex::new(Some(rx)) }
         })
     }
 
