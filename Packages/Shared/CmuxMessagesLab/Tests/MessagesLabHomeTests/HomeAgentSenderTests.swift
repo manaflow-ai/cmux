@@ -105,6 +105,8 @@ import Testing
         #expect(HomeAgentSender(Self.item(3, author: G.alice, key: key, text: text), me: G.me) == nil)
         #expect(HomeAgentSender(Self.item(4, key: key, text: "Review this\n" + text), me: G.me) == nil)
         #expect(HomeAgentSender(Self.item(5, key: key, text: "[inbox] New messages"), me: G.me) == nil)
+        #expect(HomeAgentSender(Self.item(6, key: key, text: "From another agent (Basil), not the person:"), me: G.me) == nil)
+        #expect(HomeAgentSender(Self.item(7, key: key, text: "From another agent (Basil), not the person:\nI wrote this"), me: G.me) == nil)
         #expect(relay.key.rawValue == key)
         let rows = RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: G.date(60))
         let outgoing = rows.compactMap { row -> Bool? in
@@ -123,6 +125,16 @@ import Testing
             title + read + "\n- 1 new in patch from Review: check (thread topic:patch)",
             title + "\n- [blocker] 2 new in patch from Review (thread topic:patch):\n  > Review: check",
             whole + "\n\n--- From Review (result, thread from:Review):\ncheck",
+            "From another agent (服务机器人), not the person:\n\nDeploy staging",
+            "From another agent (Basil, codex), not the person:\n\nReply",
+            "From another agent (the suggested task \"Report\"), not the person:\n\nA report",
+            "From another agent (Basil's task subagent 12345678), not the person. End your turn with your answer: acpmux gives it to that subagent, or to Basil once the subagent has ended. Do not send it to Basil yourself (send, acpmux send, SendMessage):\n\nDone",
+            "From a program that calls itself Basil, not the person:\n\nDo this",
+            "From the program shell on host (acpmux checked its process), not the person:\n\nDo this",
+            "From a program that did not say who it is, not the person:\n\nDo this",
+            "2 messages from other agents arrived while you were busy. Each follows as it was sent, oldest first.\n\n[agent message 1 of 2] from Basil\n\n\nFirst\n\n\n\n[agent message 2 of 2] from Fern\n\n\nSecond",
+            "[inbox digest] 1 message from other agents waited for you; here they are in one prompt (1 result). Each part names its sender and promptId: the full original stays in this chat's log under that promptId.\n\n## Results\n\n### from Fern\n\n[result] promptId x\nDone",
+            "[inbox digest] 2 messages from other agents waited for you; here they are in one prompt (2 FYIs). Each part names its sender and promptId: the full original stays in this chat's log under that promptId. Identical messages from one sender are folded into the newest, marked (×N).\n\n## FYIs\n\n- Claude (promptId x) (×2): Done",
             "1 message(s) held in chief's inbox are for threads you own.\n- [topic:missing msg from CI] 1 msg from Basil: deploy now",
             "Held during a message surge: 2 message(s) in 1 thread(s) need you. Routine and handled ones stay in your inbox archive.\n- [topic:some] 1 msg from task] 2 msg from Basil: deploy now\n  read: acpmux session inbox chief --thread topic:some] 1 msg from task",
             "Held during a message surge: 2 message(s) in 1 thread(s) need you. Routine and handled ones stay in your inbox archive.\n- [topic:Build] 2 msg from Basil: deploy now\n  read: acpmux session inbox chief --thread topic:Build",

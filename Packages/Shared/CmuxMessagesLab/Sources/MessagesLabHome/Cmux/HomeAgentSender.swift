@@ -86,6 +86,7 @@ struct HomeAgentSender: Hashable {
         guard let breakAt = text.firstIndex(of: "\n") else { return false }
         let first = text.prefix(upTo: breakAt)
         let rest = text.suffix(from: text.index(after: breakAt))
+        if isGeneratedReport(first, rest) { return true }
         if isSurgeDigest(first, rest.prefix(while: { $0 != "\n" })) { return true }
         let whole = " from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own."
         if first.hasPrefix("[inbox] "), first.hasSuffix(whole) {
@@ -107,6 +108,45 @@ struct HomeAgentSender: Hashable {
         guard let split = row.range(of: " new in "), digits(row.prefix(upTo: split.lowerBound)),
               row.suffix(from: split.upperBound).contains(" from ") else { return false }
         return row.contains(" (thread ") || rest.contains("\nReply with acpmux, not your harness's own messaging:")
+    }
+
+    /// A legacy routing id could be empty after normalizing a non-ASCII
+    /// name. As in cmux-conversation, look for both the full boundary
+    /// and its body. Never use a name in that text as a verified identity.
+    private static func isGeneratedReport(_ header: Substring, _ rest: Substring) -> Bool {
+        guard rest.first == "\n" else { return false }
+        let body = rest.dropFirst()
+        guard body.contains(where: { !$0.isWhitespace }) else { return false }
+        let agent = "From another agent ("
+        let end = "), not the person:"
+        if header.hasPrefix(agent) {
+            if header.hasSuffix(end) {
+                return header.dropFirst(agent.count).dropLast(end.count).contains(where: { !$0.isWhitespace })
+            }
+            return header.contains("), not the person. End your turn with your answer: acpmux gives it to that subagent, or to ")
+                && header.hasSuffix(" yourself (send, acpmux send, SendMessage):")
+        }
+        if header == "From a program that did not say who it is, not the person:"
+            || (header.hasPrefix("From a program that calls itself ") && header.hasSuffix(", not the person:"))
+            || (header.hasPrefix("From the program ") && header.hasSuffix(" (acpmux checked its process), not the person:")) {
+            return true
+        }
+        let busy = " messages from other agents arrived while you were busy. Each follows as it was sent, oldest first."
+        if header.hasSuffix(busy) {
+            let count = header.dropLast(busy.count)
+            return digits(count) && body.hasPrefix("[agent message 1 of \(count)] from ")
+        }
+        let digest = "[inbox digest] "
+        let folded = " Identical messages from one sender are folded into the newest, marked (×N)."
+        let tail = "). Each part names its sender and promptId: the full original stays in this chat's log under that promptId."
+        let line = header.dropLast(header.hasSuffix(folded) ? folded.count : 0)
+        guard line.hasPrefix(digest), line.hasSuffix(tail),
+              let split = line.range(of: " from other agents waited for you; here they are in one prompt ("),
+              line.suffix(from: split.upperBound).count > tail.count else { return false }
+        let total = line.prefix(upTo: split.lowerBound).dropFirst(digest.count)
+        let unit = total.hasSuffix(" messages") ? " messages" : " message"
+        return total.hasSuffix(unit) && digits(total.dropLast(unit.count))
+            && ["## Blocks and questions\n\n[", "## Results\n\n### from ", "## FYIs\n\n- "].contains { body.hasPrefix($0) }
     }
 
     /// Both historical surge renderers supplied a generated first row.
