@@ -32,9 +32,11 @@ Usage: scripts/cmux-next/check-sans-io.py [repo-root] [--list]
 from __future__ import annotations
 
 import importlib.util
+import multiprocessing
 import os
 import re
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CRATES = os.path.join("cmux-tui", "crates")
@@ -125,6 +127,19 @@ def crate_of(top: str, path: str) -> str:
     return os.path.join(top, os.path.relpath(path, top).split(os.sep, 1)[0])
 
 
+_MARK_B = re.compile(rb"sans[-\s]?io\b", re.IGNORECASE)
+
+
+def _scan_sans_io_head_chunk(paths: list[str]) -> list[str]:
+    found: list[str] = []
+    for path in paths:
+        with open(path, "rb") as f:
+            head = f.read(HEAD_BYTES)
+        if b"//!" in head and _MARK_B.search(head) and MARK.search(headline(head.decode("utf-8", errors="replace"))):
+            found.append(path)
+    return found
+
+
 def covered(root: str) -> list[str]:
     """Sans-IO files under ROOT's crates (product code only), in path order. Each file's first HEAD_BYTES are
     read to find the marked modules; rust_test_modules scans only the crates that have one."""
@@ -132,14 +147,28 @@ def covered(root: str) -> list[str]:
     if not os.path.isdir(top):
         return []
     paths = list(rust_files(top))
-    folders = []
-    marked = set()
-    for path in paths:
-        with open(path, "rb") as f:
-            head = f.read(HEAD_BYTES)
-        if b"//!" in head and MARK.search(headline(head.decode("utf-8", errors="replace"))):
-            marked.add(path)
-            folders.append(module_folder(path))
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(paths) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_sans_io_head_chunk", None) is _scan_sans_io_head_chunk
+    ):
+        chunk_size = max(64, (len(paths) + workers * 4 - 1) // (workers * 4))
+        chunks = [paths[i:i + chunk_size] for i in range(0, len(paths), chunk_size)]
+        try:
+            ctx = multiprocessing.get_context("fork")
+            with ctx.Pool(processes=workers) as pool:
+                parts = pool.map(_scan_sans_io_head_chunk, chunks)
+                pool.close()
+                pool.join()
+        except (OSError, ValueError):
+            parts = [_scan_sans_io_head_chunk(paths)]
+    else:
+        parts = [_scan_sans_io_head_chunk(paths)]
+    marked_list = [path for part in parts for path in part]
+    marked = set(marked_list)
+    folders = [module_folder(path) for path in marked_list]
     found = [p for p in paths if p in marked or any(p.startswith(folder + os.sep) for folder in folders)]
     tests = {}
     rust_test_modules = load_test_modules() if found else None
