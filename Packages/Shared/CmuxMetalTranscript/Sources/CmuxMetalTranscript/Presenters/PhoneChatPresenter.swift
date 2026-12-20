@@ -654,7 +654,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
     private var codePitch: CGFloat { monoLine + codeSize * 0.46 }
 
     /// The inline-code attribute the core's builder sets (`TranscriptAttribute.inlineCode`).
-    static let inlineCodeKey = NSAttributedString.Key("cmux.inlineCode")
+    static var inlineCodeKey: NSAttributedString.Key { NSAttributedString.Key("cmux.inlineCode") }
     private static let filePathPattern = try? NSRegularExpression(
         pattern: #"^(?:~|\.{1,2})?/?(?:[A-Za-z0-9_.@+\-]+/)*[A-Za-z0-9_@+\-][A-Za-z0-9_.@+\-]*\.([A-Za-z][A-Za-z0-9]{0,7})(?::\d+(?::\d+)?)?$"#)
     private static let fileExtensions: Set<String> = [
