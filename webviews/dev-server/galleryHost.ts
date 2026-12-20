@@ -26,12 +26,12 @@
 //   virtual:cmux-gallery/revision          the checkout's commit (sha, subject, commit time, branch),
 //                                          read when the module loads; the live server pushes newer
 //                                          ones (galleryLive.ts)
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+// oxc-parser is transitively hoisted via vite-plus in webviews/node_modules.
+import { parse, parseSync, type ParseResult } from "oxc-parser";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import type { Plugin } from "vite-plus";
 import { parseGhosttyTheme, type GhosttyTheme } from "../src/gallery/theme/ghostty";
 import { GOLDEN_LOOKS_FILE, readGoldenLooks } from "./goldenLooks";
@@ -143,59 +143,242 @@ export function agentPaneStylesheets(): string[] {
   return (paneSheets ??= derivePaneSheets());
 }
 
+/** Asynchronous variant that parses modules on libuv/Rust worker threads and overlaps with Vite builds. */
+export async function agentPaneStylesheetsAsync(): Promise<string[]> {
+  if (paneSheets) return paneSheets;
+  if (!pendingPaneSheets) {
+    const version = paneSheetsVersion;
+    const run = derivePaneSheetsAsync()
+      .then((sheets) => {
+        if (paneSheetsVersion === version) paneSheets = sheets;
+        return sheets;
+      })
+      .finally(() => {
+        if (pendingPaneSheets === run) pendingPaneSheets = undefined;
+      });
+    pendingPaneSheets = run;
+  }
+  return pendingPaneSheets;
+}
+
 let paneSheets: string[] | undefined;
+let pendingPaneSheets: Promise<string[]> | undefined;
+let paneSheetsVersion = 0;
 
-/** bundle.mjs's arguments: the script's own command, writing the sheet list to `list`. */
-function paneSheetsArgs(work: string, list: string): string[] {
-  return [
-    "scripts/agent-pane/bundle.mjs",
-    path.join(SESSION, "acpmux/dev.tsx"),
-    path.join(SESSION, "acpmux/shiki"),
-    path.join(work, "order/dev.js"),
-    "--split",
-    "--css-inputs",
-    list,
-    "--css-inputs-only",
-  ];
+const PANE_DEV_ENTRY = path.join(SESSION, "acpmux/dev.tsx");
+const PANE_SHIKI_DIR = path.join(SESSION, "acpmux/shiki");
+const WALK_EXTS = [".tsx", ".ts", ".mts", ".jsx", ".js", ".mjs", ".css", ".json"];
+const WALK_INDEXES = ["index.tsx", "index.ts", "index.jsx", "index.js", "index.mjs"];
+const TS_EXT_MAP: ReadonlyArray<readonly [string, readonly string[]]> = [
+  [".js", [".ts", ".tsx"]],
+  [".jsx", [".tsx", ".ts"]],
+  [".mjs", [".mts"]],
+  [".cjs", [".cts"]],
+];
+const CSS_IMPORT_RE = /@import\s+(?:url\(\s*)?["']([^"'\n)]+)["']\s*\)?|@import\s+url\(\s*([^)"'\s]+)\s*\)/g;
+const SCRIPT_FILE_RE = /\.(?:tsx?|jsx?|mjs|mts)$/;
+
+type WalkEdge = { spec: string; dynamic: boolean; fromCss?: boolean };
+
+function createLocalResolver(): (spec: string, fromDir: string, fromCss?: boolean) => string | null {
+  const dirEntries = new Map<string, Set<string>>();
+  const hasFile = (target: string): boolean => {
+    const dir = path.dirname(target);
+    let set = dirEntries.get(dir);
+    if (!set) {
+      set = new Set();
+      try {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isFile() || entry.isSymbolicLink()) set.add(entry.name);
+        }
+      } catch {}
+      dirEntries.set(dir, set);
+    }
+    return set.has(path.basename(target));
+  };
+
+  const resolveBase = (base: string): string | null => {
+    if (hasFile(base)) return base;
+    for (const [fromExt, toExts] of TS_EXT_MAP) {
+      if (base.endsWith(fromExt)) {
+        const stem = base.slice(0, -fromExt.length);
+        for (const toExt of toExts) {
+          const candidate = stem + toExt;
+          if (hasFile(candidate)) return candidate;
+        }
+      }
+    }
+    for (const ext of WALK_EXTS) {
+      const candidate = base + ext;
+      if (hasFile(candidate)) return candidate;
+    }
+    for (const idx of WALK_INDEXES) {
+      const candidate = path.join(base, idx);
+      if (hasFile(candidate)) return candidate;
+    }
+    return null;
+  };
+
+  return (spec: string, fromDir: string, fromCss = false): string | null => {
+    if (spec.includes("?")) return null;
+    if (spec === "shiki" || spec.startsWith("shiki/")) {
+      const sub = spec === "shiki" ? "" : spec.slice(6);
+      return resolveBase(path.join(PANE_SHIKI_DIR, sub));
+    }
+    if (spec.startsWith(".")) {
+      return resolveBase(path.resolve(fromDir, spec));
+    }
+    if (fromCss && !spec.startsWith("/") && !/^[a-z][a-z0-9+.-]*:/i.test(spec)) {
+      const candidate = path.resolve(fromDir, spec);
+      if (hasFile(candidate)) return candidate;
+    }
+    return null;
+  };
 }
 
-/** The list bundle.mjs wrote, as absolute paths, Tailwind's entry moved last. */
-function readPaneSheets(list: string): string[] {
-  const sheets = fs
-    .readFileSync(list, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((sheet) => path.join(webviewsRoot, sheet))
-    .filter((file) => file !== PANE_TAILWIND);
-  if (!sheets.some((file) => file.endsWith("shared/styles.css")))
+function extractEdgesFromParsed(text: string, parsed: ParseResult): WalkEdge[] {
+  const mod = parsed.module;
+  const raw: Array<{ pos: number; spec: string; dynamic: boolean }> = [];
+  for (const imp of mod.staticImports) {
+    if (imp.entries.length > 0 && imp.entries.every((e) => e.isType)) continue;
+    if (imp.entries.length === 0 && /^import\s+type\b/.test(text.slice(imp.start, imp.moduleRequest.start))) {
+      continue;
+    }
+    raw.push({ pos: imp.start, spec: imp.moduleRequest.value, dynamic: false });
+  }
+  for (const exp of mod.staticExports) {
+    for (const entry of exp.entries) {
+      if (!entry.moduleRequest || entry.isType) continue;
+      raw.push({ pos: exp.start, spec: entry.moduleRequest.value, dynamic: false });
+      break;
+    }
+  }
+  for (const dyn of mod.dynamicImports) {
+    const slice = text.slice(dyn.moduleRequest.start, dyn.moduleRequest.end).trim();
+    const match = /^(?:["']([^"'\n]+)["']|`([^`$\n]+)`)$/.exec(slice);
+    const spec = match?.[1] ?? match?.[2];
+    if (spec) raw.push({ pos: dyn.start, spec, dynamic: true });
+  }
+  raw.sort((a, b) => a.pos - b.pos);
+  return raw.map(({ spec, dynamic }) => ({ spec, dynamic }));
+}
+
+function extractCssImports(text: string): WalkEdge[] {
+  if (!text.includes("@import")) return [];
+  const clean = text.replace(/\/\*[\s\S]*?\*\//g, "");
+  const edges: WalkEdge[] = [];
+  for (const match of clean.matchAll(CSS_IMPORT_RE)) {
+    const spec = (match[1] ?? match[2] ?? "").trim();
+    if (spec) edges.push({ spec, dynamic: false, fromCss: true });
+  }
+  return edges;
+}
+
+function walkCssOrder(edgesByFile: ReadonlyMap<string, WalkEdge[]>, entry = PANE_DEV_ENTRY): string[] {
+  const order: string[] = [];
+  const seen = new Set<string>();
+  const later: string[] = [];
+  const visit = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    if (file === PANE_TAILWIND) return;
+    for (const edge of edgesByFile.get(file) ?? []) {
+      if (edge.dynamic) later.push(edge.spec);
+      else visit(edge.spec);
+    }
+    if (file.endsWith(".css")) order.push(file);
+  };
+  visit(entry);
+  while (later.length) visit(later.shift()!);
+  if (entry === PANE_DEV_ENTRY && !order.some((file) => file.endsWith("shared/styles.css")))
     throw new Error("gallery: dev.tsx's sheets leave out shared/styles.css; the pane would render unstyled");
-  return [...sheets, PANE_TAILWIND];
+  return entry === PANE_DEV_ENTRY ? [...order, PANE_TAILWIND] : order;
 }
 
-// process.execPath: bun or node, whichever runs the gallery (touched.ts, Vite).
+/** Walk a local module graph with oxc-parser and return reachable stylesheets in import order. */
+export function deriveStylesheetsFromEntry(entry = PANE_DEV_ENTRY): string[] {
+  const resolveLocal = createLocalResolver();
+  const edgesByFile = new Map<string, WalkEdge[]>();
+  const queue: string[] = [entry];
+  const queued = new Set<string>(queue);
+  for (let i = 0; i < queue.length; i += 1) {
+    const file = queue[i]!;
+    if (file === PANE_TAILWIND) continue;
+    let rawEdges: WalkEdge[];
+    if (file.endsWith(".css")) {
+      rawEdges = extractCssImports(fs.readFileSync(file, "utf8"));
+    } else if (SCRIPT_FILE_RE.test(file)) {
+      const text = fs.readFileSync(file, "utf8");
+      rawEdges = extractEdgesFromParsed(text, parseSync(file, text));
+    } else {
+      continue;
+    }
+    const dir = path.dirname(file);
+    const resolved: WalkEdge[] = [];
+    for (const edge of rawEdges) {
+      const target = resolveLocal(edge.spec, dir, edge.fromCss);
+      if (!target) continue;
+      resolved.push({ spec: target, dynamic: edge.dynamic });
+      if (!queued.has(target)) {
+        queued.add(target);
+        queue.push(target);
+      }
+    }
+    edgesByFile.set(file, resolved);
+  }
+  return walkCssOrder(edgesByFile, entry);
+}
+
+// Direct Rust oxc-parser walk over dev.tsx (no subprocess spawn, no bundler/Tailwind/node_modules).
 function derivePaneSheets(): string[] {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cmux-gallery-pane-sheets-"));
-  try {
-    const list = path.join(work, "page-sheets");
-    execFileSync(process.execPath, paneSheetsArgs(work, list), {
-      cwd: webviewsRoot,
-      stdio: ["ignore", "ignore", "inherit"],
-    });
-    return readPaneSheets(list);
-  } finally {
-    fs.rmSync(work, { recursive: true, force: true });
-  }
+  return deriveStylesheetsFromEntry(PANE_DEV_ENTRY);
 }
 
-async function derivePaneSheetsAsync(): Promise<string[]> {
-  const work = await fs.promises.mkdtemp(path.join(os.tmpdir(), "cmux-gallery-pane-sheets-"));
-  try {
-    const list = path.join(work, "page-sheets");
-    await promisify(execFile)(process.execPath, paneSheetsArgs(work, list), { cwd: webviewsRoot });
-    return readPaneSheets(list);
-  } finally {
-    await fs.promises.rm(work, { recursive: true, force: true });
+// Concurrent wave-by-wave read + Rust oxc-parser parse() on libuv worker threads off the JS event loop.
+async function derivePaneSheetsAsync(entry = PANE_DEV_ENTRY): Promise<string[]> {
+  const resolveLocal = createLocalResolver();
+  const edgesByFile = new Map<string, WalkEdge[]>();
+  const queued = new Set<string>([entry]);
+  let wave: string[] = [entry];
+  const BATCH = 64;
+  while (wave.length > 0) {
+    const nextWave: string[] = [];
+    for (let i = 0; i < wave.length; i += BATCH) {
+      const slice = wave.slice(i, i + BATCH);
+      const parsedSlice = await Promise.all(
+        slice.map(async (file): Promise<WalkEdge[] | null> => {
+          if (file === PANE_TAILWIND) return null;
+          if (file.endsWith(".css")) {
+            return extractCssImports(await fs.promises.readFile(file, "utf8"));
+          }
+          if (SCRIPT_FILE_RE.test(file)) {
+            const text = await fs.promises.readFile(file, "utf8");
+            return extractEdgesFromParsed(text, await parse(file, text));
+          }
+          return null;
+        }),
+      );
+      for (let j = 0; j < slice.length; j += 1) {
+        const rawEdges = parsedSlice[j];
+        if (!rawEdges) continue;
+        const file = slice[j]!;
+        const dir = path.dirname(file);
+        const resolved: WalkEdge[] = [];
+        for (const edge of rawEdges) {
+          const target = resolveLocal(edge.spec, dir, edge.fromCss);
+          if (!target) continue;
+          resolved.push({ spec: target, dynamic: edge.dynamic });
+          if (!queued.has(target)) {
+            queued.add(target);
+            nextWave.push(target);
+          }
+        }
+        edgesByFile.set(file, resolved);
+      }
+    }
+    wave = nextWave;
   }
+  return walkCssOrder(edgesByFile, entry);
 }
 
 let rederiving: Promise<void> | undefined;
@@ -214,8 +397,12 @@ function rederivePaneSheets(changed: () => void): void {
   rederiving = (async () => {
     do {
       rederiveAgain = false;
+      paneSheetsVersion += 1;
+      pendingPaneSheets = undefined;
+      const version = paneSheetsVersion;
       try {
         const next = await derivePaneSheetsAsync();
+        if (paneSheetsVersion !== version) continue;
         const before = paneSheets;
         paneSheets = next;
         if (before && before.join("\n") !== next.join("\n")) changed();
@@ -554,10 +741,13 @@ export function galleryModules(): Plugin {
     },
     load: {
       filter: { id: [/virtual:cmux-gallery\//, /agent-pane\.virtual\.css(?:$|\?)/] },
-      handler(id) {
+      async handler(id) {
         if (id.startsWith("\0") && Object.hasOwn(GALLERY_DATA_MODULES, id.slice(1)))
           return galleryDataModuleSource(id.slice(1));
-        if (id.split("?")[0] === PANE_CSS_PATH) return agentPaneCSS();
+        if (id.split("?")[0] === PANE_CSS_PATH) {
+          await agentPaneStylesheetsAsync();
+          return agentPaneCSS();
+        }
         return null;
       },
     },
@@ -620,8 +810,10 @@ export function galleryModules(): Plugin {
       const combined = server.moduleGraph.getModuleById(PANE_CSS_PATH);
       if (!combined) {
         if (source) {
+          paneSheetsVersion += 1;
           paneSheets = undefined;
-          if (rederiving) rederiveAgain = true;
+          pendingPaneSheets = undefined;
+          rederiveAgain = false;
         }
         return undefined;
       }
