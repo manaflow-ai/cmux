@@ -9,7 +9,8 @@ use optchat_host::{CompactPrompt, Config, Kind, OptChat, SystemClock};
 
 use super::*;
 use crate::acpmux::{AgentPort, SessionSpec, TurnSignal};
-use crate::compactor::Slots;
+use crate::brain::ReactionJudge;
+use crate::compactor::{Slots, Warm};
 use crate::paths::Paths;
 use crate::trace::Trace;
 
@@ -649,7 +650,6 @@ fn pi_ultra_uses_the_text_endpoint_without_opening_a_coding_session() {
 
 #[test]
 fn pi_review_uses_its_own_profile_without_tools_and_keeps_costs_out_of_summaries() {
-    use crate::brain::ReactionJudge;
     use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
     for route in [
         "morph-ultra/morph-dsv41flash",
@@ -704,22 +704,13 @@ fn pi_review_uses_its_own_profile_without_tools_and_keeps_costs_out_of_summaries
         assert_eq!(events[2]["ok"], false);
         assert_ne!(events[0]["usage_key"], events[1]["usage_key"]);
         assert!(!format!("{rows:?}").contains("private"));
-        assert!(
-            owner
-                .morph
-                .as_ref()
-                .unwrap()
-                .nodes
-                .lock()
-                .unwrap()
-                .is_empty()
-        );
+        let morph = owner.morph.as_ref().unwrap();
+        assert!(morph.nodes.lock().unwrap().is_empty());
     }
 }
 
 #[test]
 fn pi_review_rechecks_the_account_and_cancels_on_a_switch_before_http() {
-    use crate::brain::ReactionJudge;
     use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
     use optchat_host::CompactModel;
     let dir = tempfile::tempdir().unwrap();
@@ -750,18 +741,16 @@ fn pi_review_rechecks_the_account_and_cancels_on_a_switch_before_http() {
     let rows = traces(dir.path());
     let events: Vec<_> = rows.iter().filter(|row| row["ev"] == "node").collect();
     assert_eq!(events.len(), 2);
-    assert!(
-        events
-            .iter()
-            .all(|row| row["prompts"] == 0 && row["ok"] == false)
-    );
+    let no_sends = events
+        .iter()
+        .all(|row| row["prompts"] == 0 && row["ok"] == false);
+    assert!(no_sends);
     assert!(!format!("{rows:?}").contains("private content"));
     assert!(http.join().unwrap().is_empty());
 }
 
 #[test]
 fn pi_review_observes_a_harness_change_but_not_a_summary_change_during_resolution() {
-    use crate::brain::ReactionJudge;
     use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
     use crate::compactor_follow::{FollowingCompactor, RouteInputs};
     use optchat_host::CompactModel;
@@ -857,24 +846,19 @@ fn pi_review_checks_the_pinned_hosts_live_pick_again_just_before_sending() {
             (Some("pi".into()), model)
         }),
     };
-    assert!(
-        dream
-            .ask("review", "private")
-            .unwrap_err()
-            .contains("route changed")
-    );
+    let err = dream.ask("review", "private").unwrap_err();
+    assert!(err.contains("route changed"), "{err}");
     assert!(http.join().unwrap().is_empty());
     let rows = traces(dir.path());
-    assert!(
-        rows.iter()
-            .any(|row| row["node"] == "memory_review" && row["prompts"] == 0)
-    );
+    let refused = rows
+        .iter()
+        .any(|row| row["node"] == "memory_review" && row["prompts"] == 0);
+    assert!(refused);
 }
 
 #[test]
 fn pi_review_on_another_model_keeps_the_summary_session_warm() {
     use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
-    use crate::compactor::{Warm, slot_preset};
     let dir = tempfile::tempdir().unwrap();
     let (owner, http) = server_for(dir.path(), "pi", MODEL, vec![]);
     // Another Family::Other summarizer can have the same slot range.
@@ -883,7 +867,7 @@ fn pi_review_on_another_model_keeps_the_summary_session_warm() {
         id: "warm-summary".into(),
         slot: 0,
         cwd: dir.path().join("shared"),
-        preset: slot_preset(&owner.spec.preset, owner.spec.slot_offset),
+        preset: crate::compactor::slot_preset(&owner.spec.preset, owner.spec.slot_offset),
         key: 23,
         system: None,
     });
@@ -906,7 +890,6 @@ fn pi_review_on_another_model_keeps_the_summary_session_warm() {
 
 #[test]
 fn pi_review_retries_one_short_capacity_refusal_without_repeating_the_whole_review() {
-    use crate::brain::ReactionJudge;
     use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
     let dir = tempfile::tempdir().unwrap();
     let route = "direct:morph-ultra/morph-kimik31";
@@ -951,7 +934,6 @@ fn pi_review_retries_one_short_capacity_refusal_without_repeating_the_whole_revi
 
 #[test]
 fn pi_review_never_retries_a_private_prompt_on_another_account_of_the_same_model() {
-    use crate::brain::ReactionJudge;
     use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
     let route = "direct:morph-ultra/morph-kimik31";
     let a = tempfile::tempdir().unwrap();
@@ -1010,7 +992,6 @@ fn pi_review_never_retries_a_private_prompt_on_another_account_of_the_same_model
 
 #[test]
 fn a_malformed_review_never_sends_a_memory_piece_to_another_account() {
-    use crate::brain::ReactionJudge;
     use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
     use crate::dream::{self, JudgeDream};
     let route = "direct:morph-ultra/morph-kimik31";
@@ -1051,11 +1032,8 @@ fn a_malformed_review_never_sends_a_memory_piece_to_another_account() {
          INSERT INTO messages VALUES(3,'user','2026-12-19T11:00:00-08:00','private to A',NULL);"
     ).unwrap();
     let review = dream::run(&model, route, &files, &db, None, now);
-    assert!(
-        first.join().unwrap()[0]
-            .to_string()
-            .contains("private to A")
-    );
+    let requests = first.join().unwrap();
+    assert!(requests[0].to_string().contains("private to A"));
     if review.is_err() {
         other
             .judge_for(
@@ -1109,19 +1087,13 @@ fn pi_review_does_not_retry_a_short_capacity_refusal_after_the_route_changes() {
         });
         assert_eq!(http.join().unwrap().len(), 1);
         ready.store(false, Ordering::Release);
-        assert!(
-            review
-                .join()
-                .unwrap()
-                .unwrap_err()
-                .contains("route changed")
-        );
+        let err = review.join().unwrap().unwrap_err();
+        assert!(err.contains("route changed"), "{err}");
     });
 }
 
 #[test]
 fn pi_review_limits_capacity_retries_to_one_and_preserves_the_last_failure() {
-    use crate::brain::ReactionJudge;
     use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
     let dir = tempfile::tempdir().unwrap();
     let route = "direct:morph-ultra/morph-kimik31";
