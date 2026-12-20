@@ -168,6 +168,13 @@ public struct ComposerFileChip: View {
         if case .failed = upload { true } else { false }
     }
 
+    private var uploading: Bool {
+        switch upload {
+        case .uploading?, .waiting?, .failed?, .cancelled?: true
+        case .done?, nil: false
+        }
+    }
+
     public var body: some View {
         let kind = ComposerFileKind(name: name)
         HStack(spacing: 10) {
@@ -180,8 +187,9 @@ public struct ComposerFileChip: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 // One line in every phase: the chip's size never changes.
-                Text(verbatim: AttachmentUploadText.detail(upload, byteCount: byteCount)
-                    ?? ComposerFileKind.caption(kind: kind, byteCount: byteCount))
+                // An upload under way says how far it got; done (or none), the kind and size.
+                Text(verbatim: uploading ? AttachmentUploadText.detail(upload, byteCount: byteCount) ?? ""
+                    : ComposerFileKind.caption(kind: kind, byteCount: byteCount))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(failed ? AnyShapeStyle(Color.red) : AnyShapeStyle(theme.colors.label2.color))
                     .lineLimit(1)
