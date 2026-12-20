@@ -687,41 +687,43 @@ impl Brain {
             let still_runs = match status {
                 Ok(s) if pending || passive || (s.is_some_and(busy) && force) || stopped_scope => {
                     let fold = prior.get_or_insert_with(Default::default);
-                    crate::turn::busy_tool(&*self.agents, &orphan.session, fold).map(|working| {
-                        let ours = fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
-                            queued
-                                .as_ref()
-                                .is_some_and(|(key, after)| key == id && seq > after)
-                                || earlier == Some(*seq)
-                        });
-                        let complete = fold.ended().is_some() && ours;
-                        if stopped_scope {
-                            // The daemon refuses an exact Stop while an ask
-                            // is open. Only the proven owner may decline it.
-                            if ours && !fold.scope.closed {
+                    let scoped = queued.is_some() || earlier.is_some();
+                    crate::turn::busy_tool(&*self.agents, &orphan.session, fold, scoped).map(
+                        |working| {
+                            let ours = fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
+                                queued
+                                    .as_ref()
+                                    .is_some_and(|(key, after)| key == id && seq > after)
+                                    || earlier == Some(*seq)
+                            });
+                            let complete = fold.ended().is_some() && ours;
+                            if stopped_scope {
+                                // The daemon refuses an exact Stop while an ask
+                                // is open. Only the proven owner may decline it.
+                                if ours && !fold.scope.closed {
+                                    self.refuse_missed_asks(&orphan.session, fold.open_asks());
+                                }
+                                return false;
+                            }
+                            let changed = fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
+                                earlier.is_some_and(|admitted| *seq > admitted)
+                                    || queued
+                                        .as_ref()
+                                        .is_some_and(|(key, after)| seq > after && key != id)
+                            });
+                            if changed {
+                                // Neither the next agent’s permission nor its
+                                // running command should block our correction.
+                                // Admission and the bounded replay verify the
+                                // boundary again before releasing the orphan.
+                                return !force && !fold.scope.closed;
+                            }
+                            if pending && (!scoped || (ours && !fold.scope.closed)) {
                                 self.refuse_missed_asks(&orphan.session, fold.open_asks());
                             }
-                            return false;
-                        }
-                        let changed = fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
-                            earlier.is_some_and(|admitted| *seq > admitted)
-                                || queued
-                                    .as_ref()
-                                    .is_some_and(|(key, after)| seq > after && key != id)
-                        });
-                        if changed {
-                            // Neither the next agent’s permission nor its
-                            // running command should block our correction.
-                            // Admission and the bounded replay verify the
-                            // boundary again before releasing the orphan.
-                            return !force && !fold.scope.closed;
-                        }
-                        let scoped = queued.is_some() || earlier.is_some();
-                        if pending && (!scoped || (ours && !fold.scope.closed)) {
-                            self.refuse_missed_asks(&orphan.session, fold.open_asks());
-                        }
-                        (pending && !complete) || working || (passive && !complete)
-                    })
+                            (pending && !complete) || working || (passive && !complete)
+                        },
+                    )
                 }
                 result => result.map(|s| s.is_some_and(busy)),
             }

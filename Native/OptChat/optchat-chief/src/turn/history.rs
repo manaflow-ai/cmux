@@ -183,8 +183,9 @@ pub(crate) fn busy_tool(
     agents: &dyn AgentPort,
     session: &str,
     fold: &mut TurnFold,
+    scoped: bool,
 ) -> Result<bool, String> {
-    check_work(agents, session, fold, HistoryPass::Probe)
+    scan_work(agents, session, fold, HistoryPass::Probe, scoped)
 }
 
 fn check_work(
@@ -192,6 +193,16 @@ fn check_work(
     session: &str,
     fold: &mut TurnFold,
     pass: HistoryPass,
+) -> Result<bool, String> {
+    scan_work(agents, session, fold, pass, false)
+}
+
+fn scan_work(
+    agents: &dyn AgentPort,
+    session: &str,
+    fold: &mut TurnFold,
+    pass: HistoryPass,
+    foreground_only: bool,
 ) -> Result<bool, String> {
     agents.recovery_pages(session, fold.seq(), pass, fold, &mut |fold, page| {
         for event in page {
@@ -204,7 +215,10 @@ fn check_work(
                     .get("promptId")
                     .and_then(|id| Some((event.seq, id.as_str()?.to_owned())));
             }
-            if pass == HistoryPass::Probe && fold.outside_foreground(event) {
+            // A reused session has a separate reader for the older
+            // report. For a dedicated session this reader must still
+            // settle the report's missed asks after the main reply.
+            if foreground_only && fold.outside_foreground(event) {
                 fold.skip_foreign_ask(event.seq);
             } else {
                 fold.apply_history(event);
