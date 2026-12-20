@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50601515353",
+  "recorded_at": "2026-12-20T08:35:25Z",
+  "reason": "cmux-tui 8c7ab7d25f34 changes the image's cmux-tui (pinned f5ede3ce8629)",
+  "dry_run": false,
+  "cmux_tui": "8c7ab7d25f3461b619aec283dd34ef29de5560a6",
+  "fixes": [
+    {
+      "sha": "8c7ab7d25f3461b619aec283dd34ef29de5560a6",
+      "mergedAt": "2026-12-20T00:10:39-08:00",
+      "subject": "fix(acpmux,webviews): unescape truncated JSON-quoted Antigravity tool args and subagent replies (#87173)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T08:35:25Z",
+    "snapshot_id": "sh-8d1e48d14fac4205816134efe267d95b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50601515353): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2398f813ad00ee4872e604179b4f24024ef4e1d0",
+    "image": "cloud-native-auto-8c7ab7d2-50601515353-1",
+    "revision": "ci-50601515353-1",
+    "at": "2026-12-20T08:35:25Z"
+  },
+  "rolled_back": false
+}
