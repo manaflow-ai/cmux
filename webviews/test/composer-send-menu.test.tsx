@@ -597,3 +597,24 @@ test("SendMenu native popup model includes separator and checked Queue Follow-Up
   });
   expect(toggled).toBe(1);
 });
+
+test("Send still offers the follow-up toggle alone when no alternate send is available", async () => {
+  const { SendMenu } = await import("../src/agent-session/acpmux/composer/SendMenu");
+  const { createRoot } = await import("react-dom/client");
+  let toggled = false;
+  root ??= createRoot(host);
+  await act(async () =>
+    root!.render(
+      <SendMenu choices={[]} onChoose={() => {}} followUpToggle={{ checked: false, onToggle: () => (toggled = true) }}>
+        <button type="button" className="acpmux-send">
+          Send
+        </button>
+      </SendMenu>,
+    ),
+  );
+  await rightClick(host.querySelector<HTMLButtonElement>("button.acpmux-send")!);
+  expect(checkboxRows()).toEqual([{ label: "Queue Follow-Ups on Return", checked: "false" }]);
+  expect(menu()?.querySelector('[role="separator"]')).toBeNull();
+  await act(async () => checkboxRow("Queue Follow-Ups on Return").click());
+  expect(toggled).toBe(true);
+});

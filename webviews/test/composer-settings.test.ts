@@ -161,3 +161,38 @@ test("followUpMode defaults to steer and setFollowUpMode applies at once and cal
     settings.setComposerSettings(DEFAULT_COMPOSER);
   }
 });
+
+test("rejected follow-up changes restore the confirmed mode and respect newer snapshots", async () => {
+  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const mode = () => settings.composerSettingsSnapshot().followUpMode;
+  const writes: { accept(): void; refuse(): void }[] = [];
+  settings.registerFollowUpModeHost(
+    () => new Promise<void>((accept, refuse) => writes.push({ accept, refuse: () => refuse(new Error("managed")) })),
+  );
+  try {
+    settings.setComposerSettings({ followUpMode: "steer" });
+    settings.setFollowUpMode("queue");
+    settings.setFollowUpMode("steer");
+    writes[0]!.accept();
+    await Promise.resolve();
+    expect(mode()).toBe("steer");
+    writes[1]!.refuse();
+    await Promise.resolve();
+    expect(mode()).toBe("queue");
+
+    settings.setFollowUpMode("steer");
+    settings.setComposerSettings({ followUpMode: "steer" });
+    writes[2]!.refuse();
+    await Promise.resolve();
+    expect(mode()).toBe("steer");
+
+    settings.registerFollowUpModeHost(() => {
+      throw new Error("bridge disconnected");
+    });
+    settings.setFollowUpMode("queue");
+    expect(mode()).toBe("steer");
+  } finally {
+    settings.registerFollowUpModeHost(undefined);
+    settings.setComposerSettings(DEFAULT_COMPOSER);
+  }
+});
