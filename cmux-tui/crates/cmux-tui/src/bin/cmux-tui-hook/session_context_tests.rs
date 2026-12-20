@@ -2,20 +2,10 @@ use super::*;
 
 #[test]
 fn the_context_is_static_and_names_the_cli_and_guide() {
-    let one = Place {
-        session_name: Some("bench".into()),
-        session_id: Some("session_1".into()),
-        workspace: Some("ws_1".into()),
-        workspace_name: Some("api".into()),
-        screen: Some("screen_1".into()),
-        pane: Some("pane_1".into()),
-        tab: Some("tab_1".into()),
-        terminal: "term_1".into(),
-        ..Place::default()
-    };
-    let two = Place { terminal: "term_9".into(), ..Place::default() };
-    let rendered = text(&one);
-    assert_eq!(rendered, text(&two), "terminal SessionStart context must stay static across panes");
+    assert_eq!(context(None, None), None);
+    assert_eq!(context(Some("pane_1"), None), None);
+    let rendered = context(Some("term_1"), None).unwrap();
+    assert_eq!(rendered, context(Some("term_9"), None).unwrap());
     assert!(
         rendered.len() <= 350,
         "SessionStart context bloated: {} B\n{rendered}",
@@ -46,18 +36,7 @@ fn the_context_is_static_and_names_the_cli_and_guide() {
 /// per-pane dynamic IDs and behavioral steers.
 #[test]
 fn compact_terminal_session_context_uses_on_demand_peer_discovery_without_inline_roster() {
-    let place = Place {
-        session_name: Some("dev".into()),
-        session_id: Some("session_1".into()),
-        workspace: Some("ws_1".into()),
-        workspace_name: Some("main".into()),
-        screen: Some("screen_1".into()),
-        pane: Some("pane_1".into()),
-        tab: Some("tab_1".into()),
-        terminal: "term_1".into(),
-        cli: Some("/opt/cmux/bin/cmux".into()),
-    };
-    let text = text(&place);
+    let text = context(Some("term_1"), Some("/opt/cmux/bin/cmux")).unwrap();
     for needle in [
         "\"$CMUX_TUI_CLI\"",
         "/opt/cmux/bin/cmux",
@@ -78,7 +57,7 @@ fn compact_terminal_session_context_uses_on_demand_peer_discovery_without_inline
 /// there runs `""` and fails with "command not found".
 #[test]
 fn w5q_the_context_says_cmux_without_cmux_tui_cli() {
-    let alone = text(&Place { terminal: "term_1".into(), ..Place::default() });
+    let alone = text(None);
     assert!(!alone.contains("CMUX_TUI_CLI"), "{alone}");
     assert!(alone.contains("`cmux skill show`"), "{alone}");
     assert!(alone.contains("`cmux agent list`"), "{alone}");
@@ -228,7 +207,7 @@ fn agent_start_context_read_sends_its_six_requests_on_one_connection_without_pee
     let place = read(&socket, "term_1");
     assert_eq!(place, whole_place());
     assert_eq!(*seen.lock().unwrap(), [OPERATIONS]);
-    let rendered = text(&place);
+    let rendered = text(place.cli.as_deref());
     assert!(!rendered.contains("term_01a23456-7890-4abc-9def-0123456789ab"), "{rendered}");
     assert!(!rendered.contains("Other agents in this session:"), "{rendered}");
     assert!(rendered.contains("`cmux agent list`"), "{rendered}");

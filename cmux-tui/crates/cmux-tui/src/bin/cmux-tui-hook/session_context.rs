@@ -1,6 +1,5 @@
 //! What an agent learns about cmux when its session starts in a cmux
-//! terminal: that it runs in cmux, the ids of its session, workspace, screen,
-//! pane, tab and terminal, that `"$CMUX_TUI_CLI"` is the session's own
+//! terminal: how to look up its location on demand, that `"$CMUX_TUI_CLI"` is the session's own
 //! `cmux` (when the pane sets it to an absolute path; else `cmux`), focus
 //! rules (`current` names your own pane), and the exact on-demand commands for
 //! the guide, identity checks, and listing/contacting peer agents.
@@ -19,24 +18,17 @@ use super::*;
 #[cfg(test)]
 const DEADLINE: Duration = Duration::from_millis(1500);
 
+#[cfg(test)]
 /// The caller's place; a field the session did not report stays `None`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Place {
-    #[cfg(test)]
     pub session_name: Option<String>,
-    #[cfg(test)]
     pub session_id: Option<String>,
-    #[cfg(test)]
     pub workspace: Option<String>,
-    #[cfg(test)]
     pub workspace_name: Option<String>,
-    #[cfg(test)]
     pub screen: Option<String>,
-    #[cfg(test)]
     pub pane: Option<String>,
-    #[cfg(test)]
     pub tab: Option<String>,
-    #[cfg(test)]
     pub terminal: String,
     /// `CMUX_TUI_CLI`: the absolute path of the session's own `cmux`.
     pub cli: Option<String>,
@@ -95,11 +87,15 @@ pub(crate) fn read(socket: &Path, terminal: &str) -> Place {
     place
 }
 
-/// The context text for `place`: static and cache-friendly (no per-pane IDs or behavioral steers).
-pub(crate) fn text(place: &Place) -> String {
+/// Only the CLI path goes into the prompt. The terminal ID just identifies a cmux caller.
+fn context(terminal: Option<&str>, cli: Option<&str>) -> Option<String> {
+    terminal.filter(|id| id.starts_with("term_")).map(|_| text(cli))
+}
+
+fn text(cli: Option<&str>) -> String {
     // `"$CMUX_TUI_CLI"` only when the pane set it to an absolute path; else
     // it runs `""` there, and `cmux` is the one to run.
-    let (cmux, own) = match &place.cli {
+    let (cmux, own) = match cli {
         Some(path) => (
             "\"$CMUX_TUI_CLI\"",
             format!("Use `\"$CMUX_TUI_CLI\"` ({path}) for this session's cmux CLI."),
@@ -133,9 +129,7 @@ pub(crate) fn print(_socket: &Path, terminal: Option<&str>) {
     let cli = env::var("CMUX_TUI_CLI")
         .ok()
         .filter(|path| Path::new(path).is_absolute() && !path.contains(['\n', '\r']));
-    let text = terminal
-        .filter(|terminal| terminal.starts_with("term_"))
-        .map(|_| text(&Place { cli: cli.clone(), ..Place::default() }));
+    let text = context(terminal, cli.as_deref());
     let output = output(text.as_deref());
     answer_deadline::answer(|| {
         let mut stdout = io::stdout().lock();
