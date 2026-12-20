@@ -189,6 +189,17 @@ pub enum Input {
         complete: bool,
         gone: bool,
     },
+    /// A kept session ran on its own before the new prompt. Only a
+    /// closed bracket may be delivered without an independent follower.
+    BetweenPrompts {
+        session: String,
+        after: u64,
+        conversation: Option<String>,
+        completed: Option<Vec<cmux_chief::acp::AcpmuxEvent>>,
+    },
+    ReleaseRetired {
+        session: String,
+    },
     DrainingClosed {
         session: String,
         after: u64,
@@ -1453,10 +1464,26 @@ impl Brain {
         let acpmux = matches!(settings.engine, Engine::Acpmux);
         // The kept turn session an update's handoff left: prompted again by the next turn
         // when its shape still matches (`turns::KeptTurn::restore`).
-        let kept = turns::KeptTurn::restore(&state, state.turn.is_some());
+        let mid_turn = state.turn.is_some();
+        let mut kept = turns::KeptTurn::restore(&state);
         let previous_orphans = state.orphans.len();
         let saved_resume = state.turn.is_none() && state.resumes.len() == 1;
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
+        // The new turn is logged before the host chooses whether to
+        // reuse the previous one. An update in that gap leaves both
+        // records. Adoption owns a matching session; otherwise preserve
+        // the previous cursor for reports, never as a fresh prompt.
+        if mid_turn && let Some(old) = kept.take() {
+            let session = &old.kept.session;
+            state.kept_session = None;
+            state.kept_turn = None;
+            if !state.orphans.iter().any(|o| &o.session == session) {
+                state
+                    .moved_reports
+                    .entry(session.clone())
+                    .or_insert_with(|| MovedReports::retiring(&old));
+            }
+        }
         recover::restrict_legacy_inbox(
             &mut state,
             settings.membership.owner != cmux_chief::rules::USER_LOCAL,
@@ -2221,6 +2248,31 @@ impl Brain {
                 complete,
                 gone,
             } => self.recovered_background(&session, after, &events, complete, gone),
+            Input::BetweenPrompts {
+                session,
+                after,
+                conversation,
+                completed,
+            } => {
+                if let Some(events) = completed {
+                    self.finish_background(&session, after, conversation, &events, false);
+                } else {
+                    let mut reports = MovedReports::new(after, conversation);
+                    reports.drain_idle = true;
+                    self.state.moved_reports.insert(session.clone(), reports);
+                    self.save();
+                    self.check_moved(&session, after);
+                }
+            }
+            Input::ReleaseRetired { session } => {
+                if let Some(reports) = self.state.moved_reports.get_mut(&session)
+                    && reports.wait_for_prompt
+                {
+                    reports.wait_for_prompt = false;
+                    let after = reports.after;
+                    self.check_moved(&session, after);
+                }
+            }
             Input::DrainingClosed {
                 session,
                 after,

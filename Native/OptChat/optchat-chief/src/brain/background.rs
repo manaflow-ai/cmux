@@ -59,6 +59,11 @@ pub struct Reports {
     /// A retired kept session owes its outstanding brackets only. Unlike
     /// a moved command, it need not produce a task_notification.
     pub(super) drain_idle: bool,
+    // Follow the old session immediately, even if the next harness takes
+    // a long time to start. Only the idle close waits for the next prompt.
+    // No prompt can release this barrier after a crash.
+    #[serde(skip)]
+    pub(super) wait_for_prompt: bool,
     #[serde(skip)]
     pub(super) reading: bool,
     #[serde(skip)]
@@ -78,6 +83,14 @@ impl Reports {
         }
     }
 
+    pub(super) fn retiring(k: &super::turns::KeptTurn) -> Self {
+        let mut reports = Self::new(k.kept.after, k.conversation.clone());
+        reports.drain_idle = true;
+        reports.asks_after = k.asks_after;
+        reports.stopped.clone_from(&k.stopped);
+        reports
+    }
+
     fn retry(&mut self) {
         self.reading = false;
         let delay = if std::mem::take(&mut self.again) {
@@ -93,7 +106,7 @@ impl Reports {
         let Some(p) = event.msg.get("process") else {
             return;
         };
-        if p["origin"] != "user_backgrounded" {
+        if !crate::fold::follows_process(p) {
             return;
         }
         let Some(tool) = p["toolCallId"].as_str().filter(|v| !v.is_empty()) else {
@@ -369,12 +382,9 @@ impl Brain {
             return;
         }
         let Some(k) = self.kept.take() else { return };
+        let reports = Reports::retiring(&k);
         let session = k.kept.session;
         let after = k.kept.after;
-        let mut reports = Reports::new(after, k.conversation);
-        reports.drain_idle = true;
-        reports.asks_after = k.asks_after;
-        reports.stopped = k.stopped;
         self.state.kept_session = None;
         self.state.kept_turn = None;
         self.state.moved_reports.insert(session.clone(), reports);
@@ -555,7 +565,7 @@ impl Brain {
         }
     }
 
-    fn finish_background(
+    pub(super) fn finish_background(
         &mut self,
         session: &str,
         mut after: u64,
@@ -693,6 +703,7 @@ impl Brain {
             current.retry();
         }
         let finished = started.is_none()
+            && !current.wait_for_prompt
             && current.retry_at.is_none()
             && !current.again
             && (current.reported || current.drain_idle)

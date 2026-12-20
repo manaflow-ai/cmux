@@ -284,6 +284,7 @@ impl Interrupt {
 
 mod history;
 mod receipt;
+mod reuse;
 pub use history::adopt_orphan;
 pub(crate) use history::{Adoption, adopt_with_reports, busy_tool, finish_orphan, observe_profile};
 use history::{Pending, append_folded};
@@ -401,20 +402,29 @@ fn micros(usd: f64) -> u64 {
 /// A kept session and the blocks that prompt it again: this turn's new
 /// messages only (the session's history holds the rest), with no cache
 /// marks (Claude Code places its own).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Reuse {
     pub kept: Kept,
     pub blocks: Vec<Value>,
+    conversation: Option<String>,
+    reports: Sender<crate::brain::Input>,
     /// Set once a run took the reuse: a retry of the turn (which clones its
     /// start) runs fresh.
     spent: std::sync::Arc<AtomicBool>,
 }
 
 impl Reuse {
-    pub fn new(kept: Kept, blocks: Vec<Value>) -> Reuse {
+    pub(crate) fn new(
+        kept: Kept,
+        blocks: Vec<Value>,
+        conversation: Option<String>,
+        reports: Sender<crate::brain::Input>,
+    ) -> Reuse {
         Reuse {
             kept,
             blocks,
+            conversation,
+            reports,
             spent: Default::default(),
         }
     }
@@ -427,7 +437,9 @@ impl Reuse {
 
 impl PartialEq for Reuse {
     fn eq(&self, other: &Reuse) -> bool {
-        self.kept == other.kept && self.blocks == other.blocks
+        self.kept == other.kept
+            && self.blocks == other.blocks
+            && self.conversation == other.conversation
     }
 }
 
@@ -437,12 +449,12 @@ impl PartialEq for Reuse {
 #[derive(Clone, Debug)]
 pub struct Retiring {
     pub(crate) session: String,
-    drain: Option<(u64, Sender<crate::brain::Input>)>,
+    drain: Option<Sender<crate::brain::Input>>,
     spent: std::sync::Arc<AtomicBool>,
 }
 
 impl Retiring {
-    pub(crate) fn new(session: String, drain: Option<(u64, Sender<crate::brain::Input>)>) -> Self {
+    pub(crate) fn new(session: String, drain: Option<Sender<crate::brain::Input>>) -> Self {
         Self {
             session,
             drain,
@@ -454,12 +466,9 @@ impl Retiring {
         if self.spent.swap(true, Ordering::SeqCst) {
             return;
         }
-        if let Some((after, tx)) = &self.drain {
-            let result = agents.end_moved_if_idle(&self.session, *after);
-            let _ = tx.send(crate::brain::Input::DrainingClosed {
+        if let Some(tx) = &self.drain {
+            let _ = tx.send(crate::brain::Input::ReleaseRetired {
                 session: self.session.clone(),
-                after: *after,
-                result,
             });
         } else {
             // Old state without a saved kept turn has no report cursor.
@@ -800,21 +809,12 @@ pub fn run_with_drafts(
         ..start.session.clone()
     };
     // The kept session, while acpmux still has it and nothing waits in it.
-    let reused = start.reuse.as_ref().and_then(Reuse::take).and_then(|r| {
-        use cmux_chief::acp::SessionStatus as S;
-        let alive = matches!(
-            agents.session(&r.kept.session),
-            Ok(Some(s)) if !matches!(s.status, S::Closed | S::Disconnected | S::Waiting)
-        );
-        if !alive {
-            log(&format!(
-                "turn {}: the kept session {} is gone; starting a new one",
-                start.key, r.kept.session
-            ));
-            let _ = agents.end_session(&r.kept.session);
-        }
-        alive.then_some(r)
+    let ready = start.reuse.as_ref().and_then(Reuse::take).and_then(|r| {
+        r.before_prompt(agents, chat, &start.key, log)
+            .map(|after| (r, after))
     });
+    let reused = ready.map(|(r, _)| r);
+    let after = ready.map_or(0, |(_, after)| after);
     let session = match reused {
         Some(r) => r.kept.session.clone(),
         None => {
@@ -903,13 +903,6 @@ pub fn run_with_drafts(
     {
         gateway.mark_healthy();
     }
-    // A kept session's earlier turns are in the log already. What it did
-    // since, outside any turn (an agent's report acpmux prompted it with),
-    // is logged now and is never this turn's reply (issue 74440).
-    let after = match reused {
-        Some(r) => fold_between_turns(agents, chat, &session, r.kept.after, &start.key, log),
-        None => 0,
-    };
     let mut fold = TurnFold::after(after);
     // acpmux resolves a name that is also a family through its preference
     // list: the session's own harness is what answers.
@@ -2179,47 +2172,6 @@ pub fn usage_line(
         show(first),
         show(totals)
     )
-}
-
-/// Logs what a kept turn session did after its turn's last folded event
-/// `after` and before the next turn's prompt; the seq the next turn folds
-/// after. acpmux prompts a session with a message for it while no Chief turn
-/// runs (a `cmux agents chat` child's report goes back to the turn session
-/// that started it), and Claude Code answers there; before, the next turn
-/// folded those events as its own, posted that stale answer as its reply to
-/// an unrelated message, and ended on the stale `turn_end` (issue 74440).
-/// The answer was never posted, so it is logged as a note, not as `talk`;
-/// its tool calls ran and are logged as such (section 7).
-fn fold_between_turns(
-    agents: &dyn AgentPort,
-    chat: &OptChat,
-    session: &str,
-    after: u64,
-    key: &str,
-    log: &dyn Fn(&str),
-) -> u64 {
-    let events = match agents.events(session, after) {
-        Ok(events) => events,
-        Err(e) => {
-            log(&format!(
-                "turn {key}: reading the kept session's events since its last turn: {e}"
-            ));
-            return after;
-        }
-    };
-    let Some(last) = events.iter().map(|e| e.seq).max().filter(|s| *s > after) else {
-        return after;
-    };
-    let entries = between_turn_entries(&events, after);
-    log(&format!(
-        "turn {key}: the kept session {session} ran outside a turn (events {}..={last}); logged, not posted",
-        after + 1
-    ));
-    if append_folded(chat, session, &entries, last, Vec::new(), log).is_ok() {
-        last
-    } else {
-        after
-    }
 }
 
 /// The log entries of a kept session's events after `after` that no turn

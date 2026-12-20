@@ -13,6 +13,18 @@ use serde_json::Value;
 
 mod pi;
 mod terminal;
+
+/// A Claude Bash task started by the model has the same reporting
+/// contract as a task moved by the person. A workflow child's command
+/// belongs to its own session. Other harnesses have no Claude result.
+pub(crate) fn follows_process(p: &serde_json::Value) -> bool {
+    p["origin"] == "user_backgrounded"
+        || (p["origin"] == "background"
+            && p["harness"] == "claude"
+            && p["subagentSessionId"].is_null()
+            && p["toolCallId"].as_str().is_some_and(|id| !id.is_empty()))
+}
+
 use terminal::TerminalOutput;
 
 /// One log entry.
@@ -575,12 +587,7 @@ impl TurnFold {
         if !self.follow_background
             && event.dir == "mux"
             && event.kind == "process_update"
-            && event
-                .msg
-                .get("process")
-                .and_then(|p| p.get("origin"))
-                .and_then(Value::as_str)
-                == Some("user_backgrounded")
+            && event.msg.get("process").is_some_and(follows_process)
         {
             // The move can cover more than one shell. Start following
             // before the first such process so we know whose reports

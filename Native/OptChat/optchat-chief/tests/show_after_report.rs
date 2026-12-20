@@ -337,7 +337,9 @@ fn a_followup_report_stays_with_the_new_assignment_in_another_conversation() {
             Instant::now() < deadline,
             "the follow-up Chief turn did not start"
         );
-        h.step();
+        // The prompt is recorded on the agent thread. No new input
+        // is guaranteed to arrive while this turn is deliberately held.
+        h.poll_step();
     }
     let saved = optchat_chief::state::StateFile::new(&h.dir.path().join("host.json"))
         .attach(h.chat.clone())

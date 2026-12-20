@@ -790,7 +790,14 @@ impl Brain {
             .filter(|s| kept.as_ref().is_none_or(|k| &k.kept.session != s));
         let reuse = match (&kept, sig) {
             (Some(k), Some(sig))
-                if k.sig == sig && first_new >= k.seen_end && k.tokens < KEEP_MAX_TOKENS =>
+                if k.sig == sig
+                    && first_new >= k.seen_end
+                    && k.tokens < KEEP_MAX_TOKENS
+                    && self
+                        .state
+                        .turn
+                        .as_ref()
+                        .is_some_and(|t| k.conversation == t.conversation) =>
             {
                 crate::prompt::delta_from(&input.delta, k.seen_end).and_then(|text| {
                     // A new frozen view can absorb an unseen delivery. The
@@ -820,7 +827,12 @@ impl Brain {
                     if !tail.is_empty() {
                         blocks.push(serde_json::json!({"type": "text", "text": tail}));
                     }
-                    Some(turn::Reuse::new(k.kept.clone(), blocks))
+                    Some(turn::Reuse::new(
+                        k.kept.clone(),
+                        blocks,
+                        k.conversation.clone(),
+                        self.tx.clone(),
+                    ))
                 })
             }
             _ => None,
@@ -832,12 +844,12 @@ impl Brain {
                 // the reader before the old session can be released.
                 let session = k.kept.session.clone();
                 let after = k.kept.after;
-                let mut reports = super::MovedReports::new(after, k.conversation.clone());
-                reports.drain_idle = true;
-                reports.reading = true;
+                let mut reports = super::MovedReports::retiring(k);
+                reports.wait_for_prompt = true;
                 self.state.moved_reports.insert(session.clone(), reports);
                 self.save();
-                Some(turn::Retiring::new(session, Some((after, self.tx.clone()))))
+                self.check_moved(&session, after);
+                Some(turn::Retiring::new(session, Some(self.tx.clone())))
             }
             _ => stale.map(|session| turn::Retiring::new(session, None)),
         };
@@ -3222,10 +3234,10 @@ impl KeptTurn {
         }
     }
 
-    /// The kept turn a restarted host takes up from `state`: the one for its kept session,
-    /// unless the old host stopped mid-turn (that turn's prompt may sit in the session).
-    pub(super) fn restore(state: &crate::state::HostState, mid_turn: bool) -> Option<KeptTurn> {
-        let saved = state.kept_turn.as_ref().filter(|_| !mid_turn)?;
+    /// Recover the report cursor even mid-turn. The host sends a mid-turn
+    /// session to the follower instead of prompting that session again.
+    pub(super) fn restore(state: &crate::state::HostState) -> Option<KeptTurn> {
+        let saved = state.kept_turn.as_ref()?;
         if state.kept_session.as_deref() != Some(saved.session.as_str()) {
             return None;
         }

@@ -14,6 +14,8 @@
 mod common;
 #[path = "kept_session_after_cancel/output.rs"]
 mod output;
+#[path = "kept_session_after_cancel/switch.rs"]
+mod switch;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -453,6 +455,7 @@ fn a_turn_claude_code_ran_on_its_own_between_turns_never_joins_the_next_reply() 
     h.connect();
     h.say("user_local", "one");
     h.settle_posts();
+    let before = h.brain.state().kept_turn.as_ref().unwrap().after;
     // Between the two Chief turns, a background task of the kept session
     // ended and Claude Code answered it in a turn of its own.
     h.agents.append_events(
@@ -474,11 +477,18 @@ fn a_turn_claude_code_ran_on_its_own_between_turns_never_joins_the_next_reply() 
         vec!["s1", "s1"]
     );
     assert_eq!(posted(&h, "answer 1"), 1, "the second turn's reply");
-    assert_eq!(
-        posted(&h, "The background build finished."),
-        0,
-        "a turn Claude Code ran on its own is not the next turn's reply"
-    );
+    // A delayed wake used to drop the report. It must have its own delivery
+    // and stable key, just like the same bracket read before the next prompt.
+    reported(&mut h, "The background build finished.");
+    let key = format!("turn:optchat:background:s1:{before}");
+    assert!(h.owner.lock().unwrap().ops.iter().any(|(saved, op)| {
+        saved == &key && matches!(op, Op::MessageSend {client_msg_id, parts, ..} if client_msg_id == &key
+            && parts.iter().any(|p| matches!(p, Part::Text {text,..} if text == "The background build finished.")))
+    }));
+    report_ended(&mut h);
+    h.settle_posts();
+    assert_eq!(posted(&h, "The background build finished."), 1);
+    assert_eq!(posted(&h, "answer 1"), 1);
 }
 
 /// Issue 74440: between two Chief turns, acpmux prompted the kept turn
@@ -1145,143 +1155,6 @@ fn a_moved_report_handles_duplicate_exit_metadata_before_another_job_reports() {
         }
     }
     h.settle_posts();
-    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
-}
-
-/// Claude may start its own background shell before a foreground result.
-/// Until that shell exits there is no background_turn for Chief to observe.
-#[test]
-fn a_model_switch_preserves_a_background_process_before_its_first_report() {
-    switch_during_build(false);
-}
-
-#[test]
-fn a_restart_after_a_model_switch_does_not_forget_the_previous_models_build() {
-    switch_during_build(true);
-}
-
-fn switch_during_build(restart: bool) {
-    use optchat_chief::brain::{EngineRequest, ReactionFields};
-    let process = |state: &str| {
-        serde_json::json!({"dir":"mux","kind":"process_update",
-        "msg":{"process":{"origin":"background","toolCallId":"build","id":"s1/build","state":state}}})
-    };
-    let script: Script = Box::new(move |turn, blocks| {
-        let mut events = default_script()(turn, blocks);
-        if turn == 0 {
-            events.insert(events.len() - 1, process("running"));
-        }
-        events
-    });
-    let dir = tempfile::tempdir().unwrap();
-    let s = Settings {
-        keep_turn_session: true,
-        engine_file: Some(dir.path().join("engine.json")),
-        ..settings(dir.path())
-    };
-    let owner = Arc::new(Mutex::new(Owner {
-        summary: Some(summary()),
-        ..Owner::default()
-    }));
-    let mut h = Harness::configured(dir, script, owner, s, Arc::new(|_: &str| {}));
-    h.agents.inner.lock().unwrap().system_prompts = true;
-    fill(&h.chat, 120);
-    h.connect();
-    h.say(
-        "user_local",
-        "Run the build in the background and report its result.",
-    );
-    h.settle_posts();
-    assert_eq!(h.brain.state().kept_session.as_deref(), Some("s1"));
-    assert!(
-        h.agents.inner.lock().unwrap().events["s1"]
-            .iter()
-            .any(|e| e.kind == "process_update")
-    );
-    // Even an idle foreground is busy for acpmux's conditional stop.
-    h.agents.inner.lock().unwrap().conditional_busy = true;
-    let (reply, result) = std::sync::mpsc::channel();
-    h.brain.step(Input::Engine {
-        request: EngineRequest::Set {
-            harness: None,
-            model: Some("claude-other-model".into()),
-            effort: None,
-            speed: None,
-            compactor_speed: None,
-            compactor_harness: None,
-            compactor_model: None,
-            turn_routing: None,
-            reactions: Box::new(ReactionFields::default()),
-        },
-        reply,
-    });
-    assert!(result.recv().unwrap()["error"].is_null());
-    h.say("user_local", "Separate question for the new model.");
-    h.settle();
-    {
-        let inner = h.agents.inner.lock().unwrap();
-        assert_eq!(inner.prompt_sessions, ["s1", "s2"]);
-        assert!(
-            inner.ended.is_empty(),
-            "a model switch killed the build: {:?}",
-            inner.calls
-        );
-        assert!(inner.cancels.is_empty());
-    }
-    assert!(h.brain.state().moved_reports.contains_key("s1"));
-    if restart {
-        // Preserve acpmux journal pages but discard every in-memory
-        // reader. The new host must subscribe from the durable cursor.
-        let events = h.agents.inner.lock().unwrap().events.clone();
-        let Harness {
-            dir,
-            chat,
-            owner,
-            brain,
-            ..
-        } = h;
-        drop(brain);
-        chat.shutdown();
-        drop(chat);
-        let s = Settings {
-            keep_turn_session: true,
-            engine_file: Some(dir.path().join("engine.json")),
-            ..settings(dir.path())
-        };
-        h = Harness::configured(dir, default_script(), owner, s, Arc::new(|_: &str| {}));
-        {
-            let mut inner = h.agents.inner.lock().unwrap();
-            inner.system_prompts = true;
-            inner.events = events;
-            inner.conditional_busy = true;
-        }
-        h.connect();
-        h.settle();
-        assert!(h.brain.state().moved_reports.contains_key("s1"));
-        assert!(h.agents.inner.lock().unwrap().ended.is_empty());
-    }
-    h.agents.append_events("s1", vec![process("exited")]);
-    report(
-        &h,
-        "task_notification",
-        serde_json::json!({"kind":"shell","origin":"build","status":"completed"}),
-        "Build 865 finished.",
-    );
-    h.agents.inner.lock().unwrap().conditional_busy = false;
-    report_ended(&mut h);
-    reported(&mut h, "Build 865 finished.");
-    let deadline = std::time::Instant::now() + WAIT;
-    while h.brain.state().moved_reports.contains_key("s1") {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "did not retire the idle session"
-        );
-        tick(&mut h);
-    }
-    report_ended(&mut h);
-    h.settle_posts();
-    assert_eq!(posted(&h, "Build 865 finished."), 1);
-    assert_eq!(h.brain.state().kept_session.as_deref(), Some("s2"));
     assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
 }
 
