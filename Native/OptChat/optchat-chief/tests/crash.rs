@@ -1151,10 +1151,22 @@ fn pi_final_child_delivery(text: &str, progress: bool, reject: bool, untold: boo
             },
         );
         if progress {
+            let progress_key = if text == "NO_REPLY" {
+                "pi-result-older"
+            } else {
+                "turn:optchat:progress"
+            };
+            state.awaiting.push(optchat_chief::state::Awaiting {
+                id: "msg_1".into(),
+                seq: 1,
+                final_notice: Some("Getting started".into()),
+                notice_key: Some(progress_key.into()),
+                ..Default::default()
+            });
             let entry:optchat_chief::state::OutboxEntry=serde_json::from_value(json!({
                 "conversation":state.conversation.clone().unwrap(),
-                "idempotency_key":"turn:optchat:progress",
-                "op":{"kind":"message.send","client_msg_id":"turn:optchat:progress","parts":[{"type":"text","text":"Getting started"}],
+                "idempotency_key":progress_key,
+                "op":{"kind":"message.send","client_msg_id":progress_key,"parts":[{"type":"text","text":"Getting started"}],
                     "answers":["msg_1"],"answers_pending":["msg_1"]},
                 "attempted":true,"rate_retried":true,"rate_attempts":1,
                 "not_before":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 300
@@ -1264,4 +1276,45 @@ fn a_progress_report_then_a_refused_final_pi_result_retries_only_the_delivery() 
     for text in ["a1 finished", "NO_REPLY"] {
         pi_final_child_delivery(text, true, true, text != "NO_REPLY");
     }
+}
+
+#[test]
+fn an_ordinary_pi_answer_after_a_tool_is_delivered_on_restart_without_rerunning_it() {
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&home, default_script(), &["hello"]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+    }
+    let mut events = pi_receipts();
+    events.splice(
+        3..5,
+        [update(
+            "agent_message_chunk",
+            json!({"content":{"type":"text","text":"Published ticket 216"}}),
+        )],
+    );
+    h.agents.set_events("s1", events);
+    h.connect();
+    h.settle_posts();
+    let owner = h.owner.lock().unwrap();
+    assert!(
+        h.agents.inner.lock().unwrap().prompt_sessions.is_empty(),
+        "{:?}",
+        owner.sends()
+    );
+    assert_eq!(owner.messages.len(), 2);
+    assert_eq!(
+        owner
+            .sends()
+            .iter()
+            .filter(|(_, text)| text == "Published ticket 216")
+            .count(),
+        1
+    );
+    assert!(h.brain.state().resumes.is_empty());
+    assert!(h.brain.awaiting_replies().is_empty());
 }

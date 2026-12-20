@@ -128,17 +128,23 @@ impl Brain {
                 });
             }
         }
-        self.retain_notice(answers, text, key);
-        if let Some(session) = done {
-            for a in self
-                .state
-                .awaiting
-                .iter_mut()
-                .filter(|a| a.notice_key.as_deref() == Some(key))
+        // A tool-using turn may itself have retained the pending
+        // progress post. Transfer that entry to the newer result. Its
+        // retry generation belongs to the original post, not the child.
+        for a in &mut self.state.awaiting {
+            if answers.contains(&a.id)
+                && (a.final_notice.is_none() || self.state.open_answers.contains(&a.id))
             {
-                a.notice_done_session = Some(session.to_owned());
+                if a.notice_key.as_deref() != Some(key) {
+                    a.notice_generation = 0;
+                    a.notice_retried = false;
+                }
+                a.notice_key = Some(key.to_owned());
+                a.final_notice = Some(text.to_owned());
+                a.notice_done_session = done.map(str::to_owned);
             }
         }
+        self.rearm_reply_checks();
     }
 
     /// Record a terminal diagnostic separately from execution retries.
@@ -206,11 +212,10 @@ impl Brain {
                 if done && a.notice_done_session.is_none() {
                     return true;
                 }
-                if !result
-                    && answers_pending.contains(&a.id)
-                    && a.notice_key
-                        .as_deref()
-                        .is_some_and(crate::pacing::pi_result)
+                if answers_pending.contains(&a.id)
+                    && let Some(origin) = a.notice_key.as_deref()
+                    && crate::pacing::pi_result(origin)
+                    && crate::pacing::delivery_origin(key) != origin
                 {
                     return true;
                 }

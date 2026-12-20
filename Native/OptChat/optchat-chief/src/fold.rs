@@ -270,8 +270,9 @@ impl TurnFold {
     }
 
     /// A disconnect also finishes our local fold. Only the agent's
-    /// terminal journal record seals a pending retry (clears its cursor).
-    pub(crate) fn sealed_retry(&self) -> bool {
+    /// terminal journal record proves it finished. An ordinary first
+    /// answer needs the same crash protection as a retried answer.
+    pub(crate) fn sealed_pi_result(&self) -> bool {
         self.ended.is_some() && self.pi.as_ref().is_some_and(|pi| pi.sealed)
     }
 
@@ -859,7 +860,10 @@ impl TurnFold {
             }
             ("mux", kind @ ("turn_end" | "turn_error")) => {
                 if let Some(pi) = &mut self.pi {
-                    pi.sealed |= pi.after.take().is_some();
+                    pi.sealed = pi.after.take().is_some()
+                        || (kind == "turn_end"
+                            && event.msg.get("stopReason").and_then(Value::as_str)
+                                == Some("end_turn"));
                 }
                 self.finish_talk(&mut out);
                 // The shared rule (cmux_chief::acp::turn_error_text): the same

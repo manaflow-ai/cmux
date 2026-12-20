@@ -72,7 +72,7 @@ impl Pending {
 
     pub(super) fn changes(self, session: &str, fold: &TurnFold) -> Vec<optchat_host::StateWrite> {
         let mut writes = Vec::new();
-        if fold.sealed_retry() {
+        if fold.sealed_pi_result() {
             let error = fold.ended().and_then(|e| e.error.as_deref());
             let result = if let Some(error) = error {
                 Some(super::recovery_notice(error))

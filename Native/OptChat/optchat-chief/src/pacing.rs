@@ -22,13 +22,16 @@ pub(crate) const SCHEDULED_NOTICE: &str = "scheduled-";
 /// A recovered Pi result and its subsequent delivery attempts
 /// name the same work. Keep them separate from progress updates.
 pub(crate) fn pi_result(key: &str) -> bool {
-    let original = key.strip_prefix("delivery-").map_or(key, |suffix| {
+    delivery_origin(key).starts_with("pi-result-")
+}
+
+pub(crate) fn delivery_origin(key: &str) -> &str {
+    key.strip_prefix("delivery-").map_or(key, |suffix| {
         suffix
             .split_once('-')
             .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             .map_or(suffix, |(_, origin)| origin)
-    });
-    original.starts_with("pi-result-")
+    })
 }
 
 fn needs_own_delivery(entry: &OutboxEntry) -> bool {
