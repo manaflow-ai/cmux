@@ -58,7 +58,8 @@
 // every chat; empty keeps cmux's own. A profile sets its reference app's (examples/looks/t3code).
 // `followUpMode` is `agentPane.followUpMode` ("steer" by default): what Return and Send do with a
 // message sent while an agent that steers is mid-turn, "steer" it into the turn or "queue" it for after
-// (followUpMode.ts); ⌘Return does the other. Anything else reads as "steer".
+// (followUpMode.ts); ⌘Return does the other. The composer and Send right-click menus ask the host to
+// write it (`pane.setFollowUpMode {mode}`). Anything else reads as "steer".
 // `cloudEnvironments` is the launch flag CLOUD_ENVIRONMENTS_ENABLED (Swift
 // AgentPaneCloudEnvironmentsFlag, read from the bundle's LSEnvironment, else the launch
 // environment; no cmux.json key): on, a Cloud start names the environment Settings > Cloud > Default
@@ -348,6 +349,24 @@ export function setDictationSource(source: DictationSource) {
   setComposerSettings({ dictationSource: source });
   try {
     void Promise.resolve(dictationSourceHost?.(source)).catch(() => undefined);
+  } catch {
+    // The page keeps its choice (above).
+  }
+}
+
+/// Host write of `agentPane.followUpMode` (`pane.setFollowUpMode {mode}`).
+let followUpModeHost: ((mode: FollowUpMode) => unknown) | undefined;
+
+/// App's route to the host; with none (gallery, test) the choice stays in the page.
+export function registerFollowUpModeHost(write: ((mode: FollowUpMode) => unknown) | undefined) {
+  followUpModeHost = write;
+}
+
+/// Sets whether Return mid-turn steers or queues everywhere and asks the host to persist it. Applies at once like the ring; the host's next value wins.
+export function setFollowUpMode(mode: FollowUpMode) {
+  setComposerSettings({ followUpMode: mode });
+  try {
+    void Promise.resolve(followUpModeHost?.(mode)).catch(() => undefined);
   } catch {
     // The page keeps its choice (above).
   }

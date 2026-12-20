@@ -1,8 +1,10 @@
 // The send button's menu: a right-click, or a long press, on Send lists the ways this draft can go
-// (Send, Queue for later, Send in side chat), each with the key that sends it that way from the
-// prompt (sendMenuModel.ts). It is the house context menu (ui/ContextMenu), so in the app the host
-// draws it natively with the same rows and shortcut text, and Shift-F10 or the context-menu key on
-// a focused Send opens it too. Only Send has the menu: Stop has none.
+// (Send, Queue for later / Steer now, Send in side chat), each with the key that sends it that way
+// from the prompt (sendMenuModel.ts), plus a checked toggle for `agentPane.followUpMode` while a
+// turn runs on a steering-capable agent with queueing on. It is the house context menu
+// (ui/ContextMenu), so in the app the host draws it natively with the same rows and shortcut text,
+// and Shift-F10 or the context-menu key on a focused Send opens it too. Only Send has the menu:
+// Stop has none.
 import {
   cloneElement,
   useEffect,
@@ -16,6 +18,7 @@ import { watchPress } from "../../../ui/pressRelease";
 import { KeyHint } from "../../../ui/KeyHint";
 import { contextDescription } from "../../../ui/popupDescriptors";
 import { experimentArm } from "../../../experiments/experiment";
+import { COMPOSER_LABELS } from "../composerModel";
 import { Icon } from "../icons/Icon";
 import { useT } from "../i18n";
 import { SEND_ICONS, SEND_KEYS, SEND_LABELS, type SendChoice } from "./sendMenuModel";
@@ -25,14 +28,22 @@ import "./sendMenu.css";
 /** How long a press on Send is held before the menu opens instead of a send. */
 export const LONG_PRESS_MS = 500;
 
+export type SendFollowUpToggle = {
+  checked: boolean;
+  onToggle(): void;
+};
+
 export function SendMenu({
   choices,
   onChoose,
+  followUpToggle,
   children,
 }: {
   /** The rows, in order (sendMenuChoices); none keeps the slot's ordinary right-click. */
   choices: readonly SendChoice[];
   onChoose(choice: SendChoice): void;
+  /** Checked toggle for `agentPane.followUpMode` shown after a separator while a turn runs. */
+  followUpToggle?: SendFollowUpToggle;
   /** Send itself. It takes the menu's handlers and stays where it was, no wrapper around it. */
   children: ReactElement<SendPress>;
 }) {
@@ -51,37 +62,62 @@ export function SendMenu({
     stopPress.current = undefined;
   };
   useEffect(() => stopTimer, []);
-  const items: ContextMenuItem[] = choices.map((choice) => {
-    const label = t(SEND_LABELS[choice]);
-    const glyphs = SEND_KEYS[choice]?.glyphs;
-    return {
-      id: choice,
-      ariaLabel: label,
-      ...(look === "icons" ? { icon: <Icon name={SEND_ICONS[choice]} size={14} /> } : {}),
-      label: (
-        <>
-          <span className="ui-menu-label">{label}</span>
-          {glyphs &&
-            (look === "caps" ? (
-              <KeyHint keys={glyphs.join("")} className="ui-menu-shortcut acpmux-send-menu-caps" aria-hidden="true" />
-            ) : (
-              <span className="ui-menu-shortcut" aria-hidden="true">
-                <KeyHint keys={glyphs.join("")} />
-              </span>
-            ))}
-        </>
-      ),
-      onSelect: () => onChoose(choice),
-    };
-  });
-  const model = contextDescription(
-    choices.map((choice) => ({
+  const toggleLabel = t(COMPOSER_LABELS.queueFollowUpsOnReturn);
+  const showToggle = choices.length > 0 && followUpToggle !== undefined;
+  const items: ContextMenuItem[] = [
+    ...choices.map((choice) => {
+      const label = t(SEND_LABELS[choice]);
+      const glyphs = SEND_KEYS[choice]?.glyphs;
+      return {
+        id: choice,
+        ariaLabel: label,
+        ...(look === "icons" ? { icon: <Icon name={SEND_ICONS[choice]} size={14} /> } : {}),
+        label: (
+          <>
+            <span className="ui-menu-label">{label}</span>
+            {glyphs &&
+              (look === "caps" ? (
+                <KeyHint keys={glyphs.join("")} className="ui-menu-shortcut acpmux-send-menu-caps" aria-hidden="true" />
+              ) : (
+                <span className="ui-menu-shortcut" aria-hidden="true">
+                  <KeyHint keys={glyphs.join("")} />
+                </span>
+              ))}
+          </>
+        ),
+        onSelect: () => onChoose(choice),
+      };
+    }),
+    ...(showToggle
+      ? [
+          {
+            id: "queueFollowUpsOnReturn",
+            label: toggleLabel,
+            checked: followUpToggle.checked,
+            separatorBefore: true,
+            onSelect: followUpToggle.onToggle,
+          },
+        ]
+      : []),
+  ];
+  const model = contextDescription([
+    ...choices.map((choice) => ({
       id: choice,
       label: t(SEND_LABELS[choice]),
       shortcut: SEND_KEYS[choice]?.glyphs.join(""),
       ...(look === "icons" ? { icon: SEND_ICONS[choice] } : {}),
     })),
-  );
+    ...(showToggle
+      ? [
+          {
+            id: "queueFollowUpsOnReturn",
+            label: toggleLabel,
+            checked: followUpToggle.checked,
+            separatorBefore: true,
+          },
+        ]
+      : []),
+  ]);
   const onPointerDown = (event: PointerEvent<Element>) => {
     pressed.current = false;
     stopTimer();

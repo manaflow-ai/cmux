@@ -141,3 +141,23 @@ test("composer vim keys are opt-in and off by default", () => {
   expect(readComposerSettings({ composerVimKeys: true }).composerVimKeys).toBe(true);
   expect(readComposerSettings({ composerVimKeys: "true" }).composerVimKeys).toBe(false);
 });
+
+test("followUpMode defaults to steer and setFollowUpMode applies at once and calls the host", async () => {
+  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const writes: string[] = [];
+  expect(DEFAULT_COMPOSER.followUpMode).toBe("steer");
+  expect(readComposerSettings({}).followUpMode).toBe("steer");
+  expect(readComposerSettings({ followUpMode: "queue" }).followUpMode).toBe("queue");
+  expect(readComposerSettings({ followUpMode: "other" }).followUpMode).toBe("steer");
+  settings.registerFollowUpModeHost((mode) => writes.push(mode));
+  try {
+    settings.setFollowUpMode("queue");
+    expect(settings.composerSettingsSnapshot().followUpMode).toBe("queue");
+    settings.setFollowUpMode("steer");
+    expect(settings.composerSettingsSnapshot().followUpMode).toBe("steer");
+    expect(writes).toEqual(["queue", "steer"]);
+  } finally {
+    settings.registerFollowUpModeHost(undefined);
+    settings.setComposerSettings(DEFAULT_COMPOSER);
+  }
+});

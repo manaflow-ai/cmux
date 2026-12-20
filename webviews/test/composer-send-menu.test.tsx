@@ -19,9 +19,11 @@ import { importWithDom } from "./support/importWithDom";
 
 const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { LONG_PRESS_MS } = await importWithDom(() => import("../src/agent-session/acpmux/composer/SendMenu"));
-const { SEND_KEYS, sendChoiceForKey } = await importWithDom(
+const { SEND_KEYS, sendChoiceForKey, sendMenuChoices } = await importWithDom(
   () => import("../src/agent-session/acpmux/composer/sendMenuModel"),
 );
+const { composerSettingsSnapshot, DEFAULT_COMPOSER, registerFollowUpModeHost, setComposerSettings } =
+  await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -83,6 +85,8 @@ afterEach(() => {
   root = undefined;
   host.replaceChildren();
   document.body.querySelectorAll(".ui-context-menu-backdrop").forEach((node) => node.remove());
+  registerFollowUpModeHost(undefined);
+  setComposerSettings({ followUpMode: DEFAULT_COMPOSER.followUpMode });
 });
 
 afterAll(async () => {
@@ -369,13 +373,16 @@ test("the menu's keys are Return forms the app leaves to the composer, read back
     const modifiers = [...(meta ? ["cmd"] : []), ...(alt ? ["opt"] : [])].sort().join("+");
     expect(textInput).toContain(`${modifiers}|\r`);
     expect(
-      sendChoiceForKey({
-        key: "Enter",
-        metaKey: meta,
-        altKey: alt,
-        shiftKey: false,
-        ctrlKey: false,
-      }),
+      sendChoiceForKey(
+        {
+          key: "Enter",
+          metaKey: meta,
+          altKey: alt,
+          shiftKey: false,
+          ctrlKey: false,
+        },
+        choice === "steer" ? "queue" : "steer",
+      ),
     ).toBe(choice);
   }
   // Shift-Return and Option-Return add a line; neither sends.
@@ -397,4 +404,194 @@ test("the menu's keys are Return forms the app leaves to the composer, read back
       ctrlKey: false,
     }),
   ).toBe(undefined);
+});
+
+const checkboxRows = () =>
+  [...(menu()?.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]') ?? [])].map((item) => ({
+    label: item.getAttribute("aria-label"),
+    checked: item.getAttribute("aria-checked"),
+  }));
+const checkboxRow = (label: string) =>
+  [...(menu()?.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]') ?? [])].find(
+    (item) => item.getAttribute("aria-label") === label,
+  )!;
+
+test("in queue mode while a turn runs, Send menu offers Steer Now ⌘↩ and checked Queue Follow-Ups on Return", async () => {
+  setComposerSettings({ followUpMode: "queue" });
+  const { send, sent } = await composer(working(), "Steer this in");
+  await rightClick(send());
+  expect(rows()).toEqual([
+    { label: "Send", key: "↩" },
+    { label: "Steer Now", key: "⌘↩" },
+    { label: "Send in Side Chat", key: undefined },
+  ]);
+  expect(menu()?.querySelector("hr.ui-separator")).not.toBeNull();
+  expect(checkboxRows()).toEqual([{ label: "Queue Follow-Ups on Return", checked: "true" }]);
+
+  await act(async () => row("Steer Now").click());
+  expect(sent).toEqual([{ text: "Steer this in", steer: true }]);
+  expect(menu()).toBeNull();
+});
+
+test("in queue mode while a turn runs, Send in the Send menu queues behind the turn", async () => {
+  setComposerSettings({ followUpMode: "queue" });
+  const { send, sent } = await composer(working(), "Hold until later");
+  await rightClick(send());
+  await act(async () => row("Send").click());
+  expect(sent).toEqual([{ text: "Hold until later", steer: false }]);
+});
+
+test("toggling Queue Follow-Ups on Return from Send menu persists via host and flips Queue for Later <-> Steer Now", async () => {
+  const writes: string[] = [];
+  registerFollowUpModeHost((mode) => void writes.push(mode));
+  const { send } = await composer(working(), "Check retry path");
+  await rightClick(send());
+  expect(rows()).toEqual([
+    { label: "Send", key: "↩" },
+    { label: "Queue for Later", key: "⌘↩" },
+    { label: "Send in Side Chat", key: undefined },
+  ]);
+  expect(checkboxRows()).toEqual([{ label: "Queue Follow-Ups on Return", checked: "false" }]);
+
+  await act(async () => checkboxRow("Queue Follow-Ups on Return").click());
+  expect(writes).toEqual(["queue"]);
+  expect(composerSettingsSnapshot().followUpMode).toBe("queue");
+  expect(menu()).toBeNull();
+
+  await rightClick(send());
+  expect(rows()).toEqual([
+    { label: "Send", key: "↩" },
+    { label: "Steer Now", key: "⌘↩" },
+    { label: "Send in Side Chat", key: undefined },
+  ]);
+  expect(checkboxRows()).toEqual([{ label: "Queue Follow-Ups on Return", checked: "true" }]);
+
+  await act(async () => checkboxRow("Queue Follow-Ups on Return").click());
+  expect(writes).toEqual(["queue", "steer"]);
+  expect(composerSettingsSnapshot().followUpMode).toBe("steer");
+});
+
+test("idle chat and non-steering agent omit Queue Follow-Ups on Return from Send menu", async () => {
+  const idleView = await composer(idle(), "Add retries");
+  await rightClick(idleView.send());
+  expect(checkboxRows()).toEqual([]);
+  act(() => root?.unmount());
+  root = undefined;
+
+  const base = working();
+  const nonSteering: AcpmuxSnapshot = {
+    ...base,
+    summary: { ...base.summary!, steering: false },
+  };
+  const nonSteeringView = await composer(nonSteering, "Cannot steer");
+  await rightClick(nonSteeringView.send());
+  expect(rows().map((each) => each.label)).toEqual(["Send", "Send in Side Chat"]);
+  expect(checkboxRows()).toEqual([]);
+});
+
+test("composer right-click menu toggles Queue Follow-Ups on Return and omits it on non-steering agents", async () => {
+  const writes: string[] = [];
+  registerFollowUpModeHost((mode) => void writes.push(mode));
+  const { field } = await composer(working(), "Draft");
+  await rightClick(field);
+  expect(checkboxRows()).toEqual([
+    { label: "Scroll to Bottom When I Send", checked: "true" },
+    { label: "Queue Follow-Ups on Return", checked: "false" },
+  ]);
+
+  await act(async () => checkboxRow("Queue Follow-Ups on Return").click());
+  expect(writes).toEqual(["queue"]);
+  expect(composerSettingsSnapshot().followUpMode).toBe("queue");
+
+  await rightClick(field);
+  expect(checkboxRows()).toEqual([
+    { label: "Scroll to Bottom When I Send", checked: "true" },
+    { label: "Queue Follow-Ups on Return", checked: "true" },
+  ]);
+
+  act(() => root?.unmount());
+  root = undefined;
+  const base = working();
+  const nonSteering: AcpmuxSnapshot = {
+    ...base,
+    summary: { ...base.summary!, steering: false },
+  };
+  const nonSteeringView = await composer(nonSteering, "Draft");
+  await rightClick(nonSteeringView.field);
+  expect(checkboxRows()).toEqual([{ label: "Scroll to Bottom When I Send", checked: "true" }]);
+});
+
+test("SendMenu native popup model includes separator and checked Queue Follow-Ups on Return row", async () => {
+  const { SendMenu } = await import("../src/agent-session/acpmux/composer/SendMenu");
+  const { UiProvider } = await import("../src/ui/UiProvider");
+  const { createRoot } = await import("react-dom/client");
+  const opened: { rows: { id: string; kind: string; label: string; checked?: boolean; shortcut?: string }[] }[] = [];
+  let toggled = 0;
+  let emit: ((event: { type: "pick"; popupId: string; revision: number; id: string }) => void) | undefined;
+  const popupHost = {
+    open(model: {
+      id: string;
+      revision: number;
+      rows: { id: string; kind: string; label: string; checked?: boolean; shortcut?: string }[];
+    }) {
+      opened.push(model);
+      return Promise.resolve({ opened: true, revision: model.revision });
+    },
+    update() {
+      return Promise.resolve({ opened: true, revision: 1 });
+    },
+    close() {
+      return Promise.resolve();
+    },
+    subscribe(listener: (event: { type: "pick"; popupId: string; revision: number; id: string }) => void) {
+      emit = listener;
+      return () => {
+        emit = undefined;
+      };
+    },
+  };
+  root ??= createRoot(host);
+  await act(async () =>
+    root!.render(
+      <UiProvider popupHost={popupHost}>
+        <SendMenu
+          choices={sendMenuChoices({ draft: true, sendSteers: false, sendQueues: true, side: true })}
+          onChoose={() => {}}
+          followUpToggle={{ checked: true, onToggle: () => void (toggled += 1) }}
+        >
+          <button type="button" className="acpmux-send">
+            Send
+          </button>
+        </SendMenu>
+      </UiProvider>,
+    ),
+  );
+  await rightClick(host.querySelector<HTMLButtonElement>("button.acpmux-send")!);
+  expect(opened).toHaveLength(1);
+  const nativeRows = opened[0]!.rows;
+  expect(
+    nativeRows.map((each) => ({
+      id: each.id,
+      kind: each.kind,
+      label: each.label,
+      checked: each.checked,
+      shortcut: each.shortcut,
+    })),
+  ).toEqual([
+    { id: "send", kind: "action", label: "Send", checked: undefined, shortcut: "↩" },
+    { id: "steer", kind: "action", label: "Steer Now", checked: undefined, shortcut: "⌘↩" },
+    { id: "side", kind: "action", label: "Send in Side Chat", checked: undefined, shortcut: undefined },
+    expect.objectContaining({ kind: "separator", label: "" }),
+    {
+      id: "queueFollowUpsOnReturn",
+      kind: "action",
+      label: "Queue Follow-Ups on Return",
+      checked: true,
+      shortcut: undefined,
+    },
+  ]);
+  await act(async () => {
+    emit?.({ type: "pick", popupId: (opened[0] as { id: string }).id, revision: 1, id: "queueFollowUpsOnReturn" });
+  });
+  expect(toggled).toBe(1);
 });
