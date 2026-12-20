@@ -232,7 +232,7 @@ describe("editors", () => {
     expect(artwork[0]).toEqual([artwork[1]![0], artwork[2]![0]]);
     const selected = () => icons.filter((icon) => icon.checked).map((icon) => icon.value);
     expect(selected()).toEqual(["automatic"]);
-    const changes = [];
+    const changes: { key: string; value: string }[] = [];
     for (const value of ["dark", "light", "stable", "debug", "nightly", "rc", "automatic"]) {
       await click(icons.find((icon) => icon.value === value)!);
       changes.push({ key: "app.appIcon", value });

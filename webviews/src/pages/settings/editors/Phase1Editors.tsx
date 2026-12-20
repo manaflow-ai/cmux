@@ -167,6 +167,7 @@ export function AppIconEditor({ row, value, disabled, labelId }: EditorProps) {
             className="crafted-sr-radio"
             type="radio"
             name={labelId}
+            aria-label={option.label}
             value={option.value}
             checked={selected === option.value}
             disabled={disabled}
