@@ -188,4 +188,29 @@ import Testing
         #expect(strip.newTabMenuButton.frame.minX == strip.newTabButton.frame.maxX)
         #expect(strip.newTabMenuButton.alphaValue == 0, "rightmost chevron stays hidden until + is hovered")
     }
+
+    @Test func midThresholdPaneWidthsNeverLeaveHalfwayButtonsAndKeepMinimumWidth() {
+        let view = toolbar(), floor: CGFloat = 300
+        let side = PaneToolbarHeaderGlyph.side
+        let fullInkAlpha = Palette.textSecondary.alphaComponent
+
+        // Sweep narrowing then widening across every mid-threshold width between full row and ellipsis-only.
+        for width in Array(stride(from: CGFloat(520), through: 300, by: -3))
+            + Array(stride(from: CGFloat(300), through: 520, by: 3))
+        {
+            let cap = PaneToolbarView.cap(width: width, tabsFloor: floor, keep: view.unfoldableWidth)
+            let fitted = view.tabRowWidth(fitting: cap)
+            #expect(fitted <= cap + 0.01, "toolbar never forces pane wider than cap at \(width) pt")
+            view.frame.size.width = fitted
+            view.layoutSubtreeIfNeeded()
+            for button in view.nativeButtons where !button.isHidden {
+                #expect(abs(button.frame.width - side) < 0.01, "visible button must be 100% full width at \(width) pt")
+                #expect(button.alphaValue == 1.0, "visible button must have full alpha at \(width) pt")
+                let tintAlpha = button.contentTintColor?.alphaComponent ?? 0
+                #expect(abs(tintAlpha - fullInkAlpha) < 0.01, "visible button must have full ink alpha at \(width) pt")
+            }
+        }
+        // Minimum unfoldable width is strictly unchanged (only the ellipsis button + trailing gap).
+        #expect(abs(view.unfoldableWidth - (side + PaneToolbarView.trailingGap)) < 0.01)
+    }
 }
