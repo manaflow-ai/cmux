@@ -21,10 +21,18 @@ public final class MockMacLink: MacLink, @unchecked Sendable {
     public struct Shape: Sendable {
         public var roundTrip: Duration
         public var bytesPerSecond: Double
+        /// Frames of at most this many bytes, each landing as its bytes have crossed, as the link
+        /// writes a message (cmux-mobile-link `DATA_CHUNK`, 16 KiB: ``linkFrameBytes``). Nil: each
+        /// reply lands whole once all of it has crossed, so a long one is silent until then.
+        public var partBytes: Int?
 
-        public init(roundTrip: Duration, bytesPerSecond: Double) {
+        /// The link's data frame (cmux-mobile-link `DATA_CHUNK`).
+        public static let linkFrameBytes = 16 * 1024
+
+        public init(roundTrip: Duration, bytesPerSecond: Double, partBytes: Int? = nil) {
             self.roundTrip = roundTrip
             self.bytesPerSecond = bytesPerSecond
+            self.partBytes = partBytes
         }
     }
 
@@ -91,12 +99,20 @@ final class MockWire: @unchecked Sendable {
         lock.withLock {
             let start = max(clock.now + shape.roundTrip, freeAt)
             freeAt = start + crossing
-            let arrives = freeAt
+            // Each part with the instant its last byte has crossed (one part: the whole reply).
+            let size = max(1, shape.partBytes ?? reply.count)
+            let rate = shape.bytesPerSecond
+            let parts = stride(from: 0, to: max(reply.count, 1), by: size).map { from in
+                let to = min(from + size, reply.count)
+                return (reply.subdata(in: from ..< to), start + .seconds(Double(to) / rate))
+            }
             let before = last
             last = Task {
                 await before?.value
-                try? await clock.sleep(until: arrives) // test transport: the link's own latency, not a synchronization
-                yield(reply)
+                for (part, arrives) in parts {
+                    try? await clock.sleep(until: arrives) // test transport: the link's own latency, not a synchronization
+                    yield(part)
+                }
             }
         }
     }

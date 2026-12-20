@@ -348,8 +348,8 @@ public actor AcpmuxConnection {
     }
 
     private var frames = MessageJoiner()
-    /// Replies the Mac sent on this channel so far, counting each 256 KiB part of a large message
-    /// on its way. Notifications are not counted: the Mac's event fan-out keeps sending them while
+    /// Replies the Mac sent on this channel so far, counting each full-size frame of a large message
+    /// on its way (16 KiB on today's link, 256 KiB from older Macs: ``MessageJoiner``). Notifications are not counted: the Mac's event fan-out keeps sending them while
     /// its request handling for this channel is wedged, so they say nothing about whether a read
     /// will be answered. A read waiting while this moves is queued behind other replies on a live
     /// channel, not on a dead one (`AcpmuxHub+Steady.swift`).

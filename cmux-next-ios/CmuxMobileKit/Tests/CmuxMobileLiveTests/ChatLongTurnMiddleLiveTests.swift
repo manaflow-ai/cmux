@@ -171,7 +171,13 @@ import Testing
     }()
 
     /// The shape a test runs at: the run's asked one, else the test's own.
-    static func wire(_ own: MockMacLink.Shape?) -> MockMacLink.Shape? { askedWire ?? own }
+    /// The run's link, else the test's own, in the link's own frames (``MockMacLink/Shape/partBytes``):
+    /// a long reply delivers as it crosses, as in the app, never silent until its last byte.
+    static func wire(_ own: MockMacLink.Shape?) -> MockMacLink.Shape? {
+        guard var shape = askedWire ?? own else { return nil }
+        shape.partBytes = shape.partBytes ?? MockMacLink.Shape.linkFrameBytes
+        return shape
+    }
 
     static var wireLabel: String {
         guard let asked = askedWire else { return "test's own" }
