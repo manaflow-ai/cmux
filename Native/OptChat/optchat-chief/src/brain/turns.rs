@@ -1066,13 +1066,18 @@ impl Brain {
             self.interrupt.clear();
         }
         let side = self.turn_side();
-        let (skip, inputs) = self.live_inputs(side.as_deref());
-        let take = inputs.count();
-        if take == 0 {
-            return Vec::new();
+        // The native model runs immediately after this single mailbox read.
+        // Include later corrections across report gaps before it acts.
+        let mut items = Vec::new();
+        loop {
+            let (skip, inputs) = self.live_inputs(side.as_deref());
+            let take = inputs.count();
+            if take == 0 {
+                break;
+            }
+            items.extend(self.queue.drain(skip..skip + take));
         }
-        let items: Vec<Queued> = self.queue.drain(skip..skip + take).collect();
-        if !self.log_delivered(&items) {
+        if items.is_empty() || !self.log_delivered(&items) {
             return Vec::new();
         }
         let images: Vec<super::images::TurnImage> = items
