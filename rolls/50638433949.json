@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50638433949",
+  "recorded_at": "2026-12-20T14:49:05Z",
+  "reason": "cmux-tui a32da8e0ec81 changes the image's cmux-tui (pinned b52aafe95c8e)",
+  "dry_run": false,
+  "cmux_tui": "a32da8e0ec810c11aeb23dd5b5c308d7fe90bf70",
+  "fixes": [
+    {
+      "sha": "87275c022ac137fb028a47f4b2c7854eb00a36be",
+      "mergedAt": "2026-12-20T14:28:34+00:00",
+      "subject": "Workspace command exit feedback (#87109)"
+    },
+    {
+      "sha": "d9831583faecf5aac16554d81848a2471a66357c",
+      "mergedAt": "2026-12-20T05:56:41-08:00",
+      "subject": "Keep Chief workspace tools and Cloud calls on the owning app after a restart (#87046)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T14:49:05Z",
+    "snapshot_id": "sh-201d63ddf4bb49d3a65c101e3e18e9f3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50638433949): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "014507a523fb92419286700263d757b33a889ebb",
+    "image": "cloud-native-auto-a32da8e0-50638433949-1",
+    "revision": "ci-50638433949-1",
+    "at": "2026-12-20T14:49:05Z"
+  },
+  "rolled_back": false
+}
