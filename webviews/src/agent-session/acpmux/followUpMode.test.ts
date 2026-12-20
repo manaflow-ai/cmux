@@ -22,7 +22,7 @@ function factsOf(s: Situation): FollowUpFacts {
   return { returnSteers: steers, steersAlways: steers && !s.queueing, steersUnseen: !s.working && s.agentSteers };
 }
 
-const KEYS: SendKey[] = ["return", "commandReturn", "menuQueue", "quickOpen"];
+const KEYS: SendKey[] = ["return", "commandReturn", "menuQueue", "menuSteer", "quickOpen"];
 const MODES: FollowUpMode[] = ["steer", "queue"];
 const bools = [false, true];
 const situations: Situation[] = bools.flatMap((working) =>
@@ -43,6 +43,8 @@ function expected(key: SendKey, mode: FollowUpMode, s: Situation): "steer" | "qu
       return mode === "steer" ? "steer" : "queue";
     case "commandReturn":
       return mode === "steer" ? "queue" : "steer";
+    case "menuSteer":
+      return "steer";
     case "menuQueue":
     case "quickOpen":
       return "queue";
@@ -244,4 +246,13 @@ test("streamingReply holds Return for after the turn so streaming text is never 
     streamingReply: true,
   };
   expect(followUpSteers("return", "steer", emptyDraftStreaming)).toBe(false);
+});
+
+test("menuSteer steers into a running turn (same as ⌘Return in queue mode) and respects non-steering agents", () => {
+  const running: FollowUpFacts = { returnSteers: true, steersAlways: false, steersUnseen: false };
+  expect(followUpSteers("menuSteer", "queue", running)).toBe(true);
+  expect(followUpSteers("menuSteer", "queue", { ...running, queuedAhead: true })).toBe(true);
+  expect(followUpSteers("menuSteer", "queue", { ...running, streamingReply: true })).toBe(true);
+  const noSteer: FollowUpFacts = { returnSteers: false, steersAlways: false, steersUnseen: false };
+  expect(followUpSteers("menuSteer", "queue", noSteer)).toBe(false);
 });

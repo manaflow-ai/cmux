@@ -150,6 +150,13 @@ pub(super) fn publish_local_exit_if_ready(surface: &Arc<Surface>) {
     {
         return;
     }
+    // A local or holder PTY has already published its final frame at EOF.
+    // Let a later viewer replay that frame just like a hosted exit. A lost
+    // host has no confirmed final screen and must still refuse attachment.
+    if matches!(surface.terminal_end(), Some(TerminalEnd::ProcessEnded(_))) {
+        pty.host_connection_state
+            .store(TerminalHostConnectionState::Exited as u8, Ordering::Release);
+    }
     pty.dead.store(true, Ordering::Release);
     // A dead stream is never resumed: its ring goes with the shell, not the tab.
     pty.snapshot_position.ring.release();

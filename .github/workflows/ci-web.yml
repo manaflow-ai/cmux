@@ -472,8 +472,9 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.sha || '' }}
-          # Typecheck and relay catalog validation read web/ and the shared
-          # relay catalog files. Keep every lockfile in the shared Bun cache key.
+          # Typecheck and relay catalog validation read web/, the shared relay
+          # catalog files, and cross-directory TS modules imported by web/tests/.
+          # Keep every lockfile in the shared Bun cache key.
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -483,6 +484,9 @@ jobs:
             /web/
             /config/iroh/managed-relay-catalog.json
             /workers/presence/src/generated/managedRelayCatalog.ts
+            /workers/presence/src/routePrivacy.ts
+            /workers/cmux-vm/src/egress-allowlist.ts
+            /images/cmux-vm/auto-roll.ts
             /webviews/bun.lock
             /cmux-tui/frontends/web/bun.lock
             /scripts/react-doctor/bun.lock
@@ -641,21 +645,46 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
           persist-credentials: false
           # Typecheck runs protocol codegen, string catalog postinstall, and vp/tsc
-          # under webviews/. Keep every lockfile in the shared Bun cache key.
+          # under webviews/, via fast_gate_webviews_checks.py (which imports
+          # /scripts/web_lint_prepush.py). Keep /.gitignore (so vp/oxlint skips
+          # node_modules/), all cross-directory imports, and every lockfile in the
+          # shared Bun cache key.
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitignore
             /.gitmodules
             /.github/actions/
             /.node-version
             /scripts/ci/
+            /scripts/web_lint_prepush.py
             /webviews/
             /schemas/
+            /config/vite-plus/
+            /clients/ts/cloud/src/generated.ts
+            /Resources/markdown-viewer/
+            /web/data/model-catalog/
+            /web/services/upstreamError.ts
+            /examples/gallery/gallery.json
+            /examples/setups/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json
+            /Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/
+            /first-party-apps/widget-calendar/preview/scenes.json
+            /first-party-apps/widget-projects/preview/scenes.json
+            /first-party-apps/widget-weather/preview/scenes.json
+            /design/icons/neko-candidates/
             /release-notes/next/highlights/
             /cmux-tui/rust-toolchain.toml
+            /cmux-tui/spec/page-router.json
             /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
+            /cmux-tui/crates/acpmux/src/agent_text_cases.json
+            /cmux-tui/crates/acpmux/src/tool_mention_cases.json
+            /cmux-tui/crates/acpmux-book/src/translate/fixtures/
+            /cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json
             /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/crates/cmux-motion/tests/cases/turn_presence.json
+            /cmux-tui/crates/cmux-tui/tests/fixtures/home-inbox-cloud-cases.json
             /web/bun.lock
             /cmux-tui/frontends/web/bun.lock
             /scripts/react-doctor/bun.lock
@@ -928,6 +957,15 @@ jobs:
             !/design/
             !/experiments/
             /webviews/bun.lock
+            /webviews/src/pages/certificate/styles.css
+            /cmux-next-ios/.gitignore
+            /docs/assets/main-first-image.png
+            /docs/configuration.md
+            /docs/chief-setup-prompts.md
+            /docs/cmux-next/guide/
+            /docs/cmux-next/start.md
+            /plans/cmux-next/action-surfaces.json
+            /plans/cmux-next/docs-DESIGN.md
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"

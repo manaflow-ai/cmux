@@ -54,9 +54,11 @@ Usage: check-native-scroll-edges.py [--strict] [repo-root]
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 SCOPES = (
@@ -107,6 +109,7 @@ FADE_STEM = re.compile(
 )
 _FADE_SUBSTRS = ("fade", "scrim", "veil")
 _ANY_SUBSTRS = ("fade", "scrim", "veil", "gradient", "edgeeffect", "safeareainset")
+_ANY_SUBSTRS_B = tuple(s.encode("ascii") for s in _ANY_SUBSTRS)
 
 
 def code_lines(text: str) -> list[str]:
@@ -197,19 +200,62 @@ def load_baseline(root: Path) -> dict[tuple[str, str], int]:
     return rows
 
 
+def _scan_scroll_edges_chunk(
+    task: tuple[str, list[str]],
+) -> list[tuple[str, list[tuple[str, int, str]]]]:
+    root_str, rels = task
+    out: list[tuple[str, list[tuple[str, int, str]]]] = []
+    join = os.path.join
+    needles_b = _ANY_SUBSTRS_B
+    for rel in rels:
+        try:
+            with open(join(root_str, rel), "rb") as handle:
+                raw_b = handle.read()
+        except OSError:
+            continue
+        low_b = raw_b.lower()
+        if not any(s in low_b for s in needles_b):
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found = findings_for(rel, text)
+        if found:
+            out.append((rel, found))
+    return out
+
+
 def check(root: Path, files: list[str] | None = None, strict: bool = False) -> list[str]:
     """Failure lines; empty when clean. STRICT judges rows whose file the tree lacks (CI's whole tree)."""
     files = tracked_swift(root) if files is None else files
     baseline = load_baseline(root)
     counts: dict[tuple[str, str], int] = {}
     failures: list[str] = []
-    for rel in files:
+    root_str = str(root)
+    scanned: list[tuple[str, list[tuple[str, int, str]]]] = []
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(files) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_scroll_edges_chunk", None) is _scan_scroll_edges_chunk
+    ):
         try:
-            text = (root / rel).read_text(errors="replace")
-        except OSError:
-            continue
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(128, (len(files) + workers * 2 - 1) // (workers * 2))
+            chunks = [(root_str, files[i:i + chunk_size]) for i in range(0, len(files), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for batch in pool.map(_scan_scroll_edges_chunk, chunks):
+                    scanned.extend(batch)
+        except (OSError, ValueError):
+            scanned = _scan_scroll_edges_chunk((root_str, files))
+    else:
+        scanned = _scan_scroll_edges_chunk((root_str, files))
+    for rel, file_findings in scanned:
         by_rule: dict[str, list[tuple[int, str]]] = {}
-        for rule, line, detail in findings_for(rel, text):
+        for rule, line, detail in file_findings:
             by_rule.setdefault(rule, []).append((line, detail))
         for rule, hits in by_rule.items():
             allowed = baseline.get((rel, rule), 0)

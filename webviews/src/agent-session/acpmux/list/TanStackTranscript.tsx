@@ -110,6 +110,7 @@ import {
   captureCommittedRows,
   capturePreCommitAnchor,
   computeRelativeAnchorTarget,
+  resolvePreCommitCandidate,
 } from "./prependAnchor";
 import { ReservePlanner } from "./reservePlanner";
 import { useListArrivals } from "./useListArrivals";
@@ -671,6 +672,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const preCommitVirtualizerDeltaRef = useRef(0);
   const prevHoldOffsetRef = useRef(0);
   const topInsetRef = useRef(topInset);
+  const contentStartRef = useRef(topInset + THREAD_TOP);
   const readTurnEnd = useCallback((before: TurnRows, next: TurnRows) => {
     const el = scroller.current;
     const virtualizerDelta = preCommitVirtualizerDeltaRef.current;
@@ -685,14 +687,21 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       !draggingThumbRef.current &&
       !activeGlideRef.current &&
       !pendingRailJumpRef.current &&
-      committedRowsRef.current.length > 0
+      (committedRowsRef.current.length > 0 || placedLayoutRef.current.geometry.count > 0)
     ) {
+      const placed = placedLayoutRef.current;
+      const fallback =
+        placed.geometry.count === before.rows.length
+          ? { rows: before.rows, geometry: placed.geometry, contentStart: contentStartRef.current }
+          : undefined;
       preCommitAnchorRef.current = capturePreCommitAnchor(
         before.sessionId,
         el.scrollTop,
         topInsetRef.current,
         committedRowsRef.current,
         virtualizerDelta,
+        el.clientHeight,
+        fallback,
       );
     } else {
       preCommitAnchorRef.current = null;
@@ -720,6 +729,47 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const behindRef = useRef(false);
   const [reservePlanner] = useState(() => new ReservePlanner());
   const [reserveTick, setReserveTick] = useState(0);
+  const cancelReserveSettleRef = useRef<(() => void) | undefined>(undefined);
+  const markReserveScrolling = useCallback(() => {
+    reservePlanner.setScrolling(true);
+    cancelReserveSettleRef.current?.();
+    cancelReserveSettleRef.current = undefined;
+    const waitForRest = () => {
+      const node = scroller.current;
+      if (node && userScrollIntent(node).isHeld()) {
+        cancelReserveSettleRef.current = userScrollIntent(node).subscribeQuiet(() => {
+          cancelReserveSettleRef.current = undefined;
+          const quietNow = pageScrollQuiet();
+          if (quietNow?.scrolling()) {
+            cancelReserveSettleRef.current = quietNow.afterScroll(waitForRest);
+            return;
+          }
+          if (reservePlanner.setScrolling(false)) setReserveTick((t) => t + 1);
+        });
+        return;
+      }
+      const quietNow = pageScrollQuiet();
+      if (quietNow?.scrolling()) {
+        cancelReserveSettleRef.current = quietNow.afterScroll(waitForRest);
+        return;
+      }
+      cancelReserveSettleRef.current = undefined;
+      if (reservePlanner.setScrolling(false)) setReserveTick((t) => t + 1);
+    };
+    const quiet = pageScrollQuiet();
+    if (quiet) {
+      cancelReserveSettleRef.current = quiet.afterScroll(waitForRest);
+    } else {
+      waitForRest();
+    }
+  }, [reservePlanner]);
+  useEffect(
+    () => () => {
+      cancelReserveSettleRef.current?.();
+      cancelReserveSettleRef.current = undefined;
+    },
+    [],
+  );
   // Both `undefined` (parked New Tab) and `""` (harnessSwitch placeholder summary before session/new
   // resolves) represent the same sessionless starting chat.
   const sessionKey = sessionId ?? "";
@@ -1257,6 +1307,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     holdOffsetRef.current = holdOffset;
     boxHeightRef.current = box.height;
     topInsetRef.current = topInset;
+    contentStartRef.current = contentStart;
   });
 
   const captureReadingAnchorFromLayout = useCallback(
@@ -1843,6 +1894,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     cancelAnimationFrame(pendingScrollSyncRafRef.current);
     pendingScrollSyncRafRef.current = 0;
     olderAsk.reset();
+    cancelReserveSettleRef.current?.();
+    cancelReserveSettleRef.current = undefined;
     reservePlanner.reset(frameKey);
     pinnedAnchorRef.current = null;
     readingAnchorRef.current = null;
@@ -2213,15 +2266,22 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
             nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, item.start - holdOffset - pinned.screenY));
           }
         }
-      } else if (preCommit && preCommit.sessionId === sessionId) {
-        const anchorIdx = rowIndexOf(rows, preCommit.rowId);
-        if (anchorIdx !== undefined) {
+      } else {
+        let resolvedPreCommit = false;
+        if (preCommit && preCommit.sessionId === sessionId) {
           const measurements = virtualApi.getMeasurements();
-          const item = anchorIdx < measurements.length ? measurements[anchorIdx] : undefined;
-          if (item) {
+          const resolved = resolvePreCommitCandidate(preCommit, rows, rowIndexOf, (idx) =>
+            idx < measurements.length ? measurements[idx]!.start - holdOffset : undefined,
+          );
+          if (resolved) {
+            resolvedPreCommit = true;
             nextTop = computeRelativeAnchorTarget({
-              snapshot: preCommit,
-              postCommitStart: item.start - holdOffset,
+              snapshot: {
+                ...preCommit,
+                rowId: resolved.rowId,
+                preCommitStart: resolved.preCommitStart,
+              },
+              postCommitStart: resolved.postCommitStart,
               liveScrollTop: el.scrollTop,
               olderRoomPx: effectiveOlderFloor,
               ceiling,
@@ -2229,17 +2289,23 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
             });
           }
         }
-      } else if (olderChanged) {
-        const anchor = readingAnchorRef.current?.sessionId === sessionId ? readingAnchorRef.current : null;
-        const anchorIdx = anchor ? rowIndexOf(rows, anchor.rowId) : undefined;
-        if (anchor && anchorIdx !== undefined) {
-          const measurements = virtualApi.getMeasurements();
-          const item = anchorIdx < measurements.length ? measurements[anchorIdx] : undefined;
-          if (item) {
-            nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, item.start - holdOffset - anchor.screenY));
+        if (!resolvedPreCommit && olderChanged) {
+          const anchor = readingAnchorRef.current?.sessionId === sessionId ? readingAnchorRef.current : null;
+          const anchorIdx = anchor ? rowIndexOf(rows, anchor.rowId) : undefined;
+          if (anchor && anchorIdx !== undefined) {
+            const measurements = virtualApi.getMeasurements();
+            const item = anchorIdx < measurements.length ? measurements[anchorIdx] : undefined;
+            if (item) {
+              nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, item.start - holdOffset - anchor.screenY));
+            }
+          } else if (!edgeKeysChanged) {
+            nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, lastScrollTopRef.current + deltaOlder));
           }
-        } else if (!edgeKeysChanged) {
-          nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, lastScrollTopRef.current + deltaOlder));
+        }
+        // Even if all visible pre-commit candidates collapsed without `olderChanged`, never leave
+        // the viewport stranded inside the blank `olderRoom` spacer above `rows[0]`.
+        if (nextTop === undefined && effectiveOlderFloor > 0.5 && el.scrollTop < effectiveOlderFloor - 0.5) {
+          nextTop = Math.min(ceiling, effectiveOlderFloor);
         }
       }
       if (nextTop !== undefined && Math.abs(el.scrollTop - nextTop) > 0.5) {
@@ -2765,6 +2831,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (Math.abs(delta) > 0.5) olderAsk.scrolled(delta);
         noteReaderScroll();
         pageScrollQuiet()?.scrolled();
+        markReserveScrolling();
         // Keep wheel/momentum flings out of unloaded older/newer reserve space while letting a
         // scrollbar-thumb drag scrub freely across the full track.
         if (!draggingThumbRef.current && !userScrollIntent(el).isScrollbarDragging()) {
@@ -2892,6 +2959,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       captureReadingAnchorFromLayout,
       virtualApi,
       reservePlanner,
+      markReserveScrolling,
       writeProgrammaticScrollTop,
       scheduleVisibleReport,
       olderAsk,
@@ -3053,6 +3121,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       openAtSettleUntilRef.current = 0;
       adapter.noteMove(true);
       pageScrollQuiet()?.scrolled();
+      markReserveScrolling();
       const viewH = clientH > 0 ? clientH : lastClientSizeRef.current.h;
       if (px < 0) {
         scrollIntentDirRef.current = "up";
@@ -3209,7 +3278,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       removeUserScrollIntent();
       if (wheelGlideRef.current === glide) wheelGlideRef.current = undefined;
     };
-  }, [adapter, olderAsk, reservePlanner, virtualApi]);
+  }, [adapter, markReserveScrolling, olderAsk, reservePlanner, virtualApi]);
 
   useEffect(() => () => gutterReleaseRef.current?.(), [sessionId]);
   useEffect(() => () => stopReadingAloud(), [sessionId]);

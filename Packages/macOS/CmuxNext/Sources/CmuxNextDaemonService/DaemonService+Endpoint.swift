@@ -3,13 +3,15 @@ import Foundation
 import CmuxNextCompat
 
 /// The daemon's capabilities and its socket, for callers that open their own connection.
-extension DaemonService: DaemonServiceEndpoint {
+extension DaemonService: DaemonServiceEndpoint, DaemonRecoveryTarget, DaemonHealthTarget, AgentUpdateDaemonTarget {
     public var daemonConnectingMessage: String { RefusalStrings.daemonConnecting }
     public func describeFailure(_ error: any Error) -> String { RefusalStrings.describe(error) }
-
-    public func supports(_ capability: String) -> Bool {
-        store.supports(capability)
-    }
+    public var recoveryTarget: any DaemonRecovering { recovery }
+    public var isDaemonNotAnswering: Bool { recovery.daemonNotAnswering }
+    public var isPolicyBlocked: Bool { policyBlock.isBlocked }
+    public func setHoldsReplace(_ holds: @escaping @Sendable () -> Bool) { recovery.holdsReplace = holds }
+    public func retryRecoveryNow() { recovery.retryNow() }
+    public func supports(_ capability: String) -> Bool { store.supports(capability) }
 
     /// The socket for dedicated terminal attachments (re-read on reconnect).
     public func endpoint() async throws -> DaemonEndpoint {
