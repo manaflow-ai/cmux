@@ -195,6 +195,9 @@ async fn dropped_tool_blocks_interrupt(case: &str) {
 import sys,json
 for s in sys.stdin:
     req=json.loads(s)
+    if req.get("method")=="session/cancel":
+        print(json.dumps({"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}),flush=True)
+        continue
     if req.get("method")!="session/prompt":
         continue
     if req["id"]==1:
@@ -263,11 +266,26 @@ for s in sys.stdin:
         read_until(&link, &mut h, |e| chunk_text(e).as_deref() == Some("ready")).await;
         next = link.interrupt_text("s-dropped".into(), "new".into(), h, budget).await.unwrap();
     }
+    // A daemon reconnect preserves its host. Replacing the Linux host
+    // itself loses subreaper custody, even after a new prompt. Only a
+    // deliberate Stop can then cancel it. Check actual delivery too.
+    let lost_custody = cfg!(target_os = "linux") && case == "replacement";
+    if lost_custody {
+        assert!(!next, "a replacement cannot account for reparented work");
+        link.line(
+            json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s-dropped"}}),
+        )
+        .await
+        .unwrap();
+    } else {
+        assert!(next, "genuinely new prompt remained blocked in {case}");
+    }
+    let delivery = read_until(&link, &mut h, |e| is_response(e, 3)).await;
+    assert_eq!(delivery.iter().filter(|(_,e)|matches!(e,Entry::Tap{msg,..} if msg["method"]=="session/cancel" && msg.pointer("/params/_meta/acpmux/yieldedTurn").is_some()==!lost_custody)).count(),1);
     link.terminate(Duration::from_millis(500)).await.unwrap();
     read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
     wait_dead(lock).await;
     assert!(!first, "an interrupt crossed a discarded {case} line");
-    assert!(next, "genuinely new prompt remained blocked in {case}");
 }
 
 #[tokio::test]

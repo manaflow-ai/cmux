@@ -467,17 +467,7 @@ fn shared() -> &'static super::proc_table::Shared {
 
 /// A fresh reading of the whole table, from `ps`.
 fn read_table() -> Option<super::proc_table::Table> {
-    table_with("pid=,ppid=,pgid=,stat=,args=")
-}
-
-/// The live census reads real argv for the harness and its children. It needs
-/// only membership from the table. Never publish this shorter reading to idle.
-pub(crate) fn members_under(leader: u32) -> Option<Vec<Under>> {
-    table_with("pid=,ppid=,pgid=,stat=")?.under(leader, own_group())
-}
-
-fn table_with(fields: &str) -> Option<super::proc_table::Table> {
-    let (ok, out) = ps(fields)?;
+    let (ok, out) = ps("pid=,ppid=,pgid=,stat=,args=")?;
     // Output that is not text is not read as a whole census either.
     let out = String::from_utf8(out).ok().filter(|_| ok)?;
     super::proc_table::Table::parse(&out)

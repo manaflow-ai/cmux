@@ -405,6 +405,21 @@ pub fn own_tree(root: u32) -> Vec<u32> {
     imp::own_tree(root)
 }
 
+/// Direct children of one held process. Unlike scheduling a best-effort
+/// sample, an interrupt needs to distinguish an empty list from a failed
+/// or truncated read.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn held_children(parent: u32) -> Option<Vec<u32>> {
+    imp::held_children(parent)
+}
+
+/// The host launched the harness in its own group. A member can outlive
+/// its parent. Only query the group still led by this held process.
+#[cfg(target_os = "macos")]
+pub(crate) fn held_group(root: u32) -> Option<Vec<u32>> {
+    imp::held_group(root)
+}
+
 /// A Linux process's `/proc/<pid>/stat` fields after the command name (field 3 first).
 #[cfg(target_os = "linux")]
 pub fn stat_fields(pid: u32) -> Option<Vec<String>> {
@@ -585,6 +600,52 @@ mod imp {
     /// servers are a handful; the bound keeps a harness that forks a build from costing more.
     const TREE_MAX: usize = 64;
 
+    // libproc exposes the same kernel query for the held harness's direct
+    // children and its own group. Only those two filters are used. The raw
+    // byte count lets strict readers distinguish an error from zero results.
+    fn list_held(id: u32, group: bool, out: &mut [libc::pid_t]) -> Option<usize> {
+        const PROC_PGRP_ONLY: u32 = 2;
+        const PROC_PPID_ONLY: u32 = 6;
+        let pid = libc::pid_t::try_from(id).ok().filter(|p| *p > 1)?;
+        // SAFETY: getpgid reads the group of the single held process.
+        if group && unsafe { libc::getpgid(pid) } != pid {
+            return None;
+        }
+        let filter = if group { PROC_PGRP_ONLY } else { PROC_PPID_ONLY };
+        let bytes = libc::c_int::try_from(std::mem::size_of_val(out)).ok()?;
+        // SAFETY: the kernel fills at most bytes of the pid slice. The
+        // errno pointer belongs to this thread, with no intervening await.
+        let (n, error) = unsafe {
+            let errno = libc::__error();
+            let saved = *errno;
+            *errno = 0;
+            let n = libc::proc_listpids(filter, id, out.as_mut_ptr().cast(), bytes);
+            let error = *errno;
+            *errno = saved;
+            (n, error)
+        };
+        let n = usize::try_from(n).ok()?;
+        let width = std::mem::size_of::<libc::pid_t>();
+        (error == 0 && n.is_multiple_of(width) && n / width <= out.len()).then_some(n / width)
+    }
+
+    fn complete_list(id: u32, group: bool) -> Option<Vec<u32>> {
+        let mut ids = [0 as libc::pid_t; TREE_MAX + 1];
+        let n = list_held(id, group, &mut ids)?;
+        if n == ids.len() {
+            return None;
+        }
+        ids.get(..n)?.iter().map(|&pid| u32::try_from(pid).ok()).collect()
+    }
+
+    pub(super) fn held_children(parent: u32) -> Option<Vec<u32>> {
+        complete_list(parent, false)
+    }
+
+    pub(super) fn held_group(root: u32) -> Option<Vec<u32>> {
+        complete_list(root, true)
+    }
+
     /// The processes `root` started, and theirs, at most [`TREE_MAX`] in all with `root`, each
     /// with the process that started it (`root`'s own is 0). Only the descendants of a harness
     /// acpmux spawned and holds: no other process is listed.
@@ -600,10 +661,10 @@ mod imp {
         let mut kids = vec![0 as libc::c_int; max];
         while next < all.len() && all.len() < max {
             let parent = all[next].0;
-            let bytes = libc::c_int::try_from(std::mem::size_of_val(kids.as_slice())).unwrap_or(0);
-            // SAFETY: the buffer holds `bytes` bytes of pids, which the kernel fills.
-            let n = unsafe { libc::proc_listchildpids(parent, kids.as_mut_ptr().cast(), bytes) };
-            let n = usize::try_from(n).unwrap_or(0).min(max);
+            let n = u32::try_from(parent)
+                .ok()
+                .and_then(|id| list_held(id, false, &mut kids))
+                .unwrap_or(0);
             for kid in kids[..n].iter().copied() {
                 if all.len() == max {
                     break;
@@ -796,14 +857,35 @@ mod imp {
 
     /// The processes `pid` started, from each of its threads' `children` file (no process
     /// listing). Empty where the kernel lacks `CONFIG_PROC_CHILDREN`.
+    fn child_lists(pid: u32) -> std::io::Result<impl Iterator<Item = std::io::Result<String>>> {
+        let tasks = std::fs::read_dir(format!("/proc/{pid}/task"))?;
+        Ok(tasks.map(|task| std::fs::read_to_string(task?.path().join("children"))))
+    }
+
     fn children(pid: u32) -> Vec<u32> {
-        let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
         let mut kids = Vec::new();
-        for task in tasks.flatten() {
-            let Ok(text) = std::fs::read_to_string(task.path().join("children")) else { continue };
+        for text in child_lists(pid).into_iter().flatten().flatten() {
             kids.extend(text.split_whitespace().filter_map(|k| k.parse::<u32>().ok()));
         }
         kids
+    }
+
+    pub(super) fn held_children(pid: u32) -> Option<Vec<u32>> {
+        let mut kids = Vec::new();
+        let mut saw_task = false;
+        for (i, text) in child_lists(pid).ok()?.enumerate() {
+            if i >= super::CLASS_TREE_MAX {
+                return None;
+            }
+            saw_task = true;
+            for word in text.ok()?.split_whitespace() {
+                if kids.len() == 64 {
+                    return None;
+                }
+                kids.push(word.parse::<u32>().ok()?);
+            }
+        }
+        saw_task.then_some(kids)
     }
 
     /// `pid` and every process under it, `(pid, parent)`, at most 256 (a harness never has

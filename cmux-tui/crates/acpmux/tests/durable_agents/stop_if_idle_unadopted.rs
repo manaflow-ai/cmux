@@ -452,13 +452,22 @@ async fn a_text_interrupt_after_a_filtered_plan_requires_a_fresh_turn() {
 /// An ACP agent can start a shell before publishing a tool call.
 #[tokio::test]
 async fn a_text_interrupt_protects_an_unreported_subprocess() {
-    let daemon = Daemon::new("it-child-yield", "approve-all");
+    protect_unreported("it-child-yield", "class-wait").await;
+}
+
+#[tokio::test]
+async fn a_text_interrupt_protects_a_reparented_group_member() {
+    protect_unreported("it-orphan-yield", "orphan-wait").await;
+}
+
+async fn protect_unreported(tag: &str, kind: &str) {
+    let daemon = Daemon::new(tag, "approve-all");
     let session = new_session(&daemon).await;
     let out = daemon.home.join("probe");
     let gate = out.with_extension("gate");
     make_fifo(&gate);
     let mut first = daemon.rpc().await;
-    let text = format!("class-wait: {}", out.display());
+    let text = format!("{kind}: {}", out.display());
     first
         .send("session/prompt", json!({"sessionId":session,"prompt":[{"type":"text","text":text}]}))
         .await;
@@ -479,10 +488,31 @@ async fn a_text_interrupt_protects_an_unreported_subprocess() {
             json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}}),
         )
         .await;
+    assert_eq!(reply["error"]["code"], -32030, "crossed an unreported subprocess: {reply}");
+    if kind == "orphan-wait" {
+        let pid = i32::try_from(child["sleeper"].as_i64().unwrap()).unwrap();
+        assert!(pid > 1);
+        // SAFETY: the test harness just reported its own long-lived
+        // sleeper. Stop only it and verify the host releases the fence.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+        let start = std::time::Instant::now();
+        loop {
+            let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+            let answer=client.reply("session/cancel",json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}})).await;
+            if answer["result"]["accepted"] == true {
+                break;
+            }
+            assert_eq!(answer["error"]["code"], -32030, "{answer}");
+            assert!(
+                start.elapsed() < Duration::from_secs(6),
+                "exited orphan still blocked the interrupt: {answer}"
+            );
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }
     std::fs::write(&gate, b"finish").unwrap();
     daemon.wait_event(&session, "agent finished", |e| e["kind"] == "turn_result");
     client.call("_acpmux/kill", json!({"sessionId":session})).await;
-    assert_eq!(reply["error"]["code"], -32030, "crossed an unreported subprocess: {reply}");
 }
 
 #[tokio::test]

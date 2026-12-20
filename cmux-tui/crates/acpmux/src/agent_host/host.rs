@@ -11,8 +11,12 @@ use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tokio::sync::mpsc;
 
+#[cfg(target_os = "linux")]
+mod descendants;
 /// A host's own end once no daemon controls it ([`OrphanExit`]).
 mod input;
+#[cfg(target_os = "linux")]
+pub(crate) use descendants::owns_only;
 mod output;
 type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
 mod orphan;
@@ -38,8 +42,18 @@ async fn run() -> Result<()> {
     let mut stdout = tokio::io::stdout();
     let spec: SpawnSpec =
         read_frame(&mut stdin).await?.ok_or_else(|| anyhow!("no spawn spec on stdin"))?;
+    #[cfg(target_os = "linux")]
+    let children = if spec.holder.as_ref().is_some_and(|h| h.adopt.is_some()) {
+        None
+    } else {
+        descendants::watch()
+    };
     match start(&spec).await {
         Ok(started) => {
+            #[cfg(target_os = "linux")]
+            if let (Some(children), Some(pid)) = (children, started.record.harness_pid) {
+                descendants::hold(children, pid);
+            }
             write_frame(&mut stdout, &BootstrapReply::Ready { record: started.record.clone() })
                 .await?;
             detach_stdio();

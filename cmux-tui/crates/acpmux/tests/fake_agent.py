@@ -1956,12 +1956,19 @@ def handle_prompt(rid, params):
         return
     # "class-wait: <path>": as "class-probe", then the turn says nothing until the test writes to
     # the FIFO <path>.gate: a turn the person waits on, before its first token.
-    if text.startswith("class-wait:"):
+    if text.startswith(("class-wait:", "orphan-wait:")):
         import subprocess
-        sleeper = subprocess.Popen(["sleep", "120"], stdin=subprocess.DEVNULL)
-        out = text[len("class-wait:"):].split("<", 1)[0].strip()
+        if text.startswith("orphan-wait:"):
+            # Keep the harness group, but the direct parent has exited.
+            child_pid = int(subprocess.check_output(
+                [sys.executable, "-c", "import subprocess;print(subprocess.Popen(['sleep','120'],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).pid)"],
+                stdin=subprocess.DEVNULL))
+        else:
+            sleeper = subprocess.Popen(["sleep", "120"], stdin=subprocess.DEVNULL)
+            child_pid = sleeper.pid
+        out = text.split(":", 1)[1].split("<", 1)[0].strip()
         with open(f"{out}.tmp", "w") as f:
-            f.write(json.dumps({"sleeper": sleeper.pid, "diskio": own_disk_io()}))
+            f.write(json.dumps({"sleeper": child_pid, "diskio": own_disk_io()}))
         os.replace(f"{out}.tmp", out)
         with open(f"{out}.gate") as gate:
             gate.read()

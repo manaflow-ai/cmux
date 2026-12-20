@@ -54,7 +54,7 @@ pub(crate) async fn clear_for_interrupt(
         let path = Some(path.as_str());
         super::interrupt_tree::check(
             pid,
-            || tree::members_under(pid),
+            || super::interrupt_tree::members(pid),
             |pid| Some((crate::owner_exit::process_start(pid)?, tree::identity(pid)?)),
             |found, identities| {
                 let identity = |id| identities.get(&id).map(|(_, who)| who.clone());
