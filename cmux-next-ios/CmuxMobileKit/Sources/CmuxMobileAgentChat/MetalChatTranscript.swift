@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only: the Metal transcript prototype (CmuxMetalTranscript) behind `chat.metal`.
 #if DEBUG && os(iOS)
+import CmuxAgentQuestion
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 import CmuxMobileModel
@@ -25,20 +26,28 @@ final class MetalChatTranscript {
 
     let view: MetalTranscriptUIView
     private(set) var store: AgentChatStore
-    private let surface: AgentChatSurface
+    let surface: AgentChatSurface
     private var builder: ChatTranscriptBuilder
     private var memo: [String: MetalChatRows.Entry] = [:]
     private var shown: [TranscriptItem] = []
     private var images = MetalChatImages()
     private var imageIDs: [String: String] = [:]
     private var generation = 0
+    /// What each item's controls act on, from the last build (`MetalChatControls`).
+    var targets: [String: MetalChatRows.Target] = [:]
+    /// Each pending question's card state (its page and choices), by question id.
+    var questions: [String: AgentQuestionCardState] = [:]
+    /// The UIKit list's row context: the handlers its rows' taps run (diffs, files, retry, disclosures).
+    let context: () -> ChatRowContext?
+    /// The action row's More menu, anchored on the tapped glyph.
+    var moreButton: UIButton?
 
     /// Puts the Metal transcript over `list` (hidden) in `container`, in `area` (the space between the top chrome
     /// and the composer), when the switch is on.
     static func attachIfEnabled(store: AgentChatStore, surface: AgentChatSurface, container: UIView, list: UIView,
-                                area: UILayoutGuide) -> MetalChatTranscript? {
+                                area: UILayoutGuide, context: @escaping () -> ChatRowContext?) -> MetalChatTranscript? {
         guard isEnabled, let view = MetalChatLook.makeView() else { return nil }
-        let transcript = MetalChatTranscript(view: view, store: store, surface: surface)
+        let transcript = MetalChatTranscript(view: view, store: store, surface: surface, context: context)
         list.isHidden = true
         view.translatesAutoresizingMaskIntoConstraints = false
         container.insertSubview(view, aboveSubview: list)
@@ -68,12 +77,15 @@ final class MetalChatTranscript {
         return transcript
     }
 
-    private init(view: MetalTranscriptUIView, store: AgentChatStore, surface: AgentChatSurface) {
+    private init(view: MetalTranscriptUIView, store: AgentChatStore, surface: AgentChatSurface,
+                 context: @escaping () -> ChatRowContext?) {
         self.view = view
         self.store = store
         self.surface = surface
+        self.context = context
         builder = ChatTranscriptBuilder(diffs: store.diffs)
         view.onOpenLink = { url in UIApplication.shared.open(url) }
+        view.onControl = { [weak self] itemID, action in self?.control(itemID, action) }
     }
 
     private var fit: NSLayoutConstraint?
@@ -117,6 +129,8 @@ final class MetalChatTranscript {
         memo = [:]
         shown = []
         imageIDs = [:]
+        targets = [:]
+        questions = [:]
         images = MetalChatImages()
         generation += 1
         reload()
@@ -142,14 +156,17 @@ final class MetalChatTranscript {
         }
     }
 
-    private func reload() {
+    func reload() {
         let turns = store.turns
         let built = builder.build(turns: turns, pendingPermission: store.pendingPermission,
                                   askOpen: store.pendingPermission != nil || store.pendingQuestion != nil,
                                   permissionBarHidden: surface.permissionBarHidden,
                                   startLabels: store.startLabels,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
-        let items = MetalChatRows.items(built, messages: MetalChatRows.messages(turns), memo: &memo, imageIDs: &imageIDs)
+        keepQuestions(built)
+        let items = MetalChatRows.items(built, messages: MetalChatRows.messages(turns), memo: &memo, imageIDs: &imageIDs,
+                                        targets: &targets, folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) },
+                                        questions: questions)
         // The UIKit list's room under its last row (18 pt under the action row, else 24).
         let tail = CGFloat(ChatTranscriptBuilder.trailingGap(after: built.last?.rows.last))
         if tail != trailingGap {

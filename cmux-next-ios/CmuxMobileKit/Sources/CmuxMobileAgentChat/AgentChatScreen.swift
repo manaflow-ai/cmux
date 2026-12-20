@@ -1430,6 +1430,13 @@ struct SentAttachments: View {
     /// session (read once here, or by the preview when it opens first); a video this phone does not
     /// hold is read from the Mac over the link (`AttachmentLoader.files`: the `file-preview` service).
     private func open(_ attachment: AgentAttachment) {
+        preview = Self.preview(attachment, in: attachments, fetched: fetched, loader: loader)
+    }
+
+    /// The full-screen preview of `attachment`, swiping through the message's other attachments (this view's tap,
+    /// and the Metal transcript's).
+    static func preview(_ attachment: AgentAttachment, in attachments: [AgentAttachment], fetched: [String: Data] = [:],
+                        loader: AttachmentLoader) -> FilePreviewRequest {
         let ordered = attachments.filter(Self.isVisual) + attachments.filter { !Self.isVisual($0) }
         var local: [LocalFile] = []
         var artifacts: [TerminalArtifact] = []
@@ -1447,7 +1454,7 @@ struct SentAttachments: View {
         let source = LocalFileArtifactSource(files: local, fallback: loader.files) { file in
             await load(AgentAttachment(id: file.id, kind: file.isImage ? .image : .file, name: file.name))
         }
-        preview = FilePreviewRequest(artifacts: artifacts, source: source, start: ordered.firstIndex { $0.id == attachment.id } ?? 0)
+        return FilePreviewRequest(artifacts: artifacts, source: source, start: ordered.firstIndex { $0.id == attachment.id } ?? 0)
     }
 
     @ViewBuilder

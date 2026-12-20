@@ -2,6 +2,7 @@
 import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
+public import CmuxNextControl
 import CmuxNextWakeups
 public import CmuxNextSettings
 
@@ -16,14 +17,17 @@ public import CmuxNextSettings
 /// a live pane's chat, so the page and the Metal side draw the same records), `scroll` (`kind`, `nth` or `offset`),
 /// `select` (`from`, `to`: [block, index] on every Metal view; omitted clears), `state`.
 @MainActor
-public struct AgentPaneMetalDebug {
-    private static var stream: (bytes: [UInt8], at: Int)?
+public final class AgentPaneMetalDebug {
+    /// The open debug window (`open`, `bench`, the launch hook); nil once it closes.
+    private var screen: MetalTranscriptDebugWindow?
+
+    private init() {}
 
     /// Opens the debug window on `CMUX_METAL_TRANSCRIPT_FIXTURE` or runs `CMUX_METAL_TRANSCRIPT_BENCH`, if set, in the
     /// React pane's look (``MacAgentPanePresenter``): Normal detail on a fixture, Verbose for the bench (so the huge
     /// fixtures' tool output and diffs draw), or `CMUX_METAL_TRANSCRIPT_DETAIL=normal|verbose`; `_SCREEN`,
     /// `_APPEARANCE`, `_FIXTURE_SIZE`, `_BENCH_OUT` as the `open` and `bench` actions take them.
-    public static func openFromEnvironment() {
+    private func openFromEnvironment() {
         let environment = MetalTranscriptDebug.environment
         var params: [String: JSONValue] = [:]
         for (key, name) in [("CMUX_METAL_TRANSCRIPT_SCREEN", "screen"), ("CMUX_METAL_TRANSCRIPT_APPEARANCE", "appearance"),
@@ -41,35 +45,44 @@ public struct AgentPaneMetalDebug {
             return
         }
         // After the launch window's frame commit, through the socket's `open` path (a launch-time open did not show).
-        AfterFrameCommit().run { _ = handle(params) }
+        AfterFrameCommit().run { [self] in _ = handle(params) }
     }
 
     private static func presenter(_ detail: String) -> MacAgentPanePresenter {
         MacAgentPanePresenter(detail: detail == "verbose" ? .verbose : .normal)
     }
 
-    public static func handle(_ params: [String: JSONValue]) -> JSONValue {
+    /// The `debug.metal_transcript` control method, holding the one instance it answers with. AppControl builds its
+    /// table once at launch, so building this also schedules the launch hook (``openFromEnvironment()``): the app's own
+    /// files keep no wiring for it.
+    public static func method() -> ControlMethod {
+        let debug = AgentPaneMetalDebug()
+        debug.openFromEnvironment()
+        return .mainActor("debug.metal_transcript") { call in .value(debug.handle(call.params)) }
+    }
+
+    private func handle(_ params: [String: JSONValue]) -> JSONValue {
         switch params["action"]?.stringValue ?? "state" {
         case "open":
             guard let screen = open(params) else { return .object(["error": .string("no Metal device")]) }
             let fixture = params["fixture"]?.stringValue ?? "mixed-10k"
             let size = params["size"]?.intValue
             screen.view.setItems(TranscriptFixtures.Set(name: fixture, size: size).map { TranscriptFixtures.items($0) } ?? [])
-            if params["stream"]?.boolValue == true { startStream(screen.view) }
+            if params["stream"]?.boolValue == true { Self.startStream(screen.view) }
             return state()
         case "bench":
             guard let screen = open(params) else { return .object(["error": .string("no Metal device")]) }
             let fixtures = (params["fixtures"]?.stringValue ?? "mixed-1k").split(separator: ",").map(String.init)
-            runBench(screen, fixtures: fixtures, size: params["size"]?.intValue, out: params["out"]?.stringValue)
+            Self.runBench(screen, fixtures: fixtures, size: params["size"]?.intValue, out: params["out"]?.stringValue)
             return state()
         case "close":
-            MetalTranscriptDebugWindow.shared?.window.close()
+            screen?.window.close()
             return state()
         case "inject":
             let fixture = params["fixture"]?.stringValue ?? "mixed-40"
             var items = TranscriptFixtures.Set(name: fixture, size: params["size"]?.intValue).map { TranscriptFixtures.items($0) } ?? []
             if let kinds = params["kinds"]?.stringValue {
-                items = pick(items, kinds: Swift.Set(kinds.split(separator: ",").map(String.init)), count: params["count"]?.intValue ?? 1)
+                items = Self.pick(items, kinds: Swift.Set(kinds.split(separator: ",").map(String.init)), count: params["count"]?.intValue ?? 1)
             }
             guard let sent = AgentPaneMetalSide.inject(items, session: params["session"]?.stringValue) else {
                 return .object(["error": .string("no agent chat pane with the Metal side (turn on `live` and open a chat)")])
@@ -77,12 +90,12 @@ public struct AgentPaneMetalDebug {
             return .object(["session": .string(sent.session), "frames": .number(Double(sent.frames)),
                             "items": .number(Double(items.count))])
         case "scroll":
-            guard let screen = MetalTranscriptDebugWindow.shared else { return .object(["error": .string("no debug window")]) }
-            scroll(screen.view, to: params["kind"]?.stringValue, nth: params["nth"]?.intValue ?? 0,
+            guard let screen else { return .object(["error": .string("no debug window")]) }
+            Self.scroll(screen.view, to: params["kind"]?.stringValue, nth: params["nth"]?.intValue ?? 0,
                    offset: params["offset"]?.doubleValue)
             return state()
         case "live":
-            AgentPaneMetalSide.setEnabled(params["enabled"]?.boolValue ?? !AgentPaneMetalSide.enabled)
+            AgentPaneMetalSide.setEnabled(params["enabled"]?.boolValue ?? (AgentPaneMetalSide.paneCount == 0))
             return state()
         case "select":
             // `from`, `to`: [block, UTF-16 index] (omitted: clears), on every live side and the debug window.
@@ -91,7 +104,7 @@ public struct AgentPaneMetalDebug {
                 ? TranscriptSelection(anchor: TranscriptPosition(block: ends[0][0], index: ends[0][1]),
                                       focus: TranscriptPosition(block: ends[1][0], index: ends[1][1]))
                 : nil
-            let views = AgentPaneMetalSide.views + [MetalTranscriptDebugWindow.shared?.view].compactMap { $0 }
+            let views = AgentPaneMetalSide.views + [screen?.view].compactMap { $0 }
             for view in views { view.surface.selection = selection }
             return .object(["views": .number(Double(views.count)),
                             "text": .array(views.map { .string($0.surface.selectedText ?? "") })])
@@ -100,12 +113,13 @@ public struct AgentPaneMetalDebug {
         }
     }
 
-    private static func open(_ params: [String: JSONValue]) -> MetalTranscriptDebugWindow? {
-        MetalTranscriptDebugWindow.shared?.window.close()
+    private func open(_ params: [String: JSONValue]) -> MetalTranscriptDebugWindow? {
+        self.screen?.window.close()
         let detail = params["detail"]?.stringValue ?? (params["action"]?.stringValue == "bench" ? "verbose" : "normal")
         let size = CGSize(width: params["width"]?.doubleValue ?? 1440, height: params["height"]?.doubleValue ?? 900)
-        guard let screen = MetalTranscriptDebugWindow(size: size, presenter: presenter(detail)) else { return nil }
-        MetalTranscriptDebugWindow.shared = screen
+        guard let screen = MetalTranscriptDebugWindow(size: size, presenter: Self.presenter(detail)) else { return nil }
+        self.screen = screen
+        screen.onClose = { [weak self, weak screen] in if self?.screen === screen { self?.screen = nil } }
         if let appearance = params["appearance"]?.stringValue {
             screen.window.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
         }
@@ -200,23 +214,25 @@ public struct AgentPaneMetalDebug {
     }
 
     private static func startStream(_ view: MetalTranscriptNSView) {
-        let text = TranscriptFixtures.items(.stream(bytes: 200_000)).first?.text ?? []
-        stream = (text, 0)
+        let bytes = TranscriptFixtures.items(.stream(bytes: 200_000)).first?.text ?? []
+        var at = 0
         var last: CFTimeInterval = 0
         view.onTick = { [weak view] link in
-            guard let view, var feed = stream, feed.at < feed.bytes.count, link.timestamp - last >= 1.0 / 30 else { return }
+            guard let view, at < bytes.count, link.timestamp - last >= 1.0 / 30 else { return }
             last = link.timestamp
-            let end = min(feed.bytes.count, feed.at + 48)
-            view.appendText(Array(feed.bytes[feed.at..<end]))
-            feed.at = end
-            stream = feed
+            let end = min(bytes.count, at + 48)
+            view.appendText(Array(bytes[at..<end]))
+            at = end
         }
     }
 
-    private static func state() -> JSONValue {
-        var out: [String: JSONValue] = ["live": .bool(AgentPaneMetalSide.enabled),
+    private func state() -> JSONValue {
+        var out: [String: JSONValue] = ["live": .bool(MetalTranscriptDebug.isEnabled || AgentPaneMetalSide.paneCount > 0),
                                         "live_panes": .number(Double(AgentPaneMetalSide.paneCount))]
-        if let screen = MetalTranscriptDebugWindow.shared, screen.window.isVisible {
+        out["first_content_ms"] = .array(AgentPaneMetalSide.firstContent.map {
+            .object(["after_window_shown": .number(Double($0.shown)), "after_launch": .number(Double($0.launched))])
+        })
+        if let screen, screen.window.isVisible {
             let frame = screen.window.frame
             out["window"] = .object([
                 "number": .number(Double(screen.window.windowNumber)),

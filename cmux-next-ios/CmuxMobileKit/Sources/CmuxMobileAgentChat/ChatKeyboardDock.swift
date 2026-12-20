@@ -454,7 +454,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         setContentScrollView(scrollView, for: .top)
         #if DEBUG
         // `chat.metal` / `CMUX_METAL_TRANSCRIPT=1`: the Metal transcript prototype in the list's place.
-        metalTranscript = MetalChatTranscript.attachIfEnabled(store: list.store, surface: surface, container: view, list: scrollView, area: openArea)
+        metalTranscript = MetalChatTranscript.attachIfEnabled(store: list.store, surface: surface, container: view, list: scrollView, area: openArea,
+                                                              context: { [weak self] in self?.list.context })
         #endif
 
         if placement == .external {

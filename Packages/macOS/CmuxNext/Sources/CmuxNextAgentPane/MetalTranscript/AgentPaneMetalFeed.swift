@@ -1,23 +1,29 @@
 import CmuxMetalTranscriptCore
-import CmuxNextCompat
 import Foundation
 
 /// Reads the frames the transport hands the React page (DEBUG prototype, `CMUX_METAL_TRANSCRIPT=1`) for one chat's
-/// records, on its own queue, and turns them into Metal transcript changes for the main actor. The page asks acpmux
-/// for what it shows (`_acpmux/attach`, `_acpmux/events` pages, then live `_acpmux/event`, `_acpmux/chunk` and
-/// `session/update`), so the Metal view draws the same records with no connection of its own.
+/// records, off the main thread and in the order they came, and turns them into Metal transcript changes for the main
+/// actor. The page asks acpmux for what it shows (`_acpmux/attach`, `_acpmux/events` pages, then live `_acpmux/event`,
+/// `_acpmux/chunk` and `session/update`), so the Metal view draws the same records with no connection of its own.
 ///
 /// A record older than the newest one held (a history page read after live records, or scroll-back) rebuilds the
 /// items from every record held, in seq order.
-nonisolated final class AgentPaneMetalFeed: @unchecked Sendable {
+actor AgentPaneMetalFeed {
     enum Change: Sendable {
         case ops([AgentPaneMetalRecords.Op])
         case reset([TranscriptItem], images: [(String, String)])
     }
 
-    private let queue = DispatchQueue(label: "com.cmuxterm.app.next.agent-pane.metal-feed", qos: .userInitiated)
-    private let apply: @Sendable (Change) -> Void
-    // Queue-confined state.
+    /// What the reader takes, in order: a batch of the page's frames, or the reader pressing a row's disclosure.
+    enum Input: Sendable {
+        case frames([String], session: String?)
+        case toggle(String)
+    }
+
+    /// The inputs in arrival order: one reader drains them, so batches never overtake each other.
+    private let batches: AsyncStream<Input>.Continuation
+    /// A change, and the newest seq taken once it applies (an injected record goes after it, ``AgentPaneMetalInject``).
+    private let apply: @Sendable (Change, Int) -> Void
     private var session: String?
     private var records: [Int: [String: Any]] = [:]
     private var newest = 0
@@ -25,41 +31,62 @@ nonisolated final class AgentPaneMetalFeed: @unchecked Sendable {
     /// `_acpmux/chunk` refs (acpmux chunk_deltas.rs): the whole chunk record each one repeats, and its seq and time.
     private var templates: [Int: [String: Any]] = [:]
 
-    init(apply: @escaping @Sendable (Change) -> Void) { self.apply = apply }
-
-    /// The newest seq taken (an injected record goes after it, ``AgentPaneMetalInject``).
-    var newestSeq: Int { queue.blockingSync { newest } }
-
-    func take(_ frames: [String], session: String?) {
-        queue.async { [self] in
-            if session != self.session { reset(session) }
-            var ops: [AgentPaneMetalRecords.Op] = []
-            var rebuild = false
-            for frame in frames {
-                for record in frameRecords(frame) where (record["sessionId"] as? String).map({ $0 == session }) ?? true {
-                    guard let seq = record["seq"] as? Int, records[seq] == nil else { continue }
-                    records[seq] = record
-                    if seq > newest, !rebuild {
-                        newest = seq
-                        let taken = model.take(record)
-                        if taken.contains(where: { if case .rebuild = $0 { true } else { false } }) { rebuild = true }
-                        ops += taken
-                    } else {
-                        newest = max(newest, seq)
-                        rebuild = true
-                    }
+    init(apply: @escaping @Sendable (Change, Int) -> Void) {
+        self.apply = apply
+        // concurrency-allow: lossless by design (a dropped batch would lose chat records); each batch is one the
+        // transport already holds for the page, so this queue grows no faster than the page's own.
+        let (stream, batches) = AsyncStream.makeStream(of: Input.self)
+        self.batches = batches
+        Task { [weak self] in
+            for await input in stream {
+                switch input {
+                case .frames(let frames, let session): await self?.process(frames, session: session)
+                case .toggle(let id): await self?.flip(id)
                 }
             }
-            if rebuild {
-                model = AgentPaneMetalRecords()
-                var images: [(String, String)] = []
-                for seq in records.keys.sorted() {
-                    for case .image(let id, let data) in model.take(records[seq]!) { images.append((id, data)) }
+        }
+    }
+
+    deinit { batches.finish() }
+
+    nonisolated func take(_ frames: [String], session: String?) { batches.yield(.frames(frames, session: session)) }
+
+    /// A fold, tool row or edit card `id` opens or closes, after every frame already taken.
+    nonisolated func toggle(_ id: String) { batches.yield(.toggle(id)) }
+
+    private func flip(_ id: String) {
+        let ops = model.toggle(id)
+        if !ops.isEmpty { apply(.ops(ops), newest) }
+    }
+
+    private func process(_ frames: [String], session: String?) {
+        if session != self.session { reset(session) }
+        var ops: [AgentPaneMetalRecords.Op] = []
+        var rebuild = false
+        for frame in frames {
+            for record in frameRecords(frame) where (record["sessionId"] as? String).map({ $0 == session }) ?? true {
+                guard let seq = record["seq"] as? Int, records[seq] == nil else { continue }
+                records[seq] = record
+                if seq > newest, !rebuild {
+                    newest = seq
+                    let taken = model.take(record)
+                    if taken.contains(where: { if case .rebuild = $0 { true } else { false } }) { rebuild = true }
+                    ops += taken
+                } else {
+                    newest = max(newest, seq)
+                    rebuild = true
                 }
-                apply(.reset(model.items, images: images))
-            } else if !ops.isEmpty {
-                apply(.ops(ops))
             }
+        }
+        if rebuild {
+            model = AgentPaneMetalRecords(opened: model.opened, harness: model.harness)
+            var images: [(String, String)] = []
+            for (_, record) in records.sorted(by: { $0.key < $1.key }) {
+                for case .image(let id, let data) in model.take(record) { images.append((id, data)) }
+            }
+            apply(.reset(model.items, images: images), newest)
+        } else if !ops.isEmpty {
+            apply(.ops(ops), newest)
         }
     }
 
@@ -68,8 +95,38 @@ nonisolated final class AgentPaneMetalFeed: @unchecked Sendable {
         records = [:]
         templates = [:]
         newest = 0
-        model = AgentPaneMetalRecords()
-        apply(.reset([], images: []))
+        model = AgentPaneMetalRecords(harness: model.harness)
+        apply(.reset([], images: []), 0)
+    }
+
+    /// A kept tail's packed run of text chunks (webviews `tailCache.ts` `packStreamed`: one record at the run's last
+    /// seq, its texts joined, `chunks` `[seq, at, UTF-16 length]` each) as the records it packed, so the page's own
+    /// copies of them later are the same seqs, not new ones.
+    private static func unpacked(_ record: [String: Any]) -> [[String: Any]] {
+        guard let chunks = record["chunks"] as? [[Any]],
+              var msg = record["msg"] as? [String: Any], var params = msg["params"] as? [String: Any],
+              var update = params["update"] as? [String: Any], var content = update["content"] as? [String: Any],
+              let text = content["text"] as? String else { return [record] }
+        let units = Array(text.utf16)
+        var at = 0
+        var out: [[String: Any]] = []
+        for chunk in chunks {
+            guard chunk.count == 3, let seq = (chunk[0] as? NSNumber)?.intValue, let length = (chunk[2] as? NSNumber)?.intValue
+            else { return [record] }
+            let end = min(units.count, at + length)
+            content["text"] = String(decoding: units[at..<end], as: UTF16.self)
+            update["content"] = content
+            params["update"] = update
+            msg["params"] = params
+            var one = record
+            one.removeValue(forKey: "chunks")
+            one["seq"] = seq
+            one["at"] = chunk[1]
+            one["msg"] = msg
+            out.append(one)
+            at = end
+        }
+        return out
     }
 
     /// The session records one page frame carries.
@@ -105,7 +162,8 @@ nonisolated final class AgentPaneMetalFeed: @unchecked Sendable {
         case nil:
             // A reply to the page's `_acpmux/events` or `_acpmux/attach`: a page of the chat's records.
             let result = object["result"] as? [String: Any]
-            return result?["events"] as? [[String: Any]] ?? []
+            if let agent = result?["agent"] as? String { model.harness = agent }
+            return (result?["events"] as? [[String: Any]] ?? []).flatMap(Self.unpacked)
         default:
             return []
         }
