@@ -162,6 +162,10 @@ pub struct HostState {
     /// assignment when reporting back in Home after a restart.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub relay_waiters: BTreeMap<String, String>,
+    /// The report's own address, captured before its receipt is consumed.
+    /// A child can have another assignment by the time a reply names the line.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub report_routes: BTreeMap<u64, ReportRoute>,
     /// Child sessions (acpmux session id) the Chief started.
     #[serde(default)]
     pub children: BTreeMap<String, ChildRecord>,
@@ -319,6 +323,13 @@ pub struct Wake {
 
 /// How many thread roots `HostState::message_roots` keeps.
 pub const MESSAGE_ROOTS_KEPT: usize = 512;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportRoute {
+    pub conversation: String,
+    pub message: Option<String>,
+    pub root: Option<String>,
+}
 
 impl HostState {
     /// The old harness may already be gone while a tool accepted by

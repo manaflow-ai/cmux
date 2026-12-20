@@ -2400,6 +2400,7 @@ impl Brain {
             }
             Input::Previews { key, parts } => self.previews_fetched(&key, parts),
         }
+        self.finish_unclaimed_relays();
     }
 
     /// Whether a turn can start now: the memory writes, and the engine's

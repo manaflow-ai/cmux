@@ -120,7 +120,7 @@ impl Brain {
                 Some((message.conversation.clone(), message.id.clone(), root))
             }
             Some(view_id) => {
-                let thread = self.thread_behind_line(view_id);
+                let thread = self.thread_behind_line(view_id)?;
                 placed = Some(match thread {
                     Some(_) => format!(
                         "line {view_id} is a report, not a message: sent in the thread of the message it answers"

@@ -982,6 +982,29 @@ impl Brain {
                 ..NewMessage::new(Kind::User, &q.text)
             })
             .collect();
+        // Take each line's route before marking any result read. A
+        // newer assignment in the same batch can reuse the child ID.
+        let routes = items
+            .iter()
+            .map(|item| {
+                if !matches!(item.source, Source::Spawn(_)) {
+                    return None;
+                }
+                let conversation = item.conversation.as_ref().unwrap_or(&main).clone();
+                let message = self.answers_of(std::slice::from_ref(item)).pop();
+                let root = message.as_deref().map(|id| {
+                    self.reply_threads
+                        .get(id)
+                        .map(|r| r.0.clone())
+                        .unwrap_or_else(|| self.state.root_of(id))
+                });
+                Some(crate::state::ReportRoute {
+                    conversation,
+                    message,
+                    root,
+                })
+            })
+            .collect::<Vec<_>>();
         let mut next = self.state.clone();
         // Each conversation's floor: every handled seq is logged or needed no
         // log, except what is still queued (other conversations' items wait).
@@ -998,6 +1021,14 @@ impl Brain {
         let file = &self.file;
         let mut writes = Vec::new();
         let result = self.chat.append_with(&entries, |done| {
+            for (&line, route) in done.ids.iter().zip(&routes) {
+                if let Some(route) = route {
+                    next.report_routes.insert(line, route.clone());
+                }
+            }
+            while next.report_routes.len() > crate::state::MESSAGE_ROOTS_KEPT {
+                next.report_routes.pop_first();
+            }
             for item in items {
                 if let Source::Child { session_id, floor } = &item.source
                     && let Some(record) = next.children.get_mut(session_id)

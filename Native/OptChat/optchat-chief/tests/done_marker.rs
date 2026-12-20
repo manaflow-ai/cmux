@@ -704,9 +704,16 @@ fn pending_assignment() -> (Harness, &'static str, Vec<String>) {
 }
 
 fn assignment(running: bool, paused: bool) -> (Harness, &'static str, Vec<String>) {
+    assignment_in(running, paused, "conv_side", tempfile::tempdir().unwrap())
+}
+
+fn assignment_in(
+    running: bool,
+    paused: bool,
+    side: &'static str,
+    dir: tempfile::TempDir,
+) -> (Harness, &'static str, Vec<String>) {
     use optchat_chief::state::{SpawnRecord, SubRecord, SubStatus};
-    let dir = tempfile::tempdir().unwrap();
-    let side = "conv_side";
     let id = "side-assignment".to_owned();
     let answers = vec![id.clone()];
     let mut saved = HostState {
@@ -767,8 +774,9 @@ fn assignment(running: bool, paused: bool) -> (Harness, &'static str, Vec<String
         no_reply()
     };
     let h = Harness::in_dir(dir, script, owner);
-    h.add_side(side, "user_local");
-
+    if side != CONV {
+        h.add_side(side, "user_local");
+    }
     (h, side, answers)
 }
 
@@ -877,6 +885,9 @@ fn a_tell_during_a_pause_cannot_publish_a_result_before_the_assignment_begins() 
 }
 
 fn separate_tell(paused: bool) {
+    tell_and_address(paused, None)
+}
+fn tell_and_address(paused: bool, explicit: Option<(bool, bool)>) {
     use optchat_chief::acpmux::AgentEvent;
     use optchat_chief::brain::Input;
     let (mut h, side, answers) = assignment(true, paused);
@@ -953,6 +964,10 @@ fn separate_tell(paused: bool) {
     check_route(&h);
     let sub = h.brain.state().sub("a1").unwrap().1;
     assert!(sub.previous_results.is_empty());
+    if let Some((send, restart)) = explicit {
+        report_address(h, side, &answers[0], &home.id, send, restart);
+        return;
+    }
     if paused {
         assert!(sub.paused && !sub.inbox.is_empty());
         assert_eq!(
@@ -1292,3 +1307,86 @@ fn an_uncertain_child_report_steer_keeps_the_originating_relay_informed() {
 
 #[path = "done_marker/queued.rs"]
 mod queued;
+
+#[test]
+fn a_tell_keeps_the_first_reports_address_for_explicit_reply() {
+    tell_and_address(false, Some((false, false)));
+}
+
+#[test]
+fn a_tell_keeps_the_first_reports_address_for_send_after_restart() {
+    tell_and_address(false, Some((true, true)));
+}
+
+fn report_address(
+    mut h: Harness,
+    side: &str,
+    first: &str,
+    second: &str,
+    send: bool,
+    restart: bool,
+) {
+    use optchat_chief::brain::Input;
+    let id = h
+        .log()
+        .iter()
+        .position(|(_, line)| {
+            line.starts_with("[a1] ") && line.contains("first answer only in side")
+        })
+        .unwrap() as u64;
+    if restart {
+        h = restart_child_harness(h);
+        h.connect_home();
+    }
+    let text = "Extra answer to the earlier report";
+    let (reply, rx) = std::sync::mpsc::channel();
+    let input = if send {
+        Input::Send {
+            call: optchat_chief::tools::SendCall {
+                text: Some(text.into()),
+                attachments: vec![],
+                reply_to: Some(id),
+                long: false,
+                delay_seconds: None,
+            },
+            reply,
+        }
+    } else {
+        Input::Reply {
+            id,
+            text: text.into(),
+            reply,
+        }
+    };
+    h.brain.step(input);
+    rx.try_recv().unwrap().unwrap();
+    h.settle_posts();
+    let owner = h.owner.lock().unwrap();
+    let posts: Vec<_> = owner
+        .stores
+        .iter()
+        .flat_map(|(chat, s)| {
+            s.ops.iter().filter_map(move |(_, op)| match op {
+                Op::MessageSend {
+                    parts,
+                    reply_to,
+                    answers,
+                    ..
+                } if parts
+                    .iter()
+                    .any(|p| matches!(p,Part::Text{text:t,..} if t==text)) =>
+                {
+                    Some((
+                        chat.as_str(),
+                        reply_to.as_ref().map(|r| r.message_id.as_str()),
+                        answers.clone(),
+                    ))
+                }
+                _ => None,
+            })
+        })
+        .collect();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!((posts[0].0, posts[0].1), (side, Some(first)));
+    assert!(!posts[0].2.iter().any(|a| a == second));
+}

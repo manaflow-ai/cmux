@@ -188,3 +188,103 @@ fn a_previous_assignments_server_cannot_report_to_the_next_waiting_chat() {
         owner.run_steps
     );
 }
+
+#[test]
+fn empty_child_completion_closes_its_only_pending_relay() {
+    let (mut h, side, answers) = assignment(true, false);
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("running")])));
+    h.connect_home();
+    h.agents.append_events(
+        "child",
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+        ],
+    );
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    h.settle_posts();
+    check_silent_close(&h, side, &answers);
+}
+
+fn check_silent_close(h: &Harness, chat: &str, answers: &[String]) {
+    let owner = h.owner.lock().unwrap();
+    let ops = if chat == CONV {
+        &owner.ops
+    } else {
+        &owner.stores[chat].ops
+    };
+    let count=ops.iter().filter(|(_,op)|matches!(op,Op::MessageSend{parts,answers:a,answers_pending,..}
+        if a==answers && answers_pending.is_empty() && matches!(parts.as_slice(),[Part::Work{status:WorkStatus::Done,..}]))).count();
+    assert_eq!(count, 1, "{ops:?}");
+    assert!(!h.brain.state().relay_waiters.contains_key(&answers[0]));
+    assert!(!h.brain.state().open_answers.contains(&answers[0]));
+}
+
+#[test]
+fn a_same_chat_tell_never_strands_a_displaced_silent_relay() {
+    let (mut h, _, answers) = assignment_in(true, false, CONV, tempfile::tempdir().unwrap());
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("running")])));
+    h.connect_home();
+    h.agents.hold(true);
+    let second = h.say("user_local", "Do a new task for Home");
+    h.step_to_prompts(1);
+    let (reply, rx) = channel();
+    h.brain.step(Input::Tell {
+        id: "a1".into(),
+        message: "new Home assignment".into(),
+        key: None,
+        queue: true,
+        reply,
+    });
+    let outcome = rx.try_recv().unwrap().unwrap();
+    assert!(outcome.starts_with("outcome: done"), "{outcome}");
+    release(&mut h);
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert_eq!(sub.answers, [second.id]);
+    check_silent_close(&h, CONV, &answers);
+}
+
+#[test]
+fn answering_an_older_home_report_cannot_dismiss_a_newer_owner_watchdog() {
+    let (mut h, _, _) = assignment_in(false, false, CONV, tempfile::tempdir().unwrap());
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("idle")])));
+    h.connect_home();
+    h.settle_posts();
+    let line = h
+        .log()
+        .iter()
+        .position(|(_, t)| t.starts_with("[a1] "))
+        .expect("first report") as u64;
+    let n = prompts(&h).len();
+    h.agents.hold(true);
+    let id = h.say("user_local", "Please answer this new question.").id;
+    h.step_to_prompts(n + 1);
+    wait_for_registration(&mut h);
+    assert!(h.brain.awaiting_replies().iter().any(|r| r.id == id));
+    let (reply, rx) = channel();
+    h.brain.step(Input::Send {
+        call: optchat_chief::tools::SendCall {
+            text: Some("Earlier result only".into()),
+            reply_to: Some(line),
+            attachments: vec![],
+            long: false,
+            delay_seconds: None,
+        },
+        reply,
+    });
+    rx.try_recv().unwrap().unwrap();
+    while let Some(at) = h.brain.next_timer() {
+        std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
+        h.brain.on_timer();
+    }
+    let owed = h.brain.awaiting_replies();
+    release(&mut h);
+    assert!(
+        owed.iter().any(|r| r.id == id),
+        "new question lost: {owed:?}"
+    );
+}

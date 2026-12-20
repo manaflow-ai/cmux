@@ -394,21 +394,37 @@ impl Brain {
     /// itself would post (`answers_of`); `(conversation, message id, root)`.
     /// None: no person message is behind the line (a note, a tool line, or a
     /// report of a subagent no message started); the reply goes to the top level.
-    pub(super) fn thread_behind_line(&self, view_id: u64) -> Option<(String, String, String)> {
-        let (_, text) = self.chat.message(view_id)?;
-        let id = text.strip_prefix('[')?.split(']').next()?;
-        let answers = self.state.spawns.values().find_map(|record| {
-            let sub = record.subs.iter().find(|s| s.id == id)?;
-            Some(if sub.answers.is_empty() {
-                record.answers.clone()
-            } else {
-                sub.answers.clone()
-            })
-        })?;
-        let message = answers.last()?.clone();
-        let conversation = self.state.conversation.clone()?;
-        let root = self.state.root_of(&message);
-        Some((conversation, message, root))
+    pub(super) fn thread_behind_line(
+        &self,
+        view_id: u64,
+    ) -> Result<Option<(String, String, String)>, String> {
+        if let Some(route) = self.state.report_routes.get(&view_id) {
+            if let (Some(message), Some(root)) = (&route.message, &route.root) {
+                return Ok(Some((
+                    route.conversation.clone(),
+                    message.clone(),
+                    root.clone(),
+                )));
+            }
+            if self.state.conversation.as_ref() == Some(&route.conversation) {
+                return Ok(None);
+            }
+            return Err(format!(
+                "line {view_id} has no message to reply to in its own chat"
+            ));
+        }
+        // Legacy or evicted report. Guessing from a child's current assignment
+        // could redirect a private response to an unrelated conversation.
+        if let Some((_, text)) = self.chat.message(view_id)
+            && let Some((number, _)) = text.strip_prefix("[a").and_then(|s| s.split_once(']'))
+            && !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(format!(
+                "the original thread of report {view_id} is unavailable; name the message to answer"
+            ));
+        }
+        Ok(None)
     }
 
     /// The conversation message the Chief's view line `view_id` logged.
@@ -519,7 +535,7 @@ impl Brain {
                 format!("outcome: done. replied in the thread of message {view_id}"),
             )
         } else {
-            match self.thread_behind_line(view_id) {
+            match self.thread_behind_line(view_id)? {
                 Some(thread) => (
                     Some(thread),
                     format!(
