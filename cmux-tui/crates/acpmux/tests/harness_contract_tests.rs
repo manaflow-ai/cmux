@@ -409,7 +409,7 @@ fn prompt_injection_size_and_prefix_stability_ratchet() {
         BASE_INSTRUCTIONS.len()
     );
     assert!(
-        CODE_MODE_INSTRUCTIONS.len() <= 1_400,
+        CODE_MODE_INSTRUCTIONS.len() <= 500,
         "CODE_MODE_INSTRUCTIONS bloated: {} B",
         CODE_MODE_INSTRUCTIONS.len()
     );

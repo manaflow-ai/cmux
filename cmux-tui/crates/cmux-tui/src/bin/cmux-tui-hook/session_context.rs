@@ -16,18 +16,27 @@ use super::*;
 
 /// The whole read (six local requests on one connection) stays far below
 /// the hook timeouts.
+#[cfg(test)]
 const DEADLINE: Duration = Duration::from_millis(1500);
 
 /// The caller's place; a field the session did not report stays `None`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Place {
+    #[cfg(test)]
     pub session_name: Option<String>,
+    #[cfg(test)]
     pub session_id: Option<String>,
+    #[cfg(test)]
     pub workspace: Option<String>,
+    #[cfg(test)]
     pub workspace_name: Option<String>,
+    #[cfg(test)]
     pub screen: Option<String>,
+    #[cfg(test)]
     pub pane: Option<String>,
+    #[cfg(test)]
     pub tab: Option<String>,
+    #[cfg(test)]
     pub terminal: String,
     /// `CMUX_TUI_CLI`: the absolute path of the session's own `cmux`.
     pub cli: Option<String>,
@@ -49,6 +58,7 @@ pub(super) fn applies(
 /// Reads the place of `terminal` from the session at `socket`, on one
 /// connection. Only the terminal is required; the rest is filled as far as
 /// the session answers.
+#[cfg(test)]
 pub(crate) fn read(socket: &Path, terminal: &str) -> Place {
     let deadline = answer_deadline::within(DEADLINE);
     // One connection for the whole read. When the session does not take it,
@@ -85,50 +95,21 @@ pub(crate) fn read(socket: &Path, terminal: &str) -> Place {
     place
 }
 
-/// The context text for `place`.
+/// The context text for `place`: static and cache-friendly (no per-pane IDs or behavioral steers).
 pub(crate) fn text(place: &Place) -> String {
-    let id = |value: &Option<String>| value.as_deref().unwrap_or("unknown").to_owned();
-    let session = match (&place.session_name, &place.session_id) {
-        (Some(name), Some(id)) => format!("`{name}` ({id})"),
-        (Some(name), None) => format!("`{name}`"),
-        (None, Some(id)) => id.clone(),
-        (None, None) => "unknown".to_owned(),
-    };
-    let workspace = match &place.workspace_name {
-        Some(name) if !name.is_empty() => format!("{} (\"{name}\")", id(&place.workspace)),
-        _ => id(&place.workspace),
-    };
     // `"$CMUX_TUI_CLI"` only when the pane set it to an absolute path; else
     // it runs `""` there, and `cmux` is the one to run.
     let (cmux, own) = match &place.cli {
         Some(path) => (
             "\"$CMUX_TUI_CLI\"",
-            format!(
-                "Run this session's own cmux as `\"$CMUX_TUI_CLI\"` ({path}); a `cmux` on PATH \
-                 can be another, older build."
-            ),
+            format!("Use `\"$CMUX_TUI_CLI\"` ({path}) for this session's cmux CLI."),
         ),
-        None => ("cmux", "Run cmux as `cmux`.".to_owned()),
+        None => ("cmux", "Use `cmux` for this session's cmux CLI.".to_owned()),
     };
     format!(
-        "cmux: you run in a cmux terminal (a cmux-tui pane). Session {session}; workspace \
-         {workspace}; screen {}; pane {}; tab {}; terminal {}.\n\
-         {own} `current` names your own pane, not the one the person looks at. Do not move the \
-         person's focus, type into your own terminal, or close panes you did not open.\n\
-         - `{cmux} --json identify`: check your live session, workspace, pane, and terminal ids.\n\
-         - `{cmux} agent list`: list other agents in this session on demand when you need to \
-         contact one.\n\
-         - `{cmux} terminal NAME send --text '...' --wait idle`: message an agent of this \
-         session (Claude Code's SendMessage and other cross-session tools do not reach them and \
-         can reach another person's session).\n\
-         - `{cmux} terminal current screen read`: if the person reports a warning missing from \
-         your tool output, read your pane. A hook can fail even when the command succeeds.\n\
-         - `{cmux} skill show`: full agent guide (identity, targeting, `terminal send --wait`, \
-         `screen wait`, reads, errors, cleanup).",
-        id(&place.screen),
-        id(&place.pane),
-        id(&place.tab),
-        place.terminal,
+        "cmux: you run in a cmux terminal pane (`current` names your own pane). {own} \
+         Run `{cmux} --json identify` for workspace/pane/terminal ids, `{cmux} agent list` to find \
+         other agents, or `{cmux} skill show` for the full CLI guide."
     )
 }
 
@@ -148,13 +129,13 @@ pub(crate) fn output(text: Option<&str>) -> Value {
 
 /// Prints the context for the caller `terminal` of the session at `socket`
 /// as the hook's one JSON object (the empty object outside a terminal).
-pub(crate) fn print(socket: &Path, terminal: Option<&str>) {
+pub(crate) fn print(_socket: &Path, terminal: Option<&str>) {
     let cli = env::var("CMUX_TUI_CLI")
         .ok()
         .filter(|path| Path::new(path).is_absolute() && !path.contains(['\n', '\r']));
     let text = terminal
         .filter(|terminal| terminal.starts_with("term_"))
-        .map(|terminal| text(&Place { cli: cli.clone(), ..read(socket, terminal) }));
+        .map(|_| text(&Place { cli: cli.clone(), ..Place::default() }));
     let output = output(text.as_deref());
     answer_deadline::answer(|| {
         let mut stdout = io::stdout().lock();

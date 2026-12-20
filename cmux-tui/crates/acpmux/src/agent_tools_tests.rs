@@ -430,11 +430,13 @@ fn the_chief_engine_file_reaches_only_the_cmux_server() {
 fn materialize_leaves_out_a_filtered_skill() {
     let state = tempfile::tempdir().unwrap();
     let on = super::materialize(state.path(), |_| true).unwrap();
-    let off = super::materialize(state.path(), |skill| skill != "cmux-quota").unwrap();
+    let off = super::materialize(state.path(), |skill| skill != "cmux-rich-output").unwrap();
     assert_ne!(on, off, "each set of skills gets its own folder");
-    assert!(on.join("skills/cmux-quota/SKILL.md").is_file());
-    assert!(!on.join("skills/cmux-chat").exists(), "cmux-chat behavioral skill removed");
-    assert!(!off.join("skills/cmux-quota").exists());
+    assert!(on.join("skills/cmux-rich-output/SKILL.md").is_file());
+    for removed in ["cmux-chat", "cmux-live", "cmux-ui-preview", "cmux-quota"] {
+        assert!(!on.join("skills").join(removed).exists(), "{removed} should not be bundled");
+    }
+    assert!(!off.join("skills/cmux-rich-output").exists());
     assert!(off.join("skills/cmux-browser/SKILL.md").is_file(), "other skills stay");
 }
 
@@ -469,7 +471,7 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     for gone in ["cmux-computer-use", "cmux-sudo"] {
         assert!(!fit.join("skills").join(gone).exists(), "{gone} is listed");
     }
-    for kept in ["cmux-browser", "agents", "cmux-live"] {
+    for kept in ["cmux-browser", "agents", "cmux-rich-output"] {
         assert!(fit.join("skills").join(kept).join("SKILL.md").is_file(), "{kept} is gone");
     }
     assert!(!fit.join("skills/cmux-chat").exists());
@@ -1505,10 +1507,10 @@ fn own_server_instructions_move_to_a_system_prompt_every_chat_shares() {
     assert!(!one.contains("01a2-chat") && !one.contains("repo-"), "{one}");
     assert!(one.starts_with(super::INSTRUCTIONS_HEADING), "{one}");
     let at = |name: &str| one.find(&format!("## {name}\n")).unwrap_or_else(|| panic!("{one}"));
-    assert!(at("acpmux") < at("cmux-sessions") && at("cmux-sessions") < at("cmux-subsessions"));
+    assert!(at("cmux-sessions") < at("cmux-subsessions"));
+    assert!(!one.contains("## acpmux\n"), "acpmux server steers removed: {one}");
     assert!(one.contains(crate::offer_mcp::INSTRUCTIONS), "{one}");
     assert!(one.contains(&crate::subsession_mcp::instructions()), "{one}");
-    assert!(one.contains("with bg_start"), "{one}");
     // The servers with instructions are told they are in the prompt; the rest keep their env.
     let flag = |name: &str| {
         let server = tools.servers.iter().find(|s| s.name == name).unwrap();
@@ -1517,8 +1519,12 @@ fn own_server_instructions_move_to_a_system_prompt_every_chat_shares() {
             .iter()
             .any(|(k, v)| k == crate::tools_mcp::INSTRUCTIONS_IN_PROMPT_ENV && v == "1")
     };
-    assert!(flag("acpmux") && flag("cmux-sessions") && flag("cmux-subsessions"));
-    assert!(!flag(crate::forum_mcp::SERVER_NAME) && !flag(crate::secret_mcp::SERVER_NAME));
+    assert!(flag("cmux-sessions") && flag("cmux-subsessions"));
+    assert!(
+        !flag("acpmux")
+            && !flag(crate::forum_mcp::SERVER_NAME)
+            && !flag(crate::secret_mcp::SERVER_NAME)
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

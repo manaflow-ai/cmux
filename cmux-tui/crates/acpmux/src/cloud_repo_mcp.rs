@@ -34,19 +34,11 @@ pub const REPO_WAIT_GITHUB_ACTION: &str = "cloud.repo.wait_github";
 /// same text opens every chat (the cached prompt prefix, `tools_mcp::INSTRUCTIONS_IN_PROMPT_ENV`).
 /// Leo, 2026-11-25, on an empty folder's chat that said nothing comes back to the Mac: "and then
 /// like on an empty folder cloud whatever im not sure".
-pub const INSTRUCTIONS: &str = "This chat runs on a cmux Cloud machine: a Linux virtual machine \
-in cmux Cloud, not the person's Mac. When the person started it on a folder from their Mac, the \
-working folder is that folder projected (empty or not, a git repository or not): its files read \
-from the Mac on first use, and what you write stays on this machine over them until the person \
-brings it back (Bring Back), which applies it to that same Mac folder. Otherwise the working \
-folder is the machine's own (a repository cloned here, or empty when the chat started with none): \
-its files stay on the machine between chats, even while it is paused when idle, until the machine \
-is deleted, and nothing in it is copied to the Mac, so push work to GitHub to keep it anywhere \
-else. Before saying which case this is, call this_folder with your working folder: it names the \
-Mac folder a projection mirrors, how edits reach it, and whether it is a git repository. Attach \
-a repository at any time with add_repo (list_repos finds names); Session Info may also offer the \
-person Add repository. A needs_github result is retried automatically after Connect GitHub \
-finishes. When asked what this environment is, say these things plainly.";
+pub const INSTRUCTIONS: &str = "cmux Cloud Linux virtual machine: a projected Mac folder syncs back \
+to the Mac; a VM-local folder (cloned repo, or empty when the chat started with none) persists \
+until the machine is deleted and is not copied to the Mac (push work to GitHub). Call this_folder \
+to inspect the working folder, and list_repos / add_repo to attach repositories (needs_github \
+retries after Connect GitHub).";
 
 /// Cloud machines carry the same image marker used by acpmux host updates.
 pub fn is_cloud_machine() -> bool {

@@ -349,6 +349,10 @@ fn a_claude_code_profile_of_its_own_family_reads_the_claude_store() {
     let mut pi = prof(HarnessKind::Acp, &["pi-acp"]);
     pi.family = Some("pi".into());
     assert_eq!(store_family("pi", &pi), "pi");
+    let mut agy = prof(HarnessKind::Acp, &["agy", "acp"]);
+    agy.family = Some("antigravity-3".into());
+    assert_eq!(derive_family("antigravity-3", &agy), "antigravity-3");
+    assert_eq!(store_family("antigravity-3", &agy), "antigravity");
 }
 
 /// A permission policy this build does not know (one a newer build added and saved, read again

@@ -1,8 +1,8 @@
 use super::*;
 
 #[test]
-fn the_context_names_every_id_and_the_guide() {
-    let place = Place {
+fn the_context_is_static_and_names_the_cli_and_guide() {
+    let one = Place {
         session_name: Some("bench".into()),
         session_id: Some("session_1".into()),
         workspace: Some("ws_1".into()),
@@ -13,23 +13,21 @@ fn the_context_names_every_id_and_the_guide() {
         terminal: "term_1".into(),
         ..Place::default()
     };
-    let text = text(&place);
+    let two = Place { terminal: "term_9".into(), ..Place::default() };
+    let text = text(&one);
+    assert_eq!(text, text(&two), "terminal SessionStart context must stay static across panes");
+    assert!(text.len() <= 350, "SessionStart context bloated: {} B\n{text}", text.len());
     for needle in [
-        "cmux-tui",
-        "`bench` (session_1)",
-        "ws_1 (\"api\")",
-        "screen screen_1",
-        "pane pane_1",
-        "tab tab_1",
-        "terminal term_1",
+        "cmux: you run in a cmux terminal",
         "`current` names your own pane",
-        "skill show",
-        "--json identify",
-        "agent list",
-        "`cmux terminal current screen read`",
-        "A hook can fail even when the command succeeds",
+        "`cmux --json identify`",
+        "`cmux agent list`",
+        "`cmux skill show`",
     ] {
         assert!(text.contains(needle), "{needle}: {text}");
+    }
+    for banned in ["session_1", "ws_1", "pane_1", "term_1", "Do not move", "SendMessage"] {
+        assert!(!text.contains(banned), "unexpected dynamic id or steer {banned:?}: {text}");
     }
     let output = output(Some(&text));
     assert_eq!(output["hookSpecificOutput"]["hookEventName"], "SessionStart");
@@ -37,16 +35,8 @@ fn the_context_names_every_id_and_the_guide() {
     assert_eq!(super::output(None), json!({}));
 }
 
-#[test]
-fn a_place_the_session_does_not_know_still_names_the_terminal() {
-    let text = text(&Place { terminal: "term_9".into(), ..Place::default() });
-    assert!(text.contains("terminal term_9"), "{text}");
-    assert!(text.contains("pane unknown"), "{text}");
-}
-
-/// The terminal startup context uses `"$CMUX_TUI_CLI"` when provided, keeps
-/// identity and focus rules, and points to on-demand peer discovery instead of
-/// dumping an inline peer roster with UUIDs and repeated harness names.
+/// The terminal startup context uses `"$CMUX_TUI_CLI"` when provided and stays free of
+/// per-pane dynamic IDs and behavioral steers.
 #[test]
 fn compact_terminal_session_context_uses_on_demand_peer_discovery_without_inline_roster() {
     let place = Place {
@@ -65,19 +55,15 @@ fn compact_terminal_session_context_uses_on_demand_peer_discovery_without_inline
         "\"$CMUX_TUI_CLI\"",
         "/opt/cmux/bin/cmux",
         "`\"$CMUX_TUI_CLI\" agent list`",
-        "`\"$CMUX_TUI_CLI\" terminal NAME send",
         "`\"$CMUX_TUI_CLI\" --json identify`",
-        "`\"$CMUX_TUI_CLI\" terminal current screen read`",
-        "A hook can fail even when the command succeeds",
         "`\"$CMUX_TUI_CLI\" skill show`",
         "`current` names your own pane",
-        "SendMessage",
     ] {
         assert!(text.contains(needle), "{needle}: {text}");
     }
     assert!(!text.contains("Other agents in this session:"), "{text}");
-    assert!(!text.contains("No other agent runs in this session now."), "{text}");
-    assert!(!text.contains("The `cmux` CLI on PATH controls"), "{text}");
+    assert!(!text.contains("SendMessage"), "{text}");
+    assert!(!text.contains("term_1"), "{text}");
 }
 
 /// Without an absolute `CMUX_TUI_CLI` (a pane of an older daemon, a build that
