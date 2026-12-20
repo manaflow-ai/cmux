@@ -14,11 +14,9 @@ use core_foundation_sys::preferences::{
 use core_foundation_sys::propertylist::kCFPropertyListXMLFormat_v1_0;
 use serde_json::Value;
 
-use super::{
-    LEGACY_DOMAIN, LEGACY_KEYS, ManagedPreferences, ManagedReader, json_from_plist,
-};
 #[cfg(feature = "full")]
 use super::{DOMAIN, published_keys};
+use super::{LEGACY_DOMAIN, LEGACY_KEYS, ManagedPreferences, ManagedReader, json_from_plist};
 #[cfg(feature = "full")]
 use crate::schema::Schema;
 

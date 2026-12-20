@@ -197,7 +197,6 @@ pub fn parent_process(pid: u32) -> Option<u32> {
 mod uid;
 pub use uid::process_uid;
 
-
 impl Default for Sampler {
     fn default() -> Self {
         Self::new()
@@ -231,7 +230,6 @@ mod imp {
     pub(super) fn parent_process(pid: u32) -> Option<u32> {
         read_stat(pid).map(|stat| stat.ppid)
     }
-
 
     /// One process's parsed `/proc/<pid>/stat`, or None when it is gone.
     fn read_stat(pid: u32) -> Option<ProcStat> {
@@ -489,7 +487,6 @@ mod imp {
         let pid = u32::try_from(pid).ok()?;
         crate::kinfo_proc::KinfoProc::read(pid).map(|process| process.parent())
     }
-
 
     fn pid_path(pid: u32) -> Option<String> {
         let pid = c_int::try_from(pid).ok()?;

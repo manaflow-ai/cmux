@@ -235,7 +235,6 @@ pub fn invalid_runtime_dir() -> PathBuf {
     base.join(format!("cmux-tui-invalid-{}", user_id_component()))
 }
 
-
 /// Return a path that every state-file owner can use without hitting the
 /// legacy Windows MAX_PATH boundary. Windows' verbatim namespace is applied
 /// only to long, absolute drive or UNC paths. Short paths keep their existing
@@ -1195,7 +1194,6 @@ fn runtime_base_dir() -> PathBuf {
     std::env::temp_dir()
 }
 
-
 static LAUNCH_CWD: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 /// Pin the process working directory before anything can change it. Entry
@@ -1411,7 +1409,6 @@ fn decode_local_hostname(bytes: &[u8]) -> Option<String> {
 pub fn local_hostname() -> Option<String> {
     std::env::var("COMPUTERNAME").ok().filter(|value| !value.is_empty())
 }
-
 
 #[cfg(not(windows))]
 fn env_string(name: &str) -> Option<String> {

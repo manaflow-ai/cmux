@@ -39,13 +39,13 @@ use sha2::{Digest, Sha256};
 pub use cf::CfManagedReader;
 #[cfg(feature = "schema")]
 pub use policy::{POLICY_KEYS, Policy, PolicyKey, PolicyType, SECRET_POLICY_KEYS};
+#[cfg(feature = "full")]
+pub use reader::default_reader;
 #[cfg(feature = "managed-read")]
 pub use reader::{
     FixedManagedReader, JsonFileManagedReader, ManagedReader, PlistFileManagedReader,
     json_from_plist, read_keys,
 };
-#[cfg(feature = "full")]
-pub use reader::default_reader;
 #[cfg(feature = "schema")]
 pub use team::{TeamPolicyLayer, feature_value as team_feature_value};
 

@@ -55,8 +55,8 @@ pub struct ProcessStart(pub u64);
 /// (on macOS: while the time of day does not go back).
 pub fn process_start(pid: u32) -> Option<ProcessStart> {
     #[cfg(target_os = "linux")]
-    let started = parse_proc_stat(&stat_line(format!("/proc/{pid}/stat")).ok()?)
-        .map(|stat| stat.start_ticks);
+    let started =
+        parse_proc_stat(&stat_line(format!("/proc/{pid}/stat")).ok()?).map(|stat| stat.start_ticks);
     #[cfg(target_os = "macos")]
     let started = macos_process_start(pid);
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -71,9 +71,8 @@ fn macos_process_start(pid: u32) -> Option<u64> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
     // SAFETY: `info` is a writable buffer of `size` bytes for this flavor.
-    let written = unsafe {
-        libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
-    };
+    let written =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
     (written == size).then(|| {
         info.pbi_start_tvsec.saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec)
     })
@@ -85,7 +84,8 @@ mod tests {
 
     #[test]
     fn parses_proc_stat_start_ticks_with_parens_in_comm() {
-        let line = "42 (node (worker)) S 1 42 42 0 -1 4194304 0 0 0 0 10 20 0 0 20 0 1 0 987654 0 0";
+        let line =
+            "42 (node (worker)) S 1 42 42 0 -1 4194304 0 0 0 0 10 20 0 0 20 0 1 0 987654 0 0";
         let parsed = parse_proc_stat(line).expect("valid stat line");
         assert_eq!(parsed.ppid, 1);
         assert_eq!(parsed.name, "node (worker)");
