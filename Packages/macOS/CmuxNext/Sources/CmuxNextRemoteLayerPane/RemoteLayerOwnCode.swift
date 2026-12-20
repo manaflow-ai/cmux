@@ -64,8 +64,8 @@ public nonisolated final class RemoteLayerOwnCode: Sendable {
         return RemoteLayerOwnCode {
             let me = try? RemoteLayerCode.process(getpid()).get()
             let app = me.map { [$0.withFileBuilds().signer] } ?? []
-            let helpers = (try? RemoteLayerCode.file(sample).get()).map(\.signer).filter { sampleSigner($0, app: me?.signer) }
-                .map { [$0] } ?? []
+            let helpers = [(try? RemoteLayerCode.file(sample).get())?.signer].compactMap { $0 }
+                .filter { sampleSigner($0, app: me?.signer) }
             return Signers(app: app, helpers: helpers, home: me?.signer.path)
         }
     }
