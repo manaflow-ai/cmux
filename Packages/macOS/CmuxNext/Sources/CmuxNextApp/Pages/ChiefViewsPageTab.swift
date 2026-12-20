@@ -13,7 +13,7 @@ enum ChiefViewsPageTab {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services
         let host = ChiefViewsHost(
-            workspaces: { [weak services] in services?.machines.allWorkspaces.map { ws, daemon in (ws, (daemon.machineID, daemon.isLocal, { [weak services, weak daemon] in services.flatMap { s in daemon.flatMap { ControlSessions.machineName($0, machines: s.machines) } } })) } ?? [] },
+            workspaces: { [weak services] in services?.machines.allWorkspaces.map { ws, daemon in (ws, (daemon.machineID, daemon.isLocal, { @MainActor [weak services, weak daemon] in guard let services, let daemon else { return nil }; return ControlSessions.machineName(daemon, machines: services.machines) })) } ?? [] },
             personOnlyMessage: { RefusalStrings.personOnlyFromPage },
             openChat: { [weak services] in try services.map(DeepLinkNavigator.init)?.open(DeepLink(.session($0, turn: nil)), background: false) },
             revealTab: { [weak services] in services?.revealTab($0) ?? false },
