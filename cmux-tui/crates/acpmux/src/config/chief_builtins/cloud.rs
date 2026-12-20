@@ -351,7 +351,7 @@ fn bridge_issuer(answer: &[u8]) -> Result<String, String> {
 #[test]
 fn a_chief_route_distinguishes_legacy_accounts_from_tagged_owners() {
     let user = Path::new("/Users/april");
-    let base = user.join(".cmux/chief");
+    let base = cmux_agent_pane_policy::build_identity::chief_homes_root(user);
     assert!(shared_account(&base.join("default"), user));
     assert!(shared_account(&base.join("other-account"), user));
     assert!(!shared_account(&base.join("com.cmuxterm.app.debug.build"), user));

@@ -9,5 +9,5 @@ pub(crate) fn uses_shared_home() -> bool {
 
 /// Whether `home` is the shared daemon's home (`~/.acpmux`).
 pub(crate) fn is_shared_home(home: &std::path::Path) -> bool {
-    dirs::home_dir().map(|h| h.join(".acpmux")).as_deref() == Some(home)
+    dirs::home_dir().is_some_and(|h| crate::config::default_home_in(&h) == home)
 }

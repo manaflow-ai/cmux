@@ -68,11 +68,7 @@ async fn identify() {
     } else {
         links.control_link
     };
-    let Ok(Some(backend)) =
-        tokio::time::timeout(std::time::Duration::from_millis(350), backend_at(&control)).await
-    else {
-        return;
-    };
+    let Some(backend) = backend_at(&control).await else { return };
     let _ = OWNER.set(Owner { control, backend });
 }
 
@@ -107,23 +103,29 @@ impl crate::hub::Hub {
 }
 
 async fn backend_at(control: &str) -> Option<Backend> {
-    let mut stream = tokio::net::UnixStream::connect(control).await.ok()?;
-    // SAFETY: geteuid takes no arguments and has no preconditions.
-    let uid = unsafe { libc::geteuid() };
-    if crate::server::stream_peer_uid(&stream) != Some(uid) {
-        return None;
-    }
-    stream.write_all(b"{\"id\":1,\"method\":\"auth.status\",\"params\":{}}\n").await.ok()?;
-    let mut reply = String::new();
-    BufReader::new(stream.take(64 * 1024)).read_line(&mut reply).await.ok()?;
-    if !reply.ends_with('\n') {
-        return None;
-    }
-    let value: serde_json::Value = serde_json::from_str(&reply).ok()?;
-    if value.get("id")?.as_u64()? != 1 || !value.get("ok")?.as_bool()? {
-        return None;
-    }
-    Backend::of_owner_api(value.pointer("/result/backend")?.as_str()?)
+    // timeout: discovery is on the cold start path. A busy owner may retry on the next lookup.
+    tokio::time::timeout(std::time::Duration::from_millis(350), async {
+        let mut stream = tokio::net::UnixStream::connect(control).await.ok()?;
+        // SAFETY: geteuid takes no arguments and has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        if crate::server::stream_peer_uid(&stream) != Some(uid) {
+            return None;
+        }
+        stream.write_all(b"{\"id\":1,\"method\":\"auth.status\",\"params\":{}}\n").await.ok()?;
+        let mut reply = String::new();
+        BufReader::new(stream.take(64 * 1024)).read_line(&mut reply).await.ok()?;
+        if !reply.ends_with('\n') {
+            return None;
+        }
+        let value: serde_json::Value = serde_json::from_str(&reply).ok()?;
+        if value.get("id")?.as_u64()? != 1 || !value.get("ok")?.as_bool()? {
+            return None;
+        }
+        Backend::of_owner_api(value.pointer("/result/backend")?.as_str()?)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 pub(crate) fn restore_model(found: &mut BTreeMap<String, HarnessProfile>) {
@@ -148,5 +150,40 @@ pub(crate) fn restore_model(found: &mut BTreeMap<String, HarnessProfile>) {
             shell_quote(&owner.control),
             shell_quote(owner.backend.owner_api())
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn owner_model_lookup_bounds_the_entire_exchange_then_can_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("owner.sock");
+        let server = tokio::net::UnixListener::bind(&path).unwrap();
+        let request = backend_at(path.to_str().unwrap());
+        let stall = async {
+            let (mut first, _) = server.accept().await.unwrap();
+            let mut buf = [0; 1024];
+            assert!(first.read(&mut buf).await.unwrap() > 0);
+            first.write_all(b"{").await.unwrap();
+            // Connection drops when the whole exchange times out.
+            assert_eq!(first.read(&mut buf).await.unwrap(), 0);
+        };
+        let (backend, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(request, stall)
+        })
+        .await
+        .unwrap();
+        assert!(backend.is_none());
+        let respond = async {
+            let (mut next, _) = server.accept().await.unwrap();
+            let _ = BufReader::new(&mut next).lines().next_line().await.unwrap();
+            let reply = serde_json::json!({"id":1, "ok":true,"result":{"backend":Backend::Staging.owner_api()}});
+            next.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        };
+        let (retry, ()) = tokio::join!(backend_at(path.to_str().unwrap()), respond);
+        assert!(matches!(retry, Some(Backend::Staging)));
     }
 }

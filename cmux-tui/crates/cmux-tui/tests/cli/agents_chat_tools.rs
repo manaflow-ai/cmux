@@ -1158,9 +1158,14 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     };
     let (code, sent) = chat_json(chief(), &["send", &started, "--", "and one more"]);
     assert_eq!(code, Some(0), "{sent}");
+    // The initial prompt was accepted, but may still be running when the send arrives.
+    // Only the two automatic queue paths are valid. Verify both deliveries below.
+    let result = &sent["result"];
+    assert_eq!(result["chat"], started, "{sent}");
     assert!(
-        sent["result"]["state"] == "delivered"
-            || (sent["result"]["state"] == "queued" && sent["result"]["waits_for"] == "queue"),
+        result["state"] == "delivered"
+            || (result["state"] == "queued"
+                && matches!(result["waits_for"].as_str(), Some("queue" | "turn_end"))),
         "{sent}"
     );
 
@@ -1176,6 +1181,7 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
         std::thread::sleep(Duration::from_millis(100));
     };
     let prompts = items_of(&items, "user");
+    assert_eq!(prompts.len(), 2, "{items:?}");
     assert_eq!(prompts[0]["text"], "hello from chief", "the chat's own prompt: {items:?}");
     assert_eq!(prompts[0]["origin"], Value::Null, "{items:?}");
     assert_eq!(prompts[1]["origin"], "agent_message", "a send is another agent's: {items:?}");

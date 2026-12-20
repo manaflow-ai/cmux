@@ -415,13 +415,17 @@ mod tests {
         }
 
         // Verify the late-recovered port actually accepts HTTP requests and validates Host.
-        let mut stream = TcpStream::connect(("127.0.0.1", stranded)).await.expect("connects");
-        let req = format!(
-            "POST /mcp/s-unknown HTTP/1.1\r\nHost: 127.0.0.1:{stranded}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-        );
-        stream.write_all(req.as_bytes()).await.unwrap();
-        let mut resp = String::new();
-        stream.read_to_string(&mut resp).await.unwrap();
+        // timeout: a stalled listener must fail this local recovery check within the same budget as the port wait.
+        let resp=tokio::time::timeout(Duration::from_secs(5), async {
+            let mut stream = TcpStream::connect(("127.0.0.1", stranded)).await.expect("connects");
+            let req = format!(
+                "POST /mcp/s-unknown HTTP/1.1\r\nHost: 127.0.0.1:{stranded}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+            stream.write_all(req.as_bytes()).await.unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).await.unwrap();
+            resp
+        }).await.expect("the recovered gateway answers on loopback");
         assert!(
             resp.starts_with("HTTP/1.1 404") || resp.starts_with("HTTP/1.1 401"),
             "recovered earlier port should serve HTTP gateway (not 403/EOF): {resp}"
@@ -494,7 +498,7 @@ mod tests {
     #[test]
     fn a_chief_route_rebinds_a_pre_upgrade_launch_and_its_own_tools_only() {
         let owned = tempfile::tempdir().unwrap();
-        let cli = owned.path().join("cmux");
+        let cli = owned.path().join("cmux-owner");
         crate::test_exec::write_executable(&cli, "#!/bin/sh\n[ \"$*\" = 'help mcp' ]\n");
         let route = std::collections::BTreeMap::from([
             ("CMUX_BIN".to_owned(), cli.display().to_string()),
@@ -627,7 +631,7 @@ mod tests {
     #[test]
     fn a_chief_route_keeps_a_working_carrier_when_the_sibling_is_static() {
         let root = tempfile::tempdir().unwrap();
-        let original = root.path().join("cmux");
+        let original = root.path().join("cmux-original");
         let sibling = root.path().join("static");
         crate::test_exec::write_executable(&original, "#!/bin/sh\n[ \"$*\" = 'help mcp' ]\n");
         crate::test_exec::write_executable(&sibling, "#!/bin/sh\n[ \"$*\" != 'help mcp' ]\n");
