@@ -177,6 +177,8 @@ export function adaptRow(
       ];
     }
     case "notice":
+      if (body.notice === "correction_unconfirmed")
+        return [{ ...head, kind: "notice", text: translate("queue.correctionUnconfirmed") }];
       if (body.notice === "correction_incomplete")
         return [{ ...head, kind: "notice", text: translate("queue.correctionIncomplete") }];
       return body.notice === "turn_result"

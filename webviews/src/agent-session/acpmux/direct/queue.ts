@@ -31,6 +31,13 @@ export function failedSteerDelivery(delivery: PromptDelivery, error: string): Pr
   return { ...delivery, state: "failed", failedAt: Date.now(), hop: "acpmux", error };
 }
 
+/// A rebuild may start before a refusal that released this prompt ID.
+/// The earlier echo must never claim the later resubmission's row.
+export function priorPromptKey(key: string | undefined, seq: number): string | undefined {
+  if (key?.startsWith("user-") && Number(key.slice(5)) > seq) return undefined;
+  return key;
+}
+
 /// A rejected steer cannot carry a later resubmission into a hidden row.
 /// Keep its original echo by the notice, without the waiting badge.
 export function retireRefusedSteer(
@@ -47,7 +54,13 @@ export function retireRefusedSteer(
   if (prompts.get(id) === key) prompts.delete(id);
   const row = rows.get(key);
   if (row?.steer) {
-    rows.set(key, { ...row, steer: undefined, steerOverReply: undefined, version: row.version + 1 });
+    rows.set(key, {
+      ...row,
+      steer: undefined,
+      steerOverReply: undefined,
+      steerPromptId: undefined,
+      version: row.version + 1,
+    });
   }
   return [waiting.filter((w) => w.rowId !== key), late.filter((rowId) => rowId !== key)];
 }
@@ -55,6 +68,7 @@ export function retireRefusedSteer(
 /// A refused correction after a restart can be missing context. Its daemon
 /// diagnostic is for logs. Give the same resend advice on both delivery paths.
 export function refusalMessage(msg: { errorCode?: unknown; error?: unknown }, queued: boolean): string {
+  if (msg.errorCode === "correction_unconfirmed") return translate("queue.correctionUnconfirmed");
   if (msg.errorCode === "correction_incomplete") return translate("queue.correctionIncomplete");
   const reason = typeof msg.error === "string" && msg.error ? msg.error : translate("transport.refused");
   return queued ? translate("queue.promptRefused", { reason }) : reason;

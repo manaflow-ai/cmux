@@ -855,7 +855,16 @@ fn a_refused_private_steer_stays_out_of_full_and_missed_transcripts() {
 }
 
 #[test]
-fn a_hidden_correction_lost_before_the_host_write_only_leaves_resend_advice() {
+fn a_hidden_correction_without_a_host_tap_cannot_be_rerun_by_its_sender() {
+    missing_steer_receipt(false);
+}
+
+#[test]
+fn a_hidden_correction_without_a_host_answer_cannot_be_rerun_by_its_sender() {
+    missing_steer_receipt(true);
+}
+
+fn missing_steer_receipt(written: bool) {
     let store = PointStore::new(true);
     let (hub, s) = store.start();
     hub.load_session_log(&s);
@@ -867,6 +876,15 @@ fn a_hidden_correction_lost_before_the_host_write_only_leaves_resend_advice() {
     );
     hub.append(&s, "mux", "turn_started", json!({"turnId":"t1","promptId":"p1"}));
     hub.append(&s, "mux", "user_message", json!({"turnId":"t1","promptId":"partial","client":"acpmux","steer":true,"text":"omitted-files","hiddenContext":true}));
+    if written {
+        hub.append_logged(
+            &s,
+            "out",
+            crate::protocol::SESSION_STEERING,
+            json!({"id":29,"params":{"_meta":{"steer":true,"promptId":"partial"}}}),
+            Some(29),
+        );
+    }
     hub.save_meta(&s);
     for _ in 0..2 {
         let (again, chat) = store.start();
@@ -879,6 +897,8 @@ fn a_hidden_correction_lost_before_the_host_write_only_leaves_resend_advice() {
             .inner
             .scan_kinds_after(&chat.id, 0, &["queued", "prompt_refused"], &mut |e| {
                 if e.kind == "prompt_refused" && e.msg["promptId"] == "partial" {
+                    assert_ne!(e.msg["rerunOnResend"], true, "{:?}", e.msg);
+                    assert_eq!(e.msg["errorCode"], "correction_unconfirmed");
                     notices += 1;
                 }
                 if e.kind == "queued" {
@@ -888,6 +908,7 @@ fn a_hidden_correction_lost_before_the_host_write_only_leaves_resend_advice() {
             })
             .unwrap();
         assert_eq!(notices, 1);
+        assert!(again.knows_prompt(&chat, "partial", true));
         again.save_meta(&chat);
     }
 }

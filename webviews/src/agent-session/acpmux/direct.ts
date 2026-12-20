@@ -412,6 +412,7 @@ import {
   deliveryHop,
   refusalMessage,
   retireRefusedSteer,
+  priorPromptKey,
   failedSteerDelivery,
   mergeQueue,
   sentPromptShape,
@@ -9362,7 +9363,8 @@ export class AcpmuxDirectClient {
     if (event.kind !== "prompt_refused") return;
     const msg = event.msg ?? {};
     const promptId = msg.promptId;
-    if (typeof promptId !== "string" || !promptId || (msg.errorCode === "correction_incomplete") !== durable) return;
+    const recovery = msg.errorCode === "correction_incomplete" || msg.errorCode === "correction_unconfirmed";
+    if (typeof promptId !== "string" || !promptId || recovery !== durable) return;
     if (durable) {
       // Held senders get a Retry bubble. An echoed steer can be refused while offline.
       const delivery = this.deliveries.get(promptId);
@@ -11263,7 +11265,7 @@ export class AcpmuxDirectClient {
           keptSteer !== undefined
             ? `carried-${keptSteer}`
             : (optimisticRowId ??
-              (fallbackPromptId ? this.promptRowKeys.get(fallbackPromptId) : undefined) ??
+              (fallbackPromptId ? priorPromptKey(this.promptRowKeys.get(fallbackPromptId), event.seq) : undefined) ??
               `user-${event.seq}`);
         // The person's message row: the kept steer's when this record opens its turn.
         const personRowId = keptSteer ?? durableRowId;

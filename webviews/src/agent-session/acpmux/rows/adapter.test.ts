@@ -106,6 +106,13 @@ test("a restored incomplete correction shows localized resend advice", async () 
   expect(rows.map((r) => [r.kind, r.text])).toEqual([["notice", translate("queue.correctionIncomplete")]]);
 });
 
+test("a restored correction with no receipt advises checking for effects first", async () => {
+  const { translate } = await import("../i18n");
+  const { snapshot } = await chat([row(2, { kind: "notice", body: { notice: "correction_unconfirmed" } })]);
+  const rows = new ChatAdapter({ sessionId: "s1" }).adapt(snapshot()).rows;
+  expect(rows.map((r) => [r.kind, r.text])).toEqual([["notice", translate("queue.correctionUnconfirmed")]]);
+});
+
 test("a turn's end is adapted again when its group row changes", async () => {
   const group = row(1, { kind: "group", body: { ms: 1000, calls: 1 } });
   const notice = row(2, {

@@ -90,6 +90,8 @@ type Variant = {
   refuseCorrection?: boolean;
   refuseAfterEcho?: boolean;
   resubmit?: boolean;
+  observer?: boolean;
+  unconfirmed?: boolean;
 };
 
 async function drive(v: Variant) {
@@ -179,8 +181,10 @@ async function drive(v: Variant) {
     data: "aGVsbG8=",
   };
   watch.sent = true;
-  const sent = client.send(STEER, v.image ? [image] : [], "s1", undefined, undefined, !v.plain).catch(() => undefined);
-  await settle(() => rpc.params !== undefined && (has(STEER) || (shown.queue ?? []).length > 0));
+  const sent = v.observer
+    ? Promise.resolve()
+    : client.send(STEER, v.image ? [image] : [], "s1", undefined, undefined, !v.plain).catch(() => undefined);
+  if (!v.observer) await settle(() => rpc.params !== undefined && (has(STEER) || (shown.queue ?? []).length > 0));
   if (v.startSteer) {
     const client_ = "cmux-react-agent-pane#01a1ce";
     mux("queued", { text: STEER, promptId: "s1", client: client_, turnId: "t1", steerOnStart: true, position: 1 });
@@ -227,13 +231,17 @@ async function drive(v: Variant) {
     mux("prompt_refused", {
       promptId: "s1",
       steerTurnId: "t1",
-      errorCode: "correction_incomplete",
+      errorCode: v.unconfirmed ? "correction_unconfirmed" : "correction_incomplete",
       error: "daemon diagnostic",
     });
     if (v.resubmit) {
       end1();
       mux("user_message", { promptId: "s1", turnId: "t3", text: "Use the revised instructions.", _meta: person });
       mux("turn_started", { promptId: "s1", turnId: "t3" });
+      if (v.rebuildMidTurn === "afterEcho") {
+        await settle(() => has("Use the revised instructions."));
+        rebuild();
+      }
     }
     say("Resumed original task.", "resumed");
     try {
@@ -336,6 +344,54 @@ test("resubmitting the same ID after an incomplete steer displays the actual rep
   const replacements = rows.filter((row) => row.kind === "user" && row.text === "Use the revised instructions.");
   expect(replacements).toHaveLength(1);
   expect(replacements[0]?.incoming?.kind).not.toBe("hidden");
+});
+
+test("a full rebuild keeps both sides of a refused and resubmitted correction", async () => {
+  const { translate } = await import("./i18n");
+  const { rows } = await drive({
+    answer: "afterEcho",
+    steered: true,
+    refuseAfterEcho: true,
+    resubmit: true,
+    rebuildMidTurn: "afterEcho",
+  });
+  const advice = translate("queue.correctionIncomplete");
+  expect(rows.filter((r) => r.text === advice)).toHaveLength(1);
+  const before = where(rows, STEER);
+  const notice = where(rows, advice);
+  const after = where(rows, "Use the revised instructions.");
+  expect(before).toBeGreaterThanOrEqual(0);
+  expect(notice).toBeGreaterThan(before);
+  expect(after).toBeGreaterThan(notice);
+});
+
+test("an observing pane rebuild keeps both sides of a refused and resubmitted correction", async () => {
+  const { translate } = await import("./i18n");
+  const { rows } = await drive({
+    answer: "afterEcho",
+    steered: true,
+    refuseAfterEcho: true,
+    observer: true,
+    resubmit: true,
+    rebuildMidTurn: "afterEcho",
+  });
+  const advice = translate("queue.correctionIncomplete");
+  expect(rows.filter((r) => r.text === advice)).toHaveLength(1);
+  const before = where(rows, STEER);
+  const notice = where(rows, advice);
+  const after = where(rows, "Use the revised instructions.");
+  expect(before).toBeGreaterThanOrEqual(0);
+  expect(notice).toBeGreaterThan(before);
+  expect(after).toBeGreaterThan(notice);
+});
+
+test("an uncertain correction asks the person to check for effects before resending", async () => {
+  const { translate } = await import("./i18n");
+  const { rows } = await drive({ answer: "never", observer: true, refuseAfterEcho: true, unconfirmed: true });
+  const advice = translate("queue.correctionUnconfirmed");
+  expect(advice).not.toBe("queue.correctionUnconfirmed");
+  expect(rows.filter((r) => r.text === advice)).toHaveLength(1);
+  expect(rows.find((r) => r.text === STEER)?.steer).toBeUndefined();
 });
 
 for (const [name, variant] of Object.entries(variants))

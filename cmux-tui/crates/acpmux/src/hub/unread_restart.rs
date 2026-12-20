@@ -60,16 +60,15 @@ impl Hub {
         let mut requests = HashMap::new();
         let mut accepted = HashMap::new();
         let mut refused = HashMap::new();
-        // A crash can follow logging the visible echo but precede
-        // the first host write. Only a still-open, never-written
-        // correction is known to need a complete resend on that basis.
-        let mut unwritten = HashMap::new();
+        // The host sends before its tap is durable. A missing write
+        // or response cannot establish whether the harness ran it.
+        let mut unconfirmed = HashMap::new();
         let result = self.scan_for_rebuild_after(session, after, KINDS, &mut |e| {
             let kind = e.kind.strip_suffix(".replay").unwrap_or(&e.kind);
             match (e.dir.as_str(), kind) {
-                ("mux", "turn_result") => unwritten.clear(),
+                ("mux", "turn_result") => unconfirmed.clear(),
                 ("mux", "host_started") => {
-                    unwritten.clear();
+                    unconfirmed.clear();
                     requests.clear();
                     accepted.retain(|p, _| refused.contains_key(p));
                 }
@@ -77,12 +76,12 @@ impl Hub {
                     if let Some(id) = e.msg.get("promptId").and_then(Value::as_str) {
                         accepted.remove(id);
                         refused.remove(id);
-                        unwritten.remove(id);
+                        unconfirmed.remove(id);
                         if kind == "user_message" && e.msg.get("steer") == Some(&Value::Bool(true))
                         {
                             accepted.insert(id.to_owned(), e.seq);
                             if e.msg.get("hiddenContext").is_some() {
-                                unwritten.insert(id.to_owned(), e.seq);
+                                unconfirmed.insert(id.to_owned(), e.seq);
                             }
                         }
                     }
@@ -99,7 +98,6 @@ impl Hub {
                                 e.msg.pointer("/params/_meta/promptId").and_then(Value::as_str)
                             && let Some(&seq) = accepted.get(prompt)
                         {
-                            unwritten.remove(prompt);
                             requests.insert(id.clone(), (prompt.to_owned(), seq, extension));
                         }
                     }
@@ -109,6 +107,7 @@ impl Hub {
                         e.msg.get("id").and_then(|id| requests.remove(id))
                         && accepted.get(&prompt) == Some(&seq)
                     {
+                        unconfirmed.remove(&prompt);
                         if super::refused(&e.msg, extension) {
                             refused.insert(prompt, seq);
                         } else {
@@ -126,14 +125,20 @@ impl Hub {
         if !recover {
             return accepted.is_empty();
         }
-        refused.extend(unwritten);
-        let mut corrections: Vec<_> = refused.into_iter().collect();
-        corrections.sort_unstable_by_key(|(_, seq)| *seq);
-        for (prompt, seq) in corrections {
-            let decision =
-                self.store_unread_steer(session, &prompt, None, Some(seq), |steer, id| {
-                    self.queued_copy_of(session, steer, id)
-                });
+        let mut corrections: Vec<_> = refused
+            .into_iter()
+            .map(|(id, seq)| (id, seq, true))
+            .chain(unconfirmed.into_iter().map(|(id, seq)| (id, seq, false)))
+            .collect();
+        corrections.sort_unstable_by_key(|(_, seq, _)| *seq);
+        for (prompt, seq, confirmed) in corrections {
+            let decision = self.store_unread_steer(
+                session,
+                &prompt,
+                None,
+                Some((seq, confirmed)),
+                |steer, id| self.queued_copy_of(session, steer, id),
+            );
             if decision.is_none() {
                 return false;
             }

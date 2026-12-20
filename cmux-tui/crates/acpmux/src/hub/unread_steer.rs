@@ -129,7 +129,7 @@ impl Hub {
         session: &Arc<Session>,
         prompt_id: &str,
         cancels: Option<u64>,
-        expected: Option<u64>,
+        expected: Option<(u64, bool)>,
         rebuild: impl FnOnce(&EventRecord, &str) -> Result<Option<Value>, crate::rpc::RpcError>,
     ) -> Option<bool> {
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
@@ -189,7 +189,7 @@ impl Hub {
         });
         scanned.ok()?;
         let Some(steer) = steer else { return Some(false) };
-        if expected.is_some_and(|seq| seq != steer.seq) {
+        if expected.is_some_and(|(seq, _)| seq != steer.seq) {
             return Some(false);
         }
         let provenance = crate::prompt_provenance::recorded(&steer.msg);
@@ -208,7 +208,8 @@ impl Hub {
                 .then_some(false);
         }
         let turn_id = uuid::Uuid::now_v7().to_string();
-        let mut queued = rebuild(&steer, &turn_id).ok()?;
+        let unconfirmed = matches!(expected, Some((_, false)));
+        let mut queued = if unconfirmed { None } else { rebuild(&steer, &turn_id).ok()? };
         if let Some(copy) = &mut queued {
             if let Some(name) = declared.filter(|_| agent) {
                 crate::no_panic::JsonExt::set(copy, "fromAgent", json!(name));
@@ -281,10 +282,20 @@ impl Hub {
             let Some(queued) = queued else {
                 // The log deliberately omits some content. Never execute
                 // a partial correction or block unrelated later ones.
+                let (code, message) = if unconfirmed {
+                    (
+                        "correction_unconfirmed",
+                        "The correction may have run. Check the result before sending it again.",
+                    )
+                } else {
+                    (
+                        "correction_incomplete",
+                        "The correction could not be restored in full. Please resend it.",
+                    )
+                };
                 let failure = json!({
                     "promptId":prompt_id, "steerTurnId":steer.msg.get("turnId"), "steerSeq":steer.seq,
-                    "rerunOnResend":true, "status":"failed", "errorCode":"correction_incomplete",
-                    "error":"The correction could not be restored in full. Please resend it."
+                    "rerunOnResend":!unconfirmed, "status":"failed", "errorCode":code, "error":message
                 });
                 return self
                     .append_at_locked(
