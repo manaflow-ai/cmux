@@ -1,0 +1,211 @@
+//! Project a shared child's event stream onto one Chief assignment.
+//! A directly addressed turn, carry, or task notice belongs in the child
+//! conversation. Its answer must never become the parent's result.
+
+use super::{
+    AcpmuxEvent, BACKGROUND_KEPT, Value, bg_ids, inbox_notice_messages, inbox_notice_threads,
+    is_notice,
+};
+use crate::state::SubRecord;
+use std::collections::HashMap;
+
+fn assigned_prompt(id: &str, prompt: &str) -> bool {
+    let Some(raw) = prompt.strip_prefix(crate::subagents::PROMPT_PREFIX) else {
+        return false;
+    };
+    let mut parts = raw.split(':');
+    matches!(parts.next(), Some("tell" | "fyi" | "sub")) && parts.next() == Some(id)
+}
+
+struct Sources<'a>(&'a mut Vec<(String, Option<String>)>);
+
+impl Sources<'_> {
+    fn remembers(&self, id: &str) -> bool {
+        self.0.iter().any(|(known, _)| known == id)
+    }
+    fn remember(&mut self, id: &str, tool: Option<&str>) {
+        if let Some((_, call)) = self.0.iter_mut().find(|(known, _)| known == id) {
+            if call.is_none() {
+                *call = tool.map(str::to_owned);
+            }
+            return;
+        }
+        if id.is_empty() {
+            return;
+        }
+        self.0.push((id.to_owned(), tool.map(str::to_owned)));
+        let excess = self.0.len().saturating_sub(BACKGROUND_KEPT * 2);
+        self.0.drain(..excess);
+    }
+    fn owns_prompt(&self, prompt: &str) -> bool {
+        let Some(task) = prompt.strip_prefix("bg-done-") else {
+            return false;
+        };
+        self.0.iter().any(|(id, _)| {
+            id == task
+                || id.rsplit_once('/').is_some_and(|(_, suffix)| {
+                    suffix == task || task.split_once('-').is_some_and(|(_, part)| part == suffix)
+                })
+        })
+    }
+    // A digest can contain several unrelated completions. Accept all
+    // parts or none, including inbox wakes that only carry prompt ids.
+    fn notice(&self, e: &AcpmuxEvent) -> bool {
+        if !is_notice(&e.msg) {
+            return false;
+        }
+        let provenance = e.msg.get("_meta").and_then(|m| m.get("provenance"));
+        let owns = |p: &Value| {
+            p.get("processId")
+                .is_none_or(|v| v.as_str().is_some_and(|id| self.remembers(id)))
+                && p.get("bgTaskId").is_none_or(|v| {
+                    v.as_str()
+                        .is_some_and(|id| self.owns_prompt(&format!("bg-done-{id}")))
+                })
+        };
+        let prompt_ok = |p: Option<&Value>| {
+            p.and_then(Value::as_str)
+                .is_none_or(|id| !id.starts_with("bg-done-") || self.owns_prompt(id))
+        };
+        provenance.is_some_and(owns)
+            && prompt_ok(e.msg.get("promptId"))
+            && provenance
+                .and_then(|p| p.get("messages"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .chain(inbox_notice_messages(provenance))
+                .all(|m| m.get("provenance").is_none_or(owns) && prompt_ok(m.get("promptId")))
+            && inbox_notice_threads(provenance)
+                .flat_map(|t| {
+                    t.get("promptIds")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                })
+                .all(|id| prompt_ok(Some(id)))
+    }
+}
+
+/// Project the replies and advance past any excluded turn ends. A
+/// queued prompt may precede the previous end. Do not change ownership
+/// until turn_started names it. A carry can omit a fresh user_message.
+pub(in super::super) fn assignment_events(
+    sub: &mut SubRecord,
+    events: &mut Vec<AcpmuxEvent>,
+) -> Option<u64> {
+    let id = &sub.id;
+    let ours = |p: &str| assigned_prompt(id, p);
+    let mut tasks = Sources(&mut sub.report_tasks);
+    for key in &sub.background {
+        tasks.remember(key, None);
+    }
+    for (prompt, _) in &sub.waiting_wakes {
+        if let Some(key) = prompt.strip_prefix("bg-done-") {
+            tasks.remember(key, None);
+        }
+    }
+    let mut pending = HashMap::new();
+    let mut next = None;
+    let mut standalone = false;
+    let mut active = false;
+    let mut consumed = None;
+    let mut foreign_background = false;
+    events.retain(|e| {
+        if e.dir == "mux" {
+            let prompt = e.msg.get("promptId").and_then(Value::as_str);
+            match e.kind.as_str() {
+                "user_message" => {
+                    let private = !prompt.is_some_and(ours) && !tasks.notice(e);
+                    if let Some(p) = prompt {
+                        pending.insert(p.to_owned(), private);
+                    }
+                    if e.msg.get("steer") != Some(&Value::Bool(true)) {
+                        next = Some(private);
+                    }
+                    return !private;
+                }
+                "turn_started" => {
+                    let fallback = next.take();
+                    let private = |p: &str| !ours(p) && !tasks.owns_prompt(p);
+                    let carried = e
+                        .msg
+                        .get("carried")
+                        .and_then(|c| c.get("promptIds"))
+                        .and_then(Value::as_array);
+                    standalone = if let Some(ids) = carried.filter(|ids| !ids.is_empty()) {
+                        ids.iter().any(|v| {
+                            v.as_str().is_none_or(|p| {
+                                pending.get(p).copied().unwrap_or_else(|| private(p))
+                            })
+                        })
+                    } else {
+                        prompt
+                            .map(|p| pending.remove(p).unwrap_or_else(|| private(p)))
+                            .or(fallback)
+                            .unwrap_or(false)
+                    };
+                    active = true;
+                }
+                "turn_end" | "turn_error" => {
+                    active = false;
+                    if standalone {
+                        consumed = Some(e.seq);
+                        standalone = false;
+                        return false;
+                    }
+                }
+                "process_update" => {
+                    let Some(p) = e.msg.get("process") else {
+                        return false;
+                    };
+                    let Some(key) = p["id"].as_str() else {
+                        return false;
+                    };
+                    if !tasks.remembers(key) && !(active && !standalone && p["state"] == "running")
+                    {
+                        return false;
+                    }
+                    tasks.remember(key, p["toolCallId"].as_str());
+                    return true;
+                }
+                "background_turn"
+                    if e.msg.get("state").and_then(Value::as_str) == Some("started") =>
+                {
+                    foreign_background = e
+                        .msg
+                        .get("cause")
+                        .and_then(|c| c.get("origin"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|tool| {
+                            !tasks
+                                .0
+                                .iter()
+                                .any(|(_, call)| call.as_deref() == Some(tool))
+                        });
+                }
+                "background_turn" if foreign_background => {
+                    foreign_background = false;
+                    consumed = Some(e.seq);
+                    return false;
+                }
+                "inbox" if is_notice(&e.msg) => return tasks.notice(e),
+                "inbox" | "inbox_removed" | "inbox_read" | "inbox_noticed" => return true,
+                _ => {}
+            }
+        }
+        if standalone || foreign_background {
+            return false;
+        }
+        if e.dir == "in" && e.kind == "tool_call_update" {
+            let text = Value::Object(e.msg.clone()).to_string();
+            if text.contains("bg_start") {
+                for key in bg_ids(&text) {
+                    tasks.remember(&key, None);
+                }
+            }
+        }
+        true
+    });
+    consumed
+}

@@ -931,60 +931,8 @@ fn background_state(event: &AcpmuxEvent) -> Option<&str> {
         .flatten()
 }
 
-/// A turn's prompt, rather than the preceding session status, determines
-/// which words may be routed to an assignment. A direct prompt can be
-/// recorded before the previous turn's end. Apply it only at turn start,
-/// and resume collecting on the next owned task or daemon notice.
-/// Return the last excluded end so a later, empty continuation cannot
-/// accidentally report this private answer.
-pub(super) fn assignment_events(id: &str, events: &mut Vec<AcpmuxEvent>) -> Option<u64> {
-    let ours = |prompt: &str| {
-        let Some(raw) = prompt.strip_prefix(crate::subagents::PROMPT_PREFIX) else {
-            return false;
-        };
-        let mut parts = raw.split(':');
-        matches!(parts.next(), Some("tell" | "fyi" | "sub")) && parts.next() == Some(id)
-    };
-    let mut pending = std::collections::HashMap::new();
-    let mut last = None;
-    let mut standalone = false;
-    let mut consumed = None;
-    events.retain(|e| {
-        if e.dir == "mux" {
-            let prompt = e.msg.get("promptId").and_then(Value::as_str);
-            match e.kind.as_str() {
-                "user_message" if e.msg.get("steer") != Some(&Value::Bool(true)) => {
-                    let private = !is_notice(&e.msg) && !prompt.is_some_and(ours);
-                    if let Some(p) = prompt {
-                        pending.insert(p.to_owned(), private);
-                    }
-                    last = Some(private);
-                    return !private;
-                }
-                "turn_started" => {
-                    let next = last.take();
-                    standalone = prompt
-                        .and_then(|p| pending.remove(p))
-                        .or_else(|| prompt.filter(|p| ours(p)).map(|_| false))
-                        .or(next)
-                        .unwrap_or(false);
-                }
-                "turn_end" | "turn_error" if standalone => {
-                    consumed = Some(e.seq);
-                    standalone = false;
-                    return false;
-                }
-                // State changes are still needed to settle earlier work.
-                "process_update" | "inbox" | "inbox_removed" | "inbox_read" | "inbox_noticed" => {
-                    return true;
-                }
-                _ => {}
-            }
-        }
-        !standalone
-    });
-    consumed
-}
+mod assignment;
+pub(super) use assignment::assignment_events;
 
 /// The seq and final words of the last background turn that ended in
 /// `events` (its words after its last own tool call), when it said any.

@@ -786,6 +786,74 @@ fn a_nested_subagent_is_not_the_author_of_a_claude_final() {
     natural_wake("nested");
 }
 
+#[test]
+fn a_carry_after_private_turn_is_not_the_waiting_assignments_report() {
+    natural_wake("private_carry");
+}
+#[test]
+fn a_private_process_notice_is_not_an_assignment_result() {
+    natural_wake("private_process");
+}
+#[test]
+fn an_inbox_digest_for_a_private_process_is_not_an_assignment_result() {
+    natural_wake("private_digest");
+}
+#[test]
+fn an_inbox_wake_mixing_private_and_assigned_commands_stays_private() {
+    natural_wake("private_inbox");
+}
+#[test]
+fn an_owned_notice_can_still_complete_after_a_private_process() {
+    natural_wake("private_then_owned");
+}
+
+fn private_followup(h: &mut Harness, mode: &str) {
+    direct_prompt(h);
+    let carried = mode == "private_carry";
+    h.agents.append_events("child",vec![
+        json!({"dir":"mux","kind":"turn_started","msg":{"turnId":"private-turn","promptId":"standalone"}}),
+        if carried {
+            json!({"dir":"mux","kind":"user_message","msg":{"turnId":"private-turn","steer":true,"promptId":"private-extra","text":"one more question"}})
+        } else {
+            json!({"dir":"mux","kind":"process_update","msg":{"process":{"id":"child/p2","taskId":"p2","state":"running","toolCallId":"tool_p2"}}})
+        },
+        json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"private-turn","stopReason":"end_turn"}})
+    ]);
+    if carried {
+        h.agents.append_events("child",vec![json!({"dir":"mux","kind":"turn_started","msg":{
+            "turnId":"second","promptId":"private-extra","carried":{"fromTurnId":"private-turn","promptIds":["private-extra"]}}})]);
+    } else {
+        let notice = json!({"kind":"notice","processId":"child/p2"});
+        let token = if mode == "private_inbox" {
+            "inbox-notice-417"
+        } else {
+            "bg-done-codex-p2"
+        };
+        let source = if mode == "private_inbox" {
+            json!({"kind":"inbox_notice","threads":[{"promptIds":["bg-done-codex-bwait1","bg-done-codex-p2"],"messages":[
+                {"notice":{"sender":"acpmux"},"promptId":"bg-done-codex-bwait1"},
+                {"notice":{"sender":"acpmux"},"promptId":"bg-done-codex-p2"}]}]})
+        } else if mode == "private_digest" {
+            json!({"kind":"agent_digest","messages":[{"promptId":"bg-done-codex-p2","provenance":notice}]})
+        } else {
+            notice
+        };
+        h.agents.append_events("child",vec![
+            json!({"dir":"mux","kind":"process_update","msg":{"process":{"id":"child/p2","state":"exited","taskId":"p2","toolCallId":"tool_p2"}}}),
+            json!({"dir":"mux","kind":"user_message","msg":{"promptId":token,"_meta":{"provenance":source}}}),
+            json!({"dir":"mux","kind":"turn_started","msg":{"turnId":"second","promptId":token}})
+        ]);
+    }
+    h.agents.append_events("child",vec![
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"private answer for the standalone request"}})),
+        json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"second","stopReason":"end_turn"}})
+    ]);
+    if mode == "private_then_owned" {
+        h.agents.append_events("child",vec![json!({"dir":"mux","kind":"user_message","msg":{"promptId":"bg-done-codex-bwait1","_meta":{"provenance":{"kind":"notice","processId":"child/bwait1"}}}})]);
+        append_completion(h, "end_turn", "only the side should see this result");
+    }
+}
+
 fn direct_prompt(h: &mut Harness) {
     h.agents.append_events("child",vec![json!({"dir":"mux","kind":"user_message","msg":{"turnId":"private-turn","promptId":"standalone","text":"Private question"}})]);
 }
@@ -810,7 +878,8 @@ fn natural_wake(followup: &'static str) {
                     | "nested"
                     | "before"
                     | "prompt_early"
-            ) {
+            ) || followup.starts_with("private_")
+            {
                 return silent()(turn, blocks);
             }
             if matches!(followup, "ack" | "disconnected" | "missed") {
@@ -867,6 +936,7 @@ fn natural_wake(followup: &'static str) {
     h.agents.append_events("child", vec![process("exited")]);
     let disconnected = matches!(followup, "disconnected" | "standalone" | "claude");
     if disconnected
+        || followup.starts_with("private_")
         || matches!(
             followup,
             "missed"
@@ -884,7 +954,9 @@ fn natural_wake(followup: &'static str) {
             direct_answer(&mut h);
             h.agents.append_events("child",vec![json!({"dir":"mux","kind":"user_message","msg":{"promptId":"wake","_meta":{"provenance":{"kind":"notice"}}}})]);
         }
-        if followup == "prompt_early" {
+        if followup.starts_with("private_") {
+            private_followup(&mut h, followup);
+        } else if followup == "prompt_early" {
             h.agents.append_events("child",vec![
                 json!({"dir":"mux","kind":"turn_started","msg":{"turnId":"owned"}}),
                 update("agent_message_chunk",json!({"content":{"type":"text","text":"only the side should see this result"}}))
@@ -971,7 +1043,15 @@ fn natural_wake(followup: &'static str) {
             .unwrap()
             .contains("private answer for the standalone request")
     );
-    if matches!(followup, "no_wake" | "interrupted") {
+    if matches!(
+        followup,
+        "no_wake"
+            | "interrupted"
+            | "private_carry"
+            | "private_process"
+            | "private_digest"
+            | "private_inbox"
+    ) {
         assert!(
             !serde_json::to_string(&owner.run_steps)
                 .unwrap()

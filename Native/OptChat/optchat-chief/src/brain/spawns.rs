@@ -1453,7 +1453,9 @@ impl Brain {
             .sub(id)
             .is_some_and(|(_, s)| s.report_run.is_some() || s.waiting_ms != 0);
         let consumed = if assigned {
-            super::children::assignment_events(id, events)
+            self.state
+                .sub_mut(id)
+                .and_then(|sub| super::children::assignment_events(sub, events))
         } else {
             None
         };
@@ -1569,6 +1571,9 @@ impl Brain {
         if let Some(sub) = self.state.sub_mut(id) {
             sub.background = background;
             sub.waiting_wakes = if waits { wakes } else { Vec::new() };
+            if !waits {
+                sub.report_tasks.clear();
+            }
         }
         self.finish_report(
             id,

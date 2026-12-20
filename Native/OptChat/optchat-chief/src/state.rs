@@ -822,6 +822,10 @@ pub struct SubRecord {
     /// (`bg-…` from `bg_start`, until their notice).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background: Vec<String>,
+    /// Process or daemon task and (if known) its tool call. Keep the
+    /// binding through exit, since the notice may start a later turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub report_tasks: Vec<(String, Option<String>)>,
     /// Its last report's first words, kept after the report is logged, for
     /// `<open-items>`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -911,6 +915,7 @@ impl SubRecord {
         self.stopped = false;
         self.continuation_result = None;
         self.waiting_wakes.clear();
+        self.report_tasks.clear();
         self.answers = assignment.answers;
         self.report_run = Some(assignment.run);
     }
