@@ -149,7 +149,7 @@ mod feature_gate_tests {
             "unicode-normalization",
             "unicode-segmentation",
         ] {
-            let needle = format!(""dep:{dep}"");
+            let needle = format!("\"dep:{dep}\"");
             assert!(manifest.contains(&needle), "Cargo.toml must gate {dep} via {needle}");
             let line = deps
                 .lines()

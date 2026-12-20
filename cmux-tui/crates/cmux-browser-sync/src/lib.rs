@@ -29,7 +29,7 @@ mod feature_gate_tests {
         for dep in
             ["cmux-egress", "reqwest", "ring", "x25519-dalek", "base64", "getrandom", "zeroize"]
         {
-            let needle = format!(""dep:{dep}"");
+            let needle = format!("\"dep:{dep}\"");
             assert!(manifest.contains(&needle), "Cargo.toml must gate {dep} via {needle}");
             let line = deps
                 .lines()

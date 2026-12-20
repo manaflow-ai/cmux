@@ -46,7 +46,7 @@ mod feature_gate_tests {
         let deps =
             manifest.split_once("[dependencies]").expect("Cargo.toml missing [dependencies]").1;
         for dep in ["cmux-egress", "reqwest", "tokio", "cmux-process", "tempfile", "zeroize"] {
-            let needle = format!(""dep:{dep}"");
+            let needle = format!("\"dep:{dep}\"");
             assert!(manifest.contains(&needle), "Cargo.toml must gate {dep} via {needle}");
             let line = deps
                 .lines()
