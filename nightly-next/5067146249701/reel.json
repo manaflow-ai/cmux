@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "build": "5067146249701",
+  "notes": "notes/5067146249701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87409,
+      "title": "perf(scripts,tests): speed up bench_ab, gate-plan, and 10 repo-owned test suites (Wave 43)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87400,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-59746ab57ae448fdb11f6d1b912f9b42307911d1",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87405,
+      "title": "perf(webviews): speed up readAloud, previewUrl, agentMessages, agentCalls, previewDocument, inlineImages, and cmuxExec (Wave #58)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87405/hv-66304273ed1c-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
