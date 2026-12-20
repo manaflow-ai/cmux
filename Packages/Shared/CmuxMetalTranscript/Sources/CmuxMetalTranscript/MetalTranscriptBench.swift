@@ -57,9 +57,12 @@ public final class MetalTranscriptBench {
         /// The old views' fling (baseline-mac.md): a constant 24,000 pt/s, up for at most 15 s, then back down.
         public var flingSpeed: Double = 24_000
         public var maxFlingSeconds: Double = 15
-        public var streamSeconds: Double = 5
+        /// The old views' streams (baseline-mac.md): 30 chunks/s of 40 B for 10 s; a firehose of 2 KB a frame
+        /// (the baseline's 2 KB every 8 ms) for 5 s, about 1.2 MB.
+        public var streamSeconds: Double = 10
+        public var firehoseSeconds: Double = 5
         public var firehoseBytesPerFrame = 2048
-        public var chunkBytes = 48
+        public var chunkBytes = 40
         public var markdownHugeBytes = 100_000_000
         public init() {}
     }
@@ -83,7 +86,8 @@ public final class MetalTranscriptBench {
     }
 
     public func run(fixtures: [String]) async -> [Result] {
-        let stream = TranscriptFixtures.items(.stream(bytes: 400_000))[0].text
+        // Enough text for a 5 s firehose at 120 Hz (2 KB a frame: 1.23 MB), so no stream runs dry.
+        let stream = TranscriptFixtures.items(.stream(bytes: 1_400_000))[0].text
         for name in fixtures {
             let size = name == "markdown-huge" ? options.markdownHugeBytes : nil
             guard let set = TranscriptFixtures.Set(name: name, size: size) else {
@@ -224,7 +228,7 @@ public final class MetalTranscriptBench {
         stats.begin()
         var cursor = 0
         var lastChunk = -1.0
-        let seconds = options.streamSeconds
+        let seconds = bytesPerTick == nil ? options.streamSeconds : options.firehoseSeconds
         let chunk = options.chunkBytes
         await drive { [weak self] t in
             guard let self, t < seconds, cursor < text.count else { return false }
