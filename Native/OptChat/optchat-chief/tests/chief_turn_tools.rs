@@ -156,6 +156,50 @@ fn send(text: &str) -> SendCall {
 }
 
 #[test]
+fn turn_tools_missing_reply_target_does_not_publish_or_clear_the_request() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "Send it threaded");
+    let line = line_of(&h, 1);
+    let note = h
+        .chat
+        .append(optchat_core::Kind::Note, "not the requested thread")
+        .unwrap();
+    for wrong in [line + 170, note] {
+        let sp = spawner(&h);
+        let call = SendCall {
+            reply_to: Some(wrong),
+            ..send("Receipt 391")
+        };
+        let error = run(&mut h, move || sp.send(call)).expect_err("unknown destination");
+        assert!(
+            error.contains("line") && error.contains("transcript"),
+            "{error}"
+        );
+        let sp = spawner(&h);
+        let error = run(&mut h, move || sp.reply(wrong, "Receipt 391")).unwrap_err();
+        assert!(
+            error.contains("line") && error.contains("transcript"),
+            "{error}"
+        );
+    }
+    assert!(sends(&h).is_empty());
+    assert!(h.brain.state().outbox.is_empty());
+    assert_eq!(h.brain.awaiting_replies().len(), 1);
+    let sp = spawner(&h);
+    let call = SendCall {
+        reply_to: Some(line),
+        ..send("Receipt 391")
+    };
+    run(&mut h, move || sp.send(call)).unwrap();
+    let posts = wait_send(&mut h, "Receipt 391");
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].2.as_ref().unwrap().message_id, "msg_1");
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+}
+
+#[test]
 fn turn_tools_send_posts_a_top_level_message_now_and_a_repeat_is_a_noop() {
     let mut h = Harness::new(default_script());
     running(&mut h, "two asks: the build and the docs");

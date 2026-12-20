@@ -61,6 +61,27 @@ fn notes(h: &Harness) -> Vec<String> {
 }
 
 #[test]
+fn transcript_offers_the_addressable_line_for_a_different_message_number() {
+    let mut h = Harness::new(default_script());
+    for _ in 0..6 {
+        h.chat
+            .append(optchat_core::Kind::Note, "a private note")
+            .unwrap();
+    }
+    h.connect();
+    h.say("user_local", "Please reply directly");
+    h.settle_posts();
+    let line = h.chat.logged_id(&format!("{CONV}#1")).unwrap();
+    assert_ne!(line, 1);
+    let out = transcript(&mut h, 20, None);
+    assert!(
+        block(&out, 1).contains(&format!("--reply-to {line}")),
+        "{out}"
+    );
+    assert!(!block(&out, 2).contains("--reply-to"), "{out}");
+}
+
+#[test]
 fn transcript_shows_every_author_and_flags_what_no_chief_tool_wrote() {
     let mut h = Harness::new(default_script());
     h.connect();

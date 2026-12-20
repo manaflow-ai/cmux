@@ -416,8 +416,8 @@ impl Brain {
     /// is no conversation message: for a subagent's report (`[a12] ...`), the
     /// thread of the person's message the subagent answers, as its report
     /// itself would post (`answers_of`); `(conversation, message id, root)`.
-    /// None: no person message is behind the line (a note, a tool line, or a
-    /// report of a subagent no message started); the reply goes to the top level.
+    /// A known standalone report or an idle note may post at the top
+    /// level. A missing line never authorizes a change of destination.
     pub(super) fn thread_behind_line(
         &self,
         view_id: u64,
@@ -439,7 +439,8 @@ impl Brain {
         }
         // Legacy or evicted report. Guessing from a child's current assignment
         // could redirect a private response to an unrelated conversation.
-        if let Some((_, text)) = self.chat.message(view_id)
+        let line = self.chat.message(view_id);
+        if let Some((_, text)) = &line
             && let Some((number, _)) = text.strip_prefix("[a").and_then(|s| s.split_once(']'))
             && !number.is_empty()
             && number.bytes().all(|b| b.is_ascii_digit())
@@ -448,7 +449,14 @@ impl Brain {
                 "the original thread of report {view_id} is unavailable; name the message to answer"
             ));
         }
-        Ok(None)
+        // Transcript sequence numbers and memory lines can differ.
+        // A guessed number can be a tool record or even a future line.
+        if self.state.turn.is_none() && matches!(line, Some((optchat_core::Kind::Note, _))) {
+            return Ok(None);
+        }
+        Err(format!(
+            "Nothing was sent. No reply target at line {view_id}. Use transcript and copy the --reply-to line from the intended message."
+        ))
     }
 
     /// The conversation message the Chief's view line `view_id` logged.

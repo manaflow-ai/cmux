@@ -945,7 +945,7 @@ pub fn usage(tool: &str) -> String {
             "react" => "ID like|love|laugh|emphasize|question|dislike|ack",
             "reply" => "ID \"text\"",
             "send" =>
-                "[--reply-to ID] \"text\" | '{\"text\": \"...\", \"reply_to\": ID, \"attachments\": [\"/abs/path.png\"]}'",
+                "[--reply-to LINE] \"text\" | '{\"text\": \"...\", \"reply_to\": LINE, \"attachments\": [\"/abs/path.png\"]}'",
             "stop" => "",
             "transcript" => "[N] [--before SEQ]",
             "sleep" => "SECONDS [\"note\"]",

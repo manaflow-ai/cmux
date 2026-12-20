@@ -246,6 +246,9 @@ pub fn render(
     let mut flags: Vec<String> = Vec::new();
     if let Some(line) = line {
         flags.push(format!("line {line}"));
+        if message.author != me && message.retracted_at.is_none() {
+            flags.push(format!("--reply-to {line}"));
+        }
     }
     if let Some(label) = origin(message, me).label() {
         flags.push(label);
@@ -368,12 +371,12 @@ impl Brain {
         }
         let first = messages.get(cut).map_or(0, |m| m.seq);
         let last = messages.last().map_or(0, |m| m.seq);
-        let newest = summary.as_ref().map_or(last, |s| s.last_seq);
+        let newest = summary.as_ref().map_or(last, |s| s.last_seq.max(last));
         let mut out = if blocks.is_empty() {
             "outcome: done. no messages there.".to_owned()
         } else {
             format!(
-                "outcome: done. messages #{first} to #{last} of #{newest} in your conversation, oldest first, as the conversation daemon stores them and Home shows them. \"host: ...\" marks a message posted as you that no tool call of yours wrote; \"hidden\": Home draws no bubble for it."
+                "outcome: done. messages #{first} to #{last} of #{newest} in your conversation, oldest first, as Home shows them. Use # numbers for paging. For send, reply and react, use the marked line ID. \"host: ...\" marks a message posted as you that no tool call of yours wrote; \"hidden\": Home draws no bubble for it."
             )
         };
         if cut > 0 {
