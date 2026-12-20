@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50587272487",
+  "recorded_at": "2026-12-20T06:01:49Z",
+  "reason": "cmux-tui 36d214db17ef changes the image's cmux-tui (pinned ca7ac12bd715)",
+  "dry_run": false,
+  "cmux_tui": "36d214db17ef896ab2a90de534cdf7bc156440da",
+  "fixes": [
+    {
+      "sha": "36d214db17ef896ab2a90de534cdf7bc156440da",
+      "mergedAt": "2026-12-19T21:27:40-08:00",
+      "subject": "fix(acpmux): preserve follow-up steer intent during start and hide no-op Send now on non-Claude steers (#86795)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T06:01:49Z",
+    "snapshot_id": "sh-7538bfa7ae5843418c454f6550bf3d0b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50587272487): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c825567ea82504f7ff1310b100e683f3ed455cca",
+    "image": "cloud-native-auto-36d214db-50587272487-1",
+    "revision": "ci-50587272487-1",
+    "at": "2026-12-20T06:01:49Z"
+  },
+  "rolled_back": false
+}
