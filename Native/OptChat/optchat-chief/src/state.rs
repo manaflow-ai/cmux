@@ -226,8 +226,8 @@ pub struct HostState {
     /// The thread root of each user message of the Chief conversation that
     /// is itself a thread reply, by message id (a top-level message is its
     /// own root and has no entry): a reply to it, even a subagent's report
-    /// after a restart, goes into that thread. At most
-    /// [`MESSAGE_ROOTS_KEPT`], oldest dropped first.
+    /// after a restart, goes into that thread. Keep recent roots plus
+    /// any still referenced by active work, just as in side chats.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub message_roots: Vec<(String, String)>,
     /// (conversation, parent, root) for recent side threads. A group
@@ -359,23 +359,61 @@ impl HostState {
         self.logged_ahead.retain(|at, _| *at > seq);
     }
 
-    /// Records that user message `id` is a reply in the thread of `root`.
-    pub fn note_root(&mut self, id: &str, root: &str) {
-        if id == root || self.message_roots.iter().any(|(m, _)| m == id) {
+    /// The recent-history limit must not orphan live work. A busy
+    /// conversation can otherwise displace a thread just before a
+    /// report is addressed, including across a restart.
+    pub(crate) fn record_thread(
+        &mut self,
+        chat: Option<&str>,
+        parent: &str,
+        root: &str,
+        mut queued: std::collections::HashSet<String>,
+    ) {
+        let extra = if let Some(chat) = chat {
+            self.side_threads
+                .retain(|(c, p, _)| c != chat || p != parent);
+            self.side_threads
+                .push((chat.to_owned(), parent.to_owned(), root.to_owned()));
+            self.side_threads.len()
+        } else {
+            if parent == root || self.message_roots.iter().any(|(m, _)| m == parent) {
+                return;
+            }
+            self.message_roots
+                .push((parent.to_owned(), root.to_owned()));
+            self.message_roots.len()
+        }
+        .saturating_sub(MESSAGE_ROOTS_KEPT);
+        if extra == 0 {
             return;
         }
-        self.message_roots.push((id.to_owned(), root.to_owned()));
-        let extra = self.message_roots.len().saturating_sub(MESSAGE_ROOTS_KEPT);
-        self.message_roots.drain(..extra);
+        queued.extend(self.open_answers.iter().cloned());
+        queued.extend(self.relay_waiters.keys().cloned());
+        queued.extend(self.carry_answers.iter().cloned());
+        queued.extend(self.awaiting.iter().map(|a| a.id.clone()));
+        queued.extend(self.turn.iter().flat_map(|t| t.answers.iter().cloned()));
+        queued.extend(self.resumes.iter().flat_map(|r| r.answers.iter().cloned()));
+        let mut old = extra;
+        let mut keep = |id: &str| {
+            if old == 0 {
+                return true;
+            }
+            old -= 1;
+            queued.contains(id) || self.spawns.values().any(|s| s.working_for(id))
+        };
+        if chat.is_some() {
+            self.side_threads.retain(|(_, id, _)| keep(id));
+        } else {
+            self.message_roots.retain(|(id, _)| keep(id));
+        }
+    }
+
+    pub fn note_root(&mut self, id: &str, root: &str) {
+        self.record_thread(None, id, root, Default::default());
     }
 
     pub fn note_side_thread(&mut self, chat: &str, parent: &str, root: &str) {
-        self.side_threads
-            .retain(|(c, p, _)| c != chat || p != parent);
-        self.side_threads
-            .push((chat.to_owned(), parent.to_owned(), root.to_owned()));
-        let extra = self.side_threads.len().saturating_sub(MESSAGE_ROOTS_KEPT);
-        self.side_threads.drain(..extra);
+        self.record_thread(Some(chat), parent, root, Default::default());
     }
 
     pub fn side_root(&self, chat: &str, parent: &str) -> Option<&str> {
@@ -1741,6 +1779,53 @@ impl FrozenRecord {
 
 #[cfg(test)]
 mod auto_resume_tests {
+    #[test]
+    fn unresolved_side_threads_survive_route_churn_and_restart() {
+        let mut state = HostState {
+            open_answers: vec!["pending".into()],
+            carry_answers: vec!["carried".into()],
+            relay_waiters: [("relay".into(), "room".into())].into(),
+            ..Default::default()
+        };
+        state.spawns.insert(
+            "batch".into(),
+            SpawnRecord {
+                subs: vec![SubRecord {
+                    answers: vec!["working".into()],
+                    status: SubStatus::Running,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        for id in ["pending", "carried", "relay", "working", "old"] {
+            state.note_side_thread("room", id, "original");
+            state.note_root(id, "original");
+        }
+        let churn = |state: &mut HostState| {
+            for i in 0..=super::MESSAGE_ROOTS_KEPT {
+                state.note_side_thread("busy", &i.to_string(), "other");
+                state.note_root(&i.to_string(), "other");
+            }
+        };
+        churn(&mut state);
+        let mut restored: HostState =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        for id in ["pending", "carried", "relay", "working"] {
+            assert_eq!(restored.side_root("room", id), Some("original"), "{id}");
+            assert_eq!(restored.root_of(id), "original", "{id}");
+        }
+        assert!(restored.side_root("room", "old").is_none());
+        restored.spawns.clear();
+        restored.open_answers.clear();
+        restored.carry_answers.clear();
+        restored.relay_waiters.clear();
+        churn(&mut restored);
+        assert!(restored.side_threads.len() <= super::MESSAGE_ROOTS_KEPT);
+        assert_eq!(restored.root_of("pending"), "pending");
+        assert!(restored.side_root("room", "pending").is_none());
+    }
+
     use super::{HostState, SpawnRecord, SubRecord, SubStatus};
 
     fn sub(id: &str, status: SubStatus, attempts: u32) -> SubRecord {

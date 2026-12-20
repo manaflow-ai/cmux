@@ -333,8 +333,7 @@ impl Brain {
             if let Some(root) = message.thread_root.clone().or_else(|| {
                 crate::membership::thread_target(summary, &message).map(|(root, _)| root)
             }) {
-                self.state
-                    .note_side_thread(conversation, &message.id, &root);
+                self.remember_thread(Some(conversation), &message.id, &root);
             }
             self.posted
                 .insert(message.id.clone(), message.created_at.clone());

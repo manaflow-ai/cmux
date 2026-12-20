@@ -156,6 +156,24 @@ impl Brain {
         })
     }
 
+    pub(super) fn remember_thread(&mut self, chat: Option<&str>, parent: &str, root: &str) {
+        let len = if chat.is_some() {
+            self.state.side_threads.len()
+        } else {
+            self.state.message_roots.len()
+        };
+        let mut queued = std::collections::HashSet::new();
+        if len >= crate::state::MESSAGE_ROOTS_KEPT {
+            queued.extend(self.unread_inputs().filter_map(|q| match &q.source {
+                super::Source::Message { id, .. } if q.conversation.is_some() == chat.is_some() => {
+                    Some(id.clone())
+                }
+                _ => None,
+            }));
+        }
+        self.state.record_thread(chat, parent, root, queued);
+    }
+
     /// Records a message of the Chief conversation as it is handled: the
     /// newest seq, its thread root (when it is itself a thread reply, saved
     /// so a later report or reply still finds it), and for a user message its
@@ -168,7 +186,7 @@ impl Brain {
         // The owner sets thread_root for nested replies. A quote
         // without a thread_root remains its own root.
         if let Some(root) = &message.thread_root {
-            self.state.note_root(&message.id, root);
+            self.remember_thread(None, &message.id, root);
         }
         if own {
             return;
