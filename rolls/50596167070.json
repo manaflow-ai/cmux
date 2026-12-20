@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50596167070",
+  "recorded_at": "2026-12-20T07:35:48Z",
+  "reason": "cmux-tui 7fb0260d296d changes the image's cmux-tui (pinned 16f9e0e5ddd4)",
+  "dry_run": false,
+  "cmux_tui": "7fb0260d296d632d9e277d5a0878038abd092d08",
+  "fixes": [
+    {
+      "sha": "0e5ca05061dcfd78da8efafa70d9b6e46f5eebad",
+      "mergedAt": "2026-12-19T22:54:43-08:00",
+      "subject": "fix(acpmux,webviews): clear streaming hold on usage_update and drop stale sent place on queued steers (#87226)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-20T07:35:48Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
