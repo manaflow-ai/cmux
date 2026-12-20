@@ -1,4 +1,4 @@
-public import CmuxNextAgentCursor
+public import CmuxNextAgentCursorVisibility
 public import CoreGraphics
 
 extension AgentCursorVisibility {
