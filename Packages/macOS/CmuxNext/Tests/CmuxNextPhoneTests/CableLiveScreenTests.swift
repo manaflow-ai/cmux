@@ -113,7 +113,7 @@ final class FakeCaptureHost: BluetoothHosting, Sendable {
     @Test func theScaleIsWhole() {
         #expect(CableLiveScreen.scale(.init(width: 1290, height: 2796), points: PhonePoint(x: 430, y: 932)) == 3)
         #expect(CableLiveScreen.scale(.init(width: 828, height: 1792), points: PhonePoint(x: 414, y: 896)) == 2)
-        #expect(CableLiveScreen.scale(.init(width: 1000, height: 2796), points: PhonePoint(x: 430, y: 700)) == nil)
+        #expect(CableLiveScreen.scale(.init(width: 1000, height: 2796), points: PhonePoint(x: 430, y: 800)) == nil, "3.5x")
         #expect(CableLiveScreen.scale(.init(width: 1290, height: 2796), points: PhonePoint(x: 0, y: 0)) == nil)
     }
 
