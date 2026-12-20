@@ -16,6 +16,10 @@ fn a_workflow_runner_recovers_its_owning_app_without_inheriting_other_credential
         let links = cmux_home_rules::chief_home::acpmux::links(home.to_str().unwrap());
         std::fs::create_dir_all(home.join("tui")).unwrap();
         std::fs::write(home.join("tui/build-space"), "").unwrap();
+        crate::test_exec::write_executable(
+            &home.join("cmux"),
+            "#!/bin/sh\ntest \"$1 $2\" = 'help mcp'\n",
+        );
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "a_workflow_runner_recovers_its_owning_app_without_inheriting_other_credentials",
@@ -26,6 +30,7 @@ fn a_workflow_runner_recovers_its_owning_app_without_inheriting_other_credential
             .env(CASE, home)
             .env("ACPMUX_HOME", home.join("acpmux"))
             .env("ACPMUX_CHIEF_MUX_HOME", home)
+            .env("CMUX_TUI_SOCKET", "wrong-daemon-socket")
             .env("CMUX_BUILD_SPACE", "wrong-daemon")
             .env("CMUX_AGENT_TOOLS_BIN_DIR", home)
             .env("HOME", home)
@@ -84,4 +89,26 @@ fn a_workflow_runner_recovers_its_owning_app_without_inheriting_other_credential
         assert!(!env.contains_key("CMUX_TUI_SOCKET"));
         assert_eq!(env["CMUX_BUILD_SPACE"], "wrong-daemon");
     }
+
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async{
+        let mut cfg=crate::config::Config::default();
+        cfg.store.mode=crate::config::StoreMode::Memory;
+        cfg.path=Some(home.join("config.json"));
+        cfg.harnesses.insert("workflow-test".into(),serde_json::from_value(json!({"argv":["/bin/true"],"kind":"acp"})).unwrap());
+        cfg.presets.insert(preset.clone(),serde_json::from_value(json!({"harness":"workflow-test","env":{"MUX_HOME":home}})).unwrap());
+        let store=crate::store::open(&cfg.store,&home).unwrap();
+        let hub=Hub::new(cfg,store);
+        let meta:SessionMeta=serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"owner","name":"owner","harness":"workflow-test","cwd":home,"status":"idle","createdAt":1,"updatedAt":1,"preset":preset})).unwrap();
+        let owner=hub.insert_test_session(meta);
+        let run=RunRecord{version:1,id:"wf-owner".into(),name:"Check routing".into(),owner_session_id:owner.id.clone(),local_principal:false,source:"return 1".into(),source_hash:String::new(),args:Value::Null,allowed_tools:None,cwd:home.clone(),generation:1,state:State::Running,activities:BTreeMap::new(),outcome:None,caller_subagent:None};
+        let (snap,route)=hub.workflow_inputs(&run,true).await.unwrap();
+        let owner_route=route.unwrap();
+        let specs:Vec<Value>=serde_json::from_str(&snap.upstreams).unwrap();
+        let computer=specs.iter().find(|s|s["name"]==crate::computer_use::mcp::SERVER_NAME).expect("computer use upstream");
+        let key=crate::computer_use::client::DAEMON_SOCKET_ENV;
+        assert_eq!(computer["env"][key],owner_route[key].as_str(),"the serialized server overrides the runner");
+        assert_eq!(computer["shared"]["env"][key],owner_route[key].as_str(),"the shared launch overrides the runner");
+        assert!(hub.workflow_inputs(&run,false).await.unwrap().1.is_none());
+        hub.shutdown_all().await;
+    });
 }

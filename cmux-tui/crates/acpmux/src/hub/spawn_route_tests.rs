@@ -1210,6 +1210,8 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
             .env("ACPMUX_HOME", home.join("acpmux"))
             .env("ACPMUX_CHIEF_MUX_HOME", home)
             .env("CMUX_AGENT_TOOLS_BIN_DIR", home)
+            .env("USER", "chief-account")
+            .env("CLAUDE_CONFIG_DIR", home.join("other-claude"))
             .env("HOME", home)
             .env_remove("XDG_CONFIG_HOME")
             .output()
@@ -1273,11 +1275,20 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
         "etc/claude-code/managed-settings.json",
         "etc/claude-code/managed-settings.d/90-provider.json",
         "Library/Application Support/ClaudeCode/managed-settings.d/provider.json",
+        "Library/Managed Preferences/com.anthropic.claudecode.plist",
+        "Library/Managed Preferences/chief-account/com.anthropic.claudecode.plist",
+        ".claude/remote-settings.json",
+        "other-claude/remote-settings.json",
     ] {
         let file = home.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         for key in ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"] {
-            std::fs::write(&file, json!({"env":{(key):"fixture-override"}}).to_string()).unwrap();
+            let payload = json!({"env":{(key):"fixture-override"}});
+            if path.ends_with(".plist") {
+                plist::to_file_binary(&file, &payload).unwrap();
+            } else {
+                std::fs::write(&file, payload.to_string()).unwrap();
+            }
             let result = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await;
             if !result.is_err_and(|e| e.message.contains("managed")) {
                 unsafe_routes.push((path, key));

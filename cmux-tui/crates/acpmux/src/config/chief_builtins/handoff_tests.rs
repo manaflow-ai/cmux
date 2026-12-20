@@ -114,8 +114,9 @@ async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_plat
             crate::test_exec::write_executable(&root.join("claude"), "#!/bin/sh\nexit 0\n");
             std::fs::create_dir_all(root.join("state")).unwrap();
             let links = cmux_home_rules::chief_home::acpmux::links(root.to_str().unwrap());
-            for mode in ["early", "late", "foreign", "sleeping", "direct"] {
+            for mode in ["early", "late", "foreign", "sleeping", "direct", "fresh-direct"] {
                 let _ = std::fs::remove_file(&links.control_link);
+                let _ = std::fs::remove_file(root.join("own.sock"));
                 let result = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["a_cold_chief_daemon_rediscovers_the_owner_model", "--nocapture"])
                     .env_clear()
@@ -129,7 +130,20 @@ async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_plat
                         "CMUX_PLATFORM_ORIGIN",
                         if mode == "foreign" { "https://unknown.invalid" } else { "" },
                     )
-                    .envs(&links.host_environment)
+                    .envs(if mode == "fresh-direct" {
+                        Pins::from([
+                            (
+                                "CMUX_SOCKET_PATH".into(),
+                                root.join("own.sock").display().to_string(),
+                            ),
+                            (
+                                "CMUX_CHIEF_OWNER_SOCKET".into(),
+                                root.join("owner.sock").display().to_string(),
+                            ),
+                        ])
+                    } else {
+                        links.host_environment.clone()
+                    })
                     .output()
                     .unwrap();
                 assert!(
@@ -150,6 +164,12 @@ async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_plat
     assert!(!cfg.harnesses.contains_key(CMUX_MODELS_PROFILE));
     let late = std::env::var("TEST_OWNER_LATE").unwrap() != "early";
     let mut control = links.control_link;
+    if std::env::var("TEST_OWNER_LATE").unwrap() == "fresh-direct" {
+        std::fs::create_dir_all(root.join("tui")).unwrap();
+        std::fs::write(root.join("tui/build-space"), "").unwrap();
+        control = root.join("own.sock").display().to_string();
+        assert!(RESTORED.get().is_none());
+    }
     if std::env::var("TEST_OWNER_LATE").unwrap() == "direct" {
         std::fs::create_dir_all(root.join("tui")).unwrap();
         std::fs::write(root.join("tui/build-space"), "").unwrap();

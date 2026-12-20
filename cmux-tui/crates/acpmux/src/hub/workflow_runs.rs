@@ -89,6 +89,35 @@ impl Hub {
             }
         };
 
+        let route = if launch && meta.preset.is_some() && !meta.remote_origin {
+            #[cfg(unix)]
+            {
+                let preset = meta.preset.clone();
+                let remote = meta.remote_origin;
+                let requested = profile.env.clone();
+                tokio::task::spawn_blocking(move || {
+                    crate::config::chief_builtins::kept_route(preset.as_deref(), remote, &requested)
+                })
+                .await?
+                .map_err(anyhow::Error::msg)?
+            }
+            #[cfg(not(unix))]
+            {
+                None
+            }
+        } else {
+            None
+        };
+        // The serialized upstreams override the runner's environment,
+        // including the shared helper. Fold them from the exact same
+        // owner pins, never a socket supplied in a session's profile.
+        let mut profile = profile;
+        if let Some(pins) = &route {
+            for key in crate::config::chief_builtins::ROUTE_KEYS {
+                profile.env.remove(*key);
+            }
+            profile.env.extend(pins.clone());
+        }
         let env = &profile.env;
         let upstreams = if crate::agent_tools::left_out(meta.remote_origin, env, &profile.argv) {
             "[]".into()
@@ -113,26 +142,6 @@ impl Hub {
             .iter()
             .filter_map(|spec| spec.get("name").and_then(Value::as_str).map(str::to_owned))
             .collect();
-        let route = if launch && meta.preset.is_some() && !meta.remote_origin {
-            #[cfg(unix)]
-            {
-                tokio::task::spawn_blocking(move || {
-                    crate::config::chief_builtins::kept_route(
-                        meta.preset.as_deref(),
-                        meta.remote_origin,
-                        &profile.env,
-                    )
-                })
-                .await?
-                .map_err(anyhow::Error::msg)?
-            }
-            #[cfg(not(unix))]
-            {
-                None
-            }
-        } else {
-            None
-        };
         Ok((WorkflowToolSnapshot { allowed_tools, upstreams, upstream_names }, route))
     }
 

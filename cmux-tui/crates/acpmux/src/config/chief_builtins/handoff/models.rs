@@ -47,27 +47,25 @@ async fn identify() {
     if super::candidate(home, user).as_ref() != Some(&root) {
         return;
     }
-    let control = if let Some(pins) = super::standalone() {
-        // check_owner verified these exact saved pins against the
-        // handoff. Never probe the ambient terminal or guess a socket.
-        let Some(control) = pins.get("CMUX_SOCKET_PATH").filter(|s| Path::new(s).is_absolute())
-        else {
-            return;
-        };
-        if !pins.contains_key("CMUX_CHIEF_OWNER_SOCKET")
+    let Some(path) = root.to_str() else { return };
+    let links = cmux_home_rules::chief_home::acpmux::links(path);
+    let ctx = super::super::Context::current();
+    let direct =
+        super::restored().is_none() && !super::super::app_launch(&root, &ctx.pinned, &links);
+    // An explicit standalone launch supplies its own pins before the
+    // first handoff too. Only an owner socket makes this a Chief route.
+    let control = if let Some(pins) = super::standalone().or(direct.then_some(&ctx.pinned)) {
+        if !pins.get("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|s| Path::new(s).is_absolute())
             || super::super::cloud::recorded_space(&root).is_err()
         {
             return;
         }
+        let Some(control) = pins.get("CMUX_SOCKET_PATH").filter(|s| Path::new(s).is_absolute())
+        else {
+            return;
+        };
         control.clone()
     } else {
-        let Some(path) = root.to_str() else { return };
-        let links = cmux_home_rules::chief_home::acpmux::links(path);
-        if super::restored().is_none()
-            && !super::super::app_launch(&root, &super::super::Context::current().pinned, &links)
-        {
-            return;
-        }
         links.control_link
     };
     let Ok(Some(backend)) =

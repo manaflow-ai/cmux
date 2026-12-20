@@ -110,7 +110,7 @@ pub(super) async fn prepare_chief_route(
             && profile.env.contains_key(crate::byo_endpoint::OWN_ENDPOINT_KEY));
     if model && (p.env.contains_key(COMPACTOR) || p.env.contains_key(APP_ROUTE)) {
         cloud::check_model_route(&p.env).map_err(RpcError::invalid_params)?;
-        if crate::claude_cloud_auth::managed_model_override(root) {
+        if crate::claude_cloud_auth::managed_model_override(root, &p.env, &meta.cwd) {
             return Err(RpcError::invalid_params(
                 "Chief cannot use the app's model credentials with managed Claude provider settings",
             ));
