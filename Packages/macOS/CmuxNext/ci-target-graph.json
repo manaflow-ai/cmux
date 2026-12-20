@@ -272,6 +272,7 @@
         "CmuxVisibleRows"
       ],
       "reads": [
+        "Packages/macOS/CLAUDE.md",
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneBridge.swift",
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift",
         "Resources/markdown-viewer/*.min.js",
@@ -624,7 +625,6 @@
         "CmuxVisibleRows"
       ],
       "reads": [
-        "Packages/macOS/CLAUDE.md",
         "Packages/macOS/CmuxNext/Sources/CmuxNextApp/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/",
@@ -862,6 +862,7 @@
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDesign",
+        "CmuxNextIcons",
         "CmuxNextPages",
         "CmuxNextRemoteFetch",
         "CmuxNextTestSupport",
@@ -1260,6 +1261,7 @@
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextTestSupport",
+        "CmuxNextWakeups",
         "CmuxNextWakeupsTestSupport"
       ],
       "packages": [],
@@ -1323,6 +1325,7 @@
         "Resources/ghostty/themes/",
         "cmux-tui/Cargo.toml",
         "cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json",
+        "cmux-tui/crates/cmux-tui/src/cli/app.rs",
         "plans/cmux-next/spec-proposals/visuals/design-tokens.json",
         "schemas/theme/orange-accent-allowlist.json",
         "schemas/theme/theme-ink-vectors.json",
@@ -1961,6 +1964,7 @@
         "CmuxNextMacScreen",
         "CmuxNextRemoteView",
         "CmuxNextSettings",
+        "CmuxNextTestSupport",
         "CmuxNextWakeupsTestSupport"
       ],
       "packages": [],
@@ -2578,8 +2582,10 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
+        "CmuxNextIcons",
         "CmuxNextPalette",
         "CmuxNextSidebar",
+        "CmuxNextTestSupport",
         "CmuxNextWakeups"
       ],
       "packages": [],
@@ -2717,6 +2723,7 @@
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
         "CmuxNextDictation",
+        "CmuxNextSignposts",
         "CmuxNextTerminal",
         "CmuxNextTerminalFind",
         "CmuxNextTestSupport"
