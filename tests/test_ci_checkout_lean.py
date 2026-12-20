@@ -20,7 +20,9 @@ A `lean` job may list narrower patterns of its own under `own_patterns`; (a) the
 
 from __future__ import annotations
 
+from collections import deque
 import json
+import os
 import re
 import sys
 import unittest
@@ -33,6 +35,7 @@ _YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 def _safe_load_yaml(stream):
     return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -78,11 +81,69 @@ def is_allow_list(options: dict) -> bool:
     return bool(found) and found[0] != "/*"
 
 
+def _scan_dir_for_sources(
+    sub_root: Path, skip_dirs: set[str], source_exts: tuple[str, ...]
+) -> tuple[list[tuple[str, str]], bool]:
+    """Walk `sub_root` in sorted os.walk order; return ([(dirpath, filename), ...], has_symlinks)."""
+    files: list[tuple[str, str]] = []
+    has_symlinks = False
+    stack: list[str] = [str(sub_root)]
+    while stack:
+        dirpath = stack.pop()
+        subdirs: list[str] = []
+        fnames: list[str] = []
+        with os.scandir(dirpath) as it:
+            for entry in it:
+                name = entry.name
+                is_link = entry.is_symlink()
+                if is_link:
+                    has_symlinks = True
+                if entry.is_dir(follow_symlinks=False):
+                    if name not in skip_dirs:
+                        subdirs.append(name)
+                elif name.endswith(source_exts) and not entry.is_dir(follow_symlinks=True):
+                    fnames.append(name)
+        fnames.sort()
+        for fname in fnames:
+            files.append((dirpath, fname))
+        subdirs.sort(reverse=True)
+        for d in subdirs:
+            stack.append(os.path.join(dirpath, d))
+    return files, has_symlinks
+
+
 class CheckoutLeanTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._table = table()
+        cls._docs: dict[str, dict] = {}
+        steps = []
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            raw = path.read_text(encoding="utf-8")
+            if "blob:none" not in raw:
+                continue
+            doc = _safe_load_yaml(raw) or {}
+            cls._docs[path.name] = doc
+            for job_id, job in (doc.get("jobs") or {}).items():
+                for i, step in enumerate((job or {}).get("steps") or []):
+                    uses = str((step or {}).get("uses") or "")
+                    options = (step or {}).get("with") or {}
+                    if uses.startswith("actions/checkout@") and str(options.get("filter", "")) == "blob:none":
+                        steps.append((path.name, str(job_id), i, options))
+        cls._steps = tuple(steps)
+
+    @classmethod
+    def _workflow_doc(cls, wf_name: str) -> dict:
+        doc = cls._docs.get(wf_name)
+        if doc is None:
+            doc = _safe_load_yaml((WORKFLOWS / wf_name).read_text(encoding="utf-8")) or {}
+            cls._docs[wf_name] = doc
+        return doc
+
     def setUp(self):
-        self.table = table()
-        self.want = self.table["sparse_checkout"]
-        self.steps = list(blob_none_checkouts())
+        self.table = self._table
+        self.want = self._table["sparse_checkout"]
+        self.steps = list(self._steps)
 
     def test_lean_jobs_use_the_declared_patterns(self):
         bad = []
@@ -134,7 +195,7 @@ class CheckoutLeanTest(unittest.TestCase):
     def test_ci_web_validation_jobs_keep_sparse_blob_none_checkouts(self):
         """ci-web.yml validation jobs avoid full-tree checkouts while keeping every
         shared Bun cache lockfile and required external input in their sparse patterns."""
-        doc = _safe_load_yaml((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")) or {}
+        doc = self._workflow_doc("ci-web.yml")
         shared_locks = (
             "/web/bun.lock",
             "/webviews/bun.lock",
@@ -360,7 +421,7 @@ class CheckoutLeanTest(unittest.TestCase):
             },
         }
         for wf_name, jobs in checks.items():
-            doc = _safe_load_yaml((WORKFLOWS / wf_name).read_text(encoding="utf-8")) or {}
+            doc = self._workflow_doc(wf_name)
             for job_id, must_include in jobs.items():
                 with self.subTest(workflow=wf_name, job=job_id):
                     checkout = next(
@@ -445,7 +506,7 @@ class CheckoutLeanTest(unittest.TestCase):
             },
         }
         for wf_name, jobs in checks.items():
-            doc = _safe_load_yaml((WORKFLOWS / wf_name).read_text(encoding="utf-8")) or {}
+            doc = self._workflow_doc(wf_name)
             for job_id, must_include in jobs.items():
                 with self.subTest(workflow=wf_name, job=job_id):
                     checkout = next(
@@ -466,9 +527,7 @@ class CheckoutLeanTest(unittest.TestCase):
     def test_web_typecheck_sparse_checkout_covers_cross_dir_ts_imports(self):
         """Every relative cross-directory module imported by web/ (and its transitive
         relative imports) must be covered by ci-web.yml :: web-typecheck's sparse-checkout."""
-        import os
-
-        doc = _safe_load_yaml((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")) or {}
+        doc = self._workflow_doc("ci-web.yml")
         checkout = next(
             step
             for step in doc["jobs"]["web-typecheck"]["steps"]
@@ -494,50 +553,75 @@ class CheckoutLeanTest(unittest.TestCase):
         source_exts = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
         skip_dirs = {"node_modules", ".next", ".vercel", "dist", "build"}
         web_root = (ROOT / "web").resolve()
+        web_root_str = str(web_root)
+        web_prefix = web_root_str.rstrip(os.sep) + os.sep
+        resolve_cache: dict[tuple[str, str], Path | None] = {}
 
         def resolve_import(src_file: Path, spec: str) -> Path | None:
+            key = (str(src_file.parent), spec)
+            if key in resolve_cache:
+                return resolve_cache[key]
             base = (src_file.parent / spec).resolve()
+            found: Path | None = None
             for ext in resolve_exts:
                 cand = Path(str(base) + ext)
                 if cand.is_file():
                     try:
                         cand.relative_to(ROOT)
                     except ValueError:
-                        return None
-                    return cand
-            return None
+                        found = None
+                    else:
+                        found = cand
+                    break
+            resolve_cache[key] = found
+            return found
 
         external_refs: dict[str, list[str]] = {}
-        queue: list[Path] = []
-        for dirpath, dirnames, filenames in os.walk(web_root):
-            dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
-            for filename in sorted(filenames):
-                if not filename.endswith(source_exts):
+        queue: deque[Path] = deque()
+        source_files, has_symlinks = _scan_dir_for_sources(web_root, skip_dirs, source_exts)
+        for dirpath, filename in source_files:
+            full = os.path.join(dirpath, filename)
+            with open(full, "rb") as stream:
+                raw = stream.read()
+            if not has_symlinks and b".." not in raw:
+                continue
+            if b"from" not in raw and b"import" not in raw and b"require" not in raw:
+                continue
+            text = raw.decode("utf-8", errors="ignore")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            path: Path | None = None
+            for match in import_re.finditer(text):
+                spec = next(g for g in match.groups() if g is not None)
+                if not spec.startswith("."):
                     continue
-                path = Path(dirpath) / filename
-                text = path.read_text(encoding="utf-8", errors="ignore")
-                for match in import_re.finditer(text):
-                    spec = next(g for g in match.groups() if g is not None)
-                    if not spec.startswith("."):
+                if not has_symlinks:
+                    norm = os.path.normpath(os.path.join(dirpath, spec))
+                    if norm == web_root_str or (
+                        norm.startswith(web_prefix)
+                        and skip_dirs.isdisjoint(norm[len(web_prefix):].split(os.sep))
+                    ):
                         continue
-                    target = resolve_import(path, spec)
-                    if target is None:
-                        continue
-                    try:
-                        target.relative_to(web_root)
-                        continue
-                    except ValueError:
-                        pass
-                    rel = target.relative_to(ROOT).as_posix()
-                    external_refs.setdefault(rel, []).append(
-                        f"{path.relative_to(ROOT).as_posix()} ({spec})"
-                    )
-                    queue.append(target)
+                if path is None:
+                    path = Path(full)
+                target = resolve_import(path, spec)
+                if target is None:
+                    continue
+                try:
+                    target.relative_to(web_root)
+                    continue
+                except ValueError:
+                    pass
+                rel = target.relative_to(ROOT).as_posix()
+                external_refs.setdefault(rel, []).append(
+                    f"{path.relative_to(ROOT).as_posix()} ({spec})"
+                )
+                queue.append(target)
 
         # Follow transitive relative imports from resolved external modules too.
         visited = set(external_refs)
         while queue:
-            ext_file = queue.pop(0)
+            ext_file = queue.popleft()
             if ext_file.suffix not in source_exts:
                 continue
             text = ext_file.read_text(encoding="utf-8", errors="ignore")
@@ -581,9 +665,7 @@ class CheckoutLeanTest(unittest.TestCase):
     def test_webviews_typecheck_sparse_checkout_covers_cross_dir_imports(self):
         """Every relative cross-directory module imported by webviews/ (and its transitive
         relative imports) plus /.gitignore must be covered by ci-web.yml :: webviews-typecheck."""
-        import os
-
-        doc = _safe_load_yaml((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")) or {}
+        doc = self._workflow_doc("ci-web.yml")
         checkout = next(
             step
             for step in doc["jobs"]["webviews-typecheck"]["steps"]
@@ -614,50 +696,76 @@ class CheckoutLeanTest(unittest.TestCase):
         source_exts = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
         skip_dirs = {"node_modules", "dist", "build", ".vite"}
         wv_root = (ROOT / "webviews").resolve()
+        wv_root_str = str(wv_root)
+        wv_prefix = wv_root_str.rstrip(os.sep) + os.sep
+        resolve_cache: dict[tuple[str, str], Path | None] = {}
 
         def resolve_import(src_file: Path, spec: str) -> Path | None:
             clean = spec.split("?", 1)[0].split("#", 1)[0]
+            key = (str(src_file.parent), clean)
+            if key in resolve_cache:
+                return resolve_cache[key]
             base = (src_file.parent / clean).resolve()
+            found: Path | None = None
             for ext in resolve_exts:
                 cand = Path(str(base) + ext)
                 if cand.is_file():
                     try:
                         cand.relative_to(ROOT)
                     except ValueError:
-                        return None
-                    return cand
-            return None
+                        found = None
+                    else:
+                        found = cand
+                    break
+            resolve_cache[key] = found
+            return found
 
         external_refs: dict[str, list[str]] = {}
-        queue: list[Path] = []
-        for dirpath, dirnames, filenames in os.walk(wv_root):
-            dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
-            for filename in sorted(filenames):
-                if not filename.endswith(source_exts):
+        queue: deque[Path] = deque()
+        source_files, has_symlinks = _scan_dir_for_sources(wv_root, skip_dirs, source_exts)
+        for dirpath, filename in source_files:
+            full = os.path.join(dirpath, filename)
+            with open(full, "rb") as stream:
+                raw = stream.read()
+            if not has_symlinks and b".." not in raw:
+                continue
+            if b"from" not in raw and b"import" not in raw and b"require" not in raw:
+                continue
+            text = raw.decode("utf-8", errors="ignore")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            path: Path | None = None
+            for match in import_re.finditer(text):
+                spec = next(g for g in match.groups() if g is not None)
+                if not spec.startswith("."):
                     continue
-                path = Path(dirpath) / filename
-                text = path.read_text(encoding="utf-8", errors="ignore")
-                for match in import_re.finditer(text):
-                    spec = next(g for g in match.groups() if g is not None)
-                    if not spec.startswith("."):
+                if not has_symlinks:
+                    clean = spec.split("?", 1)[0].split("#", 1)[0]
+                    norm = os.path.normpath(os.path.join(dirpath, clean))
+                    if norm == wv_root_str or (
+                        norm.startswith(wv_prefix)
+                        and skip_dirs.isdisjoint(norm[len(wv_prefix):].split(os.sep))
+                    ):
                         continue
-                    target = resolve_import(path, spec)
-                    if target is None:
-                        continue
-                    try:
-                        target.relative_to(wv_root)
-                        continue
-                    except ValueError:
-                        pass
-                    rel = target.relative_to(ROOT).as_posix()
-                    external_refs.setdefault(rel, []).append(
-                        f"{path.relative_to(ROOT).as_posix()} ({spec})"
-                    )
-                    queue.append(target)
+                if path is None:
+                    path = Path(full)
+                target = resolve_import(path, spec)
+                if target is None:
+                    continue
+                try:
+                    target.relative_to(wv_root)
+                    continue
+                except ValueError:
+                    pass
+                rel = target.relative_to(ROOT).as_posix()
+                external_refs.setdefault(rel, []).append(
+                    f"{path.relative_to(ROOT).as_posix()} ({spec})"
+                )
+                queue.append(target)
 
         visited = set(external_refs)
         while queue:
-            ext_file = queue.pop(0)
+            ext_file = queue.popleft()
             if ext_file.suffix not in source_exts:
                 continue
             text = ext_file.read_text(encoding="utf-8", errors="ignore")
@@ -733,6 +841,7 @@ class CheckoutLeanTest(unittest.TestCase):
             "ci-web.yml :: web-tests sparse-checkout drops paths verified by web/tests/next-docs.test.ts:\n"
             + "\n".join(missing),
         )
+
 
 def write() -> int:
     """Insert the table's patterns after `filter: blob:none` in each lean step that lacks them."""

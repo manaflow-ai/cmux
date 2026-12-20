@@ -27,12 +27,15 @@ make hand each other's daemon off.
 
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 import sys
 import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 from shell_invocations import lex, may_run, must_run
 
@@ -200,12 +203,19 @@ def job_failures(where: str, job: dict) -> list[str]:
     return failures
 
 
-def workflow_jobs():
-    for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+@lru_cache(maxsize=1)
+def _cached_workflow_jobs(workflows_dir: Path) -> tuple[tuple[str, dict], ...]:
+    found: list[tuple[str, dict]] = []
+    for path in sorted(workflows_dir.glob("*.y*ml")):
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER) or {}
         for name, job in (document.get("jobs") or {}).items():
             if isinstance(job, dict):
-                yield f"{path.name}:{name}", job
+                found.append((f"{path.name}:{name}", job))
+    return tuple(found)
+
+
+def workflow_jobs():
+    yield from _cached_workflow_jobs(WORKFLOWS)
 
 
 def failures() -> list[str]:
