@@ -52,6 +52,33 @@ fn an_ephemeral_session_requires_open() {
     );
 }
 
+/// A Home Chief's own turn and compactor sessions (`cmux.chief.role` `turn` / `compactor`, as
+/// optchat-chief tags them at create) are purged by the Chief seconds to minutes later: they are
+/// never a sidebar row of their own, or the Priority view lists chats that open as deleted. A
+/// person's chat that only names a Chief (`cmux.chief` alone, another role) still lists.
+#[test]
+fn a_chiefs_own_turn_and_compactor_sessions_require_open() {
+    for role in ["turn", "compactor"] {
+        let summary = json!({"status": "running", "cwd": "/home/chief/session",
+                             "tags": {"cmux.chief": "home-1", "cmux.chief.role": role}});
+        assert_eq!(lane(&summary)["requiresOpen"], true, "{role}");
+    }
+    let idle_compactor = json!({"status": "idle", "cwd": "/home/chief/codex/slot-2", "turnCount": 1,
+                                "lastTurn": {"status": "completed", "endedAt": 9},
+                                "tags": {"cmux.chief": "home-1", "cmux.chief.role": "compactor"}});
+    assert_eq!(lane(&idle_compactor)["requiresOpen"], true, "an ended node too");
+    assert_eq!(
+        lane(&json!({"status": "running", "tags": {"cmux.chief": "home-1"}}))["requiresOpen"],
+        false,
+        "the owner tag alone does not hide a chat"
+    );
+    assert_eq!(
+        lane(&json!({"status": "running", "tags": {"cmux.chief.role": "coordinator"}}))["requiresOpen"],
+        false
+    );
+    assert_eq!(lane(&json!({"status": "running", "cwd": "/src/app"}))["requiresOpen"], false);
+}
+
 #[test]
 fn a_running_turns_step_is_its_prompt_on_one_line() {
     assert_eq!(lane(&running("Run the guard\n  tests"))["step"], "Run the guard tests");
