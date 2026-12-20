@@ -196,6 +196,27 @@ import Testing
         #expect(HomeAgentSender(item, me: G.me) == nil)
     }
 
+    @Test func aLegacyThreadReplyRequiresTheOldKeyTheLabelAndBothReferences() {
+        let root = MessageID("msg_1")
+        let key = "cli-1234567890abcdef1234567890abcdef"
+        var row = Self.item(2, key: key, text: "[from Grok bot › Ada] on task")
+        #expect(HomeAgentSender(row, me: G.me) == nil)
+        row.replyTo = CmuxHomeCore.PartRef(message: root)
+        #expect(HomeAgentSender(row, me: G.me) == nil)
+        row.threadRoot = root
+        #expect(HomeAgentSender(row, me: G.me)?.label == "acpmux")
+        for bad in ["[from ] hi", "[from A\nB] hi", "[from Basil]no space", "[from [Fake] hi", "I wrote [from Basil] on task"] {
+            row.parts = [.text(bad)]
+            #expect(HomeAgentSender(row, me: G.me) == nil)
+        }
+        for owner in ["cmk_1", "cli-person-1234567890abcdef1234567890abcdef"] {
+            var mine = Self.item(3, key: owner, text: "[from Basil] on task")
+            mine.threadRoot = root
+            mine.replyTo = row.replyTo
+            #expect(HomeAgentSender(mine, me: G.me) == nil)
+        }
+    }
+
     @Test func anAgentLinkAndANonAdjacentQuoteAgreeOnTheProjectedPart() throws {
         let link = Self.item(1, key: "agent~Spruce~result~~n1",
             text: "[from Spruce] From another agent (Spruce, codex), not the person:\n\nhttps://example.com")

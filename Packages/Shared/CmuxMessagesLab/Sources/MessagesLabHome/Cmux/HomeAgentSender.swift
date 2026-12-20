@@ -80,8 +80,13 @@ struct HomeAgentSender: Hashable {
     private static func isLegacyInbox(_ item: TranscriptItem) -> Bool {
         let key = item.key.rawValue
         guard key.hasPrefix("cli-"), key.utf8.count == 36,
-              key.dropFirst(4).allSatisfy({ $0.isASCII && $0.isHexDigit }),
-              let original = legacyText(item) else { return false }
+              key.dropFirst(4).allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return false }
+        let original = legacyText(item)
+        // Old --as NAME --thread replies kept the label but lost their sender key.
+        // Never identify a particular agent from that text alone.
+        if item.threadRoot != nil, item.replyTo != nil,
+           let body = original ?? firstText(item), isThreadLabel(body) { return true }
+        guard let original else { return false }
         let text = strippingAttribution(original)
         guard let breakAt = text.firstIndex(of: "\n") else { return false }
         let first = text.prefix(upTo: breakAt)
@@ -205,6 +210,18 @@ struct HomeAgentSender: Hashable {
             if !count.isEmpty, from.hasPrefix(" msg from "), from.contains(":") { return true }
         }
         return false
+    }
+
+    private static func isThreadLabel(_ text: String) -> Bool {
+        guard text.hasPrefix("[from "), let split = text.range(of: "] ") else { return false }
+        let label = text.prefix(upTo: split.lowerBound).dropFirst(6)
+        let pieces = label.components(separatedBy: separator)
+        return pieces.count <= 2 && pieces.allSatisfy { part in
+            !part.isEmpty && part.unicodeScalars.count <= 48 &&
+                !part.contains(where: { "[]›".contains($0) }) &&
+                part.rangeOfCharacter(from: .controlCharacters) == nil &&
+                part.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") == part
+        }
     }
 
     private static func strippingAttribution(_ text: String) -> String {
