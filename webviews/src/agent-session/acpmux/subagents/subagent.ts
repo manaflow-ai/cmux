@@ -142,19 +142,25 @@ export function mergeSubagentReplies(
 ): readonly SubagentReply[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return existing;
   const byId = new Map<string, SubagentReply>();
-  for (const entry of existing ?? []) byId.set(entry.id, entry);
+  if (existing) {
+    for (let i = 0; i < existing.length; i += 1) {
+      const entry = existing[i]!;
+      byId.set(entry.id, entry);
+    }
+  }
   let changed = false;
-  for (const item of raw) {
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
     if (!item || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
-    const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : undefined;
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    if (!id) continue;
     const rawText = typeof rec.text === "string" ? unwrapTruncatedJsonString(rec.text).trim() : "";
-    const text = rawText || undefined;
-    if (!id || !text) continue;
+    if (!rawText) continue;
     const at = typeof rec.at === "number" && Number.isFinite(rec.at) && rec.at > 0 ? rec.at : fallbackAt;
     const prev = byId.get(id);
-    if (!prev || prev.text !== text || prev.at !== at) {
-      byId.set(id, { id, at, text });
+    if (!prev || prev.text !== rawText || prev.at !== at) {
+      byId.set(id, { id, at, text: rawText });
       changed = true;
     }
   }
@@ -190,40 +196,43 @@ function readHex4(body: string, start: number): number | "eof" | "invalid" {
 /// `\n<truncated N bytes>`). Leaves normal prose starting with a quote (e.g. `"Hello" he said` or
 /// `"All tests pass."`) untouched.
 export function unwrapTruncatedJsonString(text: string): string {
-  if (!text.startsWith('"')) return text;
+  if (text.charCodeAt(0) !== 34) return text;
   const rest = text.slice(1);
-  const match = TRUNCATED_MARKER.exec(rest);
+  const match = rest.endsWith("bytes>") ? TRUNCATED_MARKER.exec(rest) : null;
   const marker = match ? match[2] : undefined;
   const body = match ? rest.slice(0, match.index) : rest;
   // Without an explicit truncation marker, only unescape single-line truncated JSON literals
   // (never multi-line prose that merely begins with a quotation mark).
   if (!marker && (body.includes("\n") || body.includes("\r"))) return text;
 
-  let out = "";
-  let sawEscape = false;
-  for (let i = 0; i < body.length; i += 1) {
-    const ch = body[i]!;
-    if (ch === '"') {
-      // Unescaped quote inside body => ordinary quoted text, not a truncated JSON literal.
-      return text;
-    }
-    if (ch !== "\\") {
-      out += ch;
-      continue;
-    }
-    sawEscape = true;
+  const firstSlash = body.indexOf("\\");
+  if (firstSlash === -1) {
+    if (body.includes('"')) return text;
+    if (!marker) return text;
+    if (!body) return marker;
+    if (body.endsWith("\n\n")) return `${body}${marker}`;
+    if (body.endsWith("\n")) return `${body}\n${marker}`;
+    return `${body}\n\n${marker}`;
+  }
+  let nextQuote = body.indexOf('"');
+  if (nextQuote !== -1 && nextQuote < firstSlash) return text;
+
+  let out = firstSlash > 0 ? body.slice(0, firstSlash) : "";
+  let i = firstSlash;
+  const len = body.length;
+  while (i < len) {
     i += 1;
-    if (i >= body.length) break;
-    const esc = body[i]!;
-    if (esc === '"') out += '"';
-    else if (esc === "\\") out += "\\";
-    else if (esc === "/") out += "/";
-    else if (esc === "n") out += "\n";
-    else if (esc === "r") out += "\r";
-    else if (esc === "t") out += "\t";
-    else if (esc === "b") out += "\b";
-    else if (esc === "f") out += "\f";
-    else if (esc === "u") {
+    if (i >= len) break;
+    const esc = body.charCodeAt(i);
+    if (esc === 34) out += '"';
+    else if (esc === 92) out += "\\";
+    else if (esc === 47) out += "/";
+    else if (esc === 110) out += "\n";
+    else if (esc === 114) out += "\r";
+    else if (esc === 116) out += "\t";
+    else if (esc === 98) out += "\b";
+    else if (esc === 102) out += "\f";
+    else if (esc === 117) {
       const code = readHex4(body, i + 1);
       if (code === "eof") break;
       if (code === "invalid") return text;
@@ -239,7 +248,7 @@ export function unwrapTruncatedJsonString(text: string): string {
           } else {
             out += "\uFFFD";
           }
-        } else if (i + 1 >= body.length || (i + 2 === body.length && body[i + 1] === "\\")) {
+        } else if (i + 1 >= len || (i + 2 === len && body.charCodeAt(i + 1) === 92)) {
           break;
         } else {
           out += "\uFFFD";
@@ -252,9 +261,19 @@ export function unwrapTruncatedJsonString(text: string): string {
     } else {
       return text;
     }
+    i += 1;
+    if (i >= len) break;
+    if (nextQuote !== -1 && nextQuote < i) nextQuote = body.indexOf('"', i);
+    const nextSlash = body.indexOf("\\", i);
+    if (nextQuote !== -1 && (nextSlash === -1 || nextQuote < nextSlash)) return text;
+    if (nextSlash === -1) {
+      out += body.slice(i);
+      break;
+    }
+    if (nextSlash > i) out += body.slice(i, nextSlash);
+    i = nextSlash;
   }
 
-  if (!marker && !sawEscape) return text;
   if (!marker) return out;
   if (!out) return marker;
   if (out.endsWith("\n\n")) return `${out}${marker}`;
