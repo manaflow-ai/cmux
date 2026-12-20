@@ -2,8 +2,8 @@
 //! `effort`; Lawrence 2026-10-19, u2586: "choose the backend per Chief").
 //! The brain reads its engine from `<brain home>/optchat/engine.json` at each
 //! turn start (optchat-chief engine.rs), so a committed write that changes
-//! the record's engine writes those three fields there; the file's other
-//! fields (compactor, speed) stay. `chief engine show` then shows the
+//! the record's engine writes those three fields there. The compactor
+//! stays independent. Turn speed belongs to its harness. `chief engine show` then shows the
 //! record's engine.
 //!
 //! The brain home: the Chief home root for the default Chief (the brains
@@ -39,6 +39,10 @@ pub(super) fn engine_file(
 /// each set field written, each unset field removed (the brain's default).
 pub(super) fn merged(existing: Option<Map<String, Value>>, engine: &Engine) -> Map<String, Value> {
     let mut file = existing.unwrap_or_default();
+    let previous = file.get("harness").and_then(Value::as_str);
+    if crate::chief_registry::turn_harness_changed(previous, engine.harness.as_deref()) {
+        file.remove("speed");
+    }
     for (key, value) in
         [("harness", &engine.harness), ("model", &engine.model), ("effort", &engine.effort)]
     {

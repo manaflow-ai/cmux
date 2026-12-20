@@ -28,18 +28,27 @@ fn the_default_chief_uses_the_chief_home_root_and_another_its_brain_home() {
 }
 
 #[test]
-fn the_record_engine_replaces_the_three_fields_and_keeps_the_rest() {
+fn changing_the_turn_harness_drops_its_speed_and_keeps_the_independent_compactor() {
     let mut existing = Map::new();
     existing.insert("harness".into(), "codex".into());
     existing.insert("model".into(), "gpt-5".into());
     existing.insert("compactor_harness".into(), "claude".into());
     existing.insert("speed".into(), "fast".into());
+    existing.insert("compactor_model".into(), "direct:morph-ultra/morph-dsv41flash".into());
+    existing.insert("compactor_speed".into(), "fast".into());
+    let same = merged(Some(existing.clone()), &engine(Some("codex"), Some("gpt-6.3-astra"), None));
+    assert_eq!(same.get("speed"), Some(&Value::from("fast")));
     let file = merged(Some(existing), &engine(Some("claude-sr2"), None, Some("high")));
     assert_eq!(file.get("harness"), Some(&Value::from("claude-sr2")));
     assert_eq!(file.get("model"), None, "an unset field is the brain default");
     assert_eq!(file.get("effort"), Some(&Value::from("high")));
     assert_eq!(file.get("compactor_harness"), Some(&Value::from("claude")));
-    assert_eq!(file.get("speed"), Some(&Value::from("fast")));
+    assert_eq!(file.get("speed"), None);
+    assert_eq!(
+        file.get("compactor_model"),
+        Some(&Value::from("direct:morph-ultra/morph-dsv41flash"))
+    );
+    assert_eq!(file.get("compactor_speed"), Some(&Value::from("fast")));
 }
 
 #[test]

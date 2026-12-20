@@ -143,6 +143,11 @@ fn config() -> Option<BrainsConfig> {
     }
 }
 
+/// Startup harness assigned by the app before any per-Chief override.
+pub(crate) fn configured_turn_harness() -> Option<String> {
+    config().and_then(|cfg| cfg.app.harness)
+}
+
 /// The Chief home of this daemon's brains config (`home`), when it runs
 /// brains: the default Chief's own brain home, and the root of the others'.
 pub(crate) fn configured_home() -> Option<PathBuf> {
