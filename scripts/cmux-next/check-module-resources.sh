@@ -9,7 +9,7 @@
 set -euo pipefail
 pkg="${1:-$(git rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
 exec python3 - "$pkg" <<'PY'
-import os, pathlib, re, sys
+import multiprocessing, os, pathlib, re, sys, threading
 
 pkg = pathlib.Path(sys.argv[1])
 manifest = (pkg / "Package.swift").read_text(encoding="utf-8")
@@ -24,7 +24,24 @@ def code_from_bytes(raw):
     return "\n".join(line.split("//", 1)[0] for line in text.splitlines())
 
 
-failures = []
+def _scan_module_swift_chunk(items):
+    hits = []
+    for tidx, full, rel in items:
+        try:
+            with open(full, "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            continue
+        if b".module" not in raw:
+            continue
+        c = code_from_bytes(raw)
+        if uses_module.search(c):
+            hits.append((tidx, rel, "@testable import" in c))
+    return hits
+
+
+targets = []
+all_swift = []
 for m in re.finditer(r'\.(target|testTarget)\(\s*name:\s*"([^"]+)"(.*?)\n        \)', manifest, re.S):
     kind, name, body = m.groups()
     src = pkg / ("Tests" if kind == "testTarget" else "Sources") / name
@@ -38,8 +55,8 @@ for m in re.finditer(r'\.(target|testTarget)\(\s*name:\s*"([^"]+)"(.*?)\n       
     src_prefix = src_str.rstrip(os.sep) + os.sep
     prefix_len = len(src_prefix)
     resources = []
-    swift = []
     bundled = False
+    tidx = len(targets)
     for dirpath, _dirs, filenames in os.walk(src_str):
         rel_dir = "" if dirpath == src_str else dirpath[prefix_len:]
         dir_parts = rel_dir.split(os.sep) if rel_dir else ()
@@ -51,32 +68,52 @@ for m in re.finditer(r'\.(target|testTarget)\(\s*name:\s*"([^"]+)"(.*?)\n       
                     bundled = True
                 if fn.endswith(".swift"):
                     full = os.path.join(dirpath, fn)
-                    if os.path.isfile(full):
-                        swift.append((full, f"{rel_dir}/{fn}" if rel_dir else fn))
+                    all_swift.append((tidx, full, f"{rel_dir}/{fn}" if rel_dir else fn))
             continue
         for fn in filenames:
-            full = os.path.join(dirpath, fn)
-            if not os.path.isfile(full):
-                continue
-            rel = f"{rel_dir}/{fn}" if rel_dir else fn
-            if in_plugin_dir:
+            if in_plugin_dir and not bundled and os.path.isfile(os.path.join(dirpath, fn)):
                 bundled = True
             if in_resources_dir or (fn.endswith(".xcstrings") and not in_plugin_dir):
-                resources.append(rel)
+                full = os.path.join(dirpath, fn)
+                if os.path.isfile(full):
+                    resources.append(f"{rel_dir}/{fn}" if rel_dir else fn)
             if fn.endswith(".swift"):
-                swift.append((full, rel))
-    users = []
-    user_codes = []
-    for full, rel in swift:
-        with open(full, "rb") as handle:
-            raw = handle.read()
-        if b".module" not in raw:
-            continue
-        c = code_from_bytes(raw)
-        if uses_module.search(c):
-            users.append(rel)
-            user_codes.append(c)
-    testable = kind == "testTarget" and any("@testable import" in c for c in user_codes)
+                full = os.path.join(dirpath, fn)
+                all_swift.append((tidx, full, f"{rel_dir}/{fn}" if rel_dir else fn))
+    targets.append((kind, name, resources, bundled))
+
+users_by_target = [[] for _ in targets]
+testable_by_target = [False] * len(targets)
+workers = min(os.cpu_count() or 1, 8)
+if (
+    len(all_swift) >= 256
+    and workers >= 2
+    and threading.active_count() == 1
+    and getattr(sys.modules.get(__name__), "_scan_module_swift_chunk", None) is _scan_module_swift_chunk
+):
+    chunk_size = max(64, (len(all_swift) + workers * 4 - 1) // (workers * 4))
+    chunks = [all_swift[i:i + chunk_size] for i in range(0, len(all_swift), chunk_size)]
+    try:
+        ctx = multiprocessing.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            parts = pool.map(_scan_module_swift_chunk, chunks)
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        parts = [_scan_module_swift_chunk(all_swift)]
+else:
+    parts = [_scan_module_swift_chunk(all_swift)]
+
+for part in parts:
+    for tidx, rel, has_testable in part:
+        users_by_target[tidx].append(rel)
+        if has_testable:
+            testable_by_target[tidx] = True
+
+failures = []
+for tidx, (kind, name, resources, bundled) in enumerate(targets):
+    users = users_by_target[tidx]
+    testable = kind == "testTarget" and testable_by_target[tidx]
     if resources or (users and not testable and not bundled):
         what = ", ".join(sorted(set(resources or users))[:4])
         failures.append(f"{name}: declares no resources: but has {what}")

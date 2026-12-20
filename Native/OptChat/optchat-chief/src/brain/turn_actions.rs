@@ -176,6 +176,7 @@ mod tests {
 
     fn queued(source: Source) -> super::super::Queued {
         super::super::Queued {
+            arrival: 0,
             text: String::new(),
             source,
             images: Vec::new(),

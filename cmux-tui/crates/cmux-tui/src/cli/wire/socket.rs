@@ -123,11 +123,11 @@ fn resolve_socket_inner(
     };
     // A Chief's call: the app's daemon while the app runs, else the Chief's
     // owner daemon (chief_target.rs).
-    if let Some(path) = super::super::chief_target::daemon_socket(
+    if let Some(route) = super::super::chief_target::daemon_socket(
         |name| env(name).and_then(|value| value.into_string().ok()),
         super::super::chief_target::is_socket,
     ) {
-        return Ok((path, false));
+        return Ok(route);
     }
     for name in ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET"] {
         if let Some(path) = env(name)

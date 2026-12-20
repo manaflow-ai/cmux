@@ -439,9 +439,9 @@ pub(super) fn watch_app_events(
 /// (`cmux_tui_platform::browser_host_socket`): the host of the daemon this
 /// server belongs to (`CMUX_TUI_SOCKET`, a Chief's link followed), which the
 /// app's provider dials, so `engine: "cef"` sessions reach the app's tabs.
-/// A Chief's daemon link that is gone while its app runs (the app
-/// republishes it later) falls back to the host of this build's own app
-/// daemon, never to a host no app is connected to.
+/// A Chief bound to an app follows only that app, including while the
+/// app republishes its link after a restart. Other links retain the
+/// fallback to this build's own app host.
 ///
 /// With no daemon named, an agent chat's environment carries only acpmux's
 /// per-user pin (`$TMPDIR/cmux-<uid>/browser-host.sock`), or nothing: that
@@ -453,6 +453,11 @@ pub(super) fn watch_app_events(
 pub(super) fn browser_host_socket() -> std::path::PathBuf {
     use cmux_tui_platform::browser_host_socket as host;
     let (socket, source) = host::resolve_current();
+    if host::chief_daemon(|key| std::env::var_os(key)).is_some() {
+        // The bundle running MCP may belong to a different app. Let
+        // the request fail if the Chief's app is still relaunching.
+        return socket;
+    }
     // A crashed app leaves its socket file: only a host that answers wins.
     let listening =
         || own_app_host().filter(|own| std::os::unix::net::UnixStream::connect(own).is_ok());
@@ -554,6 +559,18 @@ pub(super) fn with_caller_identity(
         fields.insert("session".into(), Value::String(session));
     }
     if !opens {
+        return params;
+    }
+    if env("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|socket| !socket.is_empty()) {
+        // A Chief MCP launch may inherit a different app's terminal
+        // variables. Only the caller's session can select its workspace.
+        fields.remove("terminal");
+        fields.remove("workspace");
+        if let Some(workspace) =
+            env(acpmux::config::chief_builtins::BROWSER_WORKSPACE).filter(|id| !id.is_empty())
+        {
+            fields.insert("workspace".into(), Value::String(workspace));
+        }
         return params;
     }
     for (key, name) in [("terminal", "CMUX_TUI_TERMINAL_ID"), ("workspace", "CMUX_WORKSPACE_ID")] {
