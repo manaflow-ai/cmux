@@ -1189,6 +1189,37 @@ fn a_restricted_orphan_still_holds_the_spawn_floor_after_stop_and_link_loss() {
     assert!(!h.brain.state().orphans.is_empty());
     assert!(h.brain.state().resumes.is_empty());
     assert_eq!(h.brain.spawn_policy(), Some("ask"));
+
+    let Harness {
+        dir,
+        owner,
+        brain,
+        chat,
+        ..
+    } = h;
+    drop(brain);
+    chat.shutdown();
+    drop(chat);
+    let mut h = Harness::in_dir(dir, started(), owner);
+    assert!(h.brain.state().orphans.iter().any(|o| o.owner_stopped));
+    assert_eq!(h.brain.spawn_policy(), Some("ask"));
+    assert!(h.brain.turn_is_ask());
+    let control = "mcp__optchat__control";
+    let allow = json!({"action": "answer", "id": "a1", "option": "allow"});
+    let deny = json!({"action": "answer", "id": "a1", "option": "deny"});
+    assert!(h.brain.turn_gate(control, &allow).is_err());
+    assert_eq!(h.brain.turn_gate(control, &deny), Ok(()));
+    h.connect();
+    assert!(h.brain.state().orphans.is_empty());
+    assert_eq!(h.brain.spawn_policy(), None);
+    h.agents.hold(true);
+    deliver(&mut h, false, "my own message");
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    assert!(!h.brain.turn_is_ask());
+    assert_eq!(h.brain.turn_gate(control, &allow), Ok(()));
+    assert_eq!(policy(&h, 0), "approve-all");
+    finish(&mut h);
 }
 
 #[test]

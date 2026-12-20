@@ -318,6 +318,11 @@ impl HostState {
         self.unverified_inbox_session.is_some()
             || !self.inbox_owner_check.is_empty()
             || self.resumes.iter().any(|r| r.requires_approval)
+            // Stop removes the resume. A surviving session may still
+            // have a tool in flight, even after a host restart. Older
+            // journals don't say who started it. Require approval until
+            // the old session is retired.
+            || self.orphans.iter().any(|o| o.owner_stopped)
     }
 
     pub(crate) fn set_logged_seq(&mut self, seq: u64) {
