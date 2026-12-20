@@ -292,13 +292,33 @@ class TestWarmWebEligibilityRouting(unittest.TestCase):
             self.assertEqual(kv["warm_web_suites"], "thread-minimap-rail")
 
 
+FAKE_FFMPEG_CODE = r'''#!/usr/bin/env python3
+import sys
+from pathlib import Path
+
+argv = sys.argv[1:]
+if "-f" not in argv or "concat" not in argv or "-c:v" not in argv or "libx264" not in argv:
+    sys.stderr.write(f"unexpected ffmpeg args: {argv}\n")
+    raise SystemExit(2)
+out_mp4 = Path(argv[-1])
+out_mp4.parent.mkdir(parents=True, exist_ok=True)
+# Minimal valid ISO BMFF ftyp + moov header bytes so size_bytes > 0 and MP4 signature is valid.
+ftyp = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2avc1"
+moov = b"\x00\x00\x00\x08moov"
+out_mp4.write_bytes(ftyp + moov)
+raise SystemExit(0)
+'''
+
+
 class TestWarmWebProofRecordPipeline(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.suites = ups.load_suites()
         cls.hv_ci = _load_hot_verify_ci()
 
-    def _run_fake_capture(self, root_dir: Path, *, mode: str = "changed") -> tuple[int, Path, Path, Path]:
+    def _run_fake_capture(
+        self, root_dir: Path, *, mode: str = "changed", force_fake_ffmpeg: bool = False
+    ) -> tuple[int, Path, Path, Path, str]:
         fake_daemon = root_dir / "fake_daemon.py"
         fake_daemon.write_text(FAKE_DAEMON_CODE, encoding="utf-8")
         fake_daemon.chmod(0o755)
@@ -317,6 +337,13 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
         base_sha = "b" * 40
 
         env = {**os.environ, "FAKE_DAEMON_MODE": mode}
+        if force_fake_ffmpeg or not shutil.which("ffmpeg"):
+            fake_bin = root_dir / "fake-bin"
+            fake_bin.mkdir(parents=True, exist_ok=True)
+            fake_ffmpeg = fake_bin / "ffmpeg"
+            fake_ffmpeg.write_text(FAKE_FFMPEG_CODE, encoding="utf-8")
+            fake_ffmpeg.chmod(0o755)
+            env["PATH"] = f"{fake_bin}{os.pathsep}{env.get('PATH', '')}"
         done = subprocess.run(
             [
                 sys.executable,
@@ -357,15 +384,16 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
             text=True,
             check=False,
         )
-        return done.returncode, out_dir, ui_proof_dir, out_tar
+        diag = f"stdout={done.stdout.strip()!r} stderr={done.stderr.strip()!r}"
+        return done.returncode, out_dir, ui_proof_dir, out_tar, diag
 
     def test_end_to_end_passing_proof_record_and_comment(self) -> None:
         head_sha = "a" * 40
         base_sha = "b" * 40
         with tempfile.TemporaryDirectory() as td:
             root_dir = Path(td)
-            rc, out_dir, ui_proof_dir, out_tar = self._run_fake_capture(root_dir, mode="changed")
-            self.assertEqual(rc, 0)
+            rc, out_dir, ui_proof_dir, out_tar, diag = self._run_fake_capture(root_dir, mode="changed")
+            self.assertEqual(rc, 0, diag)
             self.assertTrue(out_tar.is_file() and out_tar.stat().st_size > 0)
             self.assertTrue((ui_proof_dir / "manifest.json").is_file())
 
@@ -449,8 +477,8 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
         base_sha = "d" * 40
         with tempfile.TemporaryDirectory() as td:
             root_dir = Path(td)
-            rc, out_dir, _ui_dir, _tar = self._run_fake_capture(root_dir, mode="unchanged")
-            self.assertEqual(rc, 0)
+            rc, out_dir, _ui_dir, _tar, diag = self._run_fake_capture(root_dir, mode="unchanged")
+            self.assertEqual(rc, 0, diag)
             record, _rendered = uww.build_warm_web_record(
                 out_dir, repo="manaflow-ai/cmux", pr=4243, head=head_sha, base_sha=base_sha
             )
@@ -467,8 +495,8 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
         for mode, expected_word in (("violation", "clipped-text"), ("slow_frames", "frame-budget-p95"), ("vite_error", "load failure")):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as td:
                 root_dir = Path(td)
-                rc, out_dir, _ui_dir, out_tar = self._run_fake_capture(root_dir, mode=mode)
-                self.assertEqual(rc, 1)
+                rc, out_dir, _ui_dir, out_tar, diag = self._run_fake_capture(root_dir, mode=mode)
+                self.assertEqual(rc, 1, diag)
                 self.assertTrue(out_tar.is_file() and out_tar.stat().st_size > 0)
                 record, _rendered = uww.build_warm_web_record(
                     out_dir, repo="manaflow-ai/cmux", pr=4244, head=head_sha, base_sha=base_sha
@@ -477,6 +505,23 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
                 self.assertEqual(record["backend"], "warm-web-daemon")
                 notes = " ".join(str(r.get("note") or "") for r in record["runs"])
                 self.assertIn(expected_word, notes)
+
+    def test_capture_works_with_fake_ffmpeg_on_minimal_linux_runners(self) -> None:
+        head_sha = "a" * 40
+        base_sha = "b" * 40
+        with tempfile.TemporaryDirectory() as td:
+            root_dir = Path(td)
+            rc, out_dir, _ui_dir, out_tar, diag = self._run_fake_capture(
+                root_dir, mode="changed", force_fake_ffmpeg=True
+            )
+            self.assertEqual(rc, 0, diag)
+            self.assertTrue((out_dir / "video.mp4").is_file() and (out_dir / "video.mp4").stat().st_size > 0)
+            self.assertTrue(out_tar.is_file() and out_tar.stat().st_size > 0)
+            record, _rendered = uww.build_warm_web_record(
+                out_dir, repo="manaflow-ai/cmux", pr=4245, head=head_sha, base_sha=base_sha
+            )
+            self.assertEqual(record["verdict"], "pass")
+            self.assertTrue(record["visual"]["video"])
 
 
 class TestHotVerifyWarmWebWorkflow(unittest.TestCase):
