@@ -502,15 +502,20 @@ class TestHotVerifyWarmWebWorkflow(unittest.TestCase):
         self.assertNotIn("secrets.", yaml.safe_dump(cap))
         self.assertIn("needs.target.outputs.warm_web == 'true'", cap["if"])
 
-    def test_publish_web_daemon_preserves_privacy_and_record_gates(self) -> None:
-        pub = self.jobs["publish-web-daemon"]
+    def test_publish_handles_warm_web_and_preserves_privacy_and_record_gates(self) -> None:
+        self.assertNotIn("publish-web-daemon", self.jobs)
+        pub = self.jobs["publish"]
+        self.assertEqual(pub["needs"], ["target", "capture-web-daemon"])
         self.assertEqual(pub["environment"], "pr-media")
         self.assertLess(int(pub["env"]["GH_BUDGET_WAIT_MAX_SECONDS"]), int(pub["timeout-minutes"]) * 60)
+        self.assertIn("needs.target.outputs.warm_web == 'true'", pub["if"])
         steps = {s.get("name"): s for s in pub["steps"]}
+        self.assertIn("Download warm-web-daemon proof artifact", steps)
         self.assertIn("Check, upload and comment", steps)
         self.assertEqual(steps["Check, upload and comment"]["uses"], "./.github/actions/pr-media-publish")
         post_rec = steps["Post the proof record"]
         self.assertIn("ui_proof_warm_web.py record", post_rec["run"])
+        self.assertIn("ui_proof_verdict.py record", post_rec["run"])
         self.assertIn("ui_proof_verdict.py post-record", post_rec["run"])
         self.assertIn("cmux-bot-post-token", post_rec["env"]["POST_TOKENS"])
         again = steps["Dispatch one more look"]
@@ -520,7 +525,7 @@ class TestHotVerifyWarmWebWorkflow(unittest.TestCase):
         if not shutil.which("bash"):
             self.skipTest("bash not installed")
         expr_re = re.compile(r"\$\{\{.*?\}\}", re.S)
-        for job_name in ("plan", "target", "capture-web-daemon", "publish-web-daemon"):
+        for job_name in ("plan", "target", "capture-web-daemon", "publish"):
             for step in self.jobs[job_name]["steps"]:
                 script = step.get("run")
                 if not isinstance(script, str) or not script.strip():

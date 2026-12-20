@@ -70,7 +70,7 @@ class HotVerifyMirrorSeedTest(unittest.TestCase):
 
     def test_every_drop_step_seeds_the_mirror(self) -> None:
         steps = drop_steps()
-        self.assertEqual(len(steps), 7, [n for n, _ in steps])
+        self.assertEqual(len(steps), 5, [n for n, _ in steps])
         for name, step in steps:
             run = step["run"]
             self.assertIn("/var/lib/cmux-git/cmux.git", run, name)

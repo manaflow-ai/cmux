@@ -1037,685 +1037,9 @@ jobs:
   # verdict (needs a build, failed shots) comes back in out.tar and is never retried.
   # Every write goes through .github/actions/pr-media-publish (the private-terms list, OCR, the shared privacy
   # check) from this protected branch's own scripts; out.tar is data from a fleet worker.
-  publish:
-    name: post the look
-    if: ${{ (github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && inputs.look_result != '') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
-    timeout-minutes: 50  # 20, plus hot-verify-ci.py's QUOTA_WAIT_SECONDS (1800) for a post out of quota
-    # gh_budget_wait.sh waits 3600 s by default; a job this short is killed mid-sleep and reads as a cancelled red
-    # (cmux#39287's comment job, 2026-11-29). tests/test_ci_gh_wait_within_job_timeout.py checks every such job.
-    env:
-      GH_BUDGET_WAIT_MAX_SECONDS: '120'
-    environment: pr-media
-    # contents: write reaches the pr-media branch (the code branches are protected by their rulesets);
-    # pull-requests: write edits or posts the one comment; actions: write starts one more look and finds a
-    # gallery run on the head; statuses: write posts cmux/ui-proof's failure for a look that could not run.
-    permissions:
-      contents: write
-      pull-requests: write
-      actions: write
-      statuses: write
-    steps:
-      # A reused pool workspace breaks this sparse checkout (see the plan job).
-      - name: Drop a reused workspace's repository
-        if: runner.environment == 'self-hosted'
-        run: *seed-pool-mirror
-      - name: Checkout the publisher
-        # Bounded, so a stalled clone leaves the (again) clone its time (see `check the pull request`).
-        timeout-minutes: 2
-        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
-        id: checkout
-        continue-on-error: true
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          sparse-checkout: |
-            .github/actions/pr-media-publish
-            scripts/ci/apt-retry.sh
-            scripts/ci/timeout.sh
-            scripts/pr-media.py
-            scripts/ci/pr_media_privacy.py
-            scripts/ci/pr_media_gate.py
-            scripts/ci/pr_media_ocr_tesseract.py
-            scripts/ci/pr_media_ocr.swift
-            scripts/cmux-next/hot-verify-ci.py
-            scripts/cmux-next/ui_proof_clip.py
-            scripts/cmux-next/ui_proof_exec.py
-            scripts/cmux-next/ui_proof_suites.py
-            scripts/cmux-next/ui_proof_warm_web.py
-            scripts/cmux-next/ui-proof-suites
-            scripts/cmux-next/hot-verify-pr.sh
-            scripts/ci/gh_budget_wait.sh
-            scripts/ci/ui_proof_verdict.py
-            scripts/ci/ui_shot_check.py
-            scripts/cmux-next/proof_relevance.py
-            scripts/cmux-next/look_flow.py
-            scripts/cmux-next/look-flows
-            scripts/cmux-next/ui_routes.py
-            cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
-            scripts/ci/proof_record.py
-            scripts/ci/gate_read.py
-            scripts/ci/ci_pool_tokens.py
-            scripts/ci/gh_http.py
-            scripts/ci/deadline_http.py
-            .gitmodules
-            scripts/ci/ci_process_tree.py
-            .github/actions/ci-infra-lay
-          sparse-checkout-cone-mode: false
-      # A stalled git transport clones once more (see the plan job).
-      - name: Drop the stalled clone
-        if: ${{ steps.checkout.outcome == 'failure' }}
-        run: rm -rf "$GITHUB_WORKSPACE/.git"
-      - name: Checkout the publisher (again)
-        if: ${{ steps.checkout.outcome == 'failure' }}
-        timeout-minutes: 20
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          sparse-checkout: &publisher-sparse |
-            .github/actions/pr-media-publish
-            scripts/ci/apt-retry.sh
-            scripts/ci/timeout.sh
-            scripts/pr-media.py
-            scripts/ci/pr_media_privacy.py
-            scripts/ci/pr_media_gate.py
-            scripts/ci/pr_media_ocr_tesseract.py
-            scripts/ci/pr_media_ocr.swift
-            scripts/cmux-next/hot-verify-ci.py
-            scripts/cmux-next/ui_proof_clip.py
-            scripts/cmux-next/ui_proof_exec.py
-            scripts/cmux-next/ui_proof_suites.py
-            scripts/cmux-next/ui_proof_warm_web.py
-            scripts/cmux-next/ui-proof-suites
-            scripts/cmux-next/hot-verify-pr.sh
-            scripts/ci/gh_budget_wait.sh
-            scripts/ci/ui_proof_verdict.py
-            scripts/ci/ui_shot_check.py
-            scripts/cmux-next/proof_relevance.py
-            scripts/cmux-next/look_flow.py
-            scripts/cmux-next/look-flows
-            scripts/cmux-next/ui_routes.py
-            cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
-            scripts/ci/proof_record.py
-            scripts/ci/gate_read.py
-            scripts/ci/ci_pool_tokens.py
-            scripts/ci/gh_http.py
-            scripts/ci/deadline_http.py
-            .gitmodules
-            scripts/ci/ci_process_tree.py
-            .github/actions/ci-infra-lay
-          sparse-checkout-cone-mode: false
-      - name: "Pool mirror: checkout the publisher"
-        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
-        timeout-minutes: 8
-        env:
-          SHA: ${{ github.sha }}
-          TOKEN: ${{ github.token }}
-          SPARSE: *publisher-sparse
-        # Pool runners use their local mirror directly. actions/checkout adds a blobless promisor fetch, which
-        # can stall while the mirror backfills blobs. The unfiltered fetch only transfers objects the mirror lacks.
-        run: |
-          set -euo pipefail
-          mirror="${CMUX_GIT_MIRROR:-/var/lib/cmux-git/cmux.git}/objects"
-          [[ -d "$mirror" ]] || { echo "::error::no git mirror at $mirror on this pool VM"; exit 1; }
-          cd "$GITHUB_WORKSPACE"
-          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          git init -q .
-          echo "$mirror" > .git/objects/info/alternates
-          git config gc.auto 0
-          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          # 1 B/s for 60 s, a 240 s bound, 3 tries (handbook network-transfer-stalls-the-whole-job); the mirror holds the
-          # objects, so a retry into this repository is safe.
-          for try in 1 2 3; do
-            if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-              timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --no-recurse-submodules --depth=1 origin "+$SHA:refs/remotes/origin/checkout"; then break; fi
-            [[ $try -lt 3 ]] || { echo "::error::merge ref fetch failed on all 3 tries (240 s each) on runner ${RUNNER_NAME:-unknown}"; exit 1; }
-            echo "::warning::merge ref fetch failed on try $try of 3, trying again"; sleep $((try == 1 ? 5 : 15))
-          done
-          git config core.sparseCheckout true
-          printf '%s\n' "$SPARSE" > .git/info/sparse-checkout
-          git checkout -q --detach "$SHA"
-          echo "checked out $(git rev-parse HEAD) from the pool mirror"
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
-      # The pull request read goes out on a CI pool App first (each its own installation hour), then github.token
-      # (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES). On github.token alone it waited out the
-      # spent hour: 2026-11-23 17:43-23:43Z, post the look's read took 569 s at the median and 1,579 s at p90 (242
-      # runs), check the pull request's 303 s (103 runs), about 13,000 runner-minutes a day for one GET.
-      - name: Mint the CI pool's tokens
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
-          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
-          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          CI_POOL_PERMISSIONS: '{"contents":"read","actions":"write"}'
-        run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
-      # The cmux-bot App's installation has an hour of its own (the plan job's dispatch uses it the same way): a
-      # read refused on github.token moves to it at once instead of sleeping (gh_budget_wait.sh GH_TOKEN_SPARE).
-      # The pull request read, the gallery read and the one-more-look dispatch take it (after the pools). On
-      # github.token alone, 2026-11-26 15:00-19:00Z, the dispatch and the gallery read waited out the spent hour:
-      # post the look took 584 s at the median and 2,290 s at p90 (215 jobs, 2,964 runner-minutes in 4 h), nearly
-      # all of it asleep in those two steps. The job's github.token already holds actions: write.
-      - name: Mint the pull request read's spare token
-        id: cmux-bot-token
-        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-pull-requests: read
-          permission-actions: write
-      - name: Wait through GitHub API rate limits in this job's gh calls
-        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 50
-      - name: Read the pull request
-        id: check
-        env:
-          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
-          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
-          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
-          PR: ${{ inputs.pr }}
-          HEAD_SHA: ${{ inputs.head }}
-          LAYERS: ${{ inputs.layers }}
-          KIND: ${{ inputs.kind }}
-          ATTEMPT: ${{ inputs.attempt }}
-          EVENT_AT: ${{ inputs.event_at }}
-        run: |
-          bash scripts/cmux-next/hot-verify-pr.sh
-      - name: Read the look's result
-        id: result
-        if: ${{ steps.check.outputs.ok == 'true' }}
-        env:
-          LOOK_RESULT: ${{ inputs.look_result }}
-          PR: ${{ inputs.pr }}
-          HEAD_SHA: ${{ inputs.head }}
-        run: |
-          set -euo pipefail
-          python3 scripts/cmux-next/hot-verify-ci.py result --pr "$PR" --head "$HEAD_SHA" > "$RUNNER_TEMP/result.out"
-          url="$(sed -n 's/^url=//p' "$RUNNER_TEMP/result.out")"
-          reason="$(sed -n 's/^reason=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"
-          echo "hot verify: the fleet's look: $reason" | tee -a "$GITHUB_STEP_SUMMARY"
-          { echo "url=$url"; [[ -n "$url" ]] && echo "tar=true" || echo "tar=false"; echo "reason=$reason"
-            echo "lost=$(sed -n 's/^lost=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"; } >> "$GITHUB_OUTPUT"
-      # The fleet step's out.tar, from the fleet artifact store's signed link (the controller's look_result): data
-      # from a fleet worker, unpacked and checked below before anything is published.
-      - name: Download the look's out.tar
-        if: ${{ steps.check.outputs.ok == 'true' && steps.result.outputs.tar == 'true' }}
-        env:
-          URL: ${{ steps.result.outputs.url }}
-        run: |
-          set -euo pipefail
-          [[ "$URL" == https://* ]] || { echo "::error::the look's out.tar link is not https"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/artifact"
-          curl -fsS --retry 3 --max-time 600 --max-filesize 629145600 "$URL" -o "$RUNNER_TEMP/artifact/out.tar"
-      - name: Unpack and stage
-        id: stage
-        if: ${{ steps.check.outputs.ok == 'true' && steps.result.outputs.tar == 'true' }}
-        env:
-          PR: ${{ inputs.pr }}
-          HEAD_SHA: ${{ inputs.head }}
-          ATTEMPT: ${{ inputs.attempt }}
-        run: |
-          set -euo pipefail
-          out="$(python3 scripts/cmux-next/hot-verify-ci.py unpack "$RUNNER_TEMP/artifact/out.tar" "$RUNNER_TEMP/out")"
-          echo "out=$out" >> "$GITHUB_OUTPUT"
-          rc=0
-          python3 scripts/cmux-next/hot-verify-ci.py stage "$out" --pr "$PR" --head "$HEAD_SHA" \
-            --stage "$RUNNER_TEMP/hv/media" --text "$RUNNER_TEMP/hv/text/hv-text.txt" > "$RUNNER_TEMP/stage.out" 2> "$RUNNER_TEMP/stage.err" || rc=$?
-          cat "$RUNNER_TEMP/stage.err" >&2
-          # The cause a failed stage names (the worker's stop), for the status's reason (ui_proof_verdict.py look_reason).
-          [[ "$rc" == 0 ]] || echo "stop=$(grep -m1 -E 'stopped|refused|Refused' "$RUNNER_TEMP/stage.err" | tr -d '\r' | cut -c1-400)" >> "$GITHUB_OUTPUT"
-          # Exit 3: the tar has no receipt (the worker stopped first, e.g. its GitHub read ran out of quota, run
-          # 44455465520). The look never judged the change: once, look again (the dispatch step below).
-          if [[ "$rc" == 3 && "${ATTEMPT:-}" != 1 ]]; then
-            echo "again=true" >> "$GITHUB_OUTPUT"
-            echo "hot verify: the look's out.tar has no receipt; one more look runs" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          [[ "$rc" == 0 ]] || exit "$rc"
-          # The worker found nothing to look at (e.g. the nightly already contains the merge): this is a terminal
-          # success-with-no-proof result, not a failed or pending look. Export needs_build=false so the result is
-          # explicit, while the publish steps below exclude nothing=true.
-          if nothing="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("reason") or ""); sys.exit(0 if d.get("nothing") else 1)' "$RUNNER_TEMP/stage.out")"; then
-            echo "nothing=true" >> "$GITHUB_OUTPUT"
-            echo "needs_build=false" >> "$GITHUB_OUTPUT"
-            echo "hot verify: the worker found nothing to look at ($nothing); no proof required" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["needs_build"] else 1)' "$RUNNER_TEMP/stage.out"; then
-            echo "needs_build=true" >> "$GITHUB_OUTPUT"
-            echo "hot verify: the worker's plan against the nightly says this change needs a build; no comment (the build path covers it)" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            echo "needs_build=false" >> "$GITHUB_OUTPUT"
-            ls "$RUNNER_TEMP/hv/media" 2>/dev/null | sed 's/^/staged: /' || true
-          fi
-      # Host-World proof is selected from the same PR metadata as the plan half. Recompute it in the result run so
-      # the fleet hand-off stays data-only and does not require the controller to understand another request field.
-      - name: Plan Host-World UI proof suites for the result
-        id: ui-proof-plan
-        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
-          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
-          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
-          GH_BUDGET_WAIT_MAX_SECONDS: 30
-          PR: ${{ inputs.pr }}
-        run: |
-          set -euo pipefail
-          meta="$RUNNER_TEMP/ui-proof-pr.json"
-          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body,labels > "$meta"
-          mapfile -t changed < <(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')
-          mapfile -t labels < <(python3 - "$meta" <<'PY'
-          import json, sys
-          data = json.load(open(sys.argv[1]))
-          for item in data.get("labels", []):
-              if item.get("name"):
-                  print(item["name"])
-          PY
-          )
-          mapfile -t pr_meta < <(python3 - "$meta" <<'PY'
-          import json, sys
-          data = json.load(open(sys.argv[1]))
-          print(data.get("title") or "")
-          print(data.get("body") or "")
-          PY
-          )
-          args=(plan --json --files)
-          ((${#changed[@]})) && args+=("${changed[@]}")
-          args+=(--pr-title "${pr_meta[0]:-}" --pr-body "${pr_meta[1]:-}")
-          for label in "${labels[@]}"; do args+=(--pr-label "$label"); done
-          python3 scripts/cmux-next/ui_proof_suites.py "${args[@]}" > "$RUNNER_TEMP/ui-proof-plan.json"
-          selected="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(",".join(x["name"] for x in d.get("selected", [])))' "$RUNNER_TEMP/ui-proof-plan.json")"
-          echo "plan=$RUNNER_TEMP/ui-proof-plan.json" >> "$GITHUB_OUTPUT"
-          echo "suites=${selected:-none}" >> "$GITHUB_OUTPUT"
-          echo "ui-proof suites: ${selected:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Package Host-World UI proof clips
-        id: ui-proof-package
-        if: ${{ steps.ui-proof-plan.outcome == 'success' && steps.ui-proof-plan.outputs.suites != '' && steps.ui-proof-plan.outputs.suites != 'none' }}
-        env:
-          PLAN: ${{ steps.ui-proof-plan.outputs.plan }}
-          OUT: ${{ steps.stage.outputs.out }}
-          PROOF_DIR: ${{ runner.temp }}/ui-proof
-        run: |
-          set -euo pipefail
-          python3 - "$PLAN" "$OUT" "$PROOF_DIR" <<'PY'
-          import json, os, subprocess, sys
-          from pathlib import Path
-
-          plan_path, out_path, proof_path = map(Path, sys.argv[1:])
-          plan = json.loads(plan_path.read_text())
-          out = Path(out_path)
-          proof = Path(proof_path)
-          proof.mkdir(parents=True, exist_ok=True)
-          stage = json.loads((Path(os.environ["RUNNER_TEMP"]) / "hv" / "stage.json").read_text())
-          allowed = {item.get("rel") for item in stage.get("staged", []) if isinstance(item, dict)}
-
-          receipt = {}
-          receipt_path = out / "receipt.json"
-          if receipt_path.is_file():
-              try:
-                  loaded = json.loads(receipt_path.read_text())
-                  if isinstance(loaded, dict):
-                      receipt = loaded
-              except (OSError, ValueError):
-                  receipt = {}
-          hw_info = receipt.get("host_world")
-          if not isinstance(hw_info, dict):
-              flow_rec = receipt.get("flow") if isinstance(receipt.get("flow"), dict) else {}
-              hw_info = flow_rec.get("host_world") if isinstance(flow_rec.get("host_world"), dict) else {}
-          executed_suite = str(hw_info.get("suite") or "") or None
-
-          selected = [item for item in plan.get("selected", []) if isinstance(item, dict) and item.get("name")]
-          planned_names = [str(item["name"]) for item in selected]
-          if executed_suite:
-              mode = "direct-host-world"
-              candidates = [
-                  ("flow/after.mp4", "flow/.after-timestamps.json"),
-                  ("video.mp4", ".video-timestamps.json"),
-                  ("flow/before.mp4", "flow/.before-timestamps.json"),
-              ]
-              targets = [item for item in selected if str(item["name"]) == executed_suite]
-              if not targets:
-                  targets = [{
-                      "name": executed_suite,
-                      "fps": hw_info.get("fps") or 120,
-                      "why": hw_info.get("title") or executed_suite,
-                      "backend": hw_info.get("backend") or "host-world-native",
-                      "budgets": {},
-                  }]
-          else:
-              mode = "legacy-repackaged"
-              candidates = [
-                  ("video.mp4", ".video-timestamps.json"),
-                  ("flow/after.mp4", "flow/.after-timestamps.json"),
-                  ("flow/before.mp4", "flow/.before-timestamps.json"),
-              ]
-              targets = selected[:1]
-
-          packaged = []
-          entries = []
-          for item in targets:
-              name = str(item.get("name") or "")
-              if not name:
-                  continue
-              source = next(((out / clip, out / timestamps) for clip, timestamps in candidates
-                             if clip in allowed and (out / clip).is_file()), None)
-              if source is None:
-                  print(f"::warning title=ui proof::{name}: no privacy-approved video in the look output")
-                  continue
-              clip, timestamps = source
-              dest = proof / name
-              cmd = [sys.executable, "scripts/cmux-next/ui_proof_clip.py", "package",
-                     "--suite", name, "--out", str(dest), "--clip", str(clip),
-                     "--fps", str(int(item.get("fps") or 120)), "--why", str(item.get("why") or ""),
-                     "--backend", str(item.get("backend") or "host-world-native"),
-                     "--budgets", json.dumps(item.get("budgets") or {}), "--json"]
-              if timestamps.is_file():
-                  cmd += ["--timestamps", str(timestamps)]
-              try:
-                  subprocess.run(cmd, check=True)
-              except subprocess.CalledProcessError as exc:
-                  print(f"::warning title=ui proof::{name}: packaging failed with exit {exc.returncode}")
-                  continue
-              packaged.append(name)
-              entries.append({
-                  "suite": name,
-                  "mode": mode,
-                  "executed": executed_suite == name,
-                  "clip": str(clip.relative_to(out)),
-                  **({"fixture_digest": hw_info.get("fixture_digest")} if executed_suite == name and hw_info.get("fixture_digest") else {}),
-              })
-          skipped_unexecuted = [name for name in planned_names if name not in packaged]
-          manifest = {
-              "schema": "cmux.ui-proof-ci.v1",
-              "mode": mode,
-              "executed_suite": executed_suite,
-              "planned_suites": planned_names,
-              "suites": packaged,
-              "skipped_unexecuted": skipped_unexecuted,
-              "entries": entries,
-          }
-          (proof / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-          print("packaged=" + ",".join(packaged) + " mode=" + mode + " executed_suite=" + str(executed_suite or "none"))
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"has_proof={'true' if packaged else 'false'}\n")
-              output.write(f"suites={','.join(packaged) or 'none'}\n")
-              output.write(f"mode={mode}\n")
-          PY
-      - name: Upload Host-World UI proof bundle
-        id: ui-proof-upload
-        if: ${{ steps.ui-proof-package.outputs.has_proof == 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ui-proof-${{ inputs.pr }}-${{ inputs.head }}
-          path: ${{ runner.temp }}/ui-proof
-          if-no-files-found: error
-          retention-days: 3  # retention-class: report
-      # The dispatch below ran on github.token alone, and gh_budget_wait.sh slept out its spent hour (default 3600 s):
-      # 2026-11-26 13-19Z, 212 of 373 post the look runs spent over 400 s (job 139931240089: 2,654 s), a Linux runner
-      # held for one API call. It goes out on the pools first, then the job's cmux-bot spare (actions: write, minted
-      # above), then github.token, and waits at most 2 minutes once all are spent (#59431, goal ci-min-per-pr-30).
-      - name: Dispatch one more look
-        id: again
-        if: ${{ steps.check.outputs.ok == 'true' && (steps.result.outputs.tar == 'false' || steps.stage.outputs.again == 'true') && inputs.attempt != '1' }}
-        env:
-          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
-          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
-          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
-          # Only a short backoff once the pools, the spare and github.token are all out of their hour: the look is
-          # advisory.
-          GH_BUDGET_WAIT_MAX_SECONDS: 120
-          PR: ${{ inputs.pr }}
-          HEAD_SHA: ${{ inputs.head }}
-          LAYERS: ${{ inputs.layers }}
-          EVENT_AT: ${{ inputs.event_at }}
-          KIND: ${{ inputs.kind }}
-          LOST: ${{ steps.result.outputs.lost }}
-        run: |
-          set -uo pipefail
-          # A look lost at the controller's 3 h queue bound gets no second look: its pool was full for 3 h and a second
-          # look queues behind the same backlog (2026-11-25 10Z: 211 looks queued, 40 of 64 runs red, job 139144453097).
-          if [[ "${LOST:-}" == queue ]]; then
-            echo "hot verify: no fleet Mac took the look within the queue bound; no second look for ${HEAD_SHA:0:12} (the next head's look, or the merge commit's, still runs)" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          # gh is gh_budget_wait.sh (a rate limit waits for its reset). An HTTP 500 from the dispatch API ended this
-          # step red twice in 13 sampled reds on 2026-11-25 (runs 45709542537, 45710724221), green on a rerun: a
-          # failure that is not a rate limit is tried again, at most 3 tries, 20 s doubling.
-          err="${RUNNER_TEMP:-/tmp}/again.err"
-          pause=20
-          for attempt in 1 2 3; do
-            if gh workflow run cmux-next-hot-verify.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
-                -f pr="$PR" -f head="$HEAD_SHA" -f layers="$LAYERS" -f event_at="$EVENT_AT" -f kind="${KIND:-head}" -f attempt=1 2> "$err"; then
-              echo "hot verify: the look returned no out.tar or no receipt; one more look runs for ${HEAD_SHA:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            cat "$err" >&2
-            if grep -v '^::' "$err" | grep -qiE "rate limit|HTTP 429"; then
-              echo "::warning title=hot verify::no more look for ${HEAD_SHA:0:12}: every token is out of its GitHub API hour"
-              echo "hot verify: one more look for ${HEAD_SHA:0:12} was not started (GitHub API rate limit on every token)" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            [[ $attempt == 3 ]] || sleep "$pause"
-            pause=$(( pause * 2 ))
-          done
-          echo "::error title=hot verify::could not start one more look for ${HEAD_SHA:0:12}: $(grep -v '^::' "$err" | tail -n 2 | tr '\n' ' ' | cut -c1-300)"
-          exit 1
-      # Advisory: a read that fails says gallery=false (the comment only drops its gallery line). Uncapped, a spent hour on
-      # every token slept up to gh_budget_wait.sh's 3600 s here: 2026-11-26 22:21-22:54Z, jobs 140197196758,
-      # 140198476666 and 140197628927 sat 1,839-2,036 s in this one GET (goal ci-min-per-pr-1500).
-      - name: Is the gallery advisory also on this head
-        id: gallery
-        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
-        timeout-minutes: 2
-        continue-on-error: true
-        env:
-          GH_BUDGET_WAIT_MAX_SECONDS: 30
-          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
-          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
-          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
-          HEAD_SHA: ${{ inputs.head }}
-        run: |
-          set -uo pipefail
-          count="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gallery-advisory.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=1" --jq .total_count 2>/dev/null || echo 0)"
-          [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]] && echo "gallery=true" >> "$GITHUB_OUTPUT" || echo "gallery=false" >> "$GITHUB_OUTPUT"
-      - name: Install ffmpeg
-        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
-        timeout-minutes: 4
-        continue-on-error: true
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: command -v ffmpeg >/dev/null || (bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ffmpeg >/dev/null)
-      - name: Check, upload and comment
-        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
-        uses: ./.github/actions/pr-media-publish
-        env:
-          # hot-verify-ci.py retries timed-out reads with these identities. The action's Publish step
-          # overwrites GH_TOKEN from github-token, so pass the alternates explicitly through this step.
-          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
-          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
-          PR: ${{ inputs.pr }}
-          HEAD_SHA: ${{ inputs.head }}
-          OUT: ${{ steps.stage.outputs.out }}
-          GALLERY: ${{ steps.gallery.outputs.gallery }}
-          EVENT_AT: ${{ inputs.event_at }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          UI_PROOF_DIR: ${{ runner.temp }}/ui-proof
-          UI_PROOF_PLAN: ${{ steps.ui-proof-plan.outputs.plan }}
-          UI_PROOF_SUITES: ${{ steps.ui-proof-package.outputs.suites }}
-          UI_PROOF_ARTIFACT_URL: ${{ steps.ui-proof-upload.outputs.artifact-url }}
-        with:
-          private-terms: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
-          agent-authors: ${{ vars.PR_MEDIA_AGENT_AUTHORS }}
-          github-token: ${{ github.token }}
-          command: |
-            set -euo pipefail
-            hv="$RUNNER_TEMP/hv"
-            uploaded=()
-            # The worker's own text reader's lines go through the same check as the files (pr_media_privacy.py
-            # reads a .txt line by line); a hit there withholds every file.
-            if python3 scripts/ci/pr_media_privacy.py check --path-prefix "$PR" "$hv/text/hv-text.txt"; then
-              if compgen -G "$hv/media/*" >/dev/null; then
-                # Its output names each file it put up: a gif it could not make is left out, and so is its link.
-                if python3 scripts/pr-media.py --pr "$PR" --repo "$GITHUB_REPOSITORY" --force "$hv/media" \
-                    | tee "$hv/pr-media.out"; then
-                  uploaded=(--uploaded --uploaded-log "$hv/pr-media.out")
-                else
-                  echo "::warning title=hot verify::pr-media refused or failed the upload; the comment carries no shots"
-                fi
-              fi
-            else
-              echo "::warning title=hot verify::the worker's text reader saw private text; no shots are published"
-            fi
-            gallery=()
-            [[ "${GALLERY:-false}" == true ]] && gallery=(--gallery)
-            event=()
-            [[ "${EVENT_AT:-}" =~ ^[0-9]{9,11}$ ]] && event=(--event-at "$EVENT_AT")
-            python3 scripts/cmux-next/hot-verify-ci.py render "$OUT" --pr "$PR" --head "$HEAD_SHA" \
-              --repo "$GITHUB_REPOSITORY" --stage-json "$hv/stage.json" --run-url "$RUN_URL" \
-              ${uploaded[@]+"${uploaded[@]}"} ${gallery[@]+"${gallery[@]}"} ${event[@]+"${event[@]}"} > "$hv/comment.md"
-            if [[ -n "${UI_PROOF_ARTIFACT_URL:-}" && -n "${UI_PROOF_SUITES:-}" && "${UI_PROOF_SUITES}" != none ]]; then
-              {
-                echo "### Host-World UI proof"
-                echo ""
-                echo "The selected scenario proof bundles are available in the [downloadable artifact](${UI_PROOF_ARTIFACT_URL})."
-                for suite in ${UI_PROOF_SUITES//,/ }; do
-                  verdict="$(python3 - "$UI_PROOF_DIR/$suite/clip-proof.json" <<'PY'
-            import json, sys
-            try:
-                print(json.load(open(sys.argv[1])).get("frame_budget", {}).get("verdict", "unmeasured"))
-            except (OSError, ValueError):
-                print("unmeasured")
-            PY
-                  )"
-                  echo "- \`$suite\` frame budget: **$verdict**"
-                done
-                echo ""
-              } >> "$hv/comment.md"
-            fi
-            python3 scripts/cmux-next/hot-verify-ci.py post "$hv/comment.md" --pr "$PR" --head "$HEAD_SHA" \
-              --repo "$GITHUB_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"
-      # The look above is only pictures in a comment; cmux/ui-proof (pr-router.yml, scripts/ci/ui_proof_verdict.py)
-      # passes on a proof record at the head, and only `hot-verify.py look --record` run by hand posted one: on
-      # 2026-11-27 cmux#61956 sat pending with this workflow's look already done until a lane posted the record by
-      # hand. The record is built from the same out/ (after/ against the NIGHTLY's before/), posted as a pool app
-      # (quota-goblin-N[bot], which the gate trusts; github-actions[bot] it does not), and the gate job rerun.
-      # The record is an issue comment, and the spare token minted above is scoped pull_requests: read + actions:
-      # write, so every post of it was refused "Resource not accessible by integration" (create-an-issue-comment) and
-      # the pool tokens hold contents: read + actions: write: on 2026-11-28 21:25Z every look's record post (cmux#62219
-      # run 46191523658, cmux#65006) was refused on all three tokens and cmux/ui-proof stayed pending. This token holds
-      # issues: write, as the cmux-bot App's tokens in ci-compile-attribution.yml and ci-queue-janitor.yml do; the gate
-      # trusts cmux-bot[bot] (proof_record.DEFAULT_BOTS).
-      - name: Mint the proof record's posting token
-        id: cmux-bot-post-token
-        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' && inputs.kind != 'merge' && vars.CMUX_BOT_APP_ID != '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-issues: write
-          permission-pull-requests: write
-      - name: Post the proof record
-        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' && inputs.kind != 'merge' }}
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_BUDGET_WAIT_MAX_SECONDS: 120
-          GH_TOKEN: ${{ github.token }}
-          # The record is posted as a bot App the gate trusts (proof_record.py DEFAULT_BOTS), each in turn. cmux-bot
-          # first: on 2026-11-28 (cmux#62400) the pool's token alone was refused, "Resource not accessible by
-          # integration (addComment)", since the pool Apps hold pull_requests: read only; continue-on-error read it as
-          # success and cmux/ui-proof sat pending on a look that had run. All refused: cmux/ui-proof failure, saying so.
-          POST_TOKENS: ${{ steps.cmux-bot-post-token.outputs.token }} ${{ steps.cmux-bot-token.outputs.token }} ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }}
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ inputs.head }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          PR: ${{ inputs.pr }}
-          HEAD_SHA: ${{ inputs.head }}
-          OUT: ${{ steps.stage.outputs.out }}
-          EVENT_AT: ${{ inputs.event_at }}
-        run: |
-          set -uo pipefail
-          pushed=()
-          [[ "${EVENT_AT:-}" =~ ^[0-9]{9,11}$ ]] && pushed=(--pushed-at "$EVENT_AT")
-          # Exit 1 is a failing record, which is still posted: the gate then says why. The step's shell is
-          # `bash -e`, so the exit is caught here: uncaught, it ended the step before the post and the gate said
-          # "no look at this head" for a look that had run and failed (cmux#55190 on 2026-11-27: the fleet
-          # NIGHTLY's web ABI was older than the head's overlay).
-          rc=0
-          python3 scripts/ci/ui_proof_verdict.py record --out "$OUT" --pr "$PR" --repo "$GITHUB_REPOSITORY" \
-            --head "$HEAD_SHA" ${pushed[@]+"${pushed[@]}"} > /dev/null || rc=$?
-          [[ "$rc" -le 1 ]] || echo "::warning title=hot verify::ui_proof_verdict.py record exited $rc"
-          [[ -s "$OUT/proof-record.md" ]] || { echo "::warning title=hot verify::no proof record was built"; exit 0; }
-          python3 scripts/ci/ui_proof_verdict.py post-record --file "$OUT/proof-record.md" --pr "$PR" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
-      # A failed look that made no record left cmux/ui-proof pending with nothing coming to answer it: on 2026-11-27
-      # cmux#61289, #61543 and #61546 sat pending 4 h+ while each look was cancelled ("no CI fleet Mac took the look
-      # within 3h0m0s"), started once more and cancelled or late again, and no status said so. Leo, 2026-11-27: "we
-      # need to be fixing reds as they come instead of just waving them off". Failed result runs now post
-      # cmux/ui-proof failure with the look's reason (a later passing record reruns the gate, which turns it to
-      # success; a terminal nothing-to-look-at result is intentionally not a failed look). A merge look has no gate
-      # to answer.
-      # The pool secrets are pushed by the key home every 15 min with 40 min to go; when its pushes stop, both answer
-      # 401 and a spent job-token hour leaves no one to post (2026-11-30 04:20Z-06:41Z: 7 ios fast verdict status
-      # reds, rerun green). The cmux-bot App's own hour, minted here, is the spare that needs no push.
-      - name: Mint the cmux-bot spare token
-        id: status-spare-token
-        if: ${{ always() && !cancelled() && vars.CMUX_BOT_APP_ID != '' && steps.check.outputs.ok == 'true' && inputs.kind != 'merge' && (steps.result.outcome == 'failure' || steps.result.outputs.tar == 'false' || steps.stage.outcome == 'failure' || steps.stage.outputs.again == 'true' || steps.stage.outputs.needs_build == 'true') }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-statuses: write
-      - name: Post cmux/ui-proof for a look that could not run
-        if: ${{ always() && !cancelled() && steps.check.outputs.ok == 'true' && inputs.kind != 'merge' && (steps.result.outcome == 'failure' || steps.result.outputs.tar == 'false' || steps.stage.outcome == 'failure' || steps.stage.outputs.again == 'true' || steps.stage.outputs.needs_build == 'true') }}
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          # github.token holds statuses: write here, but it 403s once the repo's shared hour is spent: on 2026-11-28
-          # every failure post of the result runs ("no fleet Mac took the look within 3h0m0s": #63536, #63257,
-          # #63593, #38624, #62740, #63639, #62075, #63669, #63367) was refused three rounds running and the status
-          # stayed pending for the sweep's 6 h. The sweep's pool secrets post it (ui-proof-stale-sweep.yml), so they
-          # follow github.token (ui_proof_verdict.py post_status tries each token in turn).
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ inputs.head }}
-          PR: ${{ inputs.pr }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RESULT_OUTCOME: ${{ steps.result.outcome }}
-          REASON: ${{ steps.result.outputs.reason }}
-          TAR: ${{ steps.result.outputs.tar }}
-          STAGE_OUTCOME: ${{ steps.stage.outcome }}
-          NO_RECEIPT: ${{ steps.stage.outputs.again }}
-          STOP: ${{ steps.stage.outputs.stop }}
-          NOTHING: ${{ steps.stage.outputs.nothing }}
-          NEEDS_BUILD: ${{ steps.stage.outputs.needs_build }}
-          AGAIN: ${{ steps.again.outcome }}
-        run: |
-          set -uo pipefail
-          why="$(python3 scripts/ci/ui_proof_verdict.py look-reason)"
-          again=()
-          [[ "$AGAIN" == success ]] && again=(--again)
-          python3 scripts/ci/ui_proof_verdict.py look-failed --pr "$PR" --reason "$why" ${again[@]+"${again[@]}"} | tee -a "$GITHUB_STEP_SUMMARY"
-
   # Fast Host-World warm-web-daemon capture for pure-webview PRs: runs on cmux-linux without blocking on the scarce
   # macOS display pool. Unprivileged (no secrets, no pr-media environment, contents: read only) because it executes
-  # the PR's Vite gallery dev server and webview code; its output tar is published as data-only by publish-web-daemon.
+  # the PR's Vite gallery dev server and webview code; its output tar is published as data-only by `publish`.
   capture-web-daemon:
     name: warm-web-daemon UI proof
     needs: [target]
@@ -1725,7 +1049,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Drop a reused workspace's repository
+      - name: Seed a reused workspace with the pool mirror
         if: runner.environment == 'self-hosted'
         run: *seed-pool-mirror
       - name: Checkout the PR head for warm-web-daemon
@@ -1923,7 +1247,7 @@ jobs:
             exit "${rc:-1}"
           fi
           if [[ "$rc" != 0 ]]; then
-            echo "::warning title=warm-web-daemon::capture exited $rc (visual/invariant failure recorded in receipt.json; publish-web-daemon will post the failing proof record)"
+            echo "::warning title=warm-web-daemon::capture exited $rc (visual/invariant failure recorded in receipt.json; publish will post the failing proof record)"
           fi
       - name: Upload warm-web-daemon proof artifact
         if: ${{ always() && !cancelled() }}
@@ -1934,29 +1258,32 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
 
-  # Privileged publisher for warm-web-daemon proofs: treats the downloaded out.tar strictly as data, runs the full
-  # pr-media privacy + OCR check, uploads shots/diffs/filmstrip/GIF/MP4, comments on the PR, and posts the trusted
-  # cmux-proof-record (web-flows) so cmux/ui-proof settles without touching a macOS display Mac. If capture crashed
-  # before writing out.tar, dispatches one automatic fallback look with force_display=true.
-  publish-web-daemon:
-    name: post the warm-web-daemon look
+  publish:
+    name: post the look
     needs: [target, capture-web-daemon]
-    if: ${{ (always() && !cancelled() && inputs.look_result == '' && needs.target.outputs.ok == 'true' && needs.target.outputs.warm_web == 'true') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (always() && !cancelled() && github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (inputs.look_result != '' || (needs.target.outputs.ok == 'true' && needs.target.outputs.warm_web == 'true'))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
-    timeout-minutes: 20
+    timeout-minutes: 50  # 20, plus hot-verify-ci.py's QUOTA_WAIT_SECONDS (1800) for a post out of quota
+    # gh_budget_wait.sh waits 3600 s by default; a job this short is killed mid-sleep and reads as a cancelled red
+    # (cmux#39287's comment job, 2026-11-29). tests/test_ci_gh_wait_within_job_timeout.py checks every such job.
     env:
       GH_BUDGET_WAIT_MAX_SECONDS: '120'
     environment: pr-media
+    # contents: write reaches the pr-media branch (the code branches are protected by their rulesets);
+    # pull-requests: write edits or posts the one comment; actions: write starts one more look and finds a
+    # gallery run on the head; statuses: write posts cmux/ui-proof's failure for a look that could not run.
     permissions:
       contents: write
       pull-requests: write
       actions: write
       statuses: write
     steps:
+      # A reused pool workspace breaks this sparse checkout (see the plan job).
       - name: Drop a reused workspace's repository
         if: runner.environment == 'self-hosted'
         run: *seed-pool-mirror
       - name: Checkout the publisher
+        # Bounded, so a stalled clone leaves the (again) clone its time (see `check the pull request`).
         timeout-minutes: 2
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         id: checkout
@@ -1965,19 +1292,82 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: *publisher-sparse
+          sparse-checkout: |
+            .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
+            scripts/pr-media.py
+            scripts/ci/pr_media_privacy.py
+            scripts/ci/pr_media_gate.py
+            scripts/ci/pr_media_ocr_tesseract.py
+            scripts/ci/pr_media_ocr.swift
+            scripts/cmux-next/hot-verify-ci.py
+            scripts/cmux-next/ui_proof_clip.py
+            scripts/cmux-next/ui_proof_exec.py
+            scripts/cmux-next/ui_proof_suites.py
+            scripts/cmux-next/ui_proof_warm_web.py
+            scripts/cmux-next/ui-proof-suites
+            scripts/cmux-next/hot-verify-pr.sh
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/ui_proof_verdict.py
+            scripts/ci/ui_shot_check.py
+            scripts/cmux-next/proof_relevance.py
+            scripts/cmux-next/look_flow.py
+            scripts/cmux-next/look-flows
+            scripts/cmux-next/ui_routes.py
+            cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
+            scripts/ci/proof_record.py
+            scripts/ci/gate_read.py
+            scripts/ci/ci_pool_tokens.py
+            scripts/ci/gh_http.py
+            scripts/ci/deadline_http.py
+            .gitmodules
+            scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
+      # A stalled git transport clones once more (see the plan job).
       - name: Drop the stalled clone
         if: ${{ steps.checkout.outcome == 'failure' }}
         run: rm -rf "$GITHUB_WORKSPACE/.git"
       - name: Checkout the publisher (again)
         if: ${{ steps.checkout.outcome == 'failure' }}
-        timeout-minutes: 10
+        timeout-minutes: 20
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: *publisher-sparse
+          sparse-checkout: &publisher-sparse |
+            .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
+            scripts/pr-media.py
+            scripts/ci/pr_media_privacy.py
+            scripts/ci/pr_media_gate.py
+            scripts/ci/pr_media_ocr_tesseract.py
+            scripts/ci/pr_media_ocr.swift
+            scripts/cmux-next/hot-verify-ci.py
+            scripts/cmux-next/ui_proof_clip.py
+            scripts/cmux-next/ui_proof_exec.py
+            scripts/cmux-next/ui_proof_suites.py
+            scripts/cmux-next/ui_proof_warm_web.py
+            scripts/cmux-next/ui-proof-suites
+            scripts/cmux-next/hot-verify-pr.sh
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/ui_proof_verdict.py
+            scripts/ci/ui_shot_check.py
+            scripts/cmux-next/proof_relevance.py
+            scripts/cmux-next/look_flow.py
+            scripts/cmux-next/look-flows
+            scripts/cmux-next/ui_routes.py
+            cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
+            scripts/ci/proof_record.py
+            scripts/ci/gate_read.py
+            scripts/ci/ci_pool_tokens.py
+            scripts/ci/gh_http.py
+            scripts/ci/deadline_http.py
+            .gitmodules
+            scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: "Pool mirror: checkout the publisher"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -1986,6 +1376,8 @@ jobs:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
           SPARSE: *publisher-sparse
+        # Pool runners use their local mirror directly. actions/checkout adds a blobless promisor fetch, which
+        # can stall while the mirror backfills blobs. The unfiltered fetch only transfers objects the mirror lacks.
         run: |
           set -euo pipefail
           mirror="${CMUX_GIT_MIRROR:-/var/lib/cmux-git/cmux.git}/objects"
@@ -1997,6 +1389,8 @@ jobs:
           git config gc.auto 0
           git remote add origin "https://github.com/$GITHUB_REPOSITORY"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          # 1 B/s for 60 s, a 240 s bound, 3 tries (handbook network-transfer-stalls-the-whole-job); the mirror holds the
+          # objects, so a retry into this repository is safe.
           for try in 1 2 3; do
             if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
               timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --no-recurse-submodules --depth=1 origin "+$SHA:refs/remotes/origin/checkout"; then break; fi
@@ -2011,6 +1405,10 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      # The pull request read goes out on a CI pool App first (each its own installation hour), then github.token
+      # (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES). On github.token alone it waited out the
+      # spent hour: 2026-11-23 17:43-23:43Z, post the look's read took 569 s at the median and 1,579 s at p90 (242
+      # runs), check the pull request's 303 s (103 runs), about 13,000 runner-minutes a day for one GET.
       - name: Mint the CI pool's tokens
         continue-on-error: true
         timeout-minutes: 1
@@ -2020,6 +1418,12 @@ jobs:
           CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           CI_POOL_PERMISSIONS: '{"contents":"read","actions":"write"}'
         run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
+      # The cmux-bot App's installation has an hour of its own (the plan job's dispatch uses it the same way): a
+      # read refused on github.token moves to it at once instead of sleeping (gh_budget_wait.sh GH_TOKEN_SPARE).
+      # The pull request read, the gallery read and the one-more-look dispatch take it (after the pools). On
+      # github.token alone, 2026-11-26 15:00-19:00Z, the dispatch and the gallery read waited out the spent hour:
+      # post the look took 584 s at the median and 2,290 s at p90 (215 jobs, 2,964 runner-minutes in 4 h), nearly
+      # all of it asleep in those two steps. The job's github.token already holds actions: write.
       - name: Mint the pull request read's spare token
         id: cmux-bot-token
         if: ${{ vars.CMUX_BOT_APP_ID != '' }}
@@ -2032,129 +1436,375 @@ jobs:
           permission-pull-requests: read
           permission-actions: write
       - name: Wait through GitHub API rate limits in this job's gh calls
-        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 20
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 50
       - name: Read the pull request
         id: check
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
           GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
           GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
-          PR: ${{ needs.target.outputs.pr }}
-          HEAD_SHA: ${{ needs.target.outputs.head }}
-          LAYERS: ${{ needs.target.outputs.layers }}
-          KIND: ${{ needs.target.outputs.kind }}
-          ATTEMPT: ${{ needs.target.outputs.attempt }}
-          EVENT_AT: ${{ needs.target.outputs.event_at }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head }}
+          LAYERS: ${{ inputs.layers }}
+          KIND: ${{ inputs.kind }}
+          ATTEMPT: ${{ inputs.attempt }}
+          EVENT_AT: ${{ inputs.event_at }}
         run: |
           bash scripts/cmux-next/hot-verify-pr.sh
       - name: Download warm-web-daemon proof artifact
-        id: download
-        if: ${{ steps.check.outputs.ok == 'true' }}
+        id: warm-web-download
+        if: ${{ steps.check.outputs.ok == 'true' && inputs.look_result == '' }}
         continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: warm-web-proof-${{ needs.target.outputs.pr }}-${{ needs.target.outputs.head }}
+          name: warm-web-proof-${{ inputs.pr }}-${{ inputs.head }}
           path: ${{ runner.temp }}/artifact
-      - name: Unpack and stage
-        id: stage
+      - name: Read the look's result
+        id: result
         if: ${{ steps.check.outputs.ok == 'true' }}
         env:
-          PR: ${{ needs.target.outputs.pr }}
-          HEAD_SHA: ${{ needs.target.outputs.head }}
-          ATTEMPT: ${{ needs.target.outputs.attempt }}
+          LOOK_RESULT: ${{ inputs.look_result }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head }}
         run: |
           set -euo pipefail
-          if [[ ! -s "$RUNNER_TEMP/artifact/out.tar" ]]; then
-            echo "tar=false" >> "$GITHUB_OUTPUT"
-            echo "needs_build=false" >> "$GITHUB_OUTPUT"
-            echo "reason=warm-web-daemon capture produced no out.tar" >> "$GITHUB_OUTPUT"
-            echo "warm-web-daemon: capture produced no out.tar; falling back" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
+          if [[ -n "$LOOK_RESULT" ]]; then
+            python3 scripts/cmux-next/hot-verify-ci.py result --pr "$PR" --head "$HEAD_SHA" > "$RUNNER_TEMP/result.out"
+            url="$(sed -n 's/^url=//p' "$RUNNER_TEMP/result.out")"
+            reason="$(sed -n 's/^reason=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"
+            echo "hot verify: the fleet's look: $reason" | tee -a "$GITHUB_STEP_SUMMARY"
+            { echo "url=$url"; [[ -n "$url" ]] && echo "tar=true" || echo "tar=false"; echo "reason=$reason"
+              echo "lost=$(sed -n 's/^lost=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"
+              echo "warm_web=false"; } >> "$GITHUB_OUTPUT"
+          elif [[ -s "$RUNNER_TEMP/artifact/out.tar" ]]; then
+            echo "hot verify: warm-web-daemon capture produced out.tar" | tee -a "$GITHUB_STEP_SUMMARY"
+            { echo "url="; echo "tar=true"; echo "reason=warm-web-daemon capture"; echo "lost="; echo "warm_web=true"; } >> "$GITHUB_OUTPUT"
+          else
+            echo "hot verify: warm-web-daemon capture produced no out.tar" | tee -a "$GITHUB_STEP_SUMMARY"
+            { echo "url="; echo "tar=false"; echo "reason=warm-web-daemon capture produced no out.tar"; echo "lost=warm-web"; echo "warm_web=true"; } >> "$GITHUB_OUTPUT"
           fi
-          echo "tar=true" >> "$GITHUB_OUTPUT"
+      # The fleet step's out.tar, from the fleet artifact store's signed link (the controller's look_result): data
+      # from a fleet worker, unpacked and checked below before anything is published.
+      - name: Download the look's out.tar
+        if: ${{ steps.check.outputs.ok == 'true' && steps.result.outputs.tar == 'true' && steps.result.outputs.url != '' }}
+        env:
+          URL: ${{ steps.result.outputs.url }}
+        run: |
+          set -euo pipefail
+          [[ "$URL" == https://* ]] || { echo "::error::the look's out.tar link is not https"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/artifact"
+          curl -fsS --retry 3 --max-time 600 --max-filesize 629145600 "$URL" -o "$RUNNER_TEMP/artifact/out.tar"
+      - name: Unpack and stage
+        id: stage
+        if: ${{ steps.check.outputs.ok == 'true' && steps.result.outputs.tar == 'true' }}
+        env:
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head }}
+          ATTEMPT: ${{ inputs.attempt }}
+        run: |
+          set -euo pipefail
           out="$(python3 scripts/cmux-next/hot-verify-ci.py unpack "$RUNNER_TEMP/artifact/out.tar" "$RUNNER_TEMP/out")"
           echo "out=$out" >> "$GITHUB_OUTPUT"
           rc=0
           python3 scripts/cmux-next/hot-verify-ci.py stage "$out" --pr "$PR" --head "$HEAD_SHA" \
             --stage "$RUNNER_TEMP/hv/media" --text "$RUNNER_TEMP/hv/text/hv-text.txt" > "$RUNNER_TEMP/stage.out" 2> "$RUNNER_TEMP/stage.err" || rc=$?
           cat "$RUNNER_TEMP/stage.err" >&2
+          # The cause a failed stage names (the worker's stop), for the status's reason (ui_proof_verdict.py look_reason).
           [[ "$rc" == 0 ]] || echo "stop=$(grep -m1 -E 'stopped|refused|Refused' "$RUNNER_TEMP/stage.err" | tr -d '\r' | cut -c1-400)" >> "$GITHUB_OUTPUT"
+          # Exit 3: the tar has no receipt (the worker stopped first, e.g. its GitHub read ran out of quota, run
+          # 44455465520). The look never judged the change: once, look again (the dispatch step below).
           if [[ "$rc" == 3 && "${ATTEMPT:-}" != 1 ]]; then
             echo "again=true" >> "$GITHUB_OUTPUT"
-            echo "needs_build=false" >> "$GITHUB_OUTPUT"
-            echo "warm-web-daemon: out.tar has no receipt; falling back to macOS display look" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "hot verify: the look's out.tar has no receipt; one more look runs" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           [[ "$rc" == 0 ]] || exit "$rc"
-          echo "needs_build=false" >> "$GITHUB_OUTPUT"
-          if [[ -f "$RUNNER_TEMP/artifact/ui-proof/manifest.json" ]]; then
-            echo "has_ui_proof=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_ui_proof=false" >> "$GITHUB_OUTPUT"
+          # The worker found nothing to look at (e.g. the nightly already contains the merge): this is a terminal
+          # success-with-no-proof result, not a failed or pending look. Export needs_build=false so the result is
+          # explicit, while the publish steps below exclude nothing=true.
+          if nothing="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("reason") or ""); sys.exit(0 if d.get("nothing") else 1)' "$RUNNER_TEMP/stage.out")"; then
+            echo "nothing=true" >> "$GITHUB_OUTPUT"
+            echo "needs_build=false" >> "$GITHUB_OUTPUT"
+            echo "hot verify: the worker found nothing to look at ($nothing); no proof required" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-          ls "$RUNNER_TEMP/hv/media" 2>/dev/null | sed 's/^/staged: /' || true
-      - name: Upload Host-World UI proof bundle
-        id: ui-proof-upload
-        if: ${{ steps.stage.outputs.tar == 'true' && steps.stage.outputs.has_ui_proof == 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ui-proof-${{ needs.target.outputs.pr }}-${{ needs.target.outputs.head }}
-          path: ${{ runner.temp }}/artifact/ui-proof
-          if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
-      - name: Dispatch one more look
-        id: again
-        if: ${{ steps.check.outputs.ok == 'true' && (steps.stage.outputs.tar == 'false' || steps.stage.outputs.again == 'true') && inputs.attempt != '1' }}
+          if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["needs_build"] else 1)' "$RUNNER_TEMP/stage.out"; then
+            echo "needs_build=true" >> "$GITHUB_OUTPUT"
+            echo "hot verify: the worker's plan against the nightly says this change needs a build; no comment (the build path covers it)" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "needs_build=false" >> "$GITHUB_OUTPUT"
+            ls "$RUNNER_TEMP/hv/media" 2>/dev/null | sed 's/^/staged: /' || true
+          fi
+      # Host-World proof is selected from the same PR metadata as the plan half. Recompute it in the result run so
+      # the fleet hand-off stays data-only and does not require the controller to understand another request field.
+      - name: Plan Host-World UI proof suites for the result
+        id: ui-proof-plan
+        if: ${{ steps.result.outputs.warm_web != 'true' && steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
           GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
           GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: 30
+          PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          meta="$RUNNER_TEMP/ui-proof-pr.json"
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body,labels > "$meta"
+          mapfile -t changed < <(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          mapfile -t labels < <(python3 - "$meta" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          for item in data.get("labels", []):
+              if item.get("name"):
+                  print(item["name"])
+          PY
+          )
+          mapfile -t pr_meta < <(python3 - "$meta" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          print(data.get("title") or "")
+          print(data.get("body") or "")
+          PY
+          )
+          args=(plan --json --files)
+          ((${#changed[@]})) && args+=("${changed[@]}")
+          args+=(--pr-title "${pr_meta[0]:-}" --pr-body "${pr_meta[1]:-}")
+          for label in "${labels[@]}"; do args+=(--pr-label "$label"); done
+          python3 scripts/cmux-next/ui_proof_suites.py "${args[@]}" > "$RUNNER_TEMP/ui-proof-plan.json"
+          selected="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(",".join(x["name"] for x in d.get("selected", [])))' "$RUNNER_TEMP/ui-proof-plan.json")"
+          echo "plan=$RUNNER_TEMP/ui-proof-plan.json" >> "$GITHUB_OUTPUT"
+          echo "suites=${selected:-none}" >> "$GITHUB_OUTPUT"
+          echo "ui-proof suites: ${selected:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Package Host-World UI proof clips
+        id: ui-proof-package
+        if: ${{ (steps.result.outputs.warm_web == 'true' && steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true') || (steps.ui-proof-plan.outcome == 'success' && steps.ui-proof-plan.outputs.suites != '' && steps.ui-proof-plan.outputs.suites != 'none') }}
+        env:
+          WARM_WEB: ${{ steps.result.outputs.warm_web }}
+          WARM_WEB_SUITES: ${{ needs.target.outputs.warm_web_suites }}
+          PLAN: ${{ steps.ui-proof-plan.outputs.plan }}
+          OUT: ${{ steps.stage.outputs.out }}
+          PROOF_DIR: ${{ runner.temp }}/ui-proof
+        run: |
+          set -euo pipefail
+          if [[ "${WARM_WEB:-false}" == true ]]; then
+            if [[ -f "$RUNNER_TEMP/artifact/ui-proof/manifest.json" ]]; then
+              rm -rf "$PROOF_DIR"
+              cp -R "$RUNNER_TEMP/artifact/ui-proof" "$PROOF_DIR"
+              { echo "has_proof=true"; echo "suites=${WARM_WEB_SUITES:-none}"; echo "mode=warm-web-daemon"; } >> "$GITHUB_OUTPUT"
+            else
+              { echo "has_proof=false"; echo "suites=none"; echo "mode=warm-web-daemon"; } >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          python3 - "$PLAN" "$OUT" "$PROOF_DIR" <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+
+          plan_path, out_path, proof_path = map(Path, sys.argv[1:])
+          plan = json.loads(plan_path.read_text())
+          out = Path(out_path)
+          proof = Path(proof_path)
+          proof.mkdir(parents=True, exist_ok=True)
+          stage = json.loads((Path(os.environ["RUNNER_TEMP"]) / "hv" / "stage.json").read_text())
+          allowed = {item.get("rel") for item in stage.get("staged", []) if isinstance(item, dict)}
+
+          receipt = {}
+          receipt_path = out / "receipt.json"
+          if receipt_path.is_file():
+              try:
+                  loaded = json.loads(receipt_path.read_text())
+                  if isinstance(loaded, dict):
+                      receipt = loaded
+              except (OSError, ValueError):
+                  receipt = {}
+          hw_info = receipt.get("host_world")
+          if not isinstance(hw_info, dict):
+              flow_rec = receipt.get("flow") if isinstance(receipt.get("flow"), dict) else {}
+              hw_info = flow_rec.get("host_world") if isinstance(flow_rec.get("host_world"), dict) else {}
+          executed_suite = str(hw_info.get("suite") or "") or None
+
+          selected = [item for item in plan.get("selected", []) if isinstance(item, dict) and item.get("name")]
+          planned_names = [str(item["name"]) for item in selected]
+          if executed_suite:
+              mode = "direct-host-world"
+              candidates = [
+                  ("flow/after.mp4", "flow/.after-timestamps.json"),
+                  ("video.mp4", ".video-timestamps.json"),
+                  ("flow/before.mp4", "flow/.before-timestamps.json"),
+              ]
+              targets = [item for item in selected if str(item["name"]) == executed_suite]
+              if not targets:
+                  targets = [{
+                      "name": executed_suite,
+                      "fps": hw_info.get("fps") or 120,
+                      "why": hw_info.get("title") or executed_suite,
+                      "backend": hw_info.get("backend") or "host-world-native",
+                      "budgets": {},
+                  }]
+          else:
+              mode = "legacy-repackaged"
+              candidates = [
+                  ("video.mp4", ".video-timestamps.json"),
+                  ("flow/after.mp4", "flow/.after-timestamps.json"),
+                  ("flow/before.mp4", "flow/.before-timestamps.json"),
+              ]
+              targets = selected[:1]
+
+          packaged = []
+          entries = []
+          for item in targets:
+              name = str(item.get("name") or "")
+              if not name:
+                  continue
+              source = next(((out / clip, out / timestamps) for clip, timestamps in candidates
+                             if clip in allowed and (out / clip).is_file()), None)
+              if source is None:
+                  print(f"::warning title=ui proof::{name}: no privacy-approved video in the look output")
+                  continue
+              clip, timestamps = source
+              dest = proof / name
+              cmd = [sys.executable, "scripts/cmux-next/ui_proof_clip.py", "package",
+                     "--suite", name, "--out", str(dest), "--clip", str(clip),
+                     "--fps", str(int(item.get("fps") or 120)), "--why", str(item.get("why") or ""),
+                     "--backend", str(item.get("backend") or "host-world-native"),
+                     "--budgets", json.dumps(item.get("budgets") or {}), "--json"]
+              if timestamps.is_file():
+                  cmd += ["--timestamps", str(timestamps)]
+              try:
+                  subprocess.run(cmd, check=True)
+              except subprocess.CalledProcessError as exc:
+                  print(f"::warning title=ui proof::{name}: packaging failed with exit {exc.returncode}")
+                  continue
+              packaged.append(name)
+              entries.append({
+                  "suite": name,
+                  "mode": mode,
+                  "executed": executed_suite == name,
+                  "clip": str(clip.relative_to(out)),
+                  **({"fixture_digest": hw_info.get("fixture_digest")} if executed_suite == name and hw_info.get("fixture_digest") else {}),
+              })
+          skipped_unexecuted = [name for name in planned_names if name not in packaged]
+          manifest = {
+              "schema": "cmux.ui-proof-ci.v1",
+              "mode": mode,
+              "executed_suite": executed_suite,
+              "planned_suites": planned_names,
+              "suites": packaged,
+              "skipped_unexecuted": skipped_unexecuted,
+              "entries": entries,
+          }
+          (proof / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print("packaged=" + ",".join(packaged) + " mode=" + mode + " executed_suite=" + str(executed_suite or "none"))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"has_proof={'true' if packaged else 'false'}\n")
+              output.write(f"suites={','.join(packaged) or 'none'}\n")
+              output.write(f"mode={mode}\n")
+          PY
+      - name: Upload Host-World UI proof bundle
+        id: ui-proof-upload
+        if: ${{ steps.ui-proof-package.outputs.has_proof == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-proof-${{ inputs.pr }}-${{ inputs.head }}
+          path: ${{ runner.temp }}/ui-proof
+          if-no-files-found: error
+          retention-days: 3  # retention-class: report
+      # The dispatch below ran on github.token alone, and gh_budget_wait.sh slept out its spent hour (default 3600 s):
+      # 2026-11-26 13-19Z, 212 of 373 post the look runs spent over 400 s (job 139931240089: 2,654 s), a Linux runner
+      # held for one API call. It goes out on the pools first, then the job's cmux-bot spare (actions: write, minted
+      # above), then github.token, and waits at most 2 minutes once all are spent (#59431, goal ci-min-per-pr-30).
+      - name: Dispatch one more look
+        id: again
+        if: ${{ steps.check.outputs.ok == 'true' && (steps.result.outputs.tar == 'false' || steps.stage.outputs.again == 'true') && inputs.attempt != '1' }}
+        env:
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          # Only a short backoff once the pools, the spare and github.token are all out of their hour: the look is
+          # advisory.
           GH_BUDGET_WAIT_MAX_SECONDS: 120
-          PR: ${{ needs.target.outputs.pr }}
-          HEAD_SHA: ${{ needs.target.outputs.head }}
-          LAYERS: ${{ needs.target.outputs.layers }}
-          EVENT_AT: ${{ needs.target.outputs.event_at }}
-          KIND: ${{ needs.target.outputs.kind }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head }}
+          LAYERS: ${{ inputs.layers }}
+          EVENT_AT: ${{ inputs.event_at }}
+          KIND: ${{ inputs.kind }}
+          LOST: ${{ steps.result.outputs.lost }}
+          WARM_WEB: ${{ steps.result.outputs.warm_web }}
         run: |
           set -uo pipefail
+          # A look lost at the controller's 3 h queue bound gets no second look: its pool was full for 3 h and a second
+          # look queues behind the same backlog (2026-11-25 10Z: 211 looks queued, 40 of 64 runs red, job 139144453097).
+          if [[ "${LOST:-}" == queue ]]; then
+            echo "hot verify: no fleet Mac took the look within the queue bound; no second look for ${HEAD_SHA:0:12} (the next head's look, or the merge commit's, still runs)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # gh is gh_budget_wait.sh (a rate limit waits for its reset). An HTTP 500 from the dispatch API ended this
+          # step red twice in 13 sampled reds on 2026-11-25 (runs 45709542537, 45710724221), green on a rerun: a
+          # failure that is not a rate limit is tried again, at most 3 tries, 20 s doubling.
           err="${RUNNER_TEMP:-/tmp}/again.err"
           pause=20
+          fallback_flags=()
+          [[ "${WARM_WEB:-false}" == true ]] && fallback_flags=(-f force_display=true -f proof_backend=host-world-native)
           for attempt in 1 2 3; do
             if gh workflow run cmux-next-hot-verify.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
-                -f pr="$PR" -f head="$HEAD_SHA" -f layers="$LAYERS" -f event_at="$EVENT_AT" \
-                -f kind="${KIND:-head}" -f attempt=1 -f force_display=true -f proof_backend=host-world-native 2> "$err"; then
-              echo "warm-web-daemon: fallback macOS display look started for ${HEAD_SHA:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
+                -f pr="$PR" -f head="$HEAD_SHA" -f layers="$LAYERS" -f event_at="$EVENT_AT" -f kind="${KIND:-head}" -f attempt=1 ${fallback_flags[@]+"${fallback_flags[@]}"} 2> "$err"; then
+              echo "hot verify: the look returned no out.tar or no receipt; one more look runs for ${HEAD_SHA:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             cat "$err" >&2
             if grep -v '^::' "$err" | grep -qiE "rate limit|HTTP 429"; then
-              echo "::warning title=hot verify::fallback look not started for ${HEAD_SHA:0:12}: rate limited"
+              echo "::warning title=hot verify::no more look for ${HEAD_SHA:0:12}: every token is out of its GitHub API hour"
+              echo "hot verify: one more look for ${HEAD_SHA:0:12} was not started (GitHub API rate limit on every token)" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             [[ $attempt == 3 ]] || sleep "$pause"
             pause=$(( pause * 2 ))
           done
-          echo "::error title=hot verify::could not start fallback display look for ${HEAD_SHA:0:12}"
+          echo "::error title=hot verify::could not start one more look for ${HEAD_SHA:0:12}: $(grep -v '^::' "$err" | tail -n 2 | tr '\n' ' ' | cut -c1-300)"
           exit 1
+      # Advisory: a read that fails says gallery=false (the comment only drops its gallery line). Uncapped, a spent hour on
+      # every token slept up to gh_budget_wait.sh's 3600 s here: 2026-11-26 22:21-22:54Z, jobs 140197196758,
+      # 140198476666 and 140197628927 sat 1,839-2,036 s in this one GET (goal ci-min-per-pr-1500).
+      - name: Is the gallery advisory also on this head
+        id: gallery
+        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          GH_BUDGET_WAIT_MAX_SECONDS: 30
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          HEAD_SHA: ${{ inputs.head }}
+        run: |
+          set -uo pipefail
+          count="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gallery-advisory.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=1" --jq .total_count 2>/dev/null || echo 0)"
+          [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]] && echo "gallery=true" >> "$GITHUB_OUTPUT" || echo "gallery=false" >> "$GITHUB_OUTPUT"
       - name: Install ffmpeg
-        if: ${{ steps.stage.outputs.tar == 'true' && steps.stage.outputs.again != 'true' }}
+        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
         timeout-minutes: 4
         continue-on-error: true
         env:
           DEBIAN_FRONTEND: noninteractive
         run: command -v ffmpeg >/dev/null || (bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ffmpeg >/dev/null)
       - name: Check, upload and comment
-        if: ${{ steps.stage.outputs.tar == 'true' && steps.stage.outputs.again != 'true' }}
+        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
         uses: ./.github/actions/pr-media-publish
         env:
+          # hot-verify-ci.py retries timed-out reads with these identities. The action's Publish step
+          # overwrites GH_TOKEN from github-token, so pass the alternates explicitly through this step.
           GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
           GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
-          PR: ${{ needs.target.outputs.pr }}
-          HEAD_SHA: ${{ needs.target.outputs.head }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head }}
           OUT: ${{ steps.stage.outputs.out }}
-          EVENT_AT: ${{ needs.target.outputs.event_at }}
+          GALLERY: ${{ steps.gallery.outputs.gallery }}
+          EVENT_AT: ${{ inputs.event_at }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          UI_PROOF_SUITES: ${{ needs.target.outputs.warm_web_suites }}
+          UI_PROOF_DIR: ${{ runner.temp }}/ui-proof
+          UI_PROOF_PLAN: ${{ steps.ui-proof-plan.outputs.plan }}
+          UI_PROOF_SUITES: ${{ steps.ui-proof-package.outputs.suites }}
           UI_PROOF_ARTIFACT_URL: ${{ steps.ui-proof-upload.outputs.artifact-url }}
         with:
           private-terms: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
@@ -2164,8 +1814,11 @@ jobs:
             set -euo pipefail
             hv="$RUNNER_TEMP/hv"
             uploaded=()
+            # The worker's own text reader's lines go through the same check as the files (pr_media_privacy.py
+            # reads a .txt line by line); a hit there withholds every file.
             if python3 scripts/ci/pr_media_privacy.py check --path-prefix "$PR" "$hv/text/hv-text.txt"; then
               if compgen -G "$hv/media/*" >/dev/null; then
+                # Its output names each file it put up: a gif it could not make is left out, and so is its link.
                 if python3 scripts/pr-media.py --pr "$PR" --repo "$GITHUB_REPOSITORY" --force "$hv/media" \
                     | tee "$hv/pr-media.out"; then
                   uploaded=(--uploaded --uploaded-log "$hv/pr-media.out")
@@ -2174,26 +1827,50 @@ jobs:
                 fi
               fi
             else
-              echo "::warning title=hot verify::privacy check flagged text; no shots are published"
+              echo "::warning title=hot verify::the worker's text reader saw private text; no shots are published"
             fi
+            gallery=()
+            [[ "${GALLERY:-false}" == true ]] && gallery=(--gallery)
             event=()
             [[ "${EVENT_AT:-}" =~ ^[0-9]{9,11}$ ]] && event=(--event-at "$EVENT_AT")
             python3 scripts/cmux-next/hot-verify-ci.py render "$OUT" --pr "$PR" --head "$HEAD_SHA" \
               --repo "$GITHUB_REPOSITORY" --stage-json "$hv/stage.json" --run-url "$RUN_URL" \
-              ${uploaded[@]+"${uploaded[@]}"} ${event[@]+"${event[@]}"} > "$hv/comment.md"
+              ${uploaded[@]+"${uploaded[@]}"} ${gallery[@]+"${gallery[@]}"} ${event[@]+"${event[@]}"} > "$hv/comment.md"
             if [[ -n "${UI_PROOF_ARTIFACT_URL:-}" && -n "${UI_PROOF_SUITES:-}" && "${UI_PROOF_SUITES}" != none ]]; then
               {
-                echo "### Host-World UI proof (warm-web-daemon)"
+                echo "### Host-World UI proof"
                 echo ""
-                echo "Scenario proof bundles (screenshots, pixel diffs, filmstrip, 120 Hz telemetry, viewer): [downloadable artifact](${UI_PROOF_ARTIFACT_URL})."
+                echo "The selected scenario proof bundles are available in the [downloadable artifact](${UI_PROOF_ARTIFACT_URL})."
+                for suite in ${UI_PROOF_SUITES//,/ }; do
+                  verdict="$(python3 - "$UI_PROOF_DIR/$suite/clip-proof.json" <<'PY'
+            import json, sys
+            try:
+                print(json.load(open(sys.argv[1])).get("frame_budget", {}).get("verdict", "unmeasured"))
+            except (OSError, ValueError):
+                print("unmeasured")
+            PY
+                  )"
+                  echo "- \`$suite\` frame budget: **$verdict**"
+                done
                 echo ""
               } >> "$hv/comment.md"
             fi
             python3 scripts/cmux-next/hot-verify-ci.py post "$hv/comment.md" --pr "$PR" --head "$HEAD_SHA" \
               --repo "$GITHUB_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The look above is only pictures in a comment; cmux/ui-proof (pr-router.yml, scripts/ci/ui_proof_verdict.py)
+      # passes on a proof record at the head, and only `hot-verify.py look --record` run by hand posted one: on
+      # 2026-11-27 cmux#61956 sat pending with this workflow's look already done until a lane posted the record by
+      # hand. The record is built from the same out/ (after/ against the NIGHTLY's before/), posted as a pool app
+      # (quota-goblin-N[bot], which the gate trusts; github-actions[bot] it does not), and the gate job rerun.
+      # The record is an issue comment, and the spare token minted above is scoped pull_requests: read + actions:
+      # write, so every post of it was refused "Resource not accessible by integration" (create-an-issue-comment) and
+      # the pool tokens hold contents: read + actions: write: on 2026-11-28 21:25Z every look's record post (cmux#62219
+      # run 46191523658, cmux#65006) was refused on all three tokens and cmux/ui-proof stayed pending. This token holds
+      # issues: write, as the cmux-bot App's tokens in ci-compile-attribution.yml and ci-queue-janitor.yml do; the gate
+      # trusts cmux-bot[bot] (proof_record.DEFAULT_BOTS).
       - name: Mint the proof record's posting token
         id: cmux-bot-post-token
-        if: ${{ steps.stage.outputs.tar == 'true' && steps.stage.outputs.again != 'true' && inputs.kind != 'merge' && vars.CMUX_BOT_APP_ID != '' }}
+        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' && inputs.kind != 'merge' && vars.CMUX_BOT_APP_ID != '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -2203,35 +1880,59 @@ jobs:
           permission-issues: write
           permission-pull-requests: write
       - name: Post the proof record
-        if: ${{ steps.stage.outputs.tar == 'true' && steps.stage.outputs.again != 'true' && inputs.kind != 'merge' }}
+        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' && inputs.kind != 'merge' }}
         continue-on-error: true
         timeout-minutes: 5
         env:
           GH_BUDGET_WAIT_MAX_SECONDS: 120
           GH_TOKEN: ${{ github.token }}
+          # The record is posted as a bot App the gate trusts (proof_record.py DEFAULT_BOTS), each in turn. cmux-bot
+          # first: on 2026-11-28 (cmux#62400) the pool's token alone was refused, "Resource not accessible by
+          # integration (addComment)", since the pool Apps hold pull_requests: read only; continue-on-error read it as
+          # success and cmux/ui-proof sat pending on a look that had run. All refused: cmux/ui-proof failure, saying so.
           POST_TOKENS: ${{ steps.cmux-bot-post-token.outputs.token }} ${{ steps.cmux-bot-token.outputs.token }} ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }}
           TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO: ${{ github.repository }}
-          SHA: ${{ needs.target.outputs.head }}
+          SHA: ${{ inputs.head }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          PR: ${{ needs.target.outputs.pr }}
-          HEAD_SHA: ${{ needs.target.outputs.head }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head }}
           OUT: ${{ steps.stage.outputs.out }}
-          EVENT_AT: ${{ needs.target.outputs.event_at }}
+          EVENT_AT: ${{ inputs.event_at }}
+          WARM_WEB: ${{ steps.result.outputs.warm_web }}
         run: |
           set -uo pipefail
           pushed=()
           [[ "${EVENT_AT:-}" =~ ^[0-9]{9,11}$ ]] && pushed=(--pushed-at "$EVENT_AT")
+          # Exit 1 is a failing record, which is still posted: the gate then says why. The step's shell is
+          # `bash -e`, so the exit is caught here: uncaught, it ended the step before the post and the gate said
+          # "no look at this head" for a look that had run and failed (cmux#55190 on 2026-11-27: the fleet
+          # NIGHTLY's web ABI was older than the head's overlay).
           rc=0
-          python3 scripts/cmux-next/ui_proof_warm_web.py record --out "$OUT" --pr "$PR" --repo "$GITHUB_REPOSITORY" \
-            --head "$HEAD_SHA" ${pushed[@]+"${pushed[@]}"} > /dev/null || rc=$?
-          [[ "$rc" -le 1 ]] || echo "::warning title=hot verify::ui_proof_warm_web.py record exited $rc"
+          if [[ "${WARM_WEB:-false}" == true ]]; then
+            python3 scripts/cmux-next/ui_proof_warm_web.py record --out "$OUT" --pr "$PR" --repo "$GITHUB_REPOSITORY" \
+              --head "$HEAD_SHA" ${pushed[@]+"${pushed[@]}"} > /dev/null || rc=$?
+          else
+            python3 scripts/ci/ui_proof_verdict.py record --out "$OUT" --pr "$PR" --repo "$GITHUB_REPOSITORY" \
+              --head "$HEAD_SHA" ${pushed[@]+"${pushed[@]}"} > /dev/null || rc=$?
+          fi
+          [[ "$rc" -le 1 ]] || echo "::warning title=hot verify::ui_proof_verdict.py record exited $rc"
           [[ -s "$OUT/proof-record.md" ]] || { echo "::warning title=hot verify::no proof record was built"; exit 0; }
           python3 scripts/ci/ui_proof_verdict.py post-record --file "$OUT/proof-record.md" --pr "$PR" \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # A failed look that made no record left cmux/ui-proof pending with nothing coming to answer it: on 2026-11-27
+      # cmux#61289, #61543 and #61546 sat pending 4 h+ while each look was cancelled ("no CI fleet Mac took the look
+      # within 3h0m0s"), started once more and cancelled or late again, and no status said so. Leo, 2026-11-27: "we
+      # need to be fixing reds as they come instead of just waving them off". Failed result runs now post
+      # cmux/ui-proof failure with the look's reason (a later passing record reruns the gate, which turns it to
+      # success; a terminal nothing-to-look-at result is intentionally not a failed look). A merge look has no gate
+      # to answer.
+      # The pool secrets are pushed by the key home every 15 min with 40 min to go; when its pushes stop, both answer
+      # 401 and a spent job-token hour leaves no one to post (2026-11-30 04:20Z-06:41Z: 7 ios fast verdict status
+      # reds, rerun green). The cmux-bot App's own hour, minted here, is the spare that needs no push.
       - name: Mint the cmux-bot spare token
         id: status-spare-token
-        if: ${{ always() && !cancelled() && vars.CMUX_BOT_APP_ID != '' && steps.check.outputs.ok == 'true' && inputs.kind != 'merge' && (steps.stage.outcome == 'failure' || steps.stage.outputs.tar == 'false' || steps.stage.outputs.again == 'true') }}
+        if: ${{ always() && !cancelled() && vars.CMUX_BOT_APP_ID != '' && steps.check.outputs.ok == 'true' && inputs.kind != 'merge' && (steps.result.outcome == 'failure' || steps.result.outputs.tar == 'false' || steps.stage.outcome == 'failure' || steps.stage.outputs.again == 'true' || steps.stage.outputs.needs_build == 'true') }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -2242,23 +1943,28 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
       - name: Post cmux/ui-proof for a look that could not run
-        if: ${{ always() && !cancelled() && steps.check.outputs.ok == 'true' && inputs.kind != 'merge' && (steps.stage.outcome == 'failure' || steps.stage.outputs.tar == 'false' || steps.stage.outputs.again == 'true') }}
+        if: ${{ always() && !cancelled() && steps.check.outputs.ok == 'true' && inputs.kind != 'merge' && (steps.result.outcome == 'failure' || steps.result.outputs.tar == 'false' || steps.stage.outcome == 'failure' || steps.stage.outputs.again == 'true' || steps.stage.outputs.needs_build == 'true') }}
         continue-on-error: true
         timeout-minutes: 3
         env:
+          # github.token holds statuses: write here, but it 403s once the repo's shared hour is spent: on 2026-11-28
+          # every failure post of the result runs ("no fleet Mac took the look within 3h0m0s": #63536, #63257,
+          # #63593, #38624, #62740, #63639, #62075, #63669, #63367) was refused three rounds running and the status
+          # stayed pending for the sweep's 6 h. The sweep's pool secrets post it (ui-proof-stale-sweep.yml), so they
+          # follow github.token (ui_proof_verdict.py post_status tries each token in turn).
           TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
           REPO: ${{ github.repository }}
-          SHA: ${{ needs.target.outputs.head }}
-          PR: ${{ needs.target.outputs.pr }}
+          SHA: ${{ inputs.head }}
+          PR: ${{ inputs.pr }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RESULT_OUTCOME: success
-          REASON: ${{ steps.stage.outputs.reason }}
-          TAR: ${{ steps.stage.outputs.tar }}
+          RESULT_OUTCOME: ${{ steps.result.outcome }}
+          REASON: ${{ steps.result.outputs.reason }}
+          TAR: ${{ steps.result.outputs.tar }}
           STAGE_OUTCOME: ${{ steps.stage.outcome }}
           NO_RECEIPT: ${{ steps.stage.outputs.again }}
           STOP: ${{ steps.stage.outputs.stop }}
-          NOTHING: "false"
-          NEEDS_BUILD: "false"
+          NOTHING: ${{ steps.stage.outputs.nothing }}
+          NEEDS_BUILD: ${{ steps.stage.outputs.needs_build }}
           AGAIN: ${{ steps.again.outcome }}
         run: |
           set -uo pipefail
