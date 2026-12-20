@@ -65,6 +65,60 @@ describe("perf-wave66: wire.AcpWireLog ring buffer", () => {
       expect(afterGrow[i]!.seq).toBe(afterGrow[i - 1]!.seq + 1);
     }
   });
+
+  test("handles byte-cap wrap back to logHead === 0 while logSize < logRing.length and matches shift oracle", () => {
+    let now = 1000;
+    const log = new AcpWireLog(
+      () => ++now,
+      () => now,
+    );
+    const oracle: { seq: number; len: number }[] = [];
+    let oracleBytes = 0;
+    let oracleDropped = 0;
+    let oracleSeq = 1;
+
+    const pushBoth = (text: string) => {
+      log.received(text, null);
+      const len = Math.min(text.length, MAX_PAYLOAD_CHARS);
+      oracle.push({ seq: oracleSeq++, len });
+      oracleBytes += len;
+      while (oracle.length > MAX_ENTRIES || (oracleBytes > MAX_TEXT_CHARS && oracle.length > 1)) {
+        const dropped = oracle.shift()!;
+        oracleBytes -= dropped.len;
+        oracleDropped += 1;
+      }
+    };
+
+    // Phase 1: Fill past byte cap (128 * 16KB = 2MB -> ring capacity ~129), then keep pushing
+    // 16KB frames so logHead wraps all the way around back to 0 while logSize < logRing.length.
+    const big = "x".repeat(MAX_PAYLOAD_CHARS);
+    for (let i = 0; i < 300; i += 1) {
+      pushBoth(big);
+      if (i % 13 === 0) {
+        // Push a small entry right when logHead may be 0 and logSize < logRing.length
+        pushBoth("tiny");
+      }
+    }
+    // Phase 2: Mixed-size pseudo-random fuzz pushing across byte-cap evictions, ring growth, and count cap
+    let seed = 0x1234567;
+    for (let i = 0; i < 1200; i += 1) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const mode = seed % 5;
+      const payload = mode === 0 ? big : mode === 1 ? "m".repeat(4096) : mode === 2 ? "s".repeat(256) : "ok";
+      pushBoth(payload);
+      if (i % 100 === 99) {
+        const entries = log.entries();
+        const stats = log.stats();
+        expect(entries.length).toBe(oracle.length);
+        expect(entries.every((e) => e !== undefined)).toBe(true);
+        expect(entries.map((e) => e.seq)).toEqual(oracle.map((o) => o.seq));
+        expect(stats.entries).toBe(oracle.length);
+        expect(stats.textChars).toBe(oracleBytes);
+        expect(stats.dropped).toBe(oracleDropped);
+        expect(stats.oldestSeq).toBe(oracle[0]?.seq);
+      }
+    }
+  });
 });
 
 describe("perf-wave66: viewerAnnotationStore", () => {

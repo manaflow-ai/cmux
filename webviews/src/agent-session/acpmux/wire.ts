@@ -394,25 +394,24 @@ export class AcpWireLog {
 
   private pushEntry(full: WireEntry): void {
     this.bytes += full.text?.length ?? 0;
-    if (this.logRing.length < MAX_ENTRIES) {
+    if (this.logSize < this.logRing.length) {
+      this.logRing[(this.logHead + this.logSize) % this.logRing.length] = full;
+      this.logSize += 1;
+    } else if (this.logRing.length < MAX_ENTRIES) {
       if (this.logHead === 0) {
         this.logRing.push(full);
-        this.logSize += 1;
-      } else if (this.logSize < this.logRing.length) {
-        this.logRing[(this.logHead + this.logSize) % this.logRing.length] = full;
-        this.logSize += 1;
       } else {
-        // Grow contiguous buffer up to MAX_ENTRIES by linearizing once only when needed.
+        // Grow contiguous buffer up to MAX_ENTRIES by linearizing once only when full.
         const next: (WireEntry | undefined)[] = [];
         const cap = this.logRing.length;
         for (let i = 0; i < this.logSize; i += 1) next.push(this.logRing[(this.logHead + i) % cap]!);
         next.push(full);
         this.logRing = next;
         this.logHead = 0;
-        this.logSize += 1;
       }
+      this.logSize += 1;
     } else {
-      if (this.logSize === MAX_ENTRIES) this.dropOldest();
+      this.dropOldest();
       this.logRing[(this.logHead + this.logSize) % MAX_ENTRIES] = full;
       this.logSize += 1;
     }
