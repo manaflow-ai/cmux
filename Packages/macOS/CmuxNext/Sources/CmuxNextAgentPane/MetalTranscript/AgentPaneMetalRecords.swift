@@ -8,6 +8,7 @@ import Foundation
 /// | record (`kind`, `dir`) | item |
 /// | --- | --- |
 /// | `user_message` (mux), `user_message_chunk` | user `.text` (`msg.text`); each of `msg.images` an `.image` (size only) |
+/// | `user_message` with `_meta.provenance.kind: agent_message` | another agent's message: a line in its turn's fold (``AgentPaneMetalReceived``) |
 /// | `agent_message_chunk` | assistant `.text`; a chunk of the same reply segment streams into the newest item |
 /// | `agent_thought_chunk` | assistant `.thought`, streamed the same way |
 /// | `tool_call` | `.tool` (title, status, text output); `.diff` when its content has an ACP diff; an image it returned is the row's chip (`imageSize`), opening to the picture; a shell call (`kind: execute`) says what it did (``AgentPaneMetalCommandLabel``) and opens to its Shell card |
@@ -47,8 +48,11 @@ nonisolated struct AgentPaneMetalRecords {
     private var tools: [String: (index: Int, call: [String: Any])] = [:]
     /// The newest item takes text chunks of this kind and segment.
     private var streaming: (kind: TranscriptItem.Kind, segment: String?)?
-    /// The running turn: its first item and its start (ms).
+    /// The running turn: its first item and its start (ms); another agent's message that starts the next turn.
     private var turn: (start: Int, at: Double)?
+    private var received: Int?
+    /// Folds that draw open until the reader closes them (`closed:<fold>` in `opened`): a turn that only took a message.
+    private var opensOpen: Set<String> = []
     /// The newest prompt's seq (a failed turn's Retry resends it) and the chat's harness id, when a record names it.
     private var promptSeq: Int?
     var harness: String?
@@ -92,6 +96,11 @@ nonisolated struct AgentPaneMetalRecords {
             }
             prompted = true
             answerAt = nil
+            // Another agent's message: a line its turn's fold takes as its first entry, never the person's bubble.
+            if let line = AgentPaneMetalReceived.item(msg, id: "u\(seq)") {
+                received = items.count
+                return ops + [add(mark(line))]
+            }
             if let text = msg["text"] as? String, !text.isEmpty {
                 ops.append(add(TranscriptItem(id: "u\(seq)", role: .user, kind: .text,
                                               title: date.map { MacAgentPaneMarks.date + $0 } ?? "", string: text)))
@@ -114,7 +123,8 @@ nonisolated struct AgentPaneMetalRecords {
             return tool(update ?? [:], seq: seq)
         case "turn_started" where record["dir"] as? String == "mux":
             streaming = nil
-            turn = (items.count, record["at"] as? Double ?? 0)
+            turn = (received ?? items.count, record["at"] as? Double ?? 0)
+            received = nil
             return []
         case "turn_result" where record["dir"] as? String == "mux":
             streaming = nil
@@ -161,7 +171,11 @@ nonisolated struct AgentPaneMetalRecords {
         var row = TranscriptItem(id: rowID, role: .assistant, kind: .tool,
                                  title: "\(verb) \(label)" + (reply == nil ? MacAgentPaneMarks.field : ""),
                                  status: hides ? .completed : .none, text: [])
-        let open = opened.contains(rowID)
+        // A turn that only took another agent's message (and replied) keeps its fold open (turns.ts `promptOnly`).
+        let promptOnly = work.first.map(AgentPaneMetalReceived.isReceived) == true
+            && folded.dropFirst().allSatisfy { $0.role == .assistant && $0.kind == .text }
+        if promptOnly { opensOpen.insert(rowID) }
+        let open = opened.contains(rowID) || (promptOnly && !opened.contains("closed:" + rowID))
         if open { row.title += MacAgentPaneMarks.open }
         items.removeSubrange(running.start...)
         items.append(row)
@@ -196,9 +210,11 @@ nonisolated struct AgentPaneMetalRecords {
             // With no reply, its room depends on the fold: `fold` closed, `pad` open (``toggle(_:)`` swaps them).
             // Under an edit card, `card` (React's icons 30 under the card).
             let room = items.last?.id.hasPrefix("edit-") == true ? ["card"] : reply == nil ? [open ? "pad" : "fold"] : pad ? ["pad"] : []
-            let buttons = [reply.map { "copy:\($0.id)=action.copy" } ?? "copy-turn=action.copy", "fork:\(seq)=agent.fork"]
-                + (folded.contains { $0.kind == .tool || $0.kind == .diff } ? ["timeline=time.waiting"] : [])
-                + (reply.map { ["speak:\($0.id)=media.audio", "more:\($0.id)=action.more"] } ?? ["more=action.more"])
+            // Such a turn with no reply has no footer in React (TurnFooter `promptOnly`): its room alone.
+            let buttons = promptOnly && reply == nil ? [""]
+                : [reply.map { "copy:\($0.id)=action.copy" } ?? "copy-turn=action.copy", "fork:\(seq)=agent.fork"]
+                    + (folded.contains { $0.kind == .tool || $0.kind == .diff } ? ["timeline=time.waiting"] : [])
+                    + (reply.map { ["speak:\($0.id)=media.audio", "more:\($0.id)=action.more"] } ?? ["more=action.more"])
             items.append(TranscriptItem(id: "reply-footer-\(seq)", role: .assistant, kind: .tool,
                                         title: cardMark + (["footer"] + room + buttons)
                                             .joined(separator: field),
@@ -280,8 +296,9 @@ nonisolated struct AgentPaneMetalRecords {
             items[index] = Self.stub(items[index])
             return [.replace(index, items[index])]
         }
-        let open = !opened.contains(id)
-        if open { opened.insert(id) } else { opened.remove(id) }
+        let open = opensOpen.contains(id) ? opened.contains("closed:" + id) : !opened.contains(id)
+        let key = opensOpen.contains(id) ? "closed:" + id : id
+        if opened.contains(key) { opened.remove(key) } else { opened.insert(key) }
         var ops: [Op] = []
         if let fold = folds[id] {
             for (offset, row) in fold.work.enumerated() where fold.row + 1 + offset < items.count {

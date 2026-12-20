@@ -31,9 +31,10 @@ struct AgentPaneMetalEditCardTests {
     }
 
     /// A turn that edited `src/layout.rs` and replied, with the card opened when `opened` holds its id.
-    static func editedTurn(opened: Set<String> = [], added: String = "if lines.is_empty() {") -> AgentPaneMetalRecords {
+    static func editedTurn(opened: Set<String> = [], added: String = "if lines.is_empty() {",
+                           path: String = "src/layout.rs") -> AgentPaneMetalRecords {
         let diff: [String: Any] = [
-            "type": "diff", "path": "src/layout.rs",
+            "type": "diff", "path": path,
             "oldText": "use a;\nstruct Atlas;\nend", "newText": "use a;\n\(added)\n}\nend",
         ]
         func update(_ update: [String: Any]) -> [String: Any] { ["params": ["update": update] as [String: Any]] }

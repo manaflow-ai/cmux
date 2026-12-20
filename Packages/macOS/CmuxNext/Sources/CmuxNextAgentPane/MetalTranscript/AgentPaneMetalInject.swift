@@ -83,6 +83,17 @@ nonisolated struct AgentPaneMetalInject {
         return (rows, images)
     }
 
+    /// `kinds: "table-tool"`: a Shell call whose output is a wide table (AgentPaneMetalShellTests'), after its prompt,
+    /// so both sides draw a table that stays unwrapped.
+    static var tableTool: [TranscriptItem] {
+        let wide = String(repeating: "x", count: 400)
+        return [
+            TranscriptItem(id: "table-prompt", role: .user, kind: .text, string: "List the processes"),
+            TranscriptItem(id: "table-tool", role: .assistant, kind: .tool, title: "Run `ps -e`", status: .completed,
+                           string: "PID   COMMAND\n1     launchd \(wide)\n2     sh"),
+        ]
+    }
+
     mutating func finishTurn() {
         if turn > 0 { put("mux", "turn_result", ["status": "completed", "stopReason": "end_turn", "turnId": "\(ids)t\(turn)"]) }
     }

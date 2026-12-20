@@ -13,7 +13,7 @@ public import CmuxNextSettings
 /// `action`: `open` (`fixture`, default `mixed-10k`; `size` for the huge sets; `appearance` `light`|`dark`; `screen`, a
 /// screen's name; `width`, `height`; `stream`: append the `stream` fixture to the newest item at 30 chunks a second),
 /// `bench` (`fixtures`, comma separated; `out`, the JSON path), `close`, `live` (`enabled`: the Metal transcript beside
-/// every agent chat pane), `inject` (`fixture`, default `mixed-40`; `kinds`, `count`: only those; `session`: a fixture's items as acpmux records into
+/// every agent chat pane), `inject` (`fixture`, default `mixed-40`; `kinds`, `count`: only those, `table-tool` a Shell call with a wide table; `session`: a fixture's items as acpmux records into
 /// a live pane's chat, so the page and the Metal side draw the same records), `scroll` (`kind`, `nth` or `offset`),
 /// `select` (`from`, `to`: [block, index] on every Metal view; omitted clears), `press` (`x`, `y`: points from the
 /// Metal side's top-left; the control there runs as a click's would, for a window that is not key, which takes no
@@ -92,7 +92,9 @@ public final class AgentPaneMetalDebug {
             let fixture = params["fixture"]?.stringValue ?? "mixed-40"
             var items = TranscriptFixtures.Set(name: fixture, size: params["size"]?.intValue).map { TranscriptFixtures.items($0) } ?? []
             if let kinds = params["kinds"]?.stringValue {
-                items = Self.pick(items, kinds: Swift.Set(kinds.split(separator: ",").map(String.init)), count: params["count"]?.intValue ?? 1)
+                let picked = Swift.Set(kinds.split(separator: ",").map(String.init))
+                items = Self.pick(items, kinds: picked, count: params["count"]?.intValue ?? 1)
+                if picked.contains("table-tool") { items += AgentPaneMetalInject.tableTool }
             }
             guard let sent = AgentPaneMetalSide.inject(items, session: params["session"]?.stringValue) else {
                 return .object(["error": .string("no agent chat pane with the Metal side (turn on `live` and open a chat)")])
