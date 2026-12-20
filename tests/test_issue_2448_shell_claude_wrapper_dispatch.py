@@ -44,26 +44,37 @@ def prepare_bundle(tmp: Path) -> tuple[Path, Path]:
     return shell_dir, bin_dir
 
 
-def run_zsh(shell_dir: Path, real_bin: Path, log_path: Path) -> tuple[int, str, list[str]]:
-    home = shell_dir.parent.parent.parent / "home"
-    orig = shell_dir.parent.parent.parent / "orig-zdotdir"
+def _case_env(shell_dir: Path, real_bin: Path, log_path: Path) -> dict[str, str]:
+    home = log_path.parent / f"home-{log_path.stem}"
     home.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    env["CMUX_SHELL_INTEGRATION_DIR"] = str(shell_dir)
+    env["CMUX_TEST_LOG"] = str(log_path)
+    env["CMUX_TEST_REAL_BIN"] = str(real_bin)
+    env["PATH"] = f"{real_bin}:/usr/bin:/bin"
+    for key in (
+        "GHOSTTY_BIN_DIR",
+        "CMUX_SURFACE_ID",
+        "CMUX_CLAUDE_WRAPPER_SHIM_ROOT",
+        "CMUX_CLAUDE_WRAPPER_SHIM",
+    ):
+        env.pop(key, None)
+    return env
+
+
+def run_zsh(shell_dir: Path, real_bin: Path, log_path: Path) -> tuple[int, str, list[str]]:
+    orig = shell_dir.parent.parent.parent / "orig-zdotdir"
     orig.mkdir(parents=True, exist_ok=True)
 
     for filename in (".zshenv", ".zprofile", ".zshrc"):
         (orig / filename).write_text("", encoding="utf-8")
 
-    env = dict(os.environ)
-    env["HOME"] = str(home)
+    env = _case_env(shell_dir, real_bin, log_path)
     env["ZDOTDIR"] = str(shell_dir)
     env["CMUX_ZSH_ZDOTDIR"] = str(orig)
     env["CMUX_SHELL_INTEGRATION"] = "1"
-    env["CMUX_SHELL_INTEGRATION_DIR"] = str(shell_dir)
     env["CMUX_LOAD_GHOSTTY_ZSH_INTEGRATION"] = "0"
-    env["CMUX_TEST_LOG"] = str(log_path)
-    env["CMUX_TEST_REAL_BIN"] = str(real_bin)
-    env["PATH"] = f"{real_bin}:/usr/bin:/bin"
-    env.pop("GHOSTTY_BIN_DIR", None)
 
     result = subprocess.run(
         ["zsh", "-d", "-i", "-c", 'PATH="$CMUX_TEST_REAL_BIN:$PATH"; claude zsh-case'],
@@ -78,12 +89,7 @@ def run_zsh(shell_dir: Path, real_bin: Path, log_path: Path) -> tuple[int, str, 
 
 
 def run_zsh_with_alias(shell_dir: Path, real_bin: Path, log_path: Path) -> tuple[int, str, list[str]]:
-    env = dict(os.environ)
-    env["CMUX_SHELL_INTEGRATION_DIR"] = str(shell_dir)
-    env["CMUX_TEST_LOG"] = str(log_path)
-    env["CMUX_TEST_REAL_BIN"] = str(real_bin)
-    env["PATH"] = f"{real_bin}:/usr/bin:/bin"
-    env.pop("GHOSTTY_BIN_DIR", None)
+    env = _case_env(shell_dir, real_bin, log_path)
 
     result = subprocess.run(
         [
@@ -103,12 +109,7 @@ def run_zsh_with_alias(shell_dir: Path, real_bin: Path, log_path: Path) -> tuple
 
 
 def run_zsh_with_late_user_function(shell_dir: Path, real_bin: Path, log_path: Path) -> tuple[int, str, list[str]]:
-    env = dict(os.environ)
-    env["CMUX_SHELL_INTEGRATION_DIR"] = str(shell_dir)
-    env["CMUX_TEST_LOG"] = str(log_path)
-    env["CMUX_TEST_REAL_BIN"] = str(real_bin)
-    env["PATH"] = f"{real_bin}:/usr/bin:/bin"
-    env.pop("GHOSTTY_BIN_DIR", None)
+    env = _case_env(shell_dir, real_bin, log_path)
 
     result = subprocess.run(
         [
@@ -129,12 +130,7 @@ def run_zsh_with_late_user_function(shell_dir: Path, real_bin: Path, log_path: P
 
 
 def run_bash(shell_dir: Path, real_bin: Path, log_path: Path) -> tuple[int, str, list[str]]:
-    env = dict(os.environ)
-    env["CMUX_SHELL_INTEGRATION_DIR"] = str(shell_dir)
-    env["CMUX_TEST_LOG"] = str(log_path)
-    env["CMUX_TEST_REAL_BIN"] = str(real_bin)
-    env["PATH"] = f"{real_bin}:/usr/bin:/bin"
-    env.pop("GHOSTTY_BIN_DIR", None)
+    env = _case_env(shell_dir, real_bin, log_path)
 
     result = subprocess.run(
         [
@@ -155,12 +151,7 @@ def run_bash(shell_dir: Path, real_bin: Path, log_path: Path) -> tuple[int, str,
 
 
 def run_bash_with_alias(shell_dir: Path, real_bin: Path, log_path: Path) -> tuple[int, str, list[str]]:
-    env = dict(os.environ)
-    env["CMUX_SHELL_INTEGRATION_DIR"] = str(shell_dir)
-    env["CMUX_TEST_LOG"] = str(log_path)
-    env["CMUX_TEST_REAL_BIN"] = str(real_bin)
-    env["PATH"] = f"{real_bin}:/usr/bin:/bin"
-    env.pop("GHOSTTY_BIN_DIR", None)
+    env = _case_env(shell_dir, real_bin, log_path)
 
     result = subprocess.run(
         [
@@ -183,12 +174,7 @@ def run_bash_with_alias(shell_dir: Path, real_bin: Path, log_path: Path) -> tupl
 
 
 def run_bash_with_function(shell_dir: Path, real_bin: Path, log_path: Path) -> tuple[int, str, list[str]]:
-    env = dict(os.environ)
-    env["CMUX_SHELL_INTEGRATION_DIR"] = str(shell_dir)
-    env["CMUX_TEST_LOG"] = str(log_path)
-    env["CMUX_TEST_REAL_BIN"] = str(real_bin)
-    env["PATH"] = f"{real_bin}:/usr/bin:/bin"
-    env.pop("GHOSTTY_BIN_DIR", None)
+    env = _case_env(shell_dir, real_bin, log_path)
 
     result = subprocess.run(
         [
@@ -217,14 +203,9 @@ def run_zsh_with_stale_original_wrapper(
     current_cli: Path,
     log_path: Path,
 ) -> tuple[int, str, list[str]]:
-    env = dict(os.environ)
-    env["CMUX_SHELL_INTEGRATION_DIR"] = str(shell_dir)
-    env["CMUX_TEST_LOG"] = str(log_path)
-    env["CMUX_TEST_REAL_BIN"] = str(real_bin)
+    env = _case_env(shell_dir, real_bin, log_path)
     env["CMUX_TEST_OLD_WRAPPER"] = str(old_wrapper)
     env["CMUX_BUNDLED_CLI_PATH"] = str(current_cli)
-    env["PATH"] = f"{real_bin}:/usr/bin:/bin"
-    env.pop("GHOSTTY_BIN_DIR", None)
 
     result = subprocess.run(
         [
@@ -251,14 +232,9 @@ def run_bash_with_stale_original_wrapper(
     current_cli: Path,
     log_path: Path,
 ) -> tuple[int, str, list[str]]:
-    env = dict(os.environ)
-    env["CMUX_SHELL_INTEGRATION_DIR"] = str(shell_dir)
-    env["CMUX_TEST_LOG"] = str(log_path)
-    env["CMUX_TEST_REAL_BIN"] = str(real_bin)
+    env = _case_env(shell_dir, real_bin, log_path)
     env["CMUX_TEST_OLD_WRAPPER"] = str(old_wrapper)
     env["CMUX_BUNDLED_CLI_PATH"] = str(current_cli)
-    env["PATH"] = f"{real_bin}:/usr/bin:/bin"
-    env.pop("GHOSTTY_BIN_DIR", None)
 
     result = subprocess.run(
         [
@@ -291,14 +267,9 @@ def run_fish_with_stale_original_wrapper(
     if fish is None:
         return 0, "fish not installed; skipped", ["skip:fish-not-installed"]
 
-    env = dict(os.environ)
-    env["CMUX_SHELL_INTEGRATION_DIR"] = str(shell_dir)
-    env["CMUX_TEST_LOG"] = str(log_path)
-    env["CMUX_TEST_REAL_BIN"] = str(real_bin)
+    env = _case_env(shell_dir, real_bin, log_path)
     env["CMUX_TEST_OLD_WRAPPER"] = str(old_wrapper)
     env["CMUX_BUNDLED_CLI_PATH"] = str(current_cli)
-    env["PATH"] = f"{real_bin}:/usr/bin:/bin"
-    env.pop("GHOSTTY_BIN_DIR", None)
 
     result = subprocess.run(
         [
