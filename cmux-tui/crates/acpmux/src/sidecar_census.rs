@@ -121,7 +121,7 @@ pub(crate) enum Census {
 
 #[cfg(unix)]
 mod host;
-#[cfg(any(target_os = "macos", all(test, unix, acpmux_tests_rest)))]
+#[cfg(unix)]
 mod interrupt_tree;
 #[cfg(unix)]
 pub(crate) use host::{clear_for_interrupt, host_census};

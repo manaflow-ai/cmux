@@ -394,7 +394,8 @@ impl State {
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[test]
-fn a_text_interrupt_targets_only_the_running_codex_thread_once_and_never_a_future_turn() {
+fn a_text_interrupt_targets_only_the_running_codex_thread_once_and_never_a_future_turn()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut turns = CodexTurns::default();
     let start = |id: &str| serde_json::json!({"method":"turn/started","params":{"threadId":id,"turn":{"id":format!("native-{id}")}}});
     assert!(turns.interrupt("root", |_| true).is_none());
@@ -410,13 +411,14 @@ fn a_text_interrupt_targets_only_the_running_codex_thread_once_and_never_a_futur
             written = s.to_owned();
             true
         })
-        .unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), sent);
+        .ok_or("missing interrupt for the running root thread")?;
+    assert_eq!(serde_json::from_str::<Value>(&written)?, sent);
     assert_eq!(sent["method"], "turn/interrupt");
     assert_eq!(sent["params"], serde_json::json!({"threadId":"root","turnId":"native-root"}));
     assert!(turns.interrupt("root", |_| true).is_none());
     turns.observe(&serde_json::json!({"method":"turn/completed","params":{"threadId":"sub","turn":{"id":"native-sub"}}}));
     assert!(turns.interrupt("sub", |_| true).is_none());
+    Ok(())
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

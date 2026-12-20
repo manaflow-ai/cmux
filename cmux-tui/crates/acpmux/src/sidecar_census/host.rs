@@ -52,50 +52,18 @@ pub(crate) async fn clear_for_interrupt(
         use crate::agent_host::tree;
         servers.extend(resolved(from_json(given.as_ref()), &path, &cwd));
         let path = Some(path.as_str());
-        if let Some(leader) = tree::identity(pid) {
-            servers = with_leader_configs(servers, &leader, path);
-        }
-        let clear = |found: &[tree::Under]| {
-            unaccounted(found, pid, &servers, path, tree::identity, false).is_empty()
-        };
-        #[cfg(target_os = "macos")]
-        return super::interrupt_tree::check(pid, clear);
-        #[cfg(not(target_os = "macos"))]
-        stable_census(|| tree::under(pid), clear)
+        super::interrupt_tree::check(
+            pid,
+            || tree::members_under(pid),
+            |pid| Some((crate::owner_exit::process_start(pid)?, tree::identity(pid)?)),
+            |found, identities| {
+                let identity = |id| identities.get(&id).map(|(_, who)| who.clone());
+                if let Some(leader) = identity(pid) {
+                    servers = with_leader_configs(servers, &leader, path);
+                }
+                unaccounted(found, pid, &servers, path, identity, false).is_empty()
+            },
+        )
     });
     matches!(tokio::time::timeout(budget.min(CENSUS_BUDGET), read).await, Ok(Ok(Some(true))))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn stable_census(
-    mut read: impl FnMut() -> Option<Vec<crate::agent_host::tree::Under>>,
-    clear: impl FnOnce(&[crate::agent_host::tree::Under]) -> bool,
-) -> Option<bool> {
-    let members = read()?;
-    // Reading identities and MCP configurations takes time. A server
-    // may have started an unannounced child in the meantime. A failed
-    // second read, or any change in pid, parent or command, vetoes it.
-    Some(clear(&members) && members == read()?)
-}
-
-#[cfg(all(test, acpmux_tests_rest, not(target_os = "macos")))]
-#[test]
-fn a_text_interrupt_rechecks_for_a_new_job_under_the_server() {
-    use crate::agent_host::tree::Under;
-    let working = std::cell::Cell::new(false);
-    let read = || {
-        let mut found = vec![Under { pid: 2, ppid: 1, args: "server".into() }];
-        if working.get() {
-            found.push(Under { pid: 3, ppid: 2, args: "new job".into() });
-        }
-        Some(found)
-    };
-    assert_eq!(stable_census(read, |_| true), Some(true));
-    let clear = stable_census(read, |found| {
-        working.set(true);
-        found.len() == 1
-    });
-    assert_eq!(clear, Some(false));
-    let mut once = std::iter::once(Vec::new());
-    assert_eq!(stable_census(|| once.next(), |_| true), None);
 }

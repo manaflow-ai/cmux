@@ -1,237 +1,122 @@
-//! Checking one streaming turn has to fit between two output chunks.
-//! Asking ps for the full argv of every process on a loaded Mac can
-//! exceed the entire interrupt budget. Ask the kernel for the harness
-//! group and descendant lists only. Keep the usual identity checks.
+//! Recheck the host's live census before issuing a conditional text interrupt.
+//! Unlike an idle census it may race a tool that is just starting.
 
 use crate::agent_host::tree::Under;
 use std::collections::BTreeMap;
 
-// A full buffer never proves absence. A large tree can wait for a tool boundary.
+// A large tree can wait for a tool boundary.
 const LIMIT: usize = 64;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Process {
-    parent: u32,
-    group: u32,
-    start: (u64, u64),
-}
-
-#[derive(Clone, Copy)]
-enum Query {
-    Group(u32),
-    Children(u32),
-}
-
-fn snapshot(
+/// Include start times and exact identities in the comparison. A child can
+/// exec a different command without changing pid or parent. Classify exactly
+/// the identities that are rechecked, with no fallback to truncated ps output.
+pub(super) fn check<T: Eq>(
     root: u32,
-    own_group: u32,
-    info: &impl Fn(u32) -> Option<Process>,
-    list: &impl Fn(Query) -> Option<Vec<u32>>,
-) -> Option<BTreeMap<u32, Process>> {
-    let leader = info(root)?;
-    let mut seen = BTreeMap::from([(root, leader)]);
-    let mut pending = vec![Query::Children(root)];
-    if leader.group > 1 && leader.group != own_group {
-        // The harness can own a process reparented to init.
-        pending.push(Query::Group(leader.group));
-    }
-    while let Some(query) = pending.pop() {
-        let pids = list(query)?;
-        if pids.len() > LIMIT || (matches!(query, Query::Group(_)) && !pids.contains(&root)) {
+    mut read: impl FnMut() -> Option<Vec<Under>>,
+    identity: impl Fn(u32) -> Option<T>,
+    clear: impl FnOnce(&[Under], &BTreeMap<u32, T>) -> bool,
+) -> Option<bool> {
+    let mut snapshot = || {
+        let mut known = BTreeMap::from([(root, identity(root)?)]);
+        let members = read()?;
+        if members.len() >= LIMIT {
             return None;
         }
-        for pid in pids {
-            let process = info(pid)?;
-            let matches = match query {
-                Query::Group(group) => process.group == group,
-                Query::Children(parent) => process.parent == parent && pid != root,
-            };
-            if !matches || pid <= 1 {
+        for p in &members {
+            if p.pid <= 1 || p.pid == p.ppid || known.insert(p.pid, identity(p.pid)?).is_some() {
                 return None;
             }
-            if let Some(prior) = seen.insert(pid, process) {
-                if prior != process {
-                    return None;
-                }
-            } else {
-                if seen.len() > LIMIT {
-                    return None;
-                }
-                pending.push(Query::Children(pid));
-            }
         }
-    }
-    Some(seen)
-}
-
-fn checked(
-    root: u32,
-    own_group: u32,
-    info: impl Fn(u32) -> Option<Process>,
-    list: impl Fn(Query) -> Option<Vec<u32>>,
-    clear: impl FnOnce(&[Under]) -> bool,
-) -> Option<bool> {
-    let read = || snapshot(root, own_group, &info, &list);
-    let before = read()?;
-    let found: Vec<_> = before
-        .iter()
-        .filter(|(pid, _)| **pid != root)
-        // The live check reads the real argv by pid. No ps fallback.
-        .map(|(&pid, p)| Under { pid, ppid: p.parent, args: String::new() })
-        .collect();
-    // Never reuse a stale tree after resolving an MCP command or
-    // inspecting a child. Include start times to catch PID reuse.
-    Some(clear(&found) && before == read()?)
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn check(root: u32, clear: impl FnOnce(&[Under]) -> bool) -> Option<bool> {
-    // SAFETY: getpgrp takes no arguments and cannot fail.
-    let own = u32::try_from(unsafe { libc::getpgrp() }).ok()?;
-    checked(root, own, info, list, clear)
-}
-
-#[cfg(target_os = "macos")]
-fn info(pid: u32) -> Option<Process> {
-    let id = libc::c_int::try_from(pid).ok()?;
-    let mut raw = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
-    let bytes = libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
-    // SAFETY: PROC_PIDTBSDINFO writes at most bytes into the matching BSD record.
-    let n = unsafe {
-        libc::proc_pidinfo(id, libc::PROC_PIDTBSDINFO, 0, raw.as_mut_ptr().cast(), bytes)
+        Some((members, known))
     };
-    if n != bytes {
-        return None;
-    }
-    // SAFETY: the kernel filled the complete integer-only record.
-    let b = unsafe { raw.assume_init() };
-    (b.pbi_pid == pid && b.pbi_pgid > 0).then_some(Process {
-        parent: b.pbi_ppid,
-        group: b.pbi_pgid,
-        start: (b.pbi_start_tvsec, b.pbi_start_tvusec),
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn list(query: Query) -> Option<Vec<u32>> {
-    // <sys/proc_info.h>. proc_listpids returns bytes, including zero
-    // for both an empty result and an error (errno set by libproc).
-    const PROC_PGRP_ONLY: u32 = 2;
-    const PROC_PPID_ONLY: u32 = 6;
-    let (kind, id) = match query {
-        Query::Group(group) => (PROC_PGRP_ONLY, group),
-        Query::Children(pid) => (PROC_PPID_ONLY, pid),
-    };
-    let mut pids = [0 as libc::pid_t; LIMIT + 1];
-    let bytes = libc::c_int::try_from(std::mem::size_of_val(&pids)).ok()?;
-    // SAFETY: __error points to the calling thread's errno. The call
-    // writes at most bytes into this pid buffer. No await or thread hop.
-    let (n, error) = unsafe {
-        let errno = libc::__error();
-        let saved = *errno;
-        *errno = 0;
-        let n = libc::proc_listpids(kind, id, pids.as_mut_ptr().cast(), bytes);
-        let error = *errno;
-        *errno = saved;
-        (n, error)
-    };
-    if error != 0 || n >= bytes {
-        return None;
-    }
-    let n = usize::try_from(n).ok()?;
-    let width = std::mem::size_of::<libc::pid_t>();
-    if !n.is_multiple_of(width) {
-        return None;
-    }
-    pids.get(..n / width)?.iter().map(|&pid| u32::try_from(pid).ok()).collect()
+    let before = snapshot()?;
+    Some(clear(&before.0, &before.1) && before == snapshot()?)
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
+    use crate::agent_host::tree::under_in;
     use std::cell::Cell;
 
-    fn info(pid: u32) -> Option<Process> {
-        let (parent, group) = match pid {
-            10 => (2, 10),
-            11 => (10, 10),
-            12 => (1, 10),
-            13 => (12, 13),
-            14 => (11, 14),
-            _ => return None,
-        };
-        Some(Process { parent, group, start: (u64::from(pid), 0) })
-    }
-
-    fn list(query: Query) -> Option<Vec<u32>> {
-        Some(match query {
-            Query::Group(10) => vec![10, 11, 12],
-            Query::Group(_) => return None,
-            Query::Children(10) => vec![11],
-            Query::Children(11) => vec![14],
-            Query::Children(12) => vec![13],
-            Query::Children(_) => vec![],
-        })
-    }
+    const TABLE: &str = "10 2 10 S\n11 10 10 S\n12 1 10 S\n13 12 13 R\n14 11 14 R\n";
 
     #[test]
     fn a_text_interrupt_checks_reparented_members_and_detached_descendants() {
         for (own, expected) in [(2, vec![11, 12, 13, 14]), (10, vec![11, 14])] {
+            let read = || under_in(TABLE, 10, own);
             assert_eq!(
-                checked(10, own, info, list, |found| {
+                check(10, read, Some, |found, _| {
                     let pids: Vec<_> = found.iter().map(|p| p.pid).collect();
                     assert_eq!(pids, expected);
                     !pids.contains(&14)
                 }),
                 Some(false)
             );
+            assert_eq!(check(10, read, Some, |_, _| true), Some(true));
         }
-        assert_eq!(checked(10, 2, info, list, |_| true), Some(true));
     }
 
     #[test]
     fn a_text_interrupt_refuses_a_partial_tree_or_an_unexpected_parent() {
-        for missing in [None, Some(vec![11]), Some(vec![10, 13]), Some(vec![10; LIMIT + 1])] {
-            let query = |q| match q {
-                Query::Group(_) => missing.clone(),
-                _ => list(q),
-            };
-            assert_eq!(checked(10, 2, info, query, |_| true), None);
+        for partial in ["", "11 10 10 S", "10 2 10 S\n13 12", "10 2 10 Z", "10 2 10 S\n11 11 10 R"]
+        {
+            assert_eq!(check(10, || under_in(partial, 10, 2), Some, |_, _| true), None);
         }
-        for child in [None, Some(vec![10]), Some(vec![13]), Some(vec![55])] {
-            let query = |q| match q {
-                Query::Children(11) => child.clone(),
-                _ => list(q),
-            };
-            assert_eq!(checked(10, 2, info, query, |_| true), None);
+        for missing in [10, 11, 13, 14] {
+            let identity = |pid| (pid != missing).then_some(pid);
+            assert_eq!(check(10, || under_in(TABLE, 10, 2), identity, |_, _| true), None);
         }
+        let large =
+            (20..20 + LIMIT).fold(String::from(TABLE), |s, id| s + &format!("{id} 10 10 S\n"));
+        assert_eq!(check(10, || under_in(&large, 10, 2), Some, |_, _| true), None);
+        let changed = TABLE.replace("14 11", "14 13");
+        let mut snapshots = [TABLE, changed.as_str()].into_iter();
+        assert_eq!(
+            check(10, || under_in(snapshots.next()?, 10, 2), Some, |_, _| true),
+            Some(false)
+        );
     }
 
     #[test]
     fn a_text_interrupt_refuses_a_reused_pid_or_work_started_during_classification() {
         for changed in [10, 14, 0] {
             let classified = Cell::new(false);
-            let read = |pid| {
-                let mut proc = info(pid)?;
-                if classified.get() && changed == pid {
-                    proc.start.1 += 1;
+            let identity = |pid| Some((pid, classified.get() && changed == pid));
+            let read = || {
+                let mut found = under_in(TABLE, 10, 2)?;
+                if changed == 0 && !classified.get() {
+                    found.retain(|p| p.pid != 14);
                 }
-                Some(proc)
-            };
-            let query = |q| {
-                if changed == 0 && !classified.get() && matches!(q, Query::Children(11)) {
-                    Some(vec![])
-                } else {
-                    list(q)
-                }
+                Some(found)
             };
             assert_eq!(
-                checked(10, 2, read, query, |_| {
+                check(10, read, identity, |_, _| {
                     classified.set(true);
                     true
                 }),
                 Some(false)
             );
         }
+    }
+
+    #[test]
+    fn a_text_interrupt_rechecks_for_a_new_job_under_the_server() {
+        let working = Cell::new(false);
+        let read = || {
+            let mut found = vec![Under { pid: 2, ppid: 1, args: "server".into() }];
+            if working.get() {
+                found.push(Under { pid: 3, ppid: 2, args: "new job".into() });
+            }
+            Some(found)
+        };
+        assert_eq!(check(1, read, Some, |_, _| true), Some(true));
+        let clear = check(1, read, Some, |found, _| {
+            working.set(true);
+            found.len() == 1
+        });
+        assert_eq!(clear, Some(false));
+        let mut once = std::iter::once(Vec::new());
+        assert_eq!(check(1, || once.next(), Some, |_, _| true), None);
     }
 }
