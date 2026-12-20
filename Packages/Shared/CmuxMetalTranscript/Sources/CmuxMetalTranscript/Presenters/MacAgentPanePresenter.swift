@@ -349,9 +349,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             if range.isEmpty { builder.append(" ", font: code, color: MacColor.codeText.index) }
         }
         // Measured at 2x: the pane's code ink starts 21.5 in from the card, its header icon 22.5 and language 47.5.
+        let wraps = item.title == MacAgentPaneMarks.wrapped
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 20.5, top: top + header,
-                                           width: col.right - col.left - 44, lineHeight: .fixed(20), wrap: false)
-        text.glyphs.removeAll { CGFloat($0.x) > col.right - 12 }
+                                           width: col.right - col.left - 34, lineHeight: .fixed(20), wrap: wraps)
+        if !wraps { text.glyphs.removeAll { CGFloat($0.x) > col.right - 12 } }
         let cardBottom = text.bottom + (lastLine ? 13 : 0)
         let height = cardBottom + (lastLine ? 19 + (block.flags.contains(.lastInItem) ? 0 : 12) : 0)
         let rects = card(CGRect(x: col.left, y: top, width: col.right - col.left, height: cardBottom - top),
@@ -369,11 +370,15 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             let copy = CGRect(x: col.right - 18 - 21, y: top + 14.75, width: 16, height: 16)
             let wrap = copy.offsetBy(dx: -34, dy: 0)
             icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
-            icons.append(PlacedIcon(rect: wrap, name: MacAgentPaneMarks.icon("text.wrap"), color: MacColor.codeActions.index))
+            // Wrap lines on is the glyph at full ink (`aria-pressed`), never a fill.
+            icons.append(PlacedIcon(rect: wrap, name: MacAgentPaneMarks.icon("text.wrap"),
+                                    color: wraps ? MacColor.text.index : MacColor.codeActions.index))
             // `cornerAction()`: a 26 px button around each 16 px glyph, radius 6, the pane's hover and pressed fills.
             controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-code:\(block.start)",
                                           label: "Copy", radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))
+            controls.append(PlacedControl(rect: wrap.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
+                                          hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
         }
         return finish(text, height: height, rects: rects, icons: icons, controls: controls)
     }

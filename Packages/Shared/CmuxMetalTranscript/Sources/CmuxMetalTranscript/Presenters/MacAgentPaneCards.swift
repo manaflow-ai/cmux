@@ -13,8 +13,11 @@ extension MacAgentPanePresenter {
         let fields = MacAgentPaneMarks.fields(item)
         switch fields.first {
         case "error": return errorCard(item, fields: fields, top: top, col: col, context: context)
-        case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true)
-        case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false)
+        case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 0)
+        case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false, bottom: 0)
+        // The chat's last: the room the pane keeps under its last turn (measured: the composer's band, 146 under
+        // the row; the Metal side has no composer of its own, so this stands for the page's bottom inset).
+        case "footer-end": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 146)
         default: return Self.empty
         }
     }
@@ -90,7 +93,7 @@ extension MacAgentPanePresenter {
     /// Fields: `action=icon` per button. 20 px compact buttons, centred 5 under the block's top (measured: 16 under an
     /// error card, 24 under a code card); a retry's model menu is a 12 px chevron beside it. At rest only the chat's
     /// last turn shows its row; an older turn's keeps its room (`footer-rest`; the pane shows it on hover).
-    private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool) -> LaidBlock {
+    private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool, bottom: CGFloat) -> LaidBlock {
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         var x = col.left - 2
         for button in buttons {
@@ -107,7 +110,7 @@ extension MacAgentPanePresenter {
             }
             x = frame.maxX + (narrow ? 9 : 5)
         }
-        return LaidBlock(height: top + 21, glyphs: [], rects: [], icons: icons, lines: [], text: "", links: [],
+        return LaidBlock(height: top + 21 + bottom, glyphs: [], rects: [], icons: icons, lines: [], text: "", links: [],
                          linkRanges: [], imageFrame: nil, controls: controls)
     }
 
