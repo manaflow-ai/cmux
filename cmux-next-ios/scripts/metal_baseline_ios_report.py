@@ -10,6 +10,8 @@ the newest row), `stream-reading` (the reader two screens up, one object per rat
 
 Frame numbers are display-link intervals (`p50`... `hitchRatioMsPerS`: ms a second frames came late by) and, under
 `mainCpu`, the main thread's own CPU time in each frame (what a loaded host or a 60 Hz display cannot hide).
+`memMB` is the app's phys_footprint, the in-process stress Mac and its records included (no reliable split).
+A run's `<fixture>-<appearance>.host.json` (metal-baseline-ios.sh) adds `hostLoad`, the host's load before and after.
 """
 
 from __future__ import annotations
@@ -46,7 +48,6 @@ def phase(fixture, name, steps, start, device, os_name, notes, appearance):
     shift = max((s.get("shift", {}).get("worstPt", 0) for s in steps), default=0)
     shift_frames = sum(s.get("shift", {}).get("frames", 0) for s in steps)
     mem = max((s.get("memMB", 0) for s in steps), default=start.get("memMB"))
-    mock = start.get("mockMemMB", 0)
     obj = {
         "fixture": fixture, "phase": name, "appearance": appearance,
         "frames": f.get("frames", 0), "p50": f.get("p50"), "p95": f.get("p95"), "p99": f.get("p99"), "max": f.get("max"),
@@ -56,7 +57,6 @@ def phase(fixture, name, steps, start, device, os_name, notes, appearance):
         "readShiftWorstPt": shift, "readShiftFrames": shift_frames,
         "traveledPt": sum(s.get("traveledPt", 0) for s in steps),
         "reachedEdge": [s.get("edge", {}).get("reached") for s in steps if "edge" in s],
-        "memAppMB": round(mem - mock, 0) if mem is not None else None, "mockMemMB": mock,
         "notes": notes,
     }
     return obj
@@ -82,6 +82,9 @@ def main() -> int:
         summary = next((r for r in results if r.get("summary")), {})
         ok = summary.get("ok", False)
         base = {"device": args.device, "os_name": args.os, "appearance": appearance}
+        host_path = path.removesuffix(".json") + ".host.json"
+        host = json.load(open(host_path)) if os.path.exists(host_path) else {}
+        first = len(out)
         if start:
             out.append({
                 "fixture": fixture, "phase": "open", "appearance": appearance, "frames": None, "p50": None, "p95": None,
@@ -90,7 +93,6 @@ def main() -> int:
                 "firstRowsMs": start.get("openAskedToFirstRowsMs") or None, "appearMs": start.get("openAskedToAppearMs"),
                 "appearToRowsMs": start.get("openRowsMs"), "memMB": start.get("memMB"), "device": args.device,
                 "os": args.os, "launchToRowsAppMs": start.get("launchToRowsAppMs"), "mockSetupMs": start.get("mockSetupMs"),
-                "mockMemMB": start.get("mockMemMB"), "memAppMB": (start.get("memMB") or 0) - (start.get("mockMemMB") or 0),
                 "turnsInMemory": start.get("turns"), "rows": start.get("rows"), "contentHeightPt": start.get("contentHeight"),
                 "notes": "ttffMs: the chat's open asked (a tap's place, after the stress Mac wrote the journal) to its newest rows "
                          "standing (loaded, positioned, the push landed); firstRowsMs: to the first frame the bench saw with a row "
@@ -114,6 +116,8 @@ def main() -> int:
         if not start:
             out.append({"fixture": fixture, "phase": "open", "appearance": appearance, "device": args.device, "os": args.os,
                         "notes": "no start line: " + str(summary.get("error", "the transcript never loaded"))})
+        for obj in out[first:]:
+            obj["hostLoad"] = {k: host[k] for k in ("host", "loadBefore", "loadAfter") if k in host} or None
     json.dump(out, sys.stdout, indent=1)
     print()
     return 0
