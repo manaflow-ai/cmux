@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50676248794",
+  "recorded_at": "2026-12-20T20:56:48Z",
+  "reason": "cmux-tui d3b0ac4134dd changes the image's cmux-tui (pinned 5f23a711177b)",
+  "dry_run": false,
+  "cmux_tui": "d3b0ac4134dd1e91edeba76c233098a5471a3ea5",
+  "fixes": [
+    {
+      "sha": "2cc0078757627152014ac8ccdf7c866d218d5b10",
+      "mergedAt": "2026-12-20T20:05:26Z",
+      "subject": "build(rust): layer cmux-rd-screen ticket/p256, lean cmux-screen-stream, trim serde/toml/dev-tokio across 12 crates (wave 34) (#87406)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T20:56:48Z",
+    "snapshot_id": "sh-7386600f6e04496c9b9815f54aa97364",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50676248794): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4352e077f3b3ef1f5ade0adfb1758d15d35d16aa",
+    "image": "cloud-native-auto-d3b0ac41-50676248794-1",
+    "revision": "ci-50676248794-1",
+    "at": "2026-12-20T20:56:48Z"
+  },
+  "rolled_back": false
+}
