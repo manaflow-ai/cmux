@@ -5,7 +5,6 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import postcss from "postcss";
 import { reactCompilerMode } from "../../reactCompiler.mjs";
 import { artifactRuntimePlugin } from "../agent-pane/artifactRuntimePlugin.mjs";
 import { createJsonParsePlugin } from "../agent-pane/jsonParsePlugin.mjs";
@@ -13,8 +12,7 @@ import { katexStylePlugin } from "../agent-pane/katexStylePlugin.mjs";
 import { packedShikiPlugin } from "../agent-pane/packedShikiPlugin.mjs";
 import { reactCompilerPlugin } from "../agent-pane/reactCompilerPlugin.mjs";
 import { createTailwindPlugin } from "../agent-pane/tailwindCompile.mjs";
-import { PACKED_MODULE } from "../packed-shiki-data.mjs";
-import focusRingGate from "../postcss/focusRingGate.mjs";
+import { gateCssFocusVisible } from "../postcss/focusRingGate.mjs";
 import { factorSharedCss } from "./factor-shared-css.mjs";
 
 const [outdir, ...pages] = process.argv.slice(2);
@@ -26,39 +24,6 @@ const jsonParseSettingsPagePlugin = createJsonParsePlugin({ settingsPageOnly: tr
 // Memoize Tailwind compilation across the JS pass and all isolated per-page CSS passes so each
 // `tailwind.css` entry runs `@tailwindcss/node` + `@tailwindcss/oxide` once per build.
 const memoizedTailwindPlugin = createTailwindPlugin();
-
-// The isolated per-page pass keeps only emitted CSS and discards `styles.js`. Stub pure-JS
-// virtual/data modules that never import CSS so esbuild does not re-bundle the artifact runtime
-// or parse megabytes of JSON and Shiki grammars 35 times.
-const artifactRuntimeCssStubPlugin = {
-  name: "artifact-runtime-css-stub",
-  setup(builder) {
-    builder.onResolve({ filter: /^virtual:cmux-artifact-runtime$/ }, () => ({
-      path: "virtual:cmux-artifact-runtime",
-      namespace: "artifact-runtime-css-stub",
-    }));
-    builder.onLoad({ filter: /.*/, namespace: "artifact-runtime-css-stub" }, () => ({
-      contents: 'export default "";',
-      loader: "js",
-    }));
-  },
-};
-const jsonCssStubPlugin = {
-  name: "json-css-stub",
-  setup(builder) {
-    builder.onLoad({ filter: /\.json$/ }, (args) =>
-      args.path.replaceAll("\\", "/").includes("/node_modules/")
-        ? undefined
-        : { contents: "export default {};", loader: "js" },
-    );
-  },
-};
-const shikiDataCssStubPlugin = {
-  name: "shiki-data-css-stub",
-  setup(builder) {
-    builder.onLoad({ filter: PACKED_MODULE }, () => ({ contents: "export default {};", loader: "js" }));
-  },
-};
 
 function resolveCssConcurrency(pageCount) {
   const raw = process.env.CMUX_PAGES_CSS_CONCURRENCY;
@@ -127,19 +92,51 @@ const strayCss = Object.keys(result.metafile.outputs).filter((file) => file.ends
 await Promise.all(strayCss.map((file) => rm(file, { force: true })));
 for (const file of strayCss) delete result.metafile.outputs[file];
 
-// esbuild's multi-entry CSS graph can reorder rules shared by different entries. Compile
-// each document's CSS with its original isolated import graph; only JavaScript is shared.
-// No React Compiler pass is needed to collect stylesheets, and the unused JS stays in memory.
-const cssPlugins = [
-  artifactRuntimeCssStubPlugin,
-  memoizedTailwindPlugin,
-  jsonCssStubPlugin,
-  shikiDataCssStubPlugin,
-  katexStylePlugin({ split: false }),
-];
-const styleValues = await mapConcurrent(pages, resolveCssConcurrency(pages.length), async (page) => {
+// esbuild's multi-entry CSS graph can reorder rules shared by different entries. Walk each
+// page's isolated JS->CSS import order directly from `result.metafile.inputs` (already built above)
+// and bundle only its stylesheets, letting esbuild resolve CSS `@import` rules natively without
+// re-parsing JS/TS/node_modules 35 times.
+const metaInputs = result.metafile.inputs;
+const inputKeyByAbs = new Map(Object.keys(metaInputs).map((key) => [path.resolve(key), key]));
+
+function pageCssEntries(entryAbs) {
+  const root = inputKeyByAbs.get(entryAbs);
+  if (!root) return null;
+  const sheets = [];
+  const seen = new Set();
+  const visit = (file) => {
+    if (seen.has(file) || !metaInputs[file]) return;
+    seen.add(file);
+    if (file.endsWith(".css")) {
+      sheets.push(path.resolve(file));
+      return;
+    }
+    for (const item of metaInputs[file].imports ?? []) {
+      if (!item.external) visit(item.path);
+    }
+  };
+  visit(root);
+  return sheets;
+}
+
+const cssPlugins = [memoizedTailwindPlugin];
+const focusRingBlockCache = new Map();
+const rawStyleValues = await mapConcurrent(pages, resolveCssConcurrency(pages.length), async (page) => {
+  const entryAbs = path.join(srcRoot, "pages", page, "main.tsx");
+  const sheets = pageCssEntries(entryAbs);
+  if (sheets && sheets.length === 0) return "";
+  const buildInput = sheets
+    ? {
+        stdin: {
+          contents: sheets.map((sheet) => `import ${JSON.stringify(sheet)};`).join("\n"),
+          resolveDir: srcRoot,
+          loader: "js",
+          sourcefile: path.join(srcRoot, "pages", page, "styles-entry.js"),
+        },
+      }
+    : { entryPoints: [entryAbs] };
   const styles = await build({
-    entryPoints: [path.join(srcRoot, "pages", page, "main.tsx")],
+    ...buildInput,
     outfile: path.join(outdir, page, "styles.js"),
     bundle: true,
     write: false,
@@ -158,14 +155,19 @@ const styleValues = await mapConcurrent(pages, resolveCssConcurrency(pages.lengt
     plugins: cssPlugins,
   });
   const css = styles.outputFiles.find((file) => file.path.endsWith(".css"));
-  // Apply the focus-ring transform before factoring so the shared prefix and every remainder
-  // receive exactly one pass.
-  const gated = await postcss([focusRingGate()]).process(Buffer.from(css?.contents ?? "").toString("utf8"), {
-    from: path.join(outdir, page, "app.css"),
-    map: false,
-  });
-  return gated.css;
+  return Buffer.from(css?.contents ?? "").toString("utf8");
 });
+// Apply the focus-ring transform before factoring so the shared prefix and every remainder
+// receive exactly one pass; shared top-level `:focus-visible` blocks are memoized across pages.
+const styleValues = [];
+for (let index = 0; index < pages.length; index += 1) {
+  styleValues.push(
+    await gateCssFocusVisible(rawStyleValues[index], {
+      from: path.join(outdir, pages[index], "app.css"),
+      blockCache: focusRingBlockCache,
+    }),
+  );
+}
 
 // Every page imports the same first-party chrome layer before its page rules. Factor only an
 // exact common prefix ending at a complete rule: this preserves both import order and the
