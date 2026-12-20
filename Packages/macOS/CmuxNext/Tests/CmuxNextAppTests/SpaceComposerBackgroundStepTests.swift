@@ -1,6 +1,7 @@
 import CmuxNextDesign
 import CmuxNextPalette
-@testable import CmuxNextSidebar
+import CmuxNextSidebar
+@testable import CmuxNextSidebarActions
 import Testing
 
 /// The Create a Space page's Background row opens Set Space Background (Lucas 2026-12-08, after the palette's Set
@@ -15,8 +16,8 @@ import Testing
 
     @Test func theStepListsTheChoicesUnderTheirSections() throws {
         let (page, items) = rows(current: nil)
-        #expect(page.title == Strings.spaceComposerSetBackground)
-        #expect(page.placeholder == Strings.spaceComposerChooseBackground)
+        #expect(page.title == SpaceComposerView.setBackgroundTitle)
+        #expect(page.placeholder == SpaceComposerView.chooseBackgroundTitle)
         #expect(items.prefix(3).map(\.id) == ["option:inherit", "option:none", "option:\(BackdropSelection.desktopID)"])
         #expect(items.count == 3 + BackdropCatalog.bundled.count)
         let art = try #require(BackdropCatalog.bundled.first)
@@ -38,7 +39,7 @@ import Testing
         #expect(items.filter { $0.accessory == "\u{2713}" }.map(\.id) == ["option:\(art.id)"])
         #expect(page.emptyQuerySelectionID == "option:\(art.id)")
         #expect(SpaceComposerBackgroundStep.title(art.id) == art.title)
-        #expect(SpaceComposerBackgroundStep.title("none") == Strings.spaceComposerBackgroundNone)
+        #expect(SpaceComposerBackgroundStep.title("none") == SpaceComposerView.backgroundNoneTitle)
     }
 
     @Test func aPickReportsItsValue() throws {

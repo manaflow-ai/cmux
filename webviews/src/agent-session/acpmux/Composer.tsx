@@ -153,9 +153,15 @@ import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
-import { commandReturnSteers, followUpSteers, hasStreamingReply, returnQueues } from "./followUpMode";
+import {
+  followUpSteers,
+  returnQueues,
+  steersBeforeSummary,
+  commandReturnSteers,
+  hasStreamingReply,
+} from "./followUpMode";
 import { useMenuPressGuard } from "./menuPressGuard";
-import { setScrollToBottomOnSend, useComposerSettings } from "./composerSettings";
+import { setFollowUpMode, setScrollToBottomOnSend, useComposerSettings } from "./composerSettings";
 import { lookRowInBox } from "./composerLook";
 import { useComposerLookWithV2 } from "./composerV2";
 import { useEscapeStop } from "./escapeStop";
@@ -2631,19 +2637,23 @@ function ComposerFrame({
   const queues = !shell && snapshot.isWorking && remote.canSend && !blockSend && !blocked?.reason;
   // An agent that steers takes Return into the running turn at its current step's end; ⌘Return queues for after the turn (Claude's keys, Leo 2026-10-20). Attachments go along, so staged files alone can steer. An agent that cannot steer queues on both keys.
   // The agent's own slash commands always queue (cliOnlyCommands.ts): they run as their own turn, never a steer.
+  const steeringUnknown = !snapshot.summary;
   const steers =
     queues &&
-    snapshot.summary?.steering === true &&
+    (snapshot.summary?.steering === true || steeringUnknown) &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
   // Annotations alone are a prompt too (annotations/annotationModel.ts): they steer as words do.
   const returnSteers = steers && (!facts.empty || attachments.length > 0 || annotationDraft.annotations.length > 0);
   // Queueing off (ChatGPT's and Codex's "Turn off queueing", queueing.ts): ⌘Return and Send steer too. An agent that cannot steer still runs it after the turn.
   const steersAlways = steers && !queueing;
   // Before the pane hears a turn runs (another agent's message, a trigger or automatic retry), a send still goes as a steer to an agent that steers: acpmux steers into a running turn or starts one, so Return never waits behind an unseen turn (Leo, 2026-11-05: "hey what the is my thing auto queuing rn?").
+  // While a new chat is still starting (`!snapshot.summary`), `summary.steering` has not arrived yet:
+  // in steer mode (or with queueing off), Return keeps steer intent so a rapid follow-up steers once
+  // the chat starts instead of sitting in the queue behind a later steer.
   const steersUnseen =
     !shell &&
     !snapshot.isWorking &&
-    snapshot.summary?.steering === true &&
+    (snapshot.summary?.steering === true || (steeringUnknown && steersBeforeSummary(followUpMode, queueing))) &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
   const queuedAhead = running && !snapshot.summary?.queuePaused && ownQueue(turnQueue ?? snapshot.queue).length > 0;
   const streamingReply = running && hasStreamingReply(snapshot.rows);
@@ -2913,6 +2923,16 @@ function ComposerFrame({
       separatorBefore: true,
       onSelect: () => setScrollToBottomOnSend(!scrollToBottomOnSend),
     },
+    ...(!shell && queueing && snapshot.summary?.steering !== false
+      ? [
+          {
+            id: "queueFollowUpsOnReturn",
+            label: t(COMPOSER_LABELS.queueFollowUpsOnReturn),
+            checked: followUpMode === "queue",
+            onSelect: () => setFollowUpMode(followUpMode === "queue" ? "steer" : "queue"),
+          },
+        ]
+      : []),
   ];
 
   // Location strip: folder and computer chips over the card (hq#1957, composerLocation.css). Visible only on a new chat before its first send (locationRow.ts).
@@ -3057,18 +3077,28 @@ function ComposerFrame({
     },
     [onResume, sessionId, setAttachError, t],
   );
-  // Send's menu (composer/SendMenu.tsx): other ways to send, each only where it differs from Send. Queue for later is ⌘Return's queue while Return steers.
+  // Send's menu (composer/SendMenu.tsx): other ways to send, each only where it differs from Send.
+  // Queue for later is ⌘Return's queue while Return steers; Steer now is ⌘Return's steer while Return queues.
   const sendChoices = shell
     ? []
     : sendMenuChoices({
         // Send refused for now (trust, sign-in, held send): no other way goes either.
         draft: hasDraft && !(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend),
         sendSteers: returnSteers && !steersAlways && !returnHolds && !onOpenInWindow,
+        sendQueues: returnHolds && !steersAlways && commandReturnSteers(followUpMode, followUp) && !onOpenInWindow,
         side: Boolean(sendsToSide) && remote.canSend && !onOpenInWindow,
       });
+  const sendFollowUpToggle =
+    !shell && !onOpenInWindow && snapshot.isWorking && queueing && snapshot.summary?.steering !== false
+      ? {
+          checked: followUpMode === "queue",
+          onToggle: () => setFollowUpMode(followUpMode === "queue" ? "steer" : "queue"),
+        }
+      : undefined;
   const chooseSend = (choice: SendChoice) => {
     if (choice === "side") send(false, false, undefined, "side");
-    // Queue for later is ⌘Return; Send is the button's own send.
+    else if (choice === "steer") send(false, followUpSteers("menuSteer", followUpMode, followUp));
+    // Queue for later is ⌘Return in steer mode; Steer now is ⌘Return in queue mode; Send is the button's own send.
     else send(false, followUpSteers(choice === "queue" ? "menuQueue" : "return", followUpMode, followUp));
   };
   // Declared after every value they read: the React Compiler refuses a closure that reads one declared
@@ -3135,7 +3165,8 @@ function ComposerFrame({
     if (suggested && plain && event.key === "Escape") setSuggestionDismissed(suggestionKey);
     // During a turn ⌘Return queues the prompt, Return steers; Follow-Up Messages = Queue swaps them. Nothing sent from the composer stops the turn: only Stop and Esc (Leo 2026-10-20). Quick Composer keeps its own ⌘Return and Esc, below.
     const quick = Boolean(onOpenInWindow);
-    const commandReturn = sendChoiceForKey(event) === "queue" && !quick;
+    const commandReturnKey = sendChoiceForKey(event, followUpMode);
+    const commandReturn = (commandReturnKey === "queue" || commandReturnKey === "steer") && !quick;
     const annotated = annotationsNow().length > 0;
     if (commandReturn && queues && (text.trim() || attachments.length > 0 || annotated)) {
       event.preventDefault();
@@ -3399,7 +3430,7 @@ function ComposerFrame({
     // BUTTONS"): mid-turn the empty prompt's slot is Stop, the first letter makes it Send (does what Return does: steers if the agent steers, else queues).
     // Quiet footer hides Send at rest unless Always Show Composer Buttons is on; its slot sits before the mic (Claude desktop's ↵), so the mic keeps the right edge. Codex's look always draws ↑ after the mic (quietActions off).
     // Right-click or long press opens its menu (composer/SendMenu.tsx).
-    <SendMenu key="send" choices={sendChoices} onChoose={chooseSend}>
+    <SendMenu key="send" choices={sendChoices} onChoose={chooseSend} followUpToggle={sendFollowUpToggle}>
       <button
         ref={sendButton}
         type="submit"

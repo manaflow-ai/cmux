@@ -9,6 +9,28 @@ use crate::config::check_preset_args;
 use crate::config::folder_profiles;
 
 impl Hub {
+    /// A daemon may start before its owning app begins accepting
+    /// auth.status. A restored chat can wake without a catalog query.
+    pub(super) async fn waking_profile(
+        &self,
+        meta: &SessionMeta,
+    ) -> Result<(HarnessProfile, crate::config::SessionDefaults), RpcError> {
+        self.refresh_waking_model(meta).await;
+        let cfg = self.config.read().await;
+        let profile = session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+            .map_err(RpcError::invalid_params)?;
+        Ok((profile, cfg.defaults_for(&meta.harness)))
+    }
+
+    pub(super) async fn refresh_waking_model(&self, meta: &SessionMeta) {
+        #[cfg(unix)]
+        if meta.harness == crate::config::CMUX_MODELS_PROFILE {
+            self.retry_chief_model().await;
+        }
+        #[cfg(not(unix))]
+        let _ = meta;
+    }
+
     /// What a new session for `harness`/`preset` resolves to: the profile,
     /// its defaults chain with the preset on top, the head and preset name.
     pub(super) fn resolve_new(

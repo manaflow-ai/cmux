@@ -63,7 +63,7 @@ class Store:
 
         self.server = Server(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.005}, daemon=True).start()
 
     def close(self):
         self.server.shutdown()
@@ -180,21 +180,44 @@ name = "Fake area"
 paths = ["fake/**"]
 benches = []
 tests = []
-run = ["python3 -I {bench} {state}"]
+run = ["sh {bench} {state}"]
 """
 
 # Prints the next value of $VALUES (comma-separated) on each call, by a counter file beside the state.
 BENCH = """
-import os, sys
-state = sys.argv[1]
-n = int(open(state).read()) if os.path.exists(state) else 0
-open(state, "w").write(str(n + 1))
-values = os.environ["VALUES"].split(",")
-print(f"bench_seconds={values[n % len(values)]}")
+state="$1"
+n=0
+[ -f "$state" ] && read -r n < "$state"
+printf "%s\n" "$((n + 1))" > "$state"
+IFS=,
+set -- $VALUES
+shift "$((n % $#))"
+printf "bench_seconds=%s\n" "$1"
 """
 
 
 class EndToEnd(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._git_tmp = tempfile.TemporaryDirectory(prefix="cmux-bench-e2e-repo-")
+        cls._git_repo = Path(cls._git_tmp.name)
+        (cls._git_repo / "fake").mkdir()
+        (cls._git_repo / "fake" / "x.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "init", "-q"], cwd=cls._git_repo, check=True, timeout=60)
+        subprocess.run(["git", "config", "user.email", "t@t"], cwd=cls._git_repo, check=True, timeout=60)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=cls._git_repo, check=True, timeout=60)
+        subprocess.run(["git", "add", "."], cwd=cls._git_repo, check=True, timeout=60)
+        subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"],
+            cwd=cls._git_repo,
+            check=True,
+            timeout=60,
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._git_tmp.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
@@ -204,7 +227,7 @@ class EndToEnd(unittest.TestCase):
         self.map = self.dir / "map.toml"
         self.map.write_text(MAP.format(bench=bench, state=self.state))
         self.store = self.dir / "store"
-        self.env = {**os.environ, "CMUX_BENCH_MACHINE_CLASS": MCLASS}
+        self.env = {**os.environ, "CMUX_BENCH_MACHINE_CLASS": MCLASS, "CMUX_BENCH_REPO_ROOT": str(self._git_repo)}
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -212,7 +235,7 @@ class EndToEnd(unittest.TestCase):
     def cli(self, *args: str, values: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
         self.state.unlink(missing_ok=True)
         return subprocess.run([sys.executable, "-I", str(CLI), *args], input=stdin, text=True, capture_output=True,
-                              env={**self.env, "VALUES": values}, cwd=ROOT, timeout=60)
+                              env={**self.env, "VALUES": values}, cwd=self._git_repo, timeout=60)
 
     def record(self, values: str):
         res = self.cli("baselines", "record", "--out", str(self.store), "--map", str(self.map), values=values)

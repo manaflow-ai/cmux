@@ -8,6 +8,7 @@
 //    and the post-thought answer lands below `Annotation 1`.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
+import { hasStreamingReply } from "../followUpMode";
 import type { AcpmuxRow } from "../model";
 import { turnView } from "./turns";
 
@@ -112,4 +113,68 @@ test("deferred steer_read on explicit mid-stream Antigravity handoff keeps in-fl
     { kind: "user", text: "Annotation 1" },
     { kind: "assistant", text: "Addressing Annotation 1" },
   ]);
+});
+
+test("step-boundary usage_update clears row.streaming so hasStreamingReply turns false while waiting on subagents", () => {
+  const { event, chunk } = makeEvents();
+  const c1 = chunk("Launching Wave 60B and waiting on subagents.", "t-1.b.1");
+  const usage = event("usage_update", "in", {
+    method: "session/update",
+    params: {
+      update: {
+        sessionUpdate: "usage_update",
+        used: 12000,
+        size: 1000000,
+        _meta: { antigravity: { turnUsage: { inputTokens: 12000, outputTokens: 250 } } },
+      },
+    },
+  });
+  const lateChunk = chunk(" Wave 60B reported back.", "t-1.b.1");
+  const callUsage = event("usage_update", "in", {
+    method: "session/update",
+    params: {
+      update: {
+        sessionUpdate: "usage_update",
+        used: 15000,
+        size: 1000000,
+        _meta: { acpmux: { call: true } },
+      },
+    },
+  });
+  const events: EventRecord[] = [
+    event("user_message", "mux", { text: "Run waves", promptId: "p-1" }),
+    event("turn_started", "mux", { turnId: "t-1" }),
+    c1,
+    usage,
+    lateChunk,
+    callUsage,
+  ];
+
+  let rows: readonly AcpmuxRow[] = [];
+  const client = AcpmuxDirectClient.replay("agy-chat", events, (snapshot) => {
+    rows = snapshot.rows;
+  });
+  try {
+    client.seekReplay(c1.seq);
+    expect(hasStreamingReply(rows)).toBe(true);
+
+    client.seekReplay(usage.seq);
+    expect(hasStreamingReply(rows)).toBe(false);
+    const afterUsage = rows.filter((row) => row.kind === "assistant");
+    expect(afterUsage).toHaveLength(1);
+    expect(afterUsage[0]!.streaming).toBe(false);
+
+    // Late chunk in the same segment preserves segment continuity and re-enables streaming.
+    client.seekReplay(lateChunk.seq);
+    expect(hasStreamingReply(rows)).toBe(true);
+    const afterLate = rows.filter((row) => row.kind === "assistant");
+    expect(afterLate).toHaveLength(1);
+    expect(afterLate[0]!.text).toBe("Launching Wave 60B and waiting on subagents. Wave 60B reported back.");
+
+    // Claude-style call usage also clears row.streaming.
+    client.seekReplay(callUsage.seq);
+    expect(hasStreamingReply(rows)).toBe(false);
+  } finally {
+    client.close();
+  }
 });

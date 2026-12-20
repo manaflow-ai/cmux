@@ -166,7 +166,9 @@ function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: Setup
             <div className="sm-classic-restore" role="status" aria-live="polite">
               <div className="sm-classic-restore-heading">
                 <strong>Restoring Classic workspaces</strong>
-                <span>{restore.handled} of {restore.total} ({restorePercent}%)</span>
+                <span>
+                  {restore.handled} of {restore.total} ({restorePercent}%)
+                </span>
               </div>
               <div className="sm-classic-restore-track" aria-hidden="true">
                 <div className="sm-classic-restore-fill" style={{ width: `${restorePercent}%` }} />

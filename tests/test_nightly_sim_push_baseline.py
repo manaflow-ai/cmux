@@ -11,7 +11,11 @@ Runs each step's own bash with a python3 stub that records its argv, in a two-co
 
 from __future__ import annotations
 
+import atexit
+import concurrent.futures
+import functools
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -19,35 +23,58 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly-sim.yml"
 GATES = ("scripts/nightly-sim/stepgraph.py", "scripts/nightly-sim/rc_dry.py")
 
 
+@functools.lru_cache(maxsize=1)
+def _workflow_steps() -> tuple[dict, ...]:
+    return tuple(yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)["jobs"]["simulate"]["steps"])
+
+
 def step_running(script: str) -> dict:
-    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["simulate"]["steps"]
+    steps = _workflow_steps()
     hits = [s for s in steps if script in str(s.get("run") or "")]
     if len(hits) != 1:
         raise AssertionError(f"expected one nightly-sim step running {script}, found {len(hits)}")
     return hits[0]
 
 
+@functools.lru_cache(maxsize=1)
+def _base_git_repos() -> tuple[Path, Path, Path]:
+    td = tempfile.TemporaryDirectory(prefix="nightly-sim-git-tmpl-")
+    atexit.register(td.cleanup)
+    root = Path(td.name)
+    one = root / "one"
+    one.mkdir()
+    git_one = ["git", "-C", str(one), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    subprocess.run(git_one[:3] + ["init", "-q"], check=True, timeout=60)
+    subprocess.run(git_one + ["commit", "-q", "--allow-empty", "-m", "base"], check=True, timeout=60)
+    two = root / "two"
+    shutil.copytree(one, two)
+    git_two = ["git", "-C", str(two), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    subprocess.run(git_two + ["commit", "-q", "--allow-empty", "-m", "2"], check=True, timeout=60)
+    stub = root / "bin"
+    stub.mkdir()
+    (stub / "python3").write_text('#!/bin/sh\nprintf "%s\n" "$*" >> "$RECORD"\n')
+    (stub / "curl").write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done\n')
+    for f in stub.iterdir():
+        f.chmod(0o755)
+    return one, two, stub
+
+
 def argv_of(script: str, event: str) -> str:
     step = step_running(script)
+    _, two_commit_repo, stub = _base_git_repos()
     with tempfile.TemporaryDirectory() as tmp:
-        work, stub, temp = Path(tmp) / "repo", Path(tmp) / "bin", Path(tmp) / "runner-temp"
-        for d in (work, stub, temp):
-            d.mkdir()
-        git = ["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
-        subprocess.run(git[:3] + ["init", "-q"], check=True)
-        for n in (1, 2):
-            subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", str(n)], check=True)
+        work, temp = Path(tmp) / "repo", Path(tmp) / "runner-temp"
+        shutil.copytree(two_commit_repo, work)
+        temp.mkdir()
         record = Path(tmp) / "argv"
-        (stub / "python3").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{record}"\n')
-        (stub / "curl").write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done\n')
-        for f in stub.iterdir():
-            f.chmod(0o755)
         env = {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}", "RUNNER_TEMP": str(temp),
+               "RECORD": str(record),
                **{k: str(v).replace("${{ github.event_name }}", event) for k, v in (step.get("env") or {}).items()}}
         subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work, env=env, check=True)
         return record.read_text()
@@ -55,32 +82,39 @@ def argv_of(script: str, event: str) -> str:
 
 class PushRunJudgesOnlyWhatThePushAdds(unittest.TestCase):
     def test_push_and_pull_request_compare_with_the_commit_before(self) -> None:
-        for script in GATES:
-            for event in ("pull_request", "push"):
-                with self.subTest(script=script, event=event):
-                    self.assertIn("--baseline-rev HEAD^1", argv_of(script, event))
+        _workflow_steps()
+        _base_git_repos()
+        cases = [(script, event) for script in GATES for event in ("pull_request", "push")]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(cases)) as pool:
+            outputs = list(pool.map(lambda item: argv_of(item[0], item[1]), cases))
+        for (script, event), out in zip(cases, outputs):
+            with self.subTest(script=script, event=event):
+                self.assertIn("--baseline-rev HEAD^1", out)
 
     def test_a_manual_dispatch_is_a_full_audit(self) -> None:
-        for script in GATES:
+        _workflow_steps()
+        _base_git_repos()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(GATES)) as pool:
+            outputs = list(pool.map(lambda script: argv_of(script, "workflow_dispatch"), GATES))
+        for script, out in zip(GATES, outputs):
             with self.subTest(script=script):
-                self.assertNotIn("--baseline-rev", argv_of(script, "workflow_dispatch"))
+                self.assertNotIn("--baseline-rev", out)
 
 
 
 
 class TestNightlySimWorkflowFastPath(unittest.TestCase):
     def _run_scope(self, event: str, changed_files: list[str]) -> str:
-        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["simulate"]["steps"]
+        steps = _workflow_steps()
         scope_steps = [s for s in steps if s.get("id") == "scope"]
         self.assertEqual(len(scope_steps), 1)
         step = scope_steps[0]
+        one_commit_repo, _, _ = _base_git_repos()
         with tempfile.TemporaryDirectory() as tmp:
             work, out = Path(tmp) / "repo", Path(tmp) / "github_output"
-            work.mkdir()
+            shutil.copytree(one_commit_repo, work)
             out.write_text("", encoding="utf-8")
             git = ["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
-            subprocess.run(git[:3] + ["init", "-q"], check=True)
-            subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "base"], check=True)
             for rel in changed_files:
                 fp = work / rel
                 fp.parent.mkdir(parents=True, exist_ok=True)
@@ -100,24 +134,32 @@ class TestNightlySimWorkflowFastPath(unittest.TestCase):
         self.assertIn("run_nightly=false", out)
 
     def test_nightly_workflow_or_scripts_ci_pr_runs_full_nightly_sim(self) -> None:
-        for paths in (
+        _workflow_steps()
+        _base_git_repos()
+        cases = (
             [".github/workflows/nightly.yml"],
             ["scripts/ci/pr_router.json"],
             ["tests/test_nightly_timing.py"],
             [".github/workflows/ci.yml", ".github/actions/ci-infra-lay/action.yml"],
-        ):
+        )
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(cases)) as pool:
+            outputs = list(pool.map(lambda paths: self._run_scope("pull_request", paths), cases))
+        for paths, out in zip(cases, outputs):
             with self.subTest(paths=paths):
-                out = self._run_scope("pull_request", paths)
                 self.assertIn("run_nightly=true", out)
 
     def test_push_and_dispatch_always_run_full_nightly_sim(self) -> None:
-        for event in ("push", "workflow_dispatch"):
+        _workflow_steps()
+        _base_git_repos()
+        events = ("push", "workflow_dispatch")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(events)) as pool:
+            outputs = list(pool.map(lambda event: self._run_scope(event, [".github/workflows/ci.yml"]), events))
+        for event, out in zip(events, outputs):
             with self.subTest(event=event):
-                out = self._run_scope(event, [".github/workflows/ci.yml"])
                 self.assertIn("run_nightly=true", out)
 
     def test_workflow_gate_and_routing_replay_always_run(self) -> None:
-        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["simulate"]["steps"]
+        steps = _workflow_steps()
         for needle in ("workflow_gate.py", "routing_sim.py compare"):
             hits = [s for s in steps if needle in str(s.get("run") or "")]
             self.assertEqual(len(hits), 1, needle)
