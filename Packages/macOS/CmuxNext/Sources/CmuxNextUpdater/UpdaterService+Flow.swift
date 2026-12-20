@@ -251,7 +251,10 @@ extension UpdaterService {
             // The click's wait ended in a move: Sparkle's own phase (installing, a note, a newer download) shows now.
             installClickWaiting = false
         }
-        let wasInstalling = flow.phase == .installing
+        // Sparkle can commit to a relaunch while a replacement check still shows a download.
+        // Its error must undo the window handoff even if we never observed .installing.
+        let relaunchFailed = relaunchingForUpdate && phase == .note(.checkFailed)
+        let wasInstalling = flow.phase == .installing || relaunchFailed
         let wasReady = if case .ready = flow.phase { true } else { false }
         let clickedInstall = flow.installRequested
         let previous = flow.phase

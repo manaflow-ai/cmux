@@ -73,6 +73,34 @@ import Testing
         #expect(abandoned == 1, "a failed automatic install did not bring the windows back")
         #expect(!updater.automaticInstallInFlight)
     }
+
+    @Test func failedRelaunchWhileStillDownloadingRestoresWindowClicks() {
+        _ = NSApplication.shared
+        let updater = Self.updater()
+        updater.announcementsFetch = false
+        let handoff = UpdateWindowHandoff(unsaved: QuitUnsavedRegistry())
+        handoff.attach(to: updater)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        defer {
+            handoff.restore()
+            window.orderOut(nil)
+        }
+
+        updater.debugIndicatorPhase = .downloading(.starting)
+        updater.syncFlowPhase()
+        updater.updaterWillRelaunchApplication()
+        #expect(window.ignoresMouseEvents)
+        // Switching back to cmux can show the window again before Sparkle reports failure.
+        window.orderFront(nil)
+        updater.debugIndicatorPhase = .note(.checkFailed)
+        updater.syncFlowPhase()
+        #expect(window.isVisible)
+        #expect(!window.ignoresMouseEvents)
+        #expect(!updater.relaunchingForUpdate)
+    }
+
     /// Leo, 2026-11-24: "it def percievably changed a lot bc the agent pane blanked". The quit pictured the chats only
     /// from windows on screen, after the handoff had ordered them out, so it found none and dropped every saved page:
     /// the relaunched agent panes had no picture to draw. The pages' save runs while the windows are still on screen,
