@@ -26,6 +26,7 @@ impl Hub {
         let mut journal_retry = None;
         let mut journal_prompt = None;
         let mut journal_finished = None;
+        let mut first_boundary = true;
         let boundaries = [
             b"auto_resume_scheduled".as_slice(),
             b"auto_resume_stopped",
@@ -54,29 +55,24 @@ impl Hub {
                     && e.msg.get("errorText").and_then(Value::as_str).is_some_and(|error| {
                         crate::turn_errors::resume_cause(error, error).is_some()
                     });
-                // A refusal can arrive after a result or its retry marker.
-                // Fence that parent's unread corrections independently of
-                // the completed prompt and its retry state.
-                if by.is_none()
-                    && matches!(
-                        e.kind.as_str(),
-                        "turn_result"
-                            | "auto_resume_scheduled"
-                            | "auto_resume_stopped"
-                            | "auto_resume_skipped"
-                            | "auto_resume_settled"
-                            | "auto_resume_exhausted"
-                    )
-                {
-                    journal_finished =
-                        e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
-                }
-                if e.kind == "auto_resume_scheduled" || retryable_result {
+                // Only the latest retry boundary determines retry state.
+                // A skipped retry may name an older turn. Keep scanning
+                // for the actual parent of any late steer refusal.
+                if first_boundary && (e.kind == "auto_resume_scheduled" || retryable_result) {
                     journal_retry = e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
                     journal_prompt =
                         e.msg.get("promptId").and_then(Value::as_str).map(str::to_owned);
                 }
-                false
+                first_boundary = false;
+                if by.is_some() || e.kind == "turn_started" {
+                    return false;
+                }
+                if e.kind == "turn_result" {
+                    journal_finished =
+                        e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
+                    return false;
+                }
+                true
             },
         );
         let active = session.turn();

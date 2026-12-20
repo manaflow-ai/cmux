@@ -991,6 +991,14 @@ async fn dead_host_recovers_only_the_refused_steer_after_a_yield() {
                     session.recovery_pending.store(true, std::sync::atomic::Ordering::SeqCst);
                     assert!(hub.recover_pending(&session, None));
                     let events = hub.events("c1", 0, 1_000_000).unwrap();
+                    if !closed {
+                        let first = events
+                            .iter()
+                            .find(|e| e.kind == "turn_result" && e.msg["turnId"] == "t1")
+                            .unwrap();
+                        assert_eq!(first.msg["stopReason"], "cancelled", "state={state}");
+                        assert_eq!(first.msg["status"], "cancelled");
+                    }
                     let entries = events.iter().filter(|e| e.kind == "queued").collect::<Vec<_>>();
                     assert_eq!(
                         entries.len(),

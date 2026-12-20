@@ -763,7 +763,9 @@ impl Hub {
         // started one is logged before its `turn_started`, a steer after it.
         let mut hidden_turns: std::collections::HashSet<String> = Default::default();
         let mut cancelled = false;
-        let kinds = ["turn_started", "turn_result", "user_message"];
+        let mut yielded = false;
+        let kinds =
+            ["turn_started", "turn_result", "user_message", crate::rpc::method::SESSION_CANCEL];
         self.store
             .scan_kinds_after(&session.id, after, &kinds, &mut |e: EventRecord| {
                 if self.shutting_down() {
@@ -779,6 +781,7 @@ impl Hub {
                 }
                 match e.kind.as_str() {
                     "turn_started" => {
+                        yielded = false;
                         open = Some((
                             e.seq,
                             e.msg.get("turnId").cloned().unwrap_or(Value::Null),
@@ -787,6 +790,16 @@ impl Hub {
                         ))
                     }
                     "turn_result" => open = None,
+                    crate::rpc::method::SESSION_CANCEL
+                        if e.dir == "out" && e.host_seq.is_some() =>
+                    {
+                        let target = e
+                            .msg
+                            .pointer("/params/_meta/acpmux/yieldedTurn")
+                            .and_then(Value::as_str);
+                        yielded |=
+                            target.is_some() && target == open.as_ref().and_then(|o| o.1.as_str());
+                    }
                     "user_message" if e.msg.get("hiddenContext").is_some() => {
                         if let Some(turn) = e.msg.get("turnId").and_then(Value::as_str) {
                             hidden_turns.insert(turn.to_owned());
@@ -804,15 +817,15 @@ impl Hub {
             && (recover || open.is_none())
             && self.clone_of().is_none()
             && !self.settle_steer_receipts(session, seq.saturating_sub(1), recover)
-            && open.is_none()
         {
-            // A hosted read or a quiet-point save cannot cut the
-            // journal between a steer and its still-live fallback.
+            // Never checkpoint an unsettled steer. On a read failure,
+            // also defer the continuation: it could quote a correction
+            // that still needs its own place in the queue.
             return None;
         }
         Some(open.map(|(seq, turn_id, prompt_id, trigger)| {
             let hidden = turn_id.as_str().is_some_and(|t| hidden_turns.contains(t));
-            OpenTurn { seq, turn_id, prompt_id, trigger, hidden }
+            OpenTurn { seq, turn_id, prompt_id, trigger, hidden, yielded }
         }))
     }
 
@@ -825,10 +838,25 @@ impl Hub {
         open: OpenTurn,
         restored: bool,
     ) -> Option<String> {
-        let OpenTurn { seq, turn_id, prompt_id, trigger, hidden } = open;
+        let OpenTurn { seq, turn_id, prompt_id, trigger, hidden, yielded } = open;
         // A copy's first start: stopped, not continued (`clone_boot.rs`).
         if let Some(from) = self.clone_of() {
             self.settle_cloned_turn(session, from, (seq, turn_id, prompt_id, trigger));
+            return None;
+        }
+        // The host recorded the exact interrupt, even though the
+        // daemon missed the end of the turn. A retry of the old prompt
+        // should see the same cancellation as a live client.
+        if yielded && !trigger {
+            self.append_unknown_outcome(
+                session,
+                json!({
+                    "status":"cancelled", "stopReason":"cancelled", "textYield":true,
+                    "stopCause":super::stop_cause::StopCause::TextYield.as_str(),
+                    "turnSeq":seq, "turnId":turn_id, "promptId":prompt_id, "trigger":false
+                }),
+            );
+            self.save_meta(session);
             return None;
         }
         let rerun = restored && hidden && !trigger && !self.at_4bce();
@@ -944,6 +972,7 @@ pub(super) struct OpenTurn {
     prompt_id: Value,
     trigger: bool,
     hidden: bool,
+    yielded: bool,
 }
 
 /// Ends the startup log load (`Hub::load_logs`) however it stops. A load that panicked

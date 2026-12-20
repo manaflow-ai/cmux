@@ -618,7 +618,11 @@ impl Hub {
                     // Its message is no longer an eligible orphan: cancellation consumed
                     // the prompt even though the harness never received it. Keep scanning
                     // so an eventual result can provide the final outcome.
-                    ended = Some(json!({"stopReason": "cancelled", "status": "cancelled"}));
+                    // Stop during result delivery can arrive after a
+                    // durable completion. Keep the actual result then.
+                    ended.get_or_insert_with(
+                        || json!({"stopReason": "cancelled", "status": "cancelled"}),
+                    );
                 }
                 ("queue_declined" | "queue_removed", Some(id))
                     if rec.msg.get("turnId").and_then(Value::as_str) == Some(id) =>

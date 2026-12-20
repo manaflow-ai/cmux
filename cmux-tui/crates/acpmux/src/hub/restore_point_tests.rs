@@ -10,6 +10,7 @@ struct PointStore {
     inner: Arc<dyn Store>,
     keeps: bool,
     fail_receipts: Arc<std::sync::atomic::AtomicBool>,
+    fail_rebuild: Arc<std::sync::atomic::AtomicBool>,
     points: Arc<StdMutex<HashMap<String, Vec<u8>>>>,
     /// The seq each scan began past, so a test sees where a load began.
     from: Arc<StdMutex<Vec<u64>>>,
@@ -30,6 +31,7 @@ impl PointStore {
             inner: Arc::from(inner),
             keeps,
             fail_receipts: Default::default(),
+            fail_rebuild: Default::default(),
             points: Default::default(),
             from: Default::default(),
         }
@@ -78,6 +80,11 @@ impl Store for PointStore {
         kinds: &[&str],
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> anyhow::Result<()> {
+        if kinds.contains(&"steer_stop_requested")
+            && self.fail_rebuild.swap(false, Ordering::SeqCst)
+        {
+            anyhow::bail!("injected rebuild read error");
+        }
         if kinds.contains(&crate::protocol::SESSION_STEERING)
             && self.fail_receipts.swap(false, Ordering::SeqCst)
         {
@@ -444,6 +451,14 @@ fn turn_end_restore_point_advances_so_next_restart_skips_completed_turns() {
 }
 
 fn split_steer(store: &PointStore, extension: bool) -> (Arc<Hub>, Arc<Session>) {
+    split_steer_at_result(store, extension, true)
+}
+
+fn split_steer_at_result(
+    store: &PointStore,
+    extension: bool,
+    result: bool,
+) -> (Arc<Hub>, Arc<Session>) {
     let (hub, s) = store.start();
     hub.load_session_log(&s);
     hub.append(
@@ -462,6 +477,9 @@ fn split_steer(store: &PointStore, extension: bool) -> (Arc<Hub>, Arc<Session>) 
         json!({"id":17,"params":{"_meta":{"steer":true,"promptId":"correction"}}}),
         Some(8),
     );
+    if !result {
+        return (hub, s);
+    }
     hub.append(
         &s,
         "mux",
@@ -604,4 +622,91 @@ fn an_incomplete_receipt_read_does_not_advance_the_checkpoint() {
     assert!(load_prompts(&store).is_empty());
     assert!(!store.fail_receipts.load(Ordering::SeqCst));
     assert_eq!(load_prompts(&store), ["correction"]);
+}
+
+#[test]
+fn an_incomplete_rebuild_read_keeps_the_refusal_before_the_next_checkpoint() {
+    let store = PointStore::new(true);
+    let (hub, s) = split_steer(&store, true);
+    refuse(&hub, &s, true);
+    store.fail_rebuild.store(true, Ordering::SeqCst);
+    assert!(load_prompts(&store).is_empty());
+    assert!(!store.fail_rebuild.load(Ordering::SeqCst));
+    assert_eq!(load_prompts(&store), ["correction"]);
+}
+
+#[test]
+fn an_incomplete_receipt_must_not_resume_an_open_turn_without_its_refusal() {
+    let store = PointStore::new(true);
+    let (hub, s) = split_steer_at_result(&store, true, false);
+    refuse(&hub, &s, true);
+    store.fail_receipts.store(true, Ordering::SeqCst);
+    assert!(load_prompts(&store).is_empty());
+    assert!(!store.fail_receipts.load(Ordering::SeqCst));
+    let prompts = load_prompts(&store);
+    assert_eq!(prompts.iter().filter(|p| *p == "correction").count(), 1, "{prompts:?}");
+}
+
+#[test]
+fn a_superseded_retry_does_not_redirect_stop_from_the_latest_correction() {
+    let store = PointStore::new(false);
+    let (hub, s) = split_steer(&store, true);
+    hub.append(&s, "mux", "auto_resume_skipped", json!({"turnId":"t0","skipped":"superseded"}));
+    hub.stop_auto_resume(&s);
+    refuse(&hub, &s, true);
+    assert!(load_prompts(&store).is_empty());
+}
+
+#[test]
+fn stopping_while_the_result_is_being_delivered_preserves_completion() {
+    let store = PointStore::new(false);
+    let (hub, s) = split_steer(&store, true);
+    hub.set_ending_for_test(&s, Some("t1"));
+    hub.stop_auto_resume(&s);
+    refuse(&hub, &s, true);
+    assert!(load_prompts(&store).is_empty());
+    let (reopened, chat) = store.start();
+    reopened.load_session_log(&chat);
+    let result = reopened.logged_prompt(&chat, "p1").unwrap().unwrap();
+    assert_eq!(result["_meta"]["acpmux"]["status"], "completed", "{result}");
+}
+
+#[test]
+fn a_confirmed_yield_remains_cancelled_on_resend_after_restart() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    for (id, seq, cancelled) in [("t1", Some(9), true), ("t0", Some(9), false), ("t1", None, false)]
+    {
+        let store = PointStore::new(true);
+        let (hub, s) = split_steer_at_result(&store, true, false);
+        hub.append_logged(
+            &s,
+            "out",
+            "session/cancel",
+            json!({"params":{"_meta":{"acpmux":{"yieldedTurn":id}}}}),
+            seq,
+        );
+        refuse(&hub, &s, true);
+        for _ in 0..2 {
+            let (reopened, chat) = store.start();
+            reopened.load_session_log(&chat);
+            let first = reopened.logged_prompt(&chat, "p1").unwrap().unwrap();
+            let outcome = runtime.block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    reopened.prompt_outcome(&chat, "p1"),
+                )
+                .await
+                .unwrap()
+            });
+            if cancelled {
+                assert_eq!(first["stopReason"], "cancelled", "{first}");
+                assert_eq!(first["_meta"]["acpmux"]["status"], "cancelled");
+                assert_eq!(outcome.unwrap()["stopReason"], "cancelled");
+            } else {
+                assert_eq!(first["_meta"]["acpmux"]["status"], "failed", "{first}");
+                assert!(outcome.is_err(), "an unrelated or unsent cancel is not proof");
+            }
+            reopened.save_meta(&chat);
+        }
+    }
 }

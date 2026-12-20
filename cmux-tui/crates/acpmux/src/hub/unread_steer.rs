@@ -112,7 +112,7 @@ impl Hub {
         cancels: Option<u64>,
         rebuild: impl FnOnce(&EventRecord, &str) -> Option<Value>,
     ) {
-        if self.store_unread_steer(session, prompt_id, cancels, rebuild) {
+        if self.store_unread_steer(session, prompt_id, cancels, rebuild) == Some(true) {
             self.restore_queue_only(session, Some(prompt_id));
             if !self.hold_in_protected_folder(session) {
                 self.start_restored(session);
@@ -122,15 +122,17 @@ impl Hub {
 
     /// During log recovery the queue itself is restored only after
     /// every durable decision is written. Never start it inside the fold.
+    /// None means the read or write was incomplete. Some(false) means
+    /// there is no fallback left to publish.
     fn store_unread_steer(
         &self,
         session: &Arc<Session>,
         prompt_id: &str,
         cancels: Option<u64>,
         rebuild: impl FnOnce(&EventRecord, &str) -> Option<Value>,
-    ) -> bool {
+    ) -> Option<bool> {
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
-            return false;
+            return Some(false);
         }
         use std::sync::atomic::Ordering::SeqCst;
         // A recovered answer has no epoch from the old daemon. It must
@@ -184,25 +186,27 @@ impl Hub {
                 true
             })
         });
-        let Some(steer) = steer.filter(|_| scanned.is_ok()) else { return false };
+        scanned.ok()?;
+        let Some(steer) = steer else { return Some(false) };
         let provenance = crate::prompt_provenance::recorded(&steer.msg);
         let declared = steer.msg.get("fromAgent").and_then(Value::as_str);
         let agent = steer.msg.get("sendNow") != Some(&Value::Bool(true))
             && super::digest::agent_sender(provenance.as_ref(), declared).is_some();
         stopped |= session.cancelled_since(epoch, steer.msg.get("turnId").and_then(Value::as_str));
         if withdrawn || !runs_next(&steer.msg) || (stopped && !agent) {
-            self.append(
-                session,
-                "mux",
-                "steer_withdrawn",
-                json!({"promptId":prompt_id, "turnId":steer.msg.get("turnId")}),
-            );
-            return false;
+            return self
+                .append_stored(
+                    session,
+                    "mux",
+                    "steer_withdrawn",
+                    json!({"promptId":prompt_id, "turnId":steer.msg.get("turnId")}),
+                )
+                .then_some(false);
         }
         let turn_id = uuid::Uuid::now_v7().to_string();
         let Some(mut queued) = rebuild(&steer, &turn_id) else {
             tracing::warn!(session = %session.id, prompt = %prompt_id, "an unread steer cannot be rebuilt; a resend runs it");
-            return false;
+            return None;
         };
         if let Some(name) = declared.filter(|_| agent) {
             crate::no_panic::JsonExt::set(&mut queued, "fromAgent", json!(name));
@@ -246,8 +250,9 @@ impl Hub {
                         true
                     },
                 );
-                if result.is_err() || settled {
-                    return false;
+                result.ok()?;
+                if settled {
+                    return Some(false);
                 }
             }
             if withdrawn
@@ -258,7 +263,7 @@ impl Hub {
                             steer.msg.get("turnId").and_then(Value::as_str),
                         )))
             {
-                self.append_at_locked(
+                let stored = self.append_at_locked(
                     session,
                     "mux",
                     "steer_withdrawn",
@@ -268,12 +273,12 @@ impl Hub {
                     false,
                     true,
                 );
-                return false;
+                return stored.1.then_some(false);
             }
             self.append_at_locked(session, "mux", "queued", queued, None, None, false, true).1
         };
         if !stored {
-            return false;
+            return None;
         }
         if agent && session.stop_hold.load(std::sync::atomic::Ordering::SeqCst) != 0 {
             self.append(
@@ -285,7 +290,7 @@ impl Hub {
                 }),
             );
         }
-        true
+        Some(true)
     }
 }
 
