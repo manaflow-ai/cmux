@@ -21,7 +21,7 @@ public protocol RemoteLocalhostDaemon: AnyObject, Sendable {
 public protocol RemoteLocalhostMachines: AnyObject {
     /// This Mac's daemon, home of personal state.
     var localRemoteDaemon: any RemoteLocalhostDaemon { get }
-    var remoteDaemons: [any RemoteLocalhostDaemon] { get }
+    var allLocalhostDaemons: [any RemoteLocalhostDaemon] { get }
     func remoteDaemon(forTab tab: TabModel) -> any RemoteLocalhostDaemon
     func remoteDaemon(machine machineID: String) -> (any RemoteLocalhostDaemon)?
     func machineBadge(_ machineID: String) -> String?

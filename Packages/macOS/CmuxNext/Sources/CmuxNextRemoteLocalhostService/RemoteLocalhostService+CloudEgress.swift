@@ -246,7 +246,7 @@ extension RemoteLocalhostService {
     /// `debug.remote-localhost`'s `cloud_egress`: each Cloud or SSH browser machine known now and its choice.
     func cloudEgressReport() -> [String: String] {
         var report = Dictionary(uniqueKeysWithValues: proxyMachines.filter(\.value.everyHost).keys.map { ($0, cloudBrowserEgress(machine: $0).rawValue) })
-        for daemon in machines.remoteDaemons where !daemon.isLocal
+        for daemon in machines.allLocalhostDaemons where !daemon.isLocal
             && daemon.supports(DaemonCapability.loopbackForward.rawValue)
             && daemon.supports(DaemonCapability.remoteEgress.rawValue) {
             report[daemon.machineID] = cloudBrowserEgress(machine: daemon.machineID).rawValue

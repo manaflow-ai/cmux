@@ -1,8 +1,8 @@
 import CmuxNextActions
 import CmuxNextDaemon
-import CmuxNextDaemonService
+public import CmuxNextDaemonService
 import CmuxNextRemoteView
-import CmuxNextRemoteLocalhostService
+public import CmuxNextRemoteLocalhostService
 /// Set Workspace Localhost (`ActionRegistry.setWorkspaceLocalhost`): the App resolves the
 /// workspace and shows the approval sheet.
 enum RemoteLocalhostHandlers {
@@ -23,7 +23,7 @@ extension MachineRegistry: RemoteLocalhostMachines {
     /// The remote localhost service of these machines (`AppServices.remoteLocalhost`).
     func makeRemoteLocalhost() -> RemoteLocalhostService { RemoteLocalhostService(machines: self) }
     var localRemoteDaemon: any RemoteLocalhostDaemon { local }
-    var remoteDaemons: [any RemoteLocalhostDaemon] { daemons }
+    var allLocalhostDaemons: [any RemoteLocalhostDaemon] { daemons }
     func remoteDaemon(forTab tab: TabModel) -> any RemoteLocalhostDaemon { daemon(forTab: tab) }
     func remoteDaemon(machine machineID: String) -> (any RemoteLocalhostDaemon)? { daemon(machine: machineID) }
     func personalAddress(ofWorkspace id: String) -> (session: String, key: String)? { WindowProfiles.qualified(id, machines: self).map { ($0.session, $0.key) } }

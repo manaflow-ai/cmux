@@ -372,7 +372,7 @@ public final class RemoteLocalhostService {
     /// browser chrome asks this for its omnibar chip on each render; a walk of every workspace's tab lists made each
     /// chrome track every tab array and visit the session on each page-state tick.
     public func tab(id: String) -> TabModel? {
-        for daemon in machines.remoteDaemons {
+        for daemon in machines.allLocalhostDaemons {
             if let tab = daemon.store.tab(id: id) { return tab }
         }
         return nil
