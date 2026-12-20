@@ -241,9 +241,17 @@ async fn delayed_catalog(
     let mut created = hub.new_session(req).await;
     if case.starts_with("interactive")
         && let Ok(s) = &created
-        && let Err(err) = hub.set_model(s, LATE).await
     {
-        created = Err(err);
+        match hub.set_model(s, LATE).await {
+            Err(err) => created = Err(err),
+            Ok(value) if case == "interactive-richer" => {
+                assert!(
+                    advertises(value.get("configOptions"), "extra/provider"),
+                    "the web client got a stale answer"
+                );
+            }
+            Ok(_) => {}
+        }
     }
     let answer = created
         .map(|s| {
@@ -314,7 +322,7 @@ async fn opencode_a_soft_model_rejection_keeps_the_real_default() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn opencode_respects_the_option_update_after_the_answer() {
+async fn opencode_respects_the_answer_after_an_earlier_option_update() {
     let (answer, calls) = delayed_catalog("opencode", "late-current").await;
     assert_eq!(calls.len(), 2);
     assert!(answer.is_err(), "{answer:?}");
@@ -357,4 +365,34 @@ async fn opencode_interactive_selection_also_honors_wire_order() {
     let (answer, calls) = delayed_catalog("opencode", "interactive-richer").await;
     assert_eq!(answer, Ok(LATE.into()), "{calls:?}");
     assert_eq!(calls.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_does_not_overwrite_a_contradictory_legacy_report() {
+    let (answer, calls) = delayed_catalog("opencode", "legacy-wrong").await;
+    assert!(answer.is_err(), "{answer:?}");
+    assert_eq!(calls.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_fallback_does_not_impose_its_picker_on_another_harness() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg: Config=serde_json::from_value(json!({
+        "harnesses":{
+            "opencode":{"argv":["/usr/bin/env","FAKE_AUTH_FAIL=1","python3",FAKE],"fallback":"other"},
+            "other":{"argv":["/usr/bin/env","FAKE_FALLBACK=1","FAKE_MODE_OPTION=1","FAKE_BARE_OPTION_ANSWER=1","python3",FAKE]}
+        },
+        "defaultHarness":"opencode","permissionPolicy":"approve-all","pool":{"enabled":false}
+    })).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let s = hub
+        .new_session(NewRequest { cwd: Some(dir.path().into()), ..NewRequest::default() })
+        .await
+        .unwrap();
+    hub.prompt(&s, vec![json!({"type":"text","text":"slow-limit"})], "test", false).await.unwrap();
+    assert_eq!(s.meta().harness, "other");
+    let r = hub.set_config(&s, "effort", json!("high")).await.unwrap();
+    assert_eq!(r, json!({}));
 }

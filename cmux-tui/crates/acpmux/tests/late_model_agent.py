@@ -39,11 +39,11 @@ for line in sys.stdin:
         send(id=rid, result={"protocolVersion": 1, "agentCapabilities": {}})
     elif method == "session/new":
         result = {"sessionId": session, "configOptions": options(base, [base])}
-        if case == "legacy":
+        if case.startswith("legacy"):
             result.pop("configOptions")
         if case.startswith("interactive"):
             result["configOptions"] = options(base, [base, model])
-        if case == "soft" or case == "legacy" or case.startswith("interactive"):
+        if case == "soft" or case.startswith("legacy") or case.startswith("interactive"):
             result["models"] = {"currentModelId": base, "availableModels": [{"modelId": base, "name": base}]}
         send(id=rid, result=result)
     elif method in ("session/set_config_option", "session/set_model"):
@@ -56,6 +56,8 @@ for line in sys.stdin:
             selected = base if case == "effort-reset" else model
             level = "low" if case == "effort-wrong" else "high"
             send(id=rid, result={"configOptions": options(selected, [base, model], level)})
+        elif case == "legacy-wrong":
+            send(id=rid, result={"models": {"currentModelId": base}})
         elif case in ("first-wrong", "soft", "interactive-wrong"):
             send(id=rid, result={"configOptions": options(base, [base, model])})
         elif case == "first-empty":
@@ -68,12 +70,15 @@ for line in sys.stdin:
                 advertise()
         elif case in ("late-current", "richer", "interactive-reset", "interactive-richer"):
             selected = base if case in ("late-current", "interactive-reset") else model
-            # One write puts both lines on the pipe, in this order.
-            ack = {"jsonrpc": "2.0", "id": rid, "result": {"configOptions": options(model, [base, model])}}
-            newer = {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": {
+            # A pipe write does not guarantee that a notification after the
+            # reply is read before the RPC caller resumes. Exercise a stale
+            # prior notification and a self-contained final reply here.
+            # start_options.rs drives the post-reply interleaving in order.
+            ack = {"jsonrpc": "2.0", "id": rid, "result": {"configOptions": options(selected, [base, model, "extra/provider"])}}
+            earlier = {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": {
                 "sessionUpdate": "config_option_update",
-                "configOptions": options(selected, [base, model, "extra/provider"])}}}
-            print(json.dumps(ack) + "\n" + json.dumps(newer), flush=True)
+                "configOptions": options(model if selected == base else base, [base, model])}}}
+            print(json.dumps(earlier) + "\n" + json.dumps(ack), flush=True)
         elif case == "empty":
             send(id=rid, result={})
         else:

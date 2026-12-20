@@ -42,9 +42,28 @@ pub(in crate::hub) fn advertises(options: Option<&Value>, id: &str) -> bool {
     })
 }
 
+impl Hub {
+    /// Fallback can replace a harness in the same chat. A restored or
+    /// forked chat can also miss the initial startup path altogether.
+    /// Only the storage belongs to the session. The active profile
+    /// decides whether this write needs the OpenCode protocol.
+    pub(in crate::hub) async fn opencode_picker<'a>(
+        &self,
+        session: &'a Session,
+    ) -> Option<&'a Picker> {
+        let cfg = self.config.read().await;
+        let active = session.read_meta(|m| {
+            cfg.harnesses.get(&m.harness).is_some_and(|profile| {
+                crate::config::derive_family(&m.harness, profile) == "opencode"
+            })
+        });
+        active.then(|| session.enable_picker())
+    }
+}
+
 impl Session {
-    pub(in crate::hub) fn enable_picker(&self) {
-        self.inbound_channel().picker.get_or_init(Default::default);
+    pub(in crate::hub) fn enable_picker(&self) -> &Picker {
+        self.inbound_channel().picker.get_or_init(Default::default)
     }
 
     pub(in crate::hub) fn picker(&self) -> Option<&Picker> {
@@ -169,7 +188,7 @@ impl Write {
     /// rejecting a change. A rejected choice never enters the journal.
     pub(in crate::hub) fn publish(
         &self,
-        reply: &Value,
+        reply: &mut Value,
         apply: impl FnOnce(Value),
     ) -> Result<(), RpcError> {
         let state = self.wire.lock().unwrap_or_else(|e| e.into_inner());
@@ -188,12 +207,71 @@ impl Write {
             && options.is_some_and(selected)
             && state.newer.as_ref().is_none_or(selected)
         {
+            // A client can have observed this same update before
+            // receiving the RPC result. Don't rewind its catalog.
+            if let Some(latest) = &state.newer {
+                reply["configOptions"] = latest.clone();
+            }
             Ok(())
         } else {
             Err(RpcError::invalid_params(format!(
                 "OpenCode did not select {} {}",
                 self.option["id"], self.option["currentValue"]
             )))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Model the ACP reader running ahead of the RPC task. Two lines
+    // printed together by an agent cannot force this task ordering.
+    #[test]
+    fn opencode_later_config_wins_before_publishing_to_the_client() {
+        for id in ["model", "effort"] {
+            for newer in [None, Some("chosen"), Some("reset")] {
+                let picker = Picker::default();
+                let option = json!({"id":id,"currentValue":"chosen"});
+                let write = Arc::new(Write {
+                    tap: 4,
+                    sid: "late".into(),
+                    option: option.clone(),
+                    wire: Default::default(),
+                });
+                *picker.write.lock().unwrap() = Arc::downgrade(&write);
+                let mut reply = json!({"configOptions":[option]});
+                let initial = reply["configOptions"].clone();
+                let notify = |tap, sid: &str, choice: &str| {
+                    let options = json!([{"id":id,"currentValue":choice,"options":[{"value":"extra/provider"}]}]);
+                    picker.observe(tap,Direction::In,&Message::notification(method::SESSION_UPDATE,
+                        json!({"sessionId":sid,"update":{"sessionUpdate":"config_option_update","configOptions":options}})));
+                    options
+                };
+                picker.observe(
+                    4,
+                    Direction::Out,
+                    &Message::request(
+                        17,
+                        method::SESSION_SET_CONFIG_OPTION,
+                        json!({"sessionId":"late","configId":id,"value":"chosen"}),
+                    ),
+                );
+                picker.observe(4, Direction::In, &Message::ok(json!(18), reply.clone()));
+                notify(4, "late", "old");
+                picker.observe(4, Direction::In, &Message::ok(json!(17), reply.clone()));
+                let expected = newer.map(|choice| notify(4, "late", choice)).unwrap_or(initial);
+                notify(4, "another", "foreign");
+                notify(3, "late", "previous");
+                let mut installed = None;
+                let result = write.publish(&mut reply, |options| installed = Some(options));
+                assert_eq!(installed.as_ref(), Some(&expected), "daemon {id} {newer:?}");
+                assert_eq!(result.is_ok(), newer != Some("reset"), "selection {id} {newer:?}");
+                if result.is_ok() {
+                    assert_eq!(reply["configOptions"], expected, "client {id} {newer:?}");
+                }
+            }
         }
     }
 }
