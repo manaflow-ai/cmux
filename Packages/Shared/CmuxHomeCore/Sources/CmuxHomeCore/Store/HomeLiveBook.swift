@@ -106,6 +106,9 @@ struct HomeLiveBook {
             // After release, ordering among unplaced steps can no
             // longer be recovered from the new snapshot alone.
             var earlier: Set<String>?
+            // A retry can replace the whole step. Its read, receipt
+            // and terminal frame are independently ordered.
+            var replacement: HomeLiveRunChange.TalkRow?
         }
         var newerTalkFrame: Frame?
 
@@ -114,7 +117,8 @@ struct HomeLiveBook {
                   (step.place ?? .max) >= (lastTalkRow?.place ?? 0) else { return }
             // Match talk(in:) even when two steps finish out of order.
             if let current = newerTalkFrame, current.id != id {
-                if step.place == current.place, current.earlier?.contains(id) == true { return }
+                if current.earlier?.contains(id) == true,
+                   step.place == nil || current.place == nil || (step.place ?? 0) <= (current.place ?? 0) { return }
                 let incoming = (step.place ?? .max, order.firstIndex(of: id) ?? order.count)
                 let prior = (current.place ?? .max, order.firstIndex(of: current.id) ?? -1)
                 guard incoming > prior else { return }
@@ -201,7 +205,11 @@ struct HomeLiveBook {
                         run.steps[step.step] = fresh
                     }
                     if !run.order.contains(step.step) { run.order.append(step.step) }
-                    if old?.steps[step.step] != run.steps[step.step] { run.streamed(step.step) }
+                }
+                // Compare only when all positions are available. An
+                // unchanged later step can outlive advancing progress.
+                for step in entry.steps where old?.steps[step.step] != run.steps[step.step] {
+                    run.streamed(step.step)
                 }
                 next[key] = run
             }
@@ -231,16 +239,17 @@ struct HomeLiveBook {
                 // A reconnect can miss an append while still holding
                 // its predecessor. A delayed fetch cannot supersede a
                 // newer unplaced stream from this connection.
-                // Accept completion of a partial, or a replacement the
-                // committed send confirms for this step after done. If
-                // a second snapshot freed the step, only rows remain.
-                let confirmsCurrent = current.map { step in
-                    guard step.id == row.step else { return false }
-                    if row.text.hasPrefix(step.text) { return true }
-                    guard live.awaitingReply, !step.text.hasPrefix(row.text),
-                          let body = Self.replyText(row.text) else { return false }
-                    return live.sentReply?.containsFinal(body) == true
-                } == true
+                let sameStep = current?.id == row.step
+                let confirmsCurrent = sameStep && current.map { row.text.hasPrefix($0.text) } == true
+                // A shorter prefix cannot stand in for the reply. A
+                // different replacement needs a matching committed send
+                // at completion, no matter which of the three came first.
+                if sameStep, !confirmsCurrent, let frame = live.newerTalkFrame, let place = row.place,
+                   frame.replacement == nil || (row.rowRevision ?? 0) > (frame.replacement?.revision ?? 0) {
+                    let replacement = frame.text.hasPrefix(row.text) ? nil : row.text
+                    live.newerTalkFrame?.replacement = .init(id: row.step, place: place, revision: row.rowRevision, text: replacement)
+                    changed = true
+                }
                 if let place = row.place, current == nil || confirmsCurrent || place > (position ?? .max) {
                     let latest = live.lastTalkRow
                     if latest == nil || place > (latest?.place ?? 0) ||
@@ -364,7 +373,10 @@ struct HomeLiveBook {
         }
         // A released partial can rule out an older row. It cannot
         // prove completion before its confirming row comes back.
-        if let frame = run.newerTalkFrame, run.steps[frame.id]?.fromRow != false { return false }
+        if let frame = run.newerTalkFrame {
+            if let text = frame.replacement?.replyText, run.sentReply?.containsFinal(text) == true { return true }
+            guard run.steps[frame.id]?.fromRow == false else { return false }
+        }
         guard let answer = (run.newerTalkFrame?.text ?? talk(in: run).last).flatMap(Self.replyText) else { return false }
         return answer == "NO_REPLY" || run.sentReply?.containsFinal(answer) == true
     }
