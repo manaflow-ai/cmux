@@ -373,15 +373,25 @@ fn restart_between_two_receipts_completes_only_the_confirmed_reports() {
 
 #[test]
 fn restart_keeps_a_finished_assignment_and_silent_relay_in_the_originating_chat() {
-    restart_with_side_assignment(false);
+    restart_with_side_assignment(false, false, false);
 }
 
 #[test]
 fn restart_sends_the_last_pending_child_completion_back_to_the_side_chat() {
-    restart_with_side_assignment(true);
+    restart_with_side_assignment(true, false, false);
 }
 
-fn restart_with_side_assignment(announced: bool) {
+#[test]
+fn a_logged_wait_update_cannot_change_the_final_childs_conversation() {
+    restart_with_side_assignment(true, true, false);
+}
+
+#[test]
+fn a_saved_side_report_cannot_consume_home_corrections_owed_after_restart() {
+    restart_with_side_assignment(true, false, true);
+}
+
+fn restart_with_side_assignment(announced: bool, waiting_update: bool, carried: bool) {
     use optchat_chief::state::{Resume, SpawnRecord, SubRecord, SubStatus};
     let dir = tempfile::tempdir().unwrap();
     let side = "conv_side";
@@ -424,6 +434,31 @@ fn restart_with_side_assignment(announced: bool) {
             ..Default::default()
         },
     );
+    if waiting_update {
+        let sub = saved.sub_mut("a1").unwrap();
+        sub.waiting_ms = 20;
+        sub.stopped = true;
+        sub.report = Some("still waiting".into());
+        // A side-chat turn logs the quiet report while work continues.
+        saved.spawn_logged(&optchat_chief::state::SpawnRef {
+            spawn: "batch".into(),
+            subs: vec![("a1".into(), 42)],
+            requires_approval: true,
+            quiet: true,
+        });
+        let sub = saved.sub_mut("a1").unwrap();
+        assert!(sub.waiting());
+        // Its existing assignment resumes on a notice. The host exits
+        // after persisting the final result, before it can deliver.
+        sub.status = SubStatus::Done;
+        sub.waiting_ms = 0;
+        sub.report = Some("completed side assignment".into());
+        sub.floor = 48;
+    }
+    if carried {
+        saved.carry_answers.push("home_owed".into());
+        saved.relay_waiters.insert("home_owed".into(), CONV.into());
+    }
     StateFile::new(&dir.path().join("host.json"))
         .save(&saved)
         .unwrap();
@@ -439,6 +474,16 @@ fn restart_with_side_assignment(announced: bool) {
         markers(&h).is_empty(),
         "a side report cannot acknowledge Home"
     );
+    if carried {
+        assert_eq!(h.brain.state().carry_answers, ["home_owed"]);
+        let second = report(&mut h, "agent~Basil~result~~more");
+        h.settle_posts();
+        assert_eq!(
+            markers(&h),
+            [(vec!["home_owed".to_owned(), second], None, None)]
+        );
+        assert!(h.brain.state().carry_answers.is_empty());
+    }
     let owner = h.owner.lock().unwrap();
     let count = owner.stores[side]
         .ops

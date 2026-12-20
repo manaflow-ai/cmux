@@ -1027,7 +1027,11 @@ impl HostState {
                 {
                     sub.status = SubStatus::Reported;
                     sub.report = None;
-                    sub.report_run = None;
+                    // Logging a quiet wait update consumes only that update.
+                    // The child's final result still owes the same assignment.
+                    if !sub.waiting() {
+                        sub.report_run = None;
+                    }
                     sub.stopped = false;
                     sub.floor = sub.floor.max(*floor);
                 }

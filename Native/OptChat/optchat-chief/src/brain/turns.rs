@@ -437,7 +437,20 @@ impl Brain {
             // A session the pool started for an unmarked turn runs Claude
             // Code with its own marks: ours on top would make 5.
             .filter(|_| self.prewarm_ours != Some(false));
-        let mut answers = self.state.carry_answers.clone();
+        // A saved result for a different conversation can run before
+        // the replacement turn. Leave its outstanding relay IDs intact.
+        let mut answers: Vec<_> = self
+            .state
+            .carry_answers
+            .iter()
+            .filter(|id| {
+                self.state
+                    .relay_waiters
+                    .get(*id)
+                    .is_none_or(|chat| Some(chat) == conversation.as_ref())
+            })
+            .cloned()
+            .collect();
         add_answers(&mut answers, self.answers_of(&items));
         // With mixed receipts, an older refused steer can run after a
         // newer one was read. Keep the reply anchored to the newest input
@@ -455,7 +468,7 @@ impl Brain {
         self.chat.set_turn_active(true);
         let held_news = self.end_budget_hold(side.as_deref(), &items);
         let Some(done) = self.log_items(&items, move |next, done| {
-            next.carry_answers.clear();
+            next.carry_answers.retain(|id| !answers.contains(id));
             let first = done.ids.first().copied().unwrap_or(first_id);
             let stamp = done.stamps.first().map(String::as_str).unwrap_or("");
             next.turn = Some(PendingTurn {
