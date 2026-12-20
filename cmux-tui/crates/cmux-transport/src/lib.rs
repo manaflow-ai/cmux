@@ -8,7 +8,7 @@
 //! no I/O, so they can be tested exhaustively and shared with other
 //! implementations through golden vectors:
 //!
-//! - [`classify`]: tells WireGuard, STUN and anything else apart on the one
+//! - [`mod@classify`]: tells WireGuard, STUN and anything else apart on the one
 //!   UDP socket an endpoint owns.
 //! - [`stun`]: RFC 5389 binding requests and responses, for the reflexive
 //!   address candidate.
