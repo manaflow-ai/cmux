@@ -134,8 +134,11 @@ pub(super) fn follow(
     out: &mut dyn ReplySink,
     cancelled: &dyn Fn() -> bool,
 ) -> Ending {
-    let mut turn =
-        TurnWatch::new(watch.seq).of_chief(&session.chief).answering(watch.id, watch.wait_agents);
+    let mut turn = TurnWatch::new(watch.seq).of_chief(&session.chief).answering(
+        watch.id,
+        watch.wait_agents,
+        session.sender.as_ref(),
+    );
     turn.exact_reply = watch.exact_reply;
     let mut drafts = Drafts::default();
     let started = Instant::now();
@@ -144,6 +147,12 @@ pub(super) fn follow(
     let mut printed = 0;
     let mut ended_at: Option<Instant> = None;
     while !turn.done {
+        // Cancellation can precede registration of this session's wake
+        // sender, especially while reconnecting after a posted FYI.
+        if cancelled() {
+            out.end();
+            return Ending::Cancelled;
+        }
         let now = Instant::now();
         let mut wait =
             deadline.map_or(Duration::from_secs(3600), |d| d.saturating_duration_since(now));

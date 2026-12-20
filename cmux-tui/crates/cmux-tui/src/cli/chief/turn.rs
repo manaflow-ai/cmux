@@ -43,6 +43,7 @@ pub(super) struct TurnWatch {
     /// Recent full answer batches, pending an explicit overflow receipt.
     /// Only the person can see a shared reply through that receipt.
     batches: std::collections::VecDeque<(String, Value)>,
+    owner: bool,
     /// The id of the message sent (E22): set, replies that name what they
     /// answer count only when they answer it.
     id: Option<String>,
@@ -84,7 +85,13 @@ impl TurnWatch {
     }
 
     /// Watches for the replies that answer message `id` (E22).
-    pub(super) fn answering(mut self, id: &str, wait_agents: bool) -> Self {
+    pub(super) fn answering(
+        mut self,
+        id: &str,
+        wait_agents: bool,
+        sender: Option<&super::AgentSender>,
+    ) -> Self {
+        self.owner = sender.is_none();
         self.id = Some(id.to_owned());
         self.wait_agents = wait_agents;
         self
@@ -127,7 +134,7 @@ impl TurnWatch {
                     // the next one.
                     self.working = false;
                     self.foreign = false;
-                } else if self.working {
+                } else if self.working && !self.exact_reply {
                     self.ended = true;
                     self.done = !self.replies.is_empty();
                 }
@@ -183,8 +190,8 @@ impl TurnWatch {
         let answers = ids("answers");
         if self.exact_reply && answers.is_empty() {
             // The tool post does not answer this question or prove that
-            // the turn belongs to somebody else. Keep the normal grace
-            // interval for an exact reply delivered after typing-off.
+            // the turn belongs to somebody else. Keep waiting for the
+            // matching answer until the caller's timeout or cancellation.
             return None;
         }
         if let Some(id) = self.id.as_deref()
@@ -193,7 +200,8 @@ impl TurnWatch {
             if !answers.contains(&id) {
                 // A reply to other messages: not ours, and its turn does
                 // not end the wait (a late one undoes the typing-off).
-                if !self.exact_reply
+                if self.owner
+                    && !self.exact_reply
                     && answers.len() == cmux_conversation::MAX_ANSWERS
                     && let Some(key) = message.get("client_msg_id").and_then(Value::as_str)
                     && message["parts"]
@@ -216,7 +224,7 @@ impl TurnWatch {
             }
             // An older ID may be acknowledged separately from a full
             // visible post. Use its own pending bit, never the post's.
-            let linked = if self.exact_reply {
+            let linked = if !self.owner || self.exact_reply {
                 None
             } else {
                 overflow_label(message)

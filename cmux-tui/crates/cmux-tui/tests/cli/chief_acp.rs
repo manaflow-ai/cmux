@@ -483,3 +483,79 @@ fn chief_acp_an_explicit_wait_on_an_fyi_still_waits_for_its_own_work() {
     assert_eq!(cancelled["result"]["stopReason"], "cancelled");
     assert_eq!(streamed(&notes, &session), "");
 }
+
+fn overflow_batch(agent: bool, script: bool) {
+    let (server, _home, conversation, token) = chief_daemon("cli-overflow");
+    let mut brain = bound_brain(&server.socket, &token);
+    let mut args = if script { vec!["send", "status?", "--wait"] } else { vec!["-p", "status?"] };
+    if agent {
+        args.extend([if script { "--as" } else { "--from" }, "Basil", "--class", "question"]);
+    }
+    args.extend(["--json", "--timeout", "12"]);
+    let output = std::thread::scope(|s| {
+        let pending = s.spawn(|| chief_cli(&server, &args, ""));
+        let row = brain.person_message();
+        assert_eq!(row["client_msg_id"].as_str().unwrap().starts_with("agent~"), agent);
+        let seq = row["seq"].as_u64().unwrap();
+        brain.request("conversation-op",json!({"conversation":conversation,"idempotency_key":format!("cursor:{seq}"),"op":{"kind":"read_cursor.set","seq":seq}}));
+        typing(&mut brain, &conversation, true);
+        let ids: Vec<_> =
+            (1..=cmux_conversation::MAX_ANSWERS).map(|i| format!("msg_other{i}")).collect();
+        let others: Vec<_> = ids.iter().map(String::as_str).collect();
+        reply(
+            &mut brain,
+            &conversation,
+            "turn:optchat:10",
+            text_parts("shared Home answer"),
+            &others,
+            &[],
+        );
+        reply(
+            &mut brain,
+            &conversation,
+            "chief-receipt-af080daa7944b896-0",
+            json!([{"type":"work","session":"chief-receipt-af080daa7944b896","status":"done"}]),
+            &[row["id"].as_str().unwrap()],
+            &[],
+        );
+        typing(&mut brain, &conversation, false);
+        pending.join().unwrap()
+    });
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout.contains("shared Home answer"), !agent, "{stdout}");
+}
+
+#[test]
+fn chief_acp_overflow_pipe_prints_shared_text_only_for_the_person() {
+    overflow_batch(false, false);
+    overflow_batch(true, false);
+}
+
+#[test]
+fn chief_acp_overflow_send_wait_prints_shared_text_only_for_the_person() {
+    overflow_batch(false, true);
+    overflow_batch(true, true);
+}
+
+#[test]
+fn chief_acp_cancel_after_a_saved_fyi_does_not_need_a_live_wake_sender() {
+    let (server, mut home, _, _) = chief_daemon("cli-fyi-cancel");
+    home.request("subscribe", json!({}));
+    let mut agent = Agent::start_with(&server, &["--timeout", "3"]);
+    agent.call("initialize", json!({"protocolVersion":1}));
+    let (created, _) = agent.call("session/new", json!({"cwd":"/tmp","mcpServers":[]}));
+    let sid = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let (posted, _)=agent.call("session/prompt",json!({"sessionId":sid,"_meta":{"acpmux":{"sender":verified("fyi")}},"prompt":[{"type":"text","text":"notice"}]}));
+    assert_eq!(posted["result"]["_meta"]["acpmux"]["delivery"], "posted");
+    let _ = home.person_message();
+    // Queue both lines in one write while the worker still needs a new connection.
+    let id = agent.next;
+    let prompt = json!({"jsonrpc":"2.0","method":"session/prompt","id":id,"params":{"sessionId":sid,"prompt":[{"type":"text","text":"new question"}]}});
+    let stop = json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}});
+    agent.stdin.write_all(format!("{prompt}\n{stop}\n").as_bytes()).unwrap();
+    let (result, _) = agent.answer(id);
+    assert_eq!(result["result"]["stopReason"], "cancelled", "{result}");
+    // A cancel ends the caller's wait. It does not silently retract the message.
+    let _ = home.person_message();
+}

@@ -942,7 +942,7 @@ fn an_overflow_receipt_links_only_a_person_to_the_correct_batch() {
     receipt["answers"] = json!(["m0"]);
     receipt["answers_pending"] = json!(["m0"]);
     for exact in [true, false] {
-        let mut watch = TurnWatch::new(10).answering("m0", true);
+        let mut watch = TurnWatch::new(10).answering("m0", true, None);
         watch.exact_reply = exact;
         watch.on(&cursor(10));
         watch.on(&typing(true));
@@ -962,7 +962,7 @@ fn an_overflow_receipt_links_only_a_person_to_the_correct_batch() {
 
 #[test]
 fn a_stale_overflow_receipt_cannot_claim_an_unrelated_reply() {
-    let mut watch = TurnWatch::new(10).answering("m0", true);
+    let mut watch = TurnWatch::new(10).answering("m0", true, None);
     let mut other = message(11, "agent_mux", "foreign", "turn:optchat:10");
     other["answers"] = json!(["m1"]);
     let mut receipt = message(12, "agent_mux", "", "chief-receipt-af080daa7944b896-0");
@@ -976,4 +976,20 @@ fn a_stale_overflow_receipt_cannot_claim_an_unrelated_reply() {
     });
     assert!(watch.done);
     assert_eq!(watch.replies, vec![receipt]);
+}
+
+#[test]
+fn an_exact_wait_without_its_reply_cannot_complete_on_an_unrelated_typing_stop() {
+    let mut watch = TurnWatch::new(10).answering("m0", true, None);
+    watch.exact_reply = true;
+    watch.on(&cursor(10));
+    watch.on(&typing(true));
+    watch.on(&UiEvent::Message(message(11, "agent_mux", "owner only", "turn:optchat:8")));
+    watch.on(&typing(false));
+    assert!(!watch.ended && !watch.done && watch.replies.is_empty());
+    let mut own = message(12, "agent_mux", "answer", "turn:optchat:9");
+    own["answers"] = json!(["m0"]);
+    watch.on(&UiEvent::Message(own.clone()));
+    assert!(watch.done);
+    assert_eq!(watch.replies, [own]);
 }

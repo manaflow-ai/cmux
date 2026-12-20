@@ -731,8 +731,11 @@ fn send(session: &mut Session, request: &Request, json: bool) -> Outcome {
         }
         return Ok(());
     }
-    let mut watch =
-        TurnWatch::new(seq).of_chief(&session.chief).answering(&id, !request.no_wait_agents);
+    let mut watch = TurnWatch::new(seq).of_chief(&session.chief).answering(
+        &id,
+        !request.no_wait_agents,
+        session.sender.as_ref(),
+    );
     let deadline = request.timeout_secs.map(|s| Instant::now() + Duration::from_secs(s));
     let mut printed = 0;
     let mut chat = printer(session);
