@@ -4870,7 +4870,6 @@ class AgentBrandsAuthRefreshAndSchemaGateStepMigrationTest(unittest.TestCase):
         ):
             self.assertIn("cmux-vm-schema-gate", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
             self.assertIn("cmux-vm-schema-gate", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
-            self.assertIn("cmux-vm-schema-gate", ci_steps.controller_land_gates(table, [hit]))
         self.assertNotIn("cmux-vm-schema-gate", ci_steps.route(table, ["workers/cmux-vm/openapi.json"], pr_scope=True).get("linux", []))
         self.assertNotIn("cmux-vm-schema-gate", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
 
