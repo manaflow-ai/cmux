@@ -4,10 +4,10 @@
 //! `[32-byte id][u32 BE length]`. The bundle's root id is the pair's keyed hash of those bytes, so two
 //! ends name the same bundle the same way and nobody else can.
 
-use crate::store::Store;
-use crate::{ChunkId, Error, PairKey, Result};
 #[cfg(feature = "seal")]
-use crate::{cdc, seal};
+use crate::seal;
+use crate::store::Store;
+use crate::{ChunkId, Error, PairKey, Result, cdc};
 
 /// The manifest's version byte.
 pub const VERSION: u8 = 1;
