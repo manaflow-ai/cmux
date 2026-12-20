@@ -1075,7 +1075,12 @@ fn check_report_cause(h: &mut Harness, expected: &str, other: &str, origin: Opti
 }
 #[test]
 fn a_late_receipt_lost_at_restart_still_routes_the_new_background_task() {
-    let mut h = queued_reuse();
+    let mut h = later_task_only();
+    check_report_address(&mut h, "two", "one");
+}
+
+fn later_task_only() -> Harness {
+    let h = queued_reuse();
     let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
     h.agents.append_events("s1",vec![
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
@@ -1084,8 +1089,7 @@ fn a_late_receipt_lost_at_restart_still_routes_the_new_background_task() {
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
     ]);
     h.agents.hold(false);
-    h = restart_at(h, true);
-    check_report_address(&mut h, "two", "one");
+    restart_at(h, true)
 }
 #[test]
 fn a_late_queued_deadline_leaves_an_earlier_task_with_the_original_question() {
@@ -1273,10 +1277,26 @@ fn a_gap_process_recovery_does_not_relog_our_own_queued_message() {
 
 #[test]
 fn a_gap_process_preserves_the_admitted_prefix_after_the_second_receipt() {
-    let mut h = admitted_prompt();
+    recovered_prefix(false)
+}
+
+#[test]
+fn a_gap_process_preserves_the_admitted_prefix_through_a_carry() {
+    recovered_prefix(true)
+}
+
+fn recovered_prefix(carry: bool) {
+    let h = admitted_prompt();
+    if carry {
+        h.agents.append_events("s1",vec![
+            serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}}),
+            serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"new","stopReason":"end_turn","status":"completed","carriedTo":{"turnId":"next","promptId":"queued","promptIds":["queued"]}}}),
+            serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"queued","turnId":"next","carried":{"fromTurnId":"new","promptIds":["queued"]}}})
+        ]);
+    }
     h.agents.append_events("s1",vec![
         update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"and the second half."}})),
-        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":if carry {"next"}else{"new"},"stopReason":"end_turn"}})
     ]);
     let mut h = restart_at(h, true);
     h.settle_posts();
@@ -1284,20 +1304,37 @@ fn a_gap_process_preserves_the_admitted_prefix_after_the_second_receipt() {
     // Host recovery adopts the old turn into memory and runs one
     // continuation (E23). Check what that model actually read, then
     // check the delivery of its own answer to the original question.
-    assert_eq!(logged(&h, "talk", JOINED).len(), 1);
+    // A carried turn has its own answer. Fragments of the same
+    // turn instead must be joined at their original whitespace.
+    let expected = if carry {
+        vec!["The first half", "and the second half."]
+    } else {
+        vec![JOINED]
+    };
+    let received: Vec<_> = h
+        .log()
+        .into_iter()
+        .filter(|(kind, text)| kind == "talk" && text.contains("half"))
+        .map(|(_, t)| t)
+        .collect();
+    assert_eq!(received, expected);
     let inner = h.agents.inner.lock().unwrap();
     assert_eq!(inner.prompts.len(), 1);
     let request = texts(&inner.prompts[0]).join("\n");
-    assert_eq!(
-        request.matches(JOINED).count(),
-        1,
-        "{}",
-        request
-            .lines()
-            .filter(|s| s.contains("half"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    );
+    let mut rest = request.as_str();
+    for part in expected {
+        assert_eq!(
+            request.matches(part).count(),
+            1,
+            "{}",
+            request
+                .lines()
+                .filter(|s| s.contains("half"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        rest = rest.split_once(part).expect("answer fragments in order").1;
+    }
     drop(inner);
     let owner = h.owner.lock().unwrap();
     let two = owner
@@ -1368,6 +1405,11 @@ fn a_gap_process_claude_agent_moves_by_task_id_across_restart() {
 }
 
 fn agent_moved(restart: bool, by_task: bool) {
+    let mut h = old_agent(restart, by_task);
+    check_report_cause(&mut h, "one", "two", Some("agent-old"));
+}
+
+fn old_agent(restart: bool, by_task: bool) -> Harness {
     let mut h = queued_reuse();
     h.agents.inner.lock().unwrap().conditional_busy = true;
     let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
@@ -1391,7 +1433,37 @@ fn agent_moved(restart: bool, by_task: bool) {
     } else {
         h.settle_posts();
     }
-    check_report_cause(&mut h, "one", "two", Some("agent-old"));
+    h
+}
+
+#[test]
+fn a_gap_process_notification_with_only_a_task_id_keeps_its_origin() {
+    let h = old_agent(true, true);
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"in","kind":"claude.system.task_notification","msg":{"task_id":"old","status":"completed"}}),
+        serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"subagent","status":"completed"}}})
+    ]);
+    let mut h = restart_at(h, false);
+    let caller = spawner(&h).for_turn_session("s1").unwrap();
+    let line = |target: &str| {
+        h.log()
+            .iter()
+            .enumerate()
+            .find(|(i, (_, s))| s == target && h.chat.logged_key(*i as u64).is_some())
+            .unwrap()
+            .0 as u64
+    };
+    let (one, two) = (line("one"), line("two"));
+    let (bad, good) = run(&mut h, move || {
+        (
+            caller.reply(two, "Wrong task."),
+            caller.reply(one, "Finished correctly."),
+        )
+    });
+    observed_bracket(&mut h, "s1", "ended", "NO_REPLY");
+    assert!(bad.is_err() && good.is_ok(), "bad={bad:?} good={good:?}");
+    reported(&mut h, "Finished correctly.");
+    assert_eq!(posted(&h, "Wrong task."), 0);
 }
 
 #[test]
@@ -1464,7 +1536,8 @@ fn followed_by_other(h: Harness) -> Harness {
     h.agents.append_events("s1",vec![
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}}),
         serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"another","turnId":"unrelated"}}),
-        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Unrelated draft."}}))
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Unrelated draft."}})),
+        serde_json::json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"foreign","request":{"options":[{"kind":"reject_once","optionId":"decline"}]}}})
     ]);
     let mut h = reopen(h, false);
     h.agents.inner.lock().unwrap().conditional_busy = false;
@@ -1514,6 +1587,11 @@ fn next_untouched(h: &mut Harness) {
         inner.ended
     );
     assert!(!inner.prompt_sessions.iter().any(|id| id == "s1"));
+    assert!(
+        inner.responses.is_empty(),
+        "denied a permission on another prompt: {:?}",
+        inner.responses
+    );
     drop(inner);
     assert_eq!(posted(h, "Unrelated draft."), 0);
     assert!(!h.log().iter().any(|(_, s)| s.contains("Unrelated draft.")));
@@ -1545,7 +1623,15 @@ fn a_gap_process_passive_recovery_never_interrupts_the_next_prompt() {
 
 #[test]
 fn a_gap_process_a_different_prompts_tool_cannot_reply_to_our_question() {
-    let mut h = process_before_next_start(true);
+    unrelated_report(process_before_next_start(true))
+}
+
+#[test]
+fn a_gap_process_a_foreign_task_cannot_reply_to_the_only_pending_question() {
+    unrelated_report(later_task_only())
+}
+
+fn unrelated_report(mut h: Harness) {
     let mut third = process_from("background", "running");
     third["msg"]["process"]["toolCallId"] = serde_json::json!("third");
     third["msg"]["process"]["taskId"] = serde_json::json!("b3");
@@ -1572,6 +1658,85 @@ fn a_gap_process_a_different_prompts_tool_cannot_reply_to_our_question() {
         caller.reply(line, "Unrelated background reply.")
     });
     assert!(sent.is_err(), "{sent:?}");
-    observed_bracket(&mut h, "s1", "ended", "NO_REPLY");
+    observed_bracket(&mut h, "s1", "ended", "Unrelated final report.");
+    h.settle_posts();
     assert_eq!(posted(&h, "Unrelated background reply."), 0);
+    assert_eq!(posted(&h, "Unrelated final report."), 0);
+}
+
+#[test]
+fn a_gap_process_stopping_the_new_turn_keeps_the_older_task_followed() {
+    let mut h = reopen(admitted_prompt(), false);
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.conditional_busy = true;
+        inner.retained_work = true;
+    }
+    h.connect();
+    let (reply, _) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    let deadline = std::time::Instant::now() + WAIT;
+    while !h.brain.state().moved_reports.contains_key("s1") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "stopped foreground left no report reader"
+        );
+        tick(&mut h);
+    }
+    check_report_cause(&mut h, "one", "two", Some("build"));
+}
+
+#[test]
+fn a_gap_process_foreign_approval_must_not_keep_the_reader_retrying() {
+    let h = later_task_only();
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"another","turnId":"unrelated"}}),
+        serde_json::json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"not-ours","request":{"options":[{"kind":"reject_once","optionId":"decline"}]}}})
+    ]);
+    let last = h.agents.inner.lock().unwrap().events["s1"]
+        .last()
+        .unwrap()
+        .seq;
+    let mut h = restart_at(h, false);
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let reader = serde_json::to_value(&h.brain.state().moved_reports["s1"]).unwrap();
+        if reader["after"].as_u64().is_some_and(|at| at >= last) {
+            assert!(
+                reader["asks_after"].is_null(),
+                "foreign permission retained: {reader}"
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "follow cursor did not pass foreign request {reader}"
+        );
+        tick(&mut h);
+    }
+    assert!(h.agents.inner.lock().unwrap().responses.is_empty());
+}
+
+#[test]
+fn a_gap_process_an_unidentified_live_turn_cannot_claim_the_lone_task() {
+    let mut h = later_task_only();
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"another","turnId":"unrelated"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"unrelated"}})
+    ]);
+    observed_bracket(&mut h, "s1", "started", "Other report");
+    let line = h
+        .log()
+        .iter()
+        .enumerate()
+        .find(|(i, (_, s))| s == "two" && h.chat.logged_key(*i as u64).is_some())
+        .unwrap()
+        .0 as u64;
+    let caller = spawner(&h).for_turn_session("s1").unwrap();
+    let sent = run(&mut h, move || caller.reply(line, "Unidentified report."));
+    assert!(sent.is_err(), "{sent:?}");
+    observed_bracket(&mut h, "s1", "ended", "Unidentified completion.");
+    h.settle_posts();
+    assert_eq!(posted(&h, "Unidentified report."), 0);
+    assert_eq!(posted(&h, "Unidentified completion."), 0);
 }

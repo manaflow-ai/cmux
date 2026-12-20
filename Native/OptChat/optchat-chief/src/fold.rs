@@ -339,6 +339,8 @@ impl TurnFold {
     ) {
         self.pi = prior.pi;
         self.routes = prior.routes;
+        self.scope = prior.scope;
+        self.agents = prior.agents;
         if reply {
             self.talk = prior.talk;
             self.talk_message = prior.talk_message;
@@ -572,6 +574,12 @@ impl TurnFold {
                 _ => {}
             }
         }
+    }
+
+    /// A different prompt owns this card. Advance without recording an
+    /// open request or rewinding a previously published report.
+    pub(crate) fn skip_foreign_ask(&mut self, seq: u64) {
+        self.last_seq = self.last_seq.max(seq);
     }
 
     pub(crate) fn latest_ask(&self) -> Option<u64> {

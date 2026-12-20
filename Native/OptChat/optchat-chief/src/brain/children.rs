@@ -183,6 +183,14 @@ impl Brain {
                     return;
                 }
                 if self.follows(&session_id) {
+                    // Permission events carry no prompt id. Replay the same
+                    // journal boundary as the report before answering one.
+                    if let Some(r) = self.state.moved_reports.get(&session_id)
+                        && r.earlier.is_some()
+                    {
+                        self.check_moved(&session_id, r.after);
+                        return;
+                    }
                     // Already owned. No info round trip is needed, and a
                     // transient lookup failure must not swallow this notice.
                     self.refuse_missed_asks(&session_id, vec![(permission_id, seq, request)]);
@@ -621,11 +629,21 @@ impl Brain {
             // agent after our own prompt has ended. Verify its exact
             // journal boundary without requesting an interruption.
             let queued = self.state.pending_reuse.get(&orphan.session).cloned();
-            let earlier = self
+            // A worker can lose the pending answer after its old reader
+            // has already been handed off. That boundary still owns Stop.
+            let saved_scope = self
                 .state
                 .earlier_work
                 .get(&orphan.session)
-                .map(|s| s.admitted_at);
+                .or_else(|| {
+                    self.state
+                        .moved_reports
+                        .get(&orphan.session)?
+                        .earlier
+                        .as_ref()
+                })
+                .map(|s| (s.admitted_at, s.prompt.clone()));
+            let earlier = saved_scope.as_ref().map(|s| s.0);
             let passive = !force && was_running && (queued.is_some() || earlier.is_some());
             let still_runs = match status {
                 Ok(Some(s)) if pending || passive || (busy(s) && force) => {
@@ -740,12 +758,7 @@ impl Brain {
                 // Progress can commit the new prompt before a crash.
                 // Its receipt retires the pending prompt, while a moved
                 // command still needs the older process cursor.
-                .or_else(|| {
-                    self.state
-                        .earlier_work
-                        .get(&orphan.session)
-                        .map(|saved| saved.admitted_at)
-                });
+                .or(earlier);
             let mut from_journal = None;
             let adoption = match (stop, admission) {
                 (Err(e), _) if !e.contains("no session matches") => Err((e, None)),
@@ -765,12 +778,7 @@ impl Brain {
                                 .pending_reuse
                                 .get(&orphan.session)
                                 .map(|(id, _)| id.as_str())
-                                .or_else(|| {
-                                    self.state
-                                        .earlier_work
-                                        .get(&orphan.session)
-                                        .map(|s| s.prompt.as_str())
-                                }),
+                                .or_else(|| saved_scope.as_ref().map(|(_, id)| id.as_str())),
                             following: existing,
                             admitted_at,
                         },

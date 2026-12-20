@@ -52,6 +52,10 @@ pub struct Reports {
     /// tool and bracket. The journal cursor still precedes the bracket.
     #[serde(skip)]
     live_owned: Option<(u64, String)>,
+    /// A cause-less start with an unobserved gap cannot borrow the
+    /// last prompt's recipient. Journal catch-up can prove continuity.
+    #[serde(skip)]
+    live_contiguous: Option<u64>,
     #[serde(default)]
     scope: crate::fold::PromptScope,
     #[serde(default)]
@@ -231,6 +235,67 @@ impl Reports {
                 && !summary.contains("may be interim"))
         {
             self.notified.insert(tool.to_owned());
+        }
+    }
+
+    // Claude can identify the task on the notification alone. Never
+    // guess which of several completed tasks supplied this report.
+    fn origin<'a>(
+        start: &'a serde_json::Map<String, Value>,
+        notified: &'a BTreeSet<String>,
+    ) -> Option<&'a str> {
+        start
+            .get("cause")
+            .and_then(|v| v.get("origin"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .or_else(|| {
+                if notified.len() == 1
+                    && start.get("trigger").and_then(Value::as_str) == Some("task_notification")
+                {
+                    notified.first().map(String::as_str)
+                } else {
+                    None
+                }
+            })
+    }
+
+    fn foreign_turn(&self) -> bool {
+        self.earlier
+            .as_ref()
+            .is_some_and(|old| self.scope.root.is_some_and(|root| root > old.admitted_at))
+    }
+
+    fn known_tool(&self, id: &str, seq: u64) -> bool {
+        self.earlier
+            .as_ref()
+            .is_some_and(|old| old.tools.contains(id))
+            || self.owned_tools.contains(id)
+            || self
+                .live_owned
+                .as_ref()
+                .is_some_and(|(at, tool)| *at == seq && tool == id)
+    }
+
+    fn foreign_report(
+        &self,
+        seq: u64,
+        start: &serde_json::Map<String, Value>,
+        notified: &BTreeSet<String>,
+    ) -> bool {
+        if self
+            .earlier
+            .as_ref()
+            .is_none_or(|old| seq < old.admitted_at)
+        {
+            return false;
+        }
+        match Self::origin(start, notified) {
+            Some(tool) => !self.known_tool(tool, seq),
+            None => {
+                self.foreign_turn()
+                    && (notified.is_empty() || notified.iter().any(|id| !self.known_tool(id, seq)))
+            }
         }
     }
 
@@ -449,26 +514,20 @@ impl Brain {
                 // without a cause is not evidence that the newer one won.
                 let earlier = if start < old.admitted_at {
                     true
-                } else if old.tools.is_empty() {
-                    false
-                } else {
-                    let (_, tool) = r
-                        .live_origin
-                        .as_ref()
-                        .filter(|(at, tool)| *at == start && !tool.is_empty())
-                        .ok_or_else(denied)?;
-                    if !old.tools.contains(tool)
-                        && !r.owned_tools.contains(tool)
-                        && !r
-                            .live_owned
-                            .as_ref()
-                            .is_some_and(|(at, id)| *at == start && id == tool)
-                    {
-                        // An unknown id is never authority to answer
-                        // the later request on this shared session.
+                } else if let Some((_, tool)) =
+                    r.live_origin.as_ref().filter(|(at, _)| *at == start)
+                {
+                    if !r.known_tool(tool, start) {
                         return Err(denied());
                     }
                     old.tools.contains(tool)
+                } else if old.tools.is_empty()
+                    && !r.foreign_turn()
+                    && (start == r.after.saturating_add(1) || r.live_contiguous == Some(start))
+                {
+                    false
+                } else {
+                    return Err(denied());
                 };
                 if earlier {
                     route.answers.clone_from(&old.answers);
@@ -591,9 +650,21 @@ impl Brain {
                 if seq >= *at
                     && let Some(r) = self.state.moved_reports.get_mut(session)
                 {
-                    r.live_origin = origin.map(|tool| (seq, tool));
+                    if let Some(tool) = origin {
+                        r.live_origin = Some((seq, tool));
+                    } else if r.live_origin.as_ref().is_none_or(|(at, _)| *at != seq) {
+                        r.live_origin = None;
+                    }
                 }
                 *at = (*at).max(seq);
+                if let Some(r) = self.state.moved_reports.get(session)
+                    && r.earlier.is_some()
+                    && r.live_origin.is_none()
+                    && r.live_contiguous != Some(seq)
+                    && seq > r.after.saturating_add(1)
+                {
+                    self.check_moved(session, r.after);
+                }
             }
             return;
         }
@@ -831,9 +902,25 @@ impl Brain {
             }
             return;
         }
-        let mut started = None;
+        let mut started: Option<(&serde_json::Map<String, Value>, u64, BTreeSet<String>)> = None;
         let mut current = self.state.moved_reports.get(session).cloned();
         for event in events.iter().filter(|e| e.valid) {
+            if event.dir == "mux"
+                && matches!(
+                    event.kind.as_str(),
+                    "permission_request" | "permission_reissued"
+                )
+                && let Some(r) = current.as_ref()
+                && started.as_ref().map_or_else(
+                    || r.foreign_turn(),
+                    |(start, seq, notified)| r.foreign_report(*seq, start, notified),
+                )
+            {
+                // Do not retain the foreign card as our retry cursor:
+                // its owner could answer it much later, or never.
+                fold.skip_foreign_ask(event.seq);
+                continue;
+            }
             if event.seq <= after {
                 // A parked permission cursor can predate the published
                 // transcript. Do not replay a process or post a reply.
@@ -905,6 +992,7 @@ impl Brain {
                     .earlier
                     .as_ref()
                     .is_some_and(|old| seq <= old.delivered_through);
+                stopped |= r.foreign_report(seq, start, &notified);
                 r.result(start, notified);
                 r.after = after;
                 r.asks_after = fold.asks_after();
@@ -958,7 +1046,7 @@ impl Brain {
         }
         // A reconnect can miss a start. A stopped bracket is still
         // busy until its end arrives. Do not replace a newer live event.
-        if caught_up && let Some((start, seq, _)) = &started {
+        if caught_up && let Some((start, seq, notified)) = &started {
             let at = self.background_live.entry(session.to_owned()).or_default();
             // The clone is committed only after the full bracket.
             // Restore authority on the live reader, leaving its cursor
@@ -966,11 +1054,11 @@ impl Brain {
             if *seq >= *at
                 && let Some(r) = self.state.moved_reports.get_mut(session)
             {
-                r.live_origin = start
-                    .get("cause")
-                    .and_then(|v| v.get("origin"))
-                    .and_then(Value::as_str)
-                    .map(|tool| (*seq, tool.to_owned()));
+                r.live_origin =
+                    Reports::origin(start, notified).map(|tool| (*seq, tool.to_owned()));
+                r.live_contiguous = current.as_ref().and_then(|reports| {
+                    (!reports.foreign_report(*seq, start, notified)).then_some(*seq)
+                });
                 r.live_owned = r.live_origin.clone().filter(|(_, tool)| {
                     current
                         .as_ref()

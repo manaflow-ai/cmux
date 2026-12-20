@@ -787,9 +787,22 @@ fn recover(
             Ok(Retirement::Closed) => {}
             Ok(Retirement::Busy) => return Ok(Adoption::Running),
             Ok(Retirement::Retained) => {
-                // The foreground is idle, but the host still owns
-                // work (or an unpersisted transcript). Leave it intact.
                 publish_saved(chat, &orphan.session, Some(revision))?;
+                // Stop applied to the admitted foreground only. Keep
+                // the original reader for a process that outlives it.
+                if replay_scope.admitted_at.is_some() {
+                    let moved = chat
+                        .state(&crate::state::moved_key(&orphan.session))
+                        .map_err(|e| e.to_string())?
+                        .map(|s| s.parse::<u64>().map_err(|e| e.to_string()))
+                        .transpose()?;
+                    if let Some(after) = following.into_iter().chain(moved).min() {
+                        return Ok(Adoption::Done(Some(Follow {
+                            after,
+                            ordinary: false,
+                        })));
+                    }
+                }
                 return Ok(Adoption::Deferred);
             }
             Err(e) if e == crate::acpmux::NO_CONDITIONAL_CLOSE => {
