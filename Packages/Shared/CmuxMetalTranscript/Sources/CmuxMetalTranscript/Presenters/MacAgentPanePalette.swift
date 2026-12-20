@@ -7,6 +7,7 @@ enum MacColor: UInt8, CaseIterable {
     case text = 64, muted, activity, inlineCodeBackground, card, cardRing, codeText, codeActions, bubble, link
     case rule, strongRule, tableRule, diffAddLine, diffDeleteLine, diffAddText, diffDeleteText, diffAddCount, diffDeleteCount
     case failure, comment, string, constant, keyword, function, type, tag, imageOutline
+    case editCard, editCardRing, editBox, editAdd, editDelete
 
     var index: ColorIndex { rawValue }
 }
@@ -14,7 +15,7 @@ enum MacColor: UInt8, CaseIterable {
 enum MacAgentPanePalette {
     static func palette(dark: Bool) -> TranscriptPalette {
         let page = dark ? RGBA(hex: 0x1E1E1E) : RGBA(hex: 0xFEFFFF)
-        var colors = [RGBA](repeating: RGBA(1, 0, 1), count: Int(MacColor.imageOutline.rawValue) + 1)
+        var colors = [RGBA](repeating: RGBA(1, 0, 1), count: Int(MacColor.editDelete.rawValue) + 1)
         colors[Int(ColorRole.background.rawValue)] = page
         colors[Int(ColorRole.selection.rawValue)] = RGBA(hex: 0x0869CB, alpha: 0.3)
         colors[Int(ColorRole.scrollIndicator.rawValue)] = dark ? RGBA(1, 1, 1, 0.38) : RGBA(0, 0, 0, 0.38)
@@ -26,6 +27,7 @@ enum MacAgentPanePalette {
             .diffAddText: 0x33A945, .diffDeleteText: 0xDD7B75, .diffAddCount: 0x47DB5D, .diffDeleteCount: 0xFF6F67,
             .failure: 0xFF5F56, .comment: 0x979797, .string: 0x33A945, .constant: 0xCDAC08, .keyword: 0xB882D3,
             .function: 0x5799DC, .type: 0x479EC2, .tag: 0xDD7B75, .imageOutline: 0x3A3A3A,
+            .editCard: 0x2A2A2A, .editCardRing: 0x434243, .editBox: 0x3F3F3F, .editAdd: 0x47B258, .editDelete: 0xE08882,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
             .cardRing: 0xE5E6E6, .codeText: 0x191A1A, .codeActions: 0x383838, .bubble: 0xDADBDB, .link: 0x0A66D7,
@@ -33,6 +35,7 @@ enum MacAgentPanePalette {
             .diffAddText: 0x1E832E, .diffDeleteText: 0xCC372E, .diffAddCount: 0x1B7429, .diffDeleteCount: 0xBC332B,
             .failure: 0xD13930, .comment: 0x464646, .string: 0x1E832E, .constant: 0x877205, .keyword: 0x9647BF,
             .function: 0x0869CB, .type: 0x377B97, .tag: 0xCC372E, .imageOutline: 0xE0E1E1,
+            .editCard: 0xF5F6F6, .editCardRing: 0xDFE0E0, .editBox: 0xE4E5E5, .editAdd: 0x1B752A, .editDelete: 0xB83129,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
         return TranscriptPalette(colors: colors, background: page)

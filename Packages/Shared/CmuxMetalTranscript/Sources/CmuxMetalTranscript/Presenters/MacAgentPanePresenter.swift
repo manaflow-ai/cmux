@@ -98,6 +98,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         switch block.kind {
         case .toolHeader where item.text.isEmpty && item.title.hasPrefix("Worked for "):
             return foldRow(item, top: top, col: col, context: context)
+        case .toolHeader where item.kind == .diff && detail == .normal && item.title.hasPrefix("Edited "):
+            return editCard(item, top: top, col: col, context: context)
         case .toolHeader: return toolRow(item, top: top, col: col, context: context)
         case .toolLine, .toolMore: return detail == .normal ? Self.empty : outputLine(block, item: item, col: col, context: context)
         case .diffLine: return detail == .normal ? Self.empty : diffLine(block, item: item, col: col, context: context)
@@ -199,13 +201,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                 var markerEnd = start
                 while markerEnd < range.upperBound, bytes[markerEnd] != 32 { markerEnd += 1 }
                 // A nested list sits inside its parent's <li>: no gap between the parent and its first child.
-                var next = range.upperBound
-                if next < bytes.count, bytes[next] == 10 { next += 1 }
-                var nextText = next
-                while nextText < bytes.count, bytes[nextText] == 32 || bytes[nextText] == 9 { nextText += 1 }
-                if nextText - next > start - range.lowerBound, nextText < bytes.count,
-                   [UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+")].contains(bytes[nextText])
-                    || (48...57).contains(bytes[nextText]) { gap = 0 }
+                if block.flags.contains(.opensList) { gap = 0 }
                 let depth = CGFloat(block.meta)
                 left += 28 * (depth + 1)
                 width -= 28 * (depth + 1)
@@ -282,8 +278,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                                                   lineHeight: prose).maxLineWidth))
         }
         let bubbleLeft = col.right - textWidth - 32
-        // 7.5 above and 7.25 below a 22.75 line: the React bubble's 37.5 px for one line (measured at 2x).
-        let padTop: CGFloat = first ? 7.5 : 0
+        // 10 above and below a 22.75 line: the React bubble's 43 px for one line (measured at 2x).
+        let padTop: CGFloat = first ? 10 : 0
         var builder = DisplayBuilder()
         item.text.withUnsafeBufferPointer { bytes in
             let range = Int(block.start)..<min(Int(block.end), bytes.count)
@@ -293,7 +289,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                            width: textWidth + 1, lineHeight: prose, inlineCode: inlineCodeStyle)
         // A blank line between blocks of the prompt's text (pre-wrap); none between lines of one list or fence.
         let joined = block.kind == .codeLine || block.kind == .listItem || block.kind == .table
-        let bottom = text.bottom + (last ? 7.25 : (joined ? 0 : 22.75))
+        let bottom = text.bottom + (last ? 10 : (joined ? 0 : 22.75))
         let corners: UInt8 = (first ? 3 : 0) | (last ? 12 : 0)
         let bubble = PlacedRect(rect: CGRect(x: bubbleLeft, y: top, width: textWidth + 32, height: bottom - top),
                                 color: MacColor.bubble.index, radius: corners == 0 ? 0 : 12, corners: corners)
@@ -335,7 +331,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             icons.append(PlacedIcon(rect: CGRect(x: col.left + 22, y: top + 14.75, width: 16, height: 16),
                                     name: "chevron.left.forwardslash.chevron.right", color: MacColor.codeText.index))
             icons.append(PlacedIcon(rect: CGRect(x: col.right - 18 - 21, y: top + 14.75, width: 16, height: 16),
-                                    name: "doc.on.doc", color: MacColor.codeActions.index))
+                                    name: "square.on.square", color: MacColor.codeActions.index))
             icons.append(PlacedIcon(rect: CGRect(x: col.right - 18 - 21 - 34, y: top + 14.75, width: 16, height: 16),
                                     name: "text.word.spacing", color: MacColor.codeActions.index))
         }
@@ -365,12 +361,12 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
 
     /// A finished turn's fold (the Mac mapping's `Worked for Ns` row, `.acpmux-turnSummary`): 14 px muted text at the
     /// prose edge, a chevron when it hides tool work, and a 1 px rule 28.5 px below the line's top across the column
-    /// (measured off the React pane at 2x). Its height stops at 20 so the reply below lands 36 px under it.
+    /// (measured off the React pane at 2x). Its height stops at 19 so the reply below lands 35 px under it.
     private func foldRow(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         var builder = DisplayBuilder()
         builder.append(item.title, font: body, color: MacColor.muted.index)
-        // 7 more than the 32 under a prompt: the React row's own top padding (measured: 39 from the bubble).
-        let top = top + (context.previous?.role == .user ? 7 : 0)
+        // 4 more than the 32 under a prompt: the React row's own top padding (measured: 36 from the bubble).
+        let top = top + (context.previous?.role == .user ? 4 : 0)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft, top: top,
                                            width: col.proseWidth, lineHeight: prose, wrap: false)
         let icons = item.status == .completed
@@ -379,7 +375,48 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             : []
         let rule = PlacedRect(rect: CGRect(x: col.proseLeft, y: top + 28.5, width: col.right - col.proseLeft, height: 1),
                               color: MacColor.rule.index)
-        return finish(text, height: top + 20, rects: [rule], icons: icons)
+        return finish(text, height: top + 19, rects: [rule], icons: icons)
+    }
+
+    /// A finished turn's edited file (the Mac mapping's `Edited <file>` card, measured off the React pane at 2x): 64 px
+    /// across the column, 16 under the reply, fill and 1 px ring at radius 10; a 40 px icon box 12 in; the title and
+    /// the line counts beside it; Undo and a chevron at the right.
+    private func editCard(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let outer = CGRect(x: col.left, y: top, width: col.right - col.left, height: 64)
+        var rects = [PlacedRect(rect: outer, color: MacColor.editCardRing.index, radius: 10),
+                     PlacedRect(rect: outer.insetBy(dx: 1, dy: 1), color: MacColor.editCard.index, radius: 9)]
+        let box = CGRect(x: col.left + 11.5, y: top + 12, width: 40, height: 40)
+        rects.append(PlacedRect(rect: box, color: MacColor.editBox.index, radius: 8))
+        var added = 0, removed = 0
+        for line in item.text.split(separator: 10) {
+            if line.starts(with: [43, 43, 43]) || line.starts(with: [45, 45, 45]) { continue }
+            if line.first == 43 { added += 1 } else if line.first == 45 { removed += 1 }
+        }
+        var title = DisplayBuilder()
+        title.append(item.title, font: body, color: MacColor.text.index)
+        var text = TextLayoutEngine.layout(title, fonts: context.fonts, left: box.maxX + 12.5, top: top + 11.5,
+                                           width: col.right - box.maxX - 120, lineHeight: .fixed(20), wrap: false)
+        var counts = DisplayBuilder()
+        counts.append("+\(added)", font: body, color: MacColor.editAdd.index)
+        counts.append(" -\(removed)", font: body, color: MacColor.editDelete.index)
+        let countLine = TextLayoutEngine.layout(counts, fonts: context.fonts, left: box.maxX + 12.5, top: top + 33,
+                                                width: 200, lineHeight: .fixed(20), wrap: false)
+        var undo = DisplayBuilder()
+        undo.append("Undo", font: bodyBold, color: MacColor.text.index)
+        let undoWidth = TextLayoutEngine.layout(undo, fonts: context.fonts, left: 0, top: 0, width: 200,
+                                                lineHeight: .fixed(20), wrap: false).maxLineWidth
+        let undoLine = TextLayoutEngine.layout(undo, fonts: context.fonts, left: col.right - 72.5 - undoWidth, top: top + 22,
+                                               width: 200, lineHeight: .fixed(20), wrap: false)
+        text.glyphs += countLine.glyphs + undoLine.glyphs
+        let icons = [
+            PlacedIcon(rect: CGRect(x: box.minX + 12, y: box.minY + 11, width: 16, height: 18), name: "plusminus",
+                       color: MacColor.muted.index),
+            PlacedIcon(rect: CGRect(x: col.right - 65.5, y: top + 27, width: 10, height: 10), name: "arrow.uturn.backward",
+                       color: MacColor.text.index),
+            PlacedIcon(rect: CGRect(x: col.right - 27.5, y: top + 27, width: 10, height: 10), name: "chevron.down",
+                       color: MacColor.muted.index),
+        ]
+        return finish(text, height: top + 64, rects: rects, icons: icons)
     }
 
     /// An opened tool's output (cc:5136-5152): a card, 12/18 SF Mono in the muted color, 12 px in.
