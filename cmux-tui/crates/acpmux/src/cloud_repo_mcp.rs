@@ -240,6 +240,7 @@ async fn run_cli_with(
     request: Value,
 ) -> Result<Value, String> {
     let mut command = tokio::process::Command::new(binary);
+    crate::tool_env::child(&mut command);
     command.kill_on_drop(true).arg("--json");
     if let Some(socket) = socket {
         command.arg("--socket").arg(socket);
