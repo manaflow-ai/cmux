@@ -923,7 +923,7 @@ fn a_pi_terminal_failure_survives_another_refusal_and_an_unrelated_reply() {
             owner
                 .messages
                 .iter()
-                .filter(|m| m.client_msg_id == "no-reply-msg_1")
+                .filter(|m| m.client_msg_id == "delivery-pi-result-s1")
                 .count(),
             1
         );
@@ -936,4 +936,69 @@ fn a_pi_terminal_failure_survives_another_refusal_and_an_unrelated_reply() {
         );
         assert!(h.brain.awaiting_replies().is_empty());
     }
+}
+
+#[test]
+fn a_refused_group_uses_one_identical_retry_with_staggered_deadlines() {
+    use cmux_conversation::Op;
+    use optchat_chief::state::Awaiting;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        messages: vec![
+            message(1, "user_local", "watchdog"),
+            message(2, "user_local", "steer"),
+        ],
+        ..Default::default()
+    }));
+    let item = |seq, tries, due| Awaiting {
+        id: format!("msg_{seq}"),
+        seq,
+        since_ms: 1,
+        tries,
+        due_ms: Some(due),
+        final_notice: Some("the turn stopped".into()),
+        notice_key: Some("held-pair".into()),
+        ..Default::default()
+    };
+    StateFile::new(&dir.path().join("host.json"))
+        .save(&HostState {
+            conversation: Some(CONV.into()),
+            logged_seq: 2,
+            awaiting: vec![item(1, 1, 30000), item(2, 0, 5000)],
+            ..Default::default()
+        })
+        .unwrap();
+    let mut h = Harness::in_dir(dir, default_script(), owner);
+    h.connect();
+    h.settle();
+    h.brain.fire_reply_checks_at(5000);
+    h.settle_posts();
+    assert!(
+        h.brain.awaiting_replies().is_empty(),
+        "{:?}",
+        h.brain.awaiting_replies()
+    );
+    h.brain.fire_reply_checks_at(30000);
+    h.settle_posts();
+    let records = h.owner.lock().unwrap();
+    let ops = records
+        .ops
+        .iter()
+        .filter(|(key, _)| key == "delivery-held-pair")
+        .collect::<Vec<_>>();
+    assert_eq!(ops.len(), 1);
+    let Op::MessageSend {
+        client_msg_id,
+        answers,
+        reply_to,
+        ..
+    } = &ops[0].1
+    else {
+        panic!("expected a send")
+    };
+    assert_eq!(client_msg_id, &ops[0].0);
+    assert_eq!(answers, &["msg_1", "msg_2"]);
+    assert_eq!(reply_to.as_ref().unwrap().message_id, "msg_1");
+    assert!(h.agents.inner.lock().unwrap().prompt_sessions.is_empty());
 }

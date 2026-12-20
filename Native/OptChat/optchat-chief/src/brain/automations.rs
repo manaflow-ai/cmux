@@ -285,3 +285,78 @@ fn schedule(automation: &mut Automation, now: u64) {
 pub(super) fn is_automation_note(item: &super::Queued) -> bool {
     item.source == Source::Note && item.text.starts_with("[automation au")
 }
+
+impl Brain {
+    /// Leave a diagnostic for each failure, but avoid repeating one outage in
+    /// Home on every tick. A person's own failure is always shown. Never
+    /// coalesce partially completed work, adopted results or mixed batches.
+    pub(super) fn setup_notice(
+        &mut self,
+        key: &str,
+        outcome: &crate::turn::TurnOutcome,
+        skip: bool,
+    ) -> Option<String> {
+        let turn = self.state.turn.as_ref().filter(|t| t.key == key)?;
+        if outcome.cancelled || outcome.orphan.is_some() {
+            return None;
+        }
+        if self.turn_from_automation && outcome.error.is_none() && !outcome.unstarted {
+            // Completing a tool can set no_replay. That is still a successful
+            // connection, so a subsequent outage should warn again.
+            self.state.automation_routing_failures = 0;
+        }
+        if skip || outcome.no_replay {
+            return None;
+        }
+        let error = outcome.error.as_deref()?;
+        if outcome.stats.tools != 0
+            || outcome
+                .reply
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+        {
+            return None;
+        }
+        // A policy mismatch is final. Do not propose granting an agent
+        // owner permissions or retrying its request through a new session.
+        if self.turn_ask
+            && let Some((harness, _)) = error
+                .strip_prefix("session/new: Harness ")
+                .and_then(|s| s.split_once(" cannot ask before tools,"))
+            && !harness.is_empty()
+            && harness.len() <= 64
+            && harness
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        {
+            return Some(format!(
+                "I couldn’t respond because {harness} can’t request tool approval for this message. Choose a harness that supports tool approval to handle restricted messages."
+            ));
+        }
+        if !self.scheduled_only
+            || turn.conversation.is_none()
+            || turn.conversation != self.state.conversation
+            || !turn.answers.is_empty()
+            || !self.state.awaiting.is_empty()
+            || !self.queue.is_empty()
+        {
+            return None;
+        }
+        if error != "workspace routing discovery failed" {
+            self.state.automation_routing_failures = 0;
+            return None;
+        }
+        let count = self.state.automation_routing_failures.saturating_add(1);
+        self.state.automation_routing_failures = count;
+        (self.log)(&format!(
+            "scheduled turn {key} failed ({count} in a row): {error}"
+        ));
+        Some(if count == 1 {
+            format!(
+                "A scheduled check couldn’t run ({error}). I’ll try again on the next scheduled run and keep repeated errors in the log."
+            )
+        } else {
+            String::new()
+        })
+    }
+}

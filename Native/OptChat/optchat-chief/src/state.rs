@@ -219,6 +219,10 @@ pub struct HostState {
     /// or turn. Explicit Continue alone reopens them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_reply: Option<StoppedReply>,
+    /// Consecutive pre-tool routing failures on scheduled runs in this Home.
+    /// Committed with the first notice so a restart cannot flood the chat.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub automation_routing_failures: u64,
     /// The outcome ledger (brain/outcome_ledger.rs): finished subagents whose
     /// outcome no Chief post has told the person yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

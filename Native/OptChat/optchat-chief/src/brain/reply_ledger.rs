@@ -281,8 +281,23 @@ impl Brain {
         let waits = self.reply_waits.clone();
         let mut retry: Vec<Awaiting> = Vec::new();
         let mut failed: Vec<Awaiting> = Vec::new();
+        // The owner fingerprints the whole operation, including its
+        // reply target and every answer id. A fresh message can share
+        // a refused post with an older retry whose deadline is later.
+        // The earliest deadline owns the entire post, in ledger order.
+        let due_groups: std::collections::HashSet<_> = self
+            .state
+            .awaiting
+            .iter()
+            .filter(|a| a.final_notice.is_some() && a.due_ms.is_some_and(|d| d <= now))
+            .filter_map(|a| a.notice_key.clone())
+            .collect();
         for a in self.state.awaiting.iter_mut() {
-            if a.due_ms.is_none_or(|d| d > now) {
+            let group_due = a.final_notice.is_some()
+                && a.notice_key
+                    .as_ref()
+                    .is_some_and(|k| due_groups.contains(k));
+            if !group_due && a.due_ms.is_none_or(|d| d > now) {
                 continue;
             }
             // An adopted command still owns this request. Do not

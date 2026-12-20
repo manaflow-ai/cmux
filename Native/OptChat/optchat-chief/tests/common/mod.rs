@@ -451,7 +451,17 @@ impl ConversationPort for FakeDaemon {
                     .insert("agent_mux".into(), *seq);
                 Ok(None)
             }
-            Op::MessageSend { parts, .. } => {
+            Op::MessageSend {
+                parts,
+                client_msg_id,
+                ..
+            } => {
+                // The production conversation reducer checks the identity
+                // even when this harness synthesizes the resulting message.
+                assert_eq!(
+                    key, client_msg_id,
+                    "owner would reject invalid_client_msg_id"
+                );
                 if let Some(Some(reason)) = owner.rejects.pop_front() {
                     return Err(OpError::Rejected(reason));
                 }

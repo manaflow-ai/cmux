@@ -348,6 +348,14 @@ fn a_reply_whose_card_the_owner_refuses_goes_again_as_its_text() {
         "a new key: the refused one is spent"
     );
     let records = h.owner.lock().unwrap();
+    for (key, op) in &records.ops {
+        if let Op::MessageSend { client_msg_id, .. } = op {
+            assert_eq!(
+                client_msg_id, key,
+                "the owner validates both ids before accepting a send"
+            );
+        }
+    }
     let ids: Vec<_> = records
         .ops
         .iter()

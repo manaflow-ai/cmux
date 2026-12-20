@@ -1242,6 +1242,8 @@ pub struct Brain {
     /// spawns never fires an `agent_done` automation, so one cannot start
     /// itself again and again.
     turn_from_automation: bool,
+    /// A scheduled run with no other source, including mid-turn messages.
+    scheduled_only: bool,
     /// The last turn was an ask turn: a tool call of it that reaches the
     /// host after it ended is still held to its rules (`turn_gate`) until
     /// the next turn starts.
@@ -1491,6 +1493,7 @@ impl Brain {
             chief,
             turn_ask: false,
             turn_from_automation: false,
+            scheduled_only: false,
             last_turn_ask: false,
             turn_relay: None,
             turn_denied: Vec::new(),

@@ -1159,6 +1159,31 @@ fn deliver_from_agent(h: &mut Harness, sender: &str, text: &str) {
 }
 
 #[test]
+fn unsupported_restricted_turns_explain_the_policy_and_leave_the_next_person_in_control() {
+    let mut h = harness(None, false, default_script());
+    h.agents.inner.lock().unwrap().session_errors_once.push_back(
+        "session/new: Harness pi cannot ask before tools, so a chat on it runs only under permission policy approve-all, and this one's is ask: only you can set its policy to approve-all".to_owned()
+    );
+    deliver_from_agent(&mut h, "lane-a", "report");
+    h.settle_posts();
+    let sends = h.owner.lock().unwrap().sends();
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    let text = &sends[0].1;
+    assert!(
+        text.contains("pi")
+            && text.contains("tool approval")
+            && !text.contains("approve-all")
+            && !text.contains("turn failed"),
+        "{text}"
+    );
+    assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+    deliver(&mut h, false, "My own request");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert_eq!(policy(&h, 0), "approve-all");
+}
+
+#[test]
 fn another_agents_message_through_the_cli_is_that_agents_and_takes_the_ask_floor() {
     // Gap 1 (chief-acpmux-gaps.md): a lane's `cmux chief -p` posts as the
     // owner, so it ran under the owner's approve-all and read as the owner.

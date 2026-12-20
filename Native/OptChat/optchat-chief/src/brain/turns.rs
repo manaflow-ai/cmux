@@ -394,6 +394,8 @@ impl Brain {
             self.queue.drain(..).partition(|q| q.conversation == side);
         self.queue.extend(rest);
         self.turn_from_automation = items.iter().any(super::automations::is_automation_note);
+        self.scheduled_only =
+            self.turn_from_automation && items.iter().all(super::automations::is_automation_note);
         // The messages, their bookkeeping (floors, children) and the pending
         // turn commit together: a crash leaves all of it or none of it, so a
         // restart never logs a message twice and never loses one.
@@ -1117,6 +1119,7 @@ impl Brain {
     /// Stop preserves these inputs for Continue without starting image work.
     pub(super) fn record_turn_input(&mut self, items: &[Queued]) -> bool {
         self.taint_approval(items);
+        self.scheduled_only &= items.iter().all(super::automations::is_automation_note);
         if items.iter().any(super::automations::is_automation_note) {
             self.turn_from_automation = true;
         }
@@ -1872,7 +1875,14 @@ impl Brain {
             .as_deref()
             .filter(|_| retain_result)
             .map(crate::turn::recovery_notice);
-        let text = if ((stalled && !held) || hung_after_run) && !(quiet || tool_stopped) {
+        let notice = self.setup_notice(
+            key,
+            &outcome,
+            quiet || tool_stopped || ran_before || stalled,
+        );
+        let text = if let Some(notice) = notice {
+            notice
+        } else if ((stalled && !held) || hung_after_run) && !(quiet || tool_stopped) {
             UNSTARTED_TEXT.to_owned()
         } else {
             ended_turn_text(

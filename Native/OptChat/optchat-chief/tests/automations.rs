@@ -429,3 +429,61 @@ fn a_github_event_is_not_a_local_automation() {
     assert!(refused.is_err(), "{refused:?}");
     assert!(h.brain.automations().is_empty());
 }
+
+#[test]
+fn repeated_routing_failures_post_one_background_notice_but_never_hide_a_persons_failure() {
+    let error = "workspace routing discovery failed";
+    let mut h = Harness::new(Box::new(move |turn, blocks| {
+        if turn == 4 {
+            return default_script()(turn, blocks);
+        }
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            json!({"dir":"mux","kind":"turn_error","msg":{"error":error}}),
+        ]
+    }));
+    h.connect();
+    automation(
+        &mut h,
+        json!({"action":"add","name":"Reports","prompt":"Review open PRs","cron":"0 9 * * *"}),
+    )
+    .unwrap();
+    let fire = |h: &mut Harness| {
+        let at = h.brain.automations()[0].next_ms.unwrap();
+        h.brain.fire_automations_at(at);
+        h.settle_posts();
+    };
+    let sends = |h: &Harness| h.owner.lock().unwrap().sends();
+    for _ in 0..3 {
+        fire(&mut h);
+    }
+    assert_eq!(prompts(&h).len(), 3);
+    assert_eq!(sends(&h).len(), 1, "{:?}", sends(&h));
+    assert!(
+        sends(&h)[0].1.contains("scheduled") && sends(&h)[0].1.contains(error),
+        "{:?}",
+        sends(&h)
+    );
+    assert_eq!(
+        h.log()
+            .iter()
+            .filter(|(_, text)| text.contains(error))
+            .count(),
+        3
+    );
+    h.say("user_local", "Respond to me directly.");
+    h.settle_posts();
+    assert_eq!(sends(&h).len(), 2, "{:?}", sends(&h));
+    assert!(sends(&h)[1].1.contains("turn failed"), "{:?}", sends(&h));
+    fire(&mut h);
+    let ok = sends(&h).len();
+    fire(&mut h);
+    assert_eq!(
+        sends(&h).len(),
+        ok + 1,
+        "a successful run resets the notice: prompts={} log={:?} sends={:?}",
+        prompts(&h).len(),
+        h.log(),
+        sends(&h)
+    );
+}

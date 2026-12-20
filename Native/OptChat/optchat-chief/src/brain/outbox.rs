@@ -183,11 +183,19 @@ impl Brain {
                     }
                     // Only the cards changed. Retain answer IDs, the
                     // thread and any outstanding subagent work.
-                    if let (Op::MessageSend { parts, .. }, Op::MessageSend { parts: plain, .. }) =
-                        (&mut head.op, fallback.op)
+                    if let (
+                        Op::MessageSend {
+                            parts,
+                            client_msg_id,
+                            ..
+                        },
+                        Op::MessageSend { parts: plain, .. },
+                    ) = (&mut head.op, fallback.op)
                     {
                         *parts = plain;
+                        client_msg_id.clone_from(&fallback.idempotency_key);
                         head.idempotency_key = fallback.idempotency_key;
+                        head.attempted = false;
                     }
                     self.save();
                     (self.log)(&format!(
