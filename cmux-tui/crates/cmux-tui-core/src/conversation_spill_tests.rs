@@ -186,3 +186,29 @@ fn a_spilled_legacy_inbox_notice_is_still_agent_work_on_replay() {
     }
     assert!(!cmux_conversation::agent_sender::legacy_inbox_parts(key, &forged));
 }
+
+#[test]
+fn an_oversized_agent_retry_matches_the_old_ledger_but_not_a_changed_report() {
+    let (mut store, conversation) = setup();
+    let key = "agent~basil~result~topic:orchard~upgrade";
+    let text = format!("[from Basil] {}", paste());
+    let op = send(&text, key);
+    let mut before = store.spill_oversized_send(&conversation, LOCAL_USER, &op).unwrap().unwrap();
+    let Op::MessageSend { parts, .. } = &mut before else { panic!() };
+    let [Part::Attachment { name, .. }, Part::Text { text: preview, .. }] = parts.as_mut_slice()
+    else {
+        panic!()
+    };
+    *preview = spill::prompt(&text, name);
+    let old = store.apply_op(&conversation, key, LOCAL_USER, &before).unwrap();
+    let again = store.apply_op(&conversation, key, LOCAL_USER, &op).unwrap();
+    assert!(again.replayed);
+    assert_eq!(old.result, again.result);
+    let edited = send(&format!("{text}!"), key);
+    let error = store.apply_op(&conversation, key, LOCAL_USER, &edited).err().unwrap();
+    assert_eq!(
+        error.downcast_ref::<ConversationRejected>().map(|r| r.0),
+        Some(Reject::IdempotencyConflict)
+    );
+    assert_eq!(store.snapshot(&conversation, 10).unwrap().1.len(), 1);
+}

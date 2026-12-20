@@ -11,6 +11,26 @@ fn has_waking_queue<'a>(queue: impl IntoIterator<Item = &'a super::Queued>) -> b
     queue.into_iter().any(super::Queued::wakes)
 }
 
+/// Retry and Continue read historic rows, so the original wake
+/// decision cannot establish pairing for a restored device.
+pub(super) fn retry_owner(
+    membership: &crate::membership::Membership,
+    summary: &cmux_conversation::Summary,
+    message: &Message,
+) -> bool {
+    membership.is_owner_message(summary, message)
+        && message.retracted_at.is_none()
+        && crate::wake::chief_wakes(
+            &cmux_chief::rules::WakeRule {
+                group: cmux_chief::rules::GroupWake::Every,
+                ..membership.rule(false)
+            },
+            summary,
+            message,
+            |_| false,
+        )
+}
+
 impl Brain {
     pub(super) fn owner_continue(&mut self) -> Value {
         if self.phase != Phase::Idle
@@ -24,7 +44,30 @@ impl Brain {
             return json!({"continued": false});
         };
         let mut ids = Vec::new();
+        let mut requires_approval = stopped.requires_approval;
+        let mut remaining = 8;
         for mut awaiting in stopped.messages {
+            if !awaiting.sender_checked && !requires_approval {
+                let verified = match (&mut self.daemon, &self.state.conversation, &self.summary) {
+                    (Some(daemon), Some(main), Some(summary)) if remaining > 0 => {
+                        remaining -= 1;
+                        daemon
+                            .history(main, awaiting.seq.saturating_add(1), 1)
+                            .is_ok_and(|rows| {
+                                rows.iter().any(|m| {
+                                    m.conversation == *main
+                                        && m.seq == awaiting.seq
+                                        && m.id == awaiting.id
+                                        && m.edited_at.is_none()
+                                        && retry_owner(&self.settings.membership, summary, m)
+                                })
+                            })
+                    }
+                    _ => false,
+                };
+                requires_approval |= !verified;
+                awaiting.sender_checked = verified;
+            }
             ids.push(awaiting.id.clone());
             awaiting.tries = 0;
             awaiting.due_ms = None;
@@ -37,7 +80,7 @@ impl Brain {
         self.save();
         self.queue(
             "[continue] The person pressed Continue after stopping you; pick up where you left off and answer the stopped messages.".into(),
-            Source::OwnerAction { requires_approval: stopped.requires_approval },
+            Source::OwnerAction { requires_approval },
         );
         json!({"continued": true})
     }
@@ -89,8 +132,7 @@ impl Brain {
         loop {
             if let Some(message) = page.iter().find(|m| m.id == id) {
                 return Ok((message.conversation == conversation
-                    && message.retracted_at.is_none()
-                    && self.settings.membership.is_owner_message(&summary, message))
+                    && retry_owner(&self.settings.membership, &summary, message))
                 .then(|| message.clone()));
             }
             let Some(before) = page.iter().map(|m| m.seq).min().filter(|n| *n > 1) else {

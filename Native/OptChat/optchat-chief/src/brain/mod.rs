@@ -1342,6 +1342,7 @@ impl Brain {
         // when its shape still matches (`turns::KeptTurn::restore`).
         let kept = turns::KeptTurn::restore(&state, state.turn.is_some());
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
+        recover::restrict_legacy_inbox(&mut state);
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
             && let Err(error) = file.save(&state)
@@ -1537,7 +1538,6 @@ impl Brain {
         brain.redeliver_saved_reports();
         // Each cut turn runs again first, on the reference client's note;
         // its messages are in the log already and are not logged again.
-        recover::restrict_legacy_inbox(&mut brain.state);
         let resumes = brain.state.resumes.clone();
         for resume in resumes {
             brain.queue.push_back(Queued {

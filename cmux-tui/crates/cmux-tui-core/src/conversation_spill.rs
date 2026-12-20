@@ -141,6 +141,30 @@ pub(crate) fn file_of(text: &str) -> (String, String) {
     (hash, format!("message-{short}.txt"))
 }
 
+/// The ledger predates sender-specific previews. Keep its input stable
+/// across upgrades (and downgrades), but commit the agent-safe preview.
+/// Rebuild only the text of an actual spill. The attachment digest,
+/// actor, routing fields and every other part stay in the fingerprint.
+pub(super) fn ledger_op<'a>(op: &'a Op, original: &Op) -> std::borrow::Cow<'a, Op> {
+    use std::borrow::Cow;
+    if std::ptr::eq(op, original) {
+        return Cow::Borrowed(op);
+    }
+    let Op::MessageSend { client_msg_id, parts, .. } = original else { return Cow::Borrowed(op) };
+    if cmux_conversation::agent_sender::of_client_msg_id(client_msg_id).is_none() {
+        return Cow::Borrowed(op);
+    }
+    let Some(text) = oversized_text(parts) else { return Cow::Borrowed(op) };
+    let mut legacy = op.clone();
+    if let Op::MessageSend { parts, .. } = &mut legacy
+        && let [.., Part::Attachment { name, .. }, Part::Text { text: preview, .. }] =
+            parts.as_mut_slice()
+    {
+        *preview = prompt(&text, name);
+    }
+    Cow::Owned(legacy)
+}
+
 impl ConversationStore {
     /// `op` as the owner commits it: a person's send past the text limit
     /// becomes its file part and a short text, with the file stored as a

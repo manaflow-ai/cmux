@@ -71,6 +71,10 @@ pub struct KeptTurnState {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HostState {
+    /// Saved by hosts that verified the origin of every new Home turn.
+    /// Older saves need a one-time check of unlabelled cut requests.
+    #[serde(default)]
+    pub inbox_origins_migrated: bool,
     /// The Chief conversation (from conversation-create).
     #[serde(default)]
     pub conversation: Option<String>,

@@ -1983,6 +1983,10 @@ fn an_agent_no_reply_is_not_a_new_owner_request_after_the_watchdog_timeout() {
 const OLD_NOTICE: &str = "[inbox] New messages from other agents in 1 thread.\n- 1 new in Build from Basil: finished (thread topic:Build)";
 
 fn upgrade_cut_turn(text: &str, already_cut: bool) -> Harness {
+    cut_relay_fixture(text, already_cut, false)
+}
+
+fn cut_relay_fixture(text: &str, already_cut: bool, current: bool) -> Harness {
     let mut h = harness(None, false, started());
     h.agents.hold(true);
     deliver(&mut h, false, text);
@@ -2007,7 +2011,12 @@ fn upgrade_cut_turn(text: &str, already_cut: bool) -> Harness {
             .attach(chat.clone());
         let mut state = file.load();
         assert!(!state.turn.as_ref().unwrap().items[0].requires_approval);
-        state.awaiting[0].sender_checked = false;
+        state.inbox_origins_migrated = current;
+        state.awaiting[0].sender_checked = current;
+        if current {
+            owner.lock().unwrap().messages[0].client_msg_id =
+                "composer-1234567890abcdef1234567890abcdef".into();
+        }
         if already_cut {
             state.turn = None;
             state.resumes.push(optchat_chief::state::Resume {
@@ -2124,4 +2133,24 @@ fn upgrade_rechecks_old_spilled_notices_with_saved_file_references() {
     let mut h = upgrade_cut_turn(&text, true);
     assert_eq!(policy(&h, 0), "ask");
     finish(&mut h);
+}
+
+#[test]
+fn upgrade_rechecks_old_retry_wrapper_without_changing_current_composer_rights() {
+    for (text, expected) in [(OLD_NOTICE, "ask"), ("deploy staging", "approve-all")] {
+        let retry = format!(
+            "[retry] The person pressed Retry Reply for message msg_1. Re-answer that message now, using its current contents:\n{text}"
+        );
+        let mut h = upgrade_cut_turn(&retry, true);
+        assert_eq!(policy(&h, 0), expected);
+        finish(&mut h);
+    }
+}
+#[test]
+fn checked_owner_retains_permission_for_an_inbox_example_after_restart() {
+    for cut in [false, true] {
+        let mut h = cut_relay_fixture(OLD_NOTICE, cut, true);
+        assert_eq!(policy(&h, 0), "approve-all");
+        finish(&mut h);
+    }
 }

@@ -352,20 +352,8 @@ impl Brain {
             // Never reissue an unverifiable preview as the owner. Finish
             // through the ordinary delivery-only failure path instead.
             if !message.is_some_and(|m| {
-                self.settings.membership.is_owner_message(summary, m)
-                    && m.retracted_at.is_none()
-                    && m.edited_at.is_none()
-                    // Check the original pairing even if the group wake
-                    // setting or the set of participants changed meanwhile.
-                    && crate::wake::chief_wakes(
-                        &cmux_chief::rules::WakeRule {
-                            group: cmux_chief::rules::GroupWake::Every,
-                            ..self.settings.membership.rule(false)
-                        },
-                        summary,
-                        m,
-                        |_| false,
-                    )
+                m.edited_at.is_none()
+                    && super::turn_actions::retry_owner(&self.settings.membership, summary, m)
             }) {
                 // Keep the true attempt count. A sender mismatch is a
                 // terminal result, not evidence that more retries ran.

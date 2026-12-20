@@ -56,10 +56,25 @@ pub(super) fn resume_prompt(cut: &[String]) -> String {
 /// preview quotes only the first line and can omit the notice body;
 /// restrict old retries until the ledger verifies the original sender.
 pub(super) fn restrict_legacy_inbox(state: &mut HostState) {
+    if state.inbox_origins_migrated {
+        return;
+    }
+    state.inbox_origins_migrated = true;
+    if let Some(stopped) = &mut state.stopped_reply {
+        // A record with no saved message cannot be verified on Continue.
+        stopped.requires_approval |= stopped.messages.is_empty();
+    }
     let unchecked = state.awaiting.iter().any(|a| !a.sender_checked);
     for resume in &mut state.resumes {
         resume.requires_approval |= resume.messages.iter().any(|text| {
-            cmux_conversation::agent_sender::logged_inbox_notice(text)
+            let contents = text
+                .strip_prefix("[retry] The person pressed Retry Reply for message ")
+                .and_then(|s| {
+                    s.split_once(". Re-answer that message now, using its current contents:\n")
+                })
+                .map_or(text.as_str(), |(_, body)| body);
+            cmux_conversation::agent_sender::logged_inbox_notice(contents)
+                || text.starts_with("[continue] The person pressed Continue after stopping you")
                 || (text.starts_with(super::NO_REPLY_TAG)
                     && (unchecked || text.contains("\"[inbox] ")))
         });
