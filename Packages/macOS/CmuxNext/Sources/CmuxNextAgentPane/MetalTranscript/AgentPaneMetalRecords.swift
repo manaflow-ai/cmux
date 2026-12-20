@@ -246,7 +246,7 @@ nonisolated struct AgentPaneMetalRecords {
     /// `item` with the reader's open mark when they opened it (and a Shell card's flipped Wrap lines).
     private func mark(_ item: TranscriptItem) -> TranscriptItem {
         var marked = item
-        if item.kind == .tool, opened.contains("wrap:" + item.id) { marked.title = MacAgentPaneMarks.shellTitle(item.title, flipped: true) }
+        if item.kind == .tool { marked.title = shellTitle(item) }
         guard opened.contains(item.id), !MacAgentPaneMarks.isOpenTitle(marked.title) else { return marked }
         marked.title += MacAgentPaneMarks.open
         return marked
@@ -267,8 +267,7 @@ nonisolated struct AgentPaneMetalRecords {
             if opened.contains(id) { opened.remove(id) } else { opened.insert(id) }
             guard let index = items.firstIndex(where: { $0.id == itemID }) else { return [] }
             // A Shell card's Wrap lines flips its output (a flag in the call's title); a message's wraps its code.
-            items[index].title = items[index].kind == .tool
-                ? MacAgentPaneMarks.shellTitle(items[index].title, flipped: opened.contains(id))
+            items[index].title = items[index].kind == .tool ? shellTitle(items[index])
                 : opened.contains(id) ? MacAgentPaneMarks.wrapped : ""
             return [.replace(index, items[index])]
         }

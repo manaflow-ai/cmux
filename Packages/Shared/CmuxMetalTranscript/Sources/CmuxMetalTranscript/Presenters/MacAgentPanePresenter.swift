@@ -572,7 +572,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         }
         let last = block.flags.contains(.lastInItem)
         let shell = MacAgentPaneMarks.shell(item)
-        let wraps = shell.map { Self.outputWraps(item.text) != $0.flipped } ?? true
+        let wraps = shell.map { !$0.table != $0.flipped } ?? true
         var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0,
                                            width: col.right - col.left - 24, lineHeight: .fixed(18), wrap: wraps)
         // Unwrapped, a long line stops at the card's padding (React scrolls it sideways).

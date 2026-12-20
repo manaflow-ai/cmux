@@ -14,6 +14,13 @@ nonisolated extension AgentPaneMetalRecords {
         return fields.joined(separator: MacAgentPaneMarks.field)
     }
 
+    /// A shell call's title with its flags: the reader's Wrap lines and whether its whole output is a table (an
+    /// output line is laid out with only its own bytes, so the presenter cannot tell); any other title as it is.
+    func shellTitle(_ item: TranscriptItem) -> String {
+        MacAgentPaneMarks.shellTitle(item.title, flipped: opened.contains("wrap:" + item.id),
+                                     table: !MacAgentPanePresenter.outputWraps(item.text))
+    }
+
     static func toolItem(_ call: [String: Any], id: String) -> TranscriptItem {
         var title = call["title"] as? String ?? call["kind"] as? String ?? "Tool"
         // A read is labelled by the file it read (ToolRow.tsx: "Read /home/dev/cmux/screenshot.png").

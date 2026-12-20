@@ -59,7 +59,7 @@ extension MacAgentPanePresenter {
     /// Whether a Shell card's output wraps before the reader flips it (blockWrap.ts `outputWraps`): everything but
     /// a table, which is at least two of its first 200 printed rows with a column gap (two spaces or a tab between
     /// printed characters, or box drawing), and at least half of them.
-    static func outputWraps(_ text: [UInt8]) -> Bool {
+    public static func outputWraps(_ text: [UInt8]) -> Bool {
         var rows = 0, gapped = 0, end = 0, lines = 0
         while end < text.count, lines < 200 {
             if text[end] == UInt8(ascii: "\n") { lines += 1 }

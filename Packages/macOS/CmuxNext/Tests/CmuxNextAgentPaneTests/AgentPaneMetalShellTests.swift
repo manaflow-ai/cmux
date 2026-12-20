@@ -43,14 +43,16 @@ struct AgentPaneMetalShellTests {
         let rebuilt = Self.shellTurn(output: long, opened: records.opened)
         let title = try #require(rebuilt.items.first { $0.id == "crun-1" }).title
         #expect(MacAgentPaneMarks.isOpenTitle(title) && title.hasPrefix("Run `cargo test`"))
-        #expect(title == MacAgentPaneMarks.shellTitle(title, flipped: true))
+        #expect(title == MacAgentPaneMarks.shellTitle(title, flipped: true, table: false))
         // Its row still reads the pane's words, not the flag.
         let rebuiltItem = try #require(rebuilt.items.first { $0.id == "crun-1" })
         let row = try #require(Self.laid(rebuiltItem).first)
         #expect(!row.text.contains(MacAgentPaneMarks.field))
     }
 
-    /// A table (`ps`, `ls -l`) keeps its rows unwrapped until the reader flips it, as React's `outputWraps`.
+    /// A table (`ps`, `ls -l`) keeps its rows unwrapped until the reader flips it, as React's `outputWraps`. Each row
+    /// is laid out with only its own line, so the mapping marks the table in the title (the suite failed on 37e419be:
+    /// a lone row cannot be a table, so it wrapped).
     @Test func aTableStaysUnwrapped() throws {
         let wide = String(repeating: "x", count: 400)
         let records = Self.shellTurn(output: "PID   COMMAND\n1     launchd \(wide)\n2     sh", opened: ["crun-1"])
