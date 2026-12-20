@@ -258,7 +258,7 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
     if route.starts_with("untrusted") {
         h.agents.inner.lock().unwrap().session_harness = Some("unknown-harness".into());
     }
-    if route == "untrusted_missing" {
+    if route.starts_with("untrusted_missing") {
         h.chat
             .put_state(&[(
                 "fold-pi-failure/s1".into(),
@@ -363,7 +363,23 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         ));
     }
     h.agents.set_events("s1", events);
-    h.connect();
+    if matches!(route, "untrusted_missing_list" | "untrusted_missing_update") {
+        h.agents.inner.lock().unwrap().specs.clear();
+        let info = serde_json::from_value(
+            json!({"sessionId":"s1","name":"old","harness":"unknown-harness","status":"idle"}),
+        )
+        .unwrap();
+        if route == "untrusted_missing_list" {
+            h.connect_with(vec![info]);
+        } else {
+            h.brain.step(optchat_chief::brain::Input::from(
+                optchat_chief::acpmux::AgentEvent::SessionChanged(info),
+            ));
+            h.connect();
+        }
+    } else {
+        h.connect();
+    }
     if route.ends_with("refused") {
         // The agent gap may still be holding the second post. Drive
         // delivery to the owner's refusal before the watchdog deadline.
@@ -493,7 +509,21 @@ fn a_pi_live_final_pending_child_already_accepted_before_the_next_adoption_stays
 
 #[test]
 fn a_pi_result_cannot_skip_the_observed_harness_when_history_disappears() {
-    let h = pi_post_send(true, "untrusted_missing");
+    check_observed("untrusted_missing");
+}
+
+#[test]
+fn a_pi_result_cannot_skip_the_orphans_reconnect_profile() {
+    check_observed("untrusted_missing_list");
+}
+
+#[test]
+fn a_pi_result_cannot_skip_the_orphans_changed_profile() {
+    check_observed("untrusted_missing_update");
+}
+
+fn check_observed(route: &str) {
+    let h = pi_post_send(true, route);
     let messages = serde_json::to_string(&h.owner.lock().unwrap().messages).unwrap();
     assert!(!messages.contains("Published ticket 216"), "{messages}");
     let posts = h.owner.lock().unwrap().sends();

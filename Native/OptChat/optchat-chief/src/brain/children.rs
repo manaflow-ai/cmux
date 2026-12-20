@@ -25,9 +25,31 @@ fn busy(status: SessionStatus) -> bool {
 }
 
 impl Brain {
+    /// A reconnect list or change can be the last record of the exact
+    /// profile. Save it before reconciliation can retire the session.
+    fn observe_orphan_profile(&mut self, session: &SessionSummary) -> bool {
+        if self
+            .state
+            .orphans
+            .iter()
+            .any(|o| !o.owner_stopped && o.session == session.session_id)
+            && let Err(e) =
+                crate::turn::observe_profile(&self.chat, &session.session_id, &session.harness)
+        {
+            self.fatal = Some(format!("recording the adopted turn profile: {e}"));
+            return false;
+        }
+        true
+    }
+
     pub(super) fn on_agents(&mut self, event: AgentEvent) {
         match event {
             AgentEvent::Up(sessions) => {
+                if !self.state.orphans.is_empty()
+                    && sessions.iter().any(|s| !self.observe_orphan_profile(s))
+                {
+                    return;
+                }
                 if self.phase == super::Phase::Running {
                     self.reconnected_during_turn = true;
                     if let Some(turn) = &self.state.turn {
@@ -347,6 +369,9 @@ impl Brain {
     }
 
     fn on_session(&mut self, session: SessionSummary) {
+        if !self.observe_orphan_profile(&session) {
+            return;
+        }
         if session.pending_permissions == 0 {
             // Answered (by the person's app, or a deny): nothing to watch.
             self.forget_unanswered_of(&session.session_id);
