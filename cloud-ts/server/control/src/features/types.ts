@@ -147,5 +147,7 @@ export interface Feature {
   onClientBin?(client: LiveClient, payload: Uint8Array, ctx: FeatureCtx): void;
   /** A live client socket closed. */
   onClientClose?(client: LiveClient, ctx: FeatureCtx): void;
+  /** True while this feature holds active viewer work on `machineId` (e.g. an open dev-server tunnel), preventing idle pause. */
+  hasActivity?(machineId: string, ctx: FeatureCtx): boolean;
   shutdown?(ctx: FeatureCtx): void;
 }

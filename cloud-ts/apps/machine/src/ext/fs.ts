@@ -23,6 +23,7 @@ import {
   type FsWrite,
 } from "@cloud-ts/protocol/ext/index";
 import { MachineStreams } from "../streams.ts";
+import { isProjectedPath } from "./projection.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 const streams = new MachineStreams(FS_NS);
@@ -228,7 +229,8 @@ async function watchPath(api: MachineApi, msg: Ext) {
     overflow = false;
     end.write(enc.encode(`${JSON.stringify(out)}\n`));
   };
-  w = watch(path, { recursive: !!b.recursive && isDir }, (ev, name) => {
+  const recursive = !!b.recursive && isDir && !(process.platform === "linux" && isProjectedPath(path));
+  w = watch(path, { recursive }, (ev, name) => {
     const p = isDir && name ? join(path, name.toString()) : path;
     if (basename(p).includes(".cloud-ts-") && p.endsWith(".part")) return; // our own upload temp files
     pending.set(p, pending.get(p) === "rename" ? "rename" : ev);
