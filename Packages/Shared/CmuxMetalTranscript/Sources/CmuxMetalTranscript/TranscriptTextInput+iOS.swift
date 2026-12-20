@@ -213,6 +213,15 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         notifyChange()
     }
 
+    /// Before the document changes: UIKit drops the positions and ranges it holds into the old text.
+    func textWillChange() { inputDelegate?.textWillChange(self) }
+
+    /// After it changed, from `block` on (block lengths before it still hold).
+    func textDidChange(from block: Int) {
+        lengths = lengths.filter { $0.key < block }
+        inputDelegate?.textDidChange(self)
+    }
+
     private func notifyChange() {
         inputDelegate?.selectionWillChange(self)
         inputDelegate?.selectionDidChange(self)
@@ -373,15 +382,45 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
 
     // MARK: Geometry helpers
 
-    private func length(_ block: Int) -> Int { (document.displayText(block) as NSString).length }
+    /// Each block's display text length in UTF-16 units (the one unit every offset here counts in), kept until the
+    /// block changes (`textDidChange`) or the width does: a block laid out off screen is laid out once, not once per
+    /// call (the tokenizer walks positions a character at a time).
+    private var lengths: [Int: Int] = [:]
+    private var lengthsWidth: CGFloat = 0
 
-    /// A position inside the document (`selectAll` and a clamped stream tail hold `Int.max` as the index).
+    private func length(_ block: Int) -> Int {
+        guard block >= 0, block < document.blockCount else { return 0 }
+        if document.context.width != lengthsWidth {
+            lengths.removeAll(keepingCapacity: true)
+            lengthsWidth = document.context.width
+        }
+        if let known = lengths[block] { return known }
+        let text = document.cachedBlock(block)?.text ?? document.displayText(block)
+        let length = (text as NSString).length
+        lengths[block] = length
+        return length
+    }
+
+    /// A position inside the document: UIKit can hand back one it held from before a change, and `selectAll` and a
+    /// clamped stream tail hold `Int.max` as the index.
     private func clamp(_ position: TranscriptPosition) -> TranscriptPosition {
         let count = document.blockCount
         guard count > 0 else { return TranscriptPosition(block: 0, index: 0) }
         let block = min(max(0, position.block), count - 1)
-        let index = position.index == .max || block != position.block ? length(block) : max(0, position.index)
+        let length = length(block)
+        let index = block != position.block ? (position.block < 0 ? 0 : length) : min(max(0, position.index), length)
         return TranscriptPosition(block: block, index: index)
+    }
+
+    /// A position UIKit passes in, clamped to the document.
+    private func value(_ position: UITextPosition) -> TranscriptPosition? {
+        (position as? TranscriptTextPosition).map { clamp($0.value) }
+    }
+
+    /// A range UIKit passes in, clamped to the document.
+    private func bounds(_ range: UITextRange) -> (lower: TranscriptPosition, upper: TranscriptPosition)? {
+        guard let range = range as? TranscriptTextRange, document.blockCount > 0 else { return nil }
+        return (clamp(range.lower), clamp(range.upper))
     }
 
     /// A block's layout; laying it out now keeps the reading position (the viewport's anchoring).
@@ -456,12 +495,10 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     // MARK: UITextInput: text
 
     func text(in range: UITextRange) -> String? {
-        guard let range = range as? TranscriptTextRange, document.blockCount > 0 else { return nil }
+        guard let range = bounds(range) else { return nil }
         var out = ""
-        let upperBlock = min(range.upper.block, document.blockCount - 1)
-        guard range.lower.block <= upperBlock else { return "" }
-        for block in range.lower.block...upperBlock {
-            let text = document.displayText(block) as NSString
+        for block in range.lower.block...range.upper.block {
+            let text = (document.cachedBlock(block)?.text ?? document.displayText(block)) as NSString
             let from = block == range.lower.block ? min(range.lower.index, text.length) : 0
             let to = block == range.upper.block ? min(range.upper.index, text.length) : text.length
             if block != range.lower.block { out += "\n" }
@@ -476,11 +513,12 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         get { selection.map { TranscriptTextRange($0.lower, $0.upper) } }
         set {
             let old = selection
-            guard let range = newValue as? TranscriptTextRange, !range.isEmpty else {
+            guard let ends = newValue.flatMap(bounds), ends.lower < ends.upper else {
                 surface.selection = nil
                 host?.setNeedsRedraw()
                 return
             }
+            let range = TranscriptTextRange(ends.lower, ends.upper)
             surface.selection = TranscriptSelection(anchor: range.lower, focus: range.upper)
             systemMoved(to: range, from: old)
             lastGeometry = (document.top(of: range.lower.block), document.top(of: range.upper.block))
@@ -507,16 +545,20 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     }
 
     func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {
-        guard let a = fromPosition as? TranscriptTextPosition, let b = toPosition as? TranscriptTextPosition else { return nil }
-        return TranscriptTextRange(a.value, b.value)
+        guard let a = value(fromPosition), let b = value(toPosition) else { return nil }
+        return TranscriptTextRange(a, b)
     }
 
-    /// `offset` UTF-16 units on, a block boundary counting one; nil past either end of the document.
+    /// How many blocks a walk by offset crosses at most (each may need a layout to know its length).
+    private static let walkLimit = 512
+
+    /// `offset` UTF-16 units on, a block boundary counting one; nil past either end of the document, or more than
+    /// `walkLimit` blocks away.
     func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
-        guard let start = position as? TranscriptTextPosition, document.blockCount > 0 else { return nil }
-        var block = start.value.block, index = start.value.index, remaining = offset
+        guard let start = value(position) else { return nil }
+        var block = start.block, index = start.index, remaining = offset
         let count = document.blockCount
-        for _ in 0..<4096 {
+        for _ in 0..<Self.walkLimit {
             if remaining >= 0 {
                 let length = length(block)
                 if index + remaining <= length { return TranscriptTextPosition(TranscriptPosition(block: block, index: index + remaining)) }
@@ -548,25 +590,18 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     }
 
     func compare(_ position: UITextPosition, to other: UITextPosition) -> ComparisonResult {
-        guard let a = (position as? TranscriptTextPosition)?.value, let b = (other as? TranscriptTextPosition)?.value else {
-            return .orderedSame
-        }
+        guard let a = value(position), let b = value(other) else { return .orderedSame }
         return a < b ? .orderedAscending : (a == b ? .orderedSame : .orderedDescending)
     }
 
-    /// Exact within 64 blocks; further apart, the blocks between count their source bytes.
+    /// In the unit `position(from:offset:)` walks: UTF-16 units of display text, a block boundary counting one.
+    /// Exact at any distance (the lengths are kept, so a long range lays its blocks out once).
     func offset(from: UITextPosition, to toPosition: UITextPosition) -> Int {
-        guard let a = (from as? TranscriptTextPosition)?.value, let b = (toPosition as? TranscriptTextPosition)?.value else { return 0 }
+        guard let a = value(from), let b = value(toPosition) else { return 0 }
         if a.block == b.block { return b.index - a.index }
         let (lower, upper, sign) = a < b ? (a, b, 1) : (b, a, -1)
         var total = length(lower.block) - lower.index + 1
-        if upper.block - lower.block > 64 {
-            for block in (lower.block + 1)..<upper.block {
-                total += Int(document.blocks[block].end - document.blocks[block].start) + 1
-            }
-        } else {
-            for block in (lower.block + 1)..<upper.block { total += length(block) + 1 }
-        }
+        for block in (lower.block + 1)..<upper.block { total += length(block) + 1 }
         return sign * (total + upper.index)
     }
 
@@ -589,17 +624,17 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     // MARK: UITextInput: geometry (document coordinates)
 
     func firstRect(for range: UITextRange) -> CGRect {
-        guard let range = range as? TranscriptTextRange else { return .null }
+        guard let range = bounds(range) else { return .null }
         return rects(range.lower, range.upper).first?.rect ?? caret(range.lower)
     }
 
     func caretRect(for position: UITextPosition) -> CGRect {
-        guard let position = position as? TranscriptTextPosition else { return .null }
-        return caret(position.value)
+        guard let position = value(position) else { return .null }
+        return caret(position)
     }
 
     func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
-        guard let range = range as? TranscriptTextRange else { return [] }
+        guard let range = bounds(range) else { return [] }
         return rects(range.lower, range.upper)
     }
 
@@ -614,7 +649,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     }
 
     func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
-        guard let range = range as? TranscriptTextRange,
+        guard let range = bounds(range),
               let position = (closestPosition(to: point) as? TranscriptTextPosition)?.value else { return nil }
         return TranscriptTextPosition(min(max(position, range.lower), range.upper))
     }
