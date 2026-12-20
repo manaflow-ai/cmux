@@ -132,6 +132,11 @@ DECLARED = re.compile(r"^\s*(?:(?:@\w+(?:\([^)\n]*\))?|public|package|internal|p
 TOP_TYPE = re.compile(r"^\s*(?:\S.*?[\s)])?(?:struct|class|enum|actor) +(\w+)")
 
 
+_EXT_TOP = re.compile(r"(?:@\w+\s+)*extension\s+(\w+)")
+_AT_TEST = re.compile(r"@Test\b")
+_FUNC_TEST = re.compile(r"func test\w*\(")
+
+
 def suites_in(text: str) -> set[str]:
     """Test types, nested ones too (a filter matches a nested suite's name): named *Test(s), or
     marked @Suite on their line or the line above. Helper types match neither."""
@@ -143,13 +148,13 @@ def suites_in(text: str) -> set[str]:
         if match and (match.group(1).endswith(("Test", "Tests")) or "@Suite" in line
                       or (previous.lstrip().startswith("@Suite") and not TOP_TYPE.match(previous))):
             found.add(match.group(1))
-        top = re.match(r"(?:@\w+\s+)*extension\s+(\w+)", line)
+        top = _EXT_TOP.match(line) if "extension" in line else None
         if top:
             extension = top.group(1)
         elif line[:1] not in ("", " ", "\t", "}", "/"):
             extension = None
-        if extension and (re.search(r"@Test\b", line)
-                          or (extension.endswith("Tests") and re.search(r"func test\w*\(", line))):
+        if extension and (("@Test" in line and _AT_TEST.search(line))
+                          or (extension.endswith("Tests") and "func test" in line and _FUNC_TEST.search(line))):
             # Tests of a suite declared in another file (extension ThemeFileSaveTests { @Test ... }).
             found.add(extension)
         previous = line
@@ -259,12 +264,19 @@ def _needs_env(condition: str, helpers: dict[str, str], aliases: set[str], depth
     return True
 
 
+_DISABLED_RE = re.compile(r"\.disabled\(\s*\"")
+_ENABLED_RE = re.compile(r"\.enabled\(\s*if:")
+_RET_EXPR = re.compile(r"\breturn\s+(.*)")
+_INNER_TYPE = re.compile(r"^\s*(?:@\S+\s+|\w+\s+)*(?:struct|class|enum|actor)\s+([A-Za-z_]\w*)")
+_XCTEST_FUNC = re.compile(r"^\s*(?:override\s+)?func\s+test\w*\(")
+
+
 def _gates_every_run(attribute: str, raw: str, helpers: dict[str, str], aliases: set[str]) -> bool:
     """An @Test/@Suite attribute whose trait keeps it from running on a step host. `attribute` is the code
     form (strings blanked, for the brackets); `raw` the same span as written (for the string literals)."""
-    if re.search(r"\.disabled\(\s*\"", attribute):
+    if _DISABLED_RE.search(attribute):
         return True
-    for match in re.finditer(r"\.enabled\(\s*if:", attribute):
+    for match in _ENABLED_RE.finditer(attribute):
         start = match.start() + len(".enabled")
         call = raw[start:start + len(_balanced(attribute, start))][1:-1]
         condition = _split_top(call.split(":", 1)[1], ",")[0]
@@ -282,86 +294,108 @@ def _decl_outside_parens(header: str):
     return None
 
 
-def skip_only_suites(files: list[Path]) -> set[str]:
+def _scan_skip_only_file(raw: str, gated: dict[str, bool], tests: dict[str, list[bool]],
+                         nested: dict[str, set[str]]) -> None:
+    code = _swift_code(raw)
+    lines, raw_lines = code.splitlines(), raw.splitlines()
+    aliases = set(ENV_ALIAS.findall(code))
+    xctest = "XCTestCase" in code
+    helpers: dict[str, str] = {}
+    for i, line in enumerate(lines):
+        match = HELPER.search(line)
+        if match:
+            if match.group(2) is not None:
+                body = raw_lines[i][match.start(2):]
+            elif "}" in match.group(3):
+                body = raw_lines[i][match.start(3):].rsplit("}", 1)[0]
+            else:
+                body = "\n".join(raw_lines[i + 1:i + 8])
+            ret = _RET_EXPR.search(body)
+            expression = (ret.group(1) if ret else body).split("\n")
+            continued = len(expression) > 1 and expression[1].strip().startswith(("||", "&&", "?", ":"))
+            if match.group(2) is not None and i + 1 < len(lines):
+                continued = continued or lines[i + 1].strip().startswith(("||", "&&", "?", ":"))
+            name = match.group(1)
+            # A helper defined twice in the file, or whose expression goes on past its line, may run: no gate.
+            helpers[name] = "" if name in helpers or continued else expression[0].strip()
+    current, header, raw_header, depth = None, "", "", 0
+    for i, line in enumerate(lines):
+        at_depth = depth
+        depth += line.count("{") - line.count("}")
+        if not line.strip():
+            continue
+        if at_depth == 0:
+            # A declaration's header: its attribute lines (one may span lines) and the line that names it.
+            continuation = header.count("(") > header.count(")")  # inside an attribute's parentheses
+            header += line + "\n"
+            raw_header += raw_lines[i] + "\n"
+            decl = _decl_outside_parens(header)
+            if decl:
+                current = decl.group(2)
+                tests.setdefault(current, [])
+                attributes = header[:decl.start()]
+                if decl.group(1) != "extension" and "@Suite" in attributes and _gates_every_run(
+                        attributes, raw_header[:decl.start()], helpers, aliases):
+                    gated[current] = True
+                header = raw_header = ""
+            elif not (line.lstrip().startswith("@") or continuation or header.count("(") > header.count(")")):
+                current, header, raw_header = None, "", ""
+            continue
+        if current is None:
+            continue
+        if at_depth == 1:
+            inner = _INNER_TYPE.match(line)
+            if inner:
+                nested.setdefault(current, set()).add(inner.group(1))
+        found = _AT_TEST.search(line) if "@Test" in line else None
+        at = found.start() if found else -1
+        if found:
+            code_span, raw_span = "\n".join(lines[i:i + 12]), "\n".join(raw_lines[i:i + 12])
+            attribute = _balanced(code_span, at) if line[at + 5:at + 6] == "(" else "@Test"
+            tests[current].append(_gates_every_run(attribute, raw_span[at:at + len(attribute)], helpers, aliases))
+        elif xctest and _XCTEST_FUNC.match(line):
+            tests[current].append(False)
+
+
+def skip_only_suites(files: list[Path], _texts: dict[Path, str] | None = None) -> set[str]:
     """The suites of `files` none of whose tests can run on a step host (see TOP_DECL above): the suite's own
     @Suite trait needs an unset variable, or it has tests and every one's @Test trait does (an XCTest
     `func test...` always runs). A type declared directly in a skip-only top-level type is skip-only too."""
     gated: dict[str, bool] = {}
     tests: dict[str, list[bool]] = {}
     nested: dict[str, set[str]] = {}
+    rest: list[str] = []
+    # _gates_every_run can only return True when _swift_code(raw) contains `.disabled(` or `.enabled(`; since
+    # _swift_code only blanks comments with spaces and replaces strings with `x`, those substrings must appear
+    # verbatim in `raw`. Scan gated files first, then only remaining files that mention a candidate suite name
+    # (which could add ungated extension tests or nested types for that candidate).
     for file in files:
-        raw = file.read_text(encoding="utf-8", errors="replace")
-        code = _swift_code(raw)
-        lines, raw_lines = code.splitlines(), raw.splitlines()
-        aliases = set(ENV_ALIAS.findall(code))
-        xctest = "XCTestCase" in code
-        helpers: dict[str, str] = {}
-        for i, line in enumerate(lines):
-            match = HELPER.search(line)
-            if match:
-                if match.group(2) is not None:
-                    body = raw_lines[i][match.start(2):]
-                elif "}" in match.group(3):
-                    body = raw_lines[i][match.start(3):].rsplit("}", 1)[0]
-                else:
-                    body = "\n".join(raw_lines[i + 1:i + 8])
-                ret = re.search(r"\breturn\s+(.*)", body)
-                expression = (ret.group(1) if ret else body).split("\n")
-                continued = len(expression) > 1 and expression[1].strip().startswith(("||", "&&", "?", ":"))
-                if match.group(2) is not None and i + 1 < len(lines):
-                    continued = continued or lines[i + 1].strip().startswith(("||", "&&", "?", ":"))
-                name = match.group(1)
-                # A helper defined twice in the file, or whose expression goes on past its line, may run: no gate.
-                helpers[name] = "" if name in helpers or continued else expression[0].strip()
-        current, header, raw_header, depth = None, "", "", 0
-        for i, line in enumerate(lines):
-            at_depth = depth
-            depth += line.count("{") - line.count("}")
-            if not line.strip():
-                continue
-            if at_depth == 0:
-                # A declaration's header: its attribute lines (one may span lines) and the line that names it.
-                continuation = header.count("(") > header.count(")")  # inside an attribute's parentheses
-                header += line + "\n"
-                raw_header += raw_lines[i] + "\n"
-                decl = _decl_outside_parens(header)
-                if decl:
-                    current = decl.group(2)
-                    tests.setdefault(current, [])
-                    attributes = header[:decl.start()]
-                    if decl.group(1) != "extension" and "@Suite" in attributes and _gates_every_run(
-                            attributes, raw_header[:decl.start()], helpers, aliases):
-                        gated[current] = True
-                    header = raw_header = ""
-                elif not (line.lstrip().startswith("@") or continuation or header.count("(") > header.count(")")):
-                    current, header, raw_header = None, "", ""
-                continue
-            if current is None:
-                continue
-            if at_depth == 1:
-                inner = re.match(r"^\s*(?:@\S+\s+|\w+\s+)*(?:struct|class|enum|actor)\s+([A-Za-z_]\w*)", line)
-                if inner:
-                    nested.setdefault(current, set()).add(inner.group(1))
-            found = re.search(r"@Test\b", line)
-            at = found.start() if found else -1
-            if found:
-                code_span, raw_span = "\n".join(lines[i:i + 12]), "\n".join(raw_lines[i:i + 12])
-                attribute = _balanced(code_span, at) if line[at + 5:at + 6] == "(" else "@Test"
-                tests[current].append(_gates_every_run(attribute, raw_span[at:at + len(attribute)], helpers, aliases))
-            elif xctest and re.match(r"^\s*(?:override\s+)?func\s+test\w*\(", line):
-                tests[current].append(False)
+        raw = _texts[file] if (_texts is not None and file in _texts) else file.read_text(encoding="utf-8", errors="replace")
+        if ".disabled(" in raw or ".enabled(" in raw:
+            _scan_skip_only_file(raw, gated, tests, nested)
+        else:
+            rest.append(raw)
+    candidates = set(gated) | {name for name, runs in tests.items() if runs and all(runs)}
+    if not candidates:
+        return set()
+    if rest:
+        cand_re = re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(candidates)) + r")\b")
+        for raw in rest:
+            if cand_re.search(raw):
+                _scan_skip_only_file(raw, gated, tests, nested)
     skip = {name for name, runs in tests.items() if gated.get(name) or (runs and all(runs))}
     for parent in list(skip):
         skip |= nested.get(parent, set())
     return skip
 
 
-def drop_skip_only(suites: list[str], files: list[Path]) -> tuple[list[str], list[str]]:
+def drop_skip_only(suites: list[str], files: list[Path],
+                   _texts: dict[Path, str] | None = None) -> tuple[list[str], list[str]]:
     """(suites a step host can run, suites it skips whole), each sorted. A name that holds no test the Debug
     build compiles (a helper type named *Tests, a suite inside an #if the build leaves out, a suite in a string
     literal) is dropped too: package-test-lane.sh would fail its shard on it after the build (2026-12-03,
     AddMachineShotsTests and BlockingCheckCostTests: two shards, about 1 h 45 min of gate time)."""
-    skip = skip_only_suites(files)
+    skip = skip_only_suites(files, _texts=_texts)
     compiled, _ = static_suites.runnable(suites, files, static_suites.package_defines(ROOT / CMUXNEXT_DIR, "debug"))
     compiled = set(compiled)
     return (sorted(s for s in suites if s not in skip and s in compiled),
@@ -388,8 +422,9 @@ def suite_filters(graph: dict, target: str, changed: list[str], every: bool = Fa
         return [target], "whole target"
     if every:
         # A change every test reads (Package.swift, the graph): each suite is its own filter, under the limit.
-        suites = sorted(set().union(*(suites_in(f.read_text(encoding="utf-8", errors="replace")) for f in files)))
-        suites, skipped = drop_skip_only(suites, files)
+        texts = {f: f.read_text(encoding="utf-8", errors="replace") for f in files}
+        suites = sorted(set().union(*(suites_in(text) for text in texts.values())))
+        suites, skipped = drop_skip_only(suites, files, _texts=texts)
         return suites, f"every suite ({len(suites)}), each its own filter" + skipped_note(skipped)
     names: set[str] = set()
     prefixes: set[str] = set()
@@ -399,19 +434,22 @@ def suite_filters(graph: dict, target: str, changed: list[str], every: bool = Fa
             words = CAMEL.findall(Path(path).stem.split("+")[0])
             if len(words) >= 2:
                 prefixes.add("".join(words[:2]))
+    prefix_tuple = tuple(prefixes)
+    name_re = re.compile(r"\b(" + "|".join(map(re.escape, sorted(names))) + r")\b") if names else None
+    texts: dict[Path, str] = {}
     picked = []
     for file in files:
         rel = file.relative_to(ROOT).as_posix()
         text = file.read_text(encoding="utf-8", errors="replace")
-        if rel in changed or file.name.startswith(tuple(prefixes)) or (
-                names and re.search(r"\b(" + "|".join(map(re.escape, sorted(names))) + r")\b", text)):
+        texts[file] = text
+        if rel in changed or file.name.startswith(prefix_tuple) or (name_re and name_re.search(text)):
             picked.append(text)
     # Only suites: a filter that runs no test fails the step, so helper types are never filters.
     suites = sorted(set().union(*(suites_in(text) for text in picked)))
     if not suites:
         return [target], f"whole target: no test file of its {len(files)} names the change (may pass the 900 s limit)"
-    suites, skipped = drop_skip_only(suites, files)
-    total = len(set().union(*(suites_in(f.read_text(encoding="utf-8", errors="replace")) for f in files)))
+    suites, skipped = drop_skip_only(suites, files, _texts=texts)
+    total = len(set().union(*(suites_in(text) for text in texts.values())))
     return suites, (f"{len(picked)} of {len(files)} test files name the change: {len(suites)} of {total} suites;"
                     " the other suites run in the feat-cmux-next push's CI" + skipped_note(skipped))
 

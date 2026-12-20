@@ -144,7 +144,8 @@ def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
 class SideInstanceRemakeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        _run_cases_in_fork_pool(cls)
+        if cls is SideInstanceRemakeTests:
+            _run_cases_in_fork_pool(cls)
 
     def setUp(self):
         if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
