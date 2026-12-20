@@ -138,13 +138,13 @@ nonisolated struct AgentPaneMetalRecords {
         }
         // The reply's footer (Copy, Fork, Read aloud, More): only the chat's last reply shows it at rest, an older
         // one keeps its room (conversation.css `acpmux-row--final-footer`).
-        let mark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
+        let cardMark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
         for index in items.indices where items[index].id.hasPrefix("reply-footer-") {
-            items[index].title = items[index].title.replacingOccurrences(of: mark + "footer" + field, with: mark + "footer-rest" + field)
+            items[index].title = items[index].title.replacingOccurrences(of: cardMark + "footer" + field, with: cardMark + "footer-rest" + field)
         }
         if let reply, status != "failed" {
             items.append(TranscriptItem(id: "reply-footer-\(seq)", role: .assistant, kind: .tool,
-                                        title: mark + ["footer", "copy:\(reply.id)=action.copy", "fork:\(seq)=agent.fork",
+                                        title: cardMark + ["footer", "copy:\(reply.id)=action.copy", "fork:\(seq)=agent.fork",
                                                        "speak:\(reply.id)=media.audio", "more:\(reply.id)=action.more"]
                                             .joined(separator: field), text: []))
         }

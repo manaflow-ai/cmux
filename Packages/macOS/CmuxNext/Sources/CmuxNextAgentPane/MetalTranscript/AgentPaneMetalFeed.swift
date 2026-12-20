@@ -41,7 +41,7 @@ actor AgentPaneMetalFeed {
             for await input in stream {
                 switch input {
                 case .frames(let frames, let session): await self?.process(frames, session: session)
-                case .toggle(let id): await self?.toggle(id)
+                case .toggle(let id): await self?.flip(id)
                 }
             }
         }
@@ -54,7 +54,7 @@ actor AgentPaneMetalFeed {
     /// A fold, tool row or edit card `id` opens or closes, after every frame already taken.
     nonisolated func toggle(_ id: String) { batches.yield(.toggle(id)) }
 
-    private func toggle(_ id: String) {
+    private func flip(_ id: String) {
         let ops = model.toggle(id)
         if !ops.isEmpty { apply(.ops(ops), newest) }
     }
