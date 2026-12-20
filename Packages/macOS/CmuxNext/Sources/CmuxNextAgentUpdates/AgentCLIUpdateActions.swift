@@ -99,7 +99,7 @@ public final class AgentCLIUpdateActions {
          unsupported: (@MainActor () -> String)? = nil, nothingToUpdate: (@MainActor () -> String)? = nil,
          stillUpdating: (@MainActor (String) -> String)? = nil,
          personOnlyMessage: @escaping @MainActor () -> String = { "Only you can start this, with a click or key in the page." },
-         describeError: @escaping (any Error) -> String = { Self.text($0) }, localMachine: String = "local") {
+         describeError: @escaping (any Error) -> String = { AgentCLIUpdateActions.text($0) }, localMachine: String = "local") {
         (self.capture, self.persistence, self.captureRecovered) = (capture, persistence, captureRecovered)
         let unsupported = unsupported ?? { "Not available in this version of cmux." }
         (self.unsupported, self.nothingToUpdate, self.stillUpdating) = (unsupported, nothingToUpdate ?? unsupported, stillUpdating ?? { "\($0): \(unsupported())" })
