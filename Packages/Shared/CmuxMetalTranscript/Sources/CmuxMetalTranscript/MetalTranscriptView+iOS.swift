@@ -222,19 +222,23 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
         change(from: max(0, surface.document.blockCount - 1)) { surface.append(items) }
     }
     public func appendText(_ text: [UInt8]) {
+        // Streamed text re-scans the newest item from the block before its last; a card is scanned again whole.
         let document = surface.document
-        change(from: document.items.isEmpty ? 0 : document.firstBlock(ofItem: document.items.count - 1)) {
-            surface.appendText(text)
+        var from = 0
+        if let last = document.items.last {
+            let first = document.firstBlock(ofItem: document.items.count - 1)
+            from = last.kind == .text || last.kind == .thought ? max(first, document.blockCount - 2) : first
         }
+        change(from: from) { surface.appendText(text) }
     }
     public func replaceItem(at index: Int, with item: TranscriptItem) {
         change(from: surface.document.firstBlock(ofItem: index)) { surface.replaceItem(at: index, with: item) }
     }
 
-    /// A document change, with UIKit's text system told around it (so it drops positions it holds into the old
-    /// text) and the text view's per-block lengths forgotten from the first block that changed.
+    /// A document change from `block` on, with UIKit's text system told around it (so it drops positions it holds
+    /// into the old text) and the text view's per-block lengths forgotten from that block.
     private func change(from block: Int, _ mutate: () -> Void) {
-        textView.textWillChange()
+        textView.textWillChange(from: block)
         mutate()
         textView.textDidChange(from: block)
         contentChanged()

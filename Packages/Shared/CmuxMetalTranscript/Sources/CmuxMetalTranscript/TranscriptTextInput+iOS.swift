@@ -213,13 +213,23 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         notifyChange()
     }
 
-    /// Before the document changes: UIKit drops the positions and ranges it holds into the old text.
-    func textWillChange() { inputDelegate?.textWillChange(self) }
+    /// Whether UIKit was told of the change under way.
+    private var toldOfChange = false
+
+    /// Before the document changes from `block` on: UIKit drops the positions and ranges it holds into the old text.
+    /// A change wholly after the selection (a reply streaming in below it) moves none of them, and is not told: the
+    /// system takes a text change as an edit and puts its edit menu away, which a streamed reply must not do (the
+    /// UIKit chat's menu stays up through one).
+    func textWillChange(from block: Int) {
+        toldOfChange = selection.map { block <= $0.upper.block } ?? true
+        if toldOfChange { inputDelegate?.textWillChange(self) }
+    }
 
     /// After it changed, from `block` on (block lengths before it still hold).
     func textDidChange(from block: Int) {
         lengths = lengths.filter { $0.key < block }
-        inputDelegate?.textDidChange(self)
+        if toldOfChange { inputDelegate?.textDidChange(self) }
+        toldOfChange = false
     }
 
     private func notifyChange() {
