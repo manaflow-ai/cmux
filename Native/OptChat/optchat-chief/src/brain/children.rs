@@ -820,6 +820,15 @@ impl Brain {
         let note_only = resume
             .as_ref()
             .is_some_and(|r| r.from_session.as_deref() == Some(session) && r.answers.is_empty());
+        // A send tool may have closed the watchdog while the turn
+        // was still running. Its exact saved resume owns the answer.
+        let unfinished = resume
+            .as_ref()
+            .filter(|r| {
+                diagnostic.starts_with("answer:") && r.from_session.as_deref() == Some(session)
+            })
+            .map(|r| r.answers.clone())
+            .unwrap_or_default();
         let (conversation, mut answers) = match resume {
             Some(cut) if cut.conversation.is_some() => {
                 self.state
@@ -834,7 +843,8 @@ impl Brain {
                 // A posted progress reply already satisfied the watchdog
                 // but its CLI caller is still waiting for the last child.
                 answers.retain(|id| {
-                    self.state.open_answers.contains(id)
+                    unfinished.contains(id)
+                        || self.state.open_answers.contains(id)
                         || (!silent && self.state.awaiting.iter().any(|a| a.id == *id))
                 });
                 self.state.carry_answers.retain(|id| !answers.contains(id));

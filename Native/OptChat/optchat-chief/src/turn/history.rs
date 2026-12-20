@@ -76,8 +76,8 @@ impl Pending {
             let error = fold.ended().and_then(|e| e.error.as_deref());
             let result = if let Some(error) = error {
                 Some(super::recovery_notice(error))
-            } else if fold.retry_failure().is_some() {
-                Some("1".into())
+            } else if let Some(missing) = fold.pi_failure() {
+                Some(super::recovery_notice(&missing))
             } else {
                 fold.final_text()
                     .filter(|text| !text.trim().is_empty())

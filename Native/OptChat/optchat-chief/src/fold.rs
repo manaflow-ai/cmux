@@ -266,6 +266,12 @@ impl TurnFold {
             // restore the open bracket before reading any more text.
             .chain(self.in_background_turn)
             .chain(self.pi.as_ref().and_then(|s| s.after))
+            .chain(
+                self.pi
+                    .as_ref()
+                    .filter(|s| !s.sealed)
+                    .and_then(|s| s.tool_after),
+            )
             .min()
     }
 
@@ -276,7 +282,7 @@ impl TurnFold {
         self.ended.is_some() && self.pi.as_ref().is_some_and(|pi| pi.sealed)
     }
 
-    pub(crate) fn retry_failure(&self) -> Option<String> {
+    pub(crate) fn pi_failure(&self) -> Option<String> {
         self.pi.as_ref().and_then(pi::Retry::failure)
     }
 
@@ -532,7 +538,7 @@ impl TurnFold {
 
     /// The turn's final assistant text: its last finished reply.
     pub fn final_text(&self) -> Option<String> {
-        if self.retry_failure().is_some() {
+        if self.pi_failure().is_some() {
             return None;
         }
         let parts: Vec<&str> = self
@@ -1051,6 +1057,9 @@ impl TurnFold {
         self.run.close_thought();
         let tool = self.tools.entry(id.clone()).or_default();
         if tool.first_seq == 0 {
+            if let Some(pi) = &mut self.pi {
+                pi.tool_after = Some(self.last_seq.saturating_sub(1));
+            }
             tool.first_seq = self.last_seq;
             if self.last_seq != 0 {
                 self.active_calls.insert(self.last_seq);

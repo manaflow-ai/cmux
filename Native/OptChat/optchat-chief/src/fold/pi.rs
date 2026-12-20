@@ -8,6 +8,9 @@ use serde_json::Value;
 #[derive(Debug, Default)]
 pub(super) struct Retry {
     pub(super) after: Option<u64>,
+    // Keep the last tool boundary across pages. A sentence *before*
+    // a tool is progress, even if the adapter reports end_turn.
+    pub(super) tool_after: Option<u64>,
     open: bool,
     awaiting_answer: bool,
     pub(super) sealed: bool,
@@ -27,7 +30,9 @@ impl Retry {
         if update
             .and_then(|u| u.pointer("/_meta/piAcp/notify"))
             .is_some_and(Value::is_object)
-            || (anonymous && self.awaiting_answer && is_progress(text))
+            || (anonymous
+                && (self.awaiting_answer || self.tool_after.is_some())
+                && is_progress(text))
         {
             return true;
         }
@@ -45,6 +50,7 @@ impl Retry {
         }
         if !text.trim().is_empty() {
             self.awaiting_answer = false;
+            self.tool_after = None;
         }
         false
     }
@@ -52,8 +58,13 @@ impl Retry {
     pub(super) fn failure(&self) -> Option<String> {
         // Losing a request is not proof of a particular provider error.
         // Never advertise a cooldown or retry the person's tools from this.
-        self.awaiting_answer
-            .then(|| "Pi retried the request but returned no answer.".to_owned())
+        if self.awaiting_answer {
+            Some("Pi retried the request but returned no answer.".to_owned())
+        } else if self.sealed && self.tool_after.is_some() {
+            Some("Pi finished without an answer after using a tool.".to_owned())
+        } else {
+            None
+        }
     }
 }
 

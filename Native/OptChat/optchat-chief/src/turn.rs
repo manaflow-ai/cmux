@@ -1884,7 +1884,7 @@ pub fn run_with_drafts(
     } else {
         fold.ended()
             .and_then(|e| e.error.clone())
-            .or_else(|| fold.retry_failure())
+            .or_else(|| fold.pi_failure())
     };
     let cancelled = is_cancelled(error.as_deref());
     // A clean end keeps the session, and so does a cancel at a point the
@@ -2021,7 +2021,7 @@ pub fn run_with_drafts(
         cancelled,
         unstarted: false,
         no_replay: no_replay
-            || fold.retry_failure().is_some()
+            || fold.pi_failure().is_some()
             || unconfirmed
             || moved_work
             || ordinary_report,
