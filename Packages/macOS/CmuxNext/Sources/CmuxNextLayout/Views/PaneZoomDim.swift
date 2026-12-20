@@ -142,9 +142,9 @@ final class PaneZoomDim {
             guard fade > 0, let view = place(around: pane, on: screen) else { return leave() }
             // Continue from live on-screen opacity whenever the dim view is already mounted (`.zooming` or `.going`).
             let actual = min(view.fadeOut(continuing: hadDim), Self.longest)
-            if let before, case .started(.unzoom, _) = placement {
-                // The hole goes with the pane that closes to its place: the dim never covers that pane.
-                let spring = PaneCommitMotion.Act.unzoom.spring
+            if let before, case .started(.unzoom, _) = placement,
+                let spring = PaneCommitMotion.Act.unzoom.spring(LayoutTunables.paneMotionVariant.value) {
+                // The hole goes with the pane that closes to its place, on the unzoom's spring in the chosen variant.
                 view.moveHole(from: before) { part, origin, size in motion.move(part, spring, origin: origin, size: size) }
             }
             phase = .going
@@ -170,8 +170,7 @@ final class PaneZoomDim {
     private func come(with zoom: PaneCommitMotion.Change, before: CGRect?, continuing: Bool, on screen: ScreenContentView) {
         guard let view = place(around: zoom.host.pane, on: screen) else { return leave() }
         view.fadeIn(continuing: continuing)
-        if let before {
-            let spring = PaneCommitMotion.Act.zoom.spring
+        if let before, let spring = PaneCommitMotion.Act.zoom.spring(LayoutTunables.paneMotionVariant.value) {
             view.moveHole(from: before) { part, origin, size in motion.move(part, spring, origin: origin, size: size) }
         }
         phase = .zooming
