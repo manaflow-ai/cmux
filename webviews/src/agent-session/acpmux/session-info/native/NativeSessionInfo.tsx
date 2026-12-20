@@ -40,6 +40,7 @@ import {
 import { changesSection } from "./changes";
 import { connectorsSection } from "./connectors";
 import { contextSection } from "./context";
+import { useSessionPlugins } from "../useSessionPlugins";
 import { environmentSection } from "./environment";
 import { setNativeSessionInfoActions, setNativeSessionInfoHost } from "./host";
 import { useNativeOperations } from "./useNativeOperations";
@@ -221,6 +222,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const { shown, onShowUsage } = props;
   // A usage update reaches the panel without the pane (liveSummary.ts).
   const summary = useLiveSummary(props.summary);
+  const plugins = useSessionPlugins(summary);
   // A Cloud v2 chat's machine has no screen route in the app: no View screen row (cloudV2.ts).
   const screenSharing = useScreenSharing(
     summary?.sessionId,
@@ -417,6 +419,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
       environmentSection(
         {
           summary,
+          plugins,
           machineName: props.machineName,
           peerKinds: props.peerKinds,
           place: props.place,

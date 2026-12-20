@@ -20,15 +20,18 @@ public struct AgentSessionDetails: Hashable, Sendable {
     public var host: String?
     /// The labeled status fields (`/status`'s).
     public var status: AgentSessionStatus
+    /// Mods are reported as plugins by the harness. Only their display names belong in Session Info.
+    public var pluginNames: [String]
 
     public init(name: String?, sessionID: String, harnessSessionID: String?, cwd: String?, host: String?,
-                status: AgentSessionStatus) {
+                status: AgentSessionStatus, pluginNames: [String] = []) {
         self.name = name
         self.sessionID = sessionID
         self.harnessSessionID = harnessSessionID
         self.cwd = cwd
         self.host = host
         self.status = status
+        self.pluginNames = pluginNames
     }
 
     /// The Mac's Copy Session Details text (CmuxNextAgentPane `AgentChatCopyText.details`), one

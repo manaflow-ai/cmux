@@ -14,6 +14,7 @@ import type { AcpmuxSnapshot } from "../../model";
 import { homePath } from "../../sessionList";
 import { chatProject } from "../chatFolders";
 import { machineHue } from "../../machineColor";
+import type { useSessionPlugins } from "../useSessionPlugins";
 import type { ProjectRowLook } from "../EnvironmentSection";
 import { SESSION_INFO_MACHINE_MOVES, SESSION_INFO_MACHINE_WORDS } from "../environmentSectionModel";
 import { chatMachine, type ChatPlace } from "../../chatMachine";
@@ -33,6 +34,7 @@ const MACHINE_SYMBOLS = {
 
 export type EnvironmentInput = {
   summary?: Summary;
+  plugins?: ReturnType<typeof useSessionPlugins>;
   machineName?: string;
   peerKinds?: Readonly<Record<string, "ssh" | "cloud">>;
   /// The page's route to the chat (chatMachine.ts `chatPlace`).
@@ -350,6 +352,19 @@ export function environmentSection(
           }
         : {}),
     });
+  const plugins = input.plugins;
+  if (plugins?.names.length) {
+    rows.push({
+      id: "plugins",
+      symbol: plugins.open ? "chevron.down" : "chevron.right",
+      title: t("sessionInfo.environment.plugins"),
+      trailing: String(plugins.names.length),
+      action: actions.add("environment.plugins", plugins.toggle),
+    });
+    if (plugins.open) {
+      for (const name of plugins.names) rows.push({ id: `plugin:${name}`, title: name, help: name, indent: 1 });
+    }
+  }
   if (moves && cloud && !machinePlace) {
     // The web's Runs On menu: the row shows the choice, its menu the three in the web's order.
     const names = { auto: "composer.auto", cloud: "hybrid.pin.cloud", local: "hybrid.pin.local" } as const;

@@ -266,3 +266,42 @@ test("the old host's close script parses, reaches the page and turns the toggle 
   expect(nativeOpen()).toBe(false);
   expect(pressed(toggle())).toBe(false);
 });
+
+test("Session Info discloses this chat's reported plugins even when tools cannot be changed", async () => {
+  const toggle = await mount();
+  await click(toggle());
+  const rows = () => sent.at(-1)?.sections.find((section) => section.id === "environment")?.rows ?? [];
+  const plugins = () => rows().find((row) => row.title === "Mods and plugins");
+  expect(plugins()).toBeUndefined();
+  const tool = {
+    id: "plugin:sun",
+    name: "sun",
+    kind: "plugin",
+    source: "claude",
+    enabled: true,
+    canToggle: false,
+  } as const;
+  const summary = {
+    ...first.summary!,
+    toolsMutable: false,
+    tools: [
+      tool,
+      { ...tool, id: "plugin:moon", name: "moon" },
+      { ...tool, id: "skill:review", name: "review", kind: "skill" as const },
+      { ...tool, id: "plugin:off", name: "off", enabled: false },
+    ],
+  };
+  await act(async () => show({ ...first, summary }));
+  await flushFrames();
+  expect(plugins()?.trailing).toBe("2");
+  expect(rows().some((row) => row.title === "sun")).toBe(false);
+  await act(async () => runNativeSessionInfoAction(plugins()!.action!));
+  await flushFrames();
+  const shown = rows().filter((row) => ["sun", "moon", "review", "off"].includes(row.title));
+  expect(shown.map((row) => row.title)).toEqual(["sun", "moon"]);
+  expect(shown.every((row) => !row.action && !row.buttons && row.toggle === undefined)).toBe(true);
+  await act(async () => show({ ...first, summary: { ...summary, tools: [] } }));
+  await flushFrames();
+  expect(plugins()).toBeUndefined();
+  expect(rows().some((row) => row.title === "sun")).toBe(false);
+});

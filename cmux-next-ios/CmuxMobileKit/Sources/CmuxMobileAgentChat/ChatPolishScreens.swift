@@ -86,6 +86,20 @@ struct SessionInfoScreen: View {
                 row("Host", details.host, id: "host")
                 row("Folder", details.cwd, id: "cwd")
                 if let branch = store.summary.branch { row("Branch", branch, id: "branch") }
+                if !details.pluginNames.isEmpty {
+                    DisclosureGroup {
+                        ForEach(details.pluginNames, id: \.self) { name in
+                            Text(verbatim: name)
+                        }
+                    } label: {
+                        LabeledContent {
+                            Text(details.pluginNames.count, format: .number)
+                        } label: {
+                            Text(String(localized: "mobile.agentChat.sessionInfo.plugins", defaultValue: "Mods and plugins", bundle: .module))
+                        }
+                    }
+                    .accessibilityIdentifier("chat.info.plugins")
+                }
                 row("Agent name", details.name, id: "name")
                 row("Session ID", details.sessionID, id: "session")
                 row("Harness session ID", details.harnessSessionID, id: "harnessSession")

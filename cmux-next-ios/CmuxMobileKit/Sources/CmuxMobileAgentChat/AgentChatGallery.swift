@@ -224,6 +224,17 @@ final class GallerySession: AgentSessionSource {
 
     isolated deinit { player?.cancel() }
 
+    func sessionDetails() async throws -> AgentSessionDetails {
+        AgentSessionDetails(name: summary.name, sessionID: summary.id, harnessSessionID: nil,
+                            cwd: summary.cwd, host: summary.macName,
+                            status: AgentSessionStatus(harness: summary.agentName, fields: []),
+                            pluginNames: scenario.id == "answer-short" ? ["token-weather", "review-notes", "color-preview"] : [])
+    }
+
+    func chatPermissions() async throws -> AgentChatPermissions {
+        AgentChatPermissions(allowedForChat: false, openGroups: 0)
+    }
+
     func events() -> AsyncStream<AgentSessionEvent> {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
         self.continuation = continuation
