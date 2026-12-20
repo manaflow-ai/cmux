@@ -534,6 +534,7 @@ struct ChatComposer: View {
         let family = AgentSenderIcon.family(store.newChatHarness ?? store.summary.harness) ?? (store.newChatHarness ?? store.summary.harness)
         return Menu {
             modelRows
+            ownOlderModels
         } label: {
             Label {
                 Text(harnessName)
@@ -549,6 +550,26 @@ struct ChatComposer: View {
         .menuOrder(.fixed)
         .accessibilityLabel(Text("\(harnessName), selected"))
         .accessibilityIdentifier("agentChat.composer.provider.own")
+    }
+
+    /// The chat's agent's older releases from the Mac's catalog, not already among its models: a
+    /// submenu at the end of its models, the one in force checked.
+    @ViewBuilder private var ownOlderModels: some View {
+        let own = store.newChatHarness ?? store.summary.harness
+        if let agent = agentSwitch?.agents.first(where: { $0.id == own }) {
+            let older = AgentNewChatChoices.olderModels(of: agent).filter { model in !store.models.contains { $0.id == model.id } }
+            if !older.isEmpty {
+                Section {
+                    Menu("Older Models") {
+                        ForEach(older) { model in
+                            checkButton(model.displayName, checked: model.id == store.currentModelID) { store.setModel(model.id) }
+                        }
+                    }
+                    .menuOrder(.fixed)
+                    .accessibilityIdentifier("agentChat.composer.olderModels")
+                }
+            }
+        }
     }
 
     /// The model chip as the Mac's model chip draws it: the harness's mark and the model. A mode
@@ -675,6 +696,17 @@ struct ChatComposer: View {
             Menu {
                 ForEach(models) { model in
                     Button(model.displayName) { agentSwitch.pick(agent.id, model.id) }
+                }
+                let older = AgentNewChatChoices.olderModels(of: agent).filter { model in !models.contains { $0.id == model.id } }
+                if !older.isEmpty {
+                    Section {
+                        Menu("Older Models") {
+                            ForEach(older) { model in
+                                Button(model.displayName) { agentSwitch.pick(agent.id, model.id) }
+                            }
+                        }
+                        .menuOrder(.fixed)
+                    }
                 }
             } label: {
                 agentLabel(row.title, mark)

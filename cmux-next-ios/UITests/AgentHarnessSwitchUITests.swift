@@ -78,8 +78,23 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         codex.tap()
         let luna = app.buttons["GPT-6 Luna"].firstMatch
         XCTAssertTrue(luna.waitForExistence(timeout: 5), "Codex's models open from its row\n\(app.debugDescription)")
+        // The Mac's older Codex releases (out of its `topModels`) are one submenu further.
+        let older = app.buttons.matching(NSPredicate(format: "label == 'Older Models'")).firstMatch
+        XCTAssertTrue(older.exists, "Codex's older releases\n\(app.debugDescription)")
+        XCTAssertFalse(app.buttons["GPT-5.5"].firstMatch.exists, "an older release is not among the current ones")
         pause(0.6)
         attach(app, "empty-\(look)-3-codex-models")
+        older.tap()
+        XCTAssertTrue(app.buttons["GPT-5.5"].firstMatch.waitForExistence(timeout: 5), "GPT-5.5 under Older Models\n\(app.debugDescription)")
+        pause(0.6)
+        attach(app, "empty-\(look)-3b-codex-older-models")
+        // Closed and opened again, back to Codex's current models.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        pause(0.6)
+        picker().tap()
+        XCTAssertTrue(provider(app, "Codex").waitForExistence(timeout: 5), "the providers again\n\(app.debugDescription)")
+        provider(app, "Codex").tap()
+        XCTAssertTrue(luna.waitForExistence(timeout: 5), "Codex's models again\n\(app.debugDescription)")
         luna.tap()
         XCTAssertTrue(waitFor(5) { (picker().value as? String)?.hasPrefix("GPT-6 Luna") ?? false },
                       "the picked model shows: \(String(describing: picker().value))")

@@ -215,6 +215,23 @@ import Testing
         #expect(AgentHarnessChoice(id: "claude", name: "Claude", family: "claude", defaultModel: "opus").offeredDefaultModel == "opus")
     }
 
+    /// Aziz, 2026-12-19: "is it possible to also show older models". The Mac's older releases
+    /// (out of `topModels`) are the Older Models submenu; current ones, the stand-in, an alias row
+    /// and one the account can't run are not.
+    @Test func olderReleasesAreTheOlderModels() {
+        let claude = AgentHarnessChoice(id: "claude", name: "Claude", family: "claude", models: [
+            AgentModelChoice(id: "default", name: "Default", isCurrent: false),
+            AgentModelChoice(id: "claude-opus-5-5", name: "Claude Opus 5.5", shortName: "Opus 5.5"),
+            AgentModelChoice(id: "claude-opus-4-8", name: "Claude Opus 4.8", shortName: "Opus 4.8", isCurrent: false),
+            AgentModelChoice(id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", unavailableReason: "not on this account", isCurrent: false),
+            AgentModelChoice(id: "opus-old", name: "opus-old", isCurrent: false),
+            AgentModelChoice(id: "claude-opus-4-7", name: "Claude Opus 4.7", aliases: ["opus-old"], isCurrent: false),
+        ])
+        #expect(AgentNewChatChoices.olderModels(of: claude).map(\.id) == ["claude-opus-4-8", "claude-opus-4-7"])
+        #expect(AgentNewChatChoices.olderModels(of: claude).first?.displayName == "Opus 4.8")
+        #expect(AgentNewChatChoices.models(of: claude).map(\.id) == ["claude-opus-5-5"])
+    }
+
     /// T45: a new chat's Mode picker lists every mode the agent reports, Bypass permissions,
     /// Accept edits, auto, dontAsk and Codex's full access included.
     @Test func aNewChatsModePickerListsEveryMode() {
