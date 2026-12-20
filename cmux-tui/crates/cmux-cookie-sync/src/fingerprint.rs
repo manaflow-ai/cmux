@@ -263,7 +263,7 @@ mod sqlite_reader {
 }
 
 #[cfg(feature = "full")]
-pub(crate) use sqlite_reader::{Snapshot, sqlite};
+pub(crate) use sqlite_reader::{Snapshot, columns, sqlite};
 #[cfg(feature = "full")]
 pub use sqlite_reader::{fingerprint, read};
 
