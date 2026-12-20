@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import functools
 import json
 import os
 import re
@@ -28,6 +29,11 @@ _YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 def _safe_load_yaml(stream):
     return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
+@functools.lru_cache(maxsize=32)
+def _workflow_doc(name: str) -> dict:
+    return _safe_load_yaml((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -258,7 +264,7 @@ class PlanTest(unittest.TestCase):
                 text = (ROOT / ".github/workflows" / wf).read_text()
                 self.assertIn("PROOF: ${{ needs.pipeline.outputs.ios_fast_proof }}", text)
                 self.assertIn('[ "$PROOF" != false ] && [ "$NEED_PROOF" = true ]', text)
-        pipeline = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        pipeline = _workflow_doc("pr-pipeline.yml")
         self.assertEqual(pipeline["jobs"]["ios-fast-runner"]["outputs"]["proof"], "${{ steps.plan.outputs.proof }}")
 
     def test_many_targets_fall_back_to_a_build(self) -> None:
@@ -531,13 +537,13 @@ class ReuseTest(unittest.TestCase):
             self.assertIn('case "$SUMMARY" in Reused*) desc="$SUMMARY"', text, f)
 
     def test_the_plan_and_its_callers_may_read_statuses(self) -> None:
-        pipeline = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        pipeline = _workflow_doc("pr-pipeline.yml")
         runner = pipeline["jobs"]["ios-fast-runner"]
         self.assertEqual(runner["permissions"].get("statuses"), "read")
         plan = next(s for s in runner["steps"] if s.get("id") == "plan")
         self.assertEqual(set(plan["env"]), {"REPO", "GH_TOKEN"})
         for f in ("pr-router.yml", "ios-fast-verdict-dispatch.yml"):
-            jobs = _safe_load_yaml((ROOT / ".github/workflows" / f).read_text())["jobs"]
+            jobs = _workflow_doc(f)["jobs"]
             for name, job in jobs.items():
                 if job.get("uses") == "./.github/workflows/pr-pipeline.yml":
                     self.assertIn(job["permissions"].get("statuses"), ("read", "write"), f"{f} {name}")
@@ -720,7 +726,7 @@ class LandAffectedRouteTest(unittest.TestCase):
 class WorkflowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]
+        cls.jobs = _workflow_doc("pr-pipeline.yml")["jobs"]
 
     def test_the_default_on_switch_normalizes_an_unset_variable(self) -> None:
         # GitHub coerces null and '0' to numeric zero. String normalization keeps an
@@ -817,7 +823,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertNotIn("ios fast verdict", path.read_text(errors="replace"))
 
     def test_the_verdict_reaches_the_router(self) -> None:
-        call = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        call = _workflow_doc("pr-pipeline.yml")
         outputs = call.get("on", call.get(True))["workflow_call"]["outputs"]
         # A reused pass reads success; else the Mac job's own verdict.
         self.assertEqual(outputs["ios_fast_verdict"]["value"],
@@ -825,7 +831,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(outputs["ios_fast_run"]["value"], "${{ jobs.ios-fast-runner.outputs.run }}")
         record = next(s for s in self.jobs["ios-fast"]["steps"] if s.get("id") == "verdict")
         self.assertIn("success() || failure()", record["if"])
-        router = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())["jobs"]
+        router = _workflow_doc("pr-router.yml")["jobs"]
         status = router["ios-fast-status"]
         self.assertEqual(status["needs"], ["route", "fast-gates", "pipeline"])
         self.assertIn("needs.route.outputs.ios_status == 'pending'", status["if"])
@@ -849,7 +855,7 @@ class WorkflowTest(unittest.TestCase):
         # The route posted pending because it started pr-pipeline.yml: a skipped pipeline (red fast gates, or a job
         # if that skipped it whole) still gets an error post, never a silent pending. One the route did not start
         # stays pending for the land handoff's run.
-        router = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())["jobs"]
+        router = _workflow_doc("pr-router.yml")["jobs"]
         cond = gh_expr.condition(router["ios-fast-status"]["if"])
         same = {"full_name": "o/r"}
 
@@ -926,7 +932,7 @@ class WorkflowTest(unittest.TestCase):
     def test_a_red_fast_gate_is_named_in_the_post(self) -> None:
         # cmux#68795: the cmux-tui compile timed out at 25 min, and ios-fast posted "the pr pipeline did not start"
         # on a head with no iOS change, which read as an iOS failure. The post names the red gate instead.
-        router = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())["jobs"]
+        router = _workflow_doc("pr-router.yml")["jobs"]
         self.assertIn("fast-gates", router["ios-fast-status"]["needs"])
         self.assertEqual(router["ios-fast-status"]["permissions"].get("actions"), "read")
         post = next(s for s in router["ios-fast-status"]["steps"] if s.get("name") == "Post the verdict")
@@ -1029,6 +1035,11 @@ class LinuxAppBuildTest(unittest.TestCase):
 
     SCRIPT = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
 
+    @classmethod
+    @functools.lru_cache(maxsize=1)
+    def _head_sha(cls) -> str:
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+
     def harness(self, mode: str | None, client_exit: int | None, mac_exit: int = 0,
                 oidc_exit: int | None = None, token_sha: str | None = "HEAD") -> tuple[int, str, str]:
         tmp = tempfile.TemporaryDirectory()
@@ -1046,7 +1057,8 @@ class LinuxAppBuildTest(unittest.TestCase):
                              self.SCRIPT.index('phase "fast verdict total"')]
         summary = d / "summary.md"
         body = "\n".join([
-            "set -uo pipefail", f"tmp={d}", "app=1", 'phase() { echo "phase $1"; }', 'mac_app=""',
+            "set -uo pipefail", f"tmp={d}", "app=1", 'phase() { echo "phase $1"; }',
+            'sleep() { command sleep 0.02; }', 'mac_app=""',
             f'app_build() {{ echo MAC_APP_BUILD; mac_app={mac_exit}; return {mac_exit}; }}',
             f"summary={summary}", leg, verdict, "status=0", "app_verdict || status=1", shadow, 'exit "$status"'])
         env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "CMUX_CI_CLIENT": str(client), "HOME": str(d)})
@@ -1055,7 +1067,7 @@ class LinuxAppBuildTest(unittest.TestCase):
             public.write_text(f"import sys\nprint('PUBLIC_ROUTE_CALLED', *sys.argv[1:])\nsys.exit({oidc_exit})\n")
             env["IOS_FAST_LINUX_PUBLIC"] = str(public)
             env["ACTIONS_ID_TOKEN_REQUEST_URL"] = "https://token.invalid/"
-            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+            head = self._head_sha()
             if token_sha is not None:
                 env["GITHUB_SHA"] = head if token_sha == "HEAD" else token_sha
         if mode is not None:
@@ -1150,11 +1162,11 @@ class LinuxAppBuildTest(unittest.TestCase):
         self.assertEqual(self.agreement(out)["linux"], "pass")
 
     def test_the_ios_fast_job_may_mint_an_oidc_token(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        wf = _workflow_doc("pr-pipeline.yml")
         self.assertEqual(wf["jobs"]["ios-fast"]["permissions"].get("id-token"), "write")
         # A reusable workflow's job gets only what every caller grants.
         for caller in ("pr-router.yml", "ios-fast-verdict-dispatch.yml"):
-            jobs = _safe_load_yaml((ROOT / ".github/workflows" / caller).read_text())["jobs"]
+            jobs = _workflow_doc(caller)["jobs"]
             for job in jobs.values():
                 if job.get("uses") == "./.github/workflows/pr-pipeline.yml":
                     with self.subTest(caller=caller):
@@ -1167,7 +1179,7 @@ class LinuxAppBuildTest(unittest.TestCase):
         self.assertNotIn("app build on Linux", out)
 
     def test_the_pipeline_passes_the_switch_shadow_by_default(self) -> None:
-        jobs = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]
+        jobs = _workflow_doc("pr-pipeline.yml")["jobs"]
         run = next(s for s in jobs["ios-fast"]["steps"] if "ios_fast_verdict.sh" in s.get("run", ""))
         self.assertEqual(run["env"]["CMUX_IOS_APP_BUILD_LINUX"], "${{ vars.CMUX_IOS_APP_BUILD_LINUX || 'shadow' }}")
 

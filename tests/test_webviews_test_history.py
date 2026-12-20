@@ -33,11 +33,12 @@ SCRIPT = ROOT / "scripts/ci/webviews_test_history.py"
 WORKFLOW = ROOT / ".github/workflows/ci-web.yml"
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import webviews_test_history as history  # noqa: E402
+import one_linux_label  # noqa: E402
 
 
 @functools.lru_cache(maxsize=1)
 def _workflow_doc() -> dict:
-    return _workflow_doc()
+    return _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
 
 
 def _run_history_cli(*args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -54,7 +55,6 @@ def _run_history_cli(*args: str, check: bool = False) -> subprocess.CompletedPro
     if check and rc != 0:
         raise subprocess.CalledProcessError(rc, res.args, output=res.stdout, stderr=res.stderr)
     return res
-import one_linux_label  # noqa: E402
 # Leo, 2026-12-06: Linux CI is owned first and overflows through vars.CI_OVERFLOW_LINUX (#75392, #76204). cmux-infra#3491
 # put the switch in CANONICAL; this repository's pinned copy follows at the next ci-infra pin bump, so the routed
 # form is built from the copy's own parts and holds before and after it.

@@ -17,6 +17,7 @@ This test holds two things:
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -42,6 +43,11 @@ _YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 def _safe_load_yaml(stream):
     return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
+@functools.lru_cache(maxsize=64)
+def _workflow_doc(name: str) -> dict:
+    return _workflow_doc(name)
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -311,7 +317,7 @@ class GuardStepsReachedTest(unittest.TestCase):
     def test_a_guard_a_pull_request_skips_runs_its_scripts_on_the_pull_request(self) -> None:
         # hosted#1651's class: a change to what a skipped guard reads merged untested. Every script those jobs run is
         # a step-table step's too (routed on what it reads), or listed above with why not.
-        workflow = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
+        workflow = _workflow_doc("cmux-next-guards.yml")
         table = (ROOT / "ci/steps.toml").read_text(encoding="utf-8") + "".join(
             p.read_text(encoding="utf-8") for p in sorted((ROOT / "ci/steps.d").glob("*.toml")))
         script = re.compile(r"(?:scripts|tests|webviews/scripts)/[\w./-]+\.(?:py|sh|mjs|js)(?![\w.])")
@@ -1037,8 +1043,8 @@ class NightlyGateTest(unittest.TestCase):
         self.assertEqual((jobs, only), ([], []))
 
     def test_the_workflows_pass_only_through(self) -> None:
-        router = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())["jobs"]
-        pipeline = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        router = _workflow_doc("pr-router.yml")["jobs"]
+        pipeline = _workflow_doc("pr-pipeline.yml")
         self.assertEqual(router["route"]["outputs"]["only"], "${{ steps.route.outputs.only }}")
         self.assertEqual(router["pipeline"]["with"]["only"], "${{ needs.route.outputs.only || \'\' }}")
         self.assertIn("only", pipeline[True]["workflow_call"]["inputs"] if True in pipeline else
@@ -2464,7 +2470,7 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(Path(tmp, "order").read_text().split(), ["second", "first"], buffer.getvalue())
 
     def test_the_base_workflow_gives_its_alone_steps_a_budget_inside_the_job_timeout(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        wf = _workflow_doc("cmux-next-base-linux.yml")
         job = wf["jobs"]["linux"]
         run = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Run the routed"))
         self.assertEqual(run["env"]["CI_RUN_ALONE_ON_RED"], "1")
@@ -2481,7 +2487,7 @@ class SetupTest(unittest.TestCase):
     def test_the_post_merge_linux_batch_gives_its_alone_steps_a_budget(self) -> None:
         # Batch linux rows ran every alone step serially on a red job: 176 and 207+ min, the second cancelled with
         # no verdict (jobs 141198680755, 141246839536).
-        wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml").read_text())
+        wf = _workflow_doc("cmux-next-pr-pipeline-linux-batch.yml")
         job = wf["jobs"]["linux"]
         run = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Run the routed"))
         self.assertEqual(job["env"]["CI_RUN_ALONE_ON_RED"], "1")
@@ -2561,7 +2567,7 @@ class PipelineTest(unittest.TestCase):
                     self.assertTrue(step.title and step.about)
 
     def test_the_workflow_runs_the_linux_job_on_the_merge_commit(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        wf = _workflow_doc("pr-pipeline.yml")
         self.assertEqual(set(wf.get("on", wf.get(True))), {"workflow_call"})
         self.assertEqual(wf["permissions"], {})
         job = wf["jobs"]["linux"]
@@ -2684,7 +2690,7 @@ class PipelineTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}):
                 pr_router.write_outputs(["pr-pipeline.yml"], {}, ["webviews/a.ts"], ["web-browser"])
             self.assertIn('table=["web-browser"]\n', out.read_text())
-        router = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())
+        router = _workflow_doc("pr-router.yml")
         self.assertEqual(router["jobs"]["route"]["outputs"]["table"], "${{ steps.route.outputs.table }}")
         self.assertEqual(router["jobs"]["pipeline"]["with"], {
             "jobs": "${{ needs.route.outputs.table || '' }}",
@@ -2731,12 +2737,12 @@ class PipelineTest(unittest.TestCase):
         # The repository variable turns it off.
         with mock.patch.dict(os.environ, {"CI_PR_BROWSER_FULL_CI_ONLY": "0"}):
             self.assertEqual(pr_router.table_jobs_routed(callees, web, full_ci=False), ["linux", "web-browser"])
-        router = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())
+        router = _workflow_doc("pr-router.yml")
         env = next(s for s in router["jobs"]["route"]["steps"] if s.get("id") == "route")["env"]
         self.assertEqual(env["CI_PR_BROWSER_FULL_CI_ONLY"], "${{ vars.CI_PR_BROWSER_FULL_CI_ONLY || '1' }}")
 
     def test_each_pipeline_job_runs_only_when_routed(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        wf = _workflow_doc("pr-pipeline.yml")
         on = wf.get("on", wf.get(True))
         self.assertEqual(on["workflow_call"]["inputs"]["jobs"]["default"], "")
         table_jobs = set(ci_steps.load().jobs) - {"advisory", "verdict"}
@@ -2799,7 +2805,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_the_changed_paths_are_nul_separated(self) -> None:
         # Without -z git quotes a non-ASCII path, which then matches no step's inputs: green, nothing run.
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        wf = _workflow_doc("pr-pipeline.yml")
         runs = [s.get("run", "") for s in wf["jobs"]["linux"]["steps"]]
         self.assertTrue(any("git diff --name-only --no-renames -z " in run for run in runs))
         with tempfile.TemporaryDirectory() as tmp:
@@ -2840,7 +2846,7 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(any("does not import" in p for p in problems), problems)
 
     def test_the_router_checks_out_the_table(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())
+        wf = _workflow_doc("pr-router.yml")
         # The checkout, wherever it sits (the job-deadline step, #67214, comes first).
         checkout = next(s for s in wf["jobs"]["route"]["steps"] if s.get("uses", "").startswith("actions/checkout"))
         sparse = checkout["with"]["sparse-checkout"].split()
@@ -2949,9 +2955,9 @@ class PipelineTest(unittest.TestCase):
                     wf = _safe_load_yaml(path.read_text())
                     self.assertNotIn("pull_request", wf.get("on", wf.get(True)), "the step table runs it")
                 self.assertEqual(steps[step].job, "linux")
-        self.assertNotIn("validate", _safe_load_yaml((ROOT / ".github/workflows/labels-sync.yml").read_text())["jobs"])
+        self.assertNotIn("validate", _workflow_doc("labels-sync.yml")["jobs"])
         # web-complexity.yml also ran for pull requests into main, which the table does not serve: it keeps those.
-        wf = _safe_load_yaml((ROOT / ".github/workflows/web-complexity.yml").read_text())
+        wf = _workflow_doc("web-complexity.yml")
         self.assertEqual(wf.get("on", wf.get(True))["pull_request"]["branches-ignore"], ["feat-cmux-next"])
         self.assertEqual(steps["web-complexity"].job, "linux")
         # These keep their pull requests into other bases; each moved job skips only feat-cmux-next's.
@@ -2962,7 +2968,7 @@ class PipelineTest(unittest.TestCase):
                                 ("cmux-cloud-cli.yml", "test", "cmux-cloud-cli"),
                                 ("cmux-vm-cloud.yml", "check", "cmux-vm-cloud")):
             with self.subTest(workflow=name, job=job):
-                wf = _safe_load_yaml((ROOT / ".github/workflows" / name).read_text())
+                wf = _workflow_doc(name)
                 on = wf.get("on", wf.get(True))
                 self.assertIn("pull_request", on)
                 self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"],
@@ -2988,7 +2994,7 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("python3 tests/test_risk_tier.py", steps["risk-tier-tests"].run)
         self.assertIn("crash-class-gate.sh", steps["cmux-next-crash-class"].run)
         # ci-guards.yml's submodule guard skips only feat-cmux-next's pull requests; every gitlink routes its step.
-        wf = _safe_load_yaml((ROOT / ".github/workflows/ci-guards.yml").read_text())
+        wf = _workflow_doc("ci-guards.yml")
         self.assertEqual(wf["jobs"]["workflow-guard-submodule-forward-only"]["if"],
                          "${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}")
         self.assertEqual(steps["submodule-forward-only"].job, "linux")
@@ -2997,7 +3003,7 @@ class PipelineTest(unittest.TestCase):
         self.assertLessEqual({".gitmodules", *gitlinks}, set(steps["submodule-forward-only"].inputs))
         # ci-web.yml's web-typecheck keeps its route and skips only feat-cmux-next's pull requests; what routed it
         # (web_subareas.py's typecheck subarea) routes the step.
-        wf = _safe_load_yaml((ROOT / ".github/workflows/ci-web.yml").read_text())
+        wf = _workflow_doc("ci-web.yml")
         self.assertTrue(wf["jobs"]["web-typecheck"]["if"].endswith(
             "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}"))
         typecheck = steps["web-typecheck"]
@@ -3015,7 +3021,7 @@ class PipelineTest(unittest.TestCase):
                 self.assertTrue(ci_steps.routed(typecheck, [path]))
         # cmux-next-guards.yml's security-holes job judged every pull request (gitleaks reads any file), so its step's
         # inputs are `**` and any change routes it; the job skips feat-cmux-next's pull requests (the base matched exactly).
-        wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())
+        wf = _workflow_doc("cmux-next-guards.yml")
         self.assertTrue(wf["jobs"]["security-holes"]["if"].startswith(  # then the land tier (test_head_tier.py)
                         "${{ ((github.event.action != 'ready_for_review') && (github.event_name == 'pull_request' && "
                         "(github.base_ref != 'feat-cmux-next' || github.workflow == 'docs-only fallback'))) && "),
@@ -3064,7 +3070,7 @@ class PipelineTest(unittest.TestCase):
                               step.run)
         # The job's base-red skip comes with them: while tooling-tests is red on the base, the linux job leaves
         # tooling-tests-N out of its run (not passed, so no skip is stored as a pass), and fails open.
-        linux = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]["linux"]
+        linux = _workflow_doc("pr-pipeline.yml")["jobs"]["linux"]
         decide = next(s for s in linux["steps"] if s.get("id") == "tooling-tests-base-red")
         self.assertIn('scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests"',
                       decide["run"])
@@ -3102,7 +3108,7 @@ class PipelineTest(unittest.TestCase):
             self.assertNotIn("ran:", ran("true", json.dumps({"linux": ["tooling-tests-1"]})))
         # ci-web.yml's diff-sidecar-check keeps its route and runs as the table step on feat-cmux-next pull requests,
         # while docs-only fallback still runs the reusable job directly.
-        diff_wf = _safe_load_yaml((ROOT / ".github/workflows/ci-web.yml").read_text())
+        diff_wf = _workflow_doc("ci-web.yml")
         self.assertTrue(diff_wf["jobs"]["diff-sidecar-check"]["if"].endswith(
             "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' || github.workflow == 'docs-only fallback') }}"))
         diff_step = steps["diff-sidecar-check"]
@@ -3133,7 +3139,7 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("'[\"1/4\",\"2/4\",\"3/4\",\"4/4\"]') }}", shard)
         for n in range(1, 5):
             self.assertIn(f"inputs.only == 'web-tests-{n}' && '[\"{n}/4\"]'", shard)
-        pipeline = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        pipeline = _workflow_doc("pr-pipeline.yml")
         uploads = {s.get("with", {}).get("name"): s for s in pipeline["jobs"]["linux"]["steps"] if "uses" in s}
         for shard in range(1, 5):
             step = steps[f"web-tests-{shard}"]
@@ -3177,7 +3183,7 @@ class PipelineTest(unittest.TestCase):
                 ("terminal-hang-diagnostics.yml", "release-gate"): "terminal-hang-release-gate"}
         for (name, job), step in jobs.items():
             with self.subTest(workflow=name, job=job):
-                wf = _safe_load_yaml((ROOT / ".github/workflows" / name).read_text())
+                wf = _workflow_doc(name)
                 condition = str(wf["jobs"][job]["if"])  # the land tier may wrap it (tests/test_head_tier.py)
                 self.assertTrue(condition == "github.event_name != 'pull_request'"
                                 or condition.startswith("${{ (github.event_name != 'pull_request') && "), condition)
@@ -3186,7 +3192,7 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(steps[step].job, "linux")
         # cmux-next-pr-autofix.yml's generated-drift job keeps its docs-only fallback runs; a pull request into
         # feat-cmux-next runs the generated-drift step, judged by the base's generated_outputs.py.
-        autofix = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-pr-autofix.yml").read_text())["jobs"]
+        autofix = _workflow_doc("cmux-next-pr-autofix.yml")["jobs"]
         self.assertIn(
             "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' || github.workflow == 'docs-only fallback')",
             autofix["generated-drift"]["if"])
@@ -3198,7 +3204,7 @@ class PipelineTest(unittest.TestCase):
         self.assertIn('generated_outputs.py" drift --changed', drift.run)
         # test-ios.yml's package-conventions-lint job keeps its push, dispatch and other-base runs; a pull request
         # into feat-cmux-next runs its tests and its gate as two steps, routed by detect-ios-changes' should_lint list.
-        ios = _safe_load_yaml((ROOT / ".github/workflows/test-ios.yml").read_text())["jobs"]
+        ios = _workflow_doc("test-ios.yml")["jobs"]
         # #61489 wrapped the whole condition in `!cancelled() && !failure() && ... (...)`; the skip clause stays its
         # last conjunct, inside that wrap.
         self.assertRegex(ios["package-conventions-lint"]["if"],
@@ -3226,7 +3232,7 @@ class PipelineTest(unittest.TestCase):
     def test_the_fleet_artifact_edge_tests_run_as_a_step_into_feat_cmux_next(self) -> None:
         # Slice 16: fleet-artifact-cdn.yml's test job keeps its other pull requests, main pushes and the dispatch
         # deploy; a pull request into feat-cmux-next runs its commands as the fleet-artifact-cdn-test step.
-        wf = _safe_load_yaml((ROOT / ".github/workflows/fleet-artifact-cdn.yml").read_text())
+        wf = _workflow_doc("fleet-artifact-cdn.yml")
         on = wf.get("on", wf.get(True))
         self.assertEqual(on["pull_request"]["branches-ignore"], ["feat-cmux-next"])
         self.assertEqual(on["push"]["branches"], ["main"])
@@ -3277,7 +3283,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(steps["ci-artifact-transport"].needs, ())
 
     def test_the_pipeline_job_runs_on_the_persistent_pool(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        wf = _workflow_doc("pr-pipeline.yml")
         self.assertEqual(wf["jobs"]["linux"]["runs-on"], PIPELINE_LINUX_RUNS_ON)
         self.assertEqual(wf["jobs"]["web-browser"]["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON)
 
@@ -3300,7 +3306,7 @@ class PipelineTest(unittest.TestCase):
         waves += sum(sorted((s.timeout for s in shared), reverse=True)[:ci_steps.CONTENDED_RETRY_MAX])
         need = ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT + max(
             [waves] + [s.timeout for s in linux if s.remote])
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        wf = _workflow_doc("pr-pipeline.yml")
         # A fixed ceiling every concurrent pull request shares (no per-step bump to conflict on); this fails only
         # once the table outgrows it.
         self.assertEqual(wf["jobs"]["linux"]["timeout-minutes"], LINUX_JOB_CEILING_MINUTES)
@@ -3321,7 +3327,7 @@ class MacJobTest(unittest.TestCase):
     )
 
     def test_it_runs_on_an_owned_mac_and_a_fork_on_a_github_hosted_runner(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        wf = _workflow_doc("pr-pipeline.yml")
         self.assertEqual(
             wf["jobs"]["mac"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && "
@@ -3330,7 +3336,7 @@ class MacJobTest(unittest.TestCase):
 
     def test_its_mac_setup_steps_keep_their_names(self) -> None:
         # owned_pool_rescue.py reads "Select Xcode"; the lease's holder lives as long as the workflow step.
-        job = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]["mac"]
+        job = _workflow_doc("pr-pipeline.yml")["jobs"]["mac"]
         names = [s.get("name") for s in job["steps"]]
         for name in ("Route the Mac tiers", "Select Xcode", "Keep Swift package builds on this owned Mac",
                      "Restore the CmuxNext build", "Upload fast-tier timing receipt"):
@@ -3415,13 +3421,13 @@ class MacJobTest(unittest.TestCase):
         self.assertNotIn("swift build", canary.run)
         self.assertIn("mac_fallback=swift-canary", canary.run)
         self.assertIn("swift-canary", ci_steps.route(ci_steps.load(), [self.ROUTED[0]]).get("linux", []))
-        job = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]["mac"]
+        job = _workflow_doc("pr-pipeline.yml")["jobs"]["mac"]
         self.assertNotIn("swift_canary", json.dumps(job))
 
     def test_no_fleet_pass_falls_back_to_a_mac(self) -> None:
         # Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we messed up logic for
         # linux and whatnot is still fine".
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        wf = _workflow_doc("pr-pipeline.yml")
         linux, fb = wf["jobs"]["linux"], wf["jobs"]["mac-fallback"]
         self.assertEqual(linux["outputs"]["mac_fallback"], "${{ steps.run.outputs.mac_fallback }}")
         self.assertEqual(fb["needs"], "linux")
@@ -3463,7 +3469,7 @@ class MacJobTest(unittest.TestCase):
         self.assertEqual(pr_router.route(ready, callees, swift)[0], ["pr-pipeline.yml"])
 
     def test_cmux_next_keeps_them_only_off_the_pull_request(self) -> None:
-        jobs = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
+        jobs = _workflow_doc("cmux-next.yml")["jobs"]
         for name in ("fast-tier", "fast-tier-fleet"):
             with self.subTest(job=name):
                 self.assertNotIn("github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next'",
@@ -3490,7 +3496,7 @@ class MacJobTest(unittest.TestCase):
                 self.assertEqual(step.job, "mac")
                 self.assertIn(name, ci_steps.route(table, [probe_path], pr_scope=True).get("mac", []))
                 self.assertNotIn(name, ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("mac", []))
-                wf = _safe_load_yaml((ROOT / ".github" / "workflows" / f"{name}.yml").read_text(encoding="utf-8"))
+                wf = _workflow_doc(f"{name}.yml")
                 on = wf.get("on", wf.get(True))
                 self.assertIn("feat-cmux-next", on["pull_request"].get("branches-ignore", []))
                 self.assertIn("workflow_dispatch", on)
@@ -3523,7 +3529,7 @@ class RepositoryAdvisoryStepsTest(unittest.TestCase):
             self.assertNotIn("::error title", run.stdout)
 
     def test_the_workflow_runs_the_base_table(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-body-checks.yml").read_text())
+        wf = _workflow_doc("pr-body-checks.yml")
         body = wf["jobs"]["body"]
         sparse = body["steps"][0]["with"]["sparse-checkout"]
         self.assertIn("ci/steps.toml", sparse)
@@ -3545,7 +3551,7 @@ class PrChecksAdvisoryJobTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.table = ci_steps.load()
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-checks.yml").read_text())
+        wf = _workflow_doc("pr-checks.yml")
         self.job = wf["jobs"]["advisory"]
         self.steps = {s.get("name"): s for s in self.job["steps"]}
 
@@ -3888,7 +3894,7 @@ class WebBrowserStepsTest(unittest.TestCase):
         self.assertFalse(ci_steps.routed(steps["chat-flow-shift-budget"], ["cmux-tui/crates/acpmux/src/lib.rs"]))
 
     def test_ci_web_skips_them_only_on_a_feat_cmux_next_pull_request(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/ci-web.yml").read_text())
+        wf = _workflow_doc("ci-web.yml")
         for name in self.STEPS:
             with self.subTest(job=name):
                 self.assertTrue(wf["jobs"][name]["if"].endswith(
@@ -3955,7 +3961,7 @@ class IosJobTest(unittest.TestCase):
     """
 
     def wf(self) -> dict:
-        return _safe_load_yaml((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
+        return _workflow_doc("pr-pipeline.yml")
 
     def test_it_runs_on_a_controller_grant_and_a_fork_on_a_github_hosted_runner(self) -> None:
         jobs = self.wf()["jobs"]
@@ -4075,7 +4081,7 @@ class IosJobTest(unittest.TestCase):
         for name, kept in (("cmux-next-ios-kit.yml", {"push", "workflow_dispatch"}),
                            ("ios-reliability-matrix.yml", {"workflow_dispatch", "schedule"})):
             with self.subTest(workflow=name):
-                on = _safe_load_yaml((ROOT / ".github/workflows" / name).read_text())[True]
+                on = _workflow_doc(name)[True]
                 self.assertEqual(kept, set(on))
                 if "push" in on:
                     self.assertEqual(on["push"]["paths"], [f".github/workflows/{name}"])
@@ -4572,7 +4578,7 @@ class BaseLinuxShards(unittest.TestCase):
     ALONE_LEG_CAP_S = 4 * 3600  # one leg held 653 min of alone-step bounds before the split
 
     def test_budget_skips_are_never_passes_or_flakes(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        wf = _workflow_doc("cmux-next-base-linux.yml")
         script = next(s["run"] for s in wf["jobs"]["linux"]["steps"]
                       if s.get("name", "").startswith("Run the routed"))
         skip = "::notice title=Step table::step tui skipped: 168 s of the job's budget left (a later run takes its turn)"
@@ -4608,7 +4614,7 @@ exit "$FIRST_CODE"
                                  ["run --job linux", "run --job linux --only " + ("lint,tui" if first == mixed else "tui")])
 
     def legs(self) -> list[dict]:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        wf = _workflow_doc("cmux-next-base-linux.yml")
         return [leg for leg in wf["jobs"]["linux"]["strategy"]["matrix"]["include"] if leg["job"] == "linux"]
 
     def test_no_base_linux_leg_runs_more_alone_bounds_than_the_cap(self) -> None:
@@ -4637,7 +4643,7 @@ exit "$FIRST_CODE"
         self.assertIn('"base-$TIP_KEY-tip" "base-$TABLE_JOB-tip"', wf)
 
     def test_base_linux_runs_and_records_only_the_coalesced_window(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        wf = _workflow_doc("cmux-next-base-linux.yml")
         coalesce = wf["jobs"]["coalesce"]
         self.assertEqual(coalesce["uses"], "./.github/workflows/base-coalesce.yml")
         self.assertEqual(coalesce["with"]["key"], "cmux-next-base-linux")
@@ -4711,7 +4717,7 @@ class HelmAndShotdiffStepMigrationTest(unittest.TestCase):
                 self.assertFalse(step.pr_scope)
                 self.assertIn(step_name, ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
                 self.assertNotIn(step_name, ci_steps.nightly_gate_steps(table, [miss], ["linux"]))
-                wf = _safe_load_yaml((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
+                wf = _workflow_doc(wf_name)
                 on = wf.get("on", wf.get(True))
                 self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
 
