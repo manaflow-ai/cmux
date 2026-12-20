@@ -349,10 +349,21 @@ fn a_claude_code_profile_of_its_own_family_reads_the_claude_store() {
     let mut pi = prof(HarnessKind::Acp, &["pi-acp"]);
     pi.family = Some("pi".into());
     assert_eq!(store_family("pi", &pi), "pi");
-    let mut agy = prof(HarnessKind::Acp, &["agy", "acp"]);
-    agy.family = Some("antigravity-3".into());
-    assert_eq!(derive_family("antigravity-3", &agy), "antigravity-3");
-    assert_eq!(store_family("antigravity-3", &agy), "antigravity");
+}
+
+#[test]
+fn numbered_antigravity_profiles_select_the_store_by_declared_family_only() {
+    let mut profile = prof(HarnessKind::Acp, &["launcher", "acp"]);
+    profile.family = Some("antigravity-3".into());
+    assert_eq!(derive_family("work", &profile), "antigravity-3");
+    assert_eq!(store_family("work", &profile), "antigravity");
+
+    let mut other = prof(HarnessKind::Acp, &["codex-acp", "--data", "/tmp/antigravity"]);
+    assert_eq!(derive_family("work", &other), "codex");
+    other.family = Some("other".into());
+    assert_eq!(store_family("work", &other), "other");
+    other.family = Some("antigravity-preview".into());
+    assert_eq!(store_family("work", &other), "antigravity-preview");
 }
 
 /// A permission policy this build does not know (one a newer build added and saved, read again
