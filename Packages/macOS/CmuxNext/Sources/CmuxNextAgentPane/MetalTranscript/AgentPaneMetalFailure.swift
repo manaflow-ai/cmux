@@ -98,6 +98,34 @@ nonisolated enum AgentPaneMetalFailure {
         return [card, row]
     }
 
+    /// The chat went on past these failed turns (a turn completed, or the agent answered): their cards are history
+    /// (turns.ts `markRecovered`) and go, their "Failed after" rows stay. A turn that showed only its prompt keeps no
+    /// footer either; one with work keeps its Fork, shown on hover like any older turn's (TurnRows.tsx `liveFailure`).
+    static func recover(_ failures: [(card: String, footer: String, quiet: Bool)],
+                        in items: inout [TranscriptItem]) -> [AgentPaneMetalRecords.Op] {
+        var ops: [AgentPaneMetalRecords.Op] = []
+        let mark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
+        func hide(_ index: Int) {
+            items[index] = TranscriptItem(id: items[index].id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.hidden,
+                                          text: [])
+        }
+        for failure in failures {
+            if let index = items.firstIndex(where: { $0.id == failure.card }) {
+                hide(index)
+                ops.append(.replace(index, items[index]))
+            }
+            guard let index = items.firstIndex(where: { $0.id == failure.footer }) else { continue }
+            if failure.quiet {
+                hide(index)
+            } else {
+                let fork = items[index].title.components(separatedBy: field).filter { $0.hasPrefix("fork:") }
+                items[index].title = mark + (["footer-rest"] + fork).joined(separator: field)
+            }
+            ops.append(.replace(index, items[index]))
+        }
+        return ops
+    }
+
     /// A harness's name as the pane writes it in a failure (NativeNewTabAgentRows' names).
     static func harnessName(_ id: String?) -> String {
         switch id?.lowercased() {
