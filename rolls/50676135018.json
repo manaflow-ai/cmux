@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50676135018",
+  "recorded_at": "2026-12-20T20:44:39Z",
+  "reason": "cmux-tui 5f23a711177b changes the image's cmux-tui (pinned fffae8f06026)",
+  "dry_run": false,
+  "cmux_tui": "5f23a711177bcc674da3222c6fcbe9ef2e20941b",
+  "fixes": [
+    {
+      "sha": "4035152aba1e649939cf025cd5539af8d141a850",
+      "mergedAt": "2026-12-20T19:58:45Z",
+      "subject": "test(acpmux): gate remaining modules by test shard (#85853)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T20:44:39Z",
+    "snapshot_id": "sh-bca952c51ac94c2bafd758e1780e9d12",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50676135018): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "09edd34dccf513f0b47df318ea7b2826d2fd33ab",
+    "image": "cloud-native-auto-5f23a711-50676135018-1",
+    "revision": "ci-50676135018-1",
+    "at": "2026-12-20T20:44:39Z"
+  },
+  "rolled_back": false
+}
