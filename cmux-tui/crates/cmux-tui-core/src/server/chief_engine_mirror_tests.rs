@@ -111,3 +111,80 @@ fn a_legacy_profile_preserves_an_existing_compactor_while_seeding_its_turn_route
     assert_eq!(saved["extra"], 7);
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+#[cfg(unix)]
+fn a_legacy_speed_or_partial_preference_does_not_drop_the_profile_route() {
+    for local in [false, true] {
+        let home = std::env::temp_dir().join(format!("chief-profile-{}", uuid::Uuid::new_v4()));
+        let path = home.join("optchat/engine.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut initial = serde_json::json!({"speed":"fast","compactor_harness":"claude"});
+        if local {
+            initial["model"] = Value::from("local");
+        }
+        std::fs::write(&path, initial.to_string()).unwrap();
+        let profile = engine(Some("codex"), Some("astra"), Some("high"));
+        profile.seed_if_missing(&home).unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["harness"], "codex");
+        assert_eq!(saved["model"], if local { "local" } else { "astra" });
+        assert_eq!(saved["effort"], "high");
+        assert_eq!(saved["speed"], "fast");
+        assert_eq!(saved["compactor_harness"], "claude");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_corrupt_choice_is_saved_privately_and_the_profile_can_run_and_be_edited() {
+    use std::os::unix::fs::PermissionsExt;
+    for seed in [true, false] {
+        let home = std::env::temp_dir().join(format!("chief-profile-{}", uuid::Uuid::new_v4()));
+        let path = home.join("optchat/engine.json");
+        let dir = path.parent().unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        let corrupt = br#"{"harness":"broken"#;
+        std::fs::write(&path, corrupt).unwrap();
+        let profile = engine(Some("codex"), Some("astra"), Some("high"));
+        if seed {
+            profile.seed_if_missing(&home).unwrap();
+        } else {
+            write(&path, &profile).unwrap();
+        }
+        let saved = std::fs::read(&path).unwrap();
+        assert_eq!(serde_json::from_slice::<Engine>(&saved).unwrap(), profile);
+        let backups: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p != &path)
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read(&backups[0]).unwrap(), corrupt);
+        assert_eq!(std::fs::metadata(&backups[0]).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(profile.seed_if_missing(&home).is_err());
+        assert!(path.is_dir());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_launch_snapshot_taken_before_a_reset_cannot_reinstate_the_old_account() {
+    use crate::chief_registry::ChiefStore;
+    let home = std::env::temp_dir().join(format!("chief-profile-{}", uuid::Uuid::new_v4()));
+    let path = home.join("optchat/engine.json");
+    let registry = ChiefStore::open(None).unwrap();
+    let current = registry.get(DEFAULT_CHIEF).unwrap().unwrap();
+    assert_eq!(current.engine, Engine::default());
+    let mut snapshot = current.clone();
+    snapshot.engine = engine(Some("codex"), Some("astra"), Some("high"));
+    write(&path, &current.engine).unwrap();
+    let after_reset = std::fs::read(&path).unwrap();
+    snapshot.seed_current(&std::sync::Mutex::new(Some(registry)), &home).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), after_reset);
+    std::fs::remove_dir_all(home).unwrap();
+}

@@ -77,6 +77,26 @@ pub(super) fn mirror(record: &ChiefRecord) {
 static FILE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(unix)]
+impl ChiefRecord {
+    pub(crate) fn seed_current(
+        &self,
+        registry: &std::sync::Mutex<Option<crate::chief_registry::ChiefStore>>,
+        home: &Path,
+    ) -> anyhow::Result<()> {
+        // A profile reset can commit between the supervisor's original
+        // lookup and launch. Like a profile edit, hold the registry lock
+        // through publication, in registry -> FILE_WRITE order.
+        let store = registry.lock().unwrap_or_else(|e| e.into_inner());
+        let current = store
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Chief registry closed"))?
+            .get(&self.id)?
+            .ok_or_else(|| anyhow::anyhow!("Chief removed before launch"))?;
+        current.engine.seed_if_missing(home)
+    }
+}
+
+#[cfg(unix)]
 impl Engine {
     /// Profiles created before turn mirroring may already have an
     /// independent compactor. Keep any more recent turn choice intact.
@@ -93,32 +113,61 @@ pub(super) fn write(path: &Path, engine: &Engine) -> anyhow::Result<()> {
     write_profile(path, engine, false)
 }
 
-fn write_profile(path: &Path, engine: &Engine, seed: bool) -> anyhow::Result<()> {
-    use std::io::ErrorKind;
-    let _guard = FILE_WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let existing: Option<Map<String, Value>> = match std::fs::read(path) {
-        Ok(bytes) => Some(serde_json::from_slice(&bytes)?),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
-    if seed
-        && existing.as_ref().is_some_and(|current| {
-            ["harness", "model", "effort", "speed"].iter().any(|k| current.contains_key(*k))
-        })
-    {
-        return Ok(());
-    }
-    let create_only = seed && existing.is_none();
-    let file = merged(existing, engine);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4()));
+fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut out = options.open(&tmp)?;
+    options.open(path)
+}
+
+fn write_profile(path: &Path, engine: &Engine, seed: bool) -> anyhow::Result<()> {
+    use std::io::ErrorKind;
+    let _guard = FILE_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let existing: Option<Map<String, Value>> = match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(map) => Some(map),
+            Err(_) => {
+                // Preserve the unreadable settings before repairing the
+                // route. A failed read or backup must leave the source alone.
+                let backup = path.with_extension(format!("invalid-{}.json", uuid::Uuid::new_v4()));
+                let mut out = private_file(&backup)?;
+                out.write_all(&bytes)?;
+                out.sync_all()?;
+                Some(Map::new())
+            }
+        },
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let create_only = seed && existing.is_none();
+    let file = if seed {
+        let mut file = existing.unwrap_or_default();
+        // An explicit harness is a complete hot choice, including any
+        // intentionally empty model or effort. Older files with no harness
+        // inherited missing fields from their profile at launch.
+        if file.get("harness").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()) {
+            return Ok(());
+        }
+        let mut changed = false;
+        for (key, value) in merged(None, engine) {
+            if !file.get(&key).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()) {
+                file.insert(key, value);
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        file
+    } else {
+        merged(existing, engine)
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4()));
+    let mut out = private_file(&tmp)?;
     let result = (|| -> anyhow::Result<()> {
         serde_json::to_writer_pretty(&mut out, &Value::Object(file))?;
         out.write_all(b"\n")?;

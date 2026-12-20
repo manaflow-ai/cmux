@@ -760,7 +760,7 @@ impl Supervisor {
         // Profile edits hot-reload from disk. Keeping the launch profile
         // in OPTCHAT_CHIEF_* would resurrect it when the person resets a
         // field to the application default without restarting the brain.
-        record.engine.seed_if_missing(&mux_home)?;
+        record.seed_current(&mux.chiefs().store, &mux_home)?;
         let token = mux.with_conversations(|store| store.mint_agent_token(&record.id))?;
         let token_file = mux_home.join("agent-token");
         let _ = std::fs::remove_file(&token_file);
