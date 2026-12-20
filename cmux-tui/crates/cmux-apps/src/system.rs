@@ -15,36 +15,11 @@ use serde_json::{Value, json};
 use crate::frame::{FRAME_HEIGHT, FRAME_WIDTH};
 use crate::infer::Inferred;
 use crate::io::{
-    Answered, AppsTransport, Capture, Clock, Fs, Git, Listeners, Probe, Procs, Start, Started,
+    Answered, AppsTransport, Capture, Clock, Git, Listeners, Probe, Procs, Start, Started,
     Unanswered,
 };
 
-pub struct RealFs;
-
-impl Fs for RealFs {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        fs::read(path)
-    }
-
-    fn read_link(&self, path: &Path) -> io::Result<PathBuf> {
-        fs::read_link(path)
-    }
-
-    fn list(&self, dir: &Path) -> io::Result<Vec<String>> {
-        fs::read_dir(dir)?
-            .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
-            .collect()
-    }
-
-    fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-        fs::write(&tmp, bytes)?;
-        fs::rename(&tmp, path)
-    }
-}
+pub use crate::real_fs::RealFs;
 
 /// One command to its end: its trimmed stdout, or its trimmed stderr as the error.
 fn run_output(command: &mut Command, what: &str) -> Result<String, String> {

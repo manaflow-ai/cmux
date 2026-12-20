@@ -550,7 +550,13 @@ export function IncomingMessageLine({
   };
   // Card, corner, images and files. In the `card` look (`clamped`), cut at whole lines past eight with Show more (ClampedText.tsx).
   const markdown = text ? (
-    <Markdown githubRepository={repository} commits="quiet" thumbnails={host === undefined} messageAt={messageAt}>
+    <Markdown
+      githubRepository={repository}
+      allowBareFallback={Boolean(githubRepository)}
+      commits="quiet"
+      thumbnails={host === undefined}
+      messageAt={messageAt}
+    >
       {body}
     </Markdown>
   ) : agentNotice ? null : (

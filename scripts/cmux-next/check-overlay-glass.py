@@ -113,6 +113,7 @@ import bisect
 import os
 import re
 import sys
+import threading
 
 SOURCES = "Packages/macOS/CmuxNext/Sources"
 SKIP_DIRS = {"Resources"}
@@ -307,6 +308,7 @@ def unthemed_style_lines(stripped_lines: list[str]) -> list[int]:
         if not STYLE_TAKES_THEME.search(args):
             bad.append(bisect.bisect_right(starts, match.start()) - 1)
     return bad
+
 
 P = SOURCES + "/"
 # path (repo-relative) -> {rule -> why it stays solid}
@@ -669,53 +671,71 @@ def _may_have_popup_host(raw: str) -> bool:
     )
 
 
-def scan_popup_hosts(root: str, _raw_cache: dict[str, str] | None = None) -> list[str]:
-    """Every native popup host whose own body is not on the shared glass, and every stale entry."""
+def _popup_host_findings_for(root: str, rel: str, raw: str) -> tuple[list[str], set[tuple[str, str]]]:
     findings: list[str] = []
     seen: set[tuple[str, str]] = set()
-    base = os.path.join(root, SOURCES)
-    for directory, dirs, files in os.walk(base):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
-        for name in sorted(files):
-            if not name.endswith(".swift"):
-                continue
-            path = os.path.join(directory, name)
-            rel = os.path.relpath(path, root).replace(os.sep, "/")
-            raw = _raw_cache.get(path) if _raw_cache is not None else None
-            if raw is None:
-                with open(path, encoding="utf-8", errors="replace") as handle:
-                    raw = handle.read()
-            if not _may_have_popup_host(raw):
-                continue
-            lines = _code_lines_text(raw)
-            # A host call may wrap after its `(`: match the whole file, then find each hit's line.
-            text = "\n".join(lines)
-            starts = [0]
-            for line in lines[:-1]:
-                starts.append(starts[-1] + len(line) + 1)
-            hits = []
-            for hit in POPUP_HOST.finditer(text):
-                index = bisect.bisect_right(starts, hit.start()) - 1
-                hits.append((index, hit.start() - starts[index]))
-            if not hits:
-                continue
-            blocks = Blocks(lines)
-            for index, column in hits:
-                key = (rel, host_type(lines, blocks, index, column))
-                seen.add(key)
-                if key in NOT_POPUP_HOST:
+    if not _may_have_popup_host(raw):
+        return findings, seen
+    lines = _code_lines_text(raw)
+    # A host call may wrap after its `(`: match the whole file, then find each hit's line.
+    text = "\n".join(lines)
+    starts = [0]
+    for line in lines[:-1]:
+        starts.append(starts[-1] + len(line) + 1)
+    hits = []
+    for hit in POPUP_HOST.finditer(text):
+        index = bisect.bisect_right(starts, hit.start()) - 1
+        hits.append((index, hit.start() - starts[index]))
+    if not hits:
+        return findings, seen
+    blocks = Blocks(lines)
+    for index, column in hits:
+        key = (rel, host_type(lines, blocks, index, column))
+        seen.add(key)
+        if key in NOT_POPUP_HOST:
+            continue
+        source = GLASS_FROM.get(key)
+        if source and type_builds_glass(os.path.join(root, source[0]), source[1]):
+            continue
+        if host_has_glass(lines, blocks, index, column):
+            continue
+        where = (
+            f" (GLASS_FROM names {source[1]} in {source[0]}, whose own body builds no Glass.makeOverlayPanel)"
+            if source
+            else ""
+        )
+        findings.append(f"{rel}:{index + 1}: [popup-host] {lines[index].strip()}{where}")
+    return findings, seen
+
+
+def scan_popup_hosts(
+    root: str,
+    _raw_cache: dict[str, str] | None = None,
+    _precomputed: tuple[list[str], set[tuple[str, str]]] | None = None,
+) -> list[str]:
+    """Every native popup host whose own body is not on the shared glass, and every stale entry."""
+    if _precomputed is not None:
+        findings, seen = list(_precomputed[0]), set(_precomputed[1])
+    else:
+        findings = []
+        seen = set()
+        base = os.path.join(root, SOURCES)
+        root_prefix = root.rstrip(os.sep) + os.sep
+        plen = len(root_prefix)
+        for directory, dirs, files in os.walk(base):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+            for name in sorted(files):
+                if not name.endswith(".swift"):
                     continue
-                source = GLASS_FROM.get(key)
-                if source and type_builds_glass(os.path.join(root, source[0]), source[1]):
-                    continue
-                if host_has_glass(lines, blocks, index, column):
-                    continue
-                where = (
-                    f" (GLASS_FROM names {source[1]} in {source[0]}, whose own body builds no Glass.makeOverlayPanel)"
-                    if source
-                    else ""
-                )
-                findings.append(f"{rel}:{index + 1}: [popup-host] {lines[index].strip()}{where}")
+                path = os.path.join(directory, name)
+                rel = path[plen:].replace(os.sep, "/") if path.startswith(root_prefix) else os.path.relpath(path, root).replace(os.sep, "/")
+                raw = _raw_cache.get(path) if _raw_cache is not None else None
+                if raw is None:
+                    with open(path, encoding="utf-8", errors="replace") as handle:
+                        raw = handle.read()
+                file_findings, file_seen = _popup_host_findings_for(root, rel, raw)
+                findings.extend(file_findings)
+                seen.update(file_seen)
     # A renamed or deleted file's entry is stale too. A test fixture's root (one without this
     # script) holds only the files it tests, so there only an entry whose file is present counts.
     whole_repo = os.path.exists(os.path.join(root, "scripts/cmux-next/check-overlay-glass.py"))
@@ -728,135 +748,185 @@ def scan_popup_hosts(root: str, _raw_cache: dict[str, str] | None = None) -> lis
     return findings
 
 
+def _scan_overlay_chunk(
+    task: tuple[str, list[tuple[str, str, str]]],
+) -> tuple[list[str], set[tuple[str, str]], list[str], list[str], set[tuple[str, str]]]:
+    root, items = task
+    findings: list[str] = []
+    used: set[tuple[str, str]] = set()
+    edge_allowed: list[str] = []
+    popup_findings: list[str] = []
+    popup_seen: set[tuple[str, str]] = set()
+    for path, name, rel in items:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            raw = handle.read()
+        if _may_have_popup_host(raw):
+            pf, ps = _popup_host_findings_for(root, rel, raw)
+            popup_findings.extend(pf)
+            popup_seen.update(ps)
+        if rel in TEAMMATE_SURFACES:
+            continue
+        has_glass_word = "Glass." in raw or "SurfaceView(" in raw or "GlassPanelView(" in raw or "makeMenuPanel(" in raw
+        has_window_class = "class" in raw and ("NSPanel" in raw or "NSWindow" in raw)
+        has_hover_body = rel not in HOVER_HOSTS and ("HoverCardBody(" in raw or "HoverCardTextReporting" in raw)
+        has_floating_name = bool(FLOATING_FILE.search(name))
+        has_floating_style = "FloatingGlassStyle" in raw
+        active_rules = [
+            (r, p)
+            for r, p in RULES.items()
+            if any(n in raw for n in _RULE_NEEDLES[r]) and p.search(raw)
+        ]
+        check_unthemed_card = "takesThemeTint" in raw and bool(UNTHEMED_CARD.search(raw))
+        check_raw_glass = rel not in RAW_GLASS_BUILDERS and (
+            ("NSGlassEffectView" in raw or "NSVisualEffectView" in raw or "glassEffect" in raw) and bool(RAW_GLASS_VIEW.search(raw))
+        )
+        check_raw_veil = ".veil" in raw and bool(RAW_NEUTRAL_VEIL.search(raw))
+        check_unthemed_tone = "tone:" in raw and bool(UNTHEMED_TONE.search(raw))
+        check_any_unthemed = check_unthemed_card or check_raw_glass or check_raw_veil or check_unthemed_tone
+        if (
+            not has_glass_word
+            and not has_window_class
+            and not has_hover_body
+            and not has_floating_name
+            and not has_floating_style
+            and not active_rules
+            and not check_any_unthemed
+        ):
+            continue
+        lines = raw.split("\n")
+        allowed = ALLOWED.get(rel, {})
+        code_only = [line.split("//", 1)[0] for line in lines if not COMMENT.match(line)] if has_glass_word else []
+        makes_glass = bool(code_only) and any(SHARED_GLASS.search(code) for code in code_only)
+        builds_glass = bool(code_only) and any(ANY_GLASS.search(code) for code in code_only)
+        builds_menu = bool(code_only) and "makeMenuPanel(" in raw and any(MENU_PANEL.search(code) for code in code_only)
+        glass_from = SURFACE_GLASS_FROM.get(rel)
+        glass_elsewhere = bool(glass_from) and file_builds_glass(os.path.join(root, glass_from[0]))
+        hover = has_hover_body and bool(HOVER_BODY.search(raw))
+        floating = builds_glass or hover or has_floating_name
+        check_surface = has_window_class and not builds_glass and not glass_elsewhere and bool(SURFACE_WINDOW.search(raw))
+        check_hover_win = has_window_class and not makes_glass and bool(HOVER_WINDOW.search(raw))
+        check_hard_edge = floating and bool(HARD_EDGE.search(raw))
+        check_dense = builds_glass and bool(DENSE_FILL.search(raw))
+        check_menu_host = builds_menu and "NSHosting" in raw and bool(PLAIN_HOSTING.search(raw))
+        if (
+            check_surface
+            or check_hover_win
+            or check_hard_edge
+            or hover
+            or active_rules
+            or check_dense
+            or check_menu_host
+            or check_any_unthemed
+        ):
+            for index, line in enumerate(lines):
+                if COMMENT.match(line):
+                    continue
+                code = line.split("//", 1)[0]
+                if check_surface and SURFACE_WINDOW.search(code):
+                    if "surface-window" in allowed:
+                        used.add((rel, "surface-window"))
+                    elif not escaped(lines, index):
+                        where = f" (SURFACE_GLASS_FROM names {glass_from[0]}, which builds no glass)" if glass_from else ""
+                        findings.append(f"{rel}:{index + 1}: [surface-window] {line.strip()}{where}")
+                if check_hover_win and HOVER_WINDOW.search(code):
+                    if "hover-window" in allowed:
+                        used.add((rel, "hover-window"))
+                    elif not escaped(lines, index):
+                        findings.append(f"{rel}:{index + 1}: [hover-window] {line.strip()}")
+                if check_hard_edge and HARD_EDGE.search(code):
+                    if edge_escaped(lines, index):
+                        edge_allowed.append(f"{rel}:{index + 1}")
+                    else:
+                        findings.append(f"{rel}:{index + 1}: [hard-edge] {line.strip()}")
+                if hover:
+                    hits = [rule for rule, pattern in HOVER_RULES.items() if pattern.search(code)]
+                    if hover_fill_unsafe(code):
+                        hits.append("hover-body-fill")
+                    for rule in hits:
+                        if rule in allowed:
+                            used.add((rel, rule))
+                        elif not escaped(lines, index):
+                            findings.append(f"{rel}:{index + 1}: [{rule}] {line.strip()}")
+                hits = [rule for rule, pattern in active_rules if pattern.search(code)]
+                if check_dense and DENSE_FILL.search(code):
+                    hits.append("dense-fill")
+                if check_menu_host and PLAIN_HOSTING.search(code):
+                    hits.append("menu-hosting")
+                unthemed = check_any_unthemed and (
+                    (check_unthemed_card and bool(UNTHEMED_CARD.search(code)))
+                    or (check_raw_glass and bool(RAW_GLASS_VIEW.search(code)))
+                    or (check_raw_veil and bool(RAW_NEUTRAL_VEIL.search(code)))
+                    or (check_unthemed_tone and bool(UNTHEMED_TONE.search(code)))
+                )
+                if unthemed:
+                    if "unthemed-glass" in allowed:
+                        used.add((rel, "unthemed-glass"))
+                    elif not unthemed_escaped(lines, index):
+                        findings.append(f"{rel}:{index + 1}: [unthemed-glass] {line.strip()}")
+                for rule in hits:
+                    if rule in allowed:
+                        used.add((rel, rule))
+                        continue
+                    if escaped(lines, index):
+                        continue
+                    findings.append(f"{rel}:{index + 1}: [{rule}] {line.strip()}")
+        if has_floating_style:
+            for index in unthemed_style_lines(_code_lines_text(raw)):
+                if "unthemed-glass" in allowed:
+                    used.add((rel, "unthemed-glass"))
+                elif not unthemed_escaped(lines, index):
+                    findings.append(f"{rel}:{index + 1}: [unthemed-glass] {lines[index].strip()}")
+    return findings, used, edge_allowed, popup_findings, popup_seen
+
+
 def scan(root: str) -> list[str]:
     findings: list[str] = []
     used: set[tuple[str, str]] = set()
     edge_allowed: list[str] = []
-    raw_cache: dict[str, str] = {}
+    popup_findings: list[str] = []
+    popup_seen: set[tuple[str, str]] = set()
     base = os.path.join(root, SOURCES)
+    root_prefix = root.rstrip(os.sep) + os.sep
+    plen = len(root_prefix)
+    work: list[tuple[str, str, str]] = []
     for directory, dirs, files in os.walk(base):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         for name in sorted(files):
             if not name.endswith(".swift"):
                 continue
             path = os.path.join(directory, name)
-            rel = os.path.relpath(path, root).replace(os.sep, "/")
-            with open(path, encoding="utf-8", errors="replace") as handle:
-                raw = handle.read()
-            if _may_have_popup_host(raw):
-                raw_cache[path] = raw
-            if rel in TEAMMATE_SURFACES:
-                continue
-            has_glass_word = "Glass." in raw or "SurfaceView(" in raw or "GlassPanelView(" in raw or "makeMenuPanel(" in raw
-            has_window_class = "class" in raw and ("NSPanel" in raw or "NSWindow" in raw)
-            has_hover_body = rel not in HOVER_HOSTS and ("HoverCardBody(" in raw or "HoverCardTextReporting" in raw)
-            has_floating_name = bool(FLOATING_FILE.search(name))
-            has_floating_style = "FloatingGlassStyle" in raw
-            active_rules = [
-                (r, p)
-                for r, p in RULES.items()
-                if any(n in raw for n in _RULE_NEEDLES[r]) and p.search(raw)
-            ]
-            check_unthemed_card = "takesThemeTint" in raw and bool(UNTHEMED_CARD.search(raw))
-            check_raw_glass = rel not in RAW_GLASS_BUILDERS and (
-                ("NSGlassEffectView" in raw or "glassEffect" in raw) and bool(RAW_GLASS_VIEW.search(raw))
-            )
-            check_raw_veil = ".veil" in raw and bool(RAW_NEUTRAL_VEIL.search(raw))
-            check_unthemed_tone = "tone:" in raw and bool(UNTHEMED_TONE.search(raw))
-            check_any_unthemed = check_unthemed_card or check_raw_glass or check_raw_veil or check_unthemed_tone
-            if (
-                not has_glass_word
-                and not has_window_class
-                and not has_hover_body
-                and not has_floating_name
-                and not has_floating_style
-                and not active_rules
-                and not check_any_unthemed
-            ):
-                continue
-            lines = raw.split("\n")
-            allowed = ALLOWED.get(rel, {})
-            code_only = [line.split("//", 1)[0] for line in lines if not COMMENT.match(line)] if has_glass_word else []
-            makes_glass = bool(code_only) and any(SHARED_GLASS.search(code) for code in code_only)
-            builds_glass = bool(code_only) and any(ANY_GLASS.search(code) for code in code_only)
-            builds_menu = bool(code_only) and "makeMenuPanel(" in raw and any(MENU_PANEL.search(code) for code in code_only)
-            glass_from = SURFACE_GLASS_FROM.get(rel)
-            glass_elsewhere = bool(glass_from) and file_builds_glass(os.path.join(root, glass_from[0]))
-            hover = has_hover_body and bool(HOVER_BODY.search(raw))
-            floating = builds_glass or hover or has_floating_name
-            check_surface = has_window_class and not builds_glass and not glass_elsewhere and bool(SURFACE_WINDOW.search(raw))
-            check_hover_win = has_window_class and not makes_glass and bool(HOVER_WINDOW.search(raw))
-            check_hard_edge = floating and bool(HARD_EDGE.search(raw))
-            check_dense = builds_glass and bool(DENSE_FILL.search(raw))
-            check_menu_host = builds_menu and "NSHosting" in raw and bool(PLAIN_HOSTING.search(raw))
-            if (
-                check_surface
-                or check_hover_win
-                or check_hard_edge
-                or hover
-                or active_rules
-                or check_dense
-                or check_menu_host
-                or check_any_unthemed
-            ):
-                for index, line in enumerate(lines):
-                    if COMMENT.match(line):
-                        continue
-                    code = line.split("//", 1)[0]
-                    if check_surface and SURFACE_WINDOW.search(code):
-                        if "surface-window" in allowed:
-                            used.add((rel, "surface-window"))
-                        elif not escaped(lines, index):
-                            where = f" (SURFACE_GLASS_FROM names {glass_from[0]}, which builds no glass)" if glass_from else ""
-                            findings.append(f"{rel}:{index + 1}: [surface-window] {line.strip()}{where}")
-                    if check_hover_win and HOVER_WINDOW.search(code):
-                        if "hover-window" in allowed:
-                            used.add((rel, "hover-window"))
-                        elif not escaped(lines, index):
-                            findings.append(f"{rel}:{index + 1}: [hover-window] {line.strip()}")
-                    if check_hard_edge and HARD_EDGE.search(code):
-                        if edge_escaped(lines, index):
-                            edge_allowed.append(f"{rel}:{index + 1}")
-                        else:
-                            findings.append(f"{rel}:{index + 1}: [hard-edge] {line.strip()}")
-                    if hover:
-                        hits = [rule for rule, pattern in HOVER_RULES.items() if pattern.search(code)]
-                        if hover_fill_unsafe(code):
-                            hits.append("hover-body-fill")
-                        for rule in hits:
-                            if rule in allowed:
-                                used.add((rel, rule))
-                            elif not escaped(lines, index):
-                                findings.append(f"{rel}:{index + 1}: [{rule}] {line.strip()}")
-                    hits = [rule for rule, pattern in active_rules if pattern.search(code)]
-                    if check_dense and DENSE_FILL.search(code):
-                        hits.append("dense-fill")
-                    if check_menu_host and PLAIN_HOSTING.search(code):
-                        hits.append("menu-hosting")
-                    unthemed = check_any_unthemed and (
-                        (check_unthemed_card and bool(UNTHEMED_CARD.search(code)))
-                        or (check_raw_glass and bool(RAW_GLASS_VIEW.search(code)))
-                        or (check_raw_veil and bool(RAW_NEUTRAL_VEIL.search(code)))
-                        or (check_unthemed_tone and bool(UNTHEMED_TONE.search(code)))
-                    )
-                    if unthemed:
-                        if "unthemed-glass" in allowed:
-                            used.add((rel, "unthemed-glass"))
-                        elif not unthemed_escaped(lines, index):
-                            findings.append(f"{rel}:{index + 1}: [unthemed-glass] {line.strip()}")
-                    for rule in hits:
-                        if rule in allowed:
-                            used.add((rel, rule))
-                            continue
-                        if escaped(lines, index):
-                            continue
-                        findings.append(f"{rel}:{index + 1}: [{rule}] {line.strip()}")
-            if has_floating_style:
-                for index in unthemed_style_lines(_code_lines_text(raw)):
-                    if "unthemed-glass" in allowed:
-                        used.add((rel, "unthemed-glass"))
-                    elif not unthemed_escaped(lines, index):
-                        findings.append(f"{rel}:{index + 1}: [unthemed-glass] {lines[index].strip()}")
+            rel = path[plen:].replace(os.sep, "/") if path.startswith(root_prefix) else os.path.relpath(path, root).replace(os.sep, "/")
+            work.append((path, name, rel))
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_overlay_chunk", None) is _scan_overlay_chunk
+    ):
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(128, (len(work) + workers * 2 - 1) // (workers * 2))
+            chunks = [(root, work[i:i + chunk_size]) for i in range(0, len(work), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for f_chunk, u_chunk, e_chunk, pf_chunk, ps_chunk in pool.map(_scan_overlay_chunk, chunks):
+                    findings.extend(f_chunk)
+                    used.update(u_chunk)
+                    edge_allowed.extend(e_chunk)
+                    popup_findings.extend(pf_chunk)
+                    popup_seen.update(ps_chunk)
+            work = []
+        except (OSError, ValueError):
+            pass
+    if work:
+        f_chunk, u_chunk, e_chunk, pf_chunk, ps_chunk = _scan_overlay_chunk((root, work))
+        findings.extend(f_chunk)
+        used.update(u_chunk)
+        edge_allowed.extend(e_chunk)
+        popup_findings.extend(pf_chunk)
+        popup_seen.update(ps_chunk)
     # The allowed hard edges only shrink: more than the pin fails; fewer in the whole repo asks for a lower pin.
     whole = os.path.exists(os.path.join(root, "scripts/cmux-next/check-overlay-glass.py"))
     if len(edge_allowed) > EDGE_ALLOWED_MAX:
@@ -888,7 +958,7 @@ def scan(root: str) -> list[str]:
     for rel in sorted(TEAMMATE_SURFACES):
         if whole_repo and not os.path.exists(os.path.join(root, rel)):
             findings.append(f"{rel}:1: [teammate] stale allowance: no such file; remove it from TEAMMATE_SURFACES")
-    return findings + scan_popup_hosts(root, _raw_cache=raw_cache)
+    return findings + scan_popup_hosts(root, _precomputed=(popup_findings, popup_seen))
 
 
 def file_builds_glass(path: str) -> bool:

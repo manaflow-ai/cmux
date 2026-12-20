@@ -51,11 +51,13 @@ pub(super) const WHY_UNSTARTED: &str = "its agent could not start";
 impl Brain {
     /// Person message `message` of the Chief conversation is queued for a
     /// turn: it waits for a reply from now on.
-    pub(super) fn await_reply(&mut self, message: &Message, text: &str) {
+    pub(super) fn await_reply(&mut self, message: &Message, text: &str, requires_approval: bool) {
         if message.id.is_empty() || self.state.awaiting.iter().any(|a| a.id == message.id) {
             return;
         }
         self.state.awaiting.push(Awaiting {
+            sender_checked: true,
+            retry_requires_approval: Some(requires_approval),
             id: message.id.clone(),
             seq: message.seq,
             since_ms: now_ms(),
@@ -135,7 +137,9 @@ impl Brain {
         self.state
             .awaiting
             .iter()
-            .filter(|a| !self.reply_queued(&a.id))
+            // Do not feed an unverified historical preview into an
+            // unrelated owner turn before the watchdog reads its source.
+            .filter(|a| a.sender_checked && !self.reply_queued(&a.id))
             .collect()
     }
 
@@ -246,9 +250,9 @@ impl Brain {
             self.save();
             return;
         }
+        let mut failed = self.recheck_saved_senders(now);
         let waits = self.reply_waits.clone();
         let mut retry: Vec<Awaiting> = Vec::new();
-        let mut failed: Vec<Awaiting> = Vec::new();
         for a in self.state.awaiting.iter_mut() {
             if a.due_ms.is_none_or(|d| d > now) {
                 continue;
@@ -281,7 +285,10 @@ impl Brain {
             // One retry note waits at a time; a newer one replaces it.
             self.queue.retain(|q| !is_nudge(q));
             self.save();
-            self.queue(text, Source::Note);
+            let requires_approval = retry
+                .iter()
+                .any(|a| a.retry_requires_approval.unwrap_or(true));
+            self.queue(text, Source::ReplyCheck { requires_approval });
         } else {
             self.save();
         }
@@ -316,7 +323,63 @@ impl Brain {
         )
     }
 
-    /// Posts the failure note for `a`, out of retries, in its thread.
+    /// Older versions registered every CLI message, including silent agent
+    /// reports. The preview alone is insufficient to authorize a retry.
+    fn recheck_saved_senders(&mut self, now: u64) -> Vec<Awaiting> {
+        let mut unverifiable = Vec::new();
+        let mut removed = Vec::new();
+        let mut budget = 8;
+        for a in &mut self.state.awaiting {
+            if a.sender_checked || a.due_ms.is_none_or(|at| at > now) {
+                continue;
+            }
+            let later = now.saturating_add(5000);
+            let (Some(daemon), Some(main), Some(summary)) =
+                (&mut self.daemon, &self.state.conversation, &self.summary)
+            else {
+                a.due_ms = Some(later);
+                continue;
+            };
+            if budget == 0 {
+                a.due_ms = Some(later);
+                continue;
+            }
+            budget -= 1;
+            let Ok(rows) = daemon.history(main, a.seq.saturating_add(1), 1) else {
+                a.due_ms = Some(later);
+                continue;
+            };
+            let message = rows.iter().find(|m| m.id == a.id && m.seq == a.seq);
+            if message.is_some_and(|m| cmux_conversation::agent_sender::of_message(m).is_some()) {
+                removed.push(a.id.clone());
+                continue;
+            }
+            // Never reissue an unverifiable preview as the owner. Finish
+            // through the ordinary delivery-only failure path instead.
+            if !message.is_some_and(|m| {
+                m.edited_at.is_none()
+                    && super::turn_actions::retry_owner(&self.settings.membership, summary, m)
+            }) {
+                // Keep the true attempt count. A sender mismatch is a
+                // terminal result, not evidence that more retries ran.
+                a.why = Some(
+                    "I couldn’t verify the original sender and message after the update".into(),
+                );
+                a.due_ms = None;
+                unverifiable.push(a.clone());
+                continue;
+            }
+            a.sender_checked = true;
+            a.retry_requires_approval.get_or_insert(false);
+        }
+        if !removed.is_empty() {
+            self.state.awaiting.retain(|a| !removed.contains(&a.id));
+            self.state.carry_answers.retain(|id| !removed.contains(id));
+        }
+        unverifiable
+    }
+
+    /// Posts the failure note in the original thread.
     fn post_reply_failure(&mut self, a: &Awaiting) {
         // Its failure note answers it: no later turn carries it on.
         self.state.carry_answers.retain(|id| id != &a.id);
@@ -324,7 +387,11 @@ impl Brain {
             return;
         };
         let why = a.why.as_deref().unwrap_or(WHY_SILENT);
-        let text = failure_text(&a.preview, why, a.tries);
+        let text = if a.sender_checked {
+            failure_text(&a.preview, why, a.tries)
+        } else {
+            format!("{why}. Please send it again if you still need a reply.")
+        };
         (self.log)(&format!(
             "message {} got no reply after {} retries ({why}); posting the failure note",
             a.id, a.tries
@@ -363,7 +430,7 @@ pub fn failure_text(preview: &str, why: &str, tries: u32) -> String {
 
 /// Whether `q` is a retry turn's note.
 fn is_nudge(q: &super::Queued) -> bool {
-    matches!(q.source, Source::Note) && q.text.starts_with(NO_REPLY_TAG)
+    matches!(q.source, Source::ReplyCheck { .. })
 }
 
 /// Whether a post shows the person something: text, or an attachment.
