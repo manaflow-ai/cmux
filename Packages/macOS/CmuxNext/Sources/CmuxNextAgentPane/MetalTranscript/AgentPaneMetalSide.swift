@@ -26,6 +26,8 @@ final class AgentPaneMetalSide {
     private var newestSeq = 0
     /// The chat whose kept records seeded the view (``seed(_:)``).
     private var seeded: String?
+    /// Images already decoded into the view: a rebuild hands every image again, and these are not decoded twice.
+    private var imagesSet: Set<String> = []
     /// When the pane's window was first seen on screen, and whether the first frame with content was logged.
     private var windowShown: Date?
     private var loggedFirstContent = false
@@ -187,9 +189,9 @@ final class AgentPaneMetalSide {
         newestSeq = newest
         switch change {
         case .reset(let items, let images):
-            view.setItems(items)
-            for (id, data) in images { setImage(data, id) }
-            view.scrollToBottom()
+            if items.isEmpty { imagesSet = [] }
+            view.setItemsKeepingPlace(items)
+            for (id, data) in images where !imagesSet.contains(id) { setImage(data, id) }
         case .ops(let ops):
             for op in ops {
                 switch op {
@@ -205,6 +207,7 @@ final class AgentPaneMetalSide {
 
     private func setImage(_ base64: String, _ id: String) {
         guard let data = Data(base64Encoded: base64), let image = NSBitmapImageRep(data: data)?.cgImage else { return }
+        imagesSet.insert(id)
         view.surface.setImage(image, forItemID: id)
         view.setNeedsRedraw()
     }

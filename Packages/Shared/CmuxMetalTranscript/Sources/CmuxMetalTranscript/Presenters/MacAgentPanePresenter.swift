@@ -373,8 +373,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             // Wrap lines on is the glyph at full ink (`aria-pressed`), never a fill.
             icons.append(PlacedIcon(rect: wrap, name: MacAgentPaneMarks.icon("text.wrap"),
                                     color: wraps ? MacColor.text.index : MacColor.codeActions.index))
+            // The fence's opening offset in its message (`extra`; a snapshot rebases `start` to the block).
             // `cornerAction()`: a 26 px button around each 16 px glyph, radius 6, the pane's hover and pressed fills.
-            controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-code:\(block.start)",
+            controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-code:\(block.extra)",
                                           label: "Copy", radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))
             controls.append(PlacedControl(rect: wrap.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
