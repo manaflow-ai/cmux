@@ -110,7 +110,7 @@ for line in sys.stdin:
         text = " ".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text").strip()
         seen.append(text)
         if STREAM_MODE == "queue_after_turn":
-            if text == "go":
+            if len(seen) == 1:
                 pending.append(mid)
                 update1 = {
                     "sessionUpdate": "agent_message_chunk",
