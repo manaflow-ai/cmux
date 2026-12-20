@@ -407,6 +407,4 @@ mod imp {
 }
 
 #[cfg(feature = "e2e")]
-pub(crate) use imp::random;
-#[cfg(feature = "e2e")]
 pub use imp::*;
