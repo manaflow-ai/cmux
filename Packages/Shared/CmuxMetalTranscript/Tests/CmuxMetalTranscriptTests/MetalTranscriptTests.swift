@@ -186,10 +186,12 @@ struct MetalTranscriptTests {
         let extended = TranscriptSelectionDrag(extending: line, .character).selection(to: try find("let a"), in: document)
         #expect(extended.text(in: document) == "let a = 1\n")
 
-        // The first message is edited into two paragraphs: the selection in the reply stays on "let b = 2".
+        // The first message is edited into two Markdown paragraphs (a typed prompt stays one block): the selection
+        // in the reply stays on "let b = 2".
         let firstBlocks = document.itemRange(ofItem: 0)
         document.replaceItem(at: 0, with: TranscriptItem(id: "u", role: .user, kind: .text,
-                                                         text: Array("Please rename\n\nthe helper".utf8)))
+                                                         text: Array("Please **rename**\n\nthe helper".utf8)))
+        #expect(document.itemRange(ofItem: 0).count == 2)
         let moved = try #require(line.replacingBlocks(firstBlocks, with: document.itemRange(ofItem: 0).count))
         #expect(moved.text(in: document) == "let b = 2")
     }
@@ -244,11 +246,41 @@ struct MetalTranscriptTests {
 
         // Across a tool call, the page's copy: the text as drawn, without the call's header button.
         let tool = TranscriptSelection(anchor: try find("Done"), focus: try end(of: "green")).clipboard(in: document)
-        // One newline between messages, as a browser's own copy writes (verifier on 215a408: React's page copy
-        // put one newline between a bubble and the reply after it).
-        #expect(tool.plain == "Done.\nok 3 passed\nAll green")
+        // As Chromium's own copy writes: a blank line on leaving the reply's last paragraph, one newline after the
+        // tool's output (verifier on 9fd0e4a, React's page copy).
+        #expect(tool.plain == "Done.\n\nok 3 passed\nAll green")
         #expect(!tool.plain.contains("Run tests"))
         // Its HTML keeps the reply's markup, as a browser's own copy does.
         #expect(tool.html?.contains("<strong>green</strong>") == true)
+    }
+
+    /// A prompt is Markdown only when the web pane renders it as Markdown (promptMarkdown.ts): a typed prompt is drawn
+    /// as typed, one block with its line breaks and its asterisks, and page copy leaves it with one newline, as
+    /// Chromium leaves the pane's `cv-user__typed` span; a Markdown prompt ends in a paragraph and a blank line
+    /// (verifier on 9fd0e4a: React wrote a blank line after a Markdown prompt, one newline after a typed one).
+    @Test func typedAndMarkdownPromptsCopyAsThePageDoes() throws {
+        func copy(prompt: String, from needle: String) throws -> (plain: String, document: TranscriptDocument) {
+            let document = TranscriptDocument(metrics: .mac, width: 700)
+            document.setItems([
+                TranscriptItem(id: "u", role: .user, kind: .text, text: Array(prompt.utf8)),
+                TranscriptItem(id: "t", role: .assistant, kind: .tool, title: "Run tests", status: .completed,
+                               text: Array("ok 3 passed\n".utf8)),
+                TranscriptItem(id: "a", role: .assistant, kind: .text, text: Array("All green.\n".utf8)),
+            ])
+            let start = try #require((0..<document.blockCount).lazy.compactMap { block -> TranscriptPosition? in
+                let range = (document.displayText(block) as NSString).range(of: needle)
+                return range.location == NSNotFound ? nil : TranscriptPosition(block: block, index: range.location)
+            }.first)
+            let last = document.blockCount - 1
+            let end = TranscriptPosition(block: last, index: (document.displayText(last) as NSString).length)
+            return (TranscriptSelection(anchor: start, focus: end).clipboard(in: document).plain, document)
+        }
+
+        let typed = try copy(prompt: "fix the snake_case *now*\nthen ship", from: "*now*")
+        #expect(typed.document.displayText(0) == "fix the snake_case *now*\nthen ship")
+        #expect(typed.plain == "*now*\nthen ship\nok 3 passed\nAll green.")
+
+        let markdown = try copy(prompt: "read [the docs](https://example.com) first", from: "first")
+        #expect(markdown.plain == "first\n\nok 3 passed\nAll green.")
     }
 }
