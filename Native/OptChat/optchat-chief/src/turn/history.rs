@@ -261,7 +261,8 @@ pub(crate) fn adopt_with_reports(
                 && chat.status().fatal.is_none() =>
         {
             if !orphan.owner_stopped {
-                verify_profile(agents, chat, &orphan.session, None, log).map_err(|e| (e, None))?;
+                verify_saved_answer(agents, chat, &orphan.session, true, log)
+                    .map_err(|e| (e, None))?;
             }
             finish_orphan(chat, &orphan.session)
                 .map(|_| Adoption::Done(None))
@@ -296,6 +297,20 @@ pub(crate) fn adopt_with_reports(
     }
 }
 
+/// Keep the exact harness seen by the host before the next history
+/// read. The answer can be staged on that read and then lose the last
+/// session row before a second probe.
+pub(crate) fn observe_profile(chat: &OptChat, session: &str, profile: &str) -> Result<(), String> {
+    if !profile.is_empty() {
+        let key = crate::state::pending_profile_key(session);
+        if chat.state(&key).map_err(|e| e.to_string())?.as_deref() != Some(profile) {
+            chat.put_state(&[(key, Some(profile.to_owned()))])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 /// A fallback can change the harness between the first warning and
 /// the last journal page. Verify it before retiring the only session
 /// that can report it. Persist a refusal in place of the staged text so
@@ -304,6 +319,7 @@ fn verify_saved_answer(
     agents: &dyn AgentPort,
     chat: &OptChat,
     session: &str,
+    missing: bool,
     log: &dyn Fn(&str),
 ) -> Result<(), String> {
     let key = crate::state::pi_failed_key(session);
@@ -314,31 +330,14 @@ fn verify_saved_answer(
     {
         return Ok(());
     }
-    let observed = agents.recovery_session(session)?.map(|s| s.harness);
-    verify_profile(agents, chat, session, observed, log)
-}
-
-/// A missing journal and a missing info row are both compatible with a
-/// still pending catalog answer. Never treat either one as an admission.
-fn verify_profile(
-    agents: &dyn AgentPort,
-    chat: &OptChat,
-    session: &str,
-    observed: Option<String>,
-    log: &dyn Fn(&str),
-) -> Result<(), String> {
+    if !missing && let Some(summary) = agents.recovery_session(session)? {
+        observe_profile(chat, session, &summary.harness)?;
+    }
+    // Losing a journal or an info row does not admit an observed profile.
     let key = crate::state::pending_profile_key(session);
-    let pending = chat.state(&key).map_err(|e| e.to_string())?;
-    let Some(profile) = observed
-        .filter(|s| !s.is_empty())
-        .or_else(|| pending.clone())
-    else {
+    let Some(profile) = chat.state(&key).map_err(|e| e.to_string())? else {
         return Ok(());
     };
-    if pending.as_ref() != Some(&profile) {
-        chat.put_state(&[(key.clone(), Some(profile.clone()))])
-            .map_err(|e| e.to_string())?;
-    }
     let catalog = agents.recovery_catalog(session, &profile)?;
     let mut writes = vec![(key, None)];
     if let Err(reason) = crate::harness_gate::admit_profile(&catalog, &profile) {
@@ -369,7 +368,7 @@ fn recover(
         return Ok(Adoption::Running);
     }
     if !orphan.owner_stopped {
-        verify_saved_answer(agents, chat, &orphan.session, log)?;
+        verify_saved_answer(agents, chat, &orphan.session, false, log)?;
         let moved = chat
             .state(&crate::state::moved_key(&orphan.session))
             .map_err(|e| e.to_string())?

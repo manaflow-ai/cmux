@@ -115,8 +115,12 @@ impl Reads {
         }
     }
 
-    pub(super) fn remove(&self, session: &str) {
+    pub(super) fn forget_catalog(&self, session: &str) {
         self.pending_catalog().remove(session);
+    }
+
+    pub(super) fn remove(&self, session: &str) {
+        self.forget_catalog(session);
         self.pages
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -308,5 +312,30 @@ mod tests {
             .read(&port, "s", 0, pass, &mut fold, &mut |_, _| {});
         drop(peer);
         assert_eq!(result, Err("events: adoption page timed out".into()));
+    }
+
+    #[test]
+    fn stop_drops_only_its_pending_catalog_even_without_a_live_peer() {
+        use crate::acpmux::AgentPort;
+        let (side, _peer) = UnixStream::pair().unwrap();
+        let rpc = RpcClient::over(side, |_| {}).unwrap();
+        let port = Acpmux::new(Default::default(), None, Vec::new());
+        for session in ["a", "b"] {
+            let (id, result) = rpc.send("_acpmux/harnesses", json!({}));
+            port.recovery.pending_catalog().insert(
+                session.into(),
+                PendingCatalog {
+                    harness: "pi".into(),
+                    link: Arc::downgrade(&rpc),
+                    id,
+                    result,
+                    sent: Instant::now(),
+                },
+            );
+        }
+        assert!(port.cancel_for_recovery("a").is_err());
+        let saved = port.recovery.pending_catalog();
+        assert!(!saved.contains_key("a"));
+        assert!(saved.contains_key("b"));
     }
 }

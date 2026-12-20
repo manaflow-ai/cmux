@@ -255,8 +255,17 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         old.specs.push(Default::default());
         old.session_status.insert("s1".into(), "idle".into());
     }
-    if route == "untrusted" {
+    if route.starts_with("untrusted") {
         h.agents.inner.lock().unwrap().session_harness = Some("unknown-harness".into());
+    }
+    if route == "untrusted_missing" {
+        h.chat
+            .put_state(&[(
+                "fold-pi-failure/s1".into(),
+                Some("answer:Published ticket 216".into()),
+            )])
+            .unwrap();
+        h.agents.inner.lock().unwrap().events_error = Some("events: no session matches s1".into());
     }
     let mut events = pi_receipts();
     let talk = |text: &str| {
@@ -480,4 +489,18 @@ fn a_pi_live_final_pending_child_already_accepted_before_the_next_adoption_stays
     let posts = h.owner.lock().unwrap().sends();
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert_eq!(posts[0].1, "Published ticket 216");
+}
+
+#[test]
+fn a_pi_result_cannot_skip_the_observed_harness_when_history_disappears() {
+    let h = pi_post_send(true, "untrusted_missing");
+    let messages = serde_json::to_string(&h.owner.lock().unwrap().messages).unwrap();
+    assert!(!messages.contains("Published ticket 216"), "{messages}");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].0, "pi-result-s1");
+    let reason = optchat_chief::harness_gate::admit_profile(&catalog(), "unknown-harness")
+        .err()
+        .expect("unknown harness must be refused");
+    assert_eq!(posts[0].1, optchat_chief::harness_gate::refusal(&reason));
 }

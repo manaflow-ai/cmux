@@ -285,7 +285,7 @@ impl Interrupt {
 mod history;
 mod receipt;
 pub use history::adopt_orphan;
-pub(crate) use history::{Adoption, adopt_with_reports, busy_tool, finish_orphan};
+pub(crate) use history::{Adoption, adopt_with_reports, busy_tool, finish_orphan, observe_profile};
 use history::{Pending, append_folded};
 use receipt::{acpmux_forced_end, carried};
 

@@ -519,16 +519,18 @@ impl Brain {
             let status = if unverified || orphan.owner_stopped {
                 Ok(None)
             } else {
-                self.agents.recovery_session(&orphan.session).map(|s| {
-                    s.map(|s| {
-                        pending = s.pending_permissions > 0 || s.status == SessionStatus::Waiting;
-                        if let Some(seq) = s.last_seq
-                            && prior.as_ref().is_some_and(|fold| fold.seq() > seq)
-                        {
-                            prior = None;
-                        }
-                        s.status
-                    })
+                self.agents.recovery_session(&orphan.session).and_then(|s| {
+                    let Some(s) = s else {
+                        return Ok(None);
+                    };
+                    crate::turn::observe_profile(&self.chat, &orphan.session, &s.harness)?;
+                    pending = s.pending_permissions > 0 || s.status == SessionStatus::Waiting;
+                    if let Some(seq) = s.last_seq
+                        && prior.as_ref().is_some_and(|fold| fold.seq() > seq)
+                    {
+                        prior = None;
+                    }
+                    Ok(Some(s.status))
                 })
             };
             let idle_session = matches!(

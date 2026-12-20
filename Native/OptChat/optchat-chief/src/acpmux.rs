@@ -2292,6 +2292,9 @@ impl AgentPort for Acpmux {
     }
 
     fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
+        // Stop never publishes a pending answer, even if the session
+        // disappears before it can acknowledge the cancellation.
+        self.recovery.forget_catalog(session);
         let client = {
             let live = self
                 .client
