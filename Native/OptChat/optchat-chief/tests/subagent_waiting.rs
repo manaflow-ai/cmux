@@ -361,6 +361,44 @@ fn a_held_subagent_whose_work_ended_without_waking_it_reaches_the_chief() {
     );
 }
 
+#[test]
+fn a_quiet_update_logged_by_another_turn_still_checks_for_a_missing_wake() {
+    let mut h = Harness::new(script(waiting_run(
+        "Red and green are still running on the fleet; I report when they end.",
+    )));
+    h.connect();
+    let clock = Arc::new(Mutex::new(1_800_000_000_000u64));
+    let c = clock.clone();
+    h.brain.set_clock(Arc::new(move || *c.lock().unwrap()));
+    let sid = spawn(&mut h);
+    changed(&mut h, &sid, "idle");
+    h.say("user_local", "What is happening?");
+    h.settle_posts();
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert!(sub.waiting());
+    assert_eq!(sub.status, SubStatus::Reported);
+    let before = chief_turns(&h, &sid);
+    h.agents
+        .append_events(&sid, vec![process("bwait1", "lost")]);
+    *clock.lock().unwrap() += 11 * MIN;
+    h.brain.step(Input::SubTick);
+    drain(&mut h);
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert!(
+        !sub.waiting(),
+        "a logged update still needs its final result"
+    );
+    until_chief_turns(&mut h, &sid, before + 1);
+    h.settle_posts();
+    assert_eq!(chief_turns(&h, &sid), before + 1);
+    assert!(
+        reports(&h)
+            .last()
+            .unwrap()
+            .contains("its background work ended")
+    );
+}
+
 /// The tick: a held subagent still waiting after WAIT_SURFACE_AFTER reaches the Chief once.
 #[test]
 fn a_subagent_waiting_past_the_limit_reaches_the_chief_once() {

@@ -1301,8 +1301,8 @@ impl Brain {
                 minutes(now.saturating_sub(since))
             )
         };
-        let words = sub.report.clone().unwrap_or_default();
-        sub.report = Some(format!("{note} {words}"));
+        let words = sub.report.as_deref().unwrap_or(&sub.last_report);
+        sub.replace_report(Some(format!("{note} {words}")));
         sub.stopped = false;
         sub.status = SubStatus::Done;
         if ended {

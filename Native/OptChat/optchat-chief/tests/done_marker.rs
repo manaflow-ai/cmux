@@ -469,11 +469,15 @@ fn side_restart(case: RestartCase) {
             quiet: true,
         });
         let sub = saved.sub_mut("a1").unwrap();
-        assert!(sub.waiting());
+        assert!(
+            sub.waiting() && sub.stopped,
+            "keep the missing-wake check armed"
+        );
         // Its existing assignment resumes on a notice. The host exits
         // after persisting the final result, before it can deliver.
         sub.status = SubStatus::Done;
         sub.waiting_ms = 0;
+        sub.stopped = false;
         sub.report = Some("completed side assignment".into());
         sub.floor = 48;
         if case == StaleWait {
@@ -546,4 +550,76 @@ fn side_restart(case: RestartCase) {
     assert_eq!(count, 1);
     assert!(h.brain.state().open_answers.is_empty());
     assert!(h.brain.state().relay_waiters.is_empty());
+}
+
+#[test]
+fn empty_child_turn_preserves_the_queued_report_receipt() {
+    use optchat_chief::acpmux::AgentEvent;
+    use optchat_chief::brain::Input;
+    use optchat_chief::state::{SpawnRecord, SpawnRef, SubRecord, SubStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let mut saved = HostState::default();
+    let route = Some(("conv_side".to_owned(), "run".to_owned()));
+    saved.spawns.insert(
+        "batch".into(),
+        SpawnRecord {
+            subs: vec![SubRecord {
+                id: "a1".into(),
+                status: SubStatus::Done,
+                session_id: Some("child".into()),
+                report: Some("waiting to be heard".into()),
+                report_run: route.clone(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    let file = StateFile::new(&dir.path().join("host.json"));
+    file.save(&saved).unwrap();
+    let receipt = SpawnRef {
+        spawn: "batch".into(),
+        subs: vec![("a1".into(), 0)],
+        requires_approval: true,
+        quiet: false,
+    };
+    let mut h = Harness::in_dir(dir, no_reply(), Default::default());
+    // The result is in-flight. Before the read receipt, a later empty
+    // child turn advances the journal and the host writes its state.
+    h.agents.append_events(
+        "child",
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+        ],
+    );
+    for status in ["running", "idle"] {
+        let session = serde_json::from_value(
+            json!({"sessionId":"child","harness":"claude","status":status,"name":"a1"}),
+        )
+        .unwrap();
+        h.brain
+            .step(Input::from(AgentEvent::SessionChanged(session)));
+        if status == "running" {
+            // In the opposite order the receipt must consume just the
+            // pending words without ending the child's new run.
+            let mut early = h.brain.state().clone();
+            early.spawn_logged(&receipt);
+            let sub = early.sub("a1").unwrap().1;
+            assert_eq!(sub.status, SubStatus::Running);
+            assert_eq!(sub.report_run, route);
+            assert!(sub.report.is_none(), "still queued after being logged");
+        }
+    }
+    let mut recovered = file.attach(h.chat.clone()).load();
+    let before = recovered.sub("a1").unwrap().1;
+    assert_eq!(before.report.as_deref(), Some("waiting to be heard"));
+    assert_eq!(before.report_run, route);
+    assert_eq!(before.status, SubStatus::Done);
+    let cursor = before.floor;
+    assert!(cursor > 0);
+    recovered.spawn_logged(&receipt);
+    let after = recovered.sub("a1").unwrap().1;
+    assert_eq!(after.status, SubStatus::Reported);
+    assert!(after.report.is_none() && after.report_run.is_none());
+    assert_eq!(after.floor, cursor);
 }

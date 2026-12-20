@@ -1233,7 +1233,7 @@ impl Brain {
         }
         sub.status = SubStatus::Done;
         sub.awaiting_task = false;
-        sub.report = Some(format!("(did not start: {error})"));
+        sub.replace_report(Some(format!("(did not start: {error})")));
         sub.stopped = false;
         let spawn = self.state.sub(id).map(|(s, _)| s.clone());
         self.save();
@@ -1539,7 +1539,7 @@ impl Brain {
         let now = self.now();
         if let Some(sub) = self.state.sub_mut(id) {
             sub.status = SubStatus::Reported;
-            sub.report = None;
+            sub.replace_report(None);
             sub.stopped = true;
             sub.waiting_ms = 0;
             sub.waiting_checked_ms = 0;
@@ -1556,6 +1556,9 @@ impl Brain {
     fn settle_without_report(&mut self, id: &str, floor: Option<u64>, reason: &str) {
         if let Some(sub) = self.state.sub_mut(id) {
             if let Some(floor) = floor {
+                if sub.report.is_some() && floor > sub.floor {
+                    sub.report_floor.get_or_insert(sub.floor);
+                }
                 sub.floor = sub.floor.max(floor);
             }
             sub.status = if sub.report.is_some() {
@@ -1745,7 +1748,7 @@ impl Brain {
             sub.awaiting_task = false;
             sub.auto_continues = 0;
             sub.continued_ms = 0;
-            sub.report = Some(report.clone());
+            sub.replace_report(Some(report.clone()));
             sub.stopped = stopped;
             if land_followup || proof_followup {
                 sub.land_followups += 1;
@@ -2162,7 +2165,7 @@ impl Brain {
             sub.moved = true;
             sub.session_id = None;
             sub.floor = 0;
-            sub.report = None;
+            sub.replace_report(None);
             sub.stopped = false;
         }
         self.save();
@@ -2289,10 +2292,10 @@ impl Brain {
                 sub.resume_attempts = 0;
                 sub.status = SubStatus::Done;
                 sub.stopped = false;
-                sub.report = Some(format!(
+                sub.replace_report(Some(format!(
                     "stopped after a retryable network error. The model endpoint did not answer for {} min, so auto-resume stopped waiting; tell it to continue when the network is back.",
                     crate::auto_resume::NETWORK_WAIT_MAX.as_secs() / 60
-                ));
+                )));
             }
             self.save();
             if let Some(spawn) = spawn {
@@ -2405,7 +2408,7 @@ impl Brain {
                 (
                     s.id.clone(),
                     format!("[{}] {report}\n{footer}{block}", s.id),
-                    s.floor,
+                    s.report_floor(),
                     report_requires_approval(s.policy.as_deref()),
                     s.stopped,
                 )
@@ -3824,7 +3827,7 @@ impl Brain {
         s.cancelled = false;
         s.paused = false;
         s.stopped = false;
-        s.report = None;
+        s.replace_report(None);
         Ok(format!("outcome: done. {} is queued again", sub.id))
     }
 

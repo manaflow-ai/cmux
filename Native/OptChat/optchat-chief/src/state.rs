@@ -441,6 +441,15 @@ pub struct SpawnRecord {
 }
 
 impl SubRecord {
+    pub(crate) fn report_floor(&self) -> u64 {
+        self.report_floor.unwrap_or(self.floor)
+    }
+
+    pub(crate) fn replace_report(&mut self, report: Option<String>) {
+        self.report = report;
+        self.report_floor = None;
+    }
+
     /// Starting or running and not cancelled: a cancelled one whose session
     /// never ends its turn is not at work (#7).
     pub fn at_work(&self) -> bool {
@@ -588,6 +597,10 @@ pub struct SubRecord {
     /// The report waiting for the log.
     #[serde(default)]
     pub report: Option<String>,
+    /// An empty follow-up can advance the session cursor before the
+    /// earlier report is read. Its receipt still names the old cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_floor: Option<u64>,
     /// The waiting report is of a run the user stopped: it starts no turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
@@ -1032,7 +1045,10 @@ impl HostState {
                     .or_else(|| {
                         self.side
                             .iter()
-                            .find(|(_, floor)| floor.ids.contains(*id))
+                            .find(|(_, floor)| {
+                                floor.ids.contains(*id)
+                                    || floor.logged_ahead.values().any(|known| known == *id)
+                            })
                             .map(|(chat, _)| chat)
                     })
                     .or(self.conversation.as_ref());
@@ -1048,20 +1064,26 @@ impl HostState {
             record.delivered = true;
             for (id, floor) in &r.subs {
                 if let Some(sub) = record.subs.iter_mut().find(|s| &s.id == id)
-                    && sub.status == SubStatus::Done
+                    && (sub.status == SubStatus::Done
+                        || (sub.status == SubStatus::Running && sub.reopened && sub.report.is_some()))
                     // An older steer receipt or replay of an interrupted
                     // turn cannot consume the child's newer completion.
-                    && sub.floor == *floor
+                    && sub.report_floor() == *floor
                     && sub.stopped == r.quiet
                 {
+                    sub.replace_report(None);
+                    // The child can already be working again when its
+                    // previous words are read. Keep that run and route.
+                    if sub.status == SubStatus::Running {
+                        continue;
+                    }
                     sub.status = SubStatus::Reported;
-                    sub.report = None;
                     // Logging a quiet wait update consumes only that update.
                     // The child's final result still owes the same assignment.
                     if !sub.waiting() {
                         sub.report_run = None;
+                        sub.stopped = false;
                     }
-                    sub.stopped = false;
                     sub.floor = sub.floor.max(*floor);
                 }
             }
@@ -1558,6 +1580,26 @@ mod spawn_retention_tests {
                 ..SpawnRecord::default()
             },
         )
+    }
+
+    #[test]
+    fn legacy_carried_message_above_an_unlogged_gap_stays_in_its_chat() {
+        let saved = HostState {
+            conversation: Some("home".into()),
+            carry_answers: vec!["side_q".into()],
+            side: [(
+                "side".into(),
+                super::SideFloor {
+                    seq: 1,
+                    logged_ahead: [(3, "side_q".into())].into(),
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            ..Default::default()
+        };
+        assert_eq!(saved.carried_in(Some("side")), ["side_q"]);
+        assert!(saved.carried_in(Some("home")).is_empty());
     }
 
     #[test]
