@@ -21,23 +21,19 @@ enum TerminalPasteboard {
     static func write(_ items: [TerminalClipboardItem], to location: TerminalPasteboardLocation) {
         guard !isBlank(items) else { return }
         let pasteboard = pasteboard(location)
-        var types: [NSPasteboard.PasteboardType] = []
-        for item in items {
-            if item.mime.hasPrefix("text/html") {
-                types.append(.html)
-            } else if item.mime.hasPrefix("text/plain") {
-                types.append(.string)
-            }
+        let plainTextItems = plainTextItems(from: items)
+        guard !plainTextItems.isEmpty else { return }
+        pasteboard.declareTypes([.string], owner: nil)
+        for item in plainTextItems {
+            pasteboard.setString(item.text, forType: .string)
         }
-        guard !types.isEmpty else { return }
-        pasteboard.declareTypes(types, owner: nil)
-        for item in items {
-            if item.mime.hasPrefix("text/html") {
-                pasteboard.setString(item.text, forType: .html)
-            } else if item.mime.hasPrefix("text/plain") {
-                pasteboard.setString(item.text, forType: .string)
-            }
-        }
+    }
+
+    /// Terminal selection copies can include a Ghostty-generated HTML representation with the
+    /// terminal's cell colors. Keep the system clipboard plain so rich-text destinations do not
+    /// adopt the terminal theme.
+    static func plainTextItems(from items: [TerminalClipboardItem]) -> [TerminalClipboardItem] {
+        items.filter { $0.mime.hasPrefix("text/plain") }
     }
 
     /// Text to paste: file URLs become shell-escaped paths, then URLs, then
