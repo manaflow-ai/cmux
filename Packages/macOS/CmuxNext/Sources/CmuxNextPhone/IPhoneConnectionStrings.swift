@@ -3,6 +3,7 @@ import Foundation
 /// iPhone Use's two connections in the person's words (Localizable.xcstrings in this module): each option's title and
 /// what it needs, Cable's checklist, and the one line saying which connection a phone uses and why.
 public struct IPhoneConnectionStrings {
+    public init() {}
     public static func title(_ connection: IPhoneConnectionKind) -> String {
         switch connection {
         case .cable: t("phone.connection.cable.title", "Cable")
