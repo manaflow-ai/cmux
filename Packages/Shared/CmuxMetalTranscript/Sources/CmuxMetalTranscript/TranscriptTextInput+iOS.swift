@@ -24,11 +24,7 @@ final class TranscriptSelectionRect: UITextSelectionRect {
     private let frame: CGRect
     private let start: Bool
     private let end: Bool
-    /// The range these rectangles were made for (a handle's live drag shows them before it sets the selection).
-    let range: TranscriptSelection
-    init(_ frame: CGRect, start: Bool, end: Bool, range: TranscriptSelection) {
-        self.frame = frame; self.start = start; self.end = end; self.range = range
-    }
+    init(_ frame: CGRect, start: Bool, end: Bool) { self.frame = frame; self.start = start; self.end = end }
     override var rect: CGRect { frame }
     override var writingDirection: NSWritingDirection { .natural }
     override var containsStart: Bool { start }
@@ -322,15 +318,24 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         surface.selection = TranscriptSelection(anchor: fixed, focus: moving)
     }
 
-    /// The system shows a range: while a handle is dragged it shows the live range here before it sets
-    /// `selectedTextRange` (on lift), so Metal draws the highlight from it, and the drag holds the reader still.
+    /// The system shows a range: while a handle is dragged it shows the live range through its highlight view
+    /// and sets `selectedTextRange` only on lift. The rectangles come back as the system's own copies, so the range
+    /// is read from their geometry (the start rectangle's left edge, the end rectangle's right edge); Metal draws the
+    /// highlight from it, and the drag holds the reader still (and autoscrolls past an edge).
     fileprivate func systemShows(_ rects: [UITextSelectionRect]) {
-        guard let range = rects.lazy.compactMap({ ($0 as? TranscriptSelectionRect)?.range }).first, !range.isEmpty else { return }
-        let current = selection
-        guard current?.lower != range.lower || current?.upper != range.upper else { return }
-        let shown = TranscriptTextRange(range.lower, range.upper)
-        surface.selection = range
-        systemMoved(to: shown, from: current)
+        guard tracker.touch != nil, !rects.isEmpty, let current = selection else { return }
+        var lower = current.lower, upper = current.upper
+        if let first = rects.first(where: { $0.containsStart }),
+           let position = closestPosition(to: CGPoint(x: first.rect.minX + 0.5, y: first.rect.midY)) as? TranscriptTextPosition {
+            lower = position.value
+        }
+        if let last = rects.last(where: { $0.containsEnd }),
+           let position = closestPosition(to: CGPoint(x: last.rect.maxX - 0.5, y: last.rect.midY)) as? TranscriptTextPosition {
+            upper = position.value
+        }
+        guard lower < upper, lower != current.lower || upper != current.upper else { return }
+        surface.selection = TranscriptSelection(anchor: lower, focus: upper)
+        systemMoved(to: TranscriptTextRange(lower, upper), from: current)
         host.setNeedsRedraw()
         touchChanged()
     }
@@ -411,8 +416,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
             for (offset, rect) in lineRects.enumerated() {
                 out.append(TranscriptSelectionRect(rect.offsetBy(dx: 0, dy: top),
                                                    start: block == lower.block && offset == 0,
-                                                   end: block == upper.block && offset == lineRects.count - 1,
-                                                   range: TranscriptSelection(anchor: lower, focus: upper)))
+                                                   end: block == upper.block && offset == lineRects.count - 1))
             }
         }
         return out
