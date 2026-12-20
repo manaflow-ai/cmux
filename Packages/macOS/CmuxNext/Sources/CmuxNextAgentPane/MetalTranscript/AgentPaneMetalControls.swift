@@ -10,6 +10,7 @@ import CmuxMetalTranscriptCore
 /// | --- | --- | --- |
 /// | `toggle` (a fold, a tool row, an edit card, Details) | local disclosure state | the feed opens or closes the row in place |
 /// | `copy-code:<offset>` | `copyTextResult(code)` | the fence's text on the pasteboard |
+/// | `wrap` | the block's Wrap lines (`useState`, per block) | the message's fences wrap (per message, not per block) |
 /// | `copy:<item>` | the turn's markdown (`text/plain` and `text/html`) | the reply's markdown as plain text (no HTML flavour) |
 /// | `retry:user-<seq>` | page action `chat.retryPrompt {rowId}` | the same page action, the press as the gesture |
 /// | `fork:<seq>` | page action `chat.fork {throughSeq}` | the same page action |
@@ -28,6 +29,8 @@ struct AgentPaneMetalControls {
         switch verb {
         case "toggle":
             feed?.toggle(item)
+        case "wrap":
+            feed?.toggle("wrap:" + item)
         case "dismiss":
             feed?.toggle("dismissed:" + item)
             clickPage(".cv-turn-error__dismiss", text: nil)

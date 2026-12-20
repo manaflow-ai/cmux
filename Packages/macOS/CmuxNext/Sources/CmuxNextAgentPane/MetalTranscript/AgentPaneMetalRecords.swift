@@ -64,7 +64,7 @@ nonisolated struct AgentPaneMetalRecords {
         case "user_message" where record["dir"] as? String == "mux":
             streaming = nil
             promptSeq = record["seq"] as? Int
-            var ops: [Op] = []
+            var ops: [Op] = endFooter().map { [$0] } ?? []
             if let text = msg["text"] as? String, !text.isEmpty {
                 ops.append(add(TranscriptItem(id: "u\(seq)", role: .user, kind: .text, string: text)))
             }
@@ -138,10 +138,8 @@ nonisolated struct AgentPaneMetalRecords {
         }
         // The reply's footer (Copy, Fork, Read aloud, More): only the chat's last reply shows it at rest, an older
         // one keeps its room (conversation.css `acpmux-row--final-footer`).
+        _ = endFooter()
         let cardMark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
-        for index in items.indices where items[index].id.hasPrefix("reply-footer-") {
-            items[index].title = items[index].title.replacingOccurrences(of: cardMark + "footer" + field, with: cardMark + "footer-rest" + field)
-        }
         if let reply, status != "failed" {
             items.append(TranscriptItem(id: "reply-footer-\(seq)", role: .assistant, kind: .tool,
                                         title: cardMark + ["footer", "copy:\(reply.id)=action.copy", "fork:\(seq)=agent.fork",
@@ -153,8 +151,24 @@ nonisolated struct AgentPaneMetalRecords {
                                                  harness: AgentPaneMetalFailure.harnessName(harness ?? result["agent"] as? String))
                 .map { opened.contains("dismissed:" + $0.id) ? Self.stub($0) : mark($0) }
         }
+        // The chat's last footer carries the room the pane keeps under its last turn (its bottom inset).
+        if let last = items.indices.last, items[last].title.hasPrefix(cardMark + "footer" + field) {
+            items[last].title = items[last].title.replacingOccurrences(of: cardMark + "footer" + field,
+                                                                       with: cardMark + "footer-end" + field)
+        }
         tools = [:]
         return [.rebuild]
+    }
+
+    /// The chat's last footer goes back to how an older turn's draws (a reply's at rest, a failed turn's shown),
+    /// without the bottom room: a new prompt goes under it. The replace, when there was one.
+    private mutating func endFooter() -> Op? {
+        let cardMark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
+        guard let index = items.lastIndex(where: { $0.title.hasPrefix(cardMark + "footer-end" + field) }) else { return nil }
+        let rest = items[index].id.hasPrefix("reply-footer-") ? "footer-rest" : "footer"
+        items[index].title = items[index].title.replacingOccurrences(of: cardMark + "footer-end" + field,
+                                                                     with: cardMark + rest + field)
+        return .replace(index, items[index])
     }
 
     /// `item` with the reader's open mark when they opened it.
@@ -174,6 +188,14 @@ nonisolated struct AgentPaneMetalRecords {
     /// row a replace, so the reader keeps their place.
     mutating func toggle(_ id: String) -> [Op] {
         // The error card's ×: the card closes for good (its place kept, as a stub).
+        // A message's code Wrap lines: its fences wrap (the pane keeps it per block; here per message).
+        if id.hasPrefix("wrap:") {
+            let itemID = String(id.dropFirst("wrap:".count))
+            if opened.contains(id) { opened.remove(id) } else { opened.insert(id) }
+            guard let index = items.firstIndex(where: { $0.id == itemID }) else { return [] }
+            items[index].title = opened.contains(id) ? MacAgentPaneMarks.wrapped : ""
+            return [.replace(index, items[index])]
+        }
         if id.hasPrefix("dismissed:") {
             opened.insert(id)
             let cardID = String(id.dropFirst("dismissed:".count))
@@ -200,6 +222,8 @@ nonisolated struct AgentPaneMetalRecords {
     }
 
     private mutating func add(_ item: TranscriptItem) -> Op {
+        var item = item
+        if item.kind == .text, opened.contains("wrap:" + item.id) { item.title = MacAgentPaneMarks.wrapped }
         items.append(item)
         return .append(item)
     }

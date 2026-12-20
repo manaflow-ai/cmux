@@ -16,6 +16,8 @@ public enum MacAgentPaneMarks {
     public static var hidden: String { "\u{1E}" }
     public static var card: String { "\u{1C}" }
     public static var field: String { "\u{1F}" }
+    /// A message whose code the reader wraps (its code headers' Wrap lines).
+    public static var wrapped: String { "\u{1A}" }
 
     /// The pack icons the presenter draws.
     public static var packIcons: [String] {
