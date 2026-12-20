@@ -1954,3 +1954,28 @@ fn a_spilled_legacy_notice_cannot_use_the_owners_permission_on_redelivery() {
     assert_eq!(questions(&h), 0);
     finish(&mut h);
 }
+
+#[test]
+fn an_agent_no_reply_is_not_a_new_owner_request_after_the_watchdog_timeout() {
+    let mut h = harness(
+        None,
+        false,
+        Box::new(|_, _| {
+            vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":"NO_REPLY"}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+            ]
+        }),
+    );
+    deliver_from_agent(&mut h, "lane-a", "report only");
+    h.settle_posts();
+    assert_eq!(policy(&h, 0), "ask");
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(h.brain.awaiting_replies().is_empty());
+}

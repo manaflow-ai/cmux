@@ -280,6 +280,7 @@ async fn chief_only_folds_the_owners_held_prompts_and_stops_at_a_guest() {
         Some(json!({"kind":"person_message","from":"guest:123","fromName":"Guest Cedar"})),
     );
     session.queue.lock().unwrap().extend([owner, guest, waiting("p4", "agent")]);
+    session.queued.store(3, Ordering::SeqCst);
     super::super::person_hold::open(&session, "t1", 50);
     let digest = DigestTurn::default();
     let parts = hub.take_joined(&session, &head, "p1", "t1", &digest);

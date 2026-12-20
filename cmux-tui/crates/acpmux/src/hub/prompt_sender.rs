@@ -142,7 +142,14 @@ fn sender_meta(
     // name, never an alias supplied with --from, is its relay identity.
     let bound = provenance
         .filter(|p| p["kind"] == "session_message" && p["verified"] == true)
-        .and_then(|p| p.get("fromName"))
+        .and_then(|p| {
+            // Legacy stamped labels contain no independent binding.
+            if p.get(crate::prompt_provenance::FROM_CHIEF).is_some() {
+                p.get("boundSessionName")
+            } else {
+                p.get("fromName")
+            }
+        })
         .and_then(Value::as_str);
     let name = bound
         .or(teammate)

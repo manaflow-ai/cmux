@@ -561,7 +561,11 @@ impl Brain {
                 .insert(message.id.clone(), message.created_at.clone());
             // A synchronous refusal or waiter-start failure can close the
             // obligation inside queue_with_images. Register it first.
-            self.await_reply(&message, &text);
+            // A relay can intentionally end silently. The person's
+            // watchdog must never turn a report into an owner request.
+            if sender.is_none() {
+                self.await_reply(&message, &text);
+            }
             self.queue_with_images(
                 logged,
                 images,

@@ -245,7 +245,9 @@ impl ChiefSettings {
         let short = name.rsplit('/').next().unwrap_or(name);
         // These names are placeholders for unsigned or internal deliveries,
         // including old CLI inbox rows. They identify no contact.
-        if matches!(short, "" | "acpmux" | "unverified") {
+        // Chief handles are display labels made by folding case and
+        // punctuation. Several distinct sessions can have the same handle.
+        if matches!(short, "" | "acpmux" | "unverified") || short.starts_with("chief:") {
             return false;
         }
         let contact = self
@@ -460,7 +462,7 @@ mod trusted_agent_tests {
 
     #[test]
     fn neither_relay_nor_fallback_can_be_a_trusted_contact() {
-        for who in ["acpmux", "unverified"] {
+        for who in ["acpmux", "unverified", "chief:lead", "local/chief:lead"] {
             let s = ChiefSettings {
                 contact: Some(format!("mac/{who}")),
                 trusted_agents: vec![who.to_owned()],

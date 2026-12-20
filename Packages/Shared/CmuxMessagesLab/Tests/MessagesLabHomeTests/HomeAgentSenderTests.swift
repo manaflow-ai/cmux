@@ -90,68 +90,6 @@ import Testing
         #expect(try #require(HomeAgentSender(label: "night shift › Ada")).avatar == .monogram("NS"))
     }
 
-    @Test func oldInboxReportsAppearAsIncomingAgentMessagesWithoutEditingHistory() throws {
-        let text = """
-        [inbox] New messages from other agents in 1 thread.
-        - 2 new in messages from Review
-        Reply with acpmux, not your harness's own messaging: use inbox_reply.
-        """
-        let key = "cli-1234567890abcdef1234567890abcdef"
-        let relay = Self.item(1, key: key, text: text)
-        let owner = Self.item(2, key: "composer", text: text)
-        var core = ProjectionCore(me: G.me)
-        let (conv, _) = core.install(G.id, items: [relay, owner], summary: G.summary([G.me, G.chief]))
-        #expect(conv.messages.map(\.senderId) == ["agent-sender:acpmux", G.me.rawValue])
-        #expect(HomeAgentSender(Self.item(3, author: G.alice, key: key, text: text), me: G.me) == nil)
-        #expect(HomeAgentSender(Self.item(4, key: key, text: "Review this\n" + text), me: G.me) == nil)
-        #expect(HomeAgentSender(Self.item(5, key: key, text: "[inbox] New messages"), me: G.me) == nil)
-        #expect(relay.key.rawValue == key)
-        let rows = RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: G.date(60))
-        let outgoing = rows.compactMap { row -> Bool? in
-            if case let .part(part) = row.kind { return part.outgoing }
-            return nil
-        }
-        #expect(outgoing == [false, true])
-    }
-
-    @Test func oldRelayRenderersAndSpilledAttachmentsStayIncoming() {
-        let key = "cli-1234567890abcdef1234567890abcdef"
-        let title = "[inbox] New messages from other agents in 1 thread."
-        let read = " Read one whole with inbox_read (its thread id), or at a shell: acpmux session inbox \"$ACPMUX_SESSION_ID\" --thread ID --mark-read"
-        let whole = "[inbox] 1 new message from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own."
-        for text in [
-            title + read + "\n- 1 new in patch from Review: check (thread topic:patch)",
-            title + "\n- [blocker] 2 new in patch from Review (thread topic:patch):\n  > Review: check",
-            whole + "\n\n--- From Review (result, thread from:Review):\ncheck",
-        ] {
-            #expect(HomeAgentSender(Self.item(1, key: key, text: text), me: G.me)?.app == "acpmux")
-            #expect(HomeAgentSender(Self.item(2, key: "composer", text: text), me: G.me) == nil)
-            #expect(HomeAgentSender(Self.item(3, key: key, text: "Review\n" + text), me: G.me) == nil)
-        }
-        let preview = Self.item(4, key: "agent~Basil~result~topic:release~n1", text: "The user sent a long message")
-        #expect(HomeAgentSender(preview, me: G.me)?.app == "Basil")
-        #expect(HomeAgentSender(Self.item(5, key: "agent~", text: "my message"), me: G.me) == nil)
-    }
-
-    @Test func oldSpilledNoticeUsesItsOpeningExcerptOnly() {
-        let file = AttachmentRef(hash: String(repeating: "0123456789abcdef", count: 4),
-                                 name: "message-0123456789ab.txt", mimeType: "text/plain", byteCount: 100_000)
-        let envelope = "[inbox] New messages from other agents in 1 thread.\n- 1 new in patch from Review: check (thread topic:patch)"
-        let prefix = """
-        The user sent a long message (270 lines, 100 KB), so it is attached as the file \(file.name) instead of written here.
-
-        Read the file with your tools and carry out the user's instructions in it; check both its start and its end.
-
-        Its first 40 lines:
-        ```
-        """
-        var item = Self.item(1, key: "cli-1234567890abcdef1234567890abcdef", text: "")
-        item.parts = [.attachment(file), .text(prefix + "\n" + envelope + "\n```")]
-        #expect(HomeAgentSender(item, me: G.me)?.app == "acpmux")
-        item.parts = [.attachment(file), .text(prefix + "\nOwner notes\n" + envelope)]
-        #expect(HomeAgentSender(item, me: G.me) == nil)
-    }
-
     @Test func aLabelAnotherPersonTypesNamesNobody() {
         let forged = Self.item(1, author: G.alice, key: "agent~muse~result~~n1", text: "[from Muse] hi")
         #expect(HomeAgentSender(forged, me: G.me) == nil)

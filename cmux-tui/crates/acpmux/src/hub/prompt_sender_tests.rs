@@ -189,3 +189,19 @@ fn only_bound_session_names_can_enable_named_permissions() {
         }
     }
 }
+
+#[test]
+fn mutable_chief_tags_do_not_bind_a_trusted_contact_name() {
+    use crate::prompt_provenance as pp;
+    for participant in ["not-a-chief", "agent_claimed"] {
+        let meta:crate::store::SessionMeta=serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"s-basil","name":"basil","harness":"fake","cwd":"/tmp","status":"idle","createdAt":1,"updatedAt":1,"tags":{"mux.label":{"value":"ops-lead"},"cmux.chief.participant":{"value":participant}}})).unwrap();
+        let stamped = pp::stamp_chief(pp::session_message("s-basil", "basil", "owner"), |_| {
+            Some(meta.clone())
+        });
+        assert_eq!(stamped["fromName"], "ops-lead", "fixture did not apply label");
+        let out = prompt_params("owner", json!([]), Some("ops-lead"), None, Some(&stamped));
+        let sender = &out["_meta"]["acpmux"]["sender"];
+        assert_eq!(sender["sessionName"], "basil");
+        assert_eq!(sender["name"], "basil");
+    }
+}

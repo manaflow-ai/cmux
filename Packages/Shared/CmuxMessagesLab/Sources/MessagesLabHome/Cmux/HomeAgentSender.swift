@@ -33,15 +33,9 @@ struct HomeAgentSender: Hashable {
 
     /// The sender of `item`, when it is a marked message of `me` with a label; else nil.
     init?(_ item: TranscriptItem, me: ParticipantID) {
-        guard item.author == me else { return nil }
-        if item.key.rawValue.hasPrefix(Self.mark) {
-            guard let label = Self.label(of: item) ?? Self.routingName(item.key.rawValue) else { return nil }
-            self.init(label: label)
-        } else if Self.isLegacyInbox(item) {
-            self.init(label: "acpmux")
-        } else {
-            return nil
-        }
+        guard item.author == me, item.key.rawValue.hasPrefix(Self.mark),
+              let label = Self.label(of: item) else { return nil }
+        self.init(label: label)
     }
 
     /// The sender a label names (`Grok bot › Ada`, `Muse`); nil when it names nobody.
@@ -60,78 +54,6 @@ struct HomeAgentSender: Hashable {
         guard let end = rest.range(of: "] ") else { return nil }
         let label = rest.prefix(upTo: end.lowerBound) // no range subscripts
         return label.isEmpty || label.contains("\n") ? nil : String(label)
-    }
-
-    /// Earlier clients replaced large reports with attachment previews.
-    /// The stable sender id still identifies them when the label is gone.
-    private static func routingName(_ key: String) -> String? {
-        let fields = key.split(separator: "~", omittingEmptySubsequences: false)
-        guard fields.count == 5, fields.first == "agent" else { return nil }
-        let name = fields[1]
-        guard !name.isEmpty, name.utf8.count <= 64,
-              name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "_-.:/@".contains($0)) }),
-              name.contains(where: { $0 != "-" }) else { return nil }
-        return String(name)
-    }
-
-    /// Older Chief relays posted a generated notice under a CLI id.
-    /// Match cmux-conversation's legacy_inbox without changing the id,
-    /// body, mention offsets or history. A typed header is insufficient.
-    private static func isLegacyInbox(_ item: TranscriptItem) -> Bool {
-        let key = item.key.rawValue
-        guard key.hasPrefix("cli-"), key.utf8.count == 36,
-              key.dropFirst(4).allSatisfy({ $0.isASCII && $0.isHexDigit }),
-              let text = legacyText(item) else { return false }
-        guard let breakAt = text.firstIndex(of: "\n") else { return false }
-        let first = text.prefix(upTo: breakAt)
-        let rest = text.suffix(from: text.index(after: breakAt))
-        let whole = " from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own."
-        if first.hasPrefix("[inbox] "), first.hasSuffix(whole) {
-            let countAndUnit = first.dropFirst("[inbox] ".count).dropLast(whole.count)
-            let unit = countAndUnit.hasSuffix(" new messages") ? " new messages" : " new message"
-            let from = rest.dropFirst().prefix(while: { $0 != "\n" })
-            return countAndUnit.hasSuffix(unit) && digits(countAndUnit.dropLast(unit.count))
-                && rest.hasPrefix("\n--- From ") && from.contains(", thread ") && from.hasSuffix("):")
-        }
-        let start = "[inbox] New messages from other agents in "
-        let read = " Read one whole with inbox_read (its thread id), or at a shell: acpmux session inbox \"$ACPMUX_SESSION_ID\" --thread ID --mark-read"
-        guard first.hasPrefix(start), rest.hasPrefix("- ") else { return false }
-        let header = first.dropFirst(start.count).dropLast(first.hasSuffix(read) ? read.count : 0)
-        let suffix = header.hasSuffix(" threads.") ? " threads." : " thread."
-        guard header.hasSuffix(suffix), digits(header.dropLast(suffix.count)) else { return false }
-        let row = rest.dropFirst(rest.hasPrefix("- [blocker] ") ? "- [blocker] ".count : 2).prefix(while: { $0 != "\n" })
-        guard let split = row.range(of: " new in "), digits(row.prefix(upTo: split.lowerBound)),
-              row.suffix(from: split.upperBound).contains(" from ") else { return false }
-        return row.contains(" (thread ") || rest.contains("\nReply with acpmux, not your harness's own messaging:")
-    }
-
-    /// Match the exact attachment and opening preview that older clients
-    /// produced for a large report. A quoted notice later in a file is inert.
-    private static func legacyText(_ item: TranscriptItem) -> String? {
-        if item.parts.count == 1 { return firstText(item) }
-        guard item.parts.count == 2,
-              case let .attachment(file)? = item.parts.first, case let .text(text, _)? = item.parts.last,
-              file.mimeType == "text/plain", file.byteCount > 64 * 1024,
-              file.hash.utf8.count == 64, file.hash.allSatisfy({ $0.isASCII && $0.isHexDigit }),
-              file.name == "message-\(file.hash.prefix(12)).txt",
-              text.hasPrefix("The user sent a long message ("),
-              let split = text.range(of: "\n\n"),
-              text.prefix(upTo: split.lowerBound).hasSuffix("), so it is attached as the file \(file.name) instead of written here.")
-        else { return nil }
-        let instruction = "Read the file with your tools and carry out the user's instructions in it; check both its start and its end.\n\n"
-        let rest = text.suffix(from: split.upperBound)
-        guard rest.hasPrefix(instruction) else { return nil }
-        let start = rest.dropFirst(instruction.count)
-        let label = start.hasPrefix("Its start:\n") ? "Its start:\n" : "Its first 40 lines:\n"
-        guard start.hasPrefix(label) else { return nil }
-        let excerpt = start.dropFirst(label.count)
-        let fence = excerpt.prefix(while: { $0 != "\n" })
-        guard fence.utf8.count >= 3, fence.utf8.allSatisfy({ $0 == 96 }) else { return nil }
-        return String(excerpt.dropFirst(fence.count + 1))
-    }
-
-    private static func digits(_ count: Substring) -> Bool {
-        !count.isEmpty && count.utf8.allSatisfy { (48...57).contains($0) }
     }
 
     private static func firstText(_ item: TranscriptItem) -> String? {
