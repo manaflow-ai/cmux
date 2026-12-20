@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// One entry of an agent chat transcript, as the Metal transcript draws it. Hosts map their own rows (the Mac's
