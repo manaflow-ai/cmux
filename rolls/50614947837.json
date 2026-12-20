@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50614947837",
+  "recorded_at": "2026-12-20T10:57:14Z",
+  "reason": "cmux-tui 61d0d65f57c2 changes the image's cmux-tui (pinned bb5ce19544c4)",
+  "dry_run": false,
+  "cmux_tui": "61d0d65f57c2a33f9d99c530ab1de6548f2b27cc",
+  "fixes": [
+    {
+      "sha": "6279f141941e72e567094261bf6dced86c0a9dc0",
+      "mergedAt": "2026-12-20T02:20:33-08:00",
+      "subject": "build(cmux-weft,cmux-session-cloud,cmux-stack-auth,cmux-vault-egress): gate heavy network/proxy/crypto stacks for lean callers (#87266)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T10:57:14Z",
+    "snapshot_id": "sh-c0fcf47a9d184d1e9e176b24bcf0fa3c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50614947837): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f0341b9a74193d6a1aadd7a8083b22587b913e3e",
+    "image": "cloud-native-auto-61d0d65f-50614947837-1",
+    "revision": "ci-50614947837-1",
+    "at": "2026-12-20T10:57:14Z"
+  },
+  "rolled_back": false
+}
