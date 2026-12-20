@@ -16,8 +16,8 @@ import Testing
 
     @Test func theStepListsTheChoicesUnderTheirSections() throws {
         let (page, items) = rows(current: nil)
-        #expect(page.title == Strings.spaceComposerSetBackground)
-        #expect(page.placeholder == Strings.spaceComposerChooseBackground)
+        #expect(page.title == SpaceComposerView.setBackgroundTitle)
+        #expect(page.placeholder == SpaceComposerView.chooseBackgroundTitle)
         #expect(items.prefix(3).map(\.id) == ["option:inherit", "option:none", "option:\(BackdropSelection.desktopID)"])
         #expect(items.count == 3 + BackdropCatalog.bundled.count)
         let art = try #require(BackdropCatalog.bundled.first)

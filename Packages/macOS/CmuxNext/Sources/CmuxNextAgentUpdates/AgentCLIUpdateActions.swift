@@ -101,7 +101,7 @@ public final class AgentCLIUpdateActions {
          personOnlyMessage: @escaping @MainActor () -> String = { "Only you can start this, with a click or key in the page." },
          describeError: @escaping (any Error) -> String = { AgentCLIUpdateActions.text($0) }, localMachine: String = "local") {
         (self.capture, self.persistence, self.captureRecovered) = (capture, persistence, captureRecovered)
-        let unsupported = unsupported ?? { "Not available in this version of cmux." }
+        let unsupported = unsupported ?? { "Not available in this version of cmux yet." }
         (self.unsupported, self.nothingToUpdate, self.stillUpdating) = (unsupported, nothingToUpdate ?? unsupported, stillUpdating ?? { "\($0): \(unsupported())" })
         (self.personOnlyMessage, self.describeError, self.localMachine) = (personOnlyMessage, describeError, localMachine)
     }

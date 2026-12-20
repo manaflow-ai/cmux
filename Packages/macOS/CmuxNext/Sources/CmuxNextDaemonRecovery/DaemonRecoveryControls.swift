@@ -24,7 +24,7 @@ enum DaemonRecoveryStrings {
     /// disk-full reason a refused change also shows (`RefusalStrings.diskFull`, restore fuzz h3).
     static let defaultRefusals: DaemonRecoveryRefusalCopy = (
         diskFull: { "the disk is full" },
-        daemonRestoreTimedOut: { "cmux’s background service is still restoring your sessions." },
+        daemonRestoreTimedOut: { "cmux is still restoring your terminals. This is taking longer than 2 minutes; cmux keeps trying." },
         restartToUpdateDaemon: { "cmux’s background service is out of date. Quit and reopen cmux to update it." },
         restoringSessions: { waitedMs in
             let waited = Duration.milliseconds(Int64(clamping: waitedMs / 1000 * 1000))
@@ -32,11 +32,13 @@ enum DaemonRecoveryStrings {
             return "Restoring sessions… \(waited)"
         },
         describe: { error in
-            if case DaemonError.sessionRestoreTimedOut = error { return "cmux’s background service is still restoring your sessions." }
+            if case DaemonError.sessionRestoreTimedOut = error {
+                return "cmux is still restoring your terminals. This is taking longer than 2 minutes; cmux keeps trying."
+            }
             if case DaemonError.missingCapabilities(let names) = error {
                 return DaemonCapability.isServedByBundledDaemon(names.first ?? "")
                     ? "cmux’s background service is out of date. Quit and reopen cmux to update it."
-                    : "Not available in this version of cmux."
+                    : "Not available in this version of cmux yet."
             }
             return String(describing: error)
         })

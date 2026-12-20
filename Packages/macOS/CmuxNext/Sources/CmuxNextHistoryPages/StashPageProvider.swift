@@ -39,8 +39,8 @@ public final class StashPageProvider: PageProvider {
     public static var title: String { StashPageStrings.title }
 
     public convenience init(stash: StashService, relay: any PageProvider,
-                            personOnlyMessage: @escaping () -> String = { "Only you can start this, with a click or key in the page." },
-                            describeError: @escaping (any Error) -> String = { String(describing: $0) }) {
+                            personOnlyMessage: @escaping () -> String,
+                            describeError: @escaping (any Error) -> String) {
         self.init(restore: { try await stash.restore($0, members: $1, inNewWorkspace: $2) }, delete: { try await stash.delete($0, members: $1) },
                   importEngine: { stash.importEngine }, relay: relay, personOnlyMessage: personOnlyMessage, describeError: describeError)
     }
