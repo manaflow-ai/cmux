@@ -151,8 +151,16 @@ final class GlyphAtlas {
             guard let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
                                           bytesPerRow: rowBytes, space: space, bitmapInfo: info),
                   let base = raw.baseAddress else { return }
-            context.setAllowsFontSmoothing(false)
-            context.setShouldSmoothFonts(false)
+            // The Mac draws text with font smoothing, as a browser (`-webkit-font-smoothing: subpixel-antialiased`,
+            // the React pane's) and AppKit do: CoreText thickens the stems. Without it the Metal half's text drew
+            // thinner than React's (verifier on 215a408). iOS does not smooth; color glyphs never do.
+            #if os(macOS)
+            let smooths = !isColor
+            #else
+            let smooths = false
+            #endif
+            context.setAllowsFontSmoothing(smooths)
+            context.setShouldSmoothFonts(smooths)
             context.setAllowsFontSubpixelPositioning(true)
             context.setShouldSubpixelPositionFonts(true)
             context.setAllowsAntialiasing(true)
