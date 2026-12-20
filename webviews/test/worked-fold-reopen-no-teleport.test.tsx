@@ -16,6 +16,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
+import { drawShippedList } from "./support/shippedList";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -78,6 +79,8 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+// This test exercises TranscriptView's `foldRoom`, `startBottomStack`, and `tailHoldFor` paths.
+const restoreList = drawShippedList(dom.window);
 
 const { turnView, WORKED } = await import("../src/agent-session/acpmux/conversation/turns");
 
@@ -184,6 +187,7 @@ beforeEach(() => {
 
 afterAll(async () => {
   performance.now = clock;
+  restoreList();
   await teardownDom(saved, { window: dom.window, scope });
 });
 
