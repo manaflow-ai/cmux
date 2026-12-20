@@ -179,6 +179,46 @@ test("hasStreamingReply detects active main-turn streaming text and ignores idle
   ).toBe(true);
 });
 
+test("hasStreamingReply stops at turn/step boundaries and treats textComplete as settled", () => {
+  const stale = { kind: "assistant", streaming: true, text: "Earlier reply left streaming" };
+  // Stale streaming row behind turnSummary, non-waiting user, main-turn activity, or newer settled assistant.
+  expect(hasStreamingReply([stale, { kind: "turnSummary" }])).toBe(false);
+  expect(hasStreamingReply([stale, { kind: "user", text: "Next prompt" }])).toBe(false);
+  expect(hasStreamingReply([stale, { kind: "user", steer: "landed", text: "Landed steer" }])).toBe(false);
+  expect(hasStreamingReply([stale, { kind: "activity" }])).toBe(false);
+  expect(hasStreamingReply([stale, { kind: "assistant", streaming: false, text: "Settled reply" }])).toBe(false);
+  // Codex marks completed replies textComplete: true while keeping streaming: true until turn end.
+  expect(hasStreamingReply([{ kind: "assistant", streaming: true, textComplete: true, text: "Final answer." }])).toBe(
+    false,
+  );
+  expect(
+    hasStreamingReply([stale, { kind: "assistant", streaming: true, textComplete: true, text: "Complete." }]),
+  ).toBe(false);
+  // Waiting steers and background rows below an actively streaming reply do not hide it.
+  expect(
+    hasStreamingReply([
+      { kind: "assistant", streaming: true, text: "Still streaming..." },
+      { kind: "user", steer: "waiting", text: "Waiting steer" },
+    ]),
+  ).toBe(true);
+  expect(
+    hasStreamingReply([
+      { kind: "assistant", streaming: true, text: "Still streaming..." },
+      { kind: "activity", inBackground: "sub-1" },
+      { kind: "assistant", streaming: false, inBackground: "sub-1", text: "Subagent done" },
+      { kind: "turnSummary", inBackground: "sub-1" },
+    ]),
+  ).toBe(true);
+  expect(
+    hasStreamingReply([
+      { kind: "assistant", streaming: true, text: "Still streaming..." },
+      { kind: "assistant", streaming: true, text: "   " },
+      { kind: "user", steer: "waiting", text: "Queued steer" },
+      { kind: "activity", inBackground: "sub-1" },
+    ]),
+  ).toBe(true);
+});
+
 test("streamingReply holds Return for after the turn so streaming text is never interrupted", () => {
   const streaming: FollowUpFacts = {
     returnSteers: true,
