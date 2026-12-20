@@ -39,7 +39,7 @@ pub const SUPERVISE_DIR: &str = "/var/lib/cmux/host";
 pub const SESSION_HOST_NAME: &str = "session-host";
 /// Session host faults (exits while it was meant to run, failed spawns) a day before the agent
 /// holds: it reads `restart-budget-exceeded` and restarts it only every
-/// [`crate::machine::BUDGET_HOLD_RETRY_MS`].
+/// `crate::machine::BUDGET_HOLD_RETRY_MS`.
 pub const SESSION_HOST_BUDGET: u32 = 20;
 /// Present while the agent keeps an adopted session host of an older build
 /// because a person's carrier session is attached to it (`machine.rs`,

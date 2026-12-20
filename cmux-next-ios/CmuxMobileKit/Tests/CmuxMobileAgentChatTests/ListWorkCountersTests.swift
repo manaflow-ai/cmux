@@ -63,7 +63,7 @@ import UIKit
     }
 
     /// The same keystrokes, counted where SwiftUI's List is built: the inspector's list view in
-    /// a window, its body evaluations per keystroke (`EventInspectorList.bodies`). The filter
+    /// a window, its body evaluations per keystroke (`EventInspectorList.bodies[ObjectIdentifier(journal), default: 0]`). The filter
     /// text lives in the screen above it, so a keystroke itself does not evaluate the list.
     @Test func aKeystrokeEvaluatesTheListViewOnce() async {
         let journal = AgentEventJournal()
@@ -77,15 +77,15 @@ import UIKit
         window.rootViewController = host
         window.isHidden = false
         ChatTranscriptSourceTests.settle(window)
-        #expect(EventInspectorList.bodies > 0, "the list view was drawn")
+        #expect(EventInspectorList.bodies[ObjectIdentifier(journal), default: 0] > 0, "the list view was drawn")
         var perKeystroke: [Int] = []
         for query in ["t", "to", "too", "tool", "tool_", "tool_call"] {
-            let before = EventInspectorList.bodies
+            let before = EventInspectorList.bodies[ObjectIdentifier(journal), default: 0]
             rows.setQuery(query, journal: journal)
             await rows.settled()
             await Self.settle()
             ChatTranscriptSourceTests.settle(window)
-            perKeystroke.append(EventInspectorList.bodies - before)
+            perKeystroke.append(EventInspectorList.bodies[ObjectIdentifier(journal), default: 0] - before)
         }
         window.isHidden = true
         #expect(perKeystroke.allSatisfy { $0 <= 1 } && perKeystroke.contains(1),
