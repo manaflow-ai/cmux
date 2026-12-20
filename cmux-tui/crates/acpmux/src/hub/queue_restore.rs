@@ -358,6 +358,9 @@ impl Hub {
         let mut ledger = session.prompts.lock().unwrap_or_else(|e| e.into_inner());
         let mut restored = session.restored.lock().unwrap_or_else(|e| e.into_inner());
         let mut restored_any = false;
+        // An adoption failure can run this fold a second time with a
+        // populated queue. Track the end of the prefix already in place.
+        let mut prefix = 0;
         for e in waiting {
             let field = |k: &str| e.msg.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
             let (prompt_id, turn_id, text) = (field("promptId"), field("turnId"), field("text"));
@@ -366,8 +369,11 @@ impl Hub {
             if prompt_id.is_empty()
                 || turn_id.is_empty()
                 || only.is_some_and(|only| only != prompt_id)
-                || queue.iter().any(|q| q.prompt_id == prompt_id)
             {
+                continue;
+            }
+            if let Some(index) = queue.iter().position(|q| q.prompt_id == prompt_id) {
+                prefix = prefix.max(index + 1);
                 continue;
             }
             // A record from before the prompt was logged has its text only.
@@ -494,13 +500,14 @@ impl Hub {
                     queue_waiting::recovery_slot(neighbors, seq)
                         .map_or(0, |(index, after)| index + usize::from(after))
                 } else {
-                    queue.len()
+                    prefix
                 };
                 now.recovered.insert(recovered.turn_id.clone(), seq);
                 queue.insert(at, recovered);
             } else {
                 queue.push(recovered);
             }
+            prefix += 1;
             restored_any = true;
             session.queued.fetch_add(1, Ordering::SeqCst);
             ledger.push_back((prompt_id, Arc::new(tokio::sync::watch::channel(None).0)));

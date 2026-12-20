@@ -426,3 +426,109 @@ fn turn_end_restore_point_advances_so_next_restart_skips_completed_turns() {
         "expected startup folds to resume from turn-end restore point {after_history}, got {starts:?}"
     );
 }
+
+fn split_steer(store: &PointStore, extension: bool) -> (Arc<Hub>, Arc<Session>) {
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    hub.append(
+        &s,
+        "mux",
+        "user_message",
+        json!({"turnId":"t1","promptId":"p1","client":"acpmux","text":"old"}),
+    );
+    hub.append(&s, "mux", "turn_started", json!({"turnId":"t1","promptId":"p1"}));
+    hub.append(&s,"mux","user_message",json!({"turnId":"t1","promptId":"correction","steer":true,"client":"acpmux","control":"local","text":"new"}));
+    let method = if extension { crate::protocol::SESSION_STEERING } else { "session/prompt" };
+    hub.append_logged(
+        &s,
+        "out",
+        method,
+        json!({"id":17,"params":{"_meta":{"steer":true,"promptId":"correction"}}}),
+        Some(8),
+    );
+    hub.append(
+        &s,
+        "mux",
+        "turn_result",
+        json!({"turnId":"t1","promptId":"p1","stopReason":"end_turn","status":"completed"}),
+    );
+    (hub, s)
+}
+
+fn refuse(hub: &Hub, s: &Arc<Session>, extension: bool) {
+    let answer = if extension {
+        json!({"id":17,"result":{"outcome":"promptRequired"}})
+    } else {
+        json!({"id":17,"error":{"message":crate::claude_stdio::STEER_NO_TURN,"code":-32602}})
+    };
+    hub.append_logged(s, "in", "response", answer, Some(10));
+    hub.save_meta(s);
+}
+
+fn load_prompts(store: &PointStore) -> Vec<String> {
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    let ids = s.queue.lock().unwrap().iter().map(|q| q.prompt_id.clone()).collect();
+    hub.save_meta(&s);
+    ids
+}
+
+#[test]
+fn a_quiet_point_cannot_split_a_refusal_from_its_steer() {
+    for extension in [false, true] {
+        let store = PointStore::new(true);
+        let (hub, s) = split_steer(&store, extension);
+        hub.save_restore_point_now(&s);
+        refuse(&hub, &s, extension);
+        for _ in 0..2 {
+            assert_eq!(load_prompts(&store), ["correction"]);
+        }
+    }
+}
+
+#[test]
+fn a_late_refusal_after_an_idle_stop_stays_stopped() {
+    for extension in [false, true] {
+        let store = PointStore::new(false);
+        let (hub, s) = split_steer(&store, extension);
+        hub.stop_auto_resume(&s);
+        refuse(&hub, &s, extension);
+        assert!(load_prompts(&store).is_empty());
+    }
+}
+
+#[test]
+fn a_crash_during_direct_fallback_admission_keeps_the_unstarted_correction() {
+    for extension in [false, true] {
+        let store = PointStore::new(false);
+        let (hub, s) = split_steer(&store, extension);
+        refuse(&hub, &s, extension);
+        hub.append(&s,"mux","user_message",json!({"turnId":"t2","promptId":"correction","client":"acpmux","control":"local","text":"new"}));
+        hub.save_meta(&s);
+        for _ in 0..2 {
+            assert_eq!(load_prompts(&store), ["correction"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_host_lost_after_loading_keeps_an_earlier_refusal_before_the_restored_queue() {
+    let store = PointStore::new(false);
+    let (hub, s) = split_steer(&store, true);
+    hub.append(
+        &s,
+        "mux",
+        "queued",
+        json!({"turnId":"b","promptId":"later","text":"later","client":"acpmux","control":"local"}),
+    );
+    refuse(&hub, &s, true);
+    let (hub, s) = store.start();
+    hub.load_plan.lock().unwrap().hosted.insert(ID.into());
+    hub.load_session_log(&s);
+    let prompts =
+        || s.queue.lock().unwrap().iter().map(|q| q.prompt_id.clone()).collect::<Vec<_>>();
+    assert_eq!(prompts(), ["later"]);
+    hub.settle_unadopted().await;
+    assert_eq!(prompts(), ["correction", "later"]);
+    assert_eq!(load_prompts(&store), prompts());
+}

@@ -770,8 +770,7 @@ impl Hub {
                     cancelled = true;
                     return false;
                 }
-                if recover
-                    && first_steer.is_none()
+                if first_steer.is_none()
                     && e.dir == "mux"
                     && e.kind == "user_message"
                     && e.msg.get("steer") == Some(&Value::Bool(true))
@@ -802,9 +801,14 @@ impl Hub {
             return None;
         }
         if let Some(seq) = first_steer
+            && (recover || open.is_none())
             && self.clone_of().is_none()
+            && !self.settle_steer_receipts(session, seq.saturating_sub(1), recover)
+            && !recover
         {
-            self.restore_confirmed_refusals(session, seq.saturating_sub(1));
+            // A hosted read or a quiet-point save cannot cut the
+            // journal between a steer and its still-live fallback.
+            return None;
         }
         Some(open.map(|(seq, turn_id, prompt_id, trigger)| {
             let hidden = turn_id.as_str().is_some_and(|t| hidden_turns.contains(t));

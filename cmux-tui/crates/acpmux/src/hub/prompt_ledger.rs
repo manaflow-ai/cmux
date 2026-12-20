@@ -479,6 +479,7 @@ impl Hub {
         let mut turn_id: Option<String> = None;
         let mut stopped_turns = HashSet::new();
         let mut started = false;
+        let mut steered = false;
         let mut ended: Option<Value> = None;
         // The owner declined it (`queue_approve.rs`): its resend is told so, after a restart too.
         let mut declined = false;
@@ -509,6 +510,23 @@ impl Hub {
                     turn_id = Some(id.to_owned());
                 }
             }
+            // A refused steer can be admitted directly as the next
+            // turn, without a queued record. The parent result is not
+            // the outcome of this incarnation. A crash before its
+            // turn_started must leave it eligible for reconstruction.
+            if steered
+                && matches!(rec.kind.as_str(), "user_message" | "queued")
+                && field("promptId") == Some(prompt_id)
+                && field("turnId").is_some()
+                && field("turnId") != turn_id.as_deref()
+                && rec.msg.get("steer") != Some(&Value::Bool(true))
+            {
+                started = false;
+                ended = None;
+                steered = false;
+                declined = false;
+                digest = None;
+            }
             match (rec.kind.as_str(), &turn_id) {
                 // Put back after the turn it joined failed (`digest.rs` `requeue_joined`): it
                 // waits again under its own turn id. Ahead of the arm below, which would take
@@ -535,7 +553,8 @@ impl Hub {
                     // A steer is accepted into an already-running parent turn and
                     // therefore has no turn_started of its own. Its user_message is
                     // the durable execution record for duplicate suppression.
-                    started |= rec.msg.get("steer") == Some(&Value::Bool(true));
+                    steered = rec.msg.get("steer") == Some(&Value::Bool(true));
+                    started |= steered;
                 }
                 // A new incarnation under its client-chosen id, once the last one ran or left the
                 // queue (a daemon whose ledger forgot it took the id as new): its records are this

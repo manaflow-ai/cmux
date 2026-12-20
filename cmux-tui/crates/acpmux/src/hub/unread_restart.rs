@@ -9,7 +9,14 @@ impl Hub {
     /// Run before constructing the continuation, so a queued correction
     /// cannot also be quoted by the recovered turn. The existing queue
     /// replay handles the new record, including across a second restart.
-    pub(in crate::hub) fn restore_confirmed_refusals(&self, session: &Arc<Session>, after: u64) {
+    /// A read-only pass checks that a quiet point can safely skip
+    /// this prefix. Only dead-host recovery may enqueue anything.
+    pub(in crate::hub) fn settle_steer_receipts(
+        &self,
+        session: &Arc<Session>,
+        after: u64,
+        recover: bool,
+    ) -> bool {
         const PROMPT: &str = crate::rpc::method::SESSION_PROMPT;
         const STEERING: &str = crate::protocol::SESSION_STEERING;
         const KINDS: &[&str] = &[
@@ -30,7 +37,10 @@ impl Hub {
         let result = self.scan_for_rebuild_after(session, after, KINDS, &mut |e| {
             let kind = e.kind.strip_suffix(".replay").unwrap_or(&e.kind);
             match (e.dir.as_str(), kind) {
-                ("mux", "host_started") => requests.clear(),
+                ("mux", "host_started") => {
+                    requests.clear();
+                    accepted.retain(|p, _| refused.contains_key(p));
+                }
                 ("mux", _) => {
                     if let Some(id) = e.msg.get("promptId").and_then(Value::as_str) {
                         accepted.remove(id);
@@ -61,9 +71,12 @@ impl Hub {
                     if let Some((prompt, seq, extension)) =
                         e.msg.get("id").and_then(|id| requests.remove(id))
                         && accepted.get(&prompt) == Some(&seq)
-                        && super::refused(&e.msg, extension)
                     {
-                        refused.insert(prompt, seq);
+                        if super::refused(&e.msg, extension) {
+                            refused.insert(prompt, seq);
+                        } else {
+                            accepted.remove(&prompt);
+                        }
                     }
                 }
                 _ => {}
@@ -71,7 +84,10 @@ impl Hub {
             true
         });
         if result.is_err() || self.shutting_down() {
-            return;
+            return false;
+        }
+        if !recover {
+            return accepted.is_empty();
         }
         let mut corrections: Vec<_> = refused.into_iter().collect();
         corrections.sort_unstable_by_key(|(_, seq)| *seq);
@@ -83,5 +99,6 @@ impl Hub {
                 self.queued_copy_of(session, steer, id)
             });
         }
+        true
     }
 }

@@ -25,7 +25,7 @@ impl Hub {
         );
         let mut journal_retry = None;
         let mut journal_prompt = None;
-        let mut journal_yield = None;
+        let mut journal_finished = None;
         let boundaries = [
             b"auto_resume_scheduled".as_slice(),
             b"auto_resume_stopped",
@@ -53,16 +53,21 @@ impl Hub {
                     && e.msg.get("errorText").and_then(Value::as_str).is_some_and(|error| {
                         crate::turn_errors::resume_cause(error, error).is_some()
                     });
-                // A yielded turn can still have a pending extension
-                // receipt. An explicit Stop after the result must fence
+                // Even ordinary completion can precede a late steer
+                // refusal. An explicit Stop after the result must fence
                 // replay even when the replacement has no cancel epoch.
                 // Only the latest boundary is eligible. A shutdown
                 // sweep never cancels the queued correction.
                 if by.is_none()
                     && e.kind == "turn_result"
-                    && e.msg.get("textYield") == Some(&Value::Bool(true))
+                    && !retryable_result
+                    && !waiting_mark
+                    && (e.msg.get("textYield") == Some(&Value::Bool(true))
+                        || e.msg.get("status").and_then(Value::as_str) == Some("completed")
+                        || e.msg.get("stopReason").and_then(Value::as_str) == Some("end_turn"))
                 {
-                    journal_yield = e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
+                    journal_finished =
+                        e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
                 }
                 if e.kind == "auto_resume_scheduled" || retryable_result {
                     journal_retry = e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
@@ -85,7 +90,7 @@ impl Hub {
             // Shutdown only retires queued retries. A guarded interruption may
             // have settled while the shutdown task was waiting for this lock.
             if by.is_none()
-                && let Some(turn_id) = stopping_turn.or(journal_yield)
+                && let Some(turn_id) = stopping_turn.or(journal_finished)
             {
                 // Ordinary Stop has no retry state or retry watcher update. Its durable
                 // turn-scoped boundary still forbids recovery if the turn later fails,
