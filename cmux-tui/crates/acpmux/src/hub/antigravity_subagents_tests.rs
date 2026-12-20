@@ -763,3 +763,210 @@ async fn poll_forwards_ended_at_and_parent_messages_to_subagent_meta()
     let _ = std::fs::remove_dir_all(&home);
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn poll_emits_delta_only_parent_messages_once_and_skips_activity_only_churn()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home =
+        std::env::temp_dir().join(format!("acpmux-agy-delta-throttle-{}", uuid::Uuid::now_v7()));
+    let _ = std::fs::remove_dir_all(&home);
+    let logs = home.join("brain").join(CHILD_CID).join(".system_generated/logs");
+    std::fs::create_dir_all(&logs)?;
+    let transcript = logs.join("transcript.jsonl");
+
+    let hub = agy_hub(&home)?;
+    let session = hub.resolve("chat-agy")?;
+    {
+        let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        tree.set_own(Some(PARENT_CID));
+        let mut params = json!({
+            "sessionId": "chat-agy",
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": CALL_ID,
+                "name": "invoke_subagent",
+                "status": "completed",
+                "rawInput": {"Role": "Audit", "TypeName": "self", "Prompt": "Run audit"},
+                "rawOutput": {"conversationId": CHILD_CID}
+            }
+        });
+        tree.annotate_live(&mut params, true);
+    }
+
+    let append_line = |v: Value| -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&transcript)?;
+        writeln!(f, "{v}")?;
+        f.flush()
+    };
+
+    let mut tails = HashMap::new();
+    let read_progress = |hub: &Hub| -> Vec<crate::store::EventRecord> {
+        let mut events = Vec::new();
+        hub.store
+            .scan("chat-agy", 0, &mut |e| {
+                if e.kind == "subagent_progress" || e.kind == "subagent_state_update" {
+                    events.push(e);
+                }
+                true
+            })
+            .unwrap();
+        events
+    };
+
+    // Tick 1: initial tool call + first parent message (emits immediately).
+    append_line(json!({
+        "step_index": 1,
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": "2026-12-18T10:00:01Z",
+        "model": "gemini-3",
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "tool_calls": [
+            {"name": "send_message", "args": {"Recipient": format!("\"{PARENT_CID}\""), "Message": "\"First report\""}},
+            {"name": "invoke_subagent", "args": {"Role": "Helper", "TypeName": "self", "Prompt": "Keep running"}}
+        ]
+    }))?;
+    assert!(hub.poll_antigravity_subagents(&session, &mut tails).await);
+    let ev1 = read_progress(&hub);
+    assert_eq!(ev1.len(), 1, "first progress should emit immediately");
+    assert!(
+        ev1[0].msg.pointer("/params/update/parentMessages").is_none(),
+        "parentMessages must not be duplicated in params.update: {}",
+        ev1[0].msg
+    );
+    let msgs1 = ev1[0]
+        .msg
+        .pointer("/params/_meta/acpmux/subagents/0/parentMessages")
+        .and_then(Value::as_array)
+        .ok_or("expected parentMessages in _meta.acpmux.subagents[0]")?;
+    assert_eq!(msgs1.len(), 1);
+    assert_eq!(msgs1[0]["id"], format!("{CALL_ID}:1"));
+    assert_eq!(msgs1[0]["text"], "First report");
+
+    // Tick 2 (+5s): line that ONLY bumps last_activity_ms (no semantic change) -> NO emission.
+    tokio::time::advance(Duration::from_secs(5)).await;
+    append_line(json!({
+        "step_index": 2,
+        "type": "GENERIC",
+        "status": "RUNNING",
+        "created_at": "2026-12-18T10:00:06Z"
+    }))?;
+    assert!(hub.poll_antigravity_subagents(&session, &mut tails).await);
+    assert_eq!(
+        read_progress(&hub).len(),
+        1,
+        "last_activity_ms-only line must not emit duplicate subagent_progress"
+    );
+
+    // Tick 3 (after throttle window): pure telemetry change emits WITHOUT re-sending parentMessages.
+    append_line(json!({
+        "step_index": 3,
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": "2026-12-18T10:00:07Z",
+        "input_tokens": 200,
+        "output_tokens": 30,
+        "tool_calls": [
+            {"name": "read_file", "args": {"Path": "\"/repo/a.rs\""}}
+        ]
+    }))?;
+    assert!(hub.poll_antigravity_subagents(&session, &mut tails).await);
+    let ev3 = read_progress(&hub);
+    assert_eq!(ev3.len(), 2, "telemetry change after throttle window should emit");
+    assert!(
+        ev3[1].msg.pointer("/params/_meta/acpmux/subagents/0/parentMessages").is_none(),
+        "already-emitted parentMessages must not be re-sent: {}",
+        ev3[1].msg
+    );
+    assert!(ev3[1].msg.pointer("/params/update/parentMessages").is_none());
+
+    // Tick 4 (+1s, inside 3s telemetry throttle window): pure telemetry change is throttled.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    append_line(json!({
+        "step_index": 4,
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": "2026-12-18T10:00:08Z",
+        "input_tokens": 300,
+        "output_tokens": 40,
+        "tool_calls": [
+            {"name": "read_file", "args": {"Path": "\"/repo/b.rs\""}}
+        ]
+    }))?;
+    assert!(hub.poll_antigravity_subagents(&session, &mut tails).await);
+    assert_eq!(
+        read_progress(&hub).len(),
+        2,
+        "pure telemetry tick within throttle window must be suppressed"
+    );
+
+    // Tick 5 (+1s, still inside 3s throttle window): NEW parentMessage emits IMMEDIATELY with delta ONLY.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    append_line(json!({
+        "step_index": 5,
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": "2026-12-18T10:00:09Z",
+        "input_tokens": 400,
+        "output_tokens": 50,
+        "tool_calls": [
+            {"name": "send_message", "args": {"Recipient": format!("\"{PARENT_CID}\""), "Message": "\"Second report\""}},
+            {"name": "invoke_subagent", "args": {"Role": "Helper2", "TypeName": "self", "Prompt": "Still running"}}
+        ]
+    }))?;
+    assert!(hub.poll_antigravity_subagents(&session, &mut tails).await);
+    let ev5 = read_progress(&hub);
+    assert_eq!(
+        ev5.len(),
+        3,
+        "new parentMessage must emit immediately without waiting for throttle"
+    );
+    let msgs5 = ev5[2]
+        .msg
+        .pointer("/params/_meta/acpmux/subagents/0/parentMessages")
+        .and_then(Value::as_array)
+        .ok_or("expected delta parentMessages in tick 5")?;
+    assert_eq!(msgs5.len(), 1, "only newly discovered parentMessage must be emitted: {msgs5:?}");
+    assert_eq!(msgs5[0]["id"], format!("{CALL_ID}:5"));
+    assert_eq!(msgs5[0]["text"], "Second report");
+    assert!(ev5[2].msg.pointer("/params/update/parentMessages").is_none());
+
+    // Tick 6 (+0s, inside throttle window): terminal completion emits IMMEDIATELY with unemitted msg 3 ONLY.
+    append_line(json!({
+        "step_index": 6,
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": "2026-12-18T10:00:10Z",
+        "tool_calls": [
+            {"name": "send_message", "args": {"Recipient": format!("\"{PARENT_CID}\""), "Message": "\"Final report\""}}
+        ]
+    }))?;
+    append_line(json!({
+        "step_index": 7,
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "created_at": "2026-12-18T10:00:11Z",
+        "content": "All done."
+    }))?;
+    assert!(!hub.poll_antigravity_subagents(&session, &mut tails).await);
+    let ev6 = read_progress(&hub);
+    assert_eq!(ev6.len(), 4, "terminal completion must emit immediately");
+    assert_eq!(ev6[3].kind, "subagent_state_update");
+    assert!(ev6[3].msg.pointer("/params/update/parentMessages").is_none());
+    let msgs6 = ev6[3]
+        .msg
+        .pointer("/params/_meta/acpmux/subagents/0/parentMessages")
+        .and_then(Value::as_array)
+        .ok_or("expected unemitted final parentMessage on terminal update")?;
+    assert_eq!(
+        msgs6.len(),
+        1,
+        "terminal update must deliver only unemitted parentMessages: {msgs6:?}"
+    );
+    assert_eq!(msgs6[0]["id"], format!("{CALL_ID}:6"));
+    assert_eq!(msgs6[0]["text"], "Final report");
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
