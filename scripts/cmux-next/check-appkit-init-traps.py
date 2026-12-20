@@ -453,13 +453,13 @@ def iter_designated_inits(own_body: str) -> list[tuple[str, int, str]]:
         if not km:
             break
         ks = km.start()
-        if ks > 0 and (own_body[ks - 1].isalnum() or own_body[ks - 1] in "._"):
-            i = ks + 4
-            continue
         next_brace = own_body.find("{", i, ks)
         if next_brace != -1:
             close = find_matching(own_body, next_brace, "{", "}")
             i = n if close < 0 else close + 1
+            continue
+        if ks > 0 and (own_body[ks - 1].isalnum() or own_body[ks - 1] in "._"):
+            i = ks + 4
             continue
         paren_open = km.end() - 1
         paren_close = find_matching(own_body, paren_open, "(", ")")

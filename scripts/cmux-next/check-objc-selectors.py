@@ -645,9 +645,13 @@ def main() -> int:
             for fname in filenames:
                 if fname.endswith(".swift"):
                     found_paths.append(os.path.join(dirpath, fname))
-        found_paths.sort()
+        found_paths.sort(key=lambda p: p.split(os.sep))
         for full in found_paths:
-            rel = full[prefix_len:] if full.startswith(root_prefix) else Path(full).relative_to(root).as_posix()
+            rel = (
+                full[prefix_len:].replace(os.sep, "/")
+                if full.startswith(root_prefix)
+                else Path(full).relative_to(root).as_posix()
+            )
             work.append((Path(full), rel))
 
     types: dict[str, list[TypeInfo]] = defaultdict(list)
