@@ -517,7 +517,11 @@ mod owner_label_tests {
             "{header}"
         );
         m.author = "user_leo".into();
-        assert!(show(&m).lines().next().unwrap().contains("Leo (user_leo)"));
+        let label = show(&m);
+        let first = label.lines().next().unwrap();
+        assert!(first.contains("Leo (user_leo)"), "{first}");
+        assert!(first.contains("unverified agent"), "{first}");
+        assert!(!first.contains("Basil"), "{first}");
         m.author = "user_local".into();
         m.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
         m.reply_to = Some(cmux_conversation::PartRef {

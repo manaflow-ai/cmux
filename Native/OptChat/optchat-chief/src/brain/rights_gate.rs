@@ -97,7 +97,8 @@ impl Brain {
 
     /// [`Self::with_rights`] on a brain already made.
     pub fn set_rights(&mut self, mut ctx: RightsCtx) {
-        if self.state.unverified_inbox_session.is_some() {
+        if self.state.unverified_inbox_session.is_some() && self.state.inbox_owner_check.is_empty()
+        {
             // A pre-update tool can arrive before the agent link is
             // back. Replace its saved owner rights before serving it.
             ctx.turn_people = vec![AGENT_SENT.to_owned()];
@@ -611,7 +612,11 @@ impl Brain {
         // the last host saved them for the same turn; else nobody known, and
         // every call outside the Chief's own tools is refused (fail closed).
         let current = self.state.turn.as_ref().map(|t| t.key.clone());
-        let people = if !ctx.turn_people.is_empty() {
+        let people = if !self.state.inbox_owner_check.is_empty() {
+            // While Home reconnects deny tool effects, preserving the
+            // saved identity in case this is a genuine owner's paste.
+            vec![AGENT_SENT.to_owned()]
+        } else if !ctx.turn_people.is_empty() {
             ctx.turn_people.clone()
         } else {
             // A turn this host did not start (one it adopted after a

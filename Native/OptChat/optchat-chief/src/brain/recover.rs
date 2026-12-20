@@ -10,7 +10,7 @@
 
 use optchat_host::OptChat;
 
-use crate::state::{ChildStatus, HostState, Item, Resume};
+use crate::state::{Awaiting, ChildStatus, HostState, Item, Resume};
 use crate::turn::Orphan;
 
 /// The note a resume turn runs on (the reference client's words). It is
@@ -72,8 +72,35 @@ pub(super) fn restrict_legacy_inbox(state: &mut HostState, cloud: bool, previous
         // A record with no saved message cannot be verified on Continue.
         stopped.requires_approval |= stopped.messages.is_empty();
     }
+    let reclassified = if let [resume] = state.resumes.as_mut_slice()
+        && !state.inbox_owner_check.is_empty()
+    {
+        // Classify on a copy. Home may prove that the owner really sent
+        // this exact text, so keep the original until the history check.
+        resume.requires_approval = restrict(&mut [resume.clone()], cloud);
+        resume.requires_approval
+    } else {
+        restrict(&mut state.resumes, cloud)
+    };
+    if !reclassified {
+        state.inbox_owner_check.clear();
+    }
+    // A daemon handoff can keep the old turn alive with the old policy.
+    // Pair only the newly recovered orphan or a single saved cut, never
+    // pick an arbitrary session out of an ambiguous set.
+    if reclassified && state.resumes.len() == 1 {
+        let orphan = state
+            .orphans
+            .get(previous_orphans)
+            .or_else(|| (state.orphans.len() == 1).then(|| &state.orphans[0]));
+        state.unverified_inbox_session = orphan.map(|o| o.session.clone());
+    }
+}
+
+fn restrict(resumes: &mut [Resume], cloud: bool) -> bool {
+    const NO_REPLY: &str = "[no reply] These messages of the user got no reply:\n- ";
     let mut reclassified = false;
-    for resume in &mut state.resumes {
+    for resume in resumes {
         for text in &mut resume.messages {
             let retry = text
                 .strip_prefix("[retry] The person pressed Retry Reply for message ")
@@ -85,14 +112,14 @@ pub(super) fn restrict_legacy_inbox(state: &mut HostState, cloud: bool, previous
                 || text.starts_with("[continue] The person pressed Continue after stopping you")
                 // A mid-turn send can settle the ledger before a cut.
                 // Its absence does not authenticate the saved preview.
-                || text.starts_with(super::NO_REPLY_TAG)
+                || text.starts_with(NO_REPLY)
             {
                 reclassified = true;
                 resume.requires_approval = true;
                 // A stale retry/continue wrapper itself claims the person
                 // asked for action. Preserve the underlying delivery as
                 // quoted context and discard that unverified instruction.
-                let body = if text.starts_with(super::NO_REPLY_TAG) {
+                let body = if text.starts_with(NO_REPLY) {
                     contents.split_once('\n').map_or("", |(_, body)| body)
                 } else if text.starts_with("[continue]") {
                     "An earlier turn stopped before the update."
@@ -106,15 +133,59 @@ pub(super) fn restrict_legacy_inbox(state: &mut HostState, cloud: bool, previous
             }
         }
     }
-    // A daemon handoff can keep the old turn alive with the old policy.
-    // Pair only the newly recovered orphan or a single saved cut, never
-    // pick an arbitrary session out of an ambiguous set.
-    if reclassified && state.resumes.len() == 1 {
-        let orphan = state
-            .orphans
-            .get(previous_orphans)
-            .or_else(|| (state.orphans.len() == 1).then(|| &state.orphans[0]));
-        state.unverified_inbox_session = orphan.map(|o| o.session.clone());
+    reclassified
+}
+
+impl super::Brain {
+    /// The agent link and Home can reconnect in either order. Do not
+    /// adopt or replace an ambiguous session until its owner is known.
+    pub(super) fn resolve_inbox_owner(&mut self, same_conversation: bool) {
+        if self.state.inbox_owner_check.is_empty() {
+            return;
+        }
+        let messages: Vec<_> = std::mem::take(&mut self.state.inbox_owner_check)
+            .into_iter()
+            .map(|(seq, id)| Awaiting {
+                seq,
+                id,
+                ..Default::default()
+            })
+            .collect();
+        let owner = same_conversation && self.checked_stopped_messages(&messages);
+        if owner {
+            self.state.unverified_inbox_session = None;
+            self.last_turn_ask = false;
+            if let Some(resume) = self.state.resumes.first_mut() {
+                resume.requires_approval = false;
+            }
+        } else {
+            restrict(&mut self.state.resumes, true);
+        }
+        if let Some(ctx) = self.rights.take() {
+            self.set_rights(ctx);
+        }
+        if let Some(resume) = self.state.resumes.first()
+            && let Some(super::Queued {
+                source:
+                    super::Source::Resume {
+                        requires_approval,
+                        cut,
+                        ..
+                    },
+                ..
+            }) = self
+                .queue
+                .iter_mut()
+                .find(|q| matches!(q.source, super::Source::Resume { .. }))
+        {
+            *requires_approval = resume.requires_approval;
+            cut.clone_from(&resume.messages);
+        }
+        self.save();
+        if self.agents_up {
+            self.adopt_orphans(false);
+        }
+        self.maybe_start_turn();
     }
 }
 
@@ -138,6 +209,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
     for batch in &turn.mid {
         batches.push((batch.at, batch.items.clone(), batch.done));
     }
+    let mut identities = Vec::new();
     let mut human = false;
     let mut remote = false;
     let mut requires_approval = false;
@@ -161,6 +233,13 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 && positioned
                 && let Some((_, text)) = chat.message(at + j as u64)
             {
+                if !state.inbox_origins_migrated
+                    && let Some(seq) = item.seq
+                    && item.conversation.is_none()
+                    && let Some(row) = state.awaiting.iter().find(|a| a.seq == seq)
+                {
+                    identities.push((seq, row.id.clone()));
+                }
                 cut.push(text);
             }
             // A logged image keeps its description pending until the note is
@@ -268,6 +347,15 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
     {
         let side =
             (state.conversation.as_deref() != Some(conversation)).then(|| conversation.to_owned());
+        if !identities.is_empty()
+            && identities.len() == cut.len()
+            && !requires_approval
+            && !remote
+            && side.is_none()
+            && state.resumes.is_empty()
+        {
+            state.inbox_owner_check = identities;
+        }
         match state.resumes.iter_mut().find(|r| r.conversation == side) {
             Some(r) => {
                 r.remote |= remote;

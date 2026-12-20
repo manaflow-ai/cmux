@@ -35,7 +35,7 @@ impl Brain {
     /// Older hosts could stop a whole batch of unverified messages.
     /// Read each occupied history page once, even for an unsorted batch.
     /// A missing, changed or unpaired row keeps the entire turn restricted.
-    fn checked_stopped_messages(&mut self, messages: &[crate::state::Awaiting]) -> bool {
+    pub(super) fn checked_stopped_messages(&mut self, messages: &[crate::state::Awaiting]) -> bool {
         let mut pending: Vec<_> = messages.iter().filter(|a| !a.sender_checked).collect();
         if pending.is_empty() {
             return true;

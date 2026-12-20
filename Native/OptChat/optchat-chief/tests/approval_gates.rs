@@ -2112,10 +2112,42 @@ fn cut_relay_fixture(text: &str, already_cut: bool, current: bool) -> Harness {
 
 #[test]
 fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
-    for (who, text, restrict) in [
-        ("user_local", OLD_NOTICE, true),
-        ("user_cloud", "[from Basil] results", true),
-        ("user_local", "report on the build", false),
+    let old_cli = "cli-1234567890abcdef1234567890abcdef";
+    for (who, text, sender, current, restrict, cancel) in [
+        ("user_local", OLD_NOTICE, old_cli, false, true, true),
+        (
+            "user_cloud",
+            "[from Basil] results",
+            old_cli,
+            false,
+            true,
+            true,
+        ),
+        (
+            "user_local",
+            "report on the build",
+            "c1",
+            false,
+            false,
+            false,
+        ),
+        (
+            "user_local",
+            "[no reply] is the error I saw",
+            "c1",
+            false,
+            false,
+            false,
+        ),
+        ("user_local", OLD_NOTICE, "cmk_paste", false, false, false),
+        (
+            "user_local",
+            "[from Basil] progress",
+            "agent~Basil~result~~x",
+            true,
+            true,
+            false,
+        ),
     ] {
         let mut h = harness(None, false, started());
         h.agents.hold(true);
@@ -2137,8 +2169,25 @@ fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
         let file = optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
             .attach(chat.clone());
         let mut state = file.load();
-        state.inbox_origins_migrated = false;
+        state.inbox_origins_migrated = current;
+        {
+            let mut account = owner.lock().unwrap();
+            account.messages[0].client_msg_id = sender.into();
+            account.messages[0].author = who.into();
+            account
+                .summary
+                .as_mut()
+                .unwrap()
+                .participants
+                .iter_mut()
+                .find(|p| p.id == "user_local")
+                .unwrap()
+                .id = who.into();
+        }
         let turn = state.turn.as_mut().unwrap();
+        if current {
+            turn.items[0].requires_approval = true;
+        }
         turn.session_id = Some("s1".into());
         let key = turn.key.clone();
         file.save(&state).unwrap();
@@ -2150,7 +2199,8 @@ fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
             root.join("rights-turn.json"),
-            json!({"turn":key,"people":[who]}).to_string(),
+            json!({"turn":key,"people":[if current {"agent-via-owner-cli"} else {who}]})
+                .to_string(),
         )
         .unwrap();
         let mut h = Harness::configured(dir, started(), owner, settings, Arc::new(|_| {}));
@@ -2173,8 +2223,16 @@ fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
         h.connect();
         {
             let inner = h.agents.inner.lock().unwrap();
-            assert_eq!(inner.cancels.iter().any(|s| s == "s1"), restrict, "{text}");
-            assert_eq!(inner.ended.iter().any(|s| s == "s1"), restrict, "{text}");
+            assert_eq!(
+                inner.cancels.iter().any(|s| s == "s1"),
+                cancel,
+                "{sender} {text}"
+            );
+            assert_eq!(
+                inner.ended.iter().any(|s| s == "s1"),
+                cancel,
+                "{sender} {text}"
+            );
         }
         if restrict {
             assert_eq!(
@@ -2183,9 +2241,21 @@ fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
                 Some("deny"),
                 "{hook}"
             );
-            h.step_to_prompts(1);
-            assert_eq!(policy(&h, 1), "ask");
-            finish(&mut h);
+            if cancel {
+                h.step_to_prompts(1);
+                assert_eq!(policy(&h, 1), "ask");
+                finish(&mut h);
+            }
+        }
+        if !cancel {
+            assert_eq!(h.brain.spawn_policy() == Some("ask"), restrict, "{sender}");
+            assert_eq!(
+                h.brain
+                    .turn_gate("mcp__optchat__sleep", &json!({"seconds":600}))
+                    .is_err(),
+                restrict,
+                "{sender}"
+            );
         }
     }
 }

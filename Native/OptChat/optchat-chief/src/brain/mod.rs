@@ -1352,7 +1352,8 @@ impl Brain {
             settings.membership.owner != cmux_chief::rules::USER_LOCAL,
             previous_orphans,
         );
-        let unverified = state.unverified_inbox_session.is_some();
+        let unverified = state.unverified_inbox_session.is_some()
+            || (!state.orphans.is_empty() && state.resumes.iter().any(|r| r.requires_approval));
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
             && let Err(error) = file.save(&state)
@@ -2390,6 +2391,7 @@ impl Brain {
         // sessions have been adopted. Check the durable list both before
         // settling and when consuming the queue, including across retries.
         self.fatal.is_none()
+            && self.state.inbox_owner_check.is_empty()
             && self.state.orphans.is_empty()
             && (matches!(self.settings.engine, Engine::Native(_)) || self.agents_up)
     }

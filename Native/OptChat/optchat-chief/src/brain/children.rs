@@ -366,6 +366,9 @@ impl Brain {
     /// (`on_session`) or `ORPHAN_WAIT` passes; `force` (that deadline) folds
     /// and ends it anyway.
     pub(super) fn adopt_orphans(&mut self, force: bool) {
+        if !self.state.inbox_owner_check.is_empty() {
+            return;
+        }
         self.orphan_retry = None;
         if self.state.orphans.is_empty() {
             self.orphan_wait = None;

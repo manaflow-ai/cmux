@@ -386,7 +386,8 @@ impl Brain {
         // A trusted agent's turn spawns with the owner's policy.
         cmux_chief::policy::spawn_floor(
             false,
-            self.turn_ask && self.turn_relay.is_none(),
+            (self.turn_ask || (!self.state.orphans.is_empty() && self.last_turn_ask))
+                && self.turn_relay.is_none(),
             self.ask_child_live(),
             self.ask_subagent_live(),
         )

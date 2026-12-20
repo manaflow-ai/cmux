@@ -79,6 +79,10 @@ pub struct HostState {
     /// Retire just that session before retrying with restricted rights.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unverified_inbox_session: Option<String>,
+    /// An ambiguous pre-upgrade cut may be an owner's own paste. Hold
+    /// the original rows until Home verifies their immutable sender keys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox_owner_check: Vec<(u64, String)>,
     /// The Chief conversation (from conversation-create).
     #[serde(default)]
     pub conversation: Option<String>,

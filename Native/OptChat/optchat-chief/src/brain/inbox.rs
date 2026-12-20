@@ -27,7 +27,9 @@ impl Brain {
             } => {
                 self.daemon = Some(port);
                 self.reconnect = Some(reconnect);
-                if self.state.conversation.as_deref() != Some(conversation.id.as_str()) {
+                let same_conversation =
+                    self.state.conversation.as_deref() == Some(conversation.id.as_str());
+                if !same_conversation {
                     if let Some(old) = self.state.conversation.take() {
                         // A new conversation (the owner's store was made
                         // again): its seqs start over, so the old counters
@@ -65,6 +67,7 @@ impl Brain {
                     self.save();
                 }
                 self.summary = Some(conversation);
+                self.resolve_inbox_owner(same_conversation);
                 self.reconcile_home_approvals();
                 self.prune_floors();
                 self.post_notices();

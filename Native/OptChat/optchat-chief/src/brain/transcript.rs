@@ -129,10 +129,13 @@ pub(super) fn message_who(
     owner: &str,
 ) -> String {
     if message.author != me
-        && let Some(sender) =
-            summary.and_then(|s| cmux_chief::rules::agent_sender_as(s, message, owner))
+        && let Some(sender) = cmux_conversation::agent_sender::of_message(message)
     {
-        return format!("{} (agent)", sender.name);
+        if summary.is_some_and(|s| cmux_chief::rules::is_owner_author_as(s, message, owner)) {
+            return format!("{} (agent)", sender.name);
+        }
+        // A teammate's marker cannot vouch for a different agent's name.
+        return format!("unverified agent via {}", who(summary, &message.author, me));
     }
     who(summary, &message.author, me)
 }
