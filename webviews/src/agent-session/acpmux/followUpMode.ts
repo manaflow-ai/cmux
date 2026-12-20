@@ -96,8 +96,9 @@ export function resolveDeferredSteer(
 /// - `return`: Return, and Send (the button does what Return does);
 /// - `commandReturn`: ⌘Return, the other choice;
 /// - `menuQueue`: Send's menu's Queue for later, offered only while Return steers (sendMenuModel.ts);
+/// - `menuSteer`: Send's menu's Steer now, offered only while Return queues and ⌘Return steers (sendMenuModel.ts);
 /// - `quickOpen`: the Quick Composer's ⌘Return, which sends and opens the chat's window.
-export type SendKey = "return" | "commandReturn" | "menuQueue" | "quickOpen";
+export type SendKey = "return" | "commandReturn" | "menuQueue" | "menuSteer" | "quickOpen";
 
 /// The steer flag each gesture sends with. acpmux steers a prompt marked steer into the running
 /// turn (or starts one when none runs) and queues any other behind it.
@@ -114,6 +115,9 @@ export function followUpSteers(key: SendKey, mode: FollowUpMode, facts: FollowUp
     case "menuQueue":
       // Queue for later queues, unless queueing is off: then nothing new waits.
       return facts.steersAlways;
+    case "menuSteer":
+      // Steer now steers into the running turn (same as ⌘Return in queue mode).
+      return facts.steersAlways || facts.returnSteers || facts.steersUnseen;
     case "quickOpen":
       // The window opens on the chat: what is sent steers only where Return could not hold it.
       return facts.steersAlways || facts.steersUnseen;
