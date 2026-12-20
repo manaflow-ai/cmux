@@ -40,12 +40,11 @@ pub(super) fn run_params(
         provenance,
     );
     if person_turn(run, provenance) {
-        mark_person_turn(&mut params);
         // Only this relay path skips restoring team and session
         // context. Older personTurn prompts could contain both.
-        if chief_relay && run.agent.is_none() && run.provenance.is_none() && provenance.is_none() {
-            params["_meta"]["acpmux"]["directChiefMessage"] = json!(true);
-        }
+        let direct =
+            chief_relay && run.agent.is_none() && run.provenance.is_none() && provenance.is_none();
+        mark_person_turn(&mut params, direct);
     }
     params
 }
@@ -63,7 +62,7 @@ pub(super) fn person_turn(run: &super::queue::PromptRun, provenance: Option<&Val
 
 /// `_meta.acpmux.personTurn: true` ([`PERSON_TURN`], which the backend reads) on a turn's params
 /// ([`person_turn`]), beside its sender.
-fn mark_person_turn(params: &mut Value) {
+fn mark_person_turn(params: &mut Value, direct: bool) {
     let Some(fields) = params.as_object_mut() else { return };
     let meta = fields.entry("_meta").or_insert_with(|| json!({}));
     if !meta.is_object() {
@@ -76,6 +75,9 @@ fn mark_person_turn(params: &mut Value) {
     }
     if let Some(acpmux) = acpmux.as_object_mut() {
         acpmux.insert(PERSON_TURN.into(), json!(true));
+        if direct {
+            acpmux.insert("directChiefMessage".into(), json!(true));
+        }
     }
 }
 
@@ -147,7 +149,10 @@ fn sender_meta(
     // The sender flag is a display preference. A proven session's own
     // name, never an alias supplied with --from, is its relay identity.
     let bound = provenance
-        .filter(|p| p["kind"] == "session_message" && p["verified"] == true)
+        .filter(|p| {
+            p.get("kind").and_then(Value::as_str) == Some("session_message")
+                && p.get("verified").and_then(Value::as_bool) == Some(true)
+        })
         .and_then(|p| {
             // Legacy stamped labels contain no independent binding.
             if p.get(crate::prompt_provenance::FROM_CHIEF).is_some() {

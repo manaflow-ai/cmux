@@ -96,9 +96,16 @@ impl Brain {
     }
 
     /// [`Self::with_rights`] on a brain already made.
-    pub fn set_rights(&mut self, mut ctx: RightsCtx) {
+    pub fn set_rights(&mut self, ctx: RightsCtx) {
+        self.rights = Some(ctx);
         if self.state.unverified_inbox_session.is_some() && self.state.inbox_owner_check.is_empty()
         {
+            self.restrict_saved_permissions();
+        }
+    }
+
+    pub(super) fn restrict_saved_permissions(&mut self) {
+        if let Some(ctx) = self.rights.as_mut() {
             // A pre-update tool can arrive before the agent link is
             // back. Replace its saved owner rights before serving it.
             ctx.turn_people = vec![AGENT_SENT.to_owned()];
@@ -106,7 +113,6 @@ impl Brain {
                 save_turn_people(&ctx.root, &key, &ctx.turn_people);
             }
         }
-        self.rights = Some(ctx);
     }
 
     /// The table as it is on disk now; one that does not parse grants

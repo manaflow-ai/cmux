@@ -366,9 +366,6 @@ impl Brain {
     /// (`on_session`) or `ORPHAN_WAIT` passes; `force` (that deadline) folds
     /// and ends it anyway.
     pub(super) fn adopt_orphans(&mut self, force: bool) {
-        if !self.state.inbox_owner_check.is_empty() {
-            return;
-        }
         self.orphan_retry = None;
         if self.state.orphans.is_empty() {
             self.orphan_wait = None;
@@ -383,11 +380,6 @@ impl Brain {
         for orphan in orphans {
             let unverified =
                 self.state.unverified_inbox_session.as_deref() == Some(&orphan.session);
-            if unverified {
-                // Do not wait for a misattributed turn to finish acting
-                // under its old identity. Fold its history before removal.
-                let _ = self.agents.cancel(&orphan.session);
-            }
             let still_runs = !unverified
                 && !orphan.owner_stopped
                 && !force
@@ -404,7 +396,12 @@ impl Brain {
                 self.state.orphans.push(orphan);
                 continue;
             }
-            match crate::turn::adopt_orphan(&*self.agents, &self.chat, &orphan, &*self.log) {
+            // Even if Home is offline, an old full-access session
+            // cannot keep acting until its sender can be checked. Stop
+            // it through recovery but retain the original cut for Home.
+            let mut retirement = orphan.clone();
+            retirement.owner_stopped |= unverified;
+            match crate::turn::adopt_orphan(&*self.agents, &self.chat, &retirement, &*self.log) {
                 Ok(()) => (self.log)(&format!("folded orphan turn session {}", orphan.session)),
                 Err(e) if e.contains("no session matches") => {
                     (self.log)(&format!(

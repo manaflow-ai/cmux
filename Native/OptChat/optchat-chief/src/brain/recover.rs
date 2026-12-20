@@ -137,21 +137,33 @@ fn restrict(resumes: &mut [Resume], cloud: bool) -> bool {
 }
 
 impl super::Brain {
-    /// The agent link and Home can reconnect in either order. Do not
-    /// adopt or replace an ambiguous session until its owner is known.
+    /// The agent link and Home can reconnect in either order. Only
+    /// Home can authorize the replacement turn. A dropped connection
+    /// keeps the check pending across reconnects and host restarts.
     pub(super) fn resolve_inbox_owner(&mut self, same_conversation: bool) {
         if self.state.inbox_owner_check.is_empty() {
             return;
         }
-        let messages: Vec<_> = std::mem::take(&mut self.state.inbox_owner_check)
-            .into_iter()
+        let messages: Vec<_> = self
+            .state
+            .inbox_owner_check
+            .iter()
             .map(|(seq, id)| Awaiting {
-                seq,
-                id,
+                seq: *seq,
+                id: id.clone(),
                 ..Default::default()
             })
             .collect();
-        let owner = same_conversation && self.checked_stopped_messages(&messages);
+        let owner = same_conversation
+            && match self.check_owner_history(&messages) {
+                Ok(owner) => owner,
+                Err(crate::daemon::OpError::Rejected(_)) => false,
+                Err(crate::daemon::OpError::Transport(_)) => {
+                    self.drop_daemon();
+                    return;
+                }
+            };
+        self.state.inbox_owner_check.clear();
         if owner {
             self.state.unverified_inbox_session = None;
             self.last_turn_ask = false;
@@ -159,10 +171,8 @@ impl super::Brain {
                 resume.requires_approval = false;
             }
         } else {
+            self.restrict_saved_permissions();
             restrict(&mut self.state.resumes, true);
-        }
-        if let Some(ctx) = self.rights.take() {
-            self.set_rights(ctx);
         }
         if let Some(resume) = self.state.resumes.first()
             && let Some(super::Queued {
@@ -236,9 +246,14 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 if !state.inbox_origins_migrated
                     && let Some(seq) = item.seq
                     && item.conversation.is_none()
-                    && let Some(row) = state.awaiting.iter().find(|a| a.seq == seq)
                 {
-                    identities.push((seq, row.id.clone()));
+                    if let Some(row) = state.awaiting.iter().find(|a| a.seq == seq) {
+                        identities.push((seq, row.id.clone()));
+                    } else if let [id] = turn.answers.as_slice() {
+                        // A mid-turn send can already have settled the
+                        // ledger. Home still has to match both id and seq.
+                        identities.push((seq, id.clone()));
+                    }
                 }
                 cut.push(text);
             }
@@ -350,7 +365,6 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
         if !identities.is_empty()
             && identities.len() == cut.len()
             && !requires_approval
-            && !remote
             && side.is_none()
             && state.resumes.is_empty()
         {

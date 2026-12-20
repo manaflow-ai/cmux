@@ -16,7 +16,7 @@ pub(in crate::hub) async fn agent_blocks(
     {
         filtered =
             blocks.iter().filter(|b| !crate::prompt_context::is_context(b)).cloned().collect();
-        &filtered[..]
+        filtered.as_slice()
     } else {
         blocks
     };

@@ -1353,6 +1353,7 @@ impl Brain {
             previous_orphans,
         );
         let unverified = state.unverified_inbox_session.is_some()
+            || !state.inbox_owner_check.is_empty()
             || (!state.orphans.is_empty() && state.resumes.iter().any(|r| r.requires_approval));
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0

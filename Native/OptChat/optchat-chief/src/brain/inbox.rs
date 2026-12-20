@@ -68,6 +68,9 @@ impl Brain {
                 }
                 self.summary = Some(conversation);
                 self.resolve_inbox_owner(same_conversation);
+                if self.daemon.is_none() {
+                    return;
+                }
                 self.reconcile_home_approvals();
                 self.prune_floors();
                 self.post_notices();

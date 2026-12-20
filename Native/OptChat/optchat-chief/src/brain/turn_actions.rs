@@ -35,15 +35,18 @@ impl Brain {
     /// Older hosts could stop a whole batch of unverified messages.
     /// Read each occupied history page once, even for an unsorted batch.
     /// A missing, changed or unpaired row keeps the entire turn restricted.
-    pub(super) fn checked_stopped_messages(&mut self, messages: &[crate::state::Awaiting]) -> bool {
+    pub(super) fn check_owner_history(
+        &mut self,
+        messages: &[crate::state::Awaiting],
+    ) -> Result<bool, crate::daemon::OpError> {
         let mut pending: Vec<_> = messages.iter().filter(|a| !a.sender_checked).collect();
         if pending.is_empty() {
-            return true;
+            return Ok(true);
         }
         let (Some(daemon), Some(main), Some(summary)) =
             (&mut self.daemon, &self.state.conversation, &self.summary)
         else {
-            return false;
+            return Ok(false);
         };
         pending.sort_unstable_by_key(|a| a.seq);
         while let Some(newest) = pending.last() {
@@ -54,9 +57,7 @@ impl Brain {
             let first = last.saturating_sub(u64::from(window) - 1);
             let start = pending.partition_point(|a| a.seq < first);
             let limit = (last - pending[start].seq + 1) as u32;
-            let Ok(page) = daemon.history(main, last.saturating_add(1), limit) else {
-                return false;
-            };
+            let page = daemon.history(main, last.saturating_add(1), limit)?;
             let rows: std::collections::HashMap<_, _> = page.iter().map(|m| (m.seq, m)).collect();
             if !pending[start..].iter().all(|a| {
                 rows.get(&a.seq).is_some_and(|m| {
@@ -66,11 +67,11 @@ impl Brain {
                         && retry_owner(&self.settings.membership, summary, m)
                 })
             }) {
-                return false;
+                return Ok(false);
             }
             pending.truncate(start);
         }
-        true
+        Ok(true)
     }
 
     pub(super) fn owner_continue(&mut self) -> Value {
@@ -85,8 +86,8 @@ impl Brain {
             return json!({"continued": false});
         };
         let mut ids = Vec::new();
-        let requires_approval =
-            stopped.requires_approval || !self.checked_stopped_messages(&stopped.messages);
+        let requires_approval = stopped.requires_approval
+            || !self.check_owner_history(&stopped.messages).unwrap_or(false);
         for mut awaiting in stopped.messages {
             awaiting.sender_checked |= !requires_approval;
             awaiting.retry_requires_approval =

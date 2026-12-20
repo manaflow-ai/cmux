@@ -166,8 +166,8 @@ fn surge_digest(header: &str, row: &str) -> bool {
     }
     // A topic can contain the words " msg from " or brackets itself.
     row.strip_prefix("- [").is_some_and(|body| {
-        body.match_indices("] ").any(|(at, _)| {
-            let rest = &body[at + 2..];
+        body.match_indices("] ").any(|(at, delimiter)| {
+            let Some(rest) = body.get(at.saturating_add(delimiter.len())..) else { return false };
             let sender = rest.trim_start_matches(|ch: char| ch.is_ascii_digit());
             sender.len() < rest.len() && sender.starts_with(" msg from ") && sender.contains(':')
         })

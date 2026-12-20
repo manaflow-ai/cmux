@@ -2142,6 +2142,17 @@ fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
         ("user_local", OLD_NOTICE, "cmk_paste", false, false, false),
         (
             "user_local",
+            OLD_NOTICE,
+            "cmk_progress",
+            false,
+            false,
+            false,
+        ),
+        ("user_local", OLD_NOTICE, "cmk_timeout", false, false, false),
+        ("user_local", OLD_NOTICE, "cmk_offline", false, false, true),
+        ("user_local", OLD_NOTICE, "cmk_phone", false, false, false),
+        (
+            "user_local",
             "[from Basil] progress",
             "agent~Basil~result~~x",
             true,
@@ -2151,7 +2162,7 @@ fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
     ] {
         let mut h = harness(None, false, started());
         h.agents.hold(true);
-        deliver(&mut h, false, text);
+        deliver(&mut h, sender == "cmk_phone", text);
         h.step_to_prompts(1);
         wait_session(&mut h);
         let Harness {
@@ -2173,7 +2184,21 @@ fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
         {
             let mut account = owner.lock().unwrap();
             account.messages[0].client_msg_id = sender.into();
-            account.messages[0].author = who.into();
+            if sender != "cmk_phone" {
+                account.messages[0].author = who.into();
+            }
+            if sender == "cmk_timeout" {
+                account.history_error = Some(optchat_chief::daemon::OpError::Transport(
+                    "link down".into(),
+                ));
+            }
+            if sender == "cmk_progress" {
+                state.awaiting.clear();
+                assert_eq!(
+                    state.turn.as_ref().unwrap().answers,
+                    vec![account.messages[0].id.clone()]
+                );
+            }
             account
                 .summary
                 .as_mut()
@@ -2220,7 +2245,26 @@ fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
             "pre",
             &json!({"tool_name":"Bash","tool_input":{"command":"ls"}}),
         );
-        h.connect();
+        if !cancel && sender.starts_with("cmk_") {
+            h.connect_home();
+            if sender == "cmk_timeout" {
+                assert_eq!(h.owner.lock().unwrap().reconnects, 1);
+                assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+                h.connect_home();
+            }
+            h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        } else {
+            h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+            if cancel {
+                let inner = h.agents.inner.lock().unwrap();
+                assert!(
+                    inner.cancels.iter().any(|s| s == "s1"),
+                    "unverified session remained live while Home was offline: {sender}"
+                );
+                assert!(inner.prompts.is_empty());
+            }
+            h.connect_home();
+        }
         {
             let inner = h.agents.inner.lock().unwrap();
             assert_eq!(
@@ -2246,6 +2290,14 @@ fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
                 assert_eq!(policy(&h, 1), "ask");
                 finish(&mut h);
             }
+        }
+        if cancel && !restrict {
+            h.step_to_prompts(1);
+            assert_eq!(policy(&h, 1), "approve-all");
+            let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
+            assert!(prompt.contains("[inbox] New messages"), "{prompt}");
+            assert!(!prompt.contains("Unverified prior delivery"), "{prompt}");
+            finish(&mut h);
         }
         if !cancel {
             assert_eq!(h.brain.spawn_policy() == Some("ask"), restrict, "{sender}");
