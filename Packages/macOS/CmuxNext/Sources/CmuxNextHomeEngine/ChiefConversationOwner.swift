@@ -176,18 +176,27 @@ public final class ChiefConversationOwner {
             // idle; a busy one (a Chief turn, an open `cmux chief` chat, another app or page) on a later owner event.
             // An owner an update replaced hands off to this build first (its successor starts with the
             // install key too, so no second restart is needed).
-            let checkOwner: @MainActor (DaemonIdentity) async -> IdleOwnerRestart? = { owner in
+            let checkOwner: @MainActor (DaemonIdentity) async -> RestartProbe? = { owner in
                 if let replaced = await Self.restartIfReplaced(launcher: launcher, connection: connection,
                                                               identity: owner, logger: logger) {
-                    return replaced
+                    return { await replaced.attempt() }
                 }
                 if let otherSpace = await Self.restartIfOtherSpace(home: home, environment: environment,
                                                                   debugTunablesFile: debugTunablesFile, launcher: launcher,
                                                                   connection: connection, identity: owner, logger: logger) {
-                    return otherSpace
+                    return { await otherSpace.attempt() }
                 }
-                return await Self.restartIfUnverified(home: home, launcher: launcher, connection: connection,
-                                                      identity: owner, logger: logger)
+                if let unverified = await Self.restartIfUnverified(home: home, launcher: launcher, connection: connection,
+                                                                  identity: owner, logger: logger) {
+                    return { await unverified.attempt() }
+                }
+                // Only a verified, current owner using the requested settings
+                // can rearm a later repair. Never loop on a broken successor.
+                if Self.mayRestartForInstallKey(home: home), !Task.isCancelled,
+                   let current = await connection.identity, Self.sameProcess(current, owner) {
+                    launcher.confirmChiefOwner(current)
+                }
+                return nil
             }
             let restart = await checkOwner(identity)
             DaemonLaunchTimings.shared.mark("chief_owner.restart_checked")
@@ -196,7 +205,7 @@ public final class ChiefConversationOwner {
             self.attach(connection, identity: identity)
             // Always attach immediately. A probe may need replies from this very event loop.
             // Each wake carries the latest owner, even if it supersedes a reconnect in the buffer.
-            let (wakes, feed) = AsyncStream<OwnerWake>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let (wakes, feed) = AsyncStream<DaemonIdentity>.makeStream(bufferingPolicy: .bufferingNewest(1))
             // task-owner: this run task finishes the feed and cancels the consumer when the connection ends.
             let monitor = Task {
                 await Self.monitorRestarts(home: home, initial: identity, restart: restart, wakes: wakes, check: checkOwner)
@@ -204,11 +213,14 @@ public final class ChiefConversationOwner {
             var current = identity
             do {
                 for try await envelope in connection.events {
-                    if case let .connected(next, _) = envelope.event {
+                    switch envelope.event {
+                    case .connected(let next, _):
                         current = next
-                        feed.yield(OwnerWake(owner: next, event: nil))
-                    } else if IdleOwnerRestart.mayEndBusy(envelope.event) {
-                        feed.yield(OwnerWake(owner: current, event: envelope.event))
+                        feed.yield(next)
+                    case .overflow:
+                        feed.yield(current)
+                    default:
+                        if IdleOwnerRestart.mayEndBusy(envelope.event) { feed.yield(current) }
                     }
                     self.handle(envelope.event, connection: connection)
                 }

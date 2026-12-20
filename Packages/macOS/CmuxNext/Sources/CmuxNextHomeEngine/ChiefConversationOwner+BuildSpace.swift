@@ -4,10 +4,7 @@ import Foundation
 import os
 
 extension ChiefConversationOwner {
-    struct OwnerWake: Sendable {
-        let owner: DaemonIdentity
-        let event: DaemonEvent?
-    }
+    typealias RestartProbe = @MainActor () async -> IdleOwnerRestart.Outcome
 
     nonisolated static func sameProcess(_ a: DaemonIdentity, _ b: DaemonIdentity) -> Bool {
         a.pid == b.pid && a.generation == b.generation
@@ -15,20 +12,22 @@ extension ChiefConversationOwner {
 
     /// Repeated handshakes from one process need no disk read. A new owner may
     /// have started outside the app, with no build settings or install key.
-    static func monitorRestarts(home: ChiefHome, initial: DaemonIdentity, restart: IdleOwnerRestart?,
-                                wakes: AsyncStream<OwnerWake>,
-                                check: @MainActor (DaemonIdentity) async -> IdleOwnerRestart?) async {
+    static func monitorRestarts(home: ChiefHome, initial: DaemonIdentity, restart: RestartProbe?,
+                                wakes: AsyncStream<DaemonIdentity>,
+                                check: @MainActor (DaemonIdentity) async -> RestartProbe?) async {
         var observed = initial
         var pending = restart
         for await wake in wakes {
             guard !Task.isCancelled else { return }
-            if !sameProcess(observed, wake.owner) {
-                observed = wake.owner
+            if !sameProcess(observed, wake) {
+                observed = wake
                 pending = nil
                 if mayRestartForInstallKey(home: home) {
                     pending = await check(observed)
                 }
-            } else if let event = wake.event, let waiting = pending, await waiting.note(event) != .waiting {
+            } else if let waiting = pending, await waiting() != .waiting {
+                // The last busy client can leave during a disconnect.
+                // A new handshake also retries a pending idle check.
                 pending = nil
             }
         }
@@ -55,7 +54,8 @@ extension ChiefConversationOwner {
     /// Bind the selected file to the actual owner. A CLI-launched replacement
     /// can have the same home and build, even a reused pid, but a different generation.
     nonisolated static func debugBinding(pid: Int32, generation: DaemonGeneration, file: URL?) -> String {
-        "\(pid):\(generation.rawValue)\n\(file?.path ?? "")"
+        guard let file else { return "" }
+        return "\(pid):\(generation.rawValue)\n\(file.path)"
     }
 
     /// Called after a confirmed spawn, never from the environment provider.

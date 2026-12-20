@@ -24,6 +24,8 @@ public enum DaemonVersionDecision: Sendable, Equatable {
 final class DaemonHandoffState: Sendable {
     private struct State {
         var handedOffTo: Set<String> = []
+        var verifiedChief: (pid: Int32, generation: DaemonGeneration)?
+        var chiefRepairs: Set<ChiefRepair> = []
         var exiting: Int32?
     }
 
@@ -31,6 +33,27 @@ final class DaemonHandoffState: Sendable {
     private let enabled: Bool
 
     init(enabled: Bool = true) { self.enabled = enabled }
+
+    enum ChiefRepair { case installKey, buildSpace }
+
+    /// An unhealthy sequence of successors must never trigger a restart
+    /// loop. A confirmed healthy owner ends that sequence. Reconnecting to
+    /// that owner alone does not rearm a repair or spend a version handoff.
+    func confirmChief(_ owner: DaemonIdentity) {
+        state.withLock {
+            if let good = $0.verifiedChief, good.pid == owner.pid, good.generation == owner.generation { return }
+            $0.verifiedChief = (owner.pid, owner.generation)
+            $0.chiefRepairs.removeAll()
+        }
+    }
+
+    func beginChief(_ reason: ChiefRepair, owner: DaemonIdentity) -> Bool {
+        enabled && state.withLock {
+            guard $0.chiefRepairs.insert(reason).inserted else { return false }
+            $0.exiting = owner.pid
+            return true
+        }
+    }
 
     /// Records a handoff to `bundled` of the daemon `pid`; false when this
     /// launcher already handed off to that build.
@@ -243,22 +266,27 @@ extension DaemonLauncher {
         return await requestHandoff(identity: identity, using: connection)
     }
 
+    /// The private Chief owner has the current build settings and verifies this app.
+    package func confirmChiefOwner(_ identity: DaemonIdentity) {
+        handoff.confirmChief(identity)
+    }
+
     /// The running owner does not verify this app's install key (an older build or `cmux chief`
-    /// started it without one): hand it off once per launcher, the same way, so the next `ensure`
+    /// started it without one): hand it off once until verified, so the next `ensure`
     /// starts it with the key on stdin. Only a launcher that holds a key (an unsigned build); the
     /// caller decides when a restart is safe. False when the daemon refused.
     public func handOffForInstallKey(identity: DaemonIdentity, using connection: DaemonConnection) async -> Bool {
         guard configuration.installKey != nil,
-              handoff.begin(bundled: "install-key", pid: identity.pid) else { return false }
+              handoff.beginChief(.installKey, owner: identity) else { return false }
         return await requestHandoff(identity: identity, using: connection)
     }
 
     /// The running owner works in another cloud build space than this app's (an older build of
     /// this tag started it without `CMUX_BUILD_SPACE`, so its cloud calls reach nightly's data): hand
-    /// it off once per launcher, the same way, so the next `ensure` starts it with this app's space.
+    /// it off once until verified, so the next `ensure` starts it with this app's space.
     /// False when the daemon refused.
     public func handOffForBuildSpace(identity: DaemonIdentity, using connection: DaemonConnection) async -> Bool {
-        guard handoff.begin(bundled: "build-space", pid: identity.pid) else { return false }
+        guard handoff.beginChief(.buildSpace, owner: identity) else { return false }
         return await requestHandoff(identity: identity, using: connection)
     }
 

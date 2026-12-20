@@ -7,6 +7,26 @@ import Testing
 /// of the whole executable). The launcher now takes that environment as a provider that runs only
 /// when preparing a possible spawn, never while the launcher is made.
 struct ChiefOwnerEnvironmentLazyTests {
+    @Test func privateRepairsRearmOnlyAfterAConfirmedSuccessor() {
+        let initial = DaemonIdentity(pid: 7, generation: "one")
+        let broken = DaemonIdentity(pid: 8, generation: "two")
+        let good = DaemonIdentity(pid: 8, generation: "three")
+        let later = DaemonIdentity(pid: 9, generation: "four")
+        for reason in [DaemonHandoffState.ChiefRepair.installKey, .buildSpace] {
+            let state = DaemonHandoffState()
+            #expect(state.reserve(bundled: "release"))
+            state.confirmChief(initial)
+            #expect(state.beginChief(reason, owner: broken))
+            state.cancel(pid: broken.pid)
+            state.confirmChief(initial)
+            #expect(!state.beginChief(reason, owner: later))
+            state.confirmChief(good)
+            #expect(state.beginChief(reason, owner: later))
+            #expect(!state.beginChief(reason, owner: later))
+            #expect(!state.reserve(bundled: "release"))
+        }
+    }
+
     @Test func onlyThePreparedOwnerCanSupplyTheLiveDebugSettingsFile() async throws {
         let state = FileManager.default.temporaryDirectory
             .appendingPathComponent("chief-debug-settings-\(UUID().uuidString)", isDirectory: true)

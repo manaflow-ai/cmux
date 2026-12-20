@@ -63,6 +63,8 @@ import Testing
         #expect(await differs(nil))
         await ChiefConversationOwner.recordBuildSpace(home: home, environment: env, pid: 8, generation: "two")
         #expect(!(await differs(nil, pid: 8, generation: "two")))
+        #expect(!(await differs(nil, pid: 9, generation: "three")))
+        #expect(await differs(file, pid: 9, generation: "three"))
     }
 
     @Test @MainActor func reconnectChecksOnlyTheNewPrivateOwnerEvenWhenAWakeSupersedesItsHandshake() async throws {
@@ -71,11 +73,11 @@ import Testing
         let replacement = DaemonIdentity(pid: 8, generation: "two")
         for shared in [false, true] {
             let home = try Self.home(shared ? ChiefHome.nightlyBundleID : "com.cmuxterm.app.debug.my-tag")
-            let (wakes, feed) = AsyncStream<ChiefConversationOwner.OwnerWake>.makeStream()
-            feed.yield(.init(owner: initial, event: nil))
-            feed.yield(.init(owner: changed, event: nil))
-            feed.yield(.init(owner: changed, event: nil))
-            feed.yield(.init(owner: replacement, event: .client(name: "client-detached", payload: .null)))
+            let (wakes, feed) = AsyncStream<DaemonIdentity>.makeStream()
+            feed.yield(initial)
+            feed.yield(changed)
+            feed.yield(changed)
+            feed.yield(replacement)
             feed.finish()
             var checks: [DaemonIdentity] = []
             await ChiefConversationOwner.monitorRestarts(home: home, initial: initial, restart: nil, wakes: wakes) {
@@ -84,6 +86,32 @@ import Testing
             }
             #expect(checks == (shared ? [] : [changed, replacement]))
         }
+    }
+
+    @Test @MainActor func aReconnectRechecksIdleWithoutReloadingSettingsAndStopsAfterSuccess() async throws {
+        let home = try Self.home("com.cmuxterm.app.debug.my-tag")
+        let owner = DaemonIdentity(pid: 7, generation: "one")
+        let (wakes, feed) = AsyncStream<DaemonIdentity>.makeStream()
+        for _ in 0..<3 { feed.yield(owner) }
+        feed.finish()
+        var attempts = 0
+        var checks = 0
+        await ChiefConversationOwner.monitorRestarts(home: home, initial: owner, restart: {
+            attempts += 1
+            return attempts == 1 ? .waiting : .started
+        }, wakes: wakes) { _ in
+            checks += 1
+            return nil
+        }
+        #expect(attempts == 2)
+        #expect(checks == 0)
+    }
+
+    @Test func aReleaseOwnerWithoutDebugSettingsKeepsItsSpaceWhenItsGenerationChanges() async throws {
+        let home = try Self.home("com.cmuxterm.app")
+        #expect(ChiefConversationOwner.mayRestartForInstallKey(home: home))
+        await ChiefConversationOwner.recordBuildSpace(home: home, environment: [:], pid: 7, generation: "one")
+        #expect(!(await ChiefConversationOwner.ownerInOtherSpace(home: home, environment: [:], pid: 8, generation: "two")))
     }
 
     @Test func nightlysSharedHomeIsNeverRestartedForASpace() async throws {
