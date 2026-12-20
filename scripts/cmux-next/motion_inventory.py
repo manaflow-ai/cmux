@@ -323,6 +323,8 @@ MOTION_CONST = re.compile(r"(?:^|_)(?:FADE|FOLD|SHIFT|GLIDE|SLIDE|SWIPE|MOTION|A
 INTENT_NAME = re.compile(r"hover-reveal|dwell|intent", re.I)
 CAMEL = {"transitionDuration": "transition-duration", "animationDuration": "animation-duration",
          "WebkitTransition": "transition"}
+
+
 def _line_index(text: str):
     starts = [0]
     for m in re.finditer("\n", text):
@@ -756,6 +758,7 @@ def rust_tokens(root: Path, scale: dict) -> list[Site]:
 
 
 # --- The inventory -----------------------------------------------------------------------------------------------
+
 
 @dataclass
 class Inventory:
