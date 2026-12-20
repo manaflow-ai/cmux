@@ -26,7 +26,7 @@ cmux-tailnet = { workspace = true, optional = true }
 libc = { version = "0.2", optional = true }
 cmux-scope = { workspace = true, optional = true }
 serde.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "sync", "rt", "macros", "time"], optional = true }
+tokio = { version = "1", default-features = false, features = ["net", "io-util", "sync", "rt", "macros", "time"], optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
