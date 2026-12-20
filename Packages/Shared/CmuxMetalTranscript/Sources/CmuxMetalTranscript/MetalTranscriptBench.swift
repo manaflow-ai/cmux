@@ -54,8 +54,9 @@ public final class MetalTranscriptBench {
     }
 
     public struct Options: Sendable {
-        public var flingSpeed: Double = 8000
-        public var maxFlingSeconds: Double = 20
+        /// The old views' fling (baseline-mac.md): a constant 24,000 pt/s, up for at most 15 s, then back down.
+        public var flingSpeed: Double = 24_000
+        public var maxFlingSeconds: Double = 15
         public var streamSeconds: Double = 5
         public var firehoseBytesPerFrame = 2048
         public var chunkBytes = 48
@@ -152,18 +153,23 @@ public final class MetalTranscriptBench {
 
     private func open(_ fixture: String, items: [TranscriptItem], generateMs: Double) async {
         await nextFrames(2)
+        let stats = host.surface.stats
+        stats.begin()
         let started = CACurrentMediaTime()
         host.setItems(items)
         let scanMs = host.surface.document.stats.scanMs
         // The first tick after setItems draws the newest rows.
         await nextFrames(1)
         let ttff = (CACurrentMediaTime() - started) * 1000
-        await nextFrames(30)
+        // Frames for 1.5 s after the first, as the baseline counts them; every tick draws (the background is still
+        // laying out the screens around the viewport).
+        await drive { t in t < 1.5 }
         var result = base(fixture, "open")
+        result.frames = stats.end(refreshInterval: host.refreshInterval)
         result.ttffMs = ttff
         result.scanMs = scanMs
         result.notes = "fixture generation \(Int(generateMs)) ms not counted; ttff = setItems (scan + estimates) "
-            + "to the end of the first frame's CPU work"
+            + "to the end of the first frame's CPU work; frames: 1.5 s after it"
         record(result)
     }
 
@@ -173,18 +179,19 @@ public final class MetalTranscriptBench {
         stats.begin()
         let speed = options.flingSpeed
         let limit = options.maxFlingSeconds
-        // Bottom to top, then top to bottom, each at `speed` or within `limit` seconds, whichever is faster.
-        let distance = viewport.maxOffset
-        let rate = max(speed, distance / limit)
+        // Bottom to top at a constant `speed` for at most `limit` seconds (or to the top), then back down.
+        let distance = min(viewport.maxOffset, speed * limit)
+        let rate = speed
         let leg = distance / rate
+        let bottom = viewport.maxOffset
         await drive { [weak self] t in
             guard let self else { return false }
             if t <= leg {
-                self.host.benchSetOffset(distance - rate * t)
+                self.host.benchSetOffset(bottom - rate * t)
                 return true
             }
             if t <= 2 * leg {
-                self.host.benchSetOffset(rate * (t - leg))
+                self.host.benchSetOffset(bottom - distance + rate * (t - leg))
                 return true
             }
             return false
