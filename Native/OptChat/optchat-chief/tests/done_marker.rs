@@ -611,13 +611,19 @@ fn empty_child_turn_preserves_the_queued_report_receipt() {
                 "new standalone run inherited a route"
             );
             assert!(sub.report.is_none(), "still queued after being logged");
+            assert!(sub.previous_results.is_empty());
         }
     }
     let mut recovered = file.attach(h.chat.clone()).load();
     let before = recovered.sub("a1").unwrap().1;
-    assert_eq!(before.report.as_deref(), Some("waiting to be heard"));
-    assert_eq!(before.report_run, route);
-    assert_eq!(before.status, SubStatus::Done);
+    // The empty follow-up retired its own run. Its earlier result is
+    // still attached to the exact original receipt, never the new cursor.
+    assert_eq!(before.status, SubStatus::Reported);
+    assert!(before.report.is_none() && before.report_run.is_none());
+    assert_eq!(before.previous_results.len(), 1);
+    let saved = &before.previous_results[&0];
+    assert_eq!(saved.text, "waiting to be heard");
+    assert_eq!(saved.conversation, route.map(|(chat, _)| chat));
     let cursor = before.floor;
     assert!(cursor > 0);
     recovered.spawn_logged(&receipt);
@@ -625,6 +631,7 @@ fn empty_child_turn_preserves_the_queued_report_receipt() {
     assert_eq!(after.status, SubStatus::Reported);
     assert!(after.report.is_none() && after.report_run.is_none());
     assert_eq!(after.floor, cursor);
+    assert!(after.previous_results.is_empty());
 }
 
 #[test]
@@ -1015,6 +1022,15 @@ fn separate_tell(paused: bool) {
 
 #[test]
 fn a_tell_without_a_new_answer_must_not_replay_a_logged_result() {
+    tell_without_owner(true);
+}
+
+#[test]
+fn a_tell_to_an_idle_child_must_not_replay_a_logged_result() {
+    tell_without_owner(false);
+}
+
+fn tell_without_owner(running: bool) {
     use optchat_chief::{acpmux::AgentEvent, brain::Input};
     let (mut h, side, answers) = pending_assignment();
     let session = |status: &str| {
@@ -1023,8 +1039,10 @@ fn a_tell_without_a_new_answer_must_not_replay_a_logged_result() {
         )
         .unwrap()
     };
-    h.brain
-        .step(Input::from(AgentEvent::SessionChanged(session("running"))));
+    if running {
+        h.brain
+            .step(Input::from(AgentEvent::SessionChanged(session("running"))));
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     h.brain.step(Input::Tell {
         id: "a1".into(),
@@ -1078,4 +1096,192 @@ fn a_tell_without_a_new_answer_must_not_replay_a_logged_result() {
         1
     );
     assert!(h.brain.state().relay_waiters.is_empty());
+}
+
+fn paused_assignment(stopped: bool) -> Harness {
+    use optchat_chief::state::{SpawnRecord, SubRecord, SubStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let mut saved = HostState {
+        conversation: Some(CONV.to_owned()),
+        ..Default::default()
+    };
+    saved.spawns.insert(
+        "batch".into(),
+        SpawnRecord {
+            conversation: Some("conv_side".into()),
+            turn: Some("prior".into()),
+            delivered: true,
+            answers: vec!["old-side".to_owned()],
+            subs: vec![
+                SubRecord {
+                    id: "a1".into(),
+                    session_id: Some("child".into()),
+                    paused: true,
+                    stopped,
+                    status: if stopped {
+                        SubStatus::Done
+                    } else {
+                        SubStatus::Reported
+                    },
+                    report: stopped.then(|| "stopped old work".into()),
+                    report_run: stopped.then(|| ("conv_side".into(), "prior".into())),
+                    answers: vec!["old-side".into()],
+                    ..Default::default()
+                },
+                SubRecord {
+                    id: "a2".into(),
+                    session_id: Some("peer".into()),
+                    status: SubStatus::Reported,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    StateFile::new(&dir.path().join("host.json"))
+        .save(&saved)
+        .unwrap();
+    let owner = std::sync::Arc::new(std::sync::Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Default::default()
+    }));
+    let h = Harness::in_dir(dir, no_reply(), owner);
+    h.add_side("conv_side", "user_local");
+    h
+}
+
+#[test]
+fn a_paused_reported_child_keeps_the_queued_relay_assignment_pending() {
+    paused_relay(false);
+}
+
+#[test]
+fn a_paused_cancelled_child_keeps_the_queued_relay_assignment_pending() {
+    paused_relay(true);
+}
+
+fn paused_relay(stopped: bool) {
+    use optchat_chief::brain::Input;
+    let mut h = paused_assignment(stopped);
+    let id = hold_report(&mut h);
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::Tell {
+        id: "a1".into(),
+        message: "check the new build".into(),
+        key: None,
+        queue: true,
+        reply: tx,
+    });
+    let reply = rx.try_recv().unwrap().unwrap();
+    assert!(reply.starts_with("outcome: queued"), "{reply}");
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    let current = h.brain.state();
+    let sub = current.sub("a1").unwrap().1;
+    assert!(sub.paused && !sub.inbox.is_empty());
+    assert!(current.spawns["batch"].working_for(&id));
+    assert_eq!(
+        current.relay_waiters.get(&id).map(String::as_str),
+        Some(CONV)
+    );
+    assert_eq!(sub.report_run.as_ref().unwrap().0, CONV);
+    let mut restored = current.clone();
+    restored.spawn_logged(&optchat_chief::state::SpawnRef {
+        spawn: "batch".into(),
+        subs: vec![("a1".into(), 0)],
+        quiet: true,
+        requires_approval: true,
+    });
+    assert_eq!(restored.sub("a1").unwrap().1.report_run, sub.report_run);
+    assert!(!h.owner.lock().unwrap().ops.iter().any(
+        |(_, op)| matches!(op,Op::MessageSend{answers,answers_pending,..}
+            if answers.contains(&id) && !answers_pending.contains(&id))
+    ));
+}
+
+#[test]
+fn a_peer_tell_does_not_take_an_unrelated_active_relay_route() {
+    use optchat_chief::brain::Input;
+    let mut h = paused_assignment(false);
+    let id = hold_report(&mut h);
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::PeerTell {
+        from: "a2".into(),
+        id: "a1".into(),
+        message: "side work".into(),
+        key: None,
+        reply: tx,
+    });
+    let reply = rx.try_recv().unwrap().unwrap();
+    assert!(reply.starts_with("outcome: queued"), "{reply}");
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert!(sub.paused && !sub.inbox.is_empty());
+    assert!(!sub.answers.contains(&id));
+    assert!(sub.report_run.is_none());
+    assert_eq!(markers(&h), vec![(vec![id], None, None)]);
+}
+
+#[test]
+fn an_uncertain_child_report_steer_keeps_the_originating_relay_informed() {
+    use optchat_chief::{acpmux::AgentEvent, brain::Input};
+    let (mut h, side, answers) = assignment(true, false);
+    let session = |status: &str| {
+        serde_json::from_value(
+            json!({"sessionId":"child","name":"a1","status":status,"harness":"claude"}),
+        )
+        .unwrap()
+    };
+    {
+        let mut agent = h.agents.inner.lock().unwrap();
+        agent.steering = true;
+        agent.steer_at_end = true;
+    }
+    h.agents.hold(true);
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("running")])));
+    h.connect_home();
+    let message = h.post_side(side, "user_local", "check unrelated status");
+    h.wake(&[(side, message.seq)]);
+    h.step_to_prompts(1);
+    h.agents.append_events(
+        "child",
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"important result for side"}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+        ],
+    );
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    h.agents.wait_steers(1);
+    h.brain.step(Input::Steered {
+        id: 1,
+        result: Err("steer.receipt_unknown".into()),
+    });
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    let state = h.brain.state();
+    assert!(state.relay_waiters.is_empty(), "{:?}", state.relay_waiters);
+    assert!(state.open_answers.is_empty());
+    assert_eq!(
+        h.log()
+            .iter()
+            .filter(
+                |(_, text)| text.starts_with("[a1] ") && text.contains("important result for side")
+            )
+            .count(),
+        1
+    );
+    let owner = h.owner.lock().unwrap();
+    assert_eq!(owner.stores[side].ops.iter().filter(|(_,op)|matches!(op,
+        Op::MessageSend{answers:ids,answers_pending,parts,..} if ids==&answers && answers_pending.is_empty() && matches!(&parts[..],[Part::Text{text,..}] if text.contains("confirm")))).count(),1);
+    assert!(owner.sends().is_empty());
 }

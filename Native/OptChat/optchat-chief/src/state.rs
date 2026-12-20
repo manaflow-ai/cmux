@@ -497,7 +497,10 @@ impl SubRecord {
     /// Its task goes on: it runs, or has a report that starts a turn, or it
     /// waits on its own background work.
     fn still_works(&self) -> bool {
-        self.waiting()
+        // A paused or starting child can have accepted a new assignment
+        // while its last finished run remains Reported or stopped.
+        (!self.cancelled && self.report_run.is_some() && !self.inbox.is_empty())
+            || self.waiting()
             || (self.status != SubStatus::Reported
                 && !(self.status == SubStatus::Done && self.stopped))
     }

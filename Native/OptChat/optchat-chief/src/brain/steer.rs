@@ -311,10 +311,22 @@ impl Brain {
             // Replaying may repeat an external action. Retain the person's
             // words, tell them which delivery was uncertain, and never let
             // an automatic reply retry resubmit the instruction.
-            let ids: Vec<_> = human_messages(&steer.items)
+            let mut ids: Vec<_> = human_messages(&steer.items)
                 .into_iter()
                 .map(|(_, id)| id)
                 .collect();
+            // A child result can be the only outstanding reply for an
+            // earlier assignment. Read its original ids before log_items
+            // consumes its receipt. A quiet update is never a final.
+            for item in &steer.items {
+                if matches!(&item.source,Source::Spawn(r) if !r.quiet) {
+                    for answer in self.answers_of(std::slice::from_ref(item)) {
+                        if !ids.contains(&answer) {
+                            ids.push(answer);
+                        }
+                    }
+                }
+            }
             let conversation = steer
                 .items
                 .first()
@@ -324,12 +336,22 @@ impl Brain {
                 next.awaiting.retain(|a| !ids.contains(&a.id));
                 next.carry_answers.retain(|id| !ids.contains(id));
                 if let Some(conversation) = conversation.filter(|_| !ids.is_empty()) {
+                    let pending: Vec<_> = ids
+                        .iter()
+                        .filter(|id| next.spawns.values().any(|s| s.working_for(id)))
+                        .cloned()
+                        .collect();
+                    next.open_answers
+                        .retain(|id| !ids.contains(id) || pending.contains(id));
+                    next.relay_waiters.retain(|id, chat| {
+                        chat != &conversation || !ids.contains(id) || pending.contains(id)
+                    });
                     next.outbox.push(super::answer_entry(
                         conversation,
                         &format!("unconfirmed-{}-{id}", steer.key),
                         UNCERTAIN,
                         ids,
-                        Vec::new(),
+                        pending,
                     ));
                 }
             });

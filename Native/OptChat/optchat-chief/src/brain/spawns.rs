@@ -2831,6 +2831,17 @@ impl Brain {
         key: Option<&str>,
         queue: bool,
     ) -> Result<String, String> {
+        self.send_assignment(id, message, key, queue, true)
+    }
+
+    fn send_assignment(
+        &mut self,
+        id: &str,
+        message: &str,
+        key: Option<&str>,
+        queue: bool,
+        from_chief: bool,
+    ) -> Result<String, String> {
         // acpmux sessions have one send tool, #30082's acpmux_send; tell
         // names subagents (and Chiefs, before it reaches here).
         if let Some(name) = id.trim().strip_prefix("session:") {
@@ -2892,13 +2903,13 @@ impl Brain {
         }
         // The messages this tell is for: its next report answers them, in
         // their thread (chief-replies-reactions-DESIGN.md).
-        let told_for = self
-            .state
-            .turn
-            .as_ref()
+        // A peer can speak during an unrelated Chief turn. Its tell
+        // carries no authority to change the target's assignment.
+        let assigning_turn = self.state.turn.as_ref().filter(|_| from_chief);
+        let told_for = assigning_turn
             .map(|t| t.answers.clone())
             .unwrap_or_default();
-        let report_run = self.state.turn.as_ref().and_then(|turn| {
+        let report_run = assigning_turn.and_then(|turn| {
             turn.conversation
                 .clone()
                 .map(|conversation| (conversation, turn.key.clone()))
@@ -2950,6 +2961,11 @@ impl Brain {
             && let Some(sub) = self.state.sub_mut(id)
         {
             sub.preserve_result();
+            // Never let the quiet receipt for the run cancelled by
+            // pause acknowledge or displace the newly queued assignment.
+            if sub.stopped && sub.report.is_some() {
+                sub.replace_report(None);
+            }
             sub.answers = told_for;
             sub.report_run = report_run;
             self.save();
@@ -3020,7 +3036,7 @@ impl Brain {
         );
         // A peer never cuts another subagent's turn: it waits when the
         // agent cannot take it mid-turn (a `queue` tell).
-        let answer = self.tell_with(id, &text, key, true)?;
+        let answer = self.send_assignment(id, &text, key, true, false)?;
         self.trace.emit(
             "tell.peer",
             json!({"from": from, "id": id, "message": self.trace.text(message)}),
