@@ -19,12 +19,20 @@ test_ci_self_edit_sweep.py checks the sweep's intended failure behavior.
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
 import unittest
 
 import yaml
+
+_YAML_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
+def _base_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_BASE_LOADER)
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
@@ -64,10 +72,20 @@ def intentional_fail_open(workflow, job, router, condition):
     return INTENTIONAL_FAIL_OPEN.get((workflow, job, router)) == condition
 
 
-def non_routers(text: str) -> set[str]:
-    doc = yaml.load(text, Loader=yaml.BaseLoader)
-    return NOT_ROUTERS | {name for name, job in doc.get("jobs", {}).items()
+@functools.lru_cache(maxsize=None)
+def _load_repo_workflow(path: str) -> tuple[str, dict]:
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    return text, _base_load_yaml(text) or {}
+
+
+def _non_routers_from_doc(doc: dict) -> set[str]:
+    return NOT_ROUTERS | {name for name, job in (doc.get("jobs") or {}).items()
                           if job.get("uses") == ADVISORY_GATE}
+
+
+def non_routers(text: str) -> set[str]:
+    return _non_routers_from_doc(_base_load_yaml(text) or {})
 
 
 class FailedRouterExpression(Expression):
@@ -112,12 +130,20 @@ def jobs(text: str) -> dict[str, str]:
     return found
 
 
-def runs_for_pull_requests(path: str) -> bool:
-    """A workflow a pull request can start: its own trigger, or a caller's (workflow_call keeps the event name)."""
-    with open(path, encoding="utf-8") as fh:
-        on = yaml.load(fh, Loader=yaml.BaseLoader).get("on") or {}
+def _triggers_for_pull_requests(doc: dict) -> bool:
+    on = doc.get("on") or {}
     names = on if isinstance(on, (list, dict)) else [on]
     return any(name in names for name in ("pull_request", "pull_request_target", "workflow_call"))
+
+
+def runs_for_pull_requests(path: str) -> bool:
+    """A workflow a pull request can start: its own trigger, or a caller's (workflow_call keeps the event name)."""
+    if os.path.dirname(os.path.abspath(path)) == os.path.abspath(WORKFLOWS):
+        doc = _load_repo_workflow(path)[1]
+    else:
+        with open(path, encoding="utf-8") as fh:
+            doc = _base_load_yaml(fh) or {}
+    return _triggers_for_pull_requests(doc)
 
 
 def guarded(cond: str, router: str) -> bool:
@@ -137,13 +163,12 @@ def fail_open_readers() -> list[tuple[str, str, str, str]]:
     found = []
     for name in sorted(os.listdir(WORKFLOWS)):
         path = os.path.join(WORKFLOWS, name)
-        if not name.endswith((".yml", ".yaml")) or not runs_for_pull_requests(path):
+        if not name.endswith((".yml", ".yaml")):
             continue
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
-        if "\njobs:\n" not in text:
+        text, doc = _load_repo_workflow(path)
+        if not _triggers_for_pull_requests(doc) or "\njobs:\n" not in text:
             continue
-        excluded = non_routers(text)
+        excluded = _non_routers_from_doc(doc)
         for job, block in jobs(text).items():
             cond = re.search(r"^    if: (.*)$", block, re.M)
             if not cond:

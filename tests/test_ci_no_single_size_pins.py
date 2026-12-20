@@ -32,12 +32,19 @@ with tests/test_ci_self_hosted_guard.sh, whose exact-line exceptions (the light-
 
 from __future__ import annotations
 
+import functools
 import re
 import sys
 import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
+def _base_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_BASE_LOADER)
 sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -147,10 +154,16 @@ def strings(node, path):
             yield from strings(child, path + (str(key),))
 
 
+@functools.lru_cache(maxsize=None)
+def _load_repo_workflow(name: str) -> dict:
+    return _base_load_yaml((WORKFLOWS / name).read_text(encoding="utf-8")) or {}
+
+
 def violations(directory: Path = WORKFLOWS) -> list[str]:
     found = []
+    use_cache = directory == WORKFLOWS
     for workflow in sorted(directory.glob("*.y*ml")):
-        document = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader) or {}
+        document = _load_repo_workflow(workflow.name) if use_cache else (_base_load_yaml(workflow.read_text(encoding="utf-8")) or {})
         jobs = document.get("jobs", {})
         frozen = marked_jobs(workflow.read_text(encoding="utf-8"), EPHEMERAL_MARK)
         for path, value in selections(jobs, ("jobs",)):
@@ -203,13 +216,13 @@ class NoSingleSizePins(unittest.TestCase):
     def test_every_kept_selection_still_exists(self) -> None:
         for workflow, path in SELECTIONS_KEPT_LITERAL:
             with self.subTest(workflow=workflow, path=path):
-                document = yaml.load((WORKFLOWS / workflow).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+                document = _load_repo_workflow(workflow)
                 found = dict((".".join(p), v) for p, v in selections(document["jobs"], ("jobs",)))
                 self.assertIn(path, found)
                 self.assertTrue(pins_in(found[path]), "the selection no longer keeps a literal; drop its exception")
 
     def test_signing_jobs_are_left_to_their_trust_rules(self) -> None:
-        document = yaml.load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        document = _load_repo_workflow("release.yml")
         job = document["jobs"]["build-sign-notarize"]
         self.assertTrue(holds_signing_material(job))
         cells = workflow_jobs.runs_on_cells(job)
