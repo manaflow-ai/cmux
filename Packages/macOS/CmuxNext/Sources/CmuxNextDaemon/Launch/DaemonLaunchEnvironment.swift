@@ -3,10 +3,12 @@ import Foundation
 
 /// Compute launch inputs before spawning an owner. Keep disk checks
 /// and login-shell state behind the environment provider.
-enum DaemonLaunchEnvironment {
-    static func app(
+struct DaemonLaunchEnvironment: Sendable {
+    let base: [String: String]
+
+    func app(
         build: BuildIdentity, bundle: Bundle, stateDirectory: URL?,
-        processEnvironment: [String: String], terminalEnvironment: [String: String],
+        terminalEnvironment: [String: String],
         daemonEnvironment: [String: String]
     ) -> @Sendable () async -> [String: String] {
         var overrides = terminalEnvironment
@@ -14,25 +16,23 @@ enum DaemonLaunchEnvironment {
         // A terminal the daemon starts with no caller env gets this env; its
         // shell integration keeps the bundled `cmux` first (cmux-tui `cli_path`).
         let cli = bundle.resourceURL.map { BundledCLIEnvironment(binDirectory: $0.path + "/bin", pathIntegration: nil) }
-        let environment = appEnvironment(cache: .shared, base: processEnvironment, overrides: overrides, cli: cli)
+        let environment = appEnvironment(cache: .shared, overrides: overrides, cli: cli)
         // A DEV build runs the owner under "cmux Files (dev)" (docs/cmux-files-host.md), so its terminals' Files and Folders
         // checks are one identity's for every DEV build. The helper check reads the disk, so it runs with the ensure, not here.
         let bundleURL = bundle.bundleURL, bundleIdentifier = bundle.bundleIdentifier
         return {
-            let ownerEnvironment = filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
-                                                        processEnvironment: processEnvironment)
+            let ownerEnvironment = filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier)
                 .merging(daemonEnvironment) { _, given in given }
-                .merging(DaemonAcpmuxHome.environment(build: build, processEnvironment: processEnvironment)) { given, _ in given }
+                .merging(DaemonAcpmuxHome.environment(build: build, processEnvironment: base)) { given, _ in given }
             return await environment().merging(ownerEnvironment) { _, owner in owner }
         }
     }
 
     /// `CMUX_TUI_OWNER_LAUNCHER` for `server ensure` when the app at `bundleURL` is a DEV build that embeds
     /// "cmux Files (dev)" (``FilesHost``), else nothing.
-    static func filesHostEnvironment(bundleURL: URL, bundleIdentifier: String?,
-                                     processEnvironment: [String: String]) -> [String: String] {
+    func filesHostEnvironment(bundleURL: URL, bundleIdentifier: String?) -> [String: String] {
         FilesHost(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
-                  environment: processEnvironment)?.ownerEnvironment ?? [:]
+                  environment: base)?.ownerEnvironment ?? [:]
     }
 
     /// The Chief owner's `server ensure` environment: the user's basic
@@ -48,7 +48,7 @@ enum DaemonLaunchEnvironment {
     /// identity that would make the owner another build's, and without it a dev build's Chief (its conversations,
     /// automations and hands) would reach nightly's cloud data. A dev build's own Chief home
     /// (``ChiefHome``) makes the owner this build's alone, so no other build or space shares it.
-    static func chief(_ base: [String: String]) -> [String: String] {
+    func chief() -> [String: String] {
         let kept = ["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "SHELL", "CMUX_TUI_CHIEF_TOOLS_SOCKET",
                     "CMUX_TUI_CHIEF_BRAINS", DaemonLauncher.buildSpaceKey, DaemonLauncher.egressModeKey]
         var environment = base.filter { kept.contains($0.key) }
@@ -75,9 +75,8 @@ enum DaemonLaunchEnvironment {
     /// never waits for `$SHELL -l -i`, which takes 5-17 s on some setups;
     /// the app's terminals do not depend on it, because each carries its
     /// own login `env` (`TerminalEnvironment.shared`).
-    private static func appEnvironment(
+    private func appEnvironment(
         cache: LoginEnvironmentCache,
-        base: [String: String],
         overrides: [String: String],
         cli: BundledCLIEnvironment? = nil
     ) -> @Sendable () async -> [String: String] {

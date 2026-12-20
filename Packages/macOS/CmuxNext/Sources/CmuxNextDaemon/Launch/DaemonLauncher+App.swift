@@ -25,9 +25,9 @@ extension DaemonLauncher {
                                           installKey: keyStore?.loadOrCreate(),
                                           binaryIsBundled: isBundledBinary(binary, bundle: bundle), webSocketPageOrigins: webSocketPageOrigins)
         configuration.attachOnly = secondCopy
-        let environment = DaemonLaunchEnvironment.app(
+        let environment = DaemonLaunchEnvironment(base: processEnvironment).app(
             build: build, bundle: bundle, stateDirectory: stateDirectory,
-            processEnvironment: processEnvironment, terminalEnvironment: terminalEnvironment,
+            terminalEnvironment: terminalEnvironment,
             daemonEnvironment: daemonEnvironment
         )
         var launcher = DaemonLauncher(configuration: configuration, environment: environment)

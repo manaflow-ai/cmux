@@ -147,9 +147,9 @@ public struct DaemonLauncher: Sendable {
         let configuration = Configuration(binary: binary, session: session, stateDirectory: stateDirectory,
                                           installKey: installKey, binaryIsBundled: isBundledBinary(binary, bundle: bundle))
         let bundleURL = bundle.bundleURL, bundleIdentifier = bundle.bundleIdentifier
+        let launchEnvironment = DaemonLaunchEnvironment(base: processEnvironment)
         let filesHost: @Sendable () -> [String: String] = {
-            DaemonLaunchEnvironment.filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
-                                 processEnvironment: processEnvironment)
+            launchEnvironment.filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier)
         }
         var launcher: DaemonLauncher
         if let ownerEnvironment {
@@ -165,7 +165,7 @@ public struct DaemonLauncher: Sendable {
                 return environment.merging(filesHost()) { _, host in host }
             })
         } else {
-            let environment = chiefEnvironment(processEnvironment)
+            let environment = launchEnvironment.chief()
             launcher = DaemonLauncher(configuration: configuration, environment: { environment.merging(filesHost()) { _, host in host } })
         }
         launcher.ownerStarted = ownerStarted
@@ -175,7 +175,7 @@ public struct DaemonLauncher: Sendable {
     /// The Chief owner receives the account and build settings it needs,
     /// without inheriting the terminal or workspace of its caller.
     public static func chiefEnvironment(_ base: [String: String]) -> [String: String] {
-        DaemonLaunchEnvironment.chief(base)
+        DaemonLaunchEnvironment(base: base).chief()
     }
 
     // MARK: - Ensure
