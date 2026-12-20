@@ -36,6 +36,30 @@ pub struct Route {
     pub fast: bool,
 }
 
+impl Route {
+    /// A summary-only model (saved or in the environment) cannot choose
+    /// the provider of a Pi review. The startup default belongs only
+    /// to the startup harness, as in Brain::resolve_engine.
+    pub(crate) fn use_pi_turn(
+        &mut self,
+        choice: &EngineChoice,
+        default_harness: &str,
+        default_model: Option<&str>,
+    ) {
+        if self.harness == "pi" {
+            self.model = if choice.harness.as_deref().unwrap_or(default_harness) == "pi" {
+                choice.model.clone().or_else(|| {
+                    default_model
+                        .filter(|_| default_harness == "pi")
+                        .map(str::to_owned)
+                })
+            } else {
+                None
+            };
+        }
+    }
+}
+
 /// What a route is chosen from, besides engine.json.
 #[derive(Clone, Debug, Default)]
 pub struct RouteInputs {
@@ -158,6 +182,7 @@ pub type Build = Box<dyn Fn(&Route) -> Arc<dyn RouteCompactor> + Send + Sync>;
 pub struct FollowingCompactor {
     pick: Pick,
     auxiliary: Option<Pick>,
+    review: Option<Pick>,
     build: Build,
     inputs: Option<RouteInputs>,
     built: Mutex<Vec<(Route, Arc<dyn RouteCompactor>)>>,
@@ -171,6 +196,7 @@ impl FollowingCompactor {
         FollowingCompactor {
             pick,
             auxiliary: None,
+            review: None,
             build,
             inputs: None,
             built: Mutex::new(Vec::new()),
@@ -187,8 +213,19 @@ impl FollowingCompactor {
         build: Build,
         log: crate::compactor::Log,
     ) -> FollowingCompactor {
+        Self::from_engine_with_default(engine, inputs, None, build, log)
+    }
+
+    pub(crate) fn from_engine_with_default(
+        engine: PathBuf,
+        inputs: RouteInputs,
+        turn_model: Option<String>,
+        build: Build,
+        log: crate::compactor::Log,
+    ) -> FollowingCompactor {
         let saved_inputs = inputs.clone();
         let auxiliary_engine = engine.clone();
+        let review_engine = engine.clone();
         let pick: Pick = Box::new(move || route(&crate::engine::load(&engine), &inputs));
         let mut following = FollowingCompactor::new(pick, build, log);
         let auxiliary_inputs = saved_inputs.clone();
@@ -198,6 +235,16 @@ impl FollowingCompactor {
             choice.compactor_model = None;
             choice.compactor_speed = None;
             route(&choice, &auxiliary_inputs)
+        }));
+        let review_inputs = saved_inputs.clone();
+        following.review = Some(Box::new(move || {
+            let mut choice = crate::engine::load(&review_engine);
+            choice.compactor_harness = None;
+            choice.compactor_model = None;
+            choice.compactor_speed = None;
+            let mut active = route(&choice, &review_inputs);
+            active.use_pi_turn(&choice, &review_inputs.turn, turn_model.as_deref());
+            active
         }));
         following.inputs = Some(saved_inputs);
         following
@@ -223,6 +270,12 @@ impl FollowingCompactor {
     /// reactions or the nightly review to that provider.
     pub(crate) fn auxiliary_route(&self) -> Route {
         self.auxiliary.as_ref().unwrap_or(&self.pick)()
+    }
+
+    pub(crate) fn review_route(&self) -> Route {
+        self.review
+            .as_ref()
+            .map_or_else(|| self.auxiliary_route(), |pick| pick())
     }
 
     /// Only offer a writable choice when the host has prepared its slots
@@ -307,6 +360,53 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
         &self,
         ask: &crate::brain::reaction_wake::JudgeAsk,
     ) -> Result<(String, Option<f64>), String> {
+        self.judge_for(ask, crate::brain::reaction_wake::JudgePurpose::Reaction)
+    }
+
+    fn review_if_current(
+        &self,
+        ask: &crate::brain::reaction_wake::JudgeAsk,
+        account: &crate::compactor::ReviewAccount,
+        current: &dyn Fn() -> bool,
+    ) -> Result<(String, Option<f64>), String> {
+        let active = self.review_route();
+        if !ask.pi_text_review()
+            || active.harness != "pi"
+            || active.family != Family::Other
+            || ask.effort.is_some()
+            || !current()
+        {
+            return Err("Pi memory review route changed or unavailable.".into());
+        }
+        let mut review = active.clone();
+        review.model = ask.model.clone();
+        review.fast = false;
+        self.for_route(&review)
+            .review_if_current(ask, account, &|| self.review_route() == active && current())
+    }
+
+    fn judge_for(
+        &self,
+        ask: &crate::brain::reaction_wake::JudgeAsk,
+        purpose: crate::brain::reaction_wake::JudgePurpose,
+    ) -> Result<(String, Option<f64>), String> {
+        use crate::brain::reaction_wake::JudgePurpose;
+        if matches!(purpose, JudgePurpose::MemoryReview) && ask.pi_text_review() {
+            return self.review_if_current(
+                ask,
+                &crate::compactor::ReviewAccount::default(),
+                &|| true,
+            );
+        }
+        let direct = ask
+            .model
+            .as_deref()
+            .and_then(|name| name.strip_prefix("direct:"));
+        if direct.is_some() {
+            return Err(
+                "A direct memory review requires the active Pi Morph Ultra profile.".into(),
+            );
+        }
         let (route, model) = match ask.harness.as_deref() {
             Some(h) => {
                 let current = self.auxiliary_route();
@@ -344,7 +444,7 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
             effort: ask.effort.clone(),
             prompt: ask.prompt.clone(),
         };
-        model.judge_priced(&sanitized)
+        model.judge_for(&sanitized, purpose)
     }
 }
 
@@ -750,6 +850,99 @@ mod tests {
             assert_eq!(follower.route().model, settings.compactor_model);
             assert_eq!(follower.auxiliary_route().harness, "codex");
         }
+    }
+
+    #[test]
+    fn pi_review_follows_only_the_turn_default_and_never_the_summary_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("engine.json");
+        let mut inputs = inputs();
+        inputs.followable.insert("pi".into(), Family::Other);
+        inputs.turn = "pi".to_owned();
+        inputs.set_model = Some("morph-ultra/morph-kimik31".into());
+        let follower = FollowingCompactor::from_engine_with_default(
+            path.clone(),
+            inputs,
+            Some("morph-ultra/morph-dsv41flash".into()),
+            Box::new(|_| unreachable!()),
+            Arc::new(|_| {}),
+        );
+        assert_eq!(
+            follower.review_route().model.as_deref(),
+            Some("morph-ultra/morph-dsv41flash")
+        );
+        assert_eq!(
+            follower.route().model.as_deref(),
+            Some("morph-ultra/morph-kimik31")
+        );
+        let turn = choice(Some("pi"), Some("another/model"));
+        crate::engine::save(&path, &turn).unwrap();
+        let mut active = follower.review_route();
+        assert_eq!(active.model.as_deref(), Some("another/model"));
+        active.use_pi_turn(&choice(Some("pi"), None), "codex", Some("wrong"));
+        assert_eq!(active.model, None);
+        active.use_pi_turn(
+            &choice(Some("codex"), Some("wrong")),
+            "pi",
+            Some("also wrong"),
+        );
+        assert_eq!(active.model, None);
+    }
+
+    #[test]
+    fn pi_review_only_uses_a_direct_override_from_the_review_itself() {
+        use crate::brain::ReactionJudge;
+        use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("engine.json");
+        let mut settings = choice(Some("pi"), Some("morph-ultra/morph-dsv41flash"));
+        settings.compactor_harness = Some("opencode".into());
+        settings.compactor_model = Some("direct:morph-ultra/morph-kimik31".into());
+        crate::engine::save(&path, &settings).unwrap();
+        let mut inputs = inputs();
+        inputs.followable.insert("pi".into(), Family::Other);
+        let follower = FollowingCompactor::from_engine(
+            path.clone(),
+            inputs,
+            Box::new(|r| {
+                Arc::new(Fake {
+                    name: format!("{} {}", r.harness, r.model.as_deref().unwrap_or("")),
+                    seen: Arc::default(),
+                })
+            }),
+            Arc::new(|_| {}),
+        );
+        let mut ask = JudgeAsk {
+            harness: Some("pi".into()),
+            model: settings.model.clone(),
+            effort: None,
+            prompt: "review".into(),
+        };
+        let review = |ask: &JudgeAsk| follower.judge_for(ask, JudgePurpose::MemoryReview);
+        assert_eq!(
+            review(&ask).unwrap().0,
+            "SKIP: pi morph-ultra/morph-dsv41flash"
+        );
+        ask.model = Some("morph-ultra/morph-kimik31".into());
+        assert_eq!(
+            review(&ask).unwrap().0,
+            "SKIP: pi morph-ultra/morph-kimik31"
+        );
+        ask.model = Some("direct:morph-ultra/morph-dsv41flash".into());
+        assert_eq!(
+            review(&ask).unwrap().0,
+            "SKIP: pi direct:morph-ultra/morph-dsv41flash"
+        );
+        assert!(follower.judge(&ask).is_err());
+        settings.harness = Some("codex".into());
+        settings.model = Some("chat".into());
+        crate::engine::save(&path, &settings).unwrap();
+        assert!(
+            review(&ask).is_err(),
+            "old direct review after a harness switch"
+        );
+        ask.harness = Some("codex".into());
+        assert!(review(&ask).is_err(), "a Pi API selector reached Codex");
     }
 
     #[test]

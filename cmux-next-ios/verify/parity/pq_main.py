@@ -9,20 +9,33 @@ from journey import Fail, check
 
 
 def start_with(j, harness_label, model_label=None):
-    """+ > New Agent Chat With… > Harness row > (Model row) > Start Chat."""
+    """+ > New Agent Chat, then the composer's Model picker > Harness row > (Model row): the new
+    chat's agent until its first message."""
     s = j.sim
-    pq.plus_menu(j, "New Agent Chat With…")
+    pq.plus_menu(j, "New Agent Chat")
+    opened = pq.wait_opened(j, timeout=120)
+    picker = s.wait(label="Model", kind="Button", timeout=15)
+    check(picker, "no Model picker in the new chat's composer")
+    s.tap_el(picker)
+    time.sleep(0.8)
     row = s.wait(prefix=harness_label, kind="Button", timeout=15)
     check(row, f"no harness row {harness_label!r}")
+    before = {e.label for e in s.find(kind="Button")}
     s.tap_el(row)
     time.sleep(0.8)
+    # A harness with models is a submenu: nothing is picked until a model is. Without a model
+    # label, its first model (the menu keeps the Mac's order).
     if model_label:
         m = s.wait(prefix=model_label, kind="Button", timeout=8)
         check(m, f"no model row {model_label!r}")
         s.tap_el(m)
         time.sleep(0.5)
-    s.tap_el(s.wait(label="Start Chat", kind="Button", timeout=5))
-    return pq.wait_opened(j, timeout=120)
+    else:
+        models = [e for e in s.find(kind="Button") if e.label and e.label not in before]
+        if models:
+            s.tap_el(models[0])
+            time.sleep(0.5)
+    return opened
 
 
 def agent(harness_label, name, prompt="Reply with exactly the word PONG and nothing else.", expect="PONG",

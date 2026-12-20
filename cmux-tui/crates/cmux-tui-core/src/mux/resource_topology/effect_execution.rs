@@ -227,12 +227,11 @@ impl Mux {
             .context("stored topology intent has an invalid path")?;
         match operation {
             ResourceOperation::WorkspaceCreate => {
-                let argv = optional_effect_command(fields)?;
-                // A command can finish before the new workspace reaches the sidebar. Keep
-                // its output and exit status there. Plain interactive shells keep their
-                // normal close policy and an internal owner's explicit choice wins.
+                let argv = effect_fields::workspace_create_command(fields)?;
+                // Keep command output and the exit banner. Plain shells still close on exit,
+                // and an internal caller's explicit policy takes precedence.
                 let on_exit =
-                    effect_on_exit(fields)?.or(argv.as_ref().map(|_| TerminalOnExit::Keep));
+                    effect_on_exit(fields)?.or(argv.is_some().then_some(TerminalOnExit::Keep));
                 let options = TerminalEffectOptions {
                     argv,
                     cwd: optional_owned_string(fields, "cwd")?,

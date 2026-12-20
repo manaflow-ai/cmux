@@ -10,27 +10,50 @@ description = "The device hub screen host shared by `cmux-rd linux-host` and the
 [lints]
 workspace = true
 
+[features]
+# Default enables the full device-hub host (identity keys, HPKE sealing, rustls/ring
+# HTTPS & WebSocket client, pid-file locking, and `cmux-rd serve` helper spawning).
+# Callers that only need base64, deployment hub lookup, `cmux.rd/1` document models, or
+# terminal-safe text sanitization (`b64`, `deployment`, `rd_doc`, `text`, `printable`)
+# can opt out of `full` to avoid pulling `ring`, `rustls`, `hpke`, `p256`, and
+# `cmux-build-space`.
+default = ["full"]
+full = [
+    "dep:cmux-build-space",
+    "dep:cmux-device-kind",
+    "dep:cmux-file-lock",
+    "dep:cmux-process",
+    "dep:hpke",
+    "dep:libc",
+    "dep:p256",
+    "dep:ring",
+    "dep:rustls",
+    "dep:rustls-native-certs",
+    "dep:serde",
+    "dep:serde_json",
+]
+
 [dependencies]
 # The device key (P-256 ECDSA), SHA-256 and the hub's HTTPS and WebSocket over rustls with the
 # ring provider and the platform trust store.
-ring.workspace = true
-rustls.workspace = true
-rustls-native-certs = "0.8"
-serde.workspace = true
-serde_json.workspace = true
-cmux-device-kind.workspace = true
+ring = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-native-certs = { version = "0.8", optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+cmux-device-kind = { workspace = true, optional = true }
 # The dev build's hub data space (X-Cmux-Build-Space), so a tagged dev build's host registers
 # where its viewers look.
-cmux-build-space.workspace = true
+cmux-build-space = { workspace = true, optional = true }
 cmux-rd-proto = { path = "../cmux-rd-proto", features = ["serde"] }
-libc.workspace = true
+libc = { workspace = true, optional = true }
 # The session's helper (`cmux-rd serve`): owned, ended with its session, and on macOS its own
 # responsible process when asked.
-cmux-process.workspace = true
+cmux-process = { workspace = true, optional = true }
 # The running host's lock on its pid file (host_process.rs).
-cmux-file-lock.workspace = true
+cmux-file-lock = { workspace = true, optional = true }
 # Relay secrets sealed to the agreement key: HPKE base mode, DHKEM(P-256, HKDF-SHA256),
 # HKDF-SHA256, AES-256-GCM (PROTOCOL.md, Relays). `pkcs8` reads the agreement key as ring
 # wrote it.
-hpke = { version = "0.13", default-features = false, features = ["alloc", "p256"] }
-p256 = { version = "0.13", default-features = false, features = ["pkcs8"] }
+hpke = { version = "0.13", default-features = false, features = ["alloc", "p256"], optional = true }
+p256 = { version = "0.13", default-features = false, features = ["pkcs8"], optional = true }

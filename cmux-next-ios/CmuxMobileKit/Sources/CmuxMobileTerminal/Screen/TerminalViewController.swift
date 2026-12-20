@@ -4713,26 +4713,38 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The web link under `point` (scroll view content) on the shell's rows: the tapped
     /// cell's row and the rows a program may have broken the link across.
     private func shellLink(at point: CGPoint) -> URL? {
-        guard let document, let cell = selection.cellAt(point),
+        guard let cell = selection.cellAt(point),
               selection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        return shellTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
+    }
+
+    /// The link of any kind (a page, a file) that covers `cell` on the shell's rows: the cell's
+    /// row and the rows a program may have broken the link across.
+    private func shellTextLink(at cell: TerminalCellPoint) -> TerminalLink? {
+        guard let document else { return nil }
         let first = max(document.originRow, cell.row - TerminalLinkFinder.reach)
         let last = min(document.endRow - 1, cell.row + TerminalLinkFinder.reach)
-        guard last >= first else { return nil }
+        guard last >= first, (first...last).contains(cell.row) else { return nil }
         let reader = rowReader
         let rows = (first...last).map { reader.text(TerminalAbsoluteRow($0)) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column).flatMap { $0.isWeb ? $0.url : nil }
+            .link(row: cell.row, column: cell.column)
     }
 
     /// The web link under `point` (TUI host) on a full-screen app's screen.
     private func tuiLink(at point: CGPoint) -> URL? {
         guard let cell = tuiSelection.cellAt(point), tuiSelection.rectFor(cell).insetBy(dx: -2, dy: -2).contains(point) else { return nil }
+        return tuiTextLink(at: cell).flatMap { $0.isWeb ? $0.url : nil }
+    }
+
+    /// The link of any kind that covers `cell` (a viewport row) on a full-screen app's screen.
+    private func tuiTextLink(at cell: TerminalCellPoint) -> TerminalLink? {
         let first = max(0, cell.row - TerminalLinkFinder.reach)
         let last = min(surface.grid.rows - 1, cell.row + TerminalLinkFinder.reach)
-        guard last >= first else { return nil }
+        guard last >= first, (first...last).contains(cell.row) else { return nil }
         let rows = (first...last).map { tuiSelection.rowText($0) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column).flatMap { $0.isWeb ? $0.url : nil }
+            .link(row: cell.row, column: cell.column)
     }
 
     /// The one link `selection` touches (``TerminalSelectionLink``): a link in the text of
@@ -5097,6 +5109,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                         rowText: { reader.text(TerminalAbsoluteRow($0)) },
                         viewportRow: { reader.space.viewport(TerminalAbsoluteRow($0))?.index })
         }
+        selection.linkAt = { [weak self] cell in self?.shellTextLink(at: cell) }
         selection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         selection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
         selection.install(in: scrollView)
@@ -5136,6 +5149,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return selectionLink(in: current, rows: 0..<max(0, surface.grid.rows), rowText: { self.tuiSelection.rowText($0) },
                         viewportRow: { $0 })
         }
+        tuiSelection.linkAt = { [weak self] cell in self?.tuiTextLink(at: cell) }
         tuiSelection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         tuiSelection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
         tuiSelection.install(in: tuiHost)

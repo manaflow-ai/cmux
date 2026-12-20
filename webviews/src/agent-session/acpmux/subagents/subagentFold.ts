@@ -7,7 +7,13 @@ import {
   markTranscriptSummaryVersion,
 } from "../summary/transcriptPullRequests";
 import { ChildRowView, type ChildEntry } from "./childRows";
-import { SUBAGENTS, type Subagent, type SubagentStopReason } from "./subagent";
+import {
+  mergeSubagentReplies,
+  SUBAGENTS,
+  unwrapTruncatedJsonString,
+  type Subagent,
+  type SubagentStopReason,
+} from "./subagent";
 import { hiddenCall, isPlumbingName, showsNothing } from "../hiddenTools";
 import { toolForName } from "../toolNames";
 import { applyRetry, applyRetryStep } from "./retryState";
@@ -1175,14 +1181,15 @@ export class SubagentFold {
       if (change[key] === null) delete agent[key];
       else {
         const value = text(change[key]);
-        if (value !== undefined) agent[key] = value;
+        if (value !== undefined) agent[key] = key === "lastMessage" ? unwrapTruncatedJsonString(value) : value;
       }
     }
-    // A completed subagent's whole last reply, which acpmux puts on its end (subagents.rs), for its
-    // report card; `lastMessage` is only a 240-character preview. A sub-session's record
-    // (`reduceChild`) is not overwritten.
+    const replies = mergeSubagentReplies(agent.replies, change.parentMessages, event.at);
+    if (replies) agent.replies = replies;
+    // A completed subagent's whole last reply (for its report card); never overwrites `reduceChild`.
     const said = text(change.result);
-    if (said && change.state === "completed" && !this.recorded.has(agent.id)) agent.result = said;
+    if (said && change.state === "completed" && !this.recorded.has(agent.id))
+      agent.result = unwrapTruncatedJsonString(said);
     // A resumed run's reply is a new one: the last run's result is not it.
     else if (change.state === "running" && !this.recorded.has(agent.id)) delete agent.result;
     if (change.background === true) agent.background = true;
@@ -1218,7 +1225,12 @@ export class SubagentFold {
     else if (state === "running" && spawn) this.ended.delete(agent.id);
     if (state && state !== agent.state && !(state === "running" && !spawn && this.ended.has(agent.id))) {
       agent.state = state;
-      agent.endedAt = state === "running" ? undefined : recovered ? this.recoveredAt(agent, change) : event.at;
+      agent.endedAt =
+        state === "running"
+          ? undefined
+          : recovered
+            ? this.recoveredAt(agent, change)
+            : (count(change.endedAt) ?? event.at);
       this.settleReason(agent);
     }
     // A subagent that runs again, or finished, gave nothing up.
@@ -1356,26 +1368,63 @@ export class SubagentFold {
   }
 }
 
+const AGENT_ID_AFTER_Y = /\s*([A-Za-z0-9_-]+)/y;
+const AGENT_ID_RE = /\bagentId:\s*([A-Za-z0-9_-]+)/g;
+const CONVERSATION_ID_AFTER_Y = /"?\s*:\s*"?([A-Za-z0-9_-]+)/y;
+const CONVERSATION_ID_RE = /"?conversationId"?\s*:\s*"?([A-Za-z0-9_-]+)"?/g;
+const WORKTREE_PATH_RE = /^worktreePath:[ \t]*(\/[^\r\n]*?)[ \t]*$/m;
+const WORKTREE_BRANCH_RE = /^worktreeBranch:[ \t]*(\S+)/m;
+
+function isWordChar(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
 /// The agentId a Claude Code Agent call's result names (`agentId: a39e817af38ddf5e7 (…)`): the
 /// last, as Claude appends it after the report, which may itself say `agentId:`.
 export function agentIdIn(text: string): string | undefined {
-  return [...text.matchAll(/\bagentId:\s*([A-Za-z0-9_-]+)/g)].at(-1)?.[1];
+  const first = text.indexOf("agentId:");
+  if (first < 0) return undefined;
+  const last = text.lastIndexOf("agentId:");
+  if (first === last) {
+    if (first > 0 && isWordChar(text.charCodeAt(first - 1))) return undefined;
+    AGENT_ID_AFTER_Y.lastIndex = first + 8;
+    return AGENT_ID_AFTER_Y.exec(text)?.[1];
+  }
+  AGENT_ID_RE.lastIndex = first;
+  let found: string | undefined;
+  for (let match = AGENT_ID_RE.exec(text); match !== null; match = AGENT_ID_RE.exec(text)) {
+    found = match[1];
+  }
+  return found;
 }
 
 /// The child conversationId an Antigravity `invoke_subagent` result names (`"conversationId": "..."`
 /// or `conversationId: ...`), so `AgentNamesContext` and `AgentOpenContext` map a `send_message`
 /// recipient UUID back to the subagent's role and view even when daemon metadata omitted `agentId`.
 export function conversationIdIn(text: string): string | undefined {
-  return [...text.matchAll(/"?conversationId"?\s*:\s*"?([A-Za-z0-9_-]+)"?/g)].at(-1)?.[1];
+  const first = text.indexOf("conversationId");
+  if (first < 0) return undefined;
+  const last = text.lastIndexOf("conversationId");
+  if (first === last) {
+    CONVERSATION_ID_AFTER_Y.lastIndex = last + 14;
+    return CONVERSATION_ID_AFTER_Y.exec(text)?.[1];
+  }
+  CONVERSATION_ID_RE.lastIndex = first > 0 && text.charCodeAt(first - 1) === 34 ? first - 1 : first;
+  let found: string | undefined;
+  for (let match = CONVERSATION_ID_RE.exec(text); match !== null; match = CONVERSATION_ID_RE.exec(text)) {
+    found = match[1];
+  }
+  return found;
 }
 
 /// The worktree a Claude Code Agent call's result reports for a subagent that ran in one and
 /// changed something (`worktreePath: …` and `worktreeBranch: …`, a line each), or undefined.
 export function worktreeIn(text: string): { path: string; branch?: string } | undefined {
+  if (!text.includes("worktreePath:")) return undefined;
   // The rest of the line: a worktree path may hold a space.
-  const path = /^worktreePath:[ \t]*(\/[^\r\n]*?)[ \t]*$/m.exec(text)?.[1];
+  const path = WORKTREE_PATH_RE.exec(text)?.[1];
   if (!path) return undefined;
-  const branch = /^worktreeBranch:[ \t]*(\S+)/m.exec(text)?.[1];
+  const branch = text.includes("worktreeBranch:") ? WORKTREE_BRANCH_RE.exec(text)?.[1] : undefined;
   return branch ? { path, branch } : { path };
 }
 
@@ -1504,8 +1553,10 @@ function sameIdentity(a: ChildIdentity, b: ChildIdentity): boolean {
   return a.name === b.name && a.prompt === b.prompt;
 }
 
+const TERMINAL_STATUSES = new Set(["completed", "failed", "stopped", "cancelled", "timed_out", "timed-out", "timeout"]);
+
 function isTerminal(status: unknown): boolean {
-  return ["completed", "failed", "stopped", "cancelled", "timed_out", "timed-out", "timeout"].includes(String(status));
+  return TERMINAL_STATUSES.has(typeof status === "string" ? status : String(status));
 }
 
 /// When a subagent started: acpmux's `startedAt` if present; else, for one first seen via progress,

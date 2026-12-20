@@ -7,23 +7,53 @@ license.workspace = true
 publish.workspace = true
 description = "The Stack Auth REST calls the app's CmuxAuthRuntime makes (token refresh, sign-in exchanges, user and teams, session revoke) and the cmux account calls beside them, with their rate-limit and timeout rules. No Keychain, no UI."
 
+[features]
+default = ["http"]
+# Stack Auth and cmux API HTTP clients (`StackClient`, `CmuxApi`, `BrowserSignIn`).
+# Callers that only need pure JWT/policy/timeout/rate-limit/error rules disable default features
+# to skip `cmux-egress`, `reqwest`, `rustls`, `tokio`, `sha2`, and `uuid`.
+http = [
+    "dep:cmux-egress",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:sha2",
+    "dep:tokio",
+    "dep:uuid",
+]
+
 [dependencies]
-cmux-egress.workspace = true
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"], optional = true }
 base64.workspace = true
 getrandom.workspace = true
 httpdate = "1"
-reqwest.workspace = true
-rustls.workspace = true
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
-sha2.workspace = true
-tokio = { workspace = true, features = ["time", "sync"] }
-uuid.workspace = true
+sha2 = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["time", "sync"], optional = true }
+uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "test-util"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "browser_sign_in"
+required-features = ["http"]
+
+[[test]]
+name = "cmux_api"
+required-features = ["http"]
+
+[[test]]
+name = "seeded_secret"
+required-features = ["http"]
+
+[[test]]
+name = "stack_client"
+required-features = ["http"]

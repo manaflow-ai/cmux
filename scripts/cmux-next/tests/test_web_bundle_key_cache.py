@@ -141,6 +141,62 @@ class DigestCacheTest(unittest.TestCase):
         self.assertIsNone(m.DIGESTS.path)
         self.assertEqual(m.file_digest(self.file), m._read_digest(self.file))
 
+    def test_verify_stamp_and_outputs_cache_output_digests_across_processes(self):
+        import io
+        import subprocess
+        from pathlib import Path
+        from unittest.mock import patch
+
+        root = Path(self.root)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        src_file = root / "webviews/src/index.ts"
+        src_file.parent.mkdir(parents=True)
+        src_file.write_text("export const v = 1;\n")
+        out_file = root / "Resources/markdown-viewer/webviews-app/app.js"
+        out_file.parent.mkdir(parents=True)
+        out_file.write_text("console.log(1);\n")
+        old = time.time() - 60
+        os.utime(src_file, (old, old))
+        os.utime(out_file, (old, old))
+
+        # Cold --verify-stamp persists both source and output digests in one cache file.
+        m1 = self.fresh()
+        with patch.object(m1, "routed_inputs", return_value=["webviews/src/index.ts"]), \
+                patch.object(m1, "toolchain_identity", return_value="test"), \
+                patch("sys.stdout", new_callable=io.StringIO) as buf1:
+            self.assertEqual(m1.main(["web-bundle-key.py", str(root), "--verify-stamp"]), 0)
+            stamp1 = buf1.getvalue().strip()
+        self.assertIn(os.path.abspath(src_file), m1.DIGESTS.entries)
+        self.assertIn(os.path.abspath(out_file), m1.DIGESTS.entries)
+
+        # Warm second process hits the cache for BOTH sources and outputs (0 file reads).
+        m2 = self.fresh()
+        with patch.object(m2, "routed_inputs", return_value=["webviews/src/index.ts"]), \
+                patch.object(m2, "toolchain_identity", return_value="test"), \
+                patch.object(m2, "_read_digest", side_effect=AssertionError("unexpected disk read on warm hit")), \
+                patch("sys.stdout", new_callable=io.StringIO) as buf2:
+            self.assertEqual(m2.main(["web-bundle-key.py", str(root), "--verify-stamp"]), 0)
+            self.assertEqual(buf2.getvalue().strip(), stamp1)
+
+        # Standalone --source does not prune cached output digests.
+        m3 = self.fresh()
+        with patch.object(m3, "routed_inputs", return_value=["webviews/src/index.ts"]), \
+                patch.object(m3, "toolchain_identity", return_value="test"):
+            m3.DIGESTS.dirty = True
+            m3.source_key(str(root))
+        m4 = self.fresh()
+        self.assertIn(os.path.abspath(out_file), m4.DIGESTS.entries)
+
+        # Standalone --outputs binds the cache and hits with 0 disk reads; editing invalidates.
+        m5 = load(self.cache)
+        m5.DigestCache.RACY_NS = 0
+        with patch.object(m5, "_read_digest", side_effect=AssertionError("unexpected read on warm --outputs")):
+            d1 = m5.output_digest(str(root))
+        time.sleep(0.01)
+        out_file.write_text("console.log(2);\n")
+        m6 = self.fresh()
+        self.assertNotEqual(m6.output_digest(str(root)), d1)
+
 
 if __name__ == "__main__":
     unittest.main()

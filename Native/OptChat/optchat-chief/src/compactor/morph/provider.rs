@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Provider {
     #[serde(rename = "baseURL")]
@@ -30,7 +30,7 @@ impl Provider {
         direct: bool,
     ) -> Result<Option<PathBuf>, super::ModelError> {
         match harness {
-            "pi" => return pi::admitted(port, work, direct),
+            "pi" => return pi::admitted(port, &work.join("shared"), direct),
             "opencode" => {}
             _ => return Ok(None),
         }
@@ -62,17 +62,34 @@ impl Provider {
     pub(super) fn load(
         owner: &super::AcpmuxCompactor,
         model: &str,
+        purpose: super::Purpose,
     ) -> Result<Option<Self>, super::ModelError> {
-        if owner.model().as_deref() != Some(model) {
+        // The review has its own live selection guard. A summary
+        // fallback cannot override the independently selected model.
+        if matches!(purpose, super::Purpose::Summary) && owner.model().as_deref() != Some(model) {
             return Ok(None);
         }
         let harness = &owner.spec.harness;
         let direct = model.strip_prefix("direct:");
-        let dir = Self::admitted(&*owner.port, &owner.spec.work, harness, direct.is_some())?;
+        // Only a summary runs in work/shared. The review follows the
+        // active turn's Pi profile even when summaries use another one.
+        let dir = match purpose {
+            super::Purpose::Summary => {
+                Self::admitted(&*owner.port, &owner.spec.work, harness, direct.is_some())?
+            }
+            super::Purpose::PiReview if harness == "pi" => {
+                pi::admitted(&*owner.port, &owner.spec.turn_session, direct.is_some())?
+            }
+            super::Purpose::PiReview => return Ok(None),
+        };
         Ok(dir.and_then(|dir| Self::from_profile(harness, &dir, direct.unwrap_or(model))))
     }
 
     fn read(dir: &Path, model: &str) -> Option<Self> {
+        Self::parse(&Self::config(dir)?, model)
+    }
+
+    fn config(dir: &Path) -> Option<Value> {
         if !dir.is_absolute()
             || dir.join("opencode.jsonc").try_exists().ok()?
             || dir.join("config.json").try_exists().ok()?
@@ -80,8 +97,7 @@ impl Provider {
             return None;
         }
         let file = std::fs::read(dir.join("opencode.json")).ok()?;
-        let config: Value = serde_json::from_slice(&file).ok()?;
-        Self::parse(&config, model)
+        serde_json::from_slice(&file).ok()
     }
 
     fn parse(config: &Value, model: &str) -> Option<Self> {
@@ -269,12 +285,58 @@ fn literal(s: &str) -> bool {
     !s.is_empty() && !s.contains(['{', '}', '$']) && !s.chars().any(char::is_control)
 }
 
+/// A turn uses its own project directory and the real OpenCode launcher,
+/// even when the summary worker is pinned elsewhere. Only the display name
+/// and allowlisted model ID leave this module.
+pub(crate) fn opencode_turn_models(
+    port: &dyn crate::acpmux::AgentPort,
+    session: &Path,
+) -> Vec<(&'static str, String)> {
+    let Ok(Some(dir)) = Provider::admitted(port, session, "opencode", true) else {
+        return Vec::new();
+    };
+    turn_models(&dir)
+}
+
+fn turn_models(dir: &Path) -> Vec<(&'static str, String)> {
+    let Some(config) = Provider::config(dir) else {
+        return Vec::new();
+    };
+    super::MORPH_MODELS
+        .into_iter()
+        .filter_map(|(model, fallback, _)| {
+            Provider::parse(&config, model)?;
+            let id = model.strip_prefix("morph-ultra/")?;
+            let name = config["provider"]["morph-ultra"]["models"][id]["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| s.len() <= 128 && literal(s))
+                .unwrap_or(fallback);
+            Some((model, name.to_owned()))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     const MODEL: &str = "morph-ultra/morph-dsv41flash";
+
+    #[test]
+    fn review_account_includes_endpoint_key_and_routing_headers() {
+        let account = |url: &str, key: &str, team: &str| Provider {
+            base: url.into(),
+            key: key.into(),
+            headers: BTreeMap::from([("x-team".into(), team.into())]),
+        };
+        let first = account("one", "a", "blue");
+        assert!(first == account("one", "a", "blue"));
+        assert!(first != account("two", "a", "blue"));
+        assert!(first != account("one", "b", "blue"));
+        assert!(first != account("one", "a", "green"));
+    }
 
     fn config() -> Value {
         json!({"provider": {"morph-ultra": {
@@ -293,10 +355,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("opencode.json"), config().to_string()).unwrap();
         assert!(Provider::read(dir.path(), MODEL).is_some());
+        assert_eq!(turn_models(dir.path()), [(MODEL, "Flash".to_owned())]);
         assert!(Provider::read(dir.path(), "morph-ultra/morph-kimik31").is_none());
         assert!(Provider::read(dir.path(), "other/morph-dsv41flash").is_none());
         std::fs::write(dir.path().join("opencode.jsonc"), "{}").unwrap();
         assert!(Provider::read(dir.path(), MODEL).is_none());
+        assert!(turn_models(dir.path()).is_empty());
     }
 
     #[test]
@@ -340,6 +404,12 @@ mod tests {
         assert_eq!(check(), None);
         db.execute("CREATE TABLE account_state(active_org_id TEXT)", [])
             .unwrap();
+        assert_eq!(check(), Some(true));
+        // Even a valid unchanged profile can be unavailable to one read.
+        // Keep it ineligible until a fresh check can see the account.
+        db.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert_eq!(check(), None);
+        db.execute_batch("ROLLBACK").unwrap();
         assert_eq!(check(), Some(true));
         db.execute("INSERT INTO account_state VALUES ('org')", [])
             .unwrap();

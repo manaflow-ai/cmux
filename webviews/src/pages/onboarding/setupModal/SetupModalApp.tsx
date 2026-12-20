@@ -1,44 +1,24 @@
-import { useCallback, useEffect, useState } from "react";
+import { focusRoute } from "../../../ui/focusRoute";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Button } from "../../../ui/Button";
+import { DENSITY_BODY_POINTS } from "../../../ui/textSize";
+import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
 import browserPreview from "./assets/welcome-browser.png";
 import chiefPreview from "./assets/welcome-chief.png";
 import workStylePreview from "./assets/welcome-work.png";
 import "../immersive/immersive.css";
 import "../browserImport.css";
-import {
-  ImportStepPane,
-  MakeItYoursStepPane,
-  MobileQRStepPane,
-  PermissionsStepPane,
-  WorkStyleStepPane,
-} from "./SetupModalSteps";
+import { ImportStepPane, MobileQRStepPane, PermissionsStepPane, WorkStyleStepPane } from "./SetupModalSteps";
 import { SETUP_STEPS, type SetupCallFn, type SetupModalPayload, type SetupModalStepId } from "./types";
+import { type AppearanceEdit, MakeItYoursStepPane } from "./AppearanceStep";
 import "./setupModal.css";
-
-function StepCheckIcon() {
-  return (
-    <svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-      <path
-        d="M2.75 7.25L5.6 10.1L11.25 4.2"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
+import "./appearance.css";
 
 function CloseGlyph() {
   return (
-    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path
-        d="M2.25 2.25L9.75 9.75M9.75 2.25L2.25 9.75"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
+    <svg width="14" height="14" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }
@@ -153,6 +133,8 @@ function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: Setu
 
 function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: SetupCallFn }) {
   const close = () => call("cmux.onboarding.setup.close");
+  const restore = state.classicRestoreProgress;
+  const restorePercent = restore ? Math.round(restore.fraction * 100) : 0;
   return (
     <div className="sm-scrim">
       <div className="sm-dialog sm-welcome" role="dialog" aria-modal="true" aria-labelledby="sm-welcome-title">
@@ -180,6 +162,20 @@ function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: Setup
               </article>
             ))}
           </div>
+          {restore && (
+            <div className="sm-classic-restore" role="status" aria-live="polite">
+              <div className="sm-classic-restore-heading">
+                <strong>Restoring Classic workspaces</strong>
+                <span>
+                  {restore.handled} of {restore.total} ({restorePercent}%)
+                </span>
+              </div>
+              <div className="sm-classic-restore-track" aria-hidden="true">
+                <div className="sm-classic-restore-fill" style={{ width: `${restorePercent}%` }} />
+              </div>
+              <p>You can dismiss this welcome while the restore continues.</p>
+            </div>
+          )}
         </div>
         {state.classicMessage && <p role="status">{state.classicMessage}</p>}
         <footer>
@@ -206,23 +202,8 @@ function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: Setup
   );
 }
 
-function EyeIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M1.5 8C2.9 4.9 5.2 3.4 8 3.4C10.8 3.4 13.1 4.9 14.5 8C13.1 11.1 10.8 12.6 8 12.6C5.2 12.6 2.9 11.1 1.5 8Z"
-        stroke="currentColor"
-        strokeWidth="1.35"
-        strokeLinejoin="round"
-      />
-      <circle cx="8" cy="8" r="2" stroke="currentColor" strokeWidth="1.35" />
-    </svg>
-  );
-}
-
-function primaryCtaLabel(state: SetupModalPayload): string {
-  if (state.step === "importData") {
-    const imp = state.importer;
+function primaryCtaLabel(step: SetupModalStepId, imp: SetupModalPayload["importer"]): string {
+  if (step === "importData") {
     const selectedReady = imp.rows.filter(
       (r) => r.kind === "profile" && r.checked && !r.needsFullDiskAccess && r.state.kind === "idle",
     ).length;
@@ -230,20 +211,78 @@ function primaryCtaLabel(state: SetupModalPayload): string {
     if (selectedReady > 0 && !imp.summary) return "Import Selected";
     return "Continue";
   }
-  if (state.step === "permissions") return "Done";
+  if (step === "permissions") return "Done";
   return "Continue";
+}
+
+type PendingEdit = AppearanceEdit & { opid: string };
+type AppearanceValues = Pick<SetupModalPayload, "chromeStyle" | "textSize" | "appearanceOpID"> & {
+  density: string;
+} & Partial<Pick<SetupModalPayload["makeItYours"], "background" | "material">>;
+
+// A single snapshot may cover several clicks. Retire only the edits through
+// the last one applied by the host, even for a sequence like Flat, Shell, Flat.
+function unconfirmed(edits: PendingEdit[], values: AppearanceValues) {
+  if (!edits.length) return edits;
+  if (values.appearanceOpID) {
+    const index = edits.findIndex((edit) => edit.opid === values.appearanceOpID);
+    return index < 0 ? edits : edits.slice(index + 1);
+  }
+  // Older hosts send full snapshots with no operation ID.
+  const confirmed = { chromeStyle: -1, density: -1, textSize: -1, background: -1, material: -1 };
+  edits.forEach(({ field, value }, index) => {
+    if (value === values[field]) confirmed[field] = index;
+  });
+  return edits.filter(({ field }, index) => index > confirmed[field]);
+}
+
+function previewAppearance(
+  state: SetupModalPayload,
+  edits: AppearanceEdit[],
+  opened: SetupModalPayload["makeItYours"],
+) {
+  if (!edits.length) return state;
+  const preview = { ...state, makeItYours: { ...state.makeItYours } };
+  for (const edit of edits) {
+    if (edit.field === "density") preview.makeItYours.density = edit.value;
+    else if (edit.field === "chromeStyle") preview.chromeStyle = edit.value;
+    else if (edit.field === "background") {
+      preview.makeItYours.background = edit.value;
+      // Match the native reset even if the next click beats its reply.
+      if (edit.value === null) preview.makeItYours.material = opened.background === null ? opened.material : null;
+    } else if (edit.field === "material") preview.makeItYours.material = edit.value;
+    else preview.textSize = edit.value;
+  }
+  return preview;
+}
+
+// Granting access moves an app from "awaiting" to one or more profiles in
+// the host response. Keep its original position in both the list and header.
+function keepBrowserOrder(current: SetupModalPayload, next: SetupModalPayload): SetupModalPayload {
+  const previous = current.importer.rows;
+  if (!previous.length || !next.importer.rows.length) return next;
+  const order = new Map(previous.map((row, index) => [row.browserName, index]));
+  const rows = [...next.importer.rows].sort(
+    (a, b) => (order.get(a.browserName) ?? previous.length) - (order.get(b.browserName) ?? previous.length),
+  );
+  return { ...next, importer: { ...next.importer, rows } };
 }
 
 export function SetupModalApp({
   client,
   initial,
+  strings,
   onReady,
 }: {
   client: PageClient;
   initial: SetupModalPayload;
+  strings: Strings;
   onReady?: () => void;
 }) {
   const [state, setState] = useState<SetupModalPayload>(initial);
+  // Classic reads the user's settings only after the welcome screen.
+  const [opened, setOpened] = useState(initial.upgradingClassic ? null : initial.makeItYours);
+  const [edits, setEdits] = useState<PendingEdit[]>([]);
   const [optimisticStep, setOptimisticStep] = useState<SetupModalStepId | null>(null);
 
   useEffect(() => {
@@ -261,14 +300,42 @@ export function SetupModalApp({
 
   useEffect(() => {
     let active = true;
-    const sub = client.subscribe("cmux.onboarding.changed", (event) => {
-      if (!active || !event || typeof event !== "object") return;
-      const next = event as SetupModalPayload;
-      if (next.setupModal) {
-        setState(next);
-        setOptimisticStep(null);
-      }
-    });
+    const sub = client.subscribe<SetupModalPayload | { setupAppearance: AppearanceValues }>(
+      "cmux.onboarding.changed",
+      (event) => {
+        if (!active || !event || typeof event !== "object") return;
+        if ("setupAppearance" in event) {
+          const { chromeStyle, density, textSize, background, material } = event.setupAppearance;
+          setState((current) => ({
+            ...current,
+            chromeStyle,
+            textSize,
+            makeItYours: {
+              ...current.makeItYours,
+              density,
+              ...(background !== undefined && { background }),
+              ...(material !== undefined && { material }),
+            },
+          }));
+          setEdits((pending) => unconfirmed(pending, event.setupAppearance));
+        } else if (event.setupModal) {
+          if (!event.upgradingClassic) setOpened((current) => current ?? event.makeItYours);
+          setState((current) => keepBrowserOrder(current, event));
+          setEdits((pending) =>
+            unconfirmed(pending, {
+              appearanceOpID: event.appearanceOpID,
+              chromeStyle: event.chromeStyle,
+              density: event.makeItYours.density,
+              background: event.makeItYours.background,
+              material: event.makeItYours.material,
+              textSize: event.textSize ?? null,
+            }),
+          );
+          setOptimisticStep(null);
+        }
+      },
+      { setupAppearance: true, setupBackdrop: true },
+    );
     const onFocus = () => {
       void client.call("cmux.onboarding.focused", {}).catch(() => undefined);
     };
@@ -287,13 +354,44 @@ export function SetupModalApp({
     [client],
   );
 
+  const editAppearance = (change: AppearanceEdit) => {
+    const op = `cmux.onboarding.makeItYours.${change.field}`;
+    const params = change.field === "background" ? { id: change.value } : { value: change.value };
+    // Older tagged apps echo the last size or style ID on picture changes.
+    // Their complete snapshots remain authoritative for these two fields.
+    if (!initial.tracksBackdropEdits && (change.field === "background" || change.field === "material")) {
+      call(op, params);
+      return;
+    }
+    const edit = { ...change, opid: crypto.getRandomValues(new Uint32Array(4)).join("-") };
+    setEdits((pending) => [...pending, edit]);
+    // Send every write during its original user gesture. A rejected write
+    // rolls back only its own change, even if a later click has the same value.
+    void client.call(op, params, { opid: edit.opid }).catch(() => {
+      setEdits((pending) => pending.filter((item) => item !== edit));
+    });
+  };
+
   const activeStepId = optimisticStep ?? state.step;
   const activeStepIdx = Math.max(
     0,
     SETUP_STEPS.findIndex((s) => s.id === activeStepId),
   );
   const currentMeta = SETUP_STEPS[activeStepIdx] ?? SETUP_STEPS[0];
-  const completedSet = new Set(state.completedSteps);
+  const detectingBrowsers =
+    activeStepId === "importData" && (state.importer.phase === "idle" || state.importer.phase === "detecting");
+  const isImporting = activeStepId === "importData" && state.importer.phase === "importing";
+  const confirmingPasswords = activeStepId === "importData" && state.importer.phase === "confirmingPasswords";
+  const primaryDisabled = detectingBrowsers || isImporting;
+
+  const dialog = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // The rail and Back survive step changes. Return must not reactivate
+    // the control from the previous step.
+    if (document.activeElement?.matches(".sm-rail-item:not([aria-current]), .sm-footer-left button")) {
+      focusRoute(dialog.current, "person", "change setup step", { preventScroll: true });
+    }
+  }, [activeStepId]);
 
   const handleSelectStep = (id: SetupModalStepId) => {
     if (id === activeStepId) return;
@@ -303,8 +401,9 @@ export function SetupModalApp({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.repeat) return;
+      if (e.isComposing || e.defaultPrevented) return;
       if (e.key === "Escape") {
+        if (e.repeat) return;
         e.preventDefault();
         if (state.isPeekingWorkspace) {
           call("cmux.onboarding.setup.togglePeek", { peeking: false });
@@ -314,21 +413,46 @@ export function SetupModalApp({
         return;
       }
       if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const el = document.activeElement as HTMLElement | null;
-        if (el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.tagName === "BUTTON") return;
+        if (confirmingPasswords || state.switchingToClassic) return;
+        // Return accepts the current choice. Keep keyboard activation on other
+        // actions, including a different rail step, Back and permission buttons.
+        const el = document.activeElement;
+        const acceptsReturn = el?.matches(
+          '.sm-primary-cta, [aria-current="step"], .sm-wf-card[aria-pressed="true"], input[type="radio"], input[type="checkbox"], input[type="range"]',
+        );
+        if (!acceptsReturn && el?.matches('input, textarea, button, a[href], [contenteditable="true"]')) return;
         e.preventDefault();
+        if (e.repeat || primaryDisabled) return;
+        if (state.isPeekingWorkspace) {
+          call("cmux.onboarding.setup.togglePeek", { peeking: false });
+          return;
+        }
         call(state.upgradingClassic ? "cmux.onboarding.setup.begin" : "cmux.onboarding.setup.next");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [call, state.isPeekingWorkspace, state.upgradingClassic]);
+  }, [
+    call,
+    confirmingPasswords,
+    primaryDisabled,
+    state.isPeekingWorkspace,
+    state.switchingToClassic,
+    state.upgradingClassic,
+  ]);
 
   if (state.upgradingClassic) return <ClassicWelcome state={state} call={call} />;
 
+  // The host page scale floors smaller sizes at Default. Preview the same
+  // whole-point body size as the rail, including unacknowledged edits.
+  const preview = previewAppearance(state, edits, opened ?? state.makeItYours);
+  const body = DENSITY_BODY_POINTS[preview.makeItYours.density] ?? DENSITY_BODY_POINTS.cozy;
+  const points = preview.textSize ?? Math.round(body);
+  const typeStyle = { "--text-body": `${points}px` } as CSSProperties;
+
   if (state.isPeekingWorkspace) {
     return (
-      <div className="sm-peek-wrap">
+      <div className="sm-peek-wrap" style={typeStyle}>
         <div className="sm-peek-bar">
           <span className="sm-peek-label">Previewing workspace</span>
           <Button
@@ -344,16 +468,19 @@ export function SetupModalApp({
     );
   }
 
-  const isInSubExplainer =
-    activeStepId === "importData" &&
-    (state.importer.phase === "explainingAccess" || state.importer.phase === "confirmingPasswords");
   const showBack = activeStepIdx > 0;
-  const ctaLabel = primaryCtaLabel(state);
-  const isImporting = activeStepId === "importData" && state.importer.phase === "importing";
+  const ctaLabel = primaryCtaLabel(activeStepId, state.importer);
 
   return (
-    <div className="sm-scrim">
-      <div className="sm-dialog" role="dialog" aria-modal="true" aria-labelledby="sm-step-title">
+    <div className="sm-scrim" style={typeStyle}>
+      <div
+        ref={dialog}
+        tabIndex={-1}
+        className="sm-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sm-step-title"
+      >
         <aside className="sm-rail" aria-label="Setup steps">
           <div className="sm-rail-header">
             <span className="sm-rail-brand">Set up cmux</span>
@@ -362,7 +489,6 @@ export function SetupModalApp({
           <nav className="sm-rail-list">
             {SETUP_STEPS.map((meta, idx) => {
               const isActive = meta.id === activeStepId;
-              const isCompleted = completedSet.has(meta.id);
               return (
                 <Button
                   bare
@@ -370,18 +496,19 @@ export function SetupModalApp({
                   type="button"
                   className="sm-rail-item"
                   data-active={isActive}
-                  data-done={isCompleted}
                   aria-current={isActive ? "step" : undefined}
                   onMouseDown={(e) => {
                     if (e.button === 0) handleSelectStep(meta.id);
                   }}
                   onClick={() => handleSelectStep(meta.id)}
                 >
-                  <span className="sm-rail-badge" data-active={isActive} data-done={isCompleted}>
-                    {isCompleted ? <StepCheckIcon /> : idx + 1}
+                  <span className="sm-rail-badge" data-active={isActive}>
+                    {idx + 1}
                   </span>
                   <span className="sm-rail-copy">
-                    <span className="sm-rail-item-title">{meta.railTitle}</span>
+                    <span className="sm-rail-item-title">
+                      {meta.id === "makeItYours" ? strings.t("onboarding.setup.appearance.title") : meta.railTitle}
+                    </span>
                     <span className="sm-rail-item-sub">{meta.railSub}</span>
                   </span>
                 </Button>
@@ -398,17 +525,6 @@ export function SetupModalApp({
 
         <section className="sm-main" data-step={activeStepId}>
           <div className="sm-top-actions">
-            {currentMeta.supportsPeek && (
-              <Button
-                bare
-                type="button"
-                className="imm-yours-collapse-btn sm-peek-pill"
-                onClick={() => call("cmux.onboarding.setup.togglePeek", { peeking: true })}
-              >
-                <EyeIcon />
-                <span>Peek</span>
-              </Button>
-            )}
             <Button
               bare
               type="button"
@@ -420,15 +536,19 @@ export function SetupModalApp({
             </Button>
           </div>
 
-          <div className="sm-body" data-flush={activeStepId === "mobileQR"}>
-            {activeStepId === "importData" && <ImportStepPane state={state} call={call} />}
+          <div key={activeStepId} className="sm-body" data-flush={activeStepId === "mobileQR"}>
+            {activeStepId === "importData" && (
+              <ImportStepPane strings={strings} state={state} call={call} detecting={detectingBrowsers} />
+            )}
             {activeStepId === "mobileQR" && <MobileQRStepPane state={state} />}
             {activeStepId === "permissions" && <PermissionsStepPane state={state} call={call} />}
-            {activeStepId === "workStyle" && <WorkStyleStepPane state={state} call={call} />}
-            {activeStepId === "makeItYours" && <MakeItYoursStepPane state={state} call={call} />}
+            {activeStepId === "workStyle" && <WorkStyleStepPane strings={strings} state={state} call={call} />}
+            {activeStepId === "makeItYours" && (
+              <MakeItYoursStepPane strings={strings} state={preview} edit={editAppearance} />
+            )}
           </div>
 
-          {!isInSubExplainer && (
+          {!confirmingPasswords && (
             <footer className="sm-footer">
               <div className="sm-footer-left">
                 {showBack && (
@@ -444,19 +564,21 @@ export function SetupModalApp({
               </div>
 
               <div className="sm-footer-right">
-                <Button
-                  bare
-                  type="button"
-                  className="imm-quiet-link"
-                  onClick={() => call("cmux.onboarding.setup.skipStep")}
-                >
-                  Skip
-                </Button>
+                {currentMeta.supportsPeek && (
+                  <Button
+                    bare
+                    type="button"
+                    className="imm-quiet-link sm-preview-btn"
+                    onClick={() => call("cmux.onboarding.setup.togglePeek", { peeking: true })}
+                  >
+                    {strings.t("onboarding.imm.yours.preview")}
+                  </Button>
+                )}
                 <Button
                   bare
                   type="button"
                   className="imm-primary-full sm-primary-cta"
-                  disabled={isImporting}
+                  disabled={primaryDisabled}
                   onClick={() => call("cmux.onboarding.setup.next")}
                 >
                   <span>{ctaLabel}</span>

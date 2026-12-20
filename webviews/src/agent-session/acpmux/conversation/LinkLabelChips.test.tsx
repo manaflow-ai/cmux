@@ -20,7 +20,11 @@ test("a file link labelled with its own URL is one chip with the file's name", (
 });
 
 test("a file link labelled with its path, in code or not, is one chip with the file's name", () => {
-  for (const label of ["/Users/me/outputs/lab/a.html", "`/Users/me/outputs/lab/a.html`"]) {
+  for (const label of [
+    "/Users/me/outputs/lab/a.html",
+    "`/Users/me/outputs/lab/a.html`",
+    "``/Users/me/outputs/lab/a.html``",
+  ]) {
     expect(chips(`[${label}](/Users/me/outputs/lab/a.html)`)).toBe(1);
     expect(labels(`[${label}](/Users/me/outputs/lab/a.html)`)).toEqual(["a.html"]);
   }
@@ -83,7 +87,10 @@ test("an image's fallback link draws a path in its alt text as text", () => {
   seedLinkStore({ paths: { "outputs/p.png": { place: "root", folder: false } }, policy: { remoteImages: "never" } });
   setChipHost(async () => ({}));
   try {
-    expect(html("See ![`outputs/p.png`](https://example.com/image.png) here.")).not.toContain("is-path");
+    const rendered = html("See ![`outputs/p.png`](https://example.com/image.png) here.");
+    expect(rendered).not.toContain("is-path");
+    expect(rendered).not.toContain("\uE000");
+    expect(html("![`outputs/p.png`](data:image/png;base64,iVBORw0KGgo=)")).toContain('alt="`outputs/p.png`"');
   } finally {
     setChipHost(undefined);
     resetLinkStore();

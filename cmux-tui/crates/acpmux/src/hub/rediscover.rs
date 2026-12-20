@@ -25,6 +25,10 @@ impl Hub {
         if crate::harness_fixture::active().is_some() {
             return;
         }
+        #[cfg(unix)]
+        if harness == Some(crate::config::CMUX_MODELS_PROFILE) || preset.is_some() {
+            self.retry_chief_model().await;
+        }
         let missing = |cfg: &Config| {
             let head = harness
                 .map(str::to_owned)
