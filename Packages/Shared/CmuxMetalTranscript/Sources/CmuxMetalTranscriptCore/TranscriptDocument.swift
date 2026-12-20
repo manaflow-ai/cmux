@@ -58,8 +58,9 @@ public final class TranscriptDocument {
     /// Appends items (a new turn): O(their size).
     public func append(_ newItems: [TranscriptItem]) {
         for item in newItems {
+            // The previous item's last block stays its item's last (a prompt bubble's or a card's bottom edge);
+            // it is laid out again only for what now follows it.
             if let last = blocks.indices.last {
-                blocks[last].flags.remove(.lastInItem)
                 markStale(last)
                 heights.set(last, estimate(last))
             }
