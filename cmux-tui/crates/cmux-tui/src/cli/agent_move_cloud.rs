@@ -526,7 +526,7 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
     // "cloud"`): a hold, the fleet pause or the plan caps refuse it here, before the app moves.
     let mut placed = Vec::with_capacity(routes.len());
     for route in &routes {
-        let answer = broker(route);
+        let answer = broker(global, route);
         if let Some(refusal) = answer.as_ref().and_then(broker_refusal) {
             return Some(fail(global, &refusal));
         }
@@ -604,18 +604,32 @@ pub(super) fn broker_params(route: &Route) -> Option<Value> {
 /// The daemon's placement of a move to Cloud (acpmux `placement/move_place.rs`). `None`: not a
 /// move to Cloud, no daemon answered, or an older one that does not know the ask (no `to` in its
 /// answer); the move keeps its own pick, as before.
-fn broker(route: &Route) -> Option<Value> {
+fn broker(global: &GlobalArgs, route: &Route) -> Option<Value> {
     let params = broker_params(route)?;
-    let answer = place_request(params)?;
+    let answer = place_request(global, params)?;
     (answer.get("to").and_then(Value::as_str) == Some("cloud")).then_some(answer)
 }
 
 #[cfg(unix)]
-fn place_request(params: Value) -> Option<Value> {
-    crate::acp::configure_home();
+fn place_request(global: &GlobalArgs, params: Value) -> Option<Value> {
+    // Only the app that supplied the tabs may place their move.
+    // Older apps without a broker retain the no-placement fallback,
+    // but never ask a different daemon about the selected machine.
+    let selected =
+        global.app_socket.is_some() || global.socket.is_some() || global.session.is_some();
+    let socket = if selected {
+        Some(super::agents::chat::required_app_acpmux(global).ok()?)
+    } else {
+        crate::acp::configure_home();
+        None
+    };
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
     runtime.block_on(async {
-        let client = acpmux::deliver::connect().await.ok()?;
+        let client = if let Some(path) = socket {
+            acpmux::client::Client::connect(&path).await.ok()?
+        } else {
+            acpmux::deliver::connect().await.ok()?
+        };
         let asked = client.request("_acpmux/place", params);
         // timeout: bound the local placement RPC so a missing daemon preserves the move fallback.
         tokio::time::timeout(Duration::from_secs(10), asked).await.ok()?.ok()
@@ -623,7 +637,7 @@ fn place_request(params: Value) -> Option<Value> {
 }
 
 #[cfg(not(unix))]
-fn place_request(_params: Value) -> Option<Value> {
+fn place_request(_global: &GlobalArgs, _params: Value) -> Option<Value> {
     None
 }
 

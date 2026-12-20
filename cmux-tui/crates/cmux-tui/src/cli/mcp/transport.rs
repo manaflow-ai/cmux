@@ -561,6 +561,18 @@ pub(super) fn with_caller_identity(
     if !opens {
         return params;
     }
+    if env("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|socket| !socket.is_empty()) {
+        // A Chief MCP launch may inherit a different app's terminal
+        // variables. Only the caller's session can select its workspace.
+        fields.remove("terminal");
+        fields.remove("workspace");
+        if let Some(workspace) =
+            env(acpmux::config::chief_builtins::BROWSER_WORKSPACE).filter(|id| !id.is_empty())
+        {
+            fields.insert("workspace".into(), Value::String(workspace));
+        }
+        return params;
+    }
     for (key, name) in [("terminal", "CMUX_TUI_TERMINAL_ID"), ("workspace", "CMUX_WORKSPACE_ID")] {
         if let Some(value) = env(name).filter(|id| !id.is_empty()) {
             fields.insert(key.into(), Value::String(value));

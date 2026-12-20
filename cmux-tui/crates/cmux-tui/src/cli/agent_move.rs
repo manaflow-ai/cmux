@@ -283,12 +283,18 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     // A shell launched by Chief has no MCP argv carrier. Its verified
     // home link still selects the API, account and app daemon together.
     // For this verb --machine names the destination, never the source.
+    let mut machine_mux = None;
     if global.app_socket.is_none()
         && global.socket.is_none()
         && global.session.is_none()
         && let Some(app) =
             acpmux::config::chief_builtins::cloud::App::from_env(|k| std::env::var(k).ok())
     {
+        if app.machine_only(|key| std::env::var(key).ok()) {
+            machine_mux = std::env::var_os("ACPMUX_SOCKET")
+                .map(std::path::PathBuf::from)
+                .filter(|socket| socket.is_absolute());
+        }
         global.app_socket = Some(app.control);
     }
     let own = own_session_from_env();
@@ -302,6 +308,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         if global.app_socket.as_ref().is_none_or(|socket| socket.as_os_str().is_empty()) {
             return Some(usage(verb, &global, "--require-app-socket requires --app-socket"));
         }
+        machine_mux = None;
         words = rest;
     }
     if command.first().is_some_and(|scope| scope == "chat") {
@@ -339,7 +346,10 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     // can switch while the snapshot or a confirmation is outstanding.
     let selected =
         global.app_socket.is_some() || global.socket.is_some() || global.session.is_some();
-    if selected {
+    // A headless Chief has no app to query. Only moves that use
+    // acpmux alone can keep that machine's already-bound socket.
+    let bound = machine_mux.filter(|_| !super::agent_move_cloud::needs_facts(ask.target, ask.from));
+    if selected && bound.is_none() {
         global = match super::agent_move_v2::pin_source(&global) {
             Ok(source) => source,
             Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
@@ -364,7 +374,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let mut command = Command::new(executable);
     command.arg0("cmux");
-    let socket = if selected {
+    let socket = if bound.is_some() {
+        bound
+    } else if selected {
         match super::agents::chat::required_app_acpmux(&global) {
             Ok(path) => Some(path),
             Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),

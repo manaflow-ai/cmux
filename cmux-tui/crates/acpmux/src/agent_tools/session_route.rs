@@ -205,6 +205,7 @@ impl AgentTools {
                     }),
                 );
                 if server.name == CMUX_SERVER {
+                    crate::config::chief_builtins::bind_workspace(&mut server.env, session_env);
                     pin_chief_mcp(&mut server.args, &mut server.env);
                 }
             }

@@ -268,6 +268,23 @@ pub(crate) fn relay_home(required: bool) -> Result<Option<PathBuf>, String> {
 pub(crate) const APP_ROUTE: &str = "ACPMUX_INTERNAL_CHIEF_APP_ROUTE";
 pub(crate) const COMPACTOR: &str = "ACPMUX_INTERNAL_CHIEF_COMPACTOR";
 
+/// The browser workspace is per agent. A launcher terminal is never
+/// the subagent's terminal. Use an explicit empty value for stdio
+/// launchers that would otherwise inherit a workspace from the shell.
+pub const BROWSER_WORKSPACE: &str = "CMUX_CHIEF_BROWSER_WORKSPACE";
+
+pub(crate) fn bind_workspace(env: &mut Vec<(String, String)>, session: &BTreeMap<String, String>) {
+    env.retain(|(k, _)| {
+        !matches!(k.as_str(), "CMUX_WORKSPACE_ID" | "CMUX_TUI_TERMINAL_ID" | BROWSER_WORKSPACE)
+    });
+    let workspace =
+        session.get("CMUX_WORKSPACE_ID").filter(|id| crate::session_env::is_workspace_id(id));
+    if let Some(id) = workspace {
+        env.push(("CMUX_WORKSPACE_ID".into(), id.clone()));
+    }
+    env.push((BROWSER_WORKSPACE.into(), workspace.cloned().unwrap_or_default()));
+}
+
 /// Only the built-in cmux server gets the complete app route. Its stdio
 /// launcher may discard everything outside the server's own env.
 pub(crate) const ROUTE_KEYS: &[&str] = &[

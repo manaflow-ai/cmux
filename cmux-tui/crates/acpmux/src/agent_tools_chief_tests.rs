@@ -334,3 +334,43 @@ fn a_chief_route_reaches_a_hosted_only_server_after_a_cloud_daemon_restart() {
         assert_eq!(env.get(key), route.get(key), "{key}");
     }
 }
+
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn a_chief_route_gives_the_browser_its_subagents_workspace() {
+    use std::path::Path;
+    let workspace = "39CD8983-228F-4E0F-9121-1658180FABC9";
+    let mut server = super::super::cmux_server(
+        Path::new("/tools/override/cmux"),
+        false,
+        Path::new("/a/settings.json"),
+    );
+    server.env.push(("CMUX_WORKSPACE_ID".into(), "old".into()));
+    server.env.push(("CMUX_TUI_TERMINAL_ID".into(), "old".into()));
+    let tools = super::super::AgentTools {
+        servers: vec![server],
+        cmux_for_agents: true,
+        ..Default::default()
+    };
+    let mut env = std::collections::BTreeMap::from([
+        (crate::config::chief_builtins::APP_ROUTE.to_owned(), "1".to_owned()),
+        ("CMUX_CHIEF_OWNER_SOCKET".to_owned(), "/a/optchat/owner.sock".to_owned()),
+        ("CMUX_CHIEF_HOME".to_owned(), "/a".to_owned()),
+        ("CMUX_SOCKET_PATH".to_owned(), "/a/state/app.sock".to_owned()),
+    ]);
+    for expected in [None, Some(workspace)] {
+        if let Some(value) = expected {
+            env.insert("CMUX_WORKSPACE_ID".into(), value.into());
+        }
+        let scoped = tools.clone().scoped(&env);
+        let vars = &scoped.servers[0].env;
+        assert_eq!(
+            vars.iter()
+                .filter(|(key, _)| key == "CMUX_WORKSPACE_ID")
+                .map(|(_, v)| v.as_str())
+                .collect::<Vec<_>>(),
+            expected.into_iter().collect::<Vec<_>>()
+        );
+        assert!(vars.iter().all(|(key, _)| key != "CMUX_TUI_TERMINAL_ID"));
+    }
+}

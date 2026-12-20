@@ -56,7 +56,7 @@ impl App {
     /// A headless Chief box has just the owner's daemon. The
     /// stand-in control path keeps the CLI from finding another app.
     /// Only this exact route may use machine-bound hosted tools.
-    pub(crate) fn machine_only(&self, get: impl Fn(&str) -> Option<String>) -> bool {
+    pub fn machine_only(&self, get: impl Fn(&str) -> Option<String>) -> bool {
         let Some(owner) = get("CMUX_CHIEF_OWNER_SOCKET") else {
             return false;
         };

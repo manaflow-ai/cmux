@@ -607,6 +607,15 @@ fn a_pinned_move_missing_named_socket_never_touches_ambient_agents() {
 
 #[test]
 fn a_pinned_move_keeps_the_app_that_listed_the_cloud_tabs() {
+    check_snapshot_move(false);
+}
+
+#[test]
+fn a_pinned_move_uses_the_selected_apps_placement_for_outbound_cloud() {
+    check_snapshot_move(true);
+}
+
+fn check_snapshot_move(outbound: bool) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     let first = home.join("one.sock");
@@ -614,8 +623,43 @@ fn a_pinned_move_keeps_the_app_that_listed_the_cloud_tabs() {
     let control = home.join("control");
     std::os::unix::fs::symlink(&first, &control).unwrap();
     let mut servers = Vec::new();
-    let moved = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let moved = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(outbound));
+    let agent = home.join("owner-acp.sock");
+    let other_agent = home.join("ambient-acp.sock");
+    let unselected = UnixListener::bind(&other_agent).unwrap();
+    unselected.set_nonblocking(true).unwrap();
+    let owner = UnixListener::bind(&agent).unwrap();
+    owner.set_nonblocking(true).unwrap();
+    let (release, done) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        loop {
+            if let Ok((mut stream, _)) = owner.accept() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let q: Value = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let result = if q["method"] == "_acpmux/place" {
+                        assert_eq!(q["params"]["machine"], "dev");
+                        json!({"to":"cloud","go":false,"why":"selected machine paused"})
+                    } else {
+                        json!({"protocolVersion":1})
+                    };
+                    if let Some(id) = q.get("id") {
+                        let reply = json!({"jsonrpc":"2.0","id":id,"result":result});
+                        if writeln!(stream, "{reply}").is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            if done.recv_timeout(std::time::Duration::from_millis(10)).is_ok() {
+                return;
+            }
+        }
+    });
     for endpoint in [&first, &other] {
+        let agent = agent.clone();
         let listener = UnixListener::bind(endpoint).unwrap();
         listener.set_nonblocking(true).unwrap();
         let (stop, exit) = std::sync::mpsc::channel();
@@ -635,6 +679,7 @@ fn a_pinned_move_keeps_the_app_that_listed_the_cloud_tabs() {
                         let action = q["params"]["action"].as_str().unwrap_or(method);
                         calls.push(action.to_owned());
                         let result = match method {
+                            "agent.acpmux" => json!({"socket_path":agent}),
                             "snapshot.get" => {
                                 if fs::read_link(&link).unwrap() != peer {
                                     fs::remove_file(&link).unwrap();
@@ -669,15 +714,38 @@ fn a_pinned_move_keeps_the_app_that_listed_the_cloud_tabs() {
         });
         servers.push((stop, serve));
     }
+    // An ambient daemon must never get even a hello. Drop incoming
+    // connections so an incorrect fallback fails immediately.
+    let (stop_other, stopped) = std::sync::mpsc::channel();
+    let other_worker = std::thread::spawn(move || {
+        let mut touched = false;
+        loop {
+            if unselected.accept().is_ok() {
+                touched = true;
+            }
+            if stopped.recv_timeout(std::time::Duration::from_millis(10)).is_ok() {
+                return touched;
+            }
+        }
+    });
     let output = Command::new(bin())
         .env_clear()
         .env("HOME", home)
         .env("PATH", "/usr/bin:/bin")
+        .env("ACPMUX_SOCKET", &other_agent)
         .arg("--app-socket")
         .arg(&control)
-        .args(["--json", "move", "--all-idle", "--to", "here", "--yes"])
+        .args(if outbound {
+            ["--json", "move", "owned", "--to", "cloud:dev", "--dry-run"]
+        } else {
+            ["--json", "move", "--all-idle", "--to", "here", "--yes"]
+        })
         .output()
         .unwrap();
+    release.send(()).unwrap();
+    worker.join().unwrap();
+    stop_other.send(()).unwrap();
+    let touched = other_worker.join().unwrap();
     let peers: Vec<_> = servers
         .into_iter()
         .map(|(stop, serve)| {
@@ -687,6 +755,72 @@ fn a_pinned_move_keeps_the_app_that_listed_the_cloud_tabs() {
         .collect();
     assert_eq!(fs::read_link(control).unwrap(), other);
     assert!(peers[1].is_empty(), "other app contacted: {peers:?} {output:?}");
-    assert!(output.status.success(), "{output:?} {peers:?}");
-    assert_eq!(peers[0].iter().filter(|c| *c == "cloud bring-back").count(), 1, "{peers:?}");
+    assert!(!touched, "ambient placement daemon contacted: {output:?} {peers:?}");
+    if outbound {
+        assert!(!output.status.success(), "{output:?} {peers:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("selected machine paused"),
+            "{output:?} {peers:?}"
+        );
+        assert!(peers[0].iter().any(|v| v == "agent.acpmux"));
+    } else {
+        assert!(output.status.success(), "{output:?} {peers:?}");
+        assert_eq!(peers[0].iter().filter(|c| *c == "cloud bring-back").count(), 1, "{peers:?}");
+    }
+}
+
+#[test]
+fn a_headless_chief_keeps_its_bound_mux_for_acp_only_moves() {
+    let daemon = machine("move-no-app");
+    let id = chat(&daemon, None);
+    let home = daemon.dir.join("home");
+    let sentinel = home.join("optchat/no-app.sock");
+    let invoke = |headless: bool, explicit: bool, words: &[&str]| {
+        let mut cmd = cmux_with_home(&daemon, None);
+        for key in ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET", "CMUX_APP_DAEMON_SOCKET"] {
+            cmd.env(key, &daemon.socket);
+        }
+        cmd.env("CMUX_CHIEF_HOME", &home)
+            .env("CMUX_SOCKET_PATH", &sentinel)
+            .env_remove("CMUX_CHIEF_OWNER_SOCKET")
+            .env_remove("CMUX_CHIEF_APP_SOCKET");
+        if headless {
+            cmd.env("CMUX_CHIEF_OWNER_SOCKET", &daemon.socket);
+        }
+        if explicit {
+            cmd.arg("--app-socket").arg(&sentinel);
+        }
+        cmd.arg("--json").args(["chat", "move", &id]).args(words).arg("--dry-run").output().unwrap()
+    };
+    for words in [&["--to", "auto"][..], &["--from", "missing-peer", "--to", "here"][..]] {
+        let ordinary = invoke(false, false, words);
+        let scoped = invoke(true, false, words);
+        let refusal = invoke(true, true, words);
+        let describe = |s: &Output| {
+            format!("{}{}", String::from_utf8_lossy(&s.stdout), String::from_utf8_lossy(&s.stderr))
+        };
+        let baseline = describe(&ordinary);
+        let bound = describe(&scoped);
+        assert!(!baseline.contains("socket.no_app"), "{baseline}");
+        assert!(!bound.contains("socket.no_app"), "{words:?} ordinary {baseline} headless {bound}");
+        assert_eq!(ordinary.status.code(), scoped.status.code(), "{baseline} {bound}");
+        let json = |o: &Output| {
+            serde_json::from_slice::<Value>(&o.stderr)
+                .or_else(|_| serde_json::from_slice(&o.stdout))
+                .unwrap_or_else(|_| panic!("{}", describe(o)))
+        };
+        let expected = json(&ordinary);
+        let actual = json(&scoped);
+        assert_eq!(expected["code"], "acpmux.failed", "{baseline}");
+        assert_eq!(actual["code"], expected["code"], "{baseline} {bound}");
+        assert_eq!(
+            actual["details"]["answer"], expected["details"]["answer"],
+            "{baseline} {bound}"
+        );
+        assert!(bound.contains(&id), "{bound}");
+        assert!(
+            !refusal.status.success() && describe(&refusal).contains("socket.no_app"),
+            "{refusal:?}"
+        );
+    }
 }

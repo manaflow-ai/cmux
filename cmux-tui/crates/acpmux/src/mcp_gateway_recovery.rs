@@ -30,9 +30,15 @@ pub(crate) fn server_env(
     inherited: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
     own: &[(String, String)],
 ) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let chief =
+        own.iter().any(|(key, value)| key == "CMUX_CHIEF_OWNER_SOCKET" && !value.is_empty());
     let mut env: Vec<_> = inherited
         .into_iter()
         .filter(|(key, _)| key != "CMUX_CHIEF_OWNER_SOCKET" && key != "CMUX_CHIEF_HOME")
+        .filter(|(key, _)| {
+            key != crate::config::chief_builtins::BROWSER_WORKSPACE
+                && (!chief || (key != "CMUX_WORKSPACE_ID" && key != "CMUX_TUI_TERMINAL_ID"))
+        })
         .filter(|(key, _)| !DAEMON_ONLY_SERVER_ENV.iter().any(|only| key == *only))
         .filter(|(key, _)| !own.iter().any(|(k, _)| key == k.as_str()))
         .collect();
@@ -64,6 +70,13 @@ pub(super) fn restore_chief(
     if launch.env.iter().any(|(k, v)| k == "CMUX_CHIEF_OWNER_SOCKET" && !v.is_empty())
         && launch.env.iter().any(|(k, v)| k == "CMUX_CHIEF_HOME" && !v.is_empty())
     {
+        // A gateway from an earlier build can already carry the app
+        // sockets and still lack the subagent's workspace.
+        if !meta.remote_origin {
+            let before = launch.env.clone();
+            crate::config::chief_builtins::bind_workspace(&mut launch.env, &meta.session_env);
+            return Ok(launch.env != before);
+        }
         return Ok(false);
     }
     let Some(route) = crate::config::chief_builtins::kept_route(
@@ -75,6 +88,7 @@ pub(super) fn restore_chief(
         return Ok(false);
     };
     bind_chief(launch, &route, home, socket)?;
+    crate::config::chief_builtins::bind_workspace(&mut launch.env, &meta.session_env);
     Ok(true)
 }
 
@@ -447,6 +461,34 @@ mod tests {
         get(Some("unavailable"));
         let normal = super::server_env(ambient(), &[]);
         assert_eq!(normal.len(), LAUNCHER_KEYS.len());
+    }
+
+    #[test]
+    fn a_chief_route_never_reuses_the_gateway_launchers_terminal_or_workspace() {
+        let mut route = vec![
+            ("CMUX_CHIEF_OWNER_SOCKET".into(), "/owned/optchat/owner.sock".into()),
+            ("CMUX_CHIEF_HOME".into(), "/owned".into()),
+            ("CMUX_SOCKET_PATH".into(), "/owned/state/app.sock".into()),
+        ];
+        let ambient = || {
+            ["CMUX_WORKSPACE_ID", "CMUX_TUI_TERMINAL_ID"]
+                .into_iter()
+                .map(|name| (name.into(), "other".into()))
+        };
+        for expected in [None, Some("39CD8983-228F-4E0F-9121-1658180FABC9")] {
+            if let Some(value) = expected {
+                route.push(("CMUX_WORKSPACE_ID".into(), value.into()));
+            }
+            let env = super::server_env(ambient(), &route);
+            assert_eq!(
+                env.iter()
+                    .find(|(key, _)| key == "CMUX_WORKSPACE_ID")
+                    .and_then(|(_, v)| v.to_str()),
+                expected
+            );
+            assert!(!env.iter().any(|(k, _)| k == "CMUX_TUI_TERMINAL_ID"));
+        }
+        assert_eq!(super::server_env(ambient(), &[]).len(), 2);
     }
 
     #[test]
