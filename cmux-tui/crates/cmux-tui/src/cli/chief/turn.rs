@@ -157,8 +157,10 @@ impl TurnWatch {
                 for message in messages {
                     self.keep_reply(message);
                 }
-                if self.read && typing.contains(&chief) {
-                    self.working = true;
+                // An explicit reply can arrive before the cursor catches
+                // up. Active typing still owns the rest of that answer.
+                if self.typing {
+                    self.working |= self.read || self.answered;
                 } else if self.answered {
                     self.answered_turn_ended();
                 } else if self.read && !self.replies.is_empty() {

@@ -1038,3 +1038,24 @@ fn a_gap_after_the_direct_reply_cannot_reopen_a_mixed_pending_receipt() {
     assert!(watch.done);
     assert_eq!(watch.replies, [mine]);
 }
+
+#[test]
+fn a_named_reply_during_a_gap_waits_for_typing_even_with_a_lagging_cursor() {
+    use cmux_conversation::agent_sender::AgentSender;
+    let agent = AgentSender::new("Basil", Some("question"), None).unwrap();
+    let mut watch = TurnWatch::new(10).answering("m0", true, Some(&agent));
+    let mut first = message(11, "agent_mux", "partial", "turn:optchat:10");
+    first["answers"] = json!(["m0"]);
+    watch.on(&UiEvent::Snapshot {
+        summary: json!({"read_cursors":{"agent_mux":9}}),
+        messages: vec![first.clone()],
+        typing: vec!["agent_mux".to_owned()],
+    });
+    assert!(!watch.done);
+    let mut last = message(12, "agent_mux", "ready", "turn:optchat:11");
+    last["answers"] = json!(["m0"]);
+    watch.on(&UiEvent::Message(last.clone()));
+    watch.on(&typing(false));
+    assert!(watch.done);
+    assert_eq!(watch.replies, [first, last]);
+}

@@ -672,6 +672,15 @@ fn send(session: &mut Session, request: &Request, json: bool) -> Outcome {
     if body.trim().is_empty() && request.attach.is_empty() {
         return Err((2, text().needs_text.into()));
     }
+    // An agent's `cmux chief send` is that agent's message, not the owner's:
+    // under acpmux and in any coding agent's terminal (`caller.rs`).
+    session.sender =
+        super::caller::current(request.sender_name.as_deref(), request.class.as_deref(), None);
+    // Cloud currently drops answers and answers_pending. A named
+    // waiter cannot safely guess which Home reply it may read.
+    if request.wait && session.sender.is_some() && session.client.owner == backend::Owner::Cloud {
+        return Err((2, text().cloud_agent_wait.into()));
+    }
     let mut reply_to = match &request.reply_to {
         Some(word) => {
             let (parent, part) = resolve(session, word)?;
@@ -701,10 +710,6 @@ fn send(session: &mut Session, request: &Request, json: bool) -> Outcome {
     if !body.trim().is_empty() {
         parts.push(json!({"type": "text", "text": body}));
     }
-    // An agent's `cmux chief send` is that agent's message, not the owner's:
-    // under acpmux and in any coding agent's terminal (`caller.rs`).
-    session.sender =
-        super::caller::current(request.sender_name.as_deref(), request.class.as_deref(), None);
     if let Some(when) = &request.at {
         return super::scheduled::schedule(
             session,
