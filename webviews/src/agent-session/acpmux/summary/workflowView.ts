@@ -262,24 +262,46 @@ export function attributeCommands(
   const byAgent = new Map<string, BackgroundCommand[]>();
   const byWorkflow = new Map<string, BackgroundCommand[]>();
   const own: BackgroundCommand[] = [];
-  const add = (map: Map<string, BackgroundCommand[]>, key: string, command: BackgroundCommand) =>
-    map.set(key, [...(map.get(key) ?? []), command]);
+  if (commands.length === 0) return { own, workflows: { byAgent, byWorkflow } };
+  if (workflows.length === 0) return { own: [...commands], workflows: { byAgent, byWorkflow } };
+
+  const workflowById = new Map<string, { workflow: WorkflowSummary; agentsByAgentId: Map<string, WorkflowAgent> }>();
+  const firstByAgentId = new Map<string, { workflow: WorkflowSummary; agent: WorkflowAgent }>();
+  for (const workflow of workflows) {
+    const agentsByAgentId = new Map<string, WorkflowAgent>();
+    for (const agent of workflow.agents) {
+      if (agent.agentId === undefined) continue;
+      if (!agentsByAgentId.has(agent.agentId)) agentsByAgentId.set(agent.agentId, agent);
+      if (!firstByAgentId.has(agent.agentId)) firstByAgentId.set(agent.agentId, { workflow, agent });
+    }
+    if (!workflowById.has(workflow.id)) workflowById.set(workflow.id, { workflow, agentsByAgentId });
+  }
+
+  const add = (map: Map<string, BackgroundCommand[]>, key: string, command: BackgroundCommand) => {
+    const list = map.get(key);
+    if (list) list.push(command);
+    else map.set(key, [command]);
+  };
   for (const command of commands) {
-    const workflow = workflows.find(
-      (each) =>
-        (command.subagent !== undefined && each.id === command.subagent) ||
-        (command.workflowAgent !== undefined &&
-          (command.subagent === undefined || command.subagent === each.id) &&
-          each.agents.some((agent) => agent.agentId === command.workflowAgent)),
-    );
+    let workflow: WorkflowSummary | undefined;
+    let agent: WorkflowAgent | undefined;
+    if (command.subagent !== undefined) {
+      const entry = workflowById.get(command.subagent);
+      if (entry) {
+        workflow = entry.workflow;
+        if (command.workflowAgent !== undefined) agent = entry.agentsByAgentId.get(command.workflowAgent);
+      }
+    } else if (command.workflowAgent !== undefined) {
+      const entry = firstByAgentId.get(command.workflowAgent);
+      if (entry) {
+        workflow = entry.workflow;
+        agent = entry.agent;
+      }
+    }
     if (!workflow) {
       own.push(command);
       continue;
     }
-    const agent =
-      command.workflowAgent !== undefined
-        ? workflow.agents.find((each) => each.agentId === command.workflowAgent)
-        : undefined;
     if (agent) add(byAgent, agent.id, command);
     else add(byWorkflow, workflow.id, command);
   }

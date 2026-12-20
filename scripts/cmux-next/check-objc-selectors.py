@@ -42,7 +42,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
+import threading
 import re
 import sys
 from collections import defaultdict
@@ -260,25 +262,113 @@ def parse_args(clean: str, open_index: int) -> tuple[int, list[str]]:
 _SCAN_TOK = re.compile(
     r"[{}]|\bsuper\s*\.\s*([A-Za-z_]\w*)|\b(?:func|var|let)\s+`?([A-Za-z_]\w*)`?"
 )
+_SCAN_TOK_NO_SUPER = re.compile(r"[{}]|\b(?:func|var|let)\s+`?([A-Za-z_]\w*)`?")
+_BRACE_TOK = re.compile(r"[{}]")
 _SETTER_OP = re.compile(r"(?:[-+*/%|&^]|<<|>>)?=(?!=)")
 _SUPER_CLEANUP = re.compile(r"@\w+(\([^)]*\))?|<.*")
+_DECL_OR_ALIAS_KW_B = (b"class", b"extension", b"struct", b"enum", b"actor", b"protocol", b"typealias")
 
 
-def scan_file(path: Path, root: Path, types: dict[str, list[TypeInfo]], calls: list[SuperCall]) -> None:
-    text = path.read_text(encoding="utf-8", errors="replace")
+def _module_from_rel(rel_str: str) -> str:
+    parts = rel_str.split("/")
+    try:
+        return parts[parts.index("Sources") + 1]
+    except (ValueError, IndexError):
+        return parts[0]
+
+
+def scan_file(
+    path: Path,
+    root: Path,
+    types: dict[str, list[TypeInfo]],
+    calls: list[SuperCall],
+    *,
+    rel_str: str | None = None,
+    type_aliases: dict[str, str] | None = None,
+) -> None:
+    with open(path, "rb") as handle:
+        raw_b = handle.read()
+    if not any(kw in raw_b for kw in _DECL_OR_ALIAS_KW_B):
+        return
+    text = raw_b.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
     clean = blank_comments_and_strings(text)
+    aliases_out = TYPE_ALIASES if type_aliases is None else type_aliases
     if "typealias" in clean:
         for m in TYPEALIAS.finditer(clean):
-            TYPE_ALIASES[m.group(1)] = m.group(2).split(".")[-1]
+            aliases_out[m.group(1)] = m.group(2).split(".")[-1]
     decl_at = {m.end() - 1: m for m in DECL.finditer(clean)}
     if not decl_at:
         return
-    module = module_of(path, root)
+    if rel_str is None:
+        rel_str = path.relative_to(root).as_posix()
+    module = _module_from_rel(rel_str)
+    n = len(clean)
+    if "super" not in clean:
+        # Fast path when no `super` appears: skip var/let/func tokens inside method/closure braces via _BRACE_TOK,
+        # while still honoring any nested type declared inside a local block via decl_at.
+        stack: list[TypeInfo] = []
+        local_depths: list[int] = []
+        local_depth = 0
+        pos = 0
+        brace_search = _BRACE_TOK.search
+        tok_search = _SCAN_TOK_NO_SUPER.search
+        while pos < n:
+            if local_depth > 0:
+                bm = brace_search(clean, pos)
+                if bm is None:
+                    break
+                at = bm.start()
+                if clean[at] == "{":
+                    m = decl_at.get(at)
+                    if m:
+                        kind, name = m.group(1), m.group(2).split(".")[-1]
+                        info = TypeInfo(name, kind, module)
+                        if m.group(4):
+                            info.supers = [_SUPER_CLEANUP.sub("", s).strip().split(".")[-1]
+                                           for s in m.group(4)[1:].split(",") if s.strip()]
+                        types[name].append(info)
+                        stack.append(info)
+                        local_depths.append(local_depth)
+                        local_depth = 0
+                    else:
+                        local_depth += 1
+                else:
+                    local_depth -= 1
+                pos = at + 1
+                continue
+            tok = tok_search(clean, pos)
+            if tok is None:
+                break
+            at = tok.start()
+            ch = clean[at]
+            if ch == "{":
+                m = decl_at.get(at)
+                if m:
+                    kind, name = m.group(1), m.group(2).split(".")[-1]
+                    info = TypeInfo(name, kind, module)
+                    if m.group(4):
+                        info.supers = [_SUPER_CLEANUP.sub("", s).strip().split(".")[-1]
+                                       for s in m.group(4)[1:].split(",") if s.strip()]
+                    types[name].append(info)
+                    stack.append(info)
+                    local_depths.append(0)
+                else:
+                    local_depth = 1
+            elif ch == "}":
+                if stack:
+                    stack.pop()
+                    local_depth = local_depths.pop()
+            elif stack:
+                if not STATIC_BEFORE.search(clean, clean.rfind("\n", 0, at) + 1, at):
+                    stack[-1].members.add(tok.group(1))
+            pos = tok.end()
+        return
+
     raw_lines: list[str] | None = None
     clean_lines: list[str] | None = None
-    rel_path: str | None = None
-    stack: list[TypeInfo | None] = []
-    n = len(clean)
+    stack_full: list[TypeInfo | None] = []
     for tok in _SCAN_TOK.finditer(clean):
         pos = tok.start()
         ch = clean[pos]
@@ -291,15 +381,15 @@ def scan_file(path: Path, root: Path, types: dict[str, list[TypeInfo]], calls: l
                     info.supers = [_SUPER_CLEANUP.sub("", s).strip().split(".")[-1]
                                    for s in m.group(4)[1:].split(",") if s.strip()]
                 types[name].append(info)
-                stack.append(info)
+                stack_full.append(info)
             else:
-                stack.append(None)
+                stack_full.append(None)
         elif ch == "}":
-            if stack:
-                stack.pop()
+            if stack_full:
+                stack_full.pop()
         elif tok.group(1) is not None:
             member = tok.group(1)
-            owner = next((t for t in reversed(stack) if t is not None), None)
+            owner = next((t for t in reversed(stack_full) if t is not None), None)
             if owner and owner.kind in ("class", "extension") and member not in SKIP_MEMBERS:
                 j = tok.end()
                 while j < n and clean[j] in " \t":
@@ -315,15 +405,14 @@ def scan_file(path: Path, root: Path, types: dict[str, list[TypeInfo]], calls: l
                 if raw_lines is None:
                     raw_lines = text.split("\n")
                     clean_lines = clean.split("\n")
-                    rel_path = str(path.relative_to(root))
                 calls.append(SuperCall(
-                    rel_path, at, owner.name, module, member, kind, args, labels,
+                    rel_str, at, owner.name, module, member, kind, args, labels,
                     raw_lines[at - 1], raw_lines[max(0, at - 4):at - 1],
                     clean_lines[max(0, at - 4):at]))
-        elif stack and stack[-1] is not None:
+        elif stack_full and stack_full[-1] is not None:
             # members of the innermost type (top level of its body only)
-            if not STATIC_BEFORE.search(clean[clean.rfind("\n", 0, pos) + 1:pos]):
-                stack[-1].members.add(tok.group(2))
+            if not STATIC_BEFORE.search(clean, clean.rfind("\n", 0, pos) + 1, pos):
+                stack_full[-1].members.add(tok.group(2))
 
 
 # MARK: - Resolution
@@ -515,6 +604,18 @@ def merge_answers(table: dict, table_path: Path, needed: set[str], answers: dict
 # MARK: - Main
 
 
+def _scan_chunk(
+    task: tuple[list[tuple[Path, str]], Path],
+) -> tuple[dict[str, str], dict[str, list[TypeInfo]], list[SuperCall]]:
+    items, root = task
+    local_aliases: dict[str, str] = {}
+    local_types: dict[str, list[TypeInfo]] = defaultdict(list)
+    local_calls: list[SuperCall] = []
+    for path, rel in items:
+        scan_file(path, root, local_types, local_calls, rel_str=rel, type_aliases=local_aliases)
+    return local_aliases, dict(local_types), local_calls
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
@@ -531,11 +632,55 @@ def main() -> int:
     opts = parser.parse_args()
     root = opts.root.resolve()
 
+    root_str = str(root)
+    root_prefix = root_str.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    work: list[tuple[Path, str]] = []
+    for src_dir in opts.source or DEFAULT_SOURCES:
+        base = os.path.join(root_str, src_dir)
+        if not os.path.isdir(base):
+            continue
+        found_paths: list[str] = []
+        for dirpath, _, filenames in os.walk(base):
+            for fname in filenames:
+                if fname.endswith(".swift"):
+                    found_paths.append(os.path.join(dirpath, fname))
+        found_paths.sort(key=lambda p: p.split(os.sep))
+        for full in found_paths:
+            rel = (
+                full[prefix_len:].replace(os.sep, "/")
+                if full.startswith(root_prefix)
+                else Path(full).relative_to(root).as_posix()
+            )
+            work.append((Path(full), rel))
+
     types: dict[str, list[TypeInfo]] = defaultdict(list)
     calls: list[SuperCall] = []
-    for src in opts.source or DEFAULT_SOURCES:
-        for path in sorted((root / src).rglob("*.swift")):
-            scan_file(path, root, types, calls)
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_chunk", None) is _scan_chunk
+    ):
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(64, (len(work) + workers * 2 - 1) // (workers * 2))
+            chunks = [(work[i:i + chunk_size], root) for i in range(0, len(work), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for chunk_aliases, chunk_types, chunk_calls in pool.map(_scan_chunk, chunks):
+                    TYPE_ALIASES.update(chunk_aliases)
+                    for name, infos in chunk_types.items():
+                        types[name].extend(infos)
+                    calls.extend(chunk_calls)
+        except (OSError, ValueError):
+            for path, rel in work:
+                scan_file(path, root, types, calls, rel_str=rel)
+    else:
+        for path, rel in work:
+            scan_file(path, root, types, calls, rel_str=rel)
 
     table_path = root / TABLE
     table = json.loads(table_path.read_text()) if table_path.exists() else {"macos": [], "keys": {}}

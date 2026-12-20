@@ -30,6 +30,7 @@ type Exports = {
   gr_scan(ptr: number, len: number): number;
   gr_repo_name(id: number): number;
   gr_resolve(chat: number, number: number, upto: number): number;
+  gr_in_range(ptr: number, len: number, number: number): number;
   gr_export(): number;
   gr_import(ptr: number, len: number): void;
 };
@@ -240,6 +241,13 @@ export function resolveBare(chat: string | undefined, number: number, upto = LAS
   const id = chatId(chat);
   const repo = wasm!.gr_resolve(id, number, Math.min(upto, LAST));
   return repo ? repoName(repo - 1) : undefined;
+}
+
+/** Whether a bare `#n` is plausible for `repository` given the largest PR/issue number observed
+ *  for `repository` across chats (Rust `Store::in_repo_range_name`). */
+export function inRepoRange(repository: string, number: number): boolean {
+  instance();
+  return withUtf8(repository, (ptr, len) => wasm!.gr_in_range(ptr, len, number) !== 0);
 }
 
 /** Forgets everything (tests). */
