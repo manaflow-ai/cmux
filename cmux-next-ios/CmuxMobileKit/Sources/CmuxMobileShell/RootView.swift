@@ -388,6 +388,16 @@ public struct RootView: View {
             #else
             _ = (host, query)
             #endif
+        case .pairingHandoff:
+            guard auth.isSignedIn else {
+                log.info("ignored pairing handoff while signed out")
+                return
+            }
+            // The attach ticket is only a wake-up hint. The normal account
+            // discovery, Mac approval and authenticated LinkPairing handshake
+            // remain the sole path to a connection.
+            log.info("retrying authenticated pairing after handoff")
+            live?.pairingHandoffReceived()
         }
     }
 

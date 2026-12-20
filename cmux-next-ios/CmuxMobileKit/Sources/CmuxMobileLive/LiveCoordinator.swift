@@ -122,6 +122,9 @@ public final class LiveCoordinator {
         /// The Mac's refusal `error` (not "denied") said as a whole sentence for Connect your Mac.
         /// `LinkPairing.refusalText` is a fragment that follows "Pairing failed: ".
         public static func failure(_ error: LinkError) -> MacAccess {
+            if let availability = error.pairingAvailabilitySentence {
+                return .failed(availability, canRetry: false)
+            }
             // Asking again re-asks the Mac's Allow prompt, so the person asks when they are at the Mac.
             switch error.code {
             case "timeout":
@@ -1220,6 +1223,24 @@ public final class LiveCoordinator {
         showingMacs = macIDs
         applyLinks()
         askAgainOnOpen(macIDs)
+    }
+
+    /// Wakes the account-based pairing flow after a cmux pairing/attach URL
+    /// reaches the app. The URL itself is never trusted as an authorization
+    /// source. Only pairing failures that explicitly remain retryable are
+    /// retried here, so a changed Mac identity or compatibility/build failure
+    /// cannot be looped by repeated handoffs.
+    public func pairingHandoffReceived() {
+        if showingMacs != nil {
+            showing(macIDs: nil)
+        } else {
+            applyLinks()
+        }
+        let retryableMacIDs = macAccess.compactMap { macID, access -> String? in
+            guard case .failed(_, let canRetry) = access, canRetry else { return nil }
+            return macID
+        }
+        for macID in retryableMacIDs { retry(macID: macID) }
     }
 
     /// The session for `mac`, made on first use with its own link.

@@ -100,6 +100,9 @@ public struct LinkPairing: Sendable {
 
     /// What the phone says for a refusal `code` from the Mac's `auth`.
     public static func refusalText(_ error: LinkError) -> String {
+        if let availability = error.pairingAvailabilitySentence {
+            return availability
+        }
         switch error.code {
         case "timeout": "nobody answered the Mac's prompt. Retry, then allow this \(CmuxMobileDevice.name) on the Mac"
         case "rate_limited": "the Mac asked about this \(CmuxMobileDevice.name) recently: \(error.message)"
@@ -122,6 +125,8 @@ public struct LinkPairing: Sendable {
     /// app restarted (2026-11-03). Every attempt still proves both keys; a retry trusts nothing the
     /// first one did not. Nil: wait for the person (they refused this phone on the Mac).
     public static func retryDelay(after code: String, attempt: Int) -> Duration? {
+        let refusal = LinkError(code: code, message: "")
+        guard refusal.pairingAvailabilitySentence == nil else { return nil }
         switch code {
         // The person refused this phone on the Mac.
         case "denied": return nil
@@ -139,6 +144,13 @@ public struct LinkPairing: Sendable {
             let backoff = [1, 2, 4, 8, 15]
             return .seconds(attempt < backoff.count ? backoff[max(attempt, 0)] : 30)
         }
+    }
+
+    /// Compatibility and plan gates cannot be fixed by asking the same Mac
+    /// again. Keep the code-only overload for existing callers and tests.
+    public static func retryDelay(after error: LinkError, attempt: Int) -> Duration? {
+        guard error.pairingAvailabilitySentence == nil else { return nil }
+        return retryDelay(after: error.code, attempt: attempt)
     }
 
     /// What pairing found.

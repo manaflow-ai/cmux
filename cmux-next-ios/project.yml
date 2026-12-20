@@ -118,6 +118,9 @@ settings:
     # (and, with the encrypted fallback, `.notification-service`), and the App Group
     # both share is `group.<it>` (verify/rich-push.md "Extensions and signing").
     CMUX_MOBILE_APP_BUNDLE_ID: dev.cmux.mobile$(CMUX_MOBILE_TAG)
+    # Pairing/attach handoffs are namespaced by the complete iOS bundle id so
+    # one installed lane cannot claim another lane's URL.
+    CMUX_MOBILE_PAIRING_URL_SCHEME: cmux-ios-$(CMUX_MOBILE_APP_BUNDLE_ID)
     # Whether this build is signed with the App Group (`group.<app bundle id>`):
     # the outbox and chat snapshots the notification content extension shares
     # with the app. Simulator builds always are (no profile needed). Device
@@ -478,6 +481,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: dev.cmux.mobile.link
             CFBundleURLSchemes: [cmux, cmux-nightly, cmux-rc, cmux-dev]
+          - CFBundleURLName: dev.cmux.mobile.pairing
+            CFBundleURLSchemes: [$(CMUX_MOBILE_PAIRING_URL_SCHEME)]
         NSPhotoLibraryAddUsageDescription: Save images from your sessions to Photos.
         NSPhotoLibraryUsageDescription: Attach photos and videos to messages for Chief and your agents.
         # No NSMicrophoneUsageDescription, NSSpeechRecognitionUsageDescription or UIBackgroundModes

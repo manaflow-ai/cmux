@@ -50,4 +50,16 @@ import Testing
         let key = String(repeating: "A", count: 43)
         #expect(opened("cmux-next://pair?mac=m1&team=t1&name=Mac&t=0123456789abcdef&k=\(key)&e=9999999999") == nil)
     }
+
+    @Test func appStoreAttachHandoffIsOpaque() {
+        let url = "cmux-ios-com.cmux.app://attach?v=1&payload=synthetic-secret-ticket"
+        #expect(opened(url) == .pairingHandoff)
+        #expect(opened("cmux-ios-com.cmux.app://pair?v=1&payload=synthetic-secret-ticket") == .pairingHandoff)
+    }
+
+    @Test func pairingHandoffRejectsForeignSchemesAndHosts() {
+        #expect(opened("cmux-ios-evil.example://attach?v=1&payload=x") == nil)
+        #expect(opened("cmux-ios-com.cmux.app://settings?v=1&payload=x") == nil)
+        #expect(opened("cmux-ios-com.cmux.app://attach?token=never-retained") == .pairingHandoff)
+    }
 }
