@@ -308,9 +308,9 @@ fn upgrade_rechecks_old_stopped_batches_without_losing_owner_permissions() {
         stop(&mut h);
         let mut state = h.brain.state().clone();
         let stopped = state.stopped_reply.as_mut().unwrap();
-        state.logged_seq = 18;
+        state.logged_seq = 201;
         stopped.messages[0].sender_checked = false;
-        for seq in 2..=18 {
+        for seq in 2..=201 {
             let mut row = message(seq, "user_local", "more details");
             if has_relay && seq == 12 {
                 row.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
@@ -337,7 +337,8 @@ fn upgrade_rechecks_old_stopped_batches_without_losing_owner_permissions() {
             guard.specs.last().unwrap().policy,
             if has_relay { "ask" } else { "approve-all" }
         );
-        assert!(extra <= 2, "read {extra} pages for one batch");
+        assert!((1..=2).contains(&extra), "read {extra} pages for one batch");
+        assert!(has_relay || extra == 2, "Cloud caps each page at 200 rows");
     }
 }
 

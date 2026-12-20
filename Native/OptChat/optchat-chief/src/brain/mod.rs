@@ -858,6 +858,8 @@ impl Queued {
                 ..
             } | Source::OwnerAction {
                 requires_approval: true
+            } | Source::ReplyCheck {
+                requires_approval: true,
             } | Source::Resume {
                 requires_approval: true,
                 ..
@@ -888,6 +890,8 @@ enum Source {
     },
     /// A child's report; its record turns `Reported` with this floor when logged.
     Child { session_id: String, floor: u64 },
+    /// A retry preserves the original request's permission floor.
+    ReplyCheck { requires_approval: bool },
     /// Anything else (a child's permission request).
     Note,
     /// Another person's Chief's message through the agent hub
@@ -1342,7 +1346,10 @@ impl Brain {
         // when its shape still matches (`turns::KeptTurn::restore`).
         let kept = turns::KeptTurn::restore(&state, state.turn.is_some());
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
-        recover::restrict_legacy_inbox(&mut state);
+        recover::restrict_legacy_inbox(
+            &mut state,
+            settings.membership.owner != cmux_chief::rules::USER_LOCAL,
+        );
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
             && let Err(error) = file.save(&state)

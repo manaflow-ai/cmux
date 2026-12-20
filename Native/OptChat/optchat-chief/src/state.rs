@@ -1608,6 +1608,9 @@ pub struct Awaiting {
     /// Rows written before that distinction need a history lookup on upgrade.
     #[serde(default)]
     pub sender_checked: bool,
+    /// Absent on older ledgers. A retry may never assume permission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_requires_approval: Option<bool>,
     /// The message's id in the conversation.
     pub id: String,
     pub seq: u64,

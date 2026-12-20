@@ -114,6 +114,10 @@ fn deliver(h: &mut Harness, remote: bool, text: &str) {
 /// A message of `author` that mentions the Chief (a group conversation
 /// wakes the Chief only for a mention).
 fn deliver_mention(h: &mut Harness, author: &str, text: &str) {
+    deliver_keyed_mention(h, author, text, None);
+}
+
+fn deliver_keyed_mention(h: &mut Harness, author: &str, text: &str, key: Option<&str>) {
     let m = {
         let mut owner = h.owner.lock().unwrap();
         let seq = owner.messages.len() as u64 + 1;
@@ -127,6 +131,9 @@ fn deliver_mention(h: &mut Harness, author: &str, text: &str) {
                 link: None,
             }]),
         }];
+        if let Some(key) = key {
+            m.client_msg_id = key.into();
+        }
         owner.messages.push(m.clone());
         m
     };
@@ -1980,6 +1987,41 @@ fn an_agent_no_reply_is_not_a_new_owner_request_after_the_watchdog_timeout() {
     assert!(h.brain.awaiting_replies().is_empty());
 }
 
+#[test]
+fn a_shared_watchdog_never_promotes_a_teammate_or_retries_a_relay() {
+    for (key, body, expected) in [
+        ("agent~Basil~result~~x", "@Chief progress", 1),
+        ("cli-1234567890abcdef1234567890abcdef", OLD_NOTICE, 1),
+        ("teammate-send", "@Chief please reply", 2),
+    ] {
+        let mut h = shared(Box::new(|_, _| {
+            vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":"NO_REPLY"}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+            ]
+        }));
+        deliver_keyed_mention(&mut h, TEAMMATE, body, Some(key));
+        h.settle_posts();
+        assert_eq!(policy(&h, 0), "ask");
+        h.brain.fire_reply_checks_at(u64::MAX / 2);
+        h.settle_posts();
+        assert_eq!(
+            h.agents.inner.lock().unwrap().prompts.len(),
+            expected,
+            "{key}"
+        );
+        if expected == 2 {
+            assert_eq!(policy(&h, 1), "ask");
+        } else {
+            assert!(h.brain.awaiting_replies().is_empty());
+        }
+    }
+}
+
 const OLD_NOTICE: &str = "[inbox] New messages from other agents in 1 thread.\n- 1 new in Build from Basil: finished (thread topic:Build)";
 
 fn upgrade_cut_turn(text: &str, already_cut: bool) -> Harness {
@@ -2041,6 +2083,34 @@ fn cut_relay_fixture(text: &str, already_cut: bool, current: bool) -> Harness {
 }
 
 #[test]
+fn upgrade_rechecks_old_cloud_labelled_reports_with_no_thread() {
+    use cmux_conversation::agent_sender::of_message;
+    let key = "cli-1234567890abcdef1234567890abcdef";
+    let mut cloud = message(1, "user_cloud", "[from Basil] results");
+    cloud.client_msg_id = key.into();
+    assert_eq!(of_message(&cloud).unwrap().name, "acpmux");
+    cloud.author = "user_local".into();
+    assert!(of_message(&cloud).is_none());
+    let report = format!("[from Basil] {OLD_NOTICE}");
+    let mut labelled = message(1, "user_local", &report);
+    labelled.client_msg_id = key.into();
+    assert!(of_message(&labelled).is_some());
+    labelled.client_msg_id = "cli-person-1234567890abcdef1234567890abcdef".into();
+    assert!(of_message(&labelled).is_none());
+    let file = "message-0123456789ab.txt";
+    let spill = format!(
+        "The user sent a long message (270 lines, 100 KB), so it is attached as the file {file} instead of written here.\n\nRead the file with your tools and carry out the user's instructions in it; check both its start and its end.\n\nIts first 40 lines:\n```\n{report}\n```\n[file {file}]"
+    );
+    for text in [&report, &spill] {
+        let mut h = upgrade_cut_turn(text, true);
+        assert_eq!(policy(&h, 0), "ask");
+        let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
+        assert!(prompt.contains("Unverified prior delivery"), "{prompt}");
+        finish(&mut h);
+    }
+}
+
+#[test]
 fn upgrade_rechecks_old_interrupted_notices_before_any_retry() {
     for old in [false, true] {
         for (text, expected) in [
@@ -2069,6 +2139,8 @@ fn upgrade_rechecks_old_saved_watchdog_notes() {
         true,
     );
     assert_eq!(policy(&h, 0), "ask");
+    let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
+    assert!(prompt.contains("Unverified prior delivery"), "{prompt}");
     finish(&mut h);
 }
 

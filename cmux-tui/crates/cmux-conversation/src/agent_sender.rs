@@ -320,7 +320,16 @@ fn notice(text: &str, preview: bool) -> bool {
 /// Older Home history already carries owner CLI ids for these
 /// envelopes. Keep their stable keys, but never restore owner rights.
 pub fn legacy_inbox(id: &str, text: &str) -> bool {
-    legacy_cli_key(id) && is_inbox_notice(text)
+    legacy_cli_key(id) && legacy_notice(text, false)
+}
+
+// The old Cloud sender wrapped the generated envelope with its
+// display name, then dropped the routing key. A label only narrows
+// authority. It cannot establish another session's identity.
+fn legacy_notice(text: &str, preview: bool) -> bool {
+    notice(text, preview)
+        || (thread_label(text)
+            && text.split_once("] ").is_some_and(|(_, body)| notice(body, preview)))
 }
 
 fn legacy_cli_key(id: &str) -> bool {
@@ -340,9 +349,11 @@ pub fn of_message(message: &crate::Message) -> Option<AgentSender> {
         return None;
     }
     let parts = &message.parts;
+    // Both Cloud and explicit local threads used the same generic
+    // CLI send operation. Ordinary local sends preserved their sender.
+    let cloud = message.author.starts_with("user_") && message.author != "user_local";
     if legacy_inbox_parts(id, parts)
-        || (message.thread_root.is_some()
-            && message.reply_to.is_some()
+        || ((cloud || (message.thread_root.is_some() && message.reply_to.is_some()))
             && (parts
                 .iter()
                 .find_map(|p| match p {
@@ -374,7 +385,7 @@ pub fn legacy_inbox_parts(id: &str, parts: &[crate::Part]) -> bool {
     if let [crate::Part::Text { text, .. }] = parts {
         return legacy_inbox(id, text);
     }
-    legacy_cli_key(id) && legacy_excerpt(parts).is_some_and(|body| notice(body, true))
+    legacy_cli_key(id) && legacy_excerpt(parts).is_some_and(|body| legacy_notice(body, true))
 }
 
 fn legacy_excerpt(parts: &[crate::Part]) -> Option<&str> {
@@ -405,7 +416,7 @@ pub fn logged_inbox_notice(text: &str) -> bool {
 
 /// Old Retry Reply wrappers stored the raw text, losing the reply
 /// heading. An ambiguous sender label still limits such a replay.
-pub fn logged_delivery(text: &str, retry: bool) -> bool {
+pub fn logged_delivery(text: &str, may_have_lost_label: bool) -> bool {
     // Before recovery the side conversation and reply labels were
     // attached to the actual words. Peel at most one of each.
     let text = text
@@ -418,9 +429,9 @@ pub fn logged_delivery(text: &str, retry: bool) -> bool {
         .and_then(|s| s.split_once("]\n"))
         .filter(|(h, _)| !h.contains(['[', '\n', '\r']))
         .map(|(_, body)| body);
-    let threaded_or_retry = reply.is_some() || retry;
+    let labelled_path = reply.is_some() || may_have_lost_label;
     let text = reply.unwrap_or(text);
-    if is_inbox_notice(text) || (threaded_or_retry && thread_label(text)) {
+    if legacy_notice(text, false) || (labelled_path && thread_label(text)) {
         return true;
     }
     let Some(name) = text
@@ -432,7 +443,7 @@ pub fn logged_delivery(text: &str, retry: bool) -> bool {
         return false;
     };
     spill_excerpt(text, name)
-        .is_some_and(|body| notice(body, true) || (threaded_or_retry && thread_label(body)))
+        .is_some_and(|body| legacy_notice(body, true) || (labelled_path && thread_label(body)))
 }
 
 fn spill_excerpt<'a>(text: &'a str, name: &str) -> Option<&'a str> {

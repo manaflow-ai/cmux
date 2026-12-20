@@ -51,12 +51,13 @@ pub(super) const WHY_UNSTARTED: &str = "its agent could not start";
 impl Brain {
     /// Person message `message` of the Chief conversation is queued for a
     /// turn: it waits for a reply from now on.
-    pub(super) fn await_reply(&mut self, message: &Message, text: &str) {
+    pub(super) fn await_reply(&mut self, message: &Message, text: &str, requires_approval: bool) {
         if message.id.is_empty() || self.state.awaiting.iter().any(|a| a.id == message.id) {
             return;
         }
         self.state.awaiting.push(Awaiting {
             sender_checked: true,
+            retry_requires_approval: Some(requires_approval),
             id: message.id.clone(),
             seq: message.seq,
             since_ms: now_ms(),
@@ -284,7 +285,10 @@ impl Brain {
             // One retry note waits at a time; a newer one replaces it.
             self.queue.retain(|q| !is_nudge(q));
             self.save();
-            self.queue(text, Source::Note);
+            let requires_approval = retry
+                .iter()
+                .any(|a| a.retry_requires_approval.unwrap_or(true));
+            self.queue(text, Source::ReplyCheck { requires_approval });
         } else {
             self.save();
         }
@@ -346,8 +350,7 @@ impl Brain {
                 continue;
             };
             let message = rows.iter().find(|m| m.id == a.id && m.seq == a.seq);
-            if message.is_some_and(|m| self.settings.membership.agent_sender(summary, m).is_some())
-            {
+            if message.is_some_and(|m| cmux_conversation::agent_sender::of_message(m).is_some()) {
                 removed.push(a.id.clone());
                 continue;
             }
@@ -367,6 +370,7 @@ impl Brain {
                 continue;
             }
             a.sender_checked = true;
+            a.retry_requires_approval.get_or_insert(false);
         }
         if !removed.is_empty() {
             self.state.awaiting.retain(|a| !removed.contains(&a.id));
@@ -426,7 +430,7 @@ pub fn failure_text(preview: &str, why: &str, tries: u32) -> String {
 
 /// Whether `q` is a retry turn's note.
 fn is_nudge(q: &super::Queued) -> bool {
-    matches!(q.source, Source::Note) && q.text.starts_with(NO_REPLY_TAG)
+    matches!(q.source, Source::ReplyCheck { .. })
 }
 
 /// Whether a post shows the person something: text, or an attachment.

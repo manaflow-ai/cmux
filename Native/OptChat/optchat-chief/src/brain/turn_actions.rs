@@ -48,7 +48,10 @@ impl Brain {
         pending.sort_unstable_by_key(|a| a.seq);
         while let Some(newest) = pending.last() {
             let last = newest.seq;
-            let first = last.saturating_sub(u64::from(PAGE) - 1);
+            // Cloud clamps history calls even when a local owner could
+            // return the entire range in one page.
+            let window = PAGE.min(crate::cloud::port::HISTORY_LIMIT);
+            let first = last.saturating_sub(u64::from(window) - 1);
             let start = pending.partition_point(|a| a.seq < first);
             let limit = (last - pending[start].seq + 1) as u32;
             let Ok(page) = daemon.history(main, last.saturating_add(1), limit) else {
@@ -86,6 +89,8 @@ impl Brain {
             stopped.requires_approval || !self.checked_stopped_messages(&stopped.messages);
         for mut awaiting in stopped.messages {
             awaiting.sender_checked |= !requires_approval;
+            awaiting.retry_requires_approval =
+                Some(requires_approval || awaiting.retry_requires_approval == Some(true));
             ids.push(awaiting.id.clone());
             awaiting.tries = 0;
             awaiting.due_ms = None;
@@ -126,7 +131,7 @@ impl Brain {
         let contents =
             super::files::logged_text(&super::images::logged_text(&text, &images), &files);
         self.state.awaiting.retain(|a| a.id != id);
-        self.await_reply(&message, &text);
+        self.await_reply(&message, &text, false);
         super::turns::add_answers(&mut self.state.carry_answers, vec![id.into()]);
         self.state.stopped_reply = None;
         self.save();
