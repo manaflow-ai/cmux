@@ -696,7 +696,7 @@ function fillAlphaInner(raw: string, seen: Set<string>, cycle: CycleBox): number
 
 function fillAlphaUncached(value: string, seen: Set<string>, cycle: CycleBox): number | null {
   const lower = value.toLowerCase();
-  if (lower === "transparent") return 0;
+  if (lower === "transparent" || lower === "none") return 0;
   if (NAMED_UNKNOWN.has(lower)) return null;
   const layers = splitArgs(value);
   if (layers.length > 1) {

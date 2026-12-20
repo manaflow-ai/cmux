@@ -236,7 +236,10 @@ function createLocalResolver(): (spec: string, fromDir: string, fromCss?: boolea
   };
 }
 
-function extractEdgesFromParsed(text: string, parsed: ParseResult): WalkEdge[] {
+function extractEdgesFromParsed(file: string, text: string, parsed: ParseResult): WalkEdge[] {
+  if (parsed.errors.length > 0) {
+    throw new Error(`gallery: syntax error in ${file}: ${parsed.errors[0]!.message}`);
+  }
   const mod = parsed.module;
   const raw: Array<{ pos: number; spec: string; dynamic: boolean }> = [];
   for (const imp of mod.staticImports) {
@@ -309,7 +312,7 @@ export function deriveStylesheetsFromEntry(entry = PANE_DEV_ENTRY): string[] {
       rawEdges = extractCssImports(fs.readFileSync(file, "utf8"));
     } else if (SCRIPT_FILE_RE.test(file)) {
       const text = fs.readFileSync(file, "utf8");
-      rawEdges = extractEdgesFromParsed(text, parseSync(file, text));
+      rawEdges = extractEdgesFromParsed(file, text, parseSync(file, text));
     } else {
       continue;
     }
@@ -353,7 +356,7 @@ async function derivePaneSheetsAsync(entry = PANE_DEV_ENTRY): Promise<string[]> 
           }
           if (SCRIPT_FILE_RE.test(file)) {
             const text = await fs.promises.readFile(file, "utf8");
-            return extractEdgesFromParsed(text, await parse(file, text));
+            return extractEdgesFromParsed(file, text, await parse(file, text));
           }
           return null;
         }),

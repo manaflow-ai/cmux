@@ -99,14 +99,26 @@ describe("galleryHost oxc-parser stylesheet walker (wave 30)", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("throws on syntax errors instead of returning a truncated stylesheet list", () => {
+    const dir = makeTempDir("cmux-wave30-gallery-syntax-");
+    try {
+      const entry = path.join(dir, "broken.tsx");
+      fs.writeFileSync(entry, "export const x = <div\n");
+      expect(() => deriveStylesheetsFromEntry(entry)).toThrow(/syntax error/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("TIA bounded worker extraction (wave 30)", () => {
   test("resolveTiaWorkerCount honors CMUX_CI_CPU_BUDGET and CMUX_TIA_WORKERS edge inputs", () => {
     expect(resolveTiaWorkerCount(10, {})).toBe(1);
     expect(resolveTiaWorkerCount(255, {})).toBe(1);
-    expect(resolveTiaWorkerCount(2000, { CMUX_CI_CPU_BUDGET: "2" })).toBe(2);
-    expect(resolveTiaWorkerCount(2000, { CMUX_CI_CPU_BUDGET: "2", CMUX_TIA_WORKERS: "8" })).toBe(2);
+    const cap2 = Math.min(2, Math.max(1, os.availableParallelism()));
+    expect(resolveTiaWorkerCount(2000, { CMUX_CI_CPU_BUDGET: "2" })).toBe(cap2);
+    expect(resolveTiaWorkerCount(2000, { CMUX_CI_CPU_BUDGET: "2", CMUX_TIA_WORKERS: "8" })).toBe(cap2);
     expect(resolveTiaWorkerCount(2000, { CMUX_CI_CPU_BUDGET: "4", CMUX_TIA_WORKERS: "0" })).toBe(1);
     expect(resolveTiaWorkerCount(2000, { CMUX_CI_CPU_BUDGET: "4", CMUX_TIA_WORKERS: "1" })).toBe(1);
     expect(resolveTiaWorkerCount(2000, { CMUX_CI_CPU_BUDGET: "4", CMUX_TIA_WORKERS: "-1" })).toBe(
@@ -143,6 +155,7 @@ describe("TIA bounded worker extraction (wave 30)", () => {
           "}",
         ].join("\n"),
       );
+      const startMs = performance.now();
       await expect(
         extractMissesInWorkers(
           dir,
@@ -154,6 +167,7 @@ describe("TIA bounded worker extraction (wave 30)", () => {
           faultyWorker,
         ),
       ).rejects.toThrow(/exited with code 0 before posting a result/);
+      expect(performance.now() - startMs).toBeLessThan(5_000);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -248,6 +262,7 @@ describe("check-glass-never-opaque memoization & prefilters (wave 30)", () => {
       expect(fillKind("var(--cyc-a)")).toBe("unknown");
       expect(fillKind("var(--mix-x)")).toBe("translucent");
       expect(fillKind("var(--solid-dup)")).toBe("opaque");
+      expect(fillAlpha("none")).toBe(0);
       expect(fillAlpha("var(--cyc-a)")).toBeNull();
       expect(fillAlpha("var(--near-solid)")).toBeCloseTo(0.95, 5);
 
