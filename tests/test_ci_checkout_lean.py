@@ -151,6 +151,9 @@ class CheckoutLeanTest(unittest.TestCase):
                 "/web/",
                 "/config/iroh/managed-relay-catalog.json",
                 "/workers/presence/src/generated/managedRelayCatalog.ts",
+                "/workers/presence/src/routePrivacy.ts",
+                "/workers/cmux-vm/src/egress-allowlist.ts",
+                "/images/cmux-vm/auto-roll.ts",
                 *shared_locks[1:],
             ),
             "webviews-typecheck": (
@@ -427,6 +430,120 @@ class CheckoutLeanTest(unittest.TestCase):
                     for pattern in must_include:
                         self.assertIn(pattern, entries)
 
+    def test_web_typecheck_sparse_checkout_covers_cross_dir_ts_imports(self):
+        """Every relative cross-directory module imported by web/ (and its transitive
+        relative imports) must be covered by ci-web.yml :: web-typecheck's sparse-checkout."""
+        import os
+
+        doc = _safe_load_yaml((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")) or {}
+        checkout = next(
+            step
+            for step in doc["jobs"]["web-typecheck"]["steps"]
+            if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@")
+        )
+        entries = patterns(checkout.get("with") or {}) or []
+        norm_entries = [p if p.startswith("/") else f"/{p}" for p in entries]
+
+        def covered(repo_rel: str) -> bool:
+            target = f"/{repo_rel}"
+            return any(
+                p == target or (p.endswith("/") and target.startswith(p))
+                for p in norm_entries
+            )
+
+        import_re = re.compile(
+            r"""(?:from\s+["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)|require\s*\(\s*["']([^"']+)["']\s*\)|import\s+["']([^"']+)["'])"""
+        )
+        resolve_exts = (
+            "", ".ts", ".tsx", ".d.ts", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json",
+            "/index.ts", "/index.tsx", "/index.d.ts", "/index.js",
+        )
+        source_exts = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+        skip_dirs = {"node_modules", ".next", ".vercel", "dist", "build"}
+        web_root = (ROOT / "web").resolve()
+
+        def resolve_import(src_file: Path, spec: str) -> Path | None:
+            base = (src_file.parent / spec).resolve()
+            for ext in resolve_exts:
+                cand = Path(str(base) + ext)
+                if cand.is_file():
+                    try:
+                        cand.relative_to(ROOT)
+                    except ValueError:
+                        return None
+                    return cand
+            return None
+
+        external_refs: dict[str, list[str]] = {}
+        queue: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(web_root):
+            dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+            for filename in sorted(filenames):
+                if not filename.endswith(source_exts):
+                    continue
+                path = Path(dirpath) / filename
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                for match in import_re.finditer(text):
+                    spec = next(g for g in match.groups() if g is not None)
+                    if not spec.startswith("."):
+                        continue
+                    target = resolve_import(path, spec)
+                    if target is None:
+                        continue
+                    try:
+                        target.relative_to(web_root)
+                        continue
+                    except ValueError:
+                        pass
+                    rel = target.relative_to(ROOT).as_posix()
+                    external_refs.setdefault(rel, []).append(
+                        f"{path.relative_to(ROOT).as_posix()} ({spec})"
+                    )
+                    queue.append(target)
+
+        # Follow transitive relative imports from resolved external modules too.
+        visited = set(external_refs)
+        while queue:
+            ext_file = queue.pop(0)
+            if ext_file.suffix not in source_exts:
+                continue
+            text = ext_file.read_text(encoding="utf-8", errors="ignore")
+            for match in import_re.finditer(text):
+                spec = next(g for g in match.groups() if g is not None)
+                if not spec.startswith("."):
+                    continue
+                target = resolve_import(ext_file, spec)
+                if target is None:
+                    continue
+                try:
+                    target.relative_to(web_root)
+                    continue
+                except ValueError:
+                    pass
+                rel = target.relative_to(ROOT).as_posix()
+                external_refs.setdefault(rel, []).append(
+                    f"{ext_file.relative_to(ROOT).as_posix()} ({spec})"
+                )
+                if rel not in visited:
+                    visited.add(rel)
+                    queue.append(target)
+
+        self.assertGreaterEqual(
+            len(external_refs),
+            4,
+            "expected web/ cross-directory TS imports to be discovered",
+        )
+        missing = [
+            f"/{rel} (imported by {', '.join(sorted(set(srcs)))})"
+            for rel, srcs in sorted(external_refs.items())
+            if not covered(rel)
+        ]
+        self.assertEqual(
+            missing,
+            [],
+            "ci-web.yml :: web-typecheck sparse-checkout is missing cross-directory "
+            "modules imported by web/:\n" + "\n".join(missing),
+        )
 
 def write() -> int:
     """Insert the table's patterns after `filter: blob:none` in each lean step that lacks them."""

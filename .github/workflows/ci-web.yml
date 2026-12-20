@@ -472,8 +472,9 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.sha || '' }}
-          # Typecheck and relay catalog validation read web/ and the shared
-          # relay catalog files. Keep every lockfile in the shared Bun cache key.
+          # Typecheck and relay catalog validation read web/, the shared relay
+          # catalog files, and cross-directory TS modules imported by web/tests/.
+          # Keep every lockfile in the shared Bun cache key.
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -483,6 +484,9 @@ jobs:
             /web/
             /config/iroh/managed-relay-catalog.json
             /workers/presence/src/generated/managedRelayCatalog.ts
+            /workers/presence/src/routePrivacy.ts
+            /workers/cmux-vm/src/egress-allowlist.ts
+            /images/cmux-vm/auto-roll.ts
             /webviews/bun.lock
             /cmux-tui/frontends/web/bun.lock
             /scripts/react-doctor/bun.lock
