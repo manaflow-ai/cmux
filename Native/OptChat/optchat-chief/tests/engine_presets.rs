@@ -163,3 +163,40 @@ fn changing_harness_resets_only_the_previous_turn_options() {
     assert_eq!(reset.speed, None);
     assert_eq!(reset.effort, None);
 }
+
+#[test]
+fn reselecting_the_host_default_harness_preserves_explicit_options() {
+    use optchat_chief::engine::{ResolvedEngine, ResolvedHarness, save_resolved};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_str().unwrap();
+    for harness in ["claude", "codex-app-server"] {
+        let resolved = ResolvedEngine {
+            turn: Some(ResolvedHarness {
+                harness: harness.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        save_resolved(dir.path(), &resolved).unwrap();
+        let implicit = set(
+            EngineChoice::default(),
+            &["--model", "picked", "--effort", "high", "--speed", "fast"],
+        )
+        .unwrap();
+        let named = set(
+            implicit.clone(),
+            &["--mux-home", home, "--harness", harness],
+        )
+        .unwrap();
+        assert_eq!(named.harness.as_deref(), Some(harness));
+        assert_eq!(named.model, implicit.model);
+        assert_eq!(named.effort, implicit.effort);
+        assert_eq!(named.speed, implicit.speed);
+        let back = set(named, &["--mux-home", home, "--harness", "default"]).unwrap();
+        assert_eq!(back, implicit);
+        let other = set(implicit, &["--mux-home", home, "--harness", "antigravity"]).unwrap();
+        assert_eq!(other.model, None);
+        assert_eq!(other.effort, None);
+        assert_eq!(other.speed, None);
+    }
+}

@@ -135,7 +135,7 @@ impl Brain {
                     .map(str::to_owned)
             };
             if let Some(h) = &harness {
-                choice.set_turn_harness(h, Some(&s.harness));
+                choice.set_turn_harness(h, &s.harness);
             }
             let turn_harness = choice.harness.as_deref().unwrap_or(&s.harness);
             // The compactor's family after this set: the set harness's, else

@@ -424,12 +424,12 @@ pub fn resolve(
 impl EngineChoice {
     /// Model, effort and speed are scoped to the turn harness. Apply the
     /// new harness first so explicit options in the same edit still win.
-    pub(crate) fn set_turn_harness(&mut self, value: &str, default: Option<&str>) {
+    pub(crate) fn set_turn_harness(&mut self, value: &str, default: &str) {
         let next = match value.trim() {
             "" | "default" => None,
             h => Some(h),
         };
-        if next.or(default) != self.harness.as_deref().or(default) {
+        if next.unwrap_or(default) != self.harness.as_deref().unwrap_or(default) {
             self.model = None;
             self.effort = None;
             self.speed = None;
@@ -456,7 +456,18 @@ pub fn apply_flags(
     }
     if let Some(harness) = flags.value("harness") {
         changed = true;
-        choice.set_turn_harness(harness, None);
+        // A named Chief can start with a different default from this
+        // shell's. Prefer the turn harness recorded at host startup.
+        let default = load_resolved(&engine_home(flags))
+            .and_then(|r| r.turn)
+            .map(|t| t.harness)
+            .filter(|h| !h.is_empty())
+            .or_else(|| crate::cli::env("OPTCHAT_CHIEF_HARNESS"))
+            .or_else(|| crate::cli::env("MUX_HARNESS"));
+        choice.set_turn_harness(
+            harness,
+            default.as_deref().unwrap_or(crate::host::DEFAULT_HARNESS),
+        );
     }
     for (key, field) in [
         ("model", &mut choice.model),
@@ -636,12 +647,16 @@ pub fn permission_mode_line_for(choice: &EngineChoice, user: Option<&str>) -> St
     )
 }
 
-/// `engine show|set`; Ok carries what to print.
-pub fn run(flags: &crate::cli::Flags) -> Result<String, String> {
-    let home = flags
+fn engine_home(flags: &crate::cli::Flags) -> PathBuf {
+    flags
         .value("mux-home")
         .map(PathBuf::from)
-        .unwrap_or_else(crate::paths::mux_home);
+        .unwrap_or_else(crate::paths::mux_home)
+}
+
+/// `engine show|set`; Ok carries what to print.
+pub fn run(flags: &crate::cli::Flags) -> Result<String, String> {
+    let home = engine_home(flags);
     let file = path(&home);
     match flags.words.get(1).map(String::as_str) {
         Some("set") => {
