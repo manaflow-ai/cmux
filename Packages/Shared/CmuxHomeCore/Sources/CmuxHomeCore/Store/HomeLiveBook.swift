@@ -56,8 +56,10 @@ struct HomeLiveBook {
         // The Chief's outbox can combine equally addressed, unsent
         // paragraphs under the first delivery key (pacing::coalesce).
         func containsFinal(_ answer: String) -> Bool {
-            if text == answer || text.hasSuffix("\n\n" + answer) { return true }
-            guard !previews.isEmpty else { return false }
+            if text == answer { return true }
+            // Only plain text can coalesce. A single card cannot match
+            // the tail of a larger, differently worded progress post.
+            if previews.isEmpty { return text.hasSuffix("\n\n" + answer) }
             // link_preview/split.rs trims blank lines at the edges of
             // text blocks adjoining a URL card. Keep all other spacing.
             var result = [Substring]()
@@ -75,7 +77,7 @@ struct HomeLiveBook {
                 result.append(afterCard ? trimmed[...] : line)
             }
             let rendered = result.joined(separator: "\n")
-            return text == rendered || text.hasSuffix("\n\n" + rendered)
+            return text == rendered
         }
     }
 
@@ -199,12 +201,14 @@ struct HomeLiveBook {
                 // A reconnect can miss an append while still holding
                 // its predecessor. A delayed fetch cannot supersede a
                 // newer unplaced stream from this connection.
-                // Only a completion of the currently displayed step can
-                // supersede an unplaced partial snapshot. A different
-                // step, an older prefix or an unrelated retry cannot.
-                let extendsCurrent = current == row.step
-                    && live.steps[row.step].map { row.text.hasPrefix($0.text) } == true
-                if let place = row.place, !live.newerTalkFrame || extendsCurrent {
+                // Accept completion of a partial, or a replacement the
+                // committed send confirms for this step after done. If
+                // a second snapshot freed the step, only rows remain.
+                let extendsCurrent = current == row.step && (
+                    live.steps[row.step].map { row.text.hasPrefix($0.text) } == true ||
+                    (live.awaitingReply && Self.replyText(row.text).flatMap { live.sentReply?.containsFinal($0) } == true)
+                )
+                if let place = row.place, current == nil || extendsCurrent {
                     let latest = live.lastTalkRow
                     if latest == nil || place > (latest?.place ?? 0) ||
                         (row.step == latest?.id && (row.rowRevision ?? 0) > (latest?.revision ?? 0)) {
@@ -299,8 +303,7 @@ struct HomeLiveBook {
             // Joined mid-step: the snapshot has the text before this frame.
             return .resync
         }
-        if delta.isTalk, let row = run.lastTalkRow,
-           (run.steps[delta.step]?.place ?? .max) >= (row.place ?? 0) {
+        if delta.isTalk, (run.steps[delta.step]?.place ?? .max) >= (run.lastTalkRow?.place ?? 0) {
             run.newerTalkFrame = true
         }
         if !delta.isTalk, let text = run.steps[delta.step]?.text { run.lastThought = text }
