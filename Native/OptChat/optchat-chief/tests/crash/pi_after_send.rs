@@ -363,33 +363,67 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         ));
     }
     h.agents.set_events("s1", events);
-    if route.starts_with("untrusted_missing_") {
+    if route == "untrusted_missing_probe" {
+        use optchat_chief::{acpmux::AgentEvent, brain::Input};
+        {
+            let mut peer = h.agents.inner.lock().unwrap();
+            peer.session_state_seq = 3;
+            peer.delay_recovery_catalog = true;
+        }
+        let known = |seq| {
+            serde_json::from_value(json!({
+                "sessionId":"s1","name":"old","harness":"claude","status":"idle","stateSeq":seq
+            }))
+            .unwrap()
+        };
+        h.connect_with(vec![known(1)]);
+        assert_eq!(h.brain.state().orphans.len(), 1);
+        assert_eq!(
+            h.chat.state("fold-pending-profile/s1").unwrap().as_deref(),
+            Some("unknown-harness")
+        );
+        {
+            let mut peer = h.agents.inner.lock().unwrap();
+            peer.specs.clear();
+            peer.delay_recovery_catalog = false;
+        }
+        h.brain
+            .step(Input::from(AgentEvent::SessionChanged(known(2))));
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    } else if route.starts_with("untrusted_missing_") {
         h.agents.inner.lock().unwrap().specs.clear();
-        let sequenced =
-            route.ends_with("_older") || route.ends_with("_supersedes") || route.ends_with("_late");
-        let info = serde_json::from_value(
-            json!({"sessionId":"s1","name":"old","harness":"unknown-harness","status":"idle","stateSeq":if sequenced{2}else{0}}),
-        )
-        .unwrap();
+        use optchat_chief::{acpmux::AgentEvent, brain::Input};
+        let summary = |harness: &str, rev: u64| {
+            serde_json::from_value(
+            json!({"sessionId":"s1","name":"old","harness":harness,"status":"idle","stateSeq":rev}),
+        ).unwrap()
+        };
+        let unknown = "unknown-harness";
         if route == "untrusted_missing_list" {
-            h.connect_with(vec![info]);
+            h.connect_with(vec![summary(unknown, 0)]);
         } else {
-            h.brain.step(optchat_chief::brain::Input::from(
-                optchat_chief::acpmux::AgentEvent::SessionChanged(info),
-            ));
-            if route.ends_with("_late") {
-                h.brain.step(optchat_chief::brain::Input::from(
-                    optchat_chief::acpmux::AgentEvent::SessionChanged(serde_json::from_value(json!({
-                        "sessionId":"s1","name":"old","harness":"claude","status":"idle","stateSeq":1
-                    })).unwrap()),
-                ));
-                h.connect();
-            } else if route.ends_with("_update") {
-                h.connect();
+            let (seen, listed) = match route.strip_prefix("untrusted_missing_").unwrap() {
+                "older" => ((unknown, 2), Some(("claude", 1))),
+                "supersedes" => ((unknown, 2), Some(("claude", 3))),
+                "unsequenced" => ((unknown, 0), Some(("claude", 0))),
+                "initial" => (("claude", 0), Some((unknown, 1))),
+                "late" | "late_zero" => ((unknown, 2), None),
+                "update" => ((unknown, 0), None),
+                other => panic!("unexpected reconnect case {other}"),
+            };
+            h.brain.step(Input::from(AgentEvent::SessionChanged(summary(
+                seen.0, seen.1,
+            ))));
+            if let Some((profile, seq)) = listed {
+                h.connect_with(vec![summary(profile, seq)]);
             } else {
-                h.connect_with(vec![serde_json::from_value(json!({
-                    "sessionId":"s1","name":"old","harness":"claude","status":"idle","stateSeq":if route.ends_with("_supersedes"){3}else if sequenced{1}else{0}
-                })).unwrap()]);
+                if route.contains("_late") {
+                    let revision = u64::from(route.ends_with("_late"));
+                    h.brain.step(Input::from(AgentEvent::SessionChanged(summary(
+                        "claude", revision,
+                    ))));
+                }
+                h.connect();
             }
         }
     } else {
@@ -571,4 +605,19 @@ fn a_pi_result_accepts_a_newer_profile_in_the_watch_list() {
     let posts = h.owner.lock().unwrap().sends();
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert_eq!(posts[0].1, "Published ticket 216");
+}
+
+#[test]
+fn a_pi_result_cannot_skip_an_initial_zero_revision_before_a_newer_list() {
+    check_observed("untrusted_missing_initial");
+}
+
+#[test]
+fn a_pi_result_cannot_skip_a_newer_change_for_a_delayed_zero_revision() {
+    check_observed("untrusted_missing_late_zero");
+}
+
+#[test]
+fn a_pi_result_cannot_skip_an_info_probe_for_an_older_delayed_change() {
+    check_observed("untrusted_missing_probe");
 }

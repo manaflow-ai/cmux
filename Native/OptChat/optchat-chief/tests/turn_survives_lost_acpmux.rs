@@ -2453,3 +2453,53 @@ fn startup_banner(split: bool) {
     assert!(h.agents.inner.lock().unwrap().cancels.contains(&session));
     assert!(!h.log().iter().any(|(_, t)| t.contains("Startup banner")));
 }
+
+#[test]
+fn a_reconnect_before_turn_ended_must_preserve_the_last_observed_profile() {
+    let mut h = Harness::new(cut_first_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "check a long task");
+    h.step_to_prompts(1);
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    let ended = loop {
+        match h.rx.recv_timeout(WAIT).unwrap() {
+            input @ Input::TurnEnded { .. } => break input,
+            input => h.brain.step(input),
+        }
+    };
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.chat
+        .put_state(&[(
+            format!("fold-pi-failure/{session}"),
+            Some("answer:Published ticket 221".into()),
+        )])
+        .unwrap();
+    {
+        let mut agent = h.agents.inner.lock().unwrap();
+        agent.lose = false;
+        agent.specs.clear();
+        agent.events_error = Some(format!("events: no session matches {session}"));
+    }
+    let info = serde_json::from_value(json!({
+        "sessionId":session,"name":"old","harness":"unknown-harness","status":"idle","stateSeq":2
+    }))
+    .unwrap();
+    h.brain.step(Input::from(AgentEvent::Up(vec![info])));
+    assert!(h.brain.state().orphans.is_empty());
+    h.brain.step(ended);
+    h.settle_posts();
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    let reason = optchat_chief::harness_gate::admit_profile(&catalog(), "unknown-harness")
+        .err()
+        .unwrap();
+    assert_eq!(posts[0].1, optchat_chief::harness_gate::refusal(&reason));
+    assert_eq!(
+        h.agents.inner.lock().unwrap().prompt_sessions,
+        vec![session]
+    );
+}

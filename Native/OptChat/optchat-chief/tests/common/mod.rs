@@ -703,6 +703,8 @@ pub struct Agents {
     /// The harness acpmux reports a new session on (`session`); None: the
     /// one the spec asked for.
     pub session_harness: Option<String>,
+    pub session_state_seq: u64,
+    pub delay_recovery_catalog: bool,
     /// The status `session` reports per session id; without one, `idle`
     /// once the session's last turn answered or lost its link, else `running`.
     pub session_status: BTreeMap<String, String>,
@@ -1321,6 +1323,13 @@ impl AgentPort for FakeAgents {
             ))
     }
 
+    fn recovery_catalog(&self, _session: &str, _harness: &str) -> Result<Value, String> {
+        if self.inner.lock().unwrap().delay_recovery_catalog {
+            return Err("catalog temporarily unavailable".to_owned());
+        }
+        self.harness_catalog()
+    }
+
     fn harness_catalog_on(&self, peer: Option<&str>) -> Result<Value, String> {
         match peer {
             Some(name) => self
@@ -1368,7 +1377,7 @@ impl AgentPort for FakeAgents {
         });
         Ok(Some(serde_json::from_value(json!({
             "sessionId": id, "name": spec.name, "harness": harness, "cwd": spec.cwd, "status": status,
-            "tags": spec.tags,
+            "tags": spec.tags, "stateSeq": inner.session_state_seq,
         })).unwrap()))
     }
 

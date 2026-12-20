@@ -1010,7 +1010,7 @@ pub struct Brain {
     phase: Phase,
     agents_up: bool,
     // Revisions are scoped to a single daemon connection.
-    orphan_profile_revisions: HashMap<String, u64>,
+    orphan_profile_revisions: HashMap<String, (u64, String)>,
     /// The new link can be ready before the old worker reports its cut.
     reconnected_during_turn: bool,
     sessions: HashMap<String, SessionSummary>,

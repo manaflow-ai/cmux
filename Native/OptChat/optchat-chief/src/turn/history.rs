@@ -6,7 +6,8 @@ use optchat_host::{NewMessage, OptChat};
 use super::Orphan;
 use crate::acpmux::{AgentPort, HistoryPass, Retirement};
 use crate::fold::{Entry, TurnFold};
-use cmux_chief::acp::SessionStatus;
+use cmux_chief::acp::{SessionStatus, SessionSummary};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
 pub(super) struct Pending {
@@ -216,7 +217,9 @@ pub fn adopt_orphan(
     orphan: &Orphan,
     log: &dyn Fn(&str),
 ) -> Result<(), String> {
-    match adopt_with_reports(agents, chat, orphan, None, None, log).map_err(|(e, _)| e)? {
+    match adopt_with_reports(agents, chat, orphan, None, None, &mut HashMap::new(), log)
+        .map_err(|(e, _)| e)?
+    {
         Adoption::Done(_) => Ok(()),
         Adoption::Deferred => Err(crate::acpmux::NO_CONDITIONAL_CLOSE.into()),
         Adoption::Running => Err("adopted session is still active".into()),
@@ -246,6 +249,7 @@ pub(crate) fn adopt_with_reports(
     orphan: &Orphan,
     following: Option<u64>,
     observed: Option<SessionStatus>,
+    revisions: &mut HashMap<String, (u64, String)>,
     log: &dyn Fn(&str),
 ) -> Result<Adoption, (String, Option<SessionStatus>)> {
     // The owner might have pressed Stop just before a restart. Deliver it
@@ -253,7 +257,7 @@ pub(crate) fn adopt_with_reports(
     let unconfirmed = orphan.owner_stopped && agents.cancel_for_recovery(&orphan.session).is_err();
     // A session can disappear at any RPC, including the final check
     // after a successful read. Publish the saved fallback exactly once.
-    match recover(agents, chat, orphan, following, observed, log) {
+    match recover(agents, chat, orphan, following, observed, revisions, log) {
         Err(e)
             if (e.contains("no session matches")
                 || e == "unknown session"
@@ -261,7 +265,7 @@ pub(crate) fn adopt_with_reports(
                 && chat.status().fatal.is_none() =>
         {
             if !orphan.owner_stopped {
-                verify_saved_answer(agents, chat, &orphan.session, true, log)
+                verify_saved_answer(agents, chat, &orphan.session, true, revisions, log)
                     .map_err(|e| (e, None))?;
             }
             finish_orphan(chat, &orphan.session)
@@ -300,14 +304,35 @@ pub(crate) fn adopt_with_reports(
 /// Keep the exact harness seen by the host before the next history
 /// read. The answer can be staged on that read and then lose the last
 /// session row before a second probe.
-pub(crate) fn observe_profile(chat: &OptChat, session: &str, profile: &str) -> Result<(), String> {
-    if !profile.is_empty() {
-        let key = crate::state::pending_profile_key(session);
-        if chat.state(&key).map_err(|e| e.to_string())?.as_deref() != Some(profile) {
-            chat.put_state(&[(key, Some(profile.to_owned()))])
-                .map_err(|e| e.to_string())?;
+pub(crate) fn observe_profile(
+    chat: &OptChat,
+    revisions: &mut HashMap<String, (u64, String)>,
+    summary: &SessionSummary,
+    listed: bool,
+) -> Result<(), String> {
+    let id = &summary.session_id;
+    let profile = &summary.harness;
+    if profile.is_empty() {
+        return Ok(());
+    }
+    // A watch change can arrive before the initial list or be queued
+    // behind an info probe. State revisions start at zero and reset on
+    // daemon restart. A tied list loses to either direct observation.
+    if let Some((seen, saved)) = revisions.get_mut(id) {
+        if summary.state_seq < *seen || (listed && summary.state_seq == *seen) {
+            return Ok(());
+        }
+        if saved == profile {
+            *seen = summary.state_seq;
+            return Ok(());
         }
     }
+    let key = crate::state::pending_profile_key(id);
+    if chat.state(&key).map_err(|e| e.to_string())?.as_deref() != Some(profile.as_str()) {
+        chat.put_state(&[(key, Some(profile.clone()))])
+            .map_err(|e| e.to_string())?;
+    }
+    revisions.insert(id.clone(), (summary.state_seq, profile.clone()));
     Ok(())
 }
 
@@ -320,6 +345,7 @@ fn verify_saved_answer(
     chat: &OptChat,
     session: &str,
     missing: bool,
+    revisions: &mut HashMap<String, (u64, String)>,
     log: &dyn Fn(&str),
 ) -> Result<(), String> {
     let key = crate::state::pi_failed_key(session);
@@ -331,7 +357,7 @@ fn verify_saved_answer(
         return Ok(());
     }
     if !missing && let Some(summary) = agents.recovery_session(session)? {
-        observe_profile(chat, session, &summary.harness)?;
+        observe_profile(chat, revisions, &summary, false)?;
     }
     // Losing a journal or an info row does not admit an observed profile.
     let key = crate::state::pending_profile_key(session);
@@ -339,11 +365,16 @@ fn verify_saved_answer(
         return Ok(());
     };
     let catalog = agents.recovery_catalog(session, &profile)?;
-    let mut writes = vec![(key, None)];
+    // Keep the observation until forget_fold commits delivery. A
+    // partial retirement may require another pass before then.
+    let mut writes = Vec::new();
     if let Err(reason) = crate::harness_gate::admit_profile(&catalog, &profile) {
         log(&format!("adopted turn {session}: {reason}"));
         let notice = crate::harness_gate::refusal(&reason);
         writes.push((crate::state::pi_failed_key(session), Some(notice)));
+    }
+    if writes.is_empty() {
+        return Ok(());
     }
     chat.put_state(&writes).map_err(|e| e.to_string())
 }
@@ -354,6 +385,7 @@ fn recover(
     orphan: &Orphan,
     following: Option<u64>,
     observed: Option<SessionStatus>,
+    revisions: &mut HashMap<String, (u64, String)>,
     log: &dyn Fn(&str),
 ) -> Result<Adoption, String> {
     let was_running = matches!(
@@ -368,7 +400,7 @@ fn recover(
         return Ok(Adoption::Running);
     }
     if !orphan.owner_stopped {
-        verify_saved_answer(agents, chat, &orphan.session, false, log)?;
+        verify_saved_answer(agents, chat, &orphan.session, false, revisions, log)?;
         let moved = chat
             .state(&crate::state::moved_key(&orphan.session))
             .map_err(|e| e.to_string())?

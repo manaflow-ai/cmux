@@ -29,8 +29,10 @@ impl Brain {
     /// profile. Save it before reconciliation can retire the session.
     fn observe_orphan_profile(&mut self, session: &SessionSummary, listed: bool) -> bool {
         let id = &session.session_id;
-        if session.harness.is_empty()
-            || !self
+        // A replacement watch can be up before the old worker
+        // dispatches TurnEnded and makes its active turn an orphan.
+        if !self.is_turn_session(id)
+            && !self
                 .state
                 .orphans
                 .iter()
@@ -38,18 +40,12 @@ impl Brain {
         {
             return true;
         }
-        // The watch can deliver a change while its initial list is
-        // still in flight. Prefer it unless the list is provably newer.
-        // On older daemons with no sequence, changes arrive in order.
-        if let Some(&seen) = self.orphan_profile_revisions.get(id)
-            && ((listed && (seen == 0 || session.state_seq <= seen))
-                || (session.state_seq != 0 && session.state_seq < seen))
-        {
-            return true;
-        }
-        self.orphan_profile_revisions
-            .insert(id.clone(), session.state_seq);
-        if let Err(e) = crate::turn::observe_profile(&self.chat, id, &session.harness) {
+        if let Err(e) = crate::turn::observe_profile(
+            &self.chat,
+            &mut self.orphan_profile_revisions,
+            session,
+            listed,
+        ) {
             self.fatal = Some(format!("recording the adopted turn profile: {e}"));
             return false;
         }
@@ -59,7 +55,7 @@ impl Brain {
     pub(super) fn on_agents(&mut self, event: AgentEvent) {
         match event {
             AgentEvent::Up(sessions) => {
-                if !self.state.orphans.is_empty()
+                if (self.state.turn.is_some() || !self.state.orphans.is_empty())
                     && sessions
                         .iter()
                         .any(|s| !self.observe_orphan_profile(s, true))
@@ -565,7 +561,12 @@ impl Brain {
                     let Some(s) = s else {
                         return Ok(None);
                     };
-                    crate::turn::observe_profile(&self.chat, &orphan.session, &s.harness)?;
+                    crate::turn::observe_profile(
+                        &self.chat,
+                        &mut self.orphan_profile_revisions,
+                        &s,
+                        false,
+                    )?;
                     pending = s.pending_permissions > 0 || s.status == SessionStatus::Waiting;
                     if let Some(seq) = s.last_seq
                         && prior.as_ref().is_some_and(|fold| fold.seq() > seq)
@@ -678,6 +679,7 @@ impl Brain {
                     } else {
                         observed
                     },
+                    &mut self.orphan_profile_revisions,
                     &*self.log,
                 ),
             };
@@ -848,8 +850,10 @@ impl Brain {
         {
             self.state.unverified_inbox_session = None;
         }
-        self.orphan_profile_revisions
-            .retain(|id, _| self.state.orphans.iter().any(|o| &o.session == id));
+        self.orphan_profile_revisions.retain(|id, _| {
+            self.state.orphans.iter().any(|o| &o.session == id)
+                || self.state.turn.as_ref().and_then(|t| t.session_id.as_ref()) == Some(id)
+        });
         self.orphan_wait = match (running, self.orphan_wait) {
             (false, _) => None,
             (true, Some(at)) if at > std::time::Instant::now() => Some(at),

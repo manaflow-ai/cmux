@@ -2128,6 +2128,8 @@ impl Brain {
         }
         self.reply_not_needed(&not_needed);
         self.state.turn = None;
+        self.orphan_profile_revisions
+            .retain(|id, _| self.state.orphans.iter().any(|o| &o.session == id));
         self.turn_asks.retain(|(session, _), _| {
             self.state.moved_reports.contains_key(session)
                 || self.state.orphans.iter().any(|o| o.session == *session)
