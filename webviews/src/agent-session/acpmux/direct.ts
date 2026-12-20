@@ -9964,12 +9964,16 @@ export class AcpmuxDirectClient {
       }
       // acpmux queued it: queue row shows, composer frees.
       if (id && this.optimisticPromptRows.has(id)) {
-        settleOptimisticPrompt(this.rows, this.optimisticPromptRows, msg);
+        const rowId = settleOptimisticPrompt(this.rows, this.optimisticPromptRows, msg);
+        if (rowId) this.rows.forgetSentPlace(rowId);
         this.optimisticPromptTexts.delete(id);
         this.queuedSends.add(id);
         // A `failLostPrompt` row is queue's now.
         this.setDelivery(id, { state: "delivered", acceptedAt: event.at });
         this.promptAccepts.get(id)?.();
+      } else if (id) {
+        const queuedRowId = this.promptRowKeys.get(id);
+        if (queuedRowId) this.rows.forgetSentPlace(queuedRowId);
       }
     } else if (event.kind === "queue_approved") {
       // Owner-approved guest prompt: normal now.
@@ -9985,13 +9989,19 @@ export class AcpmuxDirectClient {
     ) {
       const id = String(msg.promptId ?? "");
       this.queue = this.queue.filter((entry) => entry.id !== id);
+      const wasSteerOnStart = this.steersOnStart.delete(id);
       // A held steer refused or withdrawn never runs: its bubble fails with Retry, or goes.
-      if (this.steersOnStart.delete(id) && event.kind !== "dequeued") {
+      if (wasSteerOnStart && event.kind !== "dequeued") {
         if (event.kind === "prompt_refused") this.failStartSteer(id, msg.error);
         else {
-          settleOptimisticPrompt(this.rows, this.optimisticPromptRows, msg);
+          const rowId = settleOptimisticPrompt(this.rows, this.optimisticPromptRows, msg);
+          if (rowId) this.rows.forgetSentPlace(rowId);
           this.optimisticPromptTexts.delete(id);
         }
+      }
+      if (event.kind === "dequeued" && !wasSteerOnStart && id) {
+        const queuedRowId = this.promptRowKeys.get(id);
+        if (queuedRowId) this.rows.forgetSentPlace(queuedRowId);
       }
       this.queueAuthors.delete(id);
       this.queueEdited.delete(id);
@@ -10731,6 +10741,15 @@ export class AcpmuxDirectClient {
       // input became 500K, not 5K output). Reads stay apart in the split, for "in" and its hover.
       const timed = isCallUsage(update) ? modelCallTiming(update) : undefined;
       if (timed) this.timeModelCall(timed);
+      if (
+        (isCallUsage(update) || update?._meta?.antigravity?.turnUsage !== undefined) &&
+        this.streamingAssistant !== undefined
+      ) {
+        const row = this.rows.get(this.streamingAssistant);
+        if (row?.streaming === true) {
+          this.rows.set(row.id, { ...row, version: row.version + 1, streaming: false });
+        }
+      }
       if (this.turnTokens !== undefined && isCallUsage(update)) {
         const output = callOutputTokens(update);
         if (output !== undefined) this.turnTokens += output;
