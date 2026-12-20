@@ -59,6 +59,10 @@ import Testing
         #expect(window.collectionBehavior == OnboardingWindowLock.theaterCollectionBehavior)
         #expect(window.frame == initial)
 
+        var previousOrigins: [NSPoint] = []
+        window.onTheaterDidMove = { [weak window] in
+            if let window { previousOrigins.append(window.lockedFrame.origin) }
+        }
         // Moving the Theater Window updates origin while preserving its exact fixed studio size.
         window.setFrame(NSRect(x: 240, y: 180, width: 500, height: 400), display: false)
         #expect(window.frame == NSRect(x: 240, y: 180, width: 1280, height: 760))
@@ -66,6 +70,8 @@ import Testing
         window.setFrameOrigin(NSPoint(x: 310, y: 210))
         #expect(window.frame == NSRect(x: 310, y: 210, width: 1280, height: 760))
 
+        #expect(previousOrigins == [initial.origin, NSPoint(x: 240, y: 180)])
+        #expect(window.lockedFrame == window.frame)
         window.setContentSize(NSSize(width: 400, height: 300))
         #expect(window.frame == NSRect(x: 310, y: 210, width: 1280, height: 760))
     }

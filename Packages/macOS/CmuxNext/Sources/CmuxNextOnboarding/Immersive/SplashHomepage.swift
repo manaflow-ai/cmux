@@ -2,15 +2,16 @@ import AppKit
 import CmuxNextBrowser
 import WebKit
 
-/// Frame the homepage like a browser in a two-column cmux workspace.
-/// Scaling the viewport keeps WebKit's minimum font size from changing the layout.
+/// The showcase tab supplies the browser chrome. Only this nonpersistent view
+/// visits the site, so replaying the tour cannot use profile cookies or add history.
 @MainActor
-final class SplashHomepage {
+final class SplashHomepage: NSView, WKNavigationDelegate {
     private static let pageWidth = 630
-    // The browser needs room for the header, introduction and both links.
     static let terminalShare = 0.42
-    private weak var placeholder: NSImageView?
-    private var requestedLoad = false
+    static let tabURL = URL(string: "data:text/html;charset=utf-8;cmux-demo=cmux.com,%3Ctitle%3Ecmux%3C/title%3E")!
+
+    let page: WKWebView
+    private let fallback = NSImageView()
 
     static func viewport(for size: CGSize) -> BrowserEmulation? {
         guard size.width > 0, size.height > 0 else { return nil }
@@ -19,39 +20,58 @@ final class SplashHomepage {
                                 userAgent: "", chromiumCallsJSON: "[]")
     }
 
-    /// Poll alongside the other two splash panes. Never restart an in-flight request.
-    func prepare(_ tab: any BrowserTab) async -> Bool {
-        guard let viewport = Self.viewport(for: tab.contentView.frame.size) else { return false }
-        if let engine = tab as? any BrowserEmulating, engine.deviceEmulation != viewport {
-            engine.applyEmulation(viewport)
-        }
-        if tab.state.url == nil, !tab.state.isLoading, !requestedLoad {
-            requestedLoad = true
-            tab.load(ImmersiveDemoContent.splashWebappBrowserURL)
-        }
-        let state = tab.state
-        if state.hasEndedLoad, !state.isLoading, state.loadError == nil, state.url?.host() == "cmux.com" {
-            // Match the scroll position of the bundled preview, just below the sticky navigation.
-            _ = try? await tab.evaluate("window.scrollTo({ top: 64, behavior: 'instant' })", world: .page, gesture: .agent)
-            placeholder?.removeFromSuperview()
-            return true
-        }
+    /// The local preview is ready immediately. Its live page can finish after
+    /// the splash animation, or fail and leave the same image in place.
+    static func install(in tab: any BrowserTab, load: (WKWebView) -> Void = { _ = $0.load(URLRequest(url: ImmersiveDemoContent.splashWebappBrowserURL)) }) -> Bool {
+        guard let browser = tab as? WebKitTab, let viewport = viewport(for: tab.contentView.frame.size) else { return false }
+        browser.applyEmulation(viewport)
+        let host = browser.webView
+        guard !host.subviews.contains(where: { $0 is SplashHomepage }) else { return true }
+        let preview = SplashHomepage(frame: host.bounds)
+        host.addSubview(preview)
+        load(preview.page)
+        return true
+    }
 
-        // Keep the same framing while the page loads or the Mac is
-        // offline. This view belongs to the disposable showcase tab only.
-        if placeholder == nil, let browser = tab as? WebKitTab,
-           let url = Bundle.module.url(forResource: "TourHomepage", withExtension: "png"),
+    override init(frame: NSRect) {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        page = WKWebView(frame: .zero, configuration: config)
+        super.init(frame: frame)
+        autoresizingMask = [.width, .height]
+        page.navigationDelegate = self
+        page.appearance = NSAppearance(named: .darkAqua)
+        page.isHidden = true
+        if let url = Bundle.module.url(forResource: "TourHomepage", withExtension: "png"),
            let image = NSImage(contentsOf: url) {
-            let view = NSImageView(frame: browser.webView.bounds)
             let width = CGFloat(Self.pageWidth)
             image.size = NSSize(width: width, height: image.size.height * width / image.size.width)
-            view.image = image
-            view.imageAlignment = .alignTop
-            view.imageScaling = .scaleNone
-            view.autoresizingMask = [.width, .height]
-            browser.webView.addSubview(view)
-            placeholder = view
+            fallback.image = image
         }
-        return state.loadError != nil
+        fallback.imageAlignment = .alignTop
+        fallback.imageScaling = .scaleNone
+        for view in [fallback, page] as [NSView] {
+            view.frame = bounds
+            view.autoresizingMask = [.width, .height]
+            addSubview(view)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse {
+            guard http.url?.scheme == "https", http.url?.host() == "cmux.com", (200..<300).contains(http.statusCode) else { return .cancel }
+        }
+        return .allow
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView.url?.host() == "cmux.com" else { return }
+        webView.evaluateJavaScript("window.scrollTo({ top: 64, behavior: 'instant' })") { [weak self] _, error in
+            guard let self, error == nil else { return }
+            page.isHidden = false
+        }
     }
 }

@@ -154,7 +154,10 @@ final class ImmersiveStageWindow: NSWindow {
     fileprivate func handleDelegateMoveEvent() {
         guard isLockArmed, programmaticFrameDepth == 0 else { return }
         if isTheaterWindow {
+            // The coordinator needs the previous origin to translate every child lock.
+            guard frame.origin != lockedFrame.origin else { return }
             onTheaterDidMove?()
+            lockedFrame.origin = frame.origin
             return
         }
         handleDelegateGeometryEvent()
@@ -259,8 +262,8 @@ final class ImmersiveStageWindow: NSWindow {
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         if isTheaterWindow, isLockArmed, programmaticFrameDepth == 0 {
             let fixedSize = NSRect(origin: frameRect.origin, size: lockedFrame.size)
-            lockedFrame = fixedSize
             super.setFrame(fixedSize, display: flag)
+            handleDelegateMoveEvent()
             return
         }
         guard !isLockArmed || programmaticFrameDepth > 0 else {
@@ -275,8 +278,8 @@ final class ImmersiveStageWindow: NSWindow {
     override func setFrame(_ frameRect: NSRect, display flag: Bool, animate animateFlag: Bool) {
         if isTheaterWindow, isLockArmed, programmaticFrameDepth == 0 {
             let fixedSize = NSRect(origin: frameRect.origin, size: lockedFrame.size)
-            lockedFrame = fixedSize
             super.setFrame(fixedSize, display: flag, animate: animateFlag)
+            handleDelegateMoveEvent()
             return
         }
         guard !isLockArmed || programmaticFrameDepth > 0 else {
@@ -290,8 +293,8 @@ final class ImmersiveStageWindow: NSWindow {
 
     override func setFrameOrigin(_ point: NSPoint) {
         if isTheaterWindow, isLockArmed, programmaticFrameDepth == 0 {
-            lockedFrame.origin = point
             super.setFrameOrigin(point)
+            handleDelegateMoveEvent()
             return
         }
         guard !isLockArmed || programmaticFrameDepth > 0 else {
@@ -306,8 +309,8 @@ final class ImmersiveStageWindow: NSWindow {
     override func setFrameTopLeftPoint(_ point: NSPoint) {
         if isTheaterWindow, isLockArmed, programmaticFrameDepth == 0 {
             let origin = NSPoint(x: point.x, y: point.y - lockedFrame.height)
-            lockedFrame.origin = origin
             super.setFrameOrigin(origin)
+            handleDelegateMoveEvent()
             return
         }
         guard !isLockArmed || programmaticFrameDepth > 0 else {

@@ -175,14 +175,16 @@ extension ImmersiveOnboardingHostImpl {
                 }
             }
 
-            let splashBrowserURL = ImmersiveDemoContent.splashWebappBrowserURL
+            let browserEnabled = adapter.settings?.snapshot.linkRouting.browserEnabled ?? true
             var createdBrowserSurface: String?
-            adapter.openBrowserTab(inPaneID: chatPaneID, url: splashBrowserURL, splitRight: true, useWebKit: true) {
-                createdBrowserSurface = $0
+            if browserEnabled {
+                adapter.openBrowserTab(inPaneID: chatPaneID, url: SplashHomepage.tabURL, splitRight: true, useWebKit: true) {
+                    createdBrowserSurface = $0
+                }
             }
 
             var rightPaneID: String?
-            for _ in 0..<50 {
+            for _ in 0..<50 where browserEnabled {
                 guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
                 if rightPaneID == nil {
                     rightPaneID = adapter.firstOtherPaneID(excluding: chatPaneID)
@@ -244,10 +246,9 @@ extension ImmersiveOnboardingHostImpl {
             await chatReplayTask.value
             guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
             var chatPainted = false
-            var termDone = false
-            var browserDone = false
+            var termDone = rightPaneID == nil
+            var browserDone = !browserEnabled
             var retriedPtySend = spawnedDirectTermScript
-            let homepage = SplashHomepage()
             for iter in 0..<80 {
                 guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == showcaseID else { return }
                 if !chatPainted {
@@ -279,7 +280,7 @@ extension ImmersiveOnboardingHostImpl {
                     let tabID = createdBrowserSurface.flatMap { adapter.findBrowserTabID(forSurface: $0) }
                         ?? adapter.findAnyBrowserTab(inWorkspace: showcaseID)?.tabID
                     if let tabID, let tab = adapter.existingBrowserEntry(tabID)?.tab {
-                        browserDone = await homepage.prepare(tab)
+                        browserDone = SplashHomepage.install(in: tab)
                         if browserDone { logPrep("browserDone") }
                     }
                 }

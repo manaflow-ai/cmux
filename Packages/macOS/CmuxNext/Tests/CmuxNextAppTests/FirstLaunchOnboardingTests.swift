@@ -280,28 +280,33 @@ struct FirstLaunchOnboardingTests {
         }
     }
 
-    @Test func splashUsesOneFallbackWhileWaitingAndLeavesBrowserZoomAlone() async throws {
+    @Test func splashUsesAnIsolatedPageAndShowsTheFallbackUntilItLoads() async throws {
         let engine = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory())
-        let tab = engine.makeWebKitTab(initialURL: URL(string: "about:blank"))
+        #expect(SplashHomepage.tabURL.scheme == "data")
+        let tab = engine.makeWebKitTab(initialURL: SplashHomepage.tabURL)
         defer { tab.close() }
         tab.contentView.frame = CGRect(x: 0, y: 0, width: 413, height: 230)
-        let homepage = SplashHomepage()
-        #expect(await homepage.prepare(tab) == false)
-        #expect(await homepage.prepare(tab) == false)
-        #expect(tab.state.zoom == 1)
+        var requests = 0
+        for _ in 0..<2 {
+            let installed = SplashHomepage.install(in: tab) { _ in requests += 1 }
+            #expect(installed)
+        }
+        #expect(requests == 1)
         #expect(tab.deviceEmulation?.width == 630)
-        let previews = tab.webView.subviews.compactMap { $0 as? NSImageView }
-        #expect(previews.count == 1)
-        let preview = try #require(previews.first)
-        #expect(preview.image?.size == CGSize(width: 630, height: 450))
-        #expect(preview.imageAlignment == .alignTop)
+        let preview = try #require(tab.webView.subviews.compactMap { $0 as? SplashHomepage }.first)
+        #expect(!preview.page.configuration.websiteDataStore.isPersistent)
+        #expect(preview.page.isHidden)
+        let fallback = try #require(preview.subviews.compactMap { $0 as? NSImageView }.first)
+        #expect(fallback.image?.size == CGSize(width: 630, height: 450))
+        #expect(fallback.imageAlignment == .alignTop)
 
-        // Exercise the handoff without fetching the public site.
-        tab.webView.loadHTMLString("<!doctype html><body style='height:1200px'></body>", baseURL: ImmersiveDemoContent.splashWebappBrowserURL)
-        await until { tab.state.url?.host() == "cmux.com" && tab.state.hasEndedLoad && !tab.state.isLoading }
-        #expect(await homepage.prepare(tab))
-        #expect(preview.superview == nil)
-        #expect(try await tab.evaluate("window.scrollY", world: .page, gesture: .agent) == .number(64))
+        // A late load replaces the image without a second request or a change to browser zoom.
+        preview.page.loadHTMLString("<!doctype html><body style='height:1200px'></body>", baseURL: ImmersiveDemoContent.splashWebappBrowserURL)
+        await until { !preview.page.isHidden }
+        #expect(!preview.page.isHidden)
+        let scrollY = try await preview.page.evaluateJavaScript("window.scrollY") as? Int
+        #expect(scrollY == 64)
+        #expect(tab.state.url?.scheme == "data")
         #expect(tab.state.zoom == 1)
     }
 

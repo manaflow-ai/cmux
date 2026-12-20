@@ -70,7 +70,8 @@ extension ImmersiveOnboardingController {
     }
 
     func syncOnboardingFocusAndRing(stage: ImmersiveStage, beat: TourBeat) {
-        guard isAppActive, handoff.isIdle, backdropWindow?.isMiniaturized != true else { return }
+        guard shouldFloatAboveDock, backdropWindow?.isMiniaturized != true,
+              NSApp.keyWindow == nil || NSApp.keyWindow is ImmersiveStageWindow else { return }
         if stage == .splash || stage == .tour || stage == .personalize {
             FocusRoute(.person, "immersive sync featured window key").makeKey(featuredAppWindow)
         }
