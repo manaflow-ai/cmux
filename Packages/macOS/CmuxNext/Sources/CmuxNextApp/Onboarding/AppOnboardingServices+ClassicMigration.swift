@@ -58,7 +58,6 @@ extension AppOnboardingServices {
     @discardableResult
     private func runLaunchMigration(firstWorkspace: String?, asks: Bool) async -> Bool {
         guard classicMigrationRunsAtLaunch else { owner.setup.classicSettled(); return false }
-        let restoringToast: ClassicRestoreProgressHandle? = ClassicImportStrings.restoringToast(in: services.windows.active?.window)
         let notice: String
         var done = false
         do {
@@ -67,19 +66,17 @@ extension AppOnboardingServices {
             let outcome = try await owner.setup.classicMigration(seam: seam, offer: { $0.setupOffer },
                                                                  imported: { !$0.opened.isEmpty }) {
                 try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0, progress: { [weak self] update in
-                    guard update.fraction < 1, let self else { return }
-                    restoringToast?.update(update)
+                    guard update.total > 0, let self else { return }
+                    self.owner.classicRestoreProgress.publish(update)
                 })
             }
-            restoringToast?.dismiss()
-            let ended = outcome.failures.isEmpty && outcome.decision?.reason != "classic_running"
+            owner.classicRestoreProgress.finish(); let ended = outcome.failures.isEmpty && outcome.decision?.reason != "classic_running"
             // An update from classic restores quietly: no "imported" toast over the person's own work.
             guard owner.setup.classicAnswer != .declined, let said = outcome.opened.isEmpty ? outcome.notice : (asks ? owner.classicImportNotice : nil) else { return ended }
             notice = said
             done = ended
         } catch {
-            restoringToast?.dismiss()
-            services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
+            owner.classicRestoreProgress.finish(); services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
             guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return false }
             (notice, owner.classicImportNotice) = (ClassicImportStrings.failed, ClassicImportStrings.failed)
         }
@@ -241,7 +238,7 @@ extension AppOnboardingServices {
 
         // Announce the run before the first workspace finishes. Without this initial tick, a
         // launch with a slow first workspace looks idle until restoration is already underway.
-        progress?(ClassicImportProgress(fraction: 0, handled: 0, total: plan.workspaces.count))
+        progress?(ClassicImportProgress(fraction: 0, handled: 0, total: run.totalHandled))
 
         // One window after another: creating windows side by side was five
         // times slower on the fleet (0.6 against 3 workspaces a second at 512).

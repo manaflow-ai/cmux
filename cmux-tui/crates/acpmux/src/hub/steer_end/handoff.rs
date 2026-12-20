@@ -88,7 +88,7 @@ pub(in crate::hub) struct HandoffSlot {
 }
 
 impl HandoffSlot {
-    pub(super) fn new(session: &Session, turn_id: &str) -> Self {
+    pub(in crate::hub) fn new(session: &Session, turn_id: &str) -> Self {
         Self {
             session_id: session.id.clone(),
             ended: session.steer_end.clone(),
@@ -98,7 +98,7 @@ impl HandoffSlot {
         }
     }
 
-    pub(super) fn enter(&self, steer: bool, prompt_id: Option<String>) {
+    pub(in crate::hub) fn enter(&self, steer: bool, prompt_id: Option<String>) {
         self.previous.get_or_init(|| self.ended.borrow().as_ref().map(|(id, _)| id.clone()));
         let mut all = handoffs();
         let g = if !steer {
@@ -212,18 +212,38 @@ impl Drop for HandoffSlot {
 
 /// Replay handoffs in wire order before the restored turn accepts a new
 /// steer. An earlier end_turn is provisional while a later prompt runs.
+/// Each adopted steer carries its recorded `promptId` and whether its response
+/// was already logged before restart so `tap_live` tracks only unanswered
+/// requests that will still arrive through `tap.rs`.
 pub(in crate::hub) fn adopt_handoffs(
     session: &Session,
     turn_id: &str,
-    steers: usize,
+    prompt_logged: bool,
+    steers: &[(Option<String>, bool)],
 ) -> Vec<HandoffSlot> {
-    (0..=steers)
-        .map(|index| {
+    let slots: Vec<HandoffSlot> = std::iter::once(None)
+        .chain(steers.iter().map(|(prompt_id, _)| prompt_id.clone()))
+        .enumerate()
+        .map(|(index, prompt_id)| {
             let slot = HandoffSlot::new(session, turn_id);
-            slot.enter(index != 0, None);
+            slot.enter(index != 0, prompt_id);
             slot
         })
-        .collect()
+        .collect();
+    if prompt_logged || steers.iter().any(|(_, logged)| *logged) {
+        let mut all = handoffs();
+        if let Some(h) = all.get_mut(&session.id).filter(|h| h.turn_id == turn_id) {
+            if prompt_logged {
+                h.tap_live.remove(&0);
+            }
+            for (index, (_, logged)) in steers.iter().enumerate() {
+                if *logged {
+                    h.tap_live.remove(&((index as u64) + 1));
+                }
+            }
+        }
+    }
+    slots
 }
 
 type PromptAnswer = tokio::sync::oneshot::Receiver<Result<Value, RpcError>>;

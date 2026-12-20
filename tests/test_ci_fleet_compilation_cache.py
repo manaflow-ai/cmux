@@ -447,6 +447,84 @@ class FleetCacheTests(unittest.TestCase):
         self.assertIn("SWIFT_OPTIMIZATION_LEVEL=$(CMUX_SWIFT_OPT_$(TARGET_NAME):default=-Osize)", size_opt_out)
         self.assertIn("CMUX_SWIFT_OPT_CmuxNextTerminal=-O", size_opt_out)
 
+    def test_release_cross_channel_derived_data_seed_picks_freshest_and_strips_artifacts(self):
+        """release.yml delegates DerivedData APFS-clone seeding to
+        scripts/cmux-next/seed-release-derived-data.sh, which must pick the
+        freshest sibling channel Build dir and strip XCBuildData and *.app."""
+        release_wf = (ROOT / ".github/workflows/release.yml").read_text()
+        release_steps = [
+            chunk.split("      - name:", 1)[0]
+            for chunk in release_wf.split("      - name: Build app (Release)\n")[1:]
+        ]
+        self.assertEqual(len(release_steps), 2)
+        for step in release_steps:
+            self.assertIn(
+                'bash scripts/cmux-next/seed-release-derived-data.sh "$slot_root" "$slot_dd"',
+                step,
+            )
+
+        helper = ROOT / "scripts/cmux-next/seed-release-derived-data.sh"
+        self.assertTrue(helper.is_file())
+        dd_parent = self.root / "dd"
+        slot_root = dd_parent / "rc"
+        slot_dd = slot_root / "release-universal"
+        slot_dd.mkdir(parents=True)
+
+        # Older in-slot Build vs fresher sibling nightly-next Build.
+        older = slot_root / "Build"
+        (older / "Intermediates.noindex").mkdir(parents=True)
+        (older / "Intermediates.noindex/origin.txt").write_text("older-rc")
+        os.utime(older, (1_700_000_000, 1_700_000_000))
+        os.utime(older / "Intermediates.noindex", (1_700_000_000, 1_700_000_000))
+
+        fresher = dd_parent / "nightly-next" / "Build"
+        (fresher / "Intermediates.noindex/XCBuildData").mkdir(parents=True)
+        (fresher / "Intermediates.noindex/XCBuildData/build.db").write_text("stale-db")
+        (fresher / "Intermediates.noindex/origin.txt").write_text("fresher-nightly-next")
+        (fresher / "Products/Release/cmux.app/Contents").mkdir(parents=True)
+        (fresher / "Products/Release/cmux.app/Contents/Info.plist").write_text("prior-app")
+        (fresher / "Products/Release/keep.framework").mkdir(parents=True)
+        (fresher / "Products/Release/keep.framework/bin").write_text("ok")
+        os.utime(fresher, (1_700_000_500, 1_700_000_500))
+        os.utime(fresher / "Products", (1_700_000_500, 1_700_000_500))
+        os.utime(fresher / "Intermediates.noindex", (1_700_000_500, 1_700_000_500))
+
+        env = dict(os.environ)
+        if sys.platform != "darwin":
+            # apfs_clone.py uses macOS clonefile(2); substitute copytree on Linux CI
+            # so this test exercises the full helper end-to-end on both OSes.
+            clone_stub = self.root / "clone_stub.py"
+            clone_stub.write_text("import shutil, sys\nshutil.copytree(sys.argv[1], sys.argv[2])\n")
+            env["CMUX_APFS_CLONE_BIN"] = str(clone_stub)
+
+        res = subprocess.run(
+            ["bash", str(helper), str(slot_root), str(slot_dd)],
+            cwd=ROOT, env=env, text=True, capture_output=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertTrue((slot_dd / "Build").is_dir())
+        self.assertEqual(
+            (slot_dd / "Build/Intermediates.noindex/origin.txt").read_text(),
+            "fresher-nightly-next",
+        )
+        self.assertFalse((slot_dd / "Build/Intermediates.noindex/XCBuildData").exists())
+        self.assertFalse((slot_dd / "Build/Products/Release/cmux.app").exists())
+        self.assertTrue((slot_dd / "Build/Products/Release/keep.framework/bin").is_file())
+        # Source sibling must remain untouched.
+        self.assertTrue((fresher / "Products/Release/cmux.app/Contents/Info.plist").is_file())
+
+        # Re-running when slot_dd/Build already exists must be a no-op.
+        (slot_dd / "Build/Intermediates.noindex/origin.txt").write_text("keep-existing")
+        res2 = subprocess.run(
+            ["bash", str(helper), str(slot_root), str(slot_dd)],
+            cwd=ROOT, env=env, text=True, capture_output=True,
+        )
+        self.assertEqual(res2.returncode, 0, res2.stderr + res2.stdout)
+        self.assertEqual(
+            (slot_dd / "Build/Intermediates.noindex/origin.txt").read_text(),
+            "keep-existing",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
