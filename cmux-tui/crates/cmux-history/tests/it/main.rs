@@ -6,20 +6,26 @@
 //! mutate process-global state, declare helper submodules, or are invoked
 //! directly by `--test <name>`.
 
+#[cfg(feature = "sqlite")]
 #[path = "../actors.rs"]
 mod actors;
 #[path = "../agent_activity.rs"]
 mod agent_activity;
+#[cfg(feature = "sqlite")]
 #[path = "../clear_until.rs"]
 mod clear_until;
+#[cfg(feature = "sqlite")]
 #[path = "../corrupt_store.rs"]
 mod corrupt_store;
 #[path = "../fixtures.rs"]
 mod fixtures;
+#[cfg(feature = "sqlite")]
 #[path = "../import_limits.rs"]
 mod import_limits;
+#[cfg(feature = "sqlite")]
 #[path = "../search_operators.rs"]
 mod search_operators;
+#[cfg(feature = "sqlite")]
 #[path = "../stable_ids.rs"]
 mod stable_ids;
 
