@@ -10,6 +10,13 @@ import unittest
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 RUN = "49699117993"
 BUILD = RUN + "01"
@@ -23,7 +30,7 @@ class SigningInputs(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
+        jobs = _safe_load_yaml((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
         steps = jobs["build-sign-notarize-nightly"]["steps"]
         cls.initial = jobs["build-sign-notarize-nightly"]["env"]["CMUX_SIGNER_INPUTS_ADMITTED"]
         cls.admit = next(step["run"] for step in steps if step.get("id") == "signer-scripts")
@@ -91,7 +98,7 @@ class SigningInputs(unittest.TestCase):
 class SignedCheckpoint(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/nightly.yml").read_text())
         cls.job = workflow["jobs"]["nightly-next-one"]
         cls.steps = {s.get("name"): s for s in cls.job["steps"]}
 
@@ -351,7 +358,7 @@ require('node:child_process').execFileSync = (exe, args, options) => {
 class MatrixSignedCheckpoint(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/nightly.yml").read_text())
         cls.job = workflow["jobs"]["build-sign-notarize-nightly"]
         cls.steps = {s.get("name"): s for s in cls.job["steps"]}
 

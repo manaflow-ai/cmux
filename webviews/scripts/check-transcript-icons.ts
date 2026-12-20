@@ -1,17 +1,9 @@
 // Transcript icons come from the shared pack. These are the remaining explicit inline-SVG
 // exceptions, not permission to add another icon renderer. Counts may only shrink.
 import { readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import type * as ts from "typescript";
-
-const require = createRequire(import.meta.url);
-let tsModule: typeof import("typescript") | undefined;
-function getTs(): typeof import("typescript") {
-  tsModule ??= require("typescript") as typeof import("typescript");
-  return tsModule;
-}
+import { createLineIndex, forEachOxcChild, parseOxc, type OxcNode } from "./oxcAstWalk";
 
 const INLINE_SVG_HINT = /<(?:\s*svg\b|\s*\/[/*])|\\u/;
 
@@ -37,23 +29,22 @@ export interface InlineSvgFinding {
 /** Parse JSX so SVG-looking strings and comments never consume a file's exception allowance. */
 export function inlineSvgs(file: string, text: string): InlineSvgFinding[] {
   if (!INLINE_SVG_HINT.test(text)) return [];
-  const tsRuntime = getTs();
-  const source = tsRuntime.createSourceFile(file, text, tsRuntime.ScriptTarget.Latest, false, tsRuntime.ScriptKind.TSX);
+  const parsed = parseOxc(file, text, "tsx");
+  const lineIndex = createLineIndex(text);
   const found: InlineSvgFinding[] = [];
-  const visit = (node: ts.Node) => {
-    if (
-      (tsRuntime.isJsxOpeningElement(node) || tsRuntime.isJsxSelfClosingElement(node)) &&
-      tsRuntime.isIdentifier(node.tagName) &&
-      node.tagName.text === "svg"
-    ) {
-      found.push({
-        file,
-        line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
-      });
+  const visit = (node: OxcNode) => {
+    if (node.type === "JSXOpeningElement") {
+      const tag = node.name as OxcNode;
+      if (tag.type === "JSXIdentifier" && tag.name === "svg") {
+        found.push({
+          file,
+          line: lineIndex.lineOf1(node.start),
+        });
+      }
     }
-    tsRuntime.forEachChild(node, visit);
+    forEachOxcChild(node, visit);
   };
-  visit(source);
+  visit(parsed.program as unknown as OxcNode);
   return found;
 }
 

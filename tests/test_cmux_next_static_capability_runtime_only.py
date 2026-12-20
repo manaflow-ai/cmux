@@ -15,8 +15,10 @@ agent-session-folders-v1 did so on 2026-10-31 and no tip reached the feed.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
+import os
 import re
 import unittest
 from pathlib import Path
@@ -53,18 +55,26 @@ def function_body(text: str, name: str) -> str:
     return text[start.end():index - 1]
 
 
+@functools.lru_cache(maxsize=1)
+def _cached_constants() -> dict[str, tuple[tuple[Path, str], ...]]:
+    found: dict[str, list[tuple[Path, str]]] = {}
+    for dirpath, dirnames, filenames in os.walk(CRATES):
+        dirnames[:] = [d for d in dirnames if d != "target"]
+        for filename in filenames:
+            if not filename.endswith(".rs"):
+                continue
+            path = Path(dirpath) / filename
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for name, value in CONST.findall(text):
+                found.setdefault(name, []).append((path, value))
+            for module_path, original, alias in ALIAS.findall(text):
+                found.setdefault(alias, []).append((path, f"use:{module_path}::{original}"))
+    return {k: tuple(v) for k, v in found.items()}
+
+
 def constants() -> dict[str, list[tuple[Path, str]]]:
     """Each `const NAME: &str = "..."` (value) and `use path::ORIG as NAME;` (alias "use:path::ORIG")."""
-    found: dict[str, list[tuple[Path, str]]] = {}
-    for path in CRATES.rglob("*.rs"):
-        if "target" in path.parts:
-            continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        for name, value in CONST.findall(text):
-            found.setdefault(name, []).append((path, value))
-        for module_path, original, alias in ALIAS.findall(text):
-            found.setdefault(alias, []).append((path, f"use:{module_path}::{original}"))
-    return found
+    return {k: list(v) for k, v in _cached_constants().items()}
 
 
 def narrow(candidates: list[tuple[Path, str]], modules: list[str]) -> list[tuple[Path, str]]:

@@ -29,6 +29,8 @@ on:
       - ".github/actions/setup-cmux-tui-rust/action.yml"
       - "scripts/ci/cargo_target_strip.py"
   pull_request:
+    # feat-cmux-next PRs run this check via ci/steps.d/session-move-tests.toml in the step-table linux job.
+    branches-ignore: [feat-cmux-next]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - "cmux-tui/crates/acpmux/src/**/*transfer*"
