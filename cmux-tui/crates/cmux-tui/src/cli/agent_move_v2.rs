@@ -288,17 +288,31 @@ impl Source {
     fn owns(&self, path: &Path) -> bool {
         // Preserve the selected owner's scope even when the app
         // publishes a replacement link before the first mint.
-        self.control_link.as_deref() == Some(path)
-            || self.args.app_socket.as_ref().is_some_and(|socket| {
-                socket == path || path.canonicalize().is_ok_and(|p| p == *socket)
-            })
+        self.control_link.as_deref() == Some(path) || self.args.app_socket.as_deref() == Some(path)
     }
 }
 
 fn move_source(global: &GlobalArgs) -> Result<Source, Value> {
     let mut pinned = global.clone();
+    // Capture the ambient link and its endpoint together, before even
+    // probing a --socket. The probe can outlive an app switching profiles.
+    let ambient = std::env::var_os(super::chief_target::APP_CONTROL_KEY)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let owner = ambient.as_ref().and_then(|p| p.canonicalize().ok());
+    let resolve = |path: &PathBuf| {
+        if Some(path) == ambient.as_ref() {
+            return owner.clone().ok_or_else(|| {
+                json!({"code":"socket.no_app","message":"The owner app is unavailable.","details":{},"retryable":false})
+            });
+        }
+        path.canonicalize().map_err(|error| {
+            json!({"code":"socket.no_app","message":format!("The selected app is unavailable: {error}"),"details":{},"retryable":false})
+        })
+    };
     if pinned.app_socket.is_none() && (global.socket.is_some() || global.session.is_some()) {
-        let app = super::app::connect_command(global)?;
+        pinned.socket = global.socket.as_ref().map(resolve).transpose()?;
+        let app = super::app::connect_command(&pinned)?;
         let peer = app.peer_addr().ok();
         let path =
             peer.as_ref().and_then(|at| at.as_pathname()).filter(|p| p.is_absolute()).ok_or_else(
@@ -320,21 +334,17 @@ fn move_source(global: &GlobalArgs) -> Result<Source, Value> {
     // Refresh must use that same endpoint even on a shared API origin.
     let chief = std::env::var_os(super::chief_target::OWNER_KEY).is_some_and(|v| !v.is_empty());
     if chief && pinned.app_socket.is_none() {
-        pinned.app_socket = std::env::var_os(super::chief_target::APP_CONTROL_KEY)
-            .filter(|v| !v.is_empty())
-            .map(Into::into);
+        pinned.app_socket = ambient.clone();
         if pinned.app_socket.is_none() {
             return Err(
                 json!({"code":"socket.no_app","message":"The Chief owner app is unavailable.","details":{},"retryable":false}),
             );
         }
     }
-    let control_link = pinned.app_socket.clone();
-    if let Some(path) = &pinned.app_socket {
-        pinned.app_socket = Some(path.canonicalize().map_err(|error| {
-            json!({"code":"socket.no_app","message":format!("The selected app is unavailable: {error}"),"details":{},"retryable":false})
-        })?);
-    }
+    let original = pinned.app_socket.clone();
+    pinned.app_socket = original.as_ref().map(resolve).transpose()?;
+    let control_link =
+        if owner.is_some() && pinned.app_socket == owner { ambient } else { original };
     Ok(Source { args: pinned, control_link })
 }
 

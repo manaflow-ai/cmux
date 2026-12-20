@@ -83,7 +83,20 @@ fn fake_app(socket: &std::path::Path, target: &'static str) {
                     let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
                     line.clear();
                     let result = match request["method"].as_str() {
-                        Some("system.ping") => json!({"pong":true}),
+                        Some("system.ping") => {
+                            let addr = writer.local_addr().unwrap();
+                            let dir = addr.as_pathname().unwrap().parent().unwrap();
+                            if target == "owner"
+                                && fs::remove_file(dir.join("switch-on-ping")).is_ok()
+                            {
+                                let link = dir.join("state/app.sock");
+                                fs::remove_file(&link).unwrap();
+                                std::os::unix::fs::symlink(dir.join("switched.sock"), link)
+                                    .unwrap();
+                                fs::write(dir.join("switched-on-ping"), b"ok").unwrap();
+                            }
+                            json!({"pong":true})
+                        }
                         Some("agent.acpmux") => {
                             json!({"socket_path":format!("/{target}.sock")})
                         }
@@ -166,6 +179,11 @@ fn a_pinned_move_stays_with_the_original_app_after_the_control_link_switches() {
     }
 }
 
+#[test]
+fn a_pinned_move_keeps_scope_when_ping_on_an_explicit_socket_switches_the_link() {
+    with_control(true, true, true, &["move", "adopted-123", "--to", "cloud"], false, true);
+}
+
 fn check_target(in_chief: bool, pin: bool, socket: bool, args: &[&str], same: bool) {
     with_control(in_chief, pin, socket, args, same, false);
 }
@@ -179,6 +197,9 @@ fn with_control(in_chief: bool, pin: bool, socket: bool, args: &[&str], same: bo
     let owner = p.join("state/app.sock");
     let unrelated = p.join("unrelated.sock");
     if moving {
+        if socket {
+            fs::write(p.join("switch-on-ping"), b"pending").unwrap();
+        }
         fake_app(&p.join("original.sock"), "owner");
         fake_app(&p.join("switched.sock"), "switched");
     } else {
@@ -272,6 +293,9 @@ print('{"status":"moved","place":"cloud"}')
         let out = run(&owner, require);
         assert!(out.status.success(), "{out:?}");
         if moving {
+            if socket {
+                assert!(p.join("switched-on-ping").is_file());
+            }
             assert_eq!(fs::read_link(&owner).unwrap(), p.join("switched.sock"));
         }
     }
