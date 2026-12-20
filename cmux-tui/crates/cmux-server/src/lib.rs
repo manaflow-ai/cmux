@@ -68,6 +68,7 @@ pub mod service;
 pub mod store;
 pub mod sys;
 #[cfg(feature = "host-support")]
+#[cfg(any(feature = "host-support", feature = "full"))]
 pub(crate) mod url_check;
 
 pub use error::{Error, ExitKind, Result};
