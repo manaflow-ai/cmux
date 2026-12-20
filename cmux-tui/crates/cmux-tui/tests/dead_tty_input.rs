@@ -132,23 +132,25 @@ fn run_reader(hang_up: bool, setup: impl FnOnce(&mut File)) -> String {
     let directory = child_directory.path();
 
     let (mut master, slave) = open_pty();
-    let mut child = Command::new(std::env::current_exe().expect("test binary path"))
-        .arg(CHILD_TEST)
-        .arg("--exact")
-        .arg("--nocapture")
-        .env(CHILD_DIR_ENV, directory)
-        // crossterm reads the terminal through `tty_fd`, which uses stdin whenever stdin is
-        // a terminal, so the slave has to be stdin.
-        .stdin(Stdio::from(slave))
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("reader child must start");
+    let mut child = ChildGuard::new(
+        Command::new(std::env::current_exe().expect("test binary path"))
+            .arg(CHILD_TEST)
+            .arg("--exact")
+            .arg("--nocapture")
+            .env(CHILD_DIR_ENV, directory)
+            // crossterm reads the terminal through `tty_fd`, which uses stdin whenever stdin is
+            // a terminal, so the slave has to be stdin.
+            .stdin(Stdio::from(slave))
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("reader child must start"),
+    );
 
     setup(&mut master);
     // Hanging up before the reader is built would fail crossterm's `tty_fd` instead of
     // exercising the reader, so wait for the handshake first.
-    await_file(&directory.join("ready"), &mut child);
+    await_file(&directory.join("ready"), child.as_mut());
 
     // Dropping the master is what hangs the terminal up. In the live case it stays open
     // until the child exits, because a closed master ends input.
@@ -159,13 +161,43 @@ fn run_reader(hang_up: bool, setup: impl FnOnce(&mut File)) -> String {
         Some(master)
     };
 
-    let status = await_exit(&mut child);
+    let status = await_exit(child.as_mut());
+    child.disarm();
     drop(master);
     assert!(status.success(), "reader child exited with {status}");
 
     let verdict = std::fs::read_to_string(directory.join("verdict"))
         .unwrap_or_else(|error| panic!("read verdict: {error}"));
     verdict.trim().to_string()
+}
+
+/// Kills and reaps the reader child if a scenario fails before `await_exit`
+/// observes the child's exit status.
+struct ChildGuard {
+    child: Option<Child>,
+}
+
+impl ChildGuard {
+    fn new(child: Child) -> Self {
+        Self { child: Some(child) }
+    }
+
+    fn as_mut(&mut self) -> &mut Child {
+        self.child.as_mut().expect("reader child already reaped")
+    }
+
+    fn disarm(&mut self) {
+        self.child = None;
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 /// Waits for the child to create `path`, failing the test if it never does.
@@ -187,7 +219,7 @@ fn await_file(path: &Path, child: &mut Child) {
     }
 }
 
-/// Waits for the child to exit, killing it if it outlives the reader deadline.
+/// Waits for the child to exit, killing and reaping it if it outlives the reader deadline.
 fn await_exit(child: &mut Child) -> std::process::ExitStatus {
     let deadline = Instant::now() + 2 * READER_DEADLINE;
     loop {
@@ -196,6 +228,7 @@ fn await_exit(child: &mut Child) -> std::process::ExitStatus {
             None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             None => {
                 let _ = child.kill();
+                let _ = child.wait();
                 panic!("reader child reported nothing within {READER_DEADLINE:?}");
             }
         }
