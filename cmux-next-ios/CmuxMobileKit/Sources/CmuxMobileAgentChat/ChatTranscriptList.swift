@@ -676,9 +676,36 @@ final class ChatTranscriptCollectionView: UICollectionView {
     #endif
 }
 
+extension UIView {
+    /// A view above this one hides its elements (`accessibilityElementsHidden`, set on a transcript
+    /// whose chat is out of sight, `chatOutOfSight`). A transcript cell checks it itself: on the tab
+    /// grid the open chat's page is drawn scaled in its card, and with the controller's view hidden
+    /// its rows' "More" buttons stayed in the tree under the grid's bar (2026-12-19). The flag on an
+    /// ancestor did not reach a collection view's cells there; a cell's own elements do.
+    var chatAncestorHidesElements: Bool {
+        var view = superview
+        while let current = view {
+            if current.accessibilityElementsHidden { return true }
+            view = current.superview
+        }
+        return false
+    }
+}
+
 /// A transcript row's cell: SwiftUI content (`ChatRowView`) that measures its own height.
 @MainActor
 final class ChatRowCell: UICollectionViewCell {
+    /// None while the chat is out of sight (`chatAncestorHidesElements`).
+    override var accessibilityElementsHidden: Bool {
+        get { super.accessibilityElementsHidden || chatAncestorHidesElements }
+        set { super.accessibilityElementsHidden = newValue }
+    }
+
+    override var accessibilityElements: [Any]? {
+        get { chatAncestorHidesElements ? [] : super.accessibilityElements }
+        set { super.accessibilityElements = newValue }
+    }
+
     /// The row's revision and disclosures this cell draws (set when configured): what its
     /// measurements are of.
     var shown: ChatRowAttributes.Shown?

@@ -35,6 +35,18 @@ struct ChatNativeActions {
 /// it never sizes itself (its height came with the layout) and reuses its views.
 @MainActor
 final class ChatNativeRowCell: UICollectionViewCell {
+    /// None while the chat is out of sight (`chatAncestorHidesElements`): its More button stayed
+    /// an element of the tab grid, under the grid's bar.
+    override var accessibilityElementsHidden: Bool {
+        get { super.accessibilityElementsHidden || chatAncestorHidesElements }
+        set { super.accessibilityElementsHidden = newValue }
+    }
+
+    override var accessibilityElements: [Any]? {
+        get { chatAncestorHidesElements ? [] : super.accessibilityElements }
+        set { super.accessibilityElements = newValue }
+    }
+
     private var layout: ChatNativeLayout?
     /// The row's revision and disclosures this cell draws (set when configured): what its
     /// measurements are of, as a SwiftUI row's (`ChatRowCell.shown`). Without it the layout kept

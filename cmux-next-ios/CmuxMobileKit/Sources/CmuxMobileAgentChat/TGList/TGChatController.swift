@@ -661,6 +661,9 @@ struct TGChatRepresentable: UIViewControllerRepresentable {
         configureRows(controller.rowContext)
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))
         controller.applyChatLook(CmuxMobileChatLook.current)
+        // Out of the accessibility tree while not seen (`chatOutOfSight`).
+        let outOfSight = context.environment.chatOutOfSight
+        if controller.view.accessibilityElementsHidden != outOfSight { controller.view.accessibilityElementsHidden = outOfSight }
     }
 }
 #endif
