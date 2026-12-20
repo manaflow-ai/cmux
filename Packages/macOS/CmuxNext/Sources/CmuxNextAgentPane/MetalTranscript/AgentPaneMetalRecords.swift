@@ -55,6 +55,9 @@ nonisolated struct AgentPaneMetalRecords {
     /// Harnesses with a login command (the catalog's `auth.login` or the health row's `login`, as the page's
     /// `chatLoginCommand` reads them): a refused credential's card leads with Sign in again for these.
     var logins: Set<String> = []
+    /// Failed turns whose card still shows (their card's and footer's ids, and whether the turn showed nothing but its
+    /// prompt): the chat going on past them closes them (``recover()``).
+    private var liveFailures: [(card: String, footer: String, quiet: Bool)] = []
     /// For the timestamp lines (``AgentPaneMetalDates``): whether the chat's records start at its creation, whether a
     /// prompt came yet, the running turn's newest reply's time, and the last finished turn's answer's (ms).
     private var fromStart = false, prompted = false
@@ -105,8 +108,11 @@ nonisolated struct AgentPaneMetalRecords {
         case "user_message_chunk":
             return chunk(update, role: .user, kind: .text, id: "u\(seq)")
         case "agent_message_chunk":
-            let ops = chunk(update, role: .assistant, kind: .text, id: "a\(seq)")
+            var ops = chunk(update, role: .assistant, kind: .text, id: "a\(seq)")
             if ops.contains(where: { if case .append = $0 { true } else { false } }) { replyAt = record["at"] as? Double }
+            // The agent answering shows whatever cut an earlier turn is gone (turns.ts `wentOn`).
+            if let text = (update?["content"] as? [String: Any])?["text"] as? String,
+               text.contains(where: { !$0.isWhitespace }) { ops += recover() }
             return ops
         case "agent_thought_chunk":
             return chunk(update, role: .assistant, kind: .thought, id: "t\(seq)")
@@ -118,7 +124,8 @@ nonisolated struct AgentPaneMetalRecords {
             return []
         case "turn_result" where record["dir"] as? String == "mux":
             streaming = nil
-            return fold(at: record["at"] as? Double ?? 0, result: msg, seq: seq)
+            let wentOn = msg["status"] as? String == "completed" ? recover() : []
+            return wentOn + fold(at: record["at"] as? Double ?? 0, result: msg, seq: seq)
         default:
             return []
         }
@@ -206,9 +213,13 @@ nonisolated struct AgentPaneMetalRecords {
         }
         if status == "failed" {
             let agent = harness ?? result["agent"] as? String
-            items += AgentPaneMetalFailure.items(result, prompt: promptSeq, turn: seq, harness: agent,
-                                                 canLogin: agent.map(logins.contains) ?? false)
-                .map { opened.contains("dismissed:" + $0.id) ? Self.stub($0) : mark($0) }
+            let failure = AgentPaneMetalFailure.items(result, prompt: promptSeq, turn: seq, harness: agent,
+                                                      canLogin: agent.map(logins.contains) ?? false)
+            items += failure.map { opened.contains("dismissed:" + $0.id) ? Self.stub($0) : mark($0) }
+            if failure.count == 2 {
+                let quiet = reply == nil && !hides && !folded.contains { $0.kind == .diff && $0.status == .completed }
+                liveFailures.append((failure[0].id, failure[1].id, quiet))
+            }
         }
         // The chat's last footer carries the room the pane keeps under its last turn (its bottom inset).
         if let last = items.indices.last, items[last].title.hasPrefix(cardMark + "footer" + field) {
@@ -241,6 +252,12 @@ nonisolated struct AgentPaneMetalRecords {
         items[index].title = items[index].title.replacingOccurrences(of: cardMark + "footer-end" + field,
                                                                      with: cardMark + rest + field)
         return .replace(index, items[index])
+    }
+
+    /// The chat went on past its failed turns: their cards go (``AgentPaneMetalFailure/recover(_:in:)``).
+    private mutating func recover() -> [Op] {
+        defer { liveFailures = [] }
+        return AgentPaneMetalFailure.recover(liveFailures, in: &items)
     }
 
     /// `item` with the reader's open mark when they opened it (and a Shell card's flipped Wrap lines).

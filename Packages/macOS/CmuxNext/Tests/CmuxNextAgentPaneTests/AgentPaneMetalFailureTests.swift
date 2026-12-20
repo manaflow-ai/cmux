@@ -53,6 +53,29 @@ struct AgentPaneMetalFailureTests {
         #expect(AgentPaneMetalFailure.actions(.rateLimited, canLogin: false, apiKey: false).map(\.primary) == [true, false])
     }
 
+    /// Once the chat goes on past a failed turn, its card is history (turns.ts `markRecovered`): an older failed turn
+    /// keeps only its "Failed after" row, and one that showed nothing but its prompt keeps no footer either (verifier
+    /// on 7ca739a: React drew only "Failed after 0s" above later turns, Metal the whole card).
+    @Test func anOlderFailedTurnDropsItsCardOnceTheChatGoesOn() throws {
+        var records = Self.failedTurn(harness: "claude", logins: [], durationMs: 400)
+        #expect(records.items.contains { $0.id.hasPrefix("failure-") && $0.title != MacAgentPaneMarks.hidden })
+        // A new prompt alone is not going on: the card stays until the agent answers.
+        _ = records.take(["seq": 4, "dir": "mux", "kind": "user_message", "at": 3000.0, "msg": ["text": "Again"]])
+        _ = records.take(["seq": 5, "dir": "mux", "kind": "turn_started", "at": 3001.0])
+        #expect(records.items.contains { $0.id == "failure-3" && $0.title != MacAgentPaneMarks.hidden })
+        let answer: [String: Any] = ["update": ["sessionUpdate": "agent_message_chunk",
+                                                "content": ["type": "text", "text": "ok"]]]
+        _ = records.take(["seq": 6, "dir": "in", "kind": "agent_message_chunk", "at": 3100.0,
+                          "msg": ["method": "session/update", "params": answer]])
+        _ = records.take(["seq": 7, "dir": "mux", "kind": "turn_result", "at": 3200.0,
+                          "msg": ["status": "completed", "durationMs": 199.0]])
+        let card = try #require(records.items.first { $0.id == "failure-3" })
+        let footer = try #require(records.items.first { $0.id == "footer-3" })
+        #expect(card.title == MacAgentPaneMarks.hidden)
+        #expect(footer.title == MacAgentPaneMarks.hidden)
+        #expect(records.items.contains { MacAgentPaneMarks.plainTitle($0.title).hasPrefix("Failed after 0s") })
+    }
+
     /// The fold's time is whole seconds floored, as React's `formatDuration`.
     @Test func theFoldFloorsItsSeconds() throws {
         let fold = try #require(Self.failedTurn(harness: "claude", logins: [], durationMs: 1900).items.first {
