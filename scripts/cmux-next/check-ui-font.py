@@ -239,14 +239,15 @@ def check_tree(tree: Tree) -> list[str]:
                 try:
                     ctx = multiprocessing.get_context("fork")
                     with ctx.Pool(processes=workers) as pool:
-                        for part in pool.map(_scan_ui_font_chunk, chunks):
-                            findings.extend(part)
+                        parts = pool.map(_scan_ui_font_chunk, chunks)
                         pool.close()
                         pool.join()
                 except (OSError, ValueError):
-                    findings.extend(_scan_ui_font_chunk(stack_files))
+                    parts = [_scan_ui_font_chunk(stack_files)]
             else:
-                findings.extend(_scan_ui_font_chunk(stack_files))
+                parts = [_scan_ui_font_chunk(stack_files)]
+            for part in parts:
+                findings.extend(part)
         finally:
             _UI_FONT_REPO = ""
     else:

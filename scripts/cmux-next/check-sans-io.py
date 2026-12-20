@@ -127,7 +127,7 @@ def crate_of(top: str, path: str) -> str:
     return os.path.join(top, os.path.relpath(path, top).split(os.sep, 1)[0])
 
 
-_MARK_B = re.compile(rb"sans[-\s]?io\b", re.IGNORECASE)
+_SANS_B = re.compile(rb"sans", re.IGNORECASE)
 
 
 def _scan_sans_io_head_chunk(paths: list[str]) -> list[str]:
@@ -135,7 +135,7 @@ def _scan_sans_io_head_chunk(paths: list[str]) -> list[str]:
     for path in paths:
         with open(path, "rb") as f:
             head = f.read(HEAD_BYTES)
-        if b"//!" in head and _MARK_B.search(head) and MARK.search(headline(head.decode("utf-8", errors="replace"))):
+        if b"//!" in head and (_SANS_B.search(head) or b"\xc5\xbf" in head) and MARK.search(headline(head.decode("utf-8", errors="replace"))):
             found.append(path)
     return found
 

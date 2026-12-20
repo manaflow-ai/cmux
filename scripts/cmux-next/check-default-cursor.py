@@ -45,6 +45,14 @@ _NON_NL_RE = re.compile(r"[^\n]")
 _CURSOR_ROOT = ""
 
 
+def _walk_scope(root: pathlib.Path, scope: str, suffixes: tuple[str, ...]) -> list[str]:
+    base = root / scope
+    if not base.is_dir():
+        return []
+    files = sorted(str(p.relative_to(root)) for p in base.rglob("*") if p.is_file())
+    return [f for f in files if f.endswith(suffixes)]
+
+
 def tracked(root: pathlib.Path, scope: str, suffixes: tuple[str, ...]) -> list[str]:
     try:
         out = subprocess.run(["git", "-C", str(root), "ls-files", "--", scope],
@@ -52,8 +60,7 @@ def tracked(root: pathlib.Path, scope: str, suffixes: tuple[str, ...]) -> list[s
         files = [line for line in out.splitlines() if line]
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
         # Not a git checkout (the guard's self-test): every file on disk.
-        base = root / scope
-        files = sorted(str(p.relative_to(root)) for p in base.rglob("*") if p.is_file()) if base.is_dir() else []
+        return _walk_scope(root, scope, suffixes)
     return [f for f in files if f.endswith(suffixes)]
 
 
@@ -68,10 +75,10 @@ def _tracked_work(root: pathlib.Path) -> list[tuple[str, bool]]:
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
         work: list[tuple[str, bool]] = []
         for scope in SWIFT_SCOPES:
-            for path in tracked(root, scope, (".swift",)):
+            for path in _walk_scope(root, scope, (".swift",)):
                 if "/Tests/" not in path:
                     work.append((path, True))
-        for path in tracked(root, WEB_SCOPE, (".css", ".ts", ".tsx")):
+        for path in _walk_scope(root, WEB_SCOPE, (".css", ".ts", ".tsx")):
             if not WEB_TEST.search(path):
                 work.append((path, False))
         return work

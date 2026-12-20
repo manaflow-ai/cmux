@@ -62,7 +62,7 @@ def is_fixture(rel: str) -> bool:
 
 
 _HOST_NEEDLE_RE = re.compile(r"-mac-mini", re.IGNORECASE)
-_HOST_NEEDLE_B = re.compile(rb"-mac-mini", re.IGNORECASE)
+_HOST_NEEDLE_B = re.compile(rb"-mac-m", re.IGNORECASE)
 _FIXTURE_ROOT = ""
 
 
