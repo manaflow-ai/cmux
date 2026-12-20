@@ -857,3 +857,58 @@ async fn a_recovered_stop_denies_a_write_read_before_an_early_prompt_response() 
     assert!(!daemon.home.join("late.txt").exists());
     daemon.rpc().await.call("_acpmux/kill", json!({"sessionId":session})).await;
 }
+
+#[tokio::test]
+async fn a_recovered_stop_denies_a_write_replayed_before_the_open_turn() {
+    let mut daemon = Daemon::new("stop-replay", "approve-all");
+    let session = new_session(&daemon).await;
+    let mut client = daemon.rpc().await;
+    client.send("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":"write-while-detached"}],"_meta":{"acpmux":{"promptId":"exact"}}})).await;
+    daemon.wait_event(&session, "running", |e| chunk(e, "running"));
+    stop_exact(&daemon, &session).await;
+    daemon.sigkill();
+    drop(client);
+    std::fs::write(daemon.home.join("offline"), b"go").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !daemon.home.join("emitted").exists() {
+        assert!(Instant::now() < deadline, "host did not emit while offline");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    daemon.start();
+    let answer = daemon.wait_event(&session, "offline write answer", |e| {
+        e["dir"] == "out" && e["msg"]["id"] == "offline-write"
+    });
+    assert!(answer["msg"]["error"].is_object(), "{answer}");
+    assert!(!daemon.home.join("offline.txt").exists());
+    daemon.rpc().await.call("_acpmux/kill", json!({"sessionId":session})).await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_after_an_injected_extension_steer_is_available() {
+    let mut daemon = Daemon::claude_steering_with(
+        "stop-injected",
+        &[
+            "FAKE_CLAUDE_STEER=0",
+            "FAKE_CODEX_STEER=1",
+            "FAKE_AGENT_NAME=@agentclientprotocol/codex-acp",
+            "FAKE_AGENT_VERSION=2.4.0",
+        ],
+    );
+    let session = new_session(&daemon).await;
+    let mut client = daemon.rpc().await;
+    client.send("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":"slow-stop"}],"_meta":{"acpmux":{"promptId":"exact"}}})).await;
+    daemon.wait_event(&session, "running", |e| chunk(e, "turn: slow-stop"));
+    let tell=daemon.rpc().await.call("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":"adjust"}],"_meta":{"acpmux":{"steer":true}}})).await;
+    assert_eq!(tell["stopReason"], "steered", "{tell}");
+    daemon.wait_event(&session, "injected", |e| {
+        e["dir"] == "in" && e["msg"]["result"]["outcome"] == "injected"
+    });
+    daemon.sigterm();
+    drop(client);
+    daemon.start();
+    daemon.wait_event(&session, "adoption", |e| e["kind"] == "host_adopted");
+    stop_exact(&daemon, &session).await;
+    let result = daemon.wait_event(&session, "cancelled", |e| e["kind"] == "turn_result");
+    assert!(result.to_string().contains("cancelled"), "{result}");
+    daemon.rpc().await.call("_acpmux/kill", json!({"sessionId":session})).await;
+}

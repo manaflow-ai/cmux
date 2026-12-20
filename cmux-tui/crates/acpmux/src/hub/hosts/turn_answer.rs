@@ -90,7 +90,11 @@ pub(super) fn restore_steers(
     let pending: std::collections::HashSet<_> = work
         .steers
         .iter()
-        .filter(|(_, answer)| !answer.as_ref().is_some_and(|msg| settled(&response_result(msg))))
+        .filter(|(id, answer)| {
+            !answer.as_ref().is_some_and(|msg| {
+                settled(&response_result(msg), work.extension_steers.contains(&id.to_string()))
+            })
+        })
         .map(|(id, _)| id.to_string())
         .collect();
     session.steer_now.lock().unwrap_or_else(|e| e.into_inner()).adopted_steer =
@@ -120,10 +124,16 @@ pub(super) fn adopt_work_handoffs(
 
 /// Only these receipts prove that the opening prompt still owns
 /// the turn. An early end_turn can instead transfer ownership.
-fn settled(answer: &Result<Value, RpcError>) -> bool {
+fn settled(answer: &Result<Value, RpcError>, extension: bool) -> bool {
+    if extension && let Ok(v) = answer {
+        return settled(&crate::hub::steer_end::extension_result(v.clone()), false);
+    }
     use crate::claude_stdio::{STEER_NO_TURN, STEER_WITHDRAWN};
     match answer {
-        Ok(v) => v["stopReason"] == "steered",
+        Ok(v) => {
+            v.get("stopReason").and_then(Value::as_str) == Some("steered")
+                && crate::hub::carried_turn::steer_carry(answer).is_none()
+        }
         Err(e) => e.message.starts_with(STEER_NO_TURN) || e.message.starts_with(STEER_WITHDRAWN),
     }
 }
@@ -136,6 +146,7 @@ pub(super) async fn await_steer(
     turn: &str,
     id: &Value,
     last: bool,
+    extension: bool,
 ) -> tokio::sync::oneshot::Receiver<Result<Value, RpcError>> {
     let answer = if last {
         child.await_prompt_response(id.clone()).await
@@ -146,7 +157,7 @@ pub(super) async fn await_steer(
     let (session, turn, key) = (Arc::downgrade(session), turn.to_owned(), id.to_string());
     tokio::spawn(async move {
         let Ok(answer) = answer.await else { return };
-        if settled(&answer)
+        if settled(&answer, extension)
             && let Some(session) = session.upgrade()
             && let Some((owner, pending)) =
                 session.steer_now.lock().unwrap_or_else(|e| e.into_inner()).adopted_steer.as_mut()

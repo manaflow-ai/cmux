@@ -30,8 +30,20 @@ impl Session {
             _ => return None,
         };
         if turn_id.is_some_and(|turn| self.recovered_stop(turn))
-            && !separate_claude_gate(method, params)
+            && Self::refuse_stopped_request(&child, id, method, params).await
         {
+            return None;
+        }
+        Some(child)
+    }
+
+    pub(in crate::hub) async fn refuse_stopped_request(
+        child: &ChildAgent,
+        id: &Id,
+        method: &str,
+        params: Option<&Value>,
+    ) -> bool {
+        if !separate_claude_gate(method, params) {
             // A request that arrived after a prompt-scoped Stop cannot
             // mutate a file or display a new approval for that prompt.
             let _ = child
@@ -40,9 +52,9 @@ impl Session {
                     Err(RpcError::new(-32000, "the requesting prompt was stopped")),
                 )
                 .await;
-            return None;
+            return true;
         }
-        Some(child)
+        false
     }
 }
 

@@ -60,14 +60,12 @@ impl Session {
 struct ExactStop {
     turn: String,
     main_only: bool,
-    barrier: Option<tokio::sync::oneshot::Sender<()>>,
-    drained: tokio::sync::oneshot::Receiver<()>,
+    drained: Option<tokio::sync::oneshot::Receiver<()>>,
 }
 
 impl ExactStop {
     fn new(turn: &str, main_only: bool) -> Self {
-        let (done, drained) = tokio::sync::oneshot::channel();
-        Self { turn: turn.to_owned(), main_only, barrier: Some(done), drained }
+        Self { turn: turn.to_owned(), main_only, drained: None }
     }
 }
 
@@ -96,36 +94,61 @@ impl Session {
         let current = self.turn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stop = self.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(stop) = stop.as_mut()
-            && matches!(
-                stop.drained.try_recv(),
-                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
-            )
+            && let Some(drained) = stop.drained.as_mut()
+            && matches!(drained.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty))
         {
             return Some(stop.turn.clone());
         }
         current.as_ref().map(|turn| turn.turn_id.clone())
     }
 
-    /// A one-shot inside the same FIFO releases the fence at the
-    /// boundary even if finish_turn times out waiting for the loop.
-    pub(in crate::hub) fn fence_stop_requests(&self, turn: &str) {
-        let done = self
-            .cancel_scopes
-            .recovered
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-            .filter(|stop| stop.turn == turn)
-            .and_then(|stop| stop.barrier.take());
-        let (Some(done), Some(channel)) = (done, self.inbound.get()) else { return };
-        if let Err(tokio::sync::mpsc::error::TrySendError::Full(barrier)) =
-            channel.tx.try_send(crate::agent::Inbound::Barrier(done))
-        {
-            let tx = channel.tx.clone();
-            tokio::spawn(async move {
-                let _ = tx.send(barrier).await;
-            });
+    /// Stamp requests already queued at an answer before releasing
+    /// that turn. A rejected, never-written prompt has no answer and
+    /// installs no fence on the next prompt.
+    pub(in crate::hub) fn take_answered_turn(
+        &self,
+        turn_id: &str,
+        next: Option<TurnInfo>,
+    ) -> Option<TurnInfo> {
+        let mut running = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        // A detached agent's answer cannot release the next prompt.
+        if running.as_ref().is_none_or(|t| t.turn_id != turn_id) {
+            return None;
         }
+        if let Some(channel) = self.inbound.get()
+            && let Some(stop) = self
+                .cancel_scopes
+                .recovered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+                .filter(|stop| stop.turn == turn_id)
+        {
+            let (done, drained) = tokio::sync::oneshot::channel();
+            stop.drained = Some(drained);
+            if let Err(tokio::sync::mpsc::error::TrySendError::Full(barrier)) =
+                channel.tx.try_send(crate::agent::Inbound::Barrier(done))
+            {
+                let tx = channel.tx.clone();
+                tokio::spawn(async move {
+                    let _ = tx.send(barrier).await;
+                });
+            }
+        }
+        std::mem::replace(&mut *running, next)
+    }
+
+    /// Before installing an adopted turn, the reader may already have
+    /// replayed writes. Hold their owner until installation or detach.
+    pub(in crate::hub) fn replay_stopped_turn(
+        &self,
+        turn: String,
+        main_only: bool,
+    ) -> tokio::sync::oneshot::Sender<()> {
+        let (done, drained) = tokio::sync::oneshot::channel();
+        *self.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(ExactStop { turn, main_only, drained: Some(drained) });
+        done
     }
 
     pub(in crate::hub) fn marked_stopping(&self, turn: &str) -> bool {

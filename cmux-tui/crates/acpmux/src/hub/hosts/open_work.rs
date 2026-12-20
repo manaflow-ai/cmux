@@ -81,6 +81,10 @@ pub(in crate::hub) struct OpenWork {
     /// only their sequence and whether an explicit read is required.
     #[serde(default)]
     pub(super) private_steers: HashMap<String, (u64, bool)>,
+    /// A request recorded after the exact Stop and before its answer
+    /// can outlive turn_result. Refuse it even after a second restart.
+    #[serde(default, skip_serializing_if = "std::collections::HashSet::is_empty")]
+    pub(in crate::hub) stopped_requests: std::collections::HashSet<String>,
     /// Agent requests to this host with no logged answer: (id, method,
     /// params, hostSeq).
     pub(super) requests: Vec<(Value, String, Option<Value>, Option<u64>)>,
@@ -374,7 +378,11 @@ impl OpenWork {
         }
     }
 
-    pub(super) fn resume_interrupt(
+    pub(super) fn exact_stop_active(&self) -> bool {
+        matches!((&self.turn,&self.exact_stop), (Some((_,turn,prompt,..)),Some((t,p,_))) if turn==t && prompt==p)
+    }
+
+    pub(in crate::hub) fn resume_interrupt(
         &self,
         hub: &Arc<Hub>,
         session: &Arc<Session>,
@@ -389,5 +397,51 @@ impl OpenWork {
         {
             hub.resume_prompt_stop(session, child, turn, *main_only);
         }
+    }
+}
+
+impl Hub {
+    pub(super) fn recover_unwritten_carry(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        child: &Arc<ChildAgent>,
+        work: &OpenWork,
+    ) -> bool {
+        // A carried turn the restart cut before its prompt went out (or before it started):
+        // the agent runs it still, and it goes on (`carried_turn.rs`).
+        if let Some((turn_seq, turn_id, prompt_id, prompt, client, control)) = work.turn.clone()
+            && work.turn_carried
+            && work.prompt_request.is_none()
+        {
+            let mut turn = match &work.turn_line {
+                Some(line) => {
+                    TurnInfo::prompted_as(&client, &prompt, &turn_id, &prompt_id, control, line)
+                }
+                None => TurnInfo::prompted(&client, &prompt, &turn_id, &prompt_id, control),
+            };
+            turn.trigger = work.turn_trigger;
+            turn.turn_seq = turn_seq;
+            turn.device = self.logged_phone(control, work.turn_device.as_deref(), work.turn_at);
+            if work.turn_at > 0 {
+                turn.started_at = work.turn_at;
+            }
+            // Its continuation, should an outage cut it, goes through the gate its start did.
+            let continues = crate::hub::carried_turn::Continues {
+                trust_gate: work.turn_trust_gate,
+                trigger: work.turn_trigger,
+                ..Default::default()
+            };
+            self.recover_carried(session, child, turn, None, continues, work);
+        } else if work.turn.is_none()
+            && let Some((from, record, at)) = &work.carry_next
+            && let Some(next) = crate::hub::carried_turn::NextTurn::from_record(record, self, *at)
+        {
+            let crate::hub::carried_turn::NextTurn { carried, next, continues } = next;
+            let begin = Some((from.clone(), carried));
+            self.recover_carried(session, child, next, begin, continues, work);
+        } else {
+            return false;
+        }
+        true
     }
 }

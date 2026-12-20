@@ -897,3 +897,34 @@ async fn a_targeted_stop_between_dequeue_and_steering_survives_both_drains() {
         .collect();
     assert_eq!(decisions, ["steer_withdrawn"]);
 }
+
+#[tokio::test]
+async fn a_recovered_stop_keeps_only_its_unanswered_writes_after_the_next_prompt() {
+    let mut log = hosted_log_of(0, 0);
+    let write = |log: &mut Log, id: u64| {
+        log.push("in","fs/write_text_file",
+        json!({"jsonrpc":"2.0","id":id,"method":"fs/write_text_file","params":{"sessionId":"own","path":"out","content":"data"}}), true)
+    };
+    write(&mut log, 78);
+    log.push("mux", "stopping", json!({"turnId":"t0","promptId":"p0","promptScoped":true}), false);
+    write(&mut log, 79);
+    write(&mut log, 80);
+    log.push(
+        "out",
+        "response",
+        json!({"jsonrpc":"2.0","id":79,"error":{"code":-32000,"message":"stopped"}}),
+        true,
+    );
+    log.end_turn(0);
+    log.turn(1, 0);
+    write(&mut log, 81);
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    for _ in 0..2 {
+        let work = hub.open_work(&session, "inc");
+        assert_eq!(work.stopped_requests, std::collections::HashSet::from(["80".to_string()]));
+        assert!(work.requests.iter().any(|(id, ..)| id == 80));
+    }
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}

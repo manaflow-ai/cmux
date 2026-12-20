@@ -2533,6 +2533,21 @@ def handle_prompt(rid, params):
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     # "until-cancel" streams "running" and ends only on session/cancel (bounded at 30 s).
+    if text == "write-while-detached":
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})
+        for _ in range(600):
+            if os.path.exists("offline"):
+                break
+            time.sleep(0.05)
+        send({"jsonrpc": "2.0", "method": "fs/write_text_file", "id": "offline-write",
+              "params": {"sessionId": sid, "path": os.path.abspath("offline.txt"), "content": "late"}})
+        # Replay ends with these messages. The earlier request reaches
+        # the inbound loop before the open turn has been installed.
+        for n in range(300):
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "."}})
+        open("emitted", "w").close()
+        time.sleep(30)
+        return
     if text in ("until-cancel", "write-at-cancel") or (os.environ.get("FAKE_UNTIL_CANCEL_IN") or "\0") in text:
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})
         for _ in range(600):

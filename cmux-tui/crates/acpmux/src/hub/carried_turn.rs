@@ -343,6 +343,7 @@ impl Hub {
         mut turn: TurnInfo,
         begin: Option<(String, Carried)>,
         continues: Continues,
+        work: &super::hosts::OpenWork,
     ) {
         self.resume_before_turn();
         {
@@ -365,6 +366,9 @@ impl Hub {
             }
             // Started before the restart: its cap counts from its start (`turn_cap.rs`).
             self.arm_turn_cap(session, &turn.turn_id);
+        }
+        if begin.is_none() {
+            work.resume_interrupt(self, session, child, &turn.turn_id);
         }
         self.recovered_floor(session, turn.control, turn.device.as_deref());
         self.set_status(session, NotWaiting::Running);

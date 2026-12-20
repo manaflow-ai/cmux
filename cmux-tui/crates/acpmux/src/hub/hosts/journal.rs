@@ -533,6 +533,7 @@ impl WorkFold {
                 self.started |= self.current;
                 // A new harness: its ids and answers start over.
                 self.requests.clear();
+                work.stopped_requests.clear();
                 self.answered.clear();
                 self.asked.clear();
                 self.by_permission.clear();
@@ -799,6 +800,7 @@ impl WorkFold {
                     let id = id_value.to_string();
                     self.open_request_ids.remove(&id);
                     self.requests.retain(|(r, ..)| r != id_value);
+                    work.stopped_requests.remove(&id);
                     self.answered.insert(id);
                 }
             }
@@ -810,6 +812,9 @@ impl WorkFold {
                 let params = (!self.answered.contains(&key)).then(|| e.msg.get("params").cloned());
                 self.open_request_ids.insert(key);
                 if let Some(params) = params {
+                    if work.exact_stop_active() {
+                        work.stopped_requests.insert(id.to_string());
+                    }
                     self.requests.push((id, kind.to_owned(), params, e.host_seq));
                 }
             }

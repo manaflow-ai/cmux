@@ -216,7 +216,6 @@ impl Hub {
             result = Err(e);
         }
         // Apply queued stderr before classifying a dead process (a limit never resumes).
-        session.fence_stop_requests(turn_id);
         Self::drain_inbound(session).await;
         // Before the message gains the stderr line: `recovery::annotate_as` below types it.
         let dead = matches!(&result, Err(e) if crate::recovery::dead_process(e));

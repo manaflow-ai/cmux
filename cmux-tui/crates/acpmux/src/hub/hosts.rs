@@ -682,7 +682,7 @@ impl Hub {
             return Ok(());
         }
         let of = incarnation.clone();
-        let (resume_after, subagents, turn_open) = self
+        let (resume_after, subagents, (turn_open, _replay_stop)) = self
             .read_whole_log(session, move |hub, s| {
                 // One fold of the log, which the reads below and recovery resume from.
                 hub.save_checkpoint_now(s, &of);
@@ -903,40 +903,8 @@ impl Hub {
         let mut unclaimed = std::mem::take(&mut work.late_steers);
         session.compacting.store(work.compacting, Ordering::SeqCst);
         self.recover_processes(session, work.processes.take());
-        // A carried turn the restart cut before its prompt went out (or before it started):
-        // the agent runs it still, and it goes on (`carried_turn.rs`).
-        if let Some((turn_seq, turn_id, prompt_id, prompt, client, control)) = work.turn.clone()
-            && work.turn_carried
-            && work.prompt_request.is_none()
-        {
-            let mut turn = match &work.turn_line {
-                Some(line) => {
-                    TurnInfo::prompted_as(&client, &prompt, &turn_id, &prompt_id, control, line)
-                }
-                None => TurnInfo::prompted(&client, &prompt, &turn_id, &prompt_id, control),
-            };
-            turn.trigger = work.turn_trigger;
-            turn.turn_seq = turn_seq;
-            turn.device = self.logged_phone(control, work.turn_device.as_deref(), work.turn_at);
-            if work.turn_at > 0 {
-                turn.started_at = work.turn_at;
-            }
-            // Its continuation, should an outage cut it, goes through the gate its start did.
-            let continues = super::carried_turn::Continues {
-                trust_gate: work.turn_trust_gate,
-                trigger: work.turn_trigger,
-                ..Default::default()
-            };
-            self.recover_carried(session, child, turn, None, continues);
-        } else if work.turn.is_none()
-            && let Some((from, record, at)) = &work.carry_next
-            && let Some(next) = super::carried_turn::NextTurn::from_record(record, self, *at)
-        {
-            let super::carried_turn::NextTurn { carried, next, continues } = next;
-            let begin = Some((from.clone(), carried));
-            self.recover_carried(session, child, next, begin, continues);
-        } else if let Some((turn_seq, turn_id, prompt_id, prompt, client, control)) =
-            work.turn.clone()
+        if !self.recover_unwritten_carry(session, child, &work)
+            && let Some((turn_seq, turn_id, prompt_id, prompt, client, control)) = work.turn.clone()
         {
             let handoff = child.translator.is_none()
                 && session.read_meta(|m| {
@@ -1073,9 +1041,10 @@ impl Hub {
                         }
                         let last =
                             handoff && work.steers.last().is_some_and(|(last, _)| last == id);
-                        let answer =
-                            self::turn_answer::await_steer(session, child, &turn_id, id, last)
-                                .await;
+                        let answer = self::turn_answer::await_steer(
+                            session, child, &turn_id, id, last, codex,
+                        )
+                        .await;
                         let answer =
                             self.unread_steer_runs_next(session, prompt, answer, codex, receipt);
                         if rx.is_some() {
@@ -1234,6 +1203,12 @@ impl Hub {
             })
             .collect();
         for ((id, m, params, _), ask) in work.requests.into_iter().zip(asks) {
+            if work.stopped_requests.contains(&id.to_string())
+                && Session::refuse_stopped_request(child, &id, &m, params.as_ref()).await
+            {
+                self.finish_agent_request(session, &id, Some(incarnation));
+                continue;
+            }
             if m == method::SESSION_REQUEST_PERMISSION && work.withdrawn.contains(&id.to_string()) {
                 let cancelled = json!({"outcome": {"outcome": "cancelled"}});
                 let _ = child.respond(id.clone(), Ok(cancelled)).await;
