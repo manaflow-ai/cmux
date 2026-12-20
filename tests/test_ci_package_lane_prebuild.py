@@ -126,7 +126,8 @@ class PrebuildOneTest(unittest.TestCase):
         cls._shared_bin.mkdir()
         (cls._shared_bin / "swift").write_text(FAKE_SWIFT)
         (cls._shared_bin / "swift").chmod(0o755)
-        _run_cases_in_fork_pool(cls)
+        if cls is PrebuildOneTest:
+            _run_cases_in_fork_pool(cls)
 
     def setUp(self):
         if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
@@ -135,7 +136,8 @@ class PrebuildOneTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.repo = self._shared_repo
         self.calls = self.tmp / "swift.log"
-        self.env = {**os.environ, "PATH": f"{self._shared_bin}:{os.environ['PATH']}", "FAKE_SWIFT_LOG": str(self.calls),
+        self.env = {**os.environ, "HOME": str(self.tmp), "GIT_CONFIG_GLOBAL": str(self.tmp / ".gitconfig"),
+                    "PATH": f"{self._shared_bin}:{os.environ['PATH']}", "FAKE_SWIFT_LOG": str(self.calls),
                     "RUNNER_TEMP": str(self.tmp)}
 
     def prebuild(self, package, **env):
