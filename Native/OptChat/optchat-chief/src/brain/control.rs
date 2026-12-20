@@ -907,6 +907,7 @@ impl Brain {
                 crate::state::InboxMessage {
                     text: text.to_owned(),
                     assignment: None,
+                    continuation: false,
                     at_ms: now_ms(),
                 },
             );
@@ -999,6 +1000,12 @@ impl Brain {
             s.resume_attempts = 0;
         }
         self.save();
+        if !sub.inbox.is_empty()
+            && matches!(sub.status, SubStatus::Done | SubStatus::Reported)
+            && !sub.cancelled
+        {
+            return self.control_resume(sub, Some(&text));
+        }
         if Self::running(sub) {
             // #16: one alive in a wait or a tool (a recent heartbeat) keeps
             // it; the message is steered in and read when that call ends.
@@ -1173,6 +1180,9 @@ impl Brain {
     /// automatically, and the Chief hears of it only when the continues did
     /// not help (#5); one wait or tool past its limit gets one note.
     pub(super) fn sub_tick(&mut self) {
+        if self.agents_up {
+            self.retry_idle_inboxes(None);
+        }
         let now = self.now();
         let quiet_ids: Vec<String> = self
             .state
@@ -1330,6 +1340,9 @@ impl Brain {
             json!({"id": id, "ended": ended, "waited_ms": now.saturating_sub(since)}),
         );
         self.deliver(&spawn);
+        if ended {
+            self.flush_inbox(id);
+        }
     }
 
     fn watch_sub(&mut self, id: &str, now: u64) {

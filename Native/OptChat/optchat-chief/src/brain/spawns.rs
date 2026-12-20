@@ -1516,24 +1516,17 @@ impl Brain {
                 json!({"id": id, "background": background.len()}),
             );
         }
-        self.sub_done(
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.background = background;
+        }
+        self.finish_report(
             id,
             report,
             cancelled || waits,
             Some(last_end),
             Some(&events),
+            waits,
         );
-        let now = self.now();
-        if let Some(sub) = self.state.sub_mut(id) {
-            sub.background = background;
-            if waits {
-                if sub.waiting_ms == 0 {
-                    sub.waiting_ms = now;
-                }
-                sub.waiting_checked_ms = now;
-            }
-        }
-        self.save();
     }
 
     /// A cancel is already the user-visible outcome. Late idle/close events
@@ -1592,6 +1585,18 @@ impl Brain {
         stopped: bool,
         floor: Option<u64>,
         events: Option<&[AcpmuxEvent]>,
+    ) {
+        self.finish_report(id, report, stopped, floor, events, false);
+    }
+
+    fn finish_report(
+        &mut self,
+        id: &str,
+        report: String,
+        stopped: bool,
+        floor: Option<u64>,
+        events: Option<&[AcpmuxEvent]>,
+        waits: bool,
     ) {
         let Some((spawn, held)) = self
             .state
@@ -1663,11 +1668,20 @@ impl Brain {
         }
         // Save a final result before clearing the wait that distinguishes
         // an interim update from a result. A wait belongs to this same job.
-        // Every run end starts as no wait; `finish_sub` marks a wait after.
+        // Save the wait with this report, before delivering it or
+        // trying the next queued assignment.
+        let now = self.now();
         if let Some(sub) = self.state.sub_mut(id) {
             sub.preserve_result();
-            sub.waiting_ms = 0;
-            sub.waiting_checked_ms = 0;
+            if waits {
+                if sub.waiting_ms == 0 {
+                    sub.waiting_ms = now;
+                }
+                sub.waiting_checked_ms = now;
+            } else {
+                sub.waiting_ms = 0;
+                sub.waiting_checked_ms = 0;
+            }
         }
         // A run that stopped on an error: its report becomes "stopped: ..."
         // (quiet while an auto-resume is planned) and the continue is set up.
@@ -1759,16 +1773,20 @@ impl Brain {
             sub.stopped = stopped;
             if land_followup || proof_followup {
                 sub.land_followups += 1;
-                sub.inbox.push(crate::state::InboxMessage {
-                    text: if land_followup {
-                        crate::sub_watch::LAND_FOLLOWUP
-                    } else {
-                        crate::sub_watch::PROOF_FOLLOWUP
-                    }
-                    .to_owned(),
-                    assignment: None,
-                    at_ms: now_ms(),
-                });
+                sub.inbox.insert(
+                    0,
+                    crate::state::InboxMessage {
+                        text: if land_followup {
+                            crate::sub_watch::LAND_FOLLOWUP
+                        } else {
+                            crate::sub_watch::PROOF_FOLLOWUP
+                        }
+                        .to_owned(),
+                        continuation: true,
+                        assignment: None,
+                        at_ms: now_ms(),
+                    },
+                );
             }
             if let Some(floor) = floor {
                 sub.floor = floor;
@@ -1889,6 +1907,7 @@ impl Brain {
             0,
             crate::state::InboxMessage {
                 text: message,
+                continuation: true,
                 assignment: None,
                 at_ms: now_ms(),
             },
@@ -2865,7 +2884,7 @@ impl Brain {
         let hold = sub.session_id.is_none()
             || sub.awaiting_task
             || sub.paused
-            || sub.inbox.iter().any(|m| m.assignment.is_some())
+            || (from_chief && sub.inbox.iter().any(|m| m.assignment.is_some()))
             || sub.status == SubStatus::Queued;
         let cancelled = sub.cancelled;
         let peer = sub.peer.clone();
@@ -2940,6 +2959,7 @@ impl Brain {
                 sub.inbox.push(crate::state::InboxMessage {
                     text: message.to_owned(),
                     assignment: assignment.clone(),
+                    continuation: false,
                     at_ms: now_ms(),
                 });
                 (sub.status, sub.paused, sub.inbox.len())
@@ -3047,6 +3067,35 @@ impl Brain {
             json!({"from": from, "id": id, "message": self.trace.text(message)}),
         );
         Ok(answer)
+    }
+
+    /// A restart between saving a final and sending the next batch,
+    /// or an immediate pre-send failure, leaves a durable idle inbox.
+    /// Only retry unstarted prompts. A running prompt may have effects.
+    pub(super) fn retry_idle_inboxes(&mut self, sessions: Option<&[SessionSummary]>) {
+        let ids: Vec<_> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| &r.subs)
+            .filter(|s| {
+                !s.cancelled
+                    && !s.paused
+                    && matches!(s.status, SubStatus::Done | SubStatus::Reported)
+                    && !s.inbox.is_empty()
+                    && s.inbox_batch() > 0
+                    && sessions.is_none_or(|list| {
+                        list.iter().any(|row| {
+                            Some(&row.session_id) == s.session_id.as_ref()
+                                && matches!(row.status, SessionStatus::Idle | SessionStatus::Ready)
+                        })
+                    })
+            })
+            .map(|s| s.id.clone())
+            .collect();
+        for id in ids {
+            self.flush_inbox(&id);
+        }
     }
 
     /// Delivers subagent `id`'s inbox now that it can take it (its session
@@ -3363,6 +3412,7 @@ impl Brain {
             match self.agents.remove_queued(&session, &prompt) {
                 Ok(true) => texts.push(crate::state::InboxMessage {
                     text,
+                    continuation: false,
                     assignment: None,
                     at_ms: now_ms(),
                 }),
@@ -3455,6 +3505,7 @@ impl Brain {
         for spawn in spawns {
             self.deliver(&spawn);
         }
+        self.retry_idle_inboxes(Some(sessions));
         let running: Vec<String> = self
             .state
             .spawns

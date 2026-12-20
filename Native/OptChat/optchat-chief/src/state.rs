@@ -497,7 +497,7 @@ impl SubRecord {
     /// Its task goes on: it runs, or has a report that starts a turn, or it
     /// waits on its own background work.
     fn still_works(&self) -> bool {
-        self.waiting()
+        self.continuing()
             || (self.status != SubStatus::Reported
                 && !(self.status == SubStatus::Done && self.stopped))
     }
@@ -838,6 +838,10 @@ pub struct InboxMessage {
     /// a peer update, and older hosts' unscoped messages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignment: Option<QueuedAssignment>,
+    /// A required continuation runs before the next assignment and
+    /// never shares its prompt with another chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continuation: bool,
     /// When the Chief sent it (ms since the epoch).
     #[serde(default)]
     pub at_ms: u64,
@@ -854,11 +858,23 @@ pub struct QueuedAssignment {
 impl SubRecord {
     /// A paused run may still be delivering its cancellation. Do not
     /// reassign its report. Only combine adjacent messages for one run.
+    pub(crate) fn continuing(&self) -> bool {
+        self.waiting()
+            || (!self.cancelled
+                && (self.moving.is_some()
+                    || self.resume_attempts > 0
+                    || !self.fleet_wait.is_empty()
+                    || self.inbox.iter().any(|m| m.continuation)))
+    }
+
     pub(crate) fn inbox_batch(&self) -> usize {
+        if self.inbox.first().is_some_and(|m| m.continuation) {
+            return usize::from(!self.at_work() && !self.waiting());
+        }
         let Some(assignment) = self.inbox.iter().find_map(|m| m.assignment.as_ref()) else {
             return self.inbox.len();
         };
-        if self.at_work() || self.waiting() {
+        if self.at_work() || self.continuing() {
             return 0;
         }
         self.inbox
@@ -1193,7 +1209,7 @@ impl HostState {
                     if sub.status == SubStatus::Done {
                         sub.status = SubStatus::Reported;
                     }
-                    if sub.waiting_ms == 0 {
+                    if !sub.continuing() {
                         sub.report_run = None;
                         sub.stopped = false;
                     }
@@ -1216,7 +1232,7 @@ impl HostState {
             .filter(|(_, record)| {
                 record.subs.iter().all(|sub| {
                     sub.previous_results.is_empty()
-                        && (sub.cancelled || (sub.inbox.is_empty() && !sub.waiting()))
+                        && (sub.cancelled || (sub.inbox.is_empty() && !sub.continuing()))
                         && (sub.cancelled
                             || sub.status == SubStatus::Reported
                             || (sub.status == SubStatus::Done && sub.stopped))

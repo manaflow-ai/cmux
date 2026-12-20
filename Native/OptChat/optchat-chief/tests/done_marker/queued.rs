@@ -43,10 +43,14 @@ fn release(h: &mut Harness) {
 }
 
 fn resume(h: &mut Harness) {
+    run_control(h, "resume");
+}
+
+fn run_control(h: &mut Harness, action: &str) {
     let (reply, rx) = channel();
     h.brain.step(Input::Control {
         request: ControlCall {
-            action: "resume".into(),
+            action: action.into(),
             id: Some("a1".into()),
             ..Default::default()
         },
@@ -153,8 +157,8 @@ fn two_chats_telling_a_paused_child_before_restart_keep_both_assignments() {
     two(true);
 }
 
-fn two(restart: bool) {
-    let mut h = paused_assignment(false);
+fn queued_pair(script: Script) -> (Harness, String, String) {
+    let mut h = paused_with(false, script);
     let first = hold_report(&mut h);
     deliver(&mut h, "build ALDER for Home");
     release(&mut h);
@@ -175,6 +179,11 @@ fn two(restart: bool) {
     wait_for_registration(&mut h);
     deliver(&mut h, "check BASALT for the other chat");
     release(&mut h);
+    (h, first, other.id)
+}
+
+fn two(restart: bool) {
+    let (mut h, first, second) = queued_pair(no_reply());
     if restart {
         h = restart_child_harness(h);
         assert!(h.owner.lock().unwrap().stores.contains_key(SIDE));
@@ -183,7 +192,7 @@ fn two(restart: bool) {
         h.connect_home();
     }
     let state = h.brain.state();
-    for (id, conversation) in [(&first, CONV), (&other.id, SIDE)] {
+    for (id, conversation) in [(&first, CONV), (&second, SIDE)] {
         assert_eq!(
             state.relay_waiters.get(id).map(String::as_str),
             Some(conversation)
@@ -208,7 +217,7 @@ fn two(restart: bool) {
         .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
     let sub = h.brain.state().sub("a1").unwrap().1;
     assert_eq!(sub.report_run.as_ref().unwrap().0, SIDE);
-    assert_eq!(sub.answers, vec![other.id.clone()]);
+    assert_eq!(sub.answers, vec![second.clone()]);
     h.brain
         .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
@@ -234,7 +243,7 @@ fn two(restart: bool) {
     );
     drop(a);
     let owner = h.owner.lock().unwrap();
-    for (id, ops) in [(&first, &owner.ops), (&other.id, &owner.stores[SIDE].ops)] {
+    for (id, ops) in [(&first, &owner.ops), (&second, &owner.stores[SIDE].ops)] {
         assert_eq!(ops.iter().filter(|(_,op)|matches!(op,Op::MessageSend{answers,answers_pending,..} if answers.contains(id)&&answers_pending.is_empty())).count(),1,"{id}");
     }
     assert!(h.brain.state().relay_waiters.is_empty());
@@ -315,4 +324,132 @@ fn receipt(sibling: bool) {
             "{received:?}"
         );
     }
+}
+
+fn prompts(h: &Harness) -> Vec<String> {
+    let agent = h.agents.inner.lock().unwrap();
+    agent
+        .prompt_sessions
+        .iter()
+        .zip(&agent.prompts)
+        .filter(|(s, _)| s.as_str() == "child")
+        .map(|(_, p)| serde_json::to_string(p).unwrap())
+        .collect()
+}
+
+#[test]
+fn an_explicit_restart_of_a_paused_inbox_delivers_the_first_assignment() {
+    let (mut h, first, _) = queued_pair(no_reply());
+    h.agents.hold(true);
+    run_control(&mut h, "restart");
+    let got = prompts(&h);
+    assert_eq!(got.len(), 1);
+    assert!(got[0].contains("ALDER") && !got[0].contains("BASALT"));
+    assert_eq!(h.brain.state().sub("a1").unwrap().1.answers, vec![first]);
+    h.agents.hold(false);
+}
+
+#[test]
+fn an_unstarted_batch_after_a_failed_prompt_is_dispatched_on_reconnect() {
+    retry_batch(true);
+}
+#[test]
+fn an_unstarted_batch_after_a_failed_prompt_is_dispatched_on_the_next_tick() {
+    retry_batch(false);
+}
+
+fn retry_batch(reconnect: bool) {
+    let (mut h, _, second) = queued_pair(no_reply());
+    resume(&mut h);
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .prompt_errors_once
+        .push_back("offline before sending".into());
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    release(&mut h);
+    assert_eq!(prompts(&h).len(), 1);
+    assert!(h.brain.state().spawns["batch"].working_for(&second));
+    if reconnect {
+        h = restart_child_harness(h);
+        h.brain
+            .step(Input::from(AgentEvent::Up(vec![session("idle")])));
+        h.connect_home();
+        assert_eq!(prompts(&h).len(), 1);
+    } else {
+        h.brain.step(Input::SubTick);
+        assert_eq!(prompts(&h).len(), 2);
+    }
+    let task = prompts(&h).pop().unwrap();
+    assert!(task.contains("BASALT") && !task.contains("ALDER"), "{task}");
+    assert_eq!(h.brain.state().sub("a1").unwrap().1.answers, vec![second]);
+}
+
+fn extra_run(waiting: bool) -> Script {
+    Box::new(move |turn, blocks| {
+        if turn != 2 {
+            return no_reply()(turn, blocks);
+        }
+        let mut events = vec![json!({"dir":"mux","kind":"turn_started","msg":{}})];
+        let text = if waiting {
+            events.push(process("running"));
+            "Red and green are still running on the fleet; I report when they end."
+        } else {
+            "My implementation is unpushed."
+        };
+        events.push(update(
+            "agent_message_chunk",
+            json!({"content":{"type":"text","text":text}}),
+        ));
+        events.push(json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}));
+        events
+    })
+}
+
+fn process(status: &str) -> serde_json::Value {
+    json!({"dir":"mux","kind":"process_update","msg":{"process":{
+        "id":"child/bwait1","state":status,"origin":"background",
+        "description":"wait for the red and green fleet steps"}}})
+}
+
+#[test]
+fn a_required_followup_belongs_to_the_first_batch_until_completed() {
+    let (mut h, first, second) = queued_pair(extra_run(false));
+    resume(&mut h);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    let tasks = prompts(&h);
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    assert!(
+        tasks[1].contains("[follow-up]") && !tasks[1].contains("BASALT"),
+        "{tasks:?}"
+    );
+    assert_eq!(h.brain.state().sub("a1").unwrap().1.answers, vec![first]);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    assert_eq!(prompts(&h).len(), 3);
+    assert_eq!(h.brain.state().sub("a1").unwrap().1.answers, vec![second]);
+}
+
+#[test]
+fn a_background_wait_cannot_release_its_assignment_to_the_next_chat() {
+    let (mut h, first, second) = queued_pair(extra_run(true));
+    let time = std::sync::Arc::new(std::sync::Mutex::new(1_800_000_000_000u64));
+    let t = time.clone();
+    h.brain
+        .set_clock(std::sync::Arc::new(move || *t.lock().unwrap()));
+    resume(&mut h);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert_eq!(prompts(&h).len(), 1);
+    assert!(sub.waiting());
+    assert_eq!(sub.answers, vec![first]);
+    h.agents.append_events("child", vec![process("lost")]);
+    *time.lock().unwrap() += 11 * 60 * 1000;
+    h.brain.step(Input::SubTick);
+    assert_eq!(prompts(&h).len(), 2);
+    assert_eq!(h.brain.state().sub("a1").unwrap().1.answers, vec![second]);
 }
