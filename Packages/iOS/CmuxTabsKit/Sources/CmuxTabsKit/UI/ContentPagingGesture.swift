@@ -29,6 +29,10 @@ struct ContentPagingHandlers {
     /// from where the hold began, points), `.ended` when it lifts, `.cancelled` when the system took it.
     var held: (_ phase: HoldPhase, _ translation: CGFloat) -> Void = { _, _ in }
 
+    /// A page swipe's landing runs and the next swipe catches it (`PageSettle`): the page is in
+    /// motion under the finger, so a scroll view on it does not keep the drag (as an outer paging
+    /// scroll view catches a flick over an inner one while it decelerates).
+    var catching: () -> Bool = { false }
     /// The pan went onto the screen's view controller's view (nil: off it).
     var attached: (_ anchor: UIView?) -> Void = { _ in }
 
@@ -180,7 +184,7 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
             return false
         }
         // A scroll view under the finger that can still scroll this way keeps the drag.
-        if Self.scrollerKeeps(from: touchedView, upTo: pan.view, translation: motion.x) {
+        if !handlers.catching(), Self.scrollerKeeps(from: touchedView, upTo: pan.view, translation: motion.x) {
             pagingLog.debug("begin refused: a scroll view keeps it")
             return false
         }

@@ -36,6 +36,28 @@ import Testing
         }
     }
 
+    /// Only a terminal draws its bottom bar in its page (its key row and composer, marked in
+    /// `PageBottomBar`); every other kind's bar is its row above the toolbar, which TabsKit measures.
+    @Test func onlyTheTerminalDrawsItsBarInItsPage() {
+        #expect(WorkspaceContentPaging.drawsBarInPage(.terminal))
+        for kind: WorkspaceTab.Kind? in [.agent, .browser, .simulator, nil] {
+            #expect(!WorkspaceContentPaging.drawsBarInPage(kind), "\(String(describing: kind))")
+        }
+    }
+
+    /// The switches for the bar swipe's prototypes (Aziz, 2026-12-19), each with its default.
+    @Test func barPagingSwitchesAreListed() throws {
+        let interrupt = try #require(DevSwitches.named("tabs.interruptPaging"))
+        #expect(interrupt.defaultValue == "on")
+        #expect(Set(interrupt.options.map(\.value)) == ["on", "off"])
+        let surface = try #require(DevSwitches.named("tabs.pagingSurface"))
+        #expect(surface.defaultValue == "page")
+        #expect(Set(surface.options.map(\.value)) == ["page", "bar"])
+        let nav = try #require(DevSwitches.named("tabs.barNav"))
+        #expect(nav.defaultValue == "scrub")
+        #expect(Set(nav.options.map(\.value)) == ["scrub", "dots", "counter", "chevrons", "off"])
+    }
+
     /// Settings > Developer > Switches lists it, on by default, with off as the strip-only path.
     @Test func devSwitchIsListedAndOnByDefault() throws {
         let entry = try #require(DevSwitches.named("tabs.contentPaging"))

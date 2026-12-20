@@ -1992,6 +1992,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             cancelled: { contentPageCancelled() },
             holdAllows: { point, touch in barHoldAllows(point, touch) },
             held: { phase, dx in barHeld(phase, dx) },
+            catching: { paging.settle != nil && contentPageCatchable },
             attached: { [paging] in paging.anchor = $0 })
     }
 
