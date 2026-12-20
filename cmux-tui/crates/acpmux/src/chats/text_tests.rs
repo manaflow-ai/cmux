@@ -28,6 +28,8 @@ fn chat(id: &str, updated_ms: i64) -> IndexedChat {
         },
         accounts: Vec::new(),
         roots: Vec::new(),
+        place: cmux_chat_index::Place::Here,
+        home: None,
     }
 }
 
