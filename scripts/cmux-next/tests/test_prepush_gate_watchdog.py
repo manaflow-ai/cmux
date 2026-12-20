@@ -117,10 +117,15 @@ def _get_slow_results() -> dict[str, dict]:
             ):
                 try:
                     ctx = multiprocessing.get_context("fork")
-                    with ctx.Pool(processes=workers) as pool:
+                    pool = ctx.Pool(processes=workers)
+                    try:
                         items = pool.map(_run_slow_case, cases)
                         pool.close()
                         pool.join()
+                    except BaseException:
+                        pool.terminate()
+                        pool.join()
+                        raise
                 except (OSError, ValueError):
                     items = [_run_slow_case(c) for c in cases]
             else:

@@ -154,6 +154,7 @@ class SwiftPackageExecutionTests(unittest.TestCase):
                 "SELECTED_PACKAGES": str(selected),
                 "SELECTED_COUNT": str(len(selected_packages)),
                 "RUNNER_TEMP": str(root),
+                "TMPDIR": str(root),
             }
             return subprocess.run(
                 ["bash", "-c", package_step(step)], cwd=root, env=env,

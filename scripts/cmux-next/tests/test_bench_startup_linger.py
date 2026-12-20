@@ -49,6 +49,7 @@ def copy_sleep(dest):
 def _run_linger_scenario(name: str):
     cfg = _SCENARIO_CONFIGS[name]
     root, tag, app, helper, bin_dir = cfg["root"], cfg["tag"], cfg["app"], cfg["helper"], cfg["bin"]
+    saved = (bench_startup.LINGER_LIMIT_S, bench_startup.LINGER_WAIT_S, bench_startup.app_binary)
     bench_startup.APPS[tag] = app
     procs = []
 
@@ -139,6 +140,7 @@ def _run_linger_scenario(name: str):
                 p.kill()  # this test's own child
             p.wait()
         bench_startup.APPS.pop(tag, None)
+        bench_startup.LINGER_LIMIT_S, bench_startup.LINGER_WAIT_S, bench_startup.app_binary = saved
 
 
 class Linger(unittest.TestCase):
@@ -185,28 +187,22 @@ class Linger(unittest.TestCase):
             ):
                 try:
                     ctx = multiprocessing.get_context("fork")
-                    with ctx.Pool(processes=workers) as pool:
+                    pool = ctx.Pool(processes=workers)
+                    try:
                         items = pool.map(_run_linger_scenario, scenarios)
                         pool.close()
                         pool.join()
+                    except BaseException:
+                        pool.terminate()
+                        pool.join()
+                        raise
                 except (OSError, ValueError):
-                    items = cls._run_serial(scenarios)
+                    items = [_run_linger_scenario(name) for name in scenarios]
             else:
-                items = cls._run_serial(scenarios)
+                items = [_run_linger_scenario(name) for name in scenarios]
         finally:
             _SCENARIO_CONFIGS = prev_configs
         cls._results = dict(items)
-
-    @staticmethod
-    def _run_serial(scenarios):
-        saved = (bench_startup.LINGER_LIMIT_S, bench_startup.LINGER_WAIT_S, bench_startup.app_binary)
-        out = []
-        for name in scenarios:
-            try:
-                out.append(_run_linger_scenario(name))
-            finally:
-                bench_startup.LINGER_LIMIT_S, bench_startup.LINGER_WAIT_S, bench_startup.app_binary = saved
-        return out
 
     def test_a_short_lived_helper_is_reported_with_its_exit_time(self):
         d = self._results["short_lived_helper"]

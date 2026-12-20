@@ -252,10 +252,15 @@ def _map_fork(fn, items):
     ):
         try:
             ctx = multiprocessing.get_context("fork")
-            with ctx.Pool(processes=workers) as pool:
+            pool = ctx.Pool(processes=workers)
+            try:
                 out = pool.map(fn, items)
                 pool.close()
                 pool.join()
+            except BaseException:
+                pool.terminate()
+                pool.join()
+                raise
             return dict(out)
         except (OSError, ValueError):
             pass
