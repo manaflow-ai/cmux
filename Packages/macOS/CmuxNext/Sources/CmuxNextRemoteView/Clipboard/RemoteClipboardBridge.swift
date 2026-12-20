@@ -1,5 +1,7 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextWakeups
+import ImageIO
 import os
 
 /// The transport's clipboard channel (caps `clipboard.text` and `clipboard.media`): the Rust core
@@ -13,9 +15,8 @@ public nonisolated protocol RemoteClipboardChannel: AnyObject, Sendable {
     func offerClipboard(_ item: RemoteClipboardItem)
 }
 
-/// The pasteboard the bridge reads and writes (`NSPasteboard.general`; a fake in tests).
-@MainActor
-public protocol RemoteClipboardPasteboard: AnyObject {
+/// The pasteboard the bridge reads and writes off the main thread (`NSPasteboard.general`; a fake in tests).
+public nonisolated protocol RemoteClipboardPasteboard: AnyObject, Sendable {
     var changeCount: Int { get }
     func text() -> String?
     /// The file URLs a copy of files names (Finder), in order; empty for any other copy.
@@ -33,38 +34,50 @@ public protocol RemoteClipboardPasteboard: AnyObject {
     func setFiles(_ urls: [URL]) -> Int
 }
 
-@MainActor
-public final class SystemClipboardPasteboard: RemoteClipboardPasteboard {
+public nonisolated final class SystemClipboardPasteboard: RemoteClipboardPasteboard, Sendable {
     public static let shared = SystemClipboardPasteboard()
-    private let pasteboard = NSPasteboard.general
+    private let name: NSPasteboard.Name
     private static let imageTypes: Set<NSPasteboard.PasteboardType> = [.png, .tiff]
-    public var changeCount: Int { pasteboard.changeCount }
-    public func text() -> String? { pasteboard.string(forType: .string) }
+
+    public init(name: NSPasteboard.Name = .general) {
+        self.name = name
+    }
+
+    private func board() -> NSPasteboard { NSPasteboard(name: name) }
+
+    public var changeCount: Int { board().changeCount }
+    public func text() -> String? { board().string(forType: .string) }
     public func fileURLs() -> [URL] {
-        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        let urls = board().readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         return urls ?? []
     }
     public func imagePNG() -> Data? {
+        let pasteboard = board()
         if let png = pasteboard.data(forType: .png) { return png }
-        guard let tiff = pasteboard.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
+        guard let tiff = pasteboard.data(forType: .tiff),
+              let source = CGImageSourceCreateWithData(tiff as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        return image.pngData()
     }
     public var imageIsFirst: Bool {
-        guard let first = pasteboard.types?.first else { return false }
+        guard let first = board().types?.first else { return false }
         return Self.imageTypes.contains(first)
     }
     public func setText(_ text: String) -> Int {
+        let pasteboard = board()
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         return pasteboard.changeCount
     }
     public func setPNG(_ png: Data) -> Int {
+        let pasteboard = board()
         pasteboard.clearContents()
         pasteboard.setData(png, forType: .png)
         if let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation { pasteboard.setData(tiff, forType: .tiff) }
         return pasteboard.changeCount
     }
     public func setFiles(_ urls: [URL]) -> Int {
+        let pasteboard = board()
         pasteboard.clearContents()
         pasteboard.writeObjects(urls as [NSURL])
         return pasteboard.changeCount
@@ -87,25 +100,39 @@ public nonisolated struct RemoteClipboardPolicy {
 
 /// Moves clipboard text, images and files between one session and this Mac's pasteboard. The deciding (what is new,
 /// what the host already has, paced parts, size bound) is the Rust core's, behind the channel; this
-/// only notices a pasteboard change and writes the host's text. The pasteboard is read when the
-/// pane becomes key (`checkNow()`, called by the owner) and on a slow timer: a change
-/// count read, never a busy poll. Nothing is offered while the session does not hold control.
+/// only notices a pasteboard change and writes the host's text. Every pasteboard read and write runs off
+/// the main thread on ``BackgroundWork``'s `.system` lane so a slow `pboard` daemon or lazy provider can
+/// never stall the main thread (cmux#77182). The pasteboard is checked when the pane becomes key
+/// (`checkNow()`, called by the owner) and on a slow timer. Nothing is offered while the session does
+/// not hold control.
 @MainActor
 public final class RemoteClipboardBridge {
     /// How often an active session reads the pasteboard's change count.
     public static let interval: Duration = .milliseconds(750)
 
+    private nonisolated enum CheckOutcome: Sendable {
+        case baseline(Int)
+        case unchanged
+        case skipped(Int)
+        case offer(Int, RemoteClipboardItem?)
+        case files(Int, [URL], RemoteClipboardItem?)
+    }
+
     private let channel: any RemoteClipboardChannel
     private let pasteboard: any RemoteClipboardPasteboard
     private let holdsControl: @MainActor () -> Bool
     private let stage: RemoteClipboardFileStage
-    /// The blocking-work lanes the file reads and writes run on (`.files`).
+    /// The blocking-work lanes pasteboard IPC (`.system`) and file reads/writes (`.files`) run on.
     private let work = BackgroundWork()
-    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-clipboard")
+    private nonisolated static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-clipboard")
     private let timer = DemandTimer(owner: "RemoteClipboardBridge.check")
-    private var seenChangeCount: Int
+    private var seenChangeCount: Int?
     private var receiveTask: Task<Void, Never>?
-    /// A copy's file read or a host copy's file write in flight.
+    /// Serial chain of off-main pasteboard reads and host writes, so `seenChangeCount` never races.
+    private var pasteboardOp: Task<Void, Never>?
+    private var checkInFlight = false
+    private var checkQueued = false
+    /// A copy's file read in flight.
     private var pendingRead: Task<Void, Never>?
     private var running = false
 
@@ -117,13 +144,12 @@ public final class RemoteClipboardBridge {
         self.pasteboard = pasteboard
         self.stage = stage
         self.holdsControl = holdsControl
-        // What is on the pasteboard when the session starts is not a change.
-        seenChangeCount = pasteboard.changeCount
     }
 
     nonisolated deinit {
         timer.cancel()
         receiveTask?.cancel()
+        pasteboardOp?.cancel()
         pendingRead?.cancel()
     }
 
@@ -137,37 +163,97 @@ public final class RemoteClipboardBridge {
             // The stream finishes with the session: stop reading the pasteboard.
             if !Task.isCancelled { self?.stop() }
         }
+        // Capture the initial pasteboard baseline off the main thread so what was already copied
+        // when the session started is never sent as a new copy.
+        checkNow()
         arm()
     }
 
     public func stop() {
         running = false
+        checkInFlight = false
+        checkQueued = false
         timer.cancel()
         receiveTask?.cancel()
         receiveTask = nil
+        pasteboardOp?.cancel()
+        pasteboardOp = nil
         pendingRead?.cancel()
         pendingRead = nil
     }
 
     /// Offers the pasteboard's copy when it changed since the last look and the session holds
     /// control: files first (a Finder copy also carries the names as text and an icon), then an
-    /// image when it is the copy's first type or there is no text, then the text.
+    /// image when it is the copy's first type or there is no text, then the text. Runs off the
+    /// main thread and coalesces overlapping checks.
     public func checkNow() {
         guard running else { return }
-        let count = pasteboard.changeCount
-        guard count != seenChangeCount else { return }
-        // Seen even while view only: a copy made then is not sent when control comes later.
-        seenChangeCount = count
-        guard holdsControl() else { return }
-        let text = pasteboard.text().flatMap { $0.isEmpty ? nil : $0 }
-        guard channel.clipboardCarriesMedia else {
-            if let text { channel.offerClipboard(.text(text)) }
+        if checkInFlight {
+            checkQueued = true
             return
         }
-        let urls = pasteboard.fileURLs()
-        guard urls.isEmpty else {
-            // The files are read off the main thread; a newer copy meanwhile wins (its own offer follows).
-            let channel = channel, fallback = imageOrText(text), work = work
+        checkInFlight = true
+        let previous = pasteboardOp
+        let pasteboard = pasteboard, work = work
+        let maxBytes = RemoteRdClipboard.maxMediaBytes
+        // task-owner: pasteboardOp; one coalesced off-main pasteboard check, cancelled by `stop()`
+        pasteboardOp = Task { [weak self] in
+            await previous?.value
+            guard !Task.isCancelled, let self, self.running else {
+                self?.finishCheck()
+                return
+            }
+            let seen = self.seenChangeCount
+            let holds = self.holdsControl()
+            let carriesMedia = self.channel.clipboardCarriesMedia
+            let outcome = try? await work.run(.userVisible, mayBlock: .system) {
+                Self.readPasteboard(pasteboard, seenChangeCount: seen, holdsControl: holds,
+                                    carriesMedia: carriesMedia, maxBytes: maxBytes)
+            }
+            guard !Task.isCancelled, self.running else {
+                self.finishCheck()
+                return
+            }
+            if let outcome { self.handleCheck(outcome) }
+            self.finishCheck()
+        }
+    }
+
+    /// Waits for any in-flight off-main pasteboard checks, host writes, and file reads (tests).
+    func flushForTesting() async {
+        while let op = pasteboardOp {
+            await op.value
+            if let read = pendingRead { await read.value }
+            if pasteboardOp == op && !checkInFlight { break }
+        }
+        while let read = pendingRead {
+            await read.value
+            if pendingRead == read { break }
+        }
+    }
+
+    private func finishCheck() {
+        checkInFlight = false
+        guard checkQueued, running else {
+            checkQueued = false
+            return
+        }
+        checkQueued = false
+        checkNow()
+    }
+
+    private func handleCheck(_ outcome: CheckOutcome) {
+        switch outcome {
+        case .unchanged:
+            return
+        case let .baseline(count), let .skipped(count):
+            seenChangeCount = count
+        case let .offer(count, item):
+            seenChangeCount = count
+            if let item { channel.offerClipboard(item) }
+        case let .files(count, urls, fallback):
+            seenChangeCount = count
+            let channel = channel, work = work
             let max = RemoteRdClipboard.maxMediaBytes
             pendingRead?.cancel()
             // task-owner: one copy's file read; cancelled by the next copy or `stop()`
@@ -180,16 +266,34 @@ public final class RemoteClipboardBridge {
                 case .none: if let fallback { channel.offerClipboard(fallback) }
                 }
             }
-            return
         }
-        if let item = imageOrText(text) { channel.offerClipboard(item) }
+    }
+
+    /// Reads the pasteboard off the main thread on `.system` lane.
+    private nonisolated static func readPasteboard(_ pasteboard: any RemoteClipboardPasteboard, seenChangeCount: Int?,
+                                                   holdsControl: Bool, carriesMedia: Bool, maxBytes: Int) -> CheckOutcome {
+        let count = pasteboard.changeCount
+        guard let seenChangeCount else { return .baseline(count) }
+        guard count != seenChangeCount else { return .unchanged }
+        // Seen even while view only: a copy made then is not sent when control comes later.
+        guard holdsControl else { return .skipped(count) }
+        let text = pasteboard.text().flatMap { $0.isEmpty ? nil : $0 }
+        guard carriesMedia else {
+            return .offer(count, text.map(RemoteClipboardItem.text))
+        }
+        let urls = pasteboard.fileURLs()
+        if !urls.isEmpty {
+            return .files(count, urls, readImageOrText(pasteboard: pasteboard, text: text, maxBytes: maxBytes))
+        }
+        return .offer(count, readImageOrText(pasteboard: pasteboard, text: text, maxBytes: maxBytes))
     }
 
     /// The copy's image when it is the copy (its first type, or there is no text), else its text.
-    private func imageOrText(_ text: String?) -> RemoteClipboardItem? {
+    private nonisolated static func readImageOrText(pasteboard: any RemoteClipboardPasteboard, text: String?,
+                                                    maxBytes: Int) -> RemoteClipboardItem? {
         if text == nil || pasteboard.imageIsFirst, let png = pasteboard.imagePNG() {
-            guard png.count <= RemoteRdClipboard.maxMediaBytes else {
-                Self.logger.info("clipboard image of \(png.count) bytes not sent (over \(RemoteRdClipboard.maxMediaBytes))")
+            guard png.count <= maxBytes else {
+                logger.info("clipboard image of \(png.count) bytes not sent (over \(maxBytes))")
                 return nil
             }
             return .png(png)
@@ -198,21 +302,34 @@ public final class RemoteClipboardBridge {
     }
 
     private func apply(hostItem item: RemoteClipboardItem) {
-        // The write is the host's item, not a change to send back.
-        switch item {
-        case let .text(text):
-            seenChangeCount = pasteboard.setText(text)
-        case let .png(png):
-            seenChangeCount = pasteboard.setPNG(png)
-        case let .files(files):
-            let stage = stage, work = work
-            pendingRead?.cancel()
-            // task-owner: one host copy's file write (off main); cancelled by the next copy or `stop()`
-            pendingRead = Task { [weak self] in
+        // The write is the host's item, not a change to send back. Chained onto `pasteboardOp` so
+        // it never races with a concurrent check's `seenChangeCount`.
+        let previous = pasteboardOp
+        let pasteboard = pasteboard, stage = stage, work = work
+        pendingRead?.cancel()
+        // task-owner: pasteboardOp; one host copy's off-main write, cancelled by `stop()`
+        pasteboardOp = Task { [weak self] in
+            await previous?.value
+            guard !Task.isCancelled, let self, self.running else { return }
+            switch item {
+            case let .text(text):
+                if let count = try? await work.run(.userVisible, mayBlock: .system, { pasteboard.setText(text) }),
+                   !Task.isCancelled, self.running {
+                    self.seenChangeCount = count
+                }
+            case let .png(png):
+                if let count = try? await work.run(.userVisible, mayBlock: .system, { pasteboard.setPNG(png) }),
+                   !Task.isCancelled, self.running {
+                    self.seenChangeCount = count
+                }
+            case let .files(files):
                 do {
                     let urls = try await work.run(.userVisible, mayBlock: .files) { try stage.write(files) }
-                    guard !Task.isCancelled, let self, self.running else { return }
-                    self.seenChangeCount = self.pasteboard.setFiles(urls)
+                    guard !Task.isCancelled, self.running else { return }
+                    if let count = try? await work.run(.userVisible, mayBlock: .system, { pasteboard.setFiles(urls) }),
+                       !Task.isCancelled, self.running {
+                        self.seenChangeCount = count
+                    }
                 } catch {
                     Self.logger.error("clipboard files from the host not written: \(error.localizedDescription)")
                 }
