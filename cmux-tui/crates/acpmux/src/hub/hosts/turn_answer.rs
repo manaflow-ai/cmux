@@ -86,7 +86,7 @@ pub(super) fn response_result(msg: &Value) -> Result<Value, RpcError> {
 pub(super) fn adopt_work_handoffs(
     session: &Session,
     turn_id: &str,
-    work: &HostedWork,
+    work: &OpenWork,
 ) -> Vec<crate::hub::steer_end::HandoffSlot> {
     let adopted_steers: Vec<(Option<String>, bool)> = work
         .steers
