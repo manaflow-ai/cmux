@@ -25,6 +25,7 @@ the gate, and the post-publish smoke (nightly-next-launch-smoke.yml) acts after 
 from __future__ import annotations
 
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import io
 import importlib.util
@@ -777,13 +778,32 @@ class PrePublishGateTests(unittest.TestCase):
 class GateScriptTests(unittest.TestCase):
     """launch-smoke-gate.sh against a stub harness: only a crash with launch evidence fails."""
 
-    def run_gate(self, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
-                 stale_folder: bool = False, summary: str = "summary.md",
-                 soak: int | None = 0, mounted: bool = False,
-                 soak_code: str | None = None) -> tuple[int, str, Path]:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            self.calls = root / "calls.log"
+    _OVERLAP_PASS_SOAK = (
+        "import os, sys\n"
+        "open(os.environ['STUB_CALLS'], 'a').write('soak ' + ' '.join(sys.argv[1:3]) + '\\n')\n"
+        "print('{\"verdict\": \"pass\"}')\n"
+        "sys.exit(0)\n"
+    )
+    _OVERLAP_FAIL_SOAK = "import sys; print('soak-hang-evidence'); sys.exit(1)\n"
+    _OVERLAP_SLEEP_SOAK = "import time; time.sleep(30)\n"
+    _STALE_NO_HOME = {"verdict": "fail", "pid": 9, "exit": -11, "failures": ["stale crash"]}
+    _STALE_OLD_CRASH = {"verdict": "fail", "pid": 9, "exit": -11, "failures": ["the app exited (signal 11) 2.6s after launch"]}
+    _STALE_OLD_PASS = {"verdict": "pass", "pid": 9}
+
+    @staticmethod
+    def _cache_key(plan: list[str], attempt_seconds: str, stale: dict | None,
+                   stale_folder: bool, summary: str, soak: int | None, mounted: bool,
+                   soak_code: str | None) -> tuple:
+        stale_key = None if stale is None else json.dumps(stale, sort_keys=True)
+        return (tuple(plan), attempt_seconds, stale_key, stale_folder, summary, soak, mounted, soak_code)
+
+    @staticmethod
+    def _prepare_gate_dir(root: Path, plan: list[str], attempt_seconds: str = "60",
+                          stale: dict | None = None, stale_folder: bool = False,
+                          summary: str = "summary.md", soak: int | None = 0,
+                          mounted: bool = False, soak_code: str | None = None) -> tuple[list[str], dict[str, str], Path, Path, str]:
+        if True:
+            calls = root / "calls.log"
             ci = root / "scripts" / "ci"
             (ci / "nightly-steps").mkdir(parents=True)
             (ci / "frame-pacing").mkdir()
@@ -891,19 +911,157 @@ class GateScriptTests(unittest.TestCase):
                 (root / "runner" / "launch-smoke" / "attempt-1" / "report.json" / "kept").mkdir(parents=True)
             env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(root / "runner"), "STUB_PLAN": ",".join(plan),
                    "LAUNCH_SMOKE_ATTEMPT_SECONDS": attempt_seconds, "LAUNCH_SMOKE_KILL_GRACE": "1",
-                   "GITHUB_STEP_SUMMARY": str(root / summary), "STUB_CALLS": str(self.calls)}
+                   "GITHUB_STEP_SUMMARY": str(root / summary), "STUB_CALLS": str(calls)}
             if mounted:
                 # The job's one mount of this DMG (final-dmg-mount.sh): the stub names the app in it.
                 (ci / "nightly-steps" / "final-dmg-mount.sh").write_text(
                     '[ "$1" = app ] && [ "$2" = "$STUB_DMG" ] && echo "$CMUX_FINAL_DMG_MOUNT/cmux.app"\n')
                 env.update(CMUX_FINAL_DMG_MOUNT=str(root / "mnt"), STUB_DMG=str(dmg))
-            result = subprocess.run(["bash", str(ci / "nightly-steps" / GATE.name), str(dmg)], env=env,
-                                    capture_output=True, text=True, timeout=60)
-            cleaned = (root / "runner" / "launch-smoke" / "attempt-1" / "cleaned").exists()
-            self.call_lines = self.calls.read_text().splitlines() if self.calls.exists() else []
-            self.root = root
-            self.summary = (root / summary).read_text() if (root / summary).exists() else ""
-            return result.returncode, result.stdout + result.stderr, cleaned
+            return ["bash", str(ci / "nightly-steps" / GATE.name), str(dmg)], env, calls, root, summary
+
+    @staticmethod
+    def _run_prepared_gate(prepared: tuple[list[str], dict[str, str], Path, Path, str]) -> tuple[int, str, bool, list[str], Path, str]:
+        cmd, env, calls, root, summary = prepared
+        result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        cleaned = (root / "runner" / "launch-smoke" / "attempt-1" / "cleaned").exists()
+        call_lines = calls.read_text().splitlines() if calls.exists() else []
+        summary_text = (root / summary).read_text() if (root / summary).exists() else ""
+        return result.returncode, result.stdout + result.stderr, cleaned, call_lines, root, summary_text
+
+    @classmethod
+    def _exec_gate(cls, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
+                   stale_folder: bool = False, summary: str = "summary.md",
+                   soak: int | None = 0, mounted: bool = False,
+                   soak_code: str | None = None) -> tuple[int, str, bool, list[str], Path, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            prepared = cls._prepare_gate_dir(
+                Path(tmp), plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code
+            )
+            return cls._run_prepared_gate(prepared)
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        scenarios = (
+            (["pass"], {}),
+            (["crash", "pass"], {}),
+            (["pass"], {"soak": 1}),
+            (["pass"], {"soak": 3}),
+            (["pass"], {"soak": None}),
+            (["pass"], {"soak": 0, "mounted": True, "soak_code": cls._OVERLAP_PASS_SOAK}),
+            (["pass"], {"soak": 1, "mounted": True, "soak_code": cls._OVERLAP_FAIL_SOAK}),
+            (["crash", "crash"], {"soak": 0, "mounted": True, "soak_code": cls._OVERLAP_SLEEP_SOAK}),
+            (["crash", "crash"], {}),
+            (["seeded-crash", "seeded-crash"], {}),
+            (["daemon-down", "daemon-down"], {}),
+            (["seeded-daemon-down", "seeded-daemon-down"], {}),
+            (["daemon-down", "crash"], {}),
+            (["crash", "daemon-down"], {}),
+            (["seeded-daemon-down", "daemon-down"], {}),
+            (["crash", "seeded-crash"], {}),
+            (["cut-daemon-down", "cut-daemon-down"], {"attempt_seconds": "2"}),
+            (["cut-daemon-down", "daemon-down"], {"attempt_seconds": "2"}),
+            (["cut-daemon-down", "pass"], {"attempt_seconds": "2"}),
+            (["cut-daemon-down", "cut-no-home"], {"attempt_seconds": "2"}),
+            (["cut-daemon-down", "hang"], {"attempt_seconds": "2"}),
+            (["daemon-silent"], {}),
+            (["seeded-daemon-silent"], {}),
+            (["daemon-unasked"], {}),
+            (["daemon-reconnected"], {}),
+            (["daemon-down", "pass"], {}),
+            (["seeded-not-run"], {}),
+            (["seeded-cannot-run"], {}),
+            (["daemon-other"], {}),
+            (["seeded-not-run"], {"summary": "gone/summary.md"}),
+            (["daemon-silent"], {"summary": "gone/summary.md"}),
+            (["seeded-daemon-silent"], {"summary": "gone/summary.md"}),
+            (["daemon-unasked"], {"summary": "gone/summary.md"}),
+            (["pass"], {"summary": "gone/summary.md"}),
+            (["daemon-down", "crash"], {"summary": "gone/summary.md"}),
+            (["cannot-run"], {"summary": "gone/summary.md"}),
+            (["daemon-other", "pass"], {}),
+            (["daemon-down", "cannot-run"], {}),
+            (["daemon-down"], {}),
+            (["seeded-daemon-down", "seeded-not-run"], {}),
+            (["seeded-crash", "pass"], {}),
+            (["seeded-crash", "cannot-run"], {}),
+            (["crash", "pass"], {"mounted": True}),
+            (["cannot-run"], {}),
+            (["crash", "cannot-run"], {}),
+            (["seeded-no-home", "pass"], {"stale": cls._STALE_NO_HOME}),
+            (["seeded-no-home", "seeded-crash"], {"stale": cls._STALE_NO_HOME}),
+            (["hang"], {"attempt_seconds": "2"}),
+            (["cut-crash", "cut-crash"], {"attempt_seconds": "2"}),
+            (["cut-crash", "seeded-crash"], {"attempt_seconds": "2"}),
+            (["crash", "cut-crash"], {"attempt_seconds": "2"}),
+            (["cut-crash", "pass"], {"attempt_seconds": "2"}),
+            (["cut-crash", "cannot-run"], {"attempt_seconds": "2"}),
+            (["cut-crash", "hang"], {"attempt_seconds": "2"}),
+            (["cut-crash", "cut-no-home"], {"attempt_seconds": "2"}),
+            (["seeded-crash", "hang"], {"attempt_seconds": "2"}),
+            (["cut-no-home", "crash"], {"attempt_seconds": "2"}),
+            (["hang", "crash"], {"attempt_seconds": "2"}),
+            (["stubborn", "crash"], {"attempt_seconds": "2"}),
+            (["stubborn", "stubborn"], {"attempt_seconds": "1", "stale": cls._STALE_OLD_CRASH}),
+            (["stubborn"], {"attempt_seconds": "1", "stale": cls._STALE_OLD_CRASH}),
+            (["crash", "crash"], {"stale_folder": True}),
+            (["cut-crash", "cut-crash"], {"attempt_seconds": "2", "stale": cls._STALE_OLD_PASS}),
+            (["stubborn"], {"attempt_seconds": "1"}),
+        )
+        cls._gate_cache = {}
+        base_dir = Path(tempfile.mkdtemp(prefix="gate-prewarm-"))
+        cls.addClassCleanup(shutil.rmtree, base_dir, True)
+        cpus = os.cpu_count() or 4
+        fast_workers = min(6, max(2, cpus))
+        timed_workers = min(4, max(2, cpus // 2))
+
+        fast_items = []
+        timed_items = []
+        seen_keys = set()
+        for index, (plan, kwargs) in enumerate(scenarios):
+            attempt_seconds = kwargs.get("attempt_seconds", "60")
+            key = cls._cache_key(
+                plan,
+                attempt_seconds,
+                kwargs.get("stale"),
+                kwargs.get("stale_folder", False),
+                kwargs.get("summary", "summary.md"),
+                kwargs.get("soak", 0),
+                kwargs.get("mounted", False),
+                kwargs.get("soak_code"),
+            )
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            scenario_root = base_dir / f"s-{index}"
+            scenario_root.mkdir()
+            prepared = cls._prepare_gate_dir(scenario_root, plan, **kwargs)
+            (fast_items if attempt_seconds == "60" else timed_items).append((key, prepared))
+
+        def run_item(item):
+            key, prepared = item
+            return key, cls._run_prepared_gate(prepared)
+
+        with ThreadPoolExecutor(max_workers=fast_workers) as pool:
+            for key, outcome in pool.map(run_item, fast_items):
+                cls._gate_cache[key] = outcome
+        with ThreadPoolExecutor(max_workers=timed_workers) as pool:
+            for key, outcome in pool.map(run_item, timed_items):
+                cls._gate_cache[key] = outcome
+
+    def run_gate(self, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
+                 stale_folder: bool = False, summary: str = "summary.md",
+                 soak: int | None = 0, mounted: bool = False,
+                 soak_code: str | None = None) -> tuple[int, str, bool]:
+        key = self._cache_key(plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code)
+        outcome = self._gate_cache.get(key)
+        if outcome is None:
+            outcome = self._exec_gate(plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code)
+            self._gate_cache[key] = outcome
+        code, output, cleaned, call_lines, root, summary_text = outcome
+        self.call_lines = list(call_lines)
+        self.root = root
+        self.summary = summary_text
+        return code, output, cleaned
 
     def test_a_pass_passes(self) -> None:
         self.assertEqual(self.run_gate(["pass"])[0], 0)

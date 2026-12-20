@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import json
 import importlib.util
@@ -84,7 +85,7 @@ class PackageLanePreflightTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.scratch)
         self.repo = self.scratch / 'repo'
         (self.repo / 'scripts').mkdir(parents=True)
-        shutil.copytree(ROOT / 'scripts/ci', self.repo / 'scripts/ci')
+        (self.repo / 'scripts/ci').symlink_to(ROOT / 'scripts/ci')
         package = self.repo / 'Packages/macOS/Fixture'
         package.mkdir(parents=True)
         (package / 'Package.swift').write_text('// swift-tools-version: 6.0\n')
@@ -106,14 +107,16 @@ class PackageLanePreflightTests(unittest.TestCase):
             'DEVELOPER_DIR': '/Applications/Xcode_26.6.app/Contents/Developer',
             'CMUX_PACKAGE_LANE_TEST_OS': 'Darwin',
             'FAKE_SWIFT_CALLS': str(self.calls),
+            'PYTHONDONTWRITEBYTECODE': '1',
         }
         self.history = []
         self.receipt = self.scratch / 'failure.json'
 
-    def invoke(self, filters='FastSuite,LongSuite', **environment):
+    def invoke(self, filters='FastSuite,LongSuite', cwd=None, **environment):
         return subprocess.run(
             ['bash', 'scripts/ci/package-test-lane.sh', 'suite', 'Packages/macOS/Fixture', filters],
-            cwd=self.repo, env={**self.env, **environment}, capture_output=True, text=True, timeout=30,
+            cwd=cwd or self.repo, env={**self.env, **environment}, capture_output=True, text=True, timeout=30,
+            stdin=subprocess.DEVNULL,
         )
 
     def executions(self):
@@ -233,20 +236,50 @@ class PackageLanePreflightTests(unittest.TestCase):
         self.enable_failure_cache()
         self.invoke(FAKE_BUILD_STATUS='1')
         self.publish_failure()
-        for environment in (
-            {'CMUX_CI_SUITE_FAILURE_REF': 'b' * 40},
-            {'FAKE_SWIFT_TOOLCHAIN': 'Swift version 6.4 (other toolchain)'},
-            {'CMUX_CI_SUITE_FAILURE_CONTEXT': 'd' * 64},
-            {'CMUX_SWIFT_RETRY_FAILED': '1'},
-            {'CMUX_SWIFT_SUITE_CONFIGURATION': 'release'},
-        ):
-            with self.subTest(environment=environment):
-                before = len(self.builds())
-                self.assertEqual(self.invoke(FAKE_BUILD_STATUS='1', **environment).returncode, 1)
-                self.assertEqual(len(self.builds()), before + 1)
-        before = len(self.builds())
-        self.assertEqual(self.invoke('LongSuite', FAKE_BUILD_STATUS='1').returncode, 1)
-        self.assertEqual(len(self.builds()), before + 1)
+        cases = (
+            ('FastSuite,LongSuite', {'CMUX_CI_SUITE_FAILURE_REF': 'b' * 40}),
+            ('FastSuite,LongSuite', {'FAKE_SWIFT_TOOLCHAIN': 'Swift version 6.4 (other toolchain)'}),
+            ('FastSuite,LongSuite', {'CMUX_CI_SUITE_FAILURE_CONTEXT': 'd' * 64}),
+            ('FastSuite,LongSuite', {'CMUX_SWIFT_RETRY_FAILED': '1'}),
+            ('FastSuite,LongSuite', {'CMUX_SWIFT_SUITE_CONFIGURATION': 'release'}),
+            ('LongSuite', {}),
+        )
+
+        prepared = []
+        for index, (filters, environment) in enumerate(cases):
+            repo_i = self.scratch / f'repo-{index}'
+            (repo_i / 'scripts').mkdir(parents=True)
+            (repo_i / 'scripts/ci').symlink_to(ROOT / 'scripts/ci')
+            pkg_i = repo_i / 'Packages/macOS/Fixture'
+            pkg_i.mkdir(parents=True)
+            (pkg_i / 'Package.swift').write_text('// swift-tools-version: 6.0\n')
+            calls_file = self.scratch / f'swift.calls.{index}'
+            receipt_file = self.scratch / f'failure.{index}.json'
+            runner_temp = self.scratch / f'runner-temp-{index}'
+            runner_temp.mkdir()
+            prepared.append((repo_i, filters, environment, calls_file, receipt_file, runner_temp))
+
+        def run_case(item):
+            repo_i, filters, environment, calls_file, receipt_file, runner_temp = item
+            result = self.invoke(
+                filters,
+                cwd=repo_i,
+                FAKE_BUILD_STATUS='1',
+                FAKE_SWIFT_CALLS=str(calls_file),
+                CMUX_CI_SUITE_FAILURE_FILE=str(receipt_file),
+                HOME=str(runner_temp),
+                RUNNER_TEMP=str(runner_temp),
+                **environment,
+            )
+            builds = [line for line in calls_file.read_text().splitlines() if line.startswith('build ')]
+            return filters, environment, result, len(builds)
+
+        with ThreadPoolExecutor(max_workers=len(prepared)) as pool:
+            outcomes = list(pool.map(run_case, prepared))
+        for filters, environment, result, build_count in outcomes:
+            with self.subTest(filters=filters, environment=environment):
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(build_count, 1)
 
     def test_expired_or_reused_failures_do_not_keep_extending_the_cache(self):
         self.enable_failure_cache()

@@ -2,6 +2,8 @@
 """Tests for parallel offscreen scene & gallery sharding in scripts/ci/ui-shell-shoot.sh."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import json
 import os
 import shutil
@@ -23,7 +25,7 @@ def write_exec(path: Path, body: str) -> None:
 
 
 class UiShellShootParallelTest(unittest.TestCase):
-    def make_fixture(self, tmp: Path, sleep_s: float = 0.25) -> tuple[Path, Path, Path]:
+    def make_fixture(self, tmp: Path, sleep_s: float = 0.25, *, wait_for_concurrency: bool = False) -> tuple[Path, Path, Path, Path]:
         repo = tmp / "repo"
         script_dst = repo / "scripts" / "ci" / "ui-shell-shoot.sh"
         script_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -89,19 +91,7 @@ exit 0
 """,
         )
 
-        host_body = f"""#!/usr/bin/env python3
-import json, os, sys, time
-from pathlib import Path
-args = sys.argv[1:]
-if "--tour" in args:
-    sys.exit(0)
-out = Path(args[args.index("--shoot") + 1])
-out.mkdir(parents=True, exist_ok=True)
-scenes = args[args.index("--scene") + 1].split(",") if "--scene" in args else ["default"]
-appear = args[args.index("--appearance") + 1].split(",") if "--appearance" in args else ["dark"]
-with open("{homes_log}", "a", encoding="utf-8") as fh:
-    fh.write(os.environ.get("HOME", "") + "\\n")
-marker = Path("{active_dir}") / str(os.getpid())
+        wait_block = f"""marker = Path("{active_dir}") / str(os.getpid())
 marker.write_text("1", encoding="utf-8")
 peak = 1
 deadline = time.monotonic() + 2.0
@@ -114,7 +104,25 @@ while time.monotonic() < deadline:
     time.sleep(0.02)
 with open("{peak_log}", "a", encoding="utf-8") as fh:
     fh.write(f"{{peak}}\\n")
-shots = []
+""" if wait_for_concurrency else ""
+        unlink_block = """try:
+    marker.unlink()
+except FileNotFoundError:
+    pass
+""" if wait_for_concurrency else ""
+        host_body = f"""#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+if "--tour" in args:
+    sys.exit(0)
+out = Path(args[args.index("--shoot") + 1])
+out.mkdir(parents=True, exist_ok=True)
+scenes = args[args.index("--scene") + 1].split(",") if "--scene" in args else ["default"]
+appear = args[args.index("--appearance") + 1].split(",") if "--appearance" in args else ["dark"]
+with open("{homes_log}", "a", encoding="utf-8") as fh:
+    fh.write(os.environ.get("HOME", "") + "\\n")
+{wait_block}shots = []
 for sc in scenes:
     files = []
     for ap in appear:
@@ -124,11 +132,7 @@ for sc in scenes:
     shots.append({{"scene": sc, "files": files, "ms": 25.0}})
 (out / "receipt.json").write_text(json.dumps({{"shots": shots, "totalMs": sum(s["ms"] for s in shots)}}), encoding="utf-8")
 (out / "gallery.json").write_text(json.dumps({{"states": shots, "totalMs": sum(s["ms"] for s in shots)}}), encoding="utf-8")
-try:
-    marker.unlink()
-except FileNotFoundError:
-    pass
-"""
+{unlink_block}"""
         for prod in ("cmux-ui-layer", "cmux-ui-home", "cmux-ui-gallery"):
             write_exec(built_bin / prod, host_body)
 
@@ -138,31 +142,44 @@ except FileNotFoundError:
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True, stdin=subprocess.DEVNULL, timeout=300)
 
     def test_scene_plan_keeps_legacy_and_ambiguous_catalog_lookup(self):
-        for mode, expected in (
+        cases = (
             ("legacy", [["--json"], ["--product-for", "tabs"], ["--product-for", "home-a"]]),
             ("malformed", [["--json"], ["--product-for", "tabs"], ["--product-for", "home-a"]]),
             ("ambiguous", [["--json"], ["--product-for", "tabs"]]),
-        ):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as d:
-                tmp = Path(d)
+        )
+
+        with ExitStack() as stack:
+            prepared = []
+            for mode, expected in cases:
+                tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
                 script, bin_dir, _, _ = self.make_fixture(tmp)
+                prepared.append((mode, expected, tmp, script, bin_dir))
+
+            def run_one(item):
+                mode, expected, tmp, script, bin_dir = item
                 out_dir = tmp / "out"
                 env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CMUX_CI_STEP_KEY": "",
                        "STUB_SCENE_CATALOG_MODE": mode}
                 subprocess.run(
                     ["bash", str(script), "--scene", "tabs,home-a", "--out", str(out_dir), "--jobs", "2"],
-                    env=env, capture_output=True, text=True, check=True, timeout=60,
+                    env=env, capture_output=True, text=True, check=True, timeout=60, stdin=subprocess.DEVNULL,
                 )
                 calls = [json.loads(line) for line in (tmp / "scene-calls.jsonl").read_text().splitlines()]
-                self.assertEqual(calls, expected)
                 receipt = json.loads((out_dir / "receipt.json").read_text())
+                return mode, expected, calls, receipt
+
+            with ThreadPoolExecutor(max_workers=len(prepared)) as pool:
+                outcomes = list(pool.map(run_one, prepared))
+        for mode, expected, calls, receipt in outcomes:
+            with self.subTest(mode=mode):
+                self.assertEqual(calls, expected)
                 self.assertEqual([shot["product"] for shot in receipt["shots"]], ["cmux-ui-layer", "cmux-ui-home"])
                 self.assertEqual(receipt["files"], ["tabs-dark.png", "home-a-dark.png"])
 
     def test_parallel_multi_scene_shoot_isolates_homes_and_merges_receipt(self):
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
-            script, bin_dir, homes_log, peak_log = self.make_fixture(tmp)
+            script, bin_dir, homes_log, peak_log = self.make_fixture(tmp, wait_for_concurrency=True)
             out_dir = tmp / "out"
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CMUX_CI_STEP_KEY": ""}
             proc = subprocess.run(
@@ -205,16 +222,24 @@ if files:
     "shots": [{"scene": "tabs", "files": files}], "totalMs": 1
 }))
 """)
-            for mode in ("ok", "no-receipt", "empty", "partial"):
+            modes = ("ok", "no-receipt", "empty", "partial")
+
+            def run_mode(mode: str):
+                out_dir = tmp / ("case-" + mode) / "out"
+                out_dir.parent.mkdir(parents=True, exist_ok=True)
+                env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                       "CMUX_CI_STEP_KEY": "", "STUB_RESULT": mode}
+                proc = subprocess.run(
+                    ["bash", str(script), "--scene", "tabs", "--out", str(out_dir), "--jobs", "1"],
+                    env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+                )
+                receipt = json.loads((out_dir / "receipt.json").read_text(encoding="utf-8"))
+                return mode, out_dir, proc, receipt
+
+            with ThreadPoolExecutor(max_workers=len(modes)) as pool:
+                outcomes = list(pool.map(run_mode, modes))
+            for mode, out_dir, proc, receipt in outcomes:
                 with self.subTest(mode=mode):
-                    out_dir = tmp / ("out-" + mode)
-                    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                           "CMUX_CI_STEP_KEY": "", "STUB_RESULT": mode}
-                    proc = subprocess.run(
-                        ["bash", str(script), "--scene", "tabs", "--out", str(out_dir), "--jobs", "1"],
-                        env=env, capture_output=True, text=True, timeout=60,
-                    )
-                    receipt = json.loads((out_dir / "receipt.json").read_text(encoding="utf-8"))
                     self.assertEqual(proc.returncode, 0 if mode == "ok" else 1, proc.stderr)
                     if mode in ("ok", "partial"):
                         self.assertEqual(receipt["files"], ["tabs-dark.png"])
@@ -229,29 +254,44 @@ if files:
                         self.assertEqual(receipt["shots"][0]["missing_files"], ["missing.png"])
 
     def test_opt_in_batching_preserves_scene_receipts_and_parallel_slots(self):
-        receipts = []
-        images = []
         requested = ["tabs", "sidebar", "home-a", "home-b"]
-        for batch_size, expected_invocations in (("1", 4), ("2", 2), ("8", 2)):
-            with self.subTest(batch_size=batch_size), tempfile.TemporaryDirectory() as d:
-                tmp = Path(d)
+        cases = (("1", 4), ("2", 2), ("8", 2))
+
+        with ExitStack() as stack:
+            prepared = []
+            for batch_size, expected_invocations in cases:
+                tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
                 script, bin_dir, homes_log, _ = self.make_fixture(tmp)
+                prepared.append((batch_size, expected_invocations, tmp, script, bin_dir, homes_log))
+
+            def run_batch(item):
+                batch_size, expected_invocations, tmp, script, bin_dir, homes_log = item
                 out_dir = tmp / "out"
                 env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
                        "CMUX_CI_STEP_KEY": "", "CMUX_UI_SHOOT_BATCH_SIZE": batch_size}
                 subprocess.run(
                     ["bash", str(script), "--scene", ",".join(requested), "--appearance", "light,dark",
                      "--out", str(out_dir), "--jobs", "2"],
-                    env=env, capture_output=True, text=True, check=True, timeout=60,
+                    env=env, capture_output=True, text=True, check=True, timeout=60, stdin=subprocess.DEVNULL,
                 )
                 receipt = json.loads((out_dir / "receipt.json").read_text(encoding="utf-8"))
+                home_count = len(set(homes_log.read_text().splitlines()))
+                img_map = {name: (out_dir / name).read_bytes() for name in receipt["files"]}
+                return batch_size, expected_invocations, receipt, home_count, img_map
+
+            with ThreadPoolExecutor(max_workers=len(prepared)) as pool:
+                outcomes = list(pool.map(run_batch, prepared))
+        receipts = []
+        images = []
+        for batch_size, expected_invocations, receipt, home_count, img_map in outcomes:
+            with self.subTest(batch_size=batch_size):
                 self.assertEqual(receipt["scenes"], requested)
                 self.assertEqual(receipt["jobs"], 2)
                 self.assertEqual(receipt["renderer_invocations"], expected_invocations)
-                self.assertEqual(len(set(homes_log.read_text().splitlines())), expected_invocations)
+                self.assertEqual(home_count, expected_invocations)
                 self.assertEqual([shot["scene"] for shot in receipt["shots"]], requested)
                 receipts.append((receipt["files"], receipt["shots"]))
-                images.append({name: (out_dir / name).read_bytes() for name in receipt["files"]})
+                images.append(img_map)
         self.assertEqual(receipts, [receipts[0]] * len(receipts))
         self.assertEqual(images, [images[0]] * len(images))
 
@@ -276,7 +316,7 @@ name = scene + "-dark.png"
             proc = subprocess.run(
                 ["bash", str(script), "--scene", "tabs,sidebar,home-a,home-b", "--appearance", "dark",
                  "--out", str(out_dir), "--jobs", "2"],
-                env=env, capture_output=True, text=True, timeout=60,
+                env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
             )
             self.assertEqual(proc.returncode, 1, proc.stderr)
             self.assertIn("missing scene images: sidebar", proc.stderr)
@@ -288,7 +328,7 @@ name = scene + "-dark.png"
     def test_parallel_gallery_sharding_merges_all_pngs_and_gallery_json(self):
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d)
-            script, bin_dir, homes_log, peak_log = self.make_fixture(tmp)
+            script, bin_dir, homes_log, peak_log = self.make_fixture(tmp, wait_for_concurrency=True)
             out_dir = tmp / "gallery-out"
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CMUX_CI_STEP_KEY": ""}
             proc = subprocess.run(
