@@ -252,18 +252,32 @@ function childMenuTarget(snapshot: AcpmuxSnapshot, row: AcpmuxRow): MessageMenuT
 
 /// The http(s) links and images in a message's Markdown (bare URLs too), each once, in reading order.
 /// Other schemes and relative paths are not offered.
+const MAY_HAVE_WEB_LINK = /https?:\/\/|www\.|&/i;
+const HTTP_HREF = /^https?:\/\//i;
+const HTML_TAG_RE = /<[^>]*>/g;
+const HTML_BR_RE = /^<br\s*\/?>$/i;
+const INLINE_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@\r\n]|https?:\/\/|www\./i;
+const BLOCK_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@#+=|\-\r\n]|^\s*\d+[.)]\s|https?:\/\/|www\./i;
+
 export function webLinks(markdown: string): string[] {
+  if (!MAY_HAVE_WEB_LINK.test(markdown)) return [];
   const links: string[] = [];
+  const seen = new Set<string>();
   void walkTokens(lexer(markdown), (token) => {
     if (token.type !== "link" && token.type !== "image") return;
     const href = String(token.href);
-    if (/^https?:\/\//i.test(href) && !links.includes(href)) links.push(href);
+    if (HTTP_HREF.test(href) && !seen.has(href)) {
+      seen.add(href);
+      links.push(href);
+    }
   });
   return links;
 }
 
 /// Markdown as read: words, code and link text without syntax, one block per paragraph, list items per line.
 export function plainText(markdown: string): string {
+  if (!markdown) return "";
+  if (!BLOCK_PLAIN_SPECIAL.test(markdown)) return markdown.trim();
   return blocks(lexer(markdown)).join("\n\n").trim();
 }
 
@@ -292,8 +306,10 @@ function blocks(tokens: Token[]): string[] {
             .map((cells: { tokens: Token[] }[]) => cells.map((cell) => inline(cell.tokens)).join("\t"))
             .join("\n"),
         ];
-      case "html":
-        return token.text.replace(/<[^>]*>/g, "").trim() ? [token.text.replace(/<[^>]*>/g, "").trim()] : [];
+      case "html": {
+        const stripped = token.text.replace(HTML_TAG_RE, "").trim();
+        return stripped ? [stripped] : [];
+      }
       default:
         return "tokens" in token && token.tokens ? [inline(token.tokens)] : "text" in token ? [String(token.text)] : [];
     }
@@ -302,6 +318,7 @@ function blocks(tokens: Token[]): string[] {
 
 /// One line of inline Markdown (a table cell) as read; `---` or `# x` stay text.
 export function inlinePlainText(markdown: string): string {
+  if (!markdown || !INLINE_PLAIN_SPECIAL.test(markdown)) return markdown;
   return inline(Lexer.lexInline(markdown));
 }
 
@@ -314,7 +331,7 @@ function inline(tokens: Token[]): string {
         case "image":
           return token.text;
         case "html":
-          return /^<br\s*\/?>$/i.test(token.raw.trim()) ? "\n" : "";
+          return HTML_BR_RE.test(token.raw.trim()) ? "\n" : "";
         case "codespan":
         case "escape":
           return token.text;
