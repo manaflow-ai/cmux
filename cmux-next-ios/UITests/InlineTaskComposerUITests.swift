@@ -45,8 +45,8 @@ final class InlineTaskComposerUITests: XCTestCase {
             let tall = cardFrame(app)
             XCTAssertGreaterThan(tall.height, 140, "the card grew with the draft's lines: \(tall)")
 
-            // Closed by its chevron: the keyboard goes, the draft stays in the capsule.
-            app.buttons.matching(identifier: "workspaces.inlineComposer.close").firstMatch.tap()
+            // Closed by a tap on the dimmed list (no close button): the keyboard goes, the draft stays.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
             XCTAssertTrue(waitGone(send), "the composer closed")
             settle()
             shoot(app, "\(mode)-5-closed-with-draft")

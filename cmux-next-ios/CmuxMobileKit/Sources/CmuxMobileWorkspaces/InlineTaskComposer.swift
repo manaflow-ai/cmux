@@ -458,14 +458,6 @@ struct InlineTaskComposer: View {
                     .accessibilityLabel("Folder, \(folder.map(WorkspaceComposeButton.folderName) ?? "none")")
                     .accessibilityIdentifier("workspaces.inlineComposer.folder")
                 }
-                Button {
-                    focused = false
-                } label: {
-                    chip(nil, systemImage: "chevron.down")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close composer")
-                .accessibilityIdentifier("workspaces.inlineComposer.close")
             }
             .padding(.horizontal, 4)
         }
