@@ -33,6 +33,17 @@ final class AgentPaneMetalSide {
     private var loggedFirstContent = false
     /// Where the reader left the chat (the place React restores, ``AgentPaneScrollAnchors``), until its row is drawn.
     private var place: AgentPaneScrollAnchor?
+    /// Until the place is decided the view is covered in the page's colour: it shows nothing rather than a wrong
+    /// place (verify 9fd0e4ac cold2: white, then one place, then another 6 s later). Uncovered once, at the row, at
+    /// the anchor's record, or at the bottom when the row never came (``placeWait``).
+    private let cover = NSView()
+    /// The chat whose items the view holds is not the seeded one yet (its reset is pending): no place is looked up in
+    /// the last chat's rows, whose ids (`u12`) another chat reuses.
+    private var awaitingReset = false
+    /// How the place was decided (`row`, `seq`, `bottom`; nil while pending or with no kept place).
+    private(set) var placeHow: String?
+    private static let placeWait: Duration = .seconds(3)
+    private let placeDeadline = DemandTimer(owner: "agent-pane.metal.place")
     /// Whether the first frame at the reader's place was logged, and whether a blank frame was.
     private var loggedPlace = false
     private var loggedBlank = false
@@ -48,6 +59,9 @@ final class AgentPaneMetalSide {
         }
         // Never white before the first frame: the layer clears to the presenter's page (dark in dark).
         view.layer?.backgroundColor = view.surface.palette.background.cgColor
+        cover.wantsLayer = true
+        cover.layer?.backgroundColor = view.surface.palette.background.cgColor
+        cover.isHidden = true
         let accessibility = view.surface.onFrame
         view.surface.onFrame = { [weak self] in
             accessibility?()
@@ -102,14 +116,18 @@ final class AgentPaneMetalSide {
     /// The page's frame in `frame`: its left half while the pane's switch is on, the Metal transcript on the right.
     static func split(_ pane: AgentPaneView, _ frame: NSRect) -> NSRect {
         guard let side = side(of: pane, create: MetalTranscriptDebug.isEnabled), side.on else {
-            side(of: pane, create: false)?.view.removeFromSuperview()
+            let off = side(of: pane, create: false)
+            off?.view.removeFromSuperview()
+            off?.cover.removeFromSuperview()
             return frame
         }
         if side.view.superview !== pane { pane.addSubview(side.view) }
+        if side.cover.superview !== pane { pane.addSubview(side.cover, positioned: .above, relativeTo: side.view) }
         if side.windowShown == nil, pane.window?.isVisible == true { side.windowShown = Date() }
         side.seed(pane)
         let half = (frame.width / 2).rounded(.down)
         side.view.frame = NSRect(x: frame.minX + half, y: frame.minY, width: frame.width - half, height: frame.height)
+        side.cover.frame = side.view.frame
         return NSRect(x: frame.minX, y: frame.minY, width: half, height: frame.height)
     }
 
@@ -157,6 +175,8 @@ final class AgentPaneMetalSide {
         guard let session = pane.model.sessionId, seeded != session else { return }
         seeded = session
         place = AgentPaneScrollAnchors.shared?.anchor(for: session, tab: pane.model.tabKey())
+        placeHow = nil
+        if place != nil { hold(session) }
         if let tail = AgentPaneTailCache.shared.tail(for: session) {
             take(tail, session: session)
             return
@@ -180,6 +200,8 @@ final class AgentPaneMetalSide {
     /// The verifier's launch marks: the first frame that drew any of the chat and the first at the reader's kept
     /// place, after its window was shown; and any frame after content showed whose view drew nothing.
     private func frameDrawn() {
+        // A covered frame is not seen: the marks count from the first the reader sees.
+        guard cover.isHidden else { return }
         let drew = view.surface.lastVisible.contains { !$0.block.glyphs.isEmpty || !$0.block.rects.isEmpty }
         let now = Date()
         let shown = windowShown.map { Int(now.timeIntervalSince($0) * 1000) } ?? -1
@@ -205,37 +227,49 @@ final class AgentPaneMetalSide {
     private(set) var firstAtPlace: Int?
     private(set) var blankFrame: Int?
 
-    /// Puts the reader where React puts them, once the kept place's row is in the chat: its record (`seq`) is the
-    /// newest message item at or before it (item ids carry their first record's seq: `u12`, `a13`, `t14`), and the
-    /// view's top `offset` into it. A row React draws itself (a fold) is kept by the row above it, so the place can
-    /// sit that row's height off.
+    /// Covers the view until the place for `session` is decided, for at most ``placeWait``: then the reader goes to
+    /// the bottom, once.
+    private func hold(_ session: String) {
+        awaitingReset = true
+        cover.layer?.backgroundColor = view.surface.palette.background.cgColor
+        cover.isHidden = false
+        placeDeadline.schedule(after: Self.placeWait) { @MainActor [weak self] in
+            guard let self, self.seeded == session, self.place != nil else { return }
+            self.decide(at: nil, how: "bottom")
+        }
+    }
+
+    /// Puts the reader where React puts them, once the kept place's row is in the chat (``AgentPaneMetalPlace``):
+    /// the view's top `offset` into it. Decided once: later pages keep the reader by item (``setItemsKeepingPlace``).
     private func restorePlace() {
-        guard let wanted = place, let seq = wanted.seq else { place = nil; return }
-        let items = view.surface.document.items
-        let seqs = items.map { item -> Int? in
-            guard let first = item.id.first, "uat".contains(first) else { return nil }
-            return Int(item.id.dropFirst())
+        guard let wanted = place, !awaitingReset else { return }
+        switch AgentPaneMetalPlace.find(wanted, in: view.surface.document.items) {
+        case .row(let index): decide(at: (index, wanted.offset), how: "row")
+        case .seq(let index): decide(at: (index, wanted.offset), how: "seq")
+        case .notYet: return
         }
-        var best: (index: Int, seq: Int)?
-        for (index, own) in seqs.enumerated() {
-            guard let own, own <= seq, own >= (best?.seq ?? 0) else { continue }
-            best = (index, own)
-        }
-        // Not read yet (React opens the chat around the place, a page of older records): wait for it, until a
-        // message at or after the place shows its records are in.
-        guard let best, best.seq == seq || seqs.contains(where: { ($0 ?? 0) > seq }) else { return }
+    }
+
+    private func decide(at place: (index: Int, offset: Double)?, how: String) {
         let viewport = view.surface.viewport, document = view.surface.document
-        viewport.followsBottom = false
-        viewport.setOffset(document.top(of: document.firstBlock(ofItem: best.index)) + wanted.offset, byReader: false)
-        place = nil
+        if let place {
+            viewport.followsBottom = false
+            viewport.setOffset(document.top(of: document.firstBlock(ofItem: place.index)) + place.offset, byReader: false)
+        } else {
+            viewport.scrollToBottom()
+        }
+        self.place = nil
+        placeDeadline.cancel()
+        placeHow = how
+        cover.isHidden = true
         view.setNeedsRedraw()
     }
 
     /// The first frame with content: ms after the window was shown and after launch (`debug.metal_transcript` state).
     private(set) var firstContent: (shown: Int, launched: Int)?
     static var firstContent: [(shown: Int, launched: Int)] { panes.compactMap { side(of: $0, create: false)?.firstContent } }
-    static var placeMarks: [(atPlace: Int?, blank: Int?)] {
-        panes.compactMap { side(of: $0, create: false) }.map { ($0.firstAtPlace, $0.blankFrame) }
+    static var placeMarks: [(atPlace: Int?, blank: Int?, how: String?)] {
+        panes.compactMap { side(of: $0, create: false) }.map { ($0.firstAtPlace, $0.blankFrame, $0.placeHow) }
     }
 
     private func apply(_ change: AgentPaneMetalFeed.Change, newest: Int) {
@@ -244,6 +278,7 @@ final class AgentPaneMetalSide {
         case .reset(let items, let images):
             if items.isEmpty { imagesSet = [] }
             view.setItemsKeepingPlace(items)
+            awaitingReset = false
             for (id, data) in images where !imagesSet.contains(id) { setImage(data, id) }
             if place != nil { restorePlace() }
         case .ops(let ops):

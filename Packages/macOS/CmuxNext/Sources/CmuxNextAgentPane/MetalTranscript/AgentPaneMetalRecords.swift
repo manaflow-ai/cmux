@@ -52,8 +52,18 @@ nonisolated struct AgentPaneMetalRecords {
     /// The newest prompt's seq (a failed turn's Retry resends it) and the chat's harness id, when a record names it.
     private var promptSeq: Int?
     var harness: String?
+    /// For the timestamp lines (``AgentPaneMetalDates``): whether the chat's records start at its creation, whether a
+    /// prompt came yet, the running turn's newest reply's time, and the last finished turn's answer's (ms).
+    private var fromStart = false, prompted = false
+    private var replyAt: Double?, answerAt: Double?
+    /// "Today" and "Yesterday" for the lines, made the first time one shows and kept across rebuilds.
+    private(set) var dayWords: [String]?
 
-    init(opened: Set<String> = [], harness: String? = nil) { self.opened = opened; self.harness = harness }
+    init(opened: Set<String> = [], harness: String? = nil, dayWords: [String]? = nil) {
+        self.opened = opened
+        self.harness = harness
+        self.dayWords = dayWords
+    }
 
     /// One record (`{seq, dir, kind, msg}`, acpmux `SessionEvent`): the item changes it makes.
     mutating func take(_ record: [String: Any]) -> [Op] {
@@ -65,13 +75,23 @@ nonisolated struct AgentPaneMetalRecords {
         case "created":
             // The chat's harness (the page's `summary.harness`): a failure card names it.
             if let named = msg["harness"] as? String { harness = named }
+            fromStart = true
             return []
         case "user_message" where record["dir"] as? String == "mux":
             streaming = nil
             promptSeq = record["seq"] as? Int
             var ops: [Op] = endFooter().map { [$0] } ?? []
+            let date = AgentPaneMetalDates.line(promptAt: record["at"] as? Double, first: !prompted, fromStart: fromStart,
+                                                previousAnswerAt: answerAt).map { at in
+                let words = dayWords ?? AgentPaneMetalDates.dayWords()
+                dayWords = words
+                return AgentPaneMetalDates.text(at, now: Date(), words: words)
+            }
+            prompted = true
+            answerAt = nil
             if let text = msg["text"] as? String, !text.isEmpty {
-                ops.append(add(TranscriptItem(id: "u\(seq)", role: .user, kind: .text, string: text)))
+                ops.append(add(TranscriptItem(id: "u\(seq)", role: .user, kind: .text,
+                                              title: date.map { MacAgentPaneMarks.date + $0 } ?? "", string: text)))
             }
             for (n, image) in (msg["images"] as? [[String: Any]] ?? []).enumerated() {
                 let size = CGSize(width: image["width"] as? Double ?? 0, height: image["height"] as? Double ?? 0)
@@ -82,7 +102,9 @@ nonisolated struct AgentPaneMetalRecords {
         case "user_message_chunk":
             return chunk(update, role: .user, kind: .text, id: "u\(seq)")
         case "agent_message_chunk":
-            return chunk(update, role: .assistant, kind: .text, id: "a\(seq)")
+            let ops = chunk(update, role: .assistant, kind: .text, id: "a\(seq)")
+            if ops.contains(where: { if case .append = $0 { true } else { false } }) { replyAt = record["at"] as? Double }
+            return ops
         case "agent_thought_chunk":
             return chunk(update, role: .assistant, kind: .thought, id: "t\(seq)")
         case "tool_call", "tool_call_update":
@@ -108,6 +130,8 @@ nonisolated struct AgentPaneMetalRecords {
         let shownCount = items.count
         let work = Array(items[running.start...])
         let reply = work.last.flatMap { $0.role == .assistant && $0.kind == .text ? $0 : nil }
+        answerAt = reply == nil ? nil : replyAt
+        replyAt = nil
         let folded = reply == nil ? work : Array(work.dropLast())
         let duration = (result["durationMs"] as? Double).map { $0 / 1000 } ?? (end - running.at) / 1000
         let seconds = max(0, Int(duration.rounded()))
@@ -118,7 +142,8 @@ nonisolated struct AgentPaneMetalRecords {
         case "cancelled", "interrupted": "Stopped after"
         default: "Worked for"
         }
-        let rowID = "fold-\(running.start)"
+        // By the turn's end record, not its place: older records paged in above leave it the same row.
+        let rowID = "fold-\(seq)"
         let hides = folded.contains { $0.kind != .thought }
         // A turn that did nothing to show (no reply, no calls) draws no "Worked for" (turns.ts: the row stands over
         // work, a reply, or a failed or stopped turn's time); its thoughts stay as they were.
@@ -149,7 +174,7 @@ nonisolated struct AgentPaneMetalRecords {
             let added = lines.filter { $0.hasPrefix("+") }.count, removed = lines.filter { $0.hasPrefix("-") }.count
             var card = edit
             card.id = "edit-\(edit.id)"
-            card.title = "Edited \((path as NSString).lastPathComponent)\u{1F}+\(added)\u{1F}-\(removed)"
+            card.title = editTitle("Edited \((path as NSString).lastPathComponent)\u{1F}+\(added)\u{1F}-\(removed)", id: card.id)
             items.append(mark(card))
         }
         // The reply's footer (Copy, Fork, Read aloud, More): only the chat's last reply shows it at rest, an older
@@ -162,11 +187,13 @@ nonisolated struct AgentPaneMetalRecords {
             let tail = reply.map { String(decoding: $0.text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
             let pad = reply.map { items.last?.id == $0.id } == true && !(tail?.hasSuffix("```") == true || tail?.hasSuffix("~~~") == true)
             // With no reply, its room depends on the fold: `fold` closed, `pad` open (``toggle(_:)`` swaps them).
+            // Under an edit card, `card` (React's icons 30 under the card).
+            let room = items.last?.id.hasPrefix("edit-") == true ? ["card"] : reply == nil ? [open ? "pad" : "fold"] : pad ? ["pad"] : []
             let buttons = [reply.map { "copy:\($0.id)=action.copy" } ?? "copy-turn=action.copy", "fork:\(seq)=agent.fork"]
                 + (folded.contains { $0.kind == .tool || $0.kind == .diff } ? ["timeline=time.waiting"] : [])
                 + (reply.map { ["speak:\($0.id)=media.audio", "more:\($0.id)=action.more"] } ?? ["more=action.more"])
             items.append(TranscriptItem(id: "reply-footer-\(seq)", role: .assistant, kind: .tool,
-                                        title: cardMark + (["footer"] + (reply == nil ? [open ? "pad" : "fold"] : pad ? ["pad"] : []) + buttons)
+                                        title: cardMark + (["footer"] + room + buttons)
                                             .joined(separator: field),
                                         text: []))
         }
@@ -233,6 +260,8 @@ nonisolated struct AgentPaneMetalRecords {
             items[index].title = opened.contains(id) ? MacAgentPaneMarks.wrapped : ""
             return [.replace(index, items[index])]
         }
+        // An edit card's file row (fold the file to its row) and its Wrap lines: the card's flags (``editTitle``).
+        if id.hasPrefix("file:") || id.hasPrefix("wrapdiff:") { return toggleEdit(id) }
         if id.hasPrefix("dismissed:") {
             opened.insert(id)
             let cardID = String(id.dropFirst("dismissed:".count))
@@ -263,6 +292,19 @@ nonisolated struct AgentPaneMetalRecords {
         items[index] = item
         ops.insert(.replace(index, item), at: 0)
         return ops
+    }
+
+    /// The reader pressed an opened card's file row (`file:<card>`) or its Wrap lines (`wrapdiff:<card>`): the card's
+    /// flags change in place, its open mark kept.
+    private mutating func toggleEdit(_ id: String) -> [Op] {
+        if opened.contains(id) { opened.remove(id) } else { opened.insert(id) }
+        let cardID = String(id.split(separator: ":", maxSplits: 1).last ?? "")
+        guard let index = items.firstIndex(where: { $0.id == cardID }) else { return [] }
+        let open = MacAgentPaneMarks.isOpenTitle(items[index].title)
+        let base = MacAgentPaneMarks.plainTitle(items[index].title).split(separator: Character(MacAgentPaneMarks.field),
+                                                                          omittingEmptySubsequences: false).prefix(3)
+        items[index].title = editTitle(base.joined(separator: MacAgentPaneMarks.field), id: cardID) + (open ? MacAgentPaneMarks.open : "")
+        return [.replace(index, items[index])]
     }
 
     private mutating func add(_ item: TranscriptItem) -> Op {
@@ -308,57 +350,5 @@ nonisolated struct AgentPaneMetalRecords {
         tools[callID]?.call = call
         if item.imageSize != .zero, let data = Self.imageData(call) { ops.append(.image(id: item.id, base64: data)) }
         return ops
-    }
-
-    static func toolItem(_ call: [String: Any], id: String) -> TranscriptItem {
-        var title = call["title"] as? String ?? call["kind"] as? String ?? "Tool"
-        // A read is labelled by the file it read (ToolRow.tsx: "Read /home/dev/cmux/screenshot.png").
-        if call["kind"] as? String == "read",
-           let path = ((call["locations"] as? [[String: Any]])?.first?["path"] as? String)
-            ?? ((call["rawInput"] as? [String: Any])?["file_path"] as? String) {
-            title = "Read " + path
-        }
-        let status: TranscriptItem.Status = switch call["status"] as? String {
-        case "completed": .completed
-        case "failed": .failed
-        default: .running
-        }
-        // A shell call: its command for the opened Shell card and the pane's words for the row (CommandRow.tsx).
-        if let shell = AgentPaneMetalCommandLabel.title(call, status: status) { title = shell }
-        let content = call["content"] as? [[String: Any]] ?? []
-        if let diff = content.first(where: { $0["type"] as? String == "diff" }) {
-            return TranscriptItem(id: id, role: .assistant, kind: .diff, title: title, status: status,
-                                  string: unifiedDiff(path: diff["path"] as? String ?? "",
-                                                      old: diff["oldText"] as? String ?? "",
-                                                      new: diff["newText"] as? String ?? ""))
-        }
-        // A call that returned a picture stays its row, with the picture as the row's chip (``MacAgentPanePresenter``).
-        if let data = imageData(call) {
-            return TranscriptItem(id: id, role: .assistant, kind: .tool, title: title, status: status,
-                                  string: "", imageSize: imageSize(data))
-        }
-        var output = content.compactMap { block -> String? in
-            ((block["content"] as? [String: Any])?["text"] as? String)
-        }.joined(separator: "\n")
-        if output.isEmpty, let raw = call["rawOutput"] as? [String: Any] {
-            output = raw["stdout"] as? String ?? raw["output"] as? String ?? ""
-        }
-        return TranscriptItem(id: id, role: .assistant, kind: .tool, title: title, status: status, string: output)
-    }
-
-    static func imageData(_ call: [String: Any]) -> String? {
-        for block in call["content"] as? [[String: Any]] ?? [] {
-            if let inner = block["content"] as? [String: Any], inner["type"] as? String == "image",
-               let data = inner["data"] as? String { return data }
-        }
-        return nil
-    }
-
-    /// The pixel size in a base64 PNG's IHDR (its first 24 bytes), else zero.
-    static func imageSize(_ base64: String) -> CGSize {
-        guard let head = Data(base64Encoded: String(base64.prefix(32))), head.count >= 24,
-              head.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { return .zero }
-        let int = { (at: Int) in head[at..<at + 4].reduce(0) { $0 << 8 | Int($1) } }
-        return CGSize(width: int(16), height: int(20))
     }
 }

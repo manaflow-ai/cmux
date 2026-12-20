@@ -1,3 +1,5 @@
+import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
 @testable import CmuxNextAgentPane
 import Foundation
 import Testing
@@ -27,4 +29,81 @@ struct AgentPaneMetalEditCardTests {
         }
         #expect(changed == ["-struct Atlas;", "-fn layout() {}", "+if lines.is_empty() {", "+}"])
     }
+
+    /// A turn that edited `src/layout.rs` and replied, with the card opened when `opened` holds its id.
+    static func editedTurn(opened: Set<String> = []) -> AgentPaneMetalRecords {
+        let diff: [String: Any] = [
+            "type": "diff", "path": "src/layout.rs",
+            "oldText": "use a;\nstruct Atlas;\nend", "newText": "use a;\nif lines.is_empty() {\n}\nend",
+        ]
+        func update(_ update: [String: Any]) -> [String: Any] { ["params": ["update": update] as [String: Any]] }
+        var records = AgentPaneMetalRecords(opened: opened)
+        for record: [String: Any] in [
+            ["seq": 1, "dir": "mux", "kind": "user_message", "at": 1000.0, "msg": ["text": "Fix the layout"]],
+            ["seq": 2, "dir": "mux", "kind": "turn_started", "at": 1001.0],
+            ["seq": 3, "dir": "agent", "kind": "session_update",
+             "msg": update(["sessionUpdate": "tool_call", "toolCallId": "edit-1", "kind": "edit", "status": "completed",
+                            "title": "Edit layout.rs", "content": [diff]])],
+            ["seq": 4, "dir": "agent", "kind": "session_update",
+             "msg": update(["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": "Done."]])],
+            ["seq": 5, "dir": "mux", "kind": "turn_result", "at": 3000.0, "msg": ["status": "completed", "durationMs": 2000.0]],
+        ] { _ = records.take(record) }
+        return records
+    }
+
+    /// The footer under an edit card keeps React's room under the card (its icons 30 under it, verify 9fd0e4ac).
+    @Test func theFooterUnderAnEditCardKeepsTheCardsRoom() throws {
+        let records = Self.editedTurn()
+        let card = try #require(records.items.firstIndex { $0.id == "edit-cedit-1" })
+        let footer = try #require(records.items.indices.last { records.items[$0].id.hasPrefix("reply-footer-") })
+        #expect(footer == card + 1)
+        #expect(records.items[footer].title.split(separator: Character(MacAgentPaneMarks.field)).dropFirst().first == "card")
+    }
+
+    /// The file row folds the card's diff and Wrap lines wraps it: flags in the card's title, its open mark kept.
+    @Test func theFileRowAndWrapChangeTheCardsFlags() throws {
+        var records = Self.editedTurn(opened: ["edit-cedit-1"])
+        func card() throws -> TranscriptItem { try #require(records.items.first { $0.id == "edit-cedit-1" }) }
+        func flags() throws -> String { MacAgentPanePresenter.editFlags(try card()) }
+        #expect(try flags() == "")
+        #expect(records.toggle("file:edit-cedit-1").count == 1)
+        #expect(try flags() == "f")
+        _ = records.toggle("wrapdiff:edit-cedit-1")
+        #expect(try flags() == "fw")
+        _ = records.toggle("file:edit-cedit-1")
+        #expect(try flags() == "w")
+        #expect(MacAgentPaneMarks.isOpenTitle(try card().title))
+        #expect(try card().title.hasPrefix("Edited layout.rs\u{1F}+2\u{1F}-1"))
+    }
+
+    /// Opened, the card draws React's file row (path, counts, Wrap, Copy, Open) and hides the patch's `---`, `+++` and
+    /// first `@@` lines as React does (verify 9fd0e4ac diff-open-dark); folded, its lines draw nothing.
+    @Test func anOpenedCardDrawsItsFileRowNotThePatchHeaders() throws {
+        var records = Self.editedTurn(opened: ["edit-cedit-1"])
+        let card = try #require(records.items.first { $0.id == "edit-cedit-1" })
+        func laid(_ card: TranscriptItem) -> [LaidBlock] {
+            let document = TranscriptDocument(metrics: .mac, width: 700, presenter: MacAgentPanePresenter())
+            document.setItems([card])
+            return (0..<document.blockCount).map { document.laidBlock($0).block }
+        }
+        let blocks = laid(card)
+        let text = blocks.map(\.text).joined(separator: "\n")
+        #expect(!text.contains("--- a/") && !text.contains("+++ b/") && !text.contains("@@"))
+        #expect(text.contains("if lines.is_empty() {") && text.contains("struct Atlas;"))
+        let actions = Set(blocks.flatMap { $0.controls.map(\.action) })
+        #expect(actions.isSuperset(of: ["toggle-file", "wrap-diff", "copy-diff", "open-changes:src/layout.rs"]))
+        _ = records.toggle("file:edit-cedit-1")
+        let folded = laid(try #require(records.items.first { $0.id == "edit-cedit-1" }))
+        #expect(folded.dropFirst().allSatisfy { $0.glyphs.isEmpty && $0.text.isEmpty })
+    }
+
+    #if DEBUG
+    /// Copy diff copies React's `editPatch`: the git header, then the file's `---`, `+++` and hunks.
+    @MainActor @Test func copyDiffCopiesTheFilesPatch() throws {
+        let card = try #require(Self.editedTurn().items.first { $0.id == "edit-cedit-1" })
+        let patch = AgentPaneMetalControls.patch(card.text)
+        #expect(patch.hasPrefix("diff --git a/src/layout.rs b/src/layout.rs\n--- a/src/layout.rs\n+++ b/src/layout.rs\n@@ -1,3 +1,4 @@\n"))
+        #expect(patch.hasSuffix(" end\n"))
+    }
+    #endif
 }

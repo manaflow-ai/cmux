@@ -97,7 +97,7 @@ actor AgentPaneMetalFeed {
             }
         }
         if rebuild {
-            model = AgentPaneMetalRecords(opened: model.opened, harness: model.harness)
+            model = AgentPaneMetalRecords(opened: model.opened, harness: model.harness, dayWords: model.dayWords)
             var images: [(String, String)] = []
             for (_, record) in records.sorted(by: { $0.key < $1.key }) {
                 for case .image(let id, let data) in model.take(record) { images.append((id, data)) }
@@ -118,7 +118,7 @@ actor AgentPaneMetalFeed {
         records = [:]
         templates = [:]
         newest = 0
-        model = AgentPaneMetalRecords(harness: model.harness)
+        model = AgentPaneMetalRecords(harness: model.harness, dayWords: model.dayWords)
     }
 
     /// A kept tail's packed run of text chunks (webviews `tailCache.ts` `packStreamed`: one record at the run's last

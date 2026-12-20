@@ -14,6 +14,9 @@ import CmuxMetalTranscriptCore
 /// | `copy:<item>` | the turn's markdown (`text/plain` and `text/html`) | the reply's markdown as plain text (no HTML flavour) |
 /// | `copy-shell` | a Shell card's Copy: its output | the row's output |
 /// | `copy-turn`, `timeline` | a reply-less turn's Copy (`turnCopy`), the Timeline toggle (its panel opens on the page) | a click on the page's newest such button |
+/// | `toggle-file`, `wrap-diff` | an opened edit card's file row folds its diff, Wrap lines wraps it (EditDiff.tsx, local state) | the feed changes the card's flags in place |
+/// | `copy-diff` | Copy diff: the file's patch (`diff --git a/P b/P`, then its `---`, `+++` and hunks) | the same patch from the card's diff |
+/// | `open-changes:<path>` | Open in Changes (`onOpenDiff(row, path)`, the page's own button) | a click on that button of the newest card with the file, opening React's card first when it is closed |
 /// | `retry:user-<seq>` | page action `chat.retryPrompt {rowId}` | the same page action, the press as the gesture |
 /// | `fork:<seq>` | page action `chat.fork {throughSeq}` | the same page action |
 /// | `compact` | `chat.send {text: "/compact"}` | the same page action |
@@ -40,6 +43,11 @@ struct AgentPaneMetalControls {
             if let text = codeText(item: item, offset: Int(argument) ?? 0) { copy(text) }
         case "copy-shell":
             if let row = view.surface.document.items.first(where: { $0.id == item }) { copy(String(decoding: row.text, as: UTF8.self)) }
+        case "toggle-file": feed?.toggle("file:" + item)
+        case "wrap-diff": feed?.toggle("wrapdiff:" + item)
+        case "copy-diff":
+            if let card = view.surface.document.items.first(where: { $0.id == item }) { copy(Self.patch(card.text)) }
+        case "open-changes": openChanges(path: argument)
         case "copy-turn": clickPage(".cv-message-footer-row .cv-iconbtn", text: "Copy")
         case "timeline": clickPage(".cv-waterfall-toggle", text: nil)
         case "copy":
@@ -81,6 +89,31 @@ struct AgentPaneMetalControls {
             body.append(line)
         }
         return body.joined(separator: "\n")
+    }
+
+    /// An edit card's Copy diff: its file's patch as React's `editPatch` writes it (the card's text holds the `---`,
+    /// `+++` and hunk lines).
+    static func patch(_ diff: [UInt8]) -> String {
+        let path = MacAgentPanePresenter.diffPath(diff)
+        return "diff --git a/\(path) b/\(path)\n" + String(decoding: diff, as: UTF8.self) + "\n"
+    }
+
+    /// Open in Changes: the page's own button in the newest card section of `path`; React mounts it only while its
+    /// card is open, so a closed card is opened first and the button pressed on a later frame.
+    private func openChanges(path: String) {
+        guard let pathJSON = Self.json(path) else { return }
+        AgentPanePersonInput.record(pane.model.transport.gestures, sources: pane.eventSources)
+        pane.evaluateScript("""
+            (() => { const path = \(pathJSON); const at = `[data-path="${CSS.escape(path)}"]`;
+              const press = () => { const all = document.querySelectorAll(`.acpmux-edited-section${at} .acpmux-edited-open`);
+                const button = all[all.length - 1]; button?.click(); return Boolean(button); };
+              if (press()) return;
+              const name = path.split('/').pop();
+              const cards = [...document.querySelectorAll('.acpmux-edited')].filter((card) =>
+                card.querySelector(at) || card.textContent.includes(name));
+              cards[cards.length - 1]?.querySelector('.acpmux-edited-chevron[aria-expanded="false"]')?.click();
+              requestAnimationFrame(() => requestAnimationFrame(press)); })();
+            """)
     }
 
     private func copy(_ text: String) {
