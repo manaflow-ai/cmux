@@ -61,16 +61,17 @@ public nonisolated final class OndineMermaidRenderer: HomeDiagramRendering, Send
     }
 
     /// - Parameter script: the Ondine script (`ondine.min.js`, which sets `globalThis.ondine`).
-    public init(script: URL, loadData: @escaping @Sendable (URL) -> Data? = { try? Data(blockingContentsOf: $0) }) {
+    public init(script: URL, loadData: (@Sendable (URL) -> Data?)? = nil) {
         self.script = script
-        self.loadData = loadData
+        self.loadData = loadData ?? { try? Data(blockingContentsOf: $0) }
     }
 
     /// The renderer over the app bundle's `markdown-viewer/ondine.min.js`, or nil when the bundle has none.
     public static func bundled(appResources: URL? = Bundle.main.resourceURL,
-                               exists: (URL) -> Bool = { FileManager.checked.fileExists(atPath: $0.path) },
-                               loadData: @escaping @Sendable (URL) -> Data? = { try? Data(blockingContentsOf: $0) }) -> OndineMermaidRenderer? {
-        guard let script = appResources?.appending(path: "markdown-viewer/ondine.min.js"), exists(script) else { return nil }
+                               exists: ((URL) -> Bool)? = nil,
+                               loadData: (@Sendable (URL) -> Data?)? = nil) -> OndineMermaidRenderer? {
+        let check = exists ?? { FileManager.checked.fileExists(atPath: $0.path) }
+        guard let script = appResources?.appending(path: "markdown-viewer/ondine.min.js"), check(script) else { return nil }
         return OndineMermaidRenderer(script: script, loadData: loadData)
     }
 
