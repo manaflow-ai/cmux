@@ -250,7 +250,7 @@ public struct TranscriptAccessibilityItem {
             guard let current else { return }
             let item = document.items[current.item]
             let who = item.role == .user ? "You" : "Agent"
-            let what: String
+            var what: String
             switch item.kind {
             case .tool: what = "Tool call, \(item.title), \(item.status == .failed ? "failed" : "completed"). "
             case .diff: what = "Edit, \(item.title). "
@@ -258,6 +258,7 @@ public struct TranscriptAccessibilityItem {
             case .thought: what = "Thinking. "
             case .text: what = ""
             }
+            if let kind = document.presenter.accessibilityKind(item) { what = kind }
             out.append(TranscriptAccessibilityItem(
                 item: current.item,
                 frame: CGRect(x: 0, y: current.top, width: Double(width), height: current.bottom - current.top),

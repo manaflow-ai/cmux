@@ -34,6 +34,19 @@ final class TranscriptRenderer {
     private let textureLoader: MTKTextureLoader
     private var imageTextures: [String: MTLTexture] = [:]
 
+    /// The normalized part of `texture` that fills `frame` keeping its aspect, centered (CSS `object-fit: cover`).
+    static func coverCrop(texture: MTLTexture, frame: CGRect) -> SIMD4<Float> {
+        guard texture.width > 0, texture.height > 0, frame.width > 0, frame.height > 0 else { return .zero }
+        let imageAspect = Float(texture.width) / Float(texture.height)
+        let frameAspect = Float(frame.width / frame.height)
+        if imageAspect > frameAspect {
+            let width = frameAspect / imageAspect
+            return SIMD4((1 - width) / 2, 0, width, 1)
+        }
+        let height = imageAspect / frameAspect
+        return SIMD4(0, (1 - height) / 2, 1, height)
+    }
+
     /// Frees the textures of images no longer in the transcript.
     func pruneImages(keeping ids: Set<String>) {
         imageTextures = imageTextures.filter { ids.contains($0.key) }
@@ -253,10 +266,12 @@ final class TranscriptRenderer {
             if let frame = block.block.imageFrame {
                 let id = document.items[Int(document.blocks[block.index].item)].id
                 if let texture = imageTextures[id] {
+                    let laid = block.block
                     imageQuads.append((QuadInstance(
                         origin: SIMD2(Float(frame.minX) * scale, (top + Float(frame.minY)) * scale),
                         size: SIMD2(Float(frame.width) * scale, Float(frame.height) * scale),
-                        uv: .zero, color: SIMD4(1, 1, 1, 1), radius: 8 * scale, corners: 15, kind: 3), texture))
+                        uv: laid.imageFills ? Self.coverCrop(texture: texture, frame: frame) : .zero,
+                        color: SIMD4(1, 1, 1, 1), radius: Float(laid.imageRadius) * scale, corners: 15, kind: 3), texture))
                 }
             }
         }

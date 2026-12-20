@@ -91,7 +91,11 @@ extension TranscriptSelection {
             let item = document.blocks[block].item
             if let previousItem { plain += previousItem == item ? "\n" : "\n\n" }
             previousItem = item
-            let piece = to > from ? text.substring(with: NSRange(location: from, length: to - from)) : ""
+            var piece = to > from ? text.substring(with: NSRange(location: from, length: to - from)) : ""
+            if block != lower.block, let prefix = document.presenter.pageCopyPrefix(document.blocks[block],
+                                                                         item: document.items[Int(item)]) {
+                piece = prefix + "\n" + piece
+            }
             plain += piece
             html += CopyWriter.family(kind) != nil
                 ? "<pre style=\"font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0\">\(CopyWriter.escape(piece))</pre>"

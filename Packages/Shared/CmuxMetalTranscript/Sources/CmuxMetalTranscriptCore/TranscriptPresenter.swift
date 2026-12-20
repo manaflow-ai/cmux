@@ -22,11 +22,19 @@ public protocol TranscriptPresenter: AnyObject {
     /// Whether `item` is the transcript's chrome (a reply's action row) rather than content: copy leaves it out
     /// and never treats it as a tool call, and accessibility shows only its controls (each a button).
     func isChrome(_ item: TranscriptItem) -> Bool
+    /// What VoiceOver says before an item's text ("Tool call, Run tests, completed. "); nil for the default. A
+    /// row whose text already says what it is (a folded "Worked for 0s") returns "".
+    func accessibilityKind(_ item: TranscriptItem) -> String?
+    /// A line page copy writes before `block`'s text: what the pane draws above it as text the page copies (a
+    /// code card's language header).
+    func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String?
 }
 
 public extension TranscriptPresenter {
     var toolFoldLines: Int { 12 }
     func isChrome(_ item: TranscriptItem) -> Bool { false }
+    func accessibilityKind(_ item: TranscriptItem) -> String? { nil }
+    func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String? { nil }
 }
 
 /// CSS-style line height: a multiple of the font's ascent plus descent, or a fixed height in points. Half the
