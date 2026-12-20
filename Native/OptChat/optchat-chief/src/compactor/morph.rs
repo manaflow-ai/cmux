@@ -254,7 +254,7 @@ impl Morph {
                 Ok(mut permit) => {
                     let body = messages(&self.model, request, followups);
                     sent = true;
-                    self.send(provider, body, &mut permit, &mut charge, &mut served_model)
+                    self.send(&provider, body, &mut permit, &mut charge, &mut served_model)
                 }
             },
         };
@@ -305,7 +305,7 @@ impl Morph {
 
     fn send(
         &self,
-        provider: Provider,
+        provider: &Provider,
         body: Value,
         permit: &mut budget::Permit<'_>,
         charge: &mut Option<Charge>,

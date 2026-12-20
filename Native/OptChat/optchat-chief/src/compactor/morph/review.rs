@@ -61,11 +61,21 @@ impl Morph {
         // A transient quota boundary should cost this one read-only
         // request, not an hour or a replay of earlier review pieces.
         // The first permit has been dropped and its own trace recorded.
-        let failure =
-            match self.review_attempt(owner, prompt, selection.is_some(), &static_route, current) {
-                Ok(output) => return Ok(output),
-                Err(error) => error,
-            };
+        let mut account = None;
+        let mut attempt = || {
+            self.review_attempt(
+                owner,
+                prompt,
+                selection.is_some(),
+                &static_route,
+                current,
+                &mut account,
+            )
+        };
+        let failure = match attempt() {
+            Ok(output) => return Ok(output),
+            Err(error) => error,
+        };
         let Some(delay) = failure
             .retry_after
             .filter(|d| *d <= Duration::from_secs(60))
@@ -83,8 +93,7 @@ impl Morph {
             }
             std::thread::sleep(left.min(Duration::from_secs(1)));
         }
-        self.review_attempt(owner, prompt, selection.is_some(), &static_route, current)
-            .map_err(|e| e.message)
+        attempt().map_err(|e| e.message)
     }
 
     fn review_attempt(
@@ -94,6 +103,7 @@ impl Morph {
         following: bool,
         static_route: &dyn Fn() -> bool,
         current: &dyn Fn() -> bool,
+        account: &mut Option<Provider>,
     ) -> Result<(String, Option<f64>), ModelError> {
         let start = Instant::now();
         // A nightly backfill queues with imported history. Live
@@ -125,9 +135,13 @@ impl Morph {
                         "to select a static Pi provider.",
                     ))
                 })?;
-            if !current() {
+            // Re-read Pi's settings on retry, even for a pinned model.
+            // A changed endpoint, key or routing header names a different
+            // destination. Never repeat the first account's review there.
+            if !current() || account.as_ref().is_some_and(|first| first != &provider) {
                 return Err(changed());
             }
+            let provider = account.get_or_insert(provider);
             let body = json!({
                 "model": self.model.trim_start_matches("direct:").trim_start_matches("morph-ultra/"),
                 "messages": [{"role": "user", "content": prompt}]

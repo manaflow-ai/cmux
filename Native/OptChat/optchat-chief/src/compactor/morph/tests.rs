@@ -945,6 +945,65 @@ fn pi_review_retries_one_short_capacity_refusal_without_repeating_the_whole_revi
 }
 
 #[test]
+fn pi_review_never_retries_a_private_prompt_on_another_account_of_the_same_model() {
+    use crate::brain::ReactionJudge;
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    let route = "direct:morph-ultra/morph-kimik31";
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (mut owner, first) = server_for(
+        a.path(),
+        "pi",
+        route,
+        vec![("429 Too Many Requests\r\nRetry-After: 1", json!({}))],
+    );
+    let (other, second) = server_for(
+        b.path(),
+        "pi",
+        route,
+        vec![("200 OK", response("second account"))],
+    );
+    let next = Arc::clone(&other);
+    let http = Arc::get_mut(&mut owner).unwrap().morph.as_mut().unwrap();
+    let first_route = std::mem::replace(&mut http.resolve, Box::new(|_, _, _| unreachable!()));
+    let tries = AtomicU64::new(0);
+    http.resolve = Box::new(move |owner, model, purpose| {
+        if tries.fetch_add(1, Ordering::Relaxed) == 0 {
+            first_route(owner, model, purpose)
+        } else {
+            (next.morph.as_ref().unwrap().resolve)(&next, model, purpose)
+        }
+    });
+    let mut ask = JudgeAsk {
+        harness: Some("pi".into()),
+        model: Some(route.into()),
+        effort: None,
+        prompt: "private to A".into(),
+    };
+    let review = owner.judge_for(&ask, JudgePurpose::MemoryReview);
+    assert_eq!(first.join().unwrap().len(), 1);
+    // Drain the other server with its own control request. In the buggy
+    // case it already answered the first account's private retry.
+    if review.is_err() {
+        ask.prompt = "control B".into();
+        other.judge_for(&ask, JudgePurpose::MemoryReview).unwrap();
+    }
+    let received = second.join().unwrap();
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0]["messages"][0]["content"], "control B");
+    assert!(review.unwrap_err().contains("route changed"));
+    let rows = traces(a.path());
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r["node"] == "memory_review")
+            .map(|r| r["prompts"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [1, 0]
+    );
+    assert!(!format!("{rows:?}").contains("test-credential"));
+}
+
+#[test]
 fn pi_review_does_not_retry_a_short_capacity_refusal_after_the_route_changes() {
     use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
     let dir = tempfile::tempdir().unwrap();

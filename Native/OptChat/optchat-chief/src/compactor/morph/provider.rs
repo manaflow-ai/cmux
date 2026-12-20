@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Provider {
     #[serde(rename = "baseURL")]
@@ -323,6 +323,20 @@ mod tests {
     use serde_json::json;
 
     const MODEL: &str = "morph-ultra/morph-dsv41flash";
+
+    #[test]
+    fn review_account_includes_endpoint_key_and_routing_headers() {
+        let account = |url: &str, key: &str, team: &str| Provider {
+            base: url.into(),
+            key: key.into(),
+            headers: BTreeMap::from([("x-team".into(), team.into())]),
+        };
+        let first = account("one", "a", "blue");
+        assert!(first == account("one", "a", "blue"));
+        assert!(first != account("two", "a", "blue"));
+        assert!(first != account("one", "b", "blue"));
+        assert!(first != account("one", "a", "green"));
+    }
 
     fn config() -> Value {
         json!({"provider": {"morph-ultra": {
