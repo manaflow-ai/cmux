@@ -832,3 +832,62 @@ fn continued_after_refusal(restored: bool) {
     assert!(hub.logged_prompt(&chat, "private").is_none());
     assert!(hub.logged_prompt(&chat, "p1").is_some());
 }
+
+#[test]
+fn a_refused_private_steer_stays_out_of_full_and_missed_transcripts() {
+    let store = mixed_refusals(false);
+    let (hub, chat) = store.start();
+    hub.load_session_log(&chat);
+    hub.append(
+        &chat,
+        "mux",
+        "user_message",
+        json!({"turnId":"new","promptId":"private","text":"replacement","client":"acpmux"}),
+    );
+    chat.meta.lock().unwrap().agent_behind_seq = Some(1);
+    let missed = hub.missed_turns(&chat, 65536).unwrap();
+    let full = hub.transcript(&chat, 65536, "next").unwrap();
+    for input in [missed["text"].as_str().unwrap(), &full] {
+        assert!(input.contains("replacement"), "{input}");
+        assert!(input.contains("public"), "{input}");
+        assert!(!input.contains("private"), "{input}");
+    }
+}
+
+#[test]
+fn a_hidden_correction_lost_before_the_host_write_only_leaves_resend_advice() {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    hub.append(
+        &s,
+        "mux",
+        "user_message",
+        json!({"turnId":"t1","promptId":"p1","client":"acpmux","text":"old"}),
+    );
+    hub.append(&s, "mux", "turn_started", json!({"turnId":"t1","promptId":"p1"}));
+    hub.append(&s, "mux", "user_message", json!({"turnId":"t1","promptId":"partial","client":"acpmux","steer":true,"text":"omitted-files","hiddenContext":true}));
+    hub.save_meta(&s);
+    for _ in 0..2 {
+        let (again, chat) = store.start();
+        again.load_session_log(&chat);
+        let input = again.transcript(&chat, 65536, "next").unwrap();
+        assert!(!input.contains("omitted-files"), "{input}");
+        assert!(input.contains("old"), "{input}");
+        let mut notices = 0;
+        store
+            .inner
+            .scan_kinds_after(&chat.id, 0, &["queued", "prompt_refused"], &mut |e| {
+                if e.kind == "prompt_refused" && e.msg["promptId"] == "partial" {
+                    notices += 1;
+                }
+                if e.kind == "queued" {
+                    assert!(!e.msg.to_string().contains("omitted-files"));
+                }
+                true
+            })
+            .unwrap();
+        assert_eq!(notices, 1);
+        again.save_meta(&chat);
+    }
+}

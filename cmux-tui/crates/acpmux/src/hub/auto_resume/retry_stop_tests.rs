@@ -75,3 +75,12 @@ fn a_refused_private_steer_is_not_quoted_on_exit() {
     );
     assert_eq!(hub.unread_steers(&session.id, "cut"), ["kept", "complete"]);
 }
+
+#[test]
+fn a_hidden_correction_without_a_receipt_is_never_quoted_as_a_complete_command() {
+    let (hub, session) = retry_chat();
+    hub.append(&session, "mux", "turn_started", json!({"turnId":"cut","promptId":"parent"}));
+    hub.append(&session, "mux", "user_message", json!({"steer":true,"turnId":"cut","promptId":"partial","hiddenContext":true,"text":"omitted-files"}));
+    hub.append(&session, "mux", "agent_exited", json!({"turnId":"cut"}));
+    assert!(hub.unread_steers(&session.id, "cut").is_empty());
+}

@@ -13,16 +13,17 @@ impl Hub {
         &self,
         session: &Arc<Session>,
         start: u64,
-        mut hidden: Vec<u64>,
+        hidden: Vec<u64>,
     ) -> Option<bool> {
         if hidden.iter().any(|seq| *seq <= start) {
             return Some(true);
         }
+        let mut hidden: std::collections::HashSet<_> = hidden.into_iter().collect();
         self.scan_for_rebuild_after(session, start, &["prompt_refused"], &mut |event| {
             if event.dir == "mux"
                 && let Some(seq) = event.msg.get("steerSeq").and_then(Value::as_u64)
             {
-                hidden.retain(|id| *id != seq);
+                hidden.remove(&seq);
             }
             !hidden.is_empty()
         })
@@ -45,6 +46,7 @@ impl Hub {
         const STEERING: &str = crate::protocol::SESSION_STEERING;
         const KINDS: &[&str] = &[
             "host_started",
+            "turn_result",
             "user_message",
             "queued",
             "steer_read",
@@ -58,10 +60,16 @@ impl Hub {
         let mut requests = HashMap::new();
         let mut accepted = HashMap::new();
         let mut refused = HashMap::new();
+        // A crash can follow logging the visible echo but precede
+        // the first host write. Only a still-open, never-written
+        // correction is known to need a complete resend on that basis.
+        let mut unwritten = HashMap::new();
         let result = self.scan_for_rebuild_after(session, after, KINDS, &mut |e| {
             let kind = e.kind.strip_suffix(".replay").unwrap_or(&e.kind);
             match (e.dir.as_str(), kind) {
+                ("mux", "turn_result") => unwritten.clear(),
                 ("mux", "host_started") => {
+                    unwritten.clear();
                     requests.clear();
                     accepted.retain(|p, _| refused.contains_key(p));
                 }
@@ -69,9 +77,13 @@ impl Hub {
                     if let Some(id) = e.msg.get("promptId").and_then(Value::as_str) {
                         accepted.remove(id);
                         refused.remove(id);
+                        unwritten.remove(id);
                         if kind == "user_message" && e.msg.get("steer") == Some(&Value::Bool(true))
                         {
                             accepted.insert(id.to_owned(), e.seq);
+                            if e.msg.get("hiddenContext").is_some() {
+                                unwritten.insert(id.to_owned(), e.seq);
+                            }
                         }
                     }
                 }
@@ -87,6 +99,7 @@ impl Hub {
                                 e.msg.pointer("/params/_meta/promptId").and_then(Value::as_str)
                             && let Some(&seq) = accepted.get(prompt)
                         {
+                            unwritten.remove(prompt);
                             requests.insert(id.clone(), (prompt.to_owned(), seq, extension));
                         }
                     }
@@ -113,6 +126,7 @@ impl Hub {
         if !recover {
             return accepted.is_empty();
         }
+        refused.extend(unwritten);
         let mut corrections: Vec<_> = refused.into_iter().collect();
         corrections.sort_unstable_by_key(|(_, seq)| *seq);
         for (prompt, seq) in corrections {

@@ -411,6 +411,8 @@ import {
   DELIVERY_RANK,
   deliveryHop,
   refusalMessage,
+  retireRefusedSteer,
+  failedSteerDelivery,
   mergeQueue,
   sentPromptShape,
   sentRowContent,
@@ -9356,18 +9358,24 @@ export class AcpmuxDirectClient {
     return stored;
   }
 
-  /// A missing correction can be refused while the pane is offline. Replay its notice in
-  /// place, except when the sending pane already has a failed Retry bubble for that steer.
-  /// Ordinary queued refusals get a live notice only in panes that didn't send them.
   private noticeRefusal(event: EventRecord, durable = false): void {
     if (event.kind !== "prompt_refused") return;
     const msg = event.msg ?? {};
-    const promptId = typeof msg.promptId === "string" ? msg.promptId : "";
-    if (!promptId || (msg.errorCode === "correction_incomplete") !== durable) return;
+    const promptId = msg.promptId;
+    if (typeof promptId !== "string" || !promptId || (msg.errorCode === "correction_incomplete") !== durable) return;
     if (durable) {
+      // Held senders get a Retry bubble. An echoed steer can be refused while offline.
       const delivery = this.deliveries.get(promptId);
       const row = delivery && this.rows.get(delivery.rowId);
       if (row && (row.failed || this.steersOnStart.has(promptId))) return;
+      [this.waitingSteers, this.lateSteers] = retireRefusedSteer(
+        promptId,
+        this.rows,
+        this.steerRows,
+        this.promptRowKeys,
+        this.waitingSteers,
+        this.lateSteers,
+      );
     } else if (this.sentPrompts.has(promptId)) return;
     const id = durable ? `refusal-${event.seq}` : noticeId("notice-refused");
     this.rows.set(id, { id, version: 1, at: event.at, kind: "notice", text: refusalMessage(msg, true) });
@@ -16883,13 +16891,7 @@ export class AcpmuxDirectClient {
     const row = entry ? this.rows.get(entry.rowId) : undefined;
     if (!entry || !row) return;
     const attachments = this.optimisticPromptAttachments.get(promptId) ?? [];
-    const delivery: PromptDelivery = {
-      ...entry.delivery,
-      state: "failed",
-      failedAt: Date.now(),
-      hop: "acpmux",
-      error: message,
-    };
+    const delivery = failedSteerDelivery(entry.delivery, message);
     entry.delivery = delivery;
     this.rows.set(entry.rowId, {
       ...row,

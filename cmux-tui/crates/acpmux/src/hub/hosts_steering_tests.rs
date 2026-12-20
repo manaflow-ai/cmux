@@ -433,3 +433,24 @@ async fn adoption_does_not_apply_a_refusal_to_a_later_same_id_steer() {
     assert_eq!(work.steer_prompts.get("79").map(String::as_str), Some("replace"));
     assert!(!work.steer_prompts.contains_key("78"));
 }
+
+#[test]
+fn a_checkpoint_rebuilds_steer_settlement_by_prompt_including_late_requests() {
+    let mut work = OpenWork::default();
+    for (i, prompt) in [(1, "old"), (2, "kept"), (3, "old")] {
+        work.pending_steer(&json!(i), prompt, false);
+        work.steer_prompts.insert(i.to_string(), prompt.into());
+    }
+    let mut restored: OpenWork =
+        serde_json::from_value(serde_json::to_value(&work).unwrap()).unwrap();
+    restored.settle_steer("old");
+    assert_eq!(restored.steer_prompts, HashMap::from([("2".into(), "kept".into())]));
+    assert_eq!(restored.late_steers.len(), 1);
+    restored.clear_current_steers();
+    restored.pending_steer(&json!(4), "replacement", true);
+    restored.settle_steer("kept");
+    assert_eq!(restored.late_steers.len(), 1);
+    assert!(restored.late_steers.contains_key("4"));
+    restored.settle_steer("replacement");
+    assert!(restored.late_steers.is_empty());
+}

@@ -13,6 +13,29 @@ const KINDS: &[&str] = &["user_message", "agent_message_chunk", "compaction_summ
 pub(super) const REPLAY_CHARS: usize = 200_000;
 
 impl Hub {
+    // Refusals are indexed, including in old logs. Collect just the
+    // rejected echo sequences before reducing text: the id can be used
+    // again by a successful resend and the original may already have
+    // become the first prompt or a shortened excerpt.
+    fn refused_echoes(
+        &self,
+        id: &str,
+        after: u64,
+    ) -> anyhow::Result<std::collections::HashSet<u64>> {
+        let mut skipped = std::collections::HashSet::new();
+        self.store.scan_kinds_after_strict(id, after, &["prompt_refused"], &mut |event| {
+            if event.dir == "mux"
+                && let Some(seq) = event.msg.get("steerSeq").and_then(Value::as_u64)
+                && seq > after
+                && seq < event.seq
+            {
+                skipped.insert(seq);
+            }
+            true
+        })?;
+        Ok(skipped)
+    }
+
     /// Build a plain-text transcript from the log for rehydration: the chat's first prompt, and
     /// after a compaction the latest compaction summary and the messages since, fit to
     /// `max_chars` as [`TranscriptBuilder`] says.
@@ -29,7 +52,11 @@ impl Hub {
         let mut transcript = TranscriptBuilder::new(max_chars);
         // Unindexed kinds: the whole log, off the runtime's workers (`qos::off_worker`).
         crate::qos::off_worker(|| {
+            let refused = self.refused_echoes(&session.id, 0)?;
             self.store.scan_kinds(&session.id, KINDS, &mut |e: EventRecord| {
+                if e.kind == "user_message" && refused.contains(&e.seq) {
+                    return true;
+                }
                 // The turn's own prompt goes to the agent right after the transcript.
                 if e.kind == "user_message"
                     && e.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id)
@@ -56,8 +83,11 @@ impl Hub {
         // the agent output's tool updates and the mux's own records are passed on their heads.
         // Off the runtime's workers (`qos::off_worker`).
         let read = crate::qos::off_worker(|| {
+            let refused = self.refused_echoes(&session.id, after)?;
             self.store.scan_kinds_after(&session.id, after, KINDS, &mut |e| {
-                transcript.read(&e);
+                if e.kind != "user_message" || !refused.contains(&e.seq) {
+                    transcript.read(&e);
+                }
                 true
             })
         });

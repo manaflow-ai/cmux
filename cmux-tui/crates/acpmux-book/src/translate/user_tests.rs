@@ -646,3 +646,29 @@ fn the_turn_header_starts_at_the_turns_start_record_not_its_prompt() {
         !ops.iter().any(|op| matches!(&op.change, Change::Row(row) if row.kind == RowKind::Group))
     );
 }
+
+#[test]
+fn a_refused_private_steer_has_a_durable_notice_but_ordinary_refusals_do_not() {
+    let mut state = State::default();
+    let ops = run(
+        &mut state,
+        &[
+            mux(1, "prompt_refused", r#"{"promptId":"r","error":"busy"}"#),
+            mux(
+                2,
+                "prompt_refused",
+                r#"{"promptId":"q","errorCode":"correction_incomplete","error":"raw"}"#,
+            ),
+        ],
+    );
+    let notices: Vec<_> = ops
+        .iter()
+        .filter_map(|op| match &op.change {
+            Change::Row(row) if !row.open && row.kind == RowKind::Notice => {
+                row.fields.get("notice")
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices, [r#""correction_incomplete""#]);
+}

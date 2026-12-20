@@ -49,6 +49,8 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     // The owner approved or declined a prompt that waited for them (`queue_approve.rs`).
     "queue_approved",
     "queue_declined",
+    // A refused correction may be logged while every pane is offline.
+    "prompt_refused",
     "turn_started",
     // Where a send says it came from, beside its prompt (`sender_harness.rs`): its row's chip.
     "sender_claim",

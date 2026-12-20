@@ -63,6 +63,7 @@ impl Hub {
                     }
                     "user_message"
                         if e.msg.get("steer").and_then(Value::as_bool) == Some(true)
+                            && e.msg.get("hiddenContext").is_none()
                             && field("turnId") == Some(turn_id)
                             && prompt_id.as_deref().is_some_and(|id| {
                                 !settled.contains(id)

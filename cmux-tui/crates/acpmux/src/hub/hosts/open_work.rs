@@ -63,6 +63,10 @@ pub(in crate::hub) struct OpenWork {
     /// (`Value::to_string`): one its agent answers `STEER_NO_TURN` goes back to the queue
     /// (`unread_steer.rs`).
     pub(super) steer_prompts: HashMap<String, String>,
+    /// Reverse lookup for settlement. Rebuilt lazily from the two
+    /// authoritative maps after a checkpoint, never serialized twice.
+    #[serde(skip)]
+    by_prompt: Option<HashMap<String, std::collections::HashSet<String>>>,
     /// Extension replies acknowledge an injection and can never end the turn.
     #[serde(default, alias = "codex_steers")]
     pub(super) extension_steers: std::collections::HashSet<String>,
@@ -183,13 +187,16 @@ impl OpenWork {
             // A carried turn's steers may go in before its prompt.
             if !self.turn_carried {
                 self.steers.clear();
-                self.steer_prompts.clear();
+                self.clear_current_steers();
                 self.extension_steers.clear();
             }
         }
     }
 
     pub(super) fn pending_steer(&mut self, id: &Value, prompt: &str, native: bool) {
+        if let Some(index) = &mut self.by_prompt {
+            index.entry(prompt.to_owned()).or_default().insert(id.to_string());
+        }
         self.late_steers
             .insert(id.to_string(), LateSteer(id.clone(), prompt.to_owned(), None, native));
     }
@@ -206,7 +213,64 @@ impl OpenWork {
             if super::super::unread_steer::refused(message, !*native) {
                 *answer = Some(message.clone());
             } else {
-                self.late_steers.remove(&key);
+                if let Some(old) = self.late_steers.remove(&key)
+                    && !self.steer_prompts.contains_key(&key)
+                {
+                    self.forget_request(&old.1, &key);
+                }
+            }
+        }
+    }
+
+    fn forget_request(&mut self, prompt: &str, request: &str) {
+        if let Some(index) = &mut self.by_prompt
+            && let Some(ids) = index.get_mut(prompt)
+        {
+            ids.remove(request);
+            if ids.is_empty() {
+                index.remove(prompt);
+            }
+        }
+    }
+
+    pub(super) fn clear_current_steers(&mut self) {
+        for (id, prompt) in std::mem::take(&mut self.steer_prompts) {
+            if !self.late_steers.contains_key(&id) {
+                self.forget_request(&prompt, &id);
+            }
+        }
+    }
+
+    pub(super) fn reset_steers(&mut self) {
+        self.late_steers.clear();
+        self.steer_prompts.clear();
+        self.by_prompt = None;
+    }
+
+    pub(super) fn settle_steer(&mut self, prompt: &str) {
+        if self.late_steers.is_empty() && self.steer_prompts.is_empty() {
+            return;
+        }
+        let index = self.by_prompt.get_or_insert_with(|| {
+            let mut index = HashMap::<String, std::collections::HashSet<String>>::new();
+            for (id, sent) in &self.steer_prompts {
+                index.entry(sent.clone()).or_default().insert(id.clone());
+            }
+            for (id, pending) in &self.late_steers {
+                index.entry(pending.1.clone()).or_default().insert(id.clone());
+            }
+            index
+        });
+        if let Some(ids) = index.remove(prompt) {
+            for id in ids {
+                if self.late_steers.get(&id).is_some_and(|s| s.1 == prompt) {
+                    self.late_steers.remove(&id);
+                }
+                // Keep the handoff slots in wire order. An old request
+                // cannot claim the new echo when a sender reuses the id.
+                if self.steer_prompts.get(&id).is_some_and(|p| p == prompt) {
+                    self.steer_prompts.remove(&id);
+                }
             }
         }
     }

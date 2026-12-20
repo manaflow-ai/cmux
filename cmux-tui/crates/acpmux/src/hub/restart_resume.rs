@@ -489,7 +489,8 @@ impl Hub {
         // Who sent a Local turn: the phone served as the app it or a steer into it names
         // (`phone_sender.rs`), else the Mac app, as an adopted turn is; and when that was logged.
         let (mut phone, mut phone_at) = (Value::Null, 0);
-        let mut pending_input: Vec<(Option<String>, Option<String>, Vec<Value>)> = Vec::new();
+        let mut pending_input = Vec::new();
+        let mut settled_at = std::collections::HashMap::new();
         let mut retracted = std::collections::HashSet::new();
         let mut returned = std::collections::HashSet::new();
         let mut prompts: Vec<String> = Vec::new();
@@ -547,6 +548,14 @@ impl Hub {
             let Some(e) = head.record() else { return true };
             let is_turn = e.msg.get("turnId").and_then(Value::as_str) == Some(turn_id);
             let field = |k: &str| e.msg.get(k).and_then(Value::as_str).map(str::to_owned);
+            // Missing inputs cannot be reconstructed from the visible
+            // words, even if the host went away before its receipt.
+            if e.kind == "user_message"
+                && e.msg.get("steer") == Some(&Value::Bool(true))
+                && e.msg.get("hiddenContext").is_some()
+            {
+                return true;
+            }
             match e.kind.as_str() {
                 "auto_resume_scheduled"
                     if e.msg.get("reason").and_then(Value::as_str) == Some(Cut::Move.reason()) =>
@@ -602,10 +611,9 @@ impl Hub {
                     if let Some(id) = field("promptId")
                         && prompt_id.as_ref() != Some(&id)
                     {
-                        // A fresh attempt may reuse this id. Remove the
-                        // old words and attachments now, before a later
-                        // user_message clears the returned marker.
-                        pending_input.retain(|(of, _, _)| of.as_ref() != Some(&id));
+                        // A fresh attempt may reuse this id. Filter the old
+                        // words and attachments once at the end of the scan.
+                        settled_at.insert(id.clone(), e.seq);
                         steered.remove(&id);
                         returned.insert(id);
                     }
@@ -628,6 +636,7 @@ impl Hub {
                         returned.remove(&id);
                     }
                     pending_input.push((
+                        e.seq,
                         field("promptId"),
                         text,
                         named.cloned().unwrap_or_default(),
@@ -670,9 +679,11 @@ impl Hub {
             return None;
         }
         carried_ids.retain(|id| !withdrawn(id) && !returned.contains(id));
-        for (id, text, named) in pending_input {
+        for (seq, id, text, named) in pending_input {
             if id.as_deref().is_some_and(|id| {
-                withdrawn(id) || (prompt_id.as_deref() != Some(id) && returned.contains(id))
+                settled_at.get(id).is_some_and(|last| *last > seq)
+                    || withdrawn(id)
+                    || (prompt_id.as_deref() != Some(id) && returned.contains(id))
             }) {
                 continue;
             }

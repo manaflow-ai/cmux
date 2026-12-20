@@ -763,9 +763,9 @@ impl Hub {
         // started one is logged before its `turn_started`, a steer after it.
         let mut hidden_turns = std::collections::HashMap::<String, Vec<u64>>::new();
         let mut cancelled = false;
-        let mut yielded = false;
-        let kinds =
-            ["turn_started", "turn_result", "user_message", super::stop_cause::CANCEL_RECEIPT];
+        // Keep the common closed-chat path entirely on the kind index.
+        // Cancellation receipts are wire events, needed only on a cut turn.
+        let kinds = ["turn_started", "turn_result", "user_message"];
         self.store
             .scan_kinds_after(&session.id, after, &kinds, &mut |e: EventRecord| {
                 if self.shutting_down() {
@@ -781,7 +781,6 @@ impl Hub {
                 }
                 match e.kind.as_str() {
                     "turn_started" => {
-                        yielded = false;
                         open = Some((
                             e.seq,
                             e.msg.get("turnId").cloned().unwrap_or(Value::Null),
@@ -790,11 +789,6 @@ impl Hub {
                         ))
                     }
                     "turn_result" => open = None,
-                    super::stop_cause::CANCEL_RECEIPT => {
-                        let target = super::stop_cause::yielded_turn(&e);
-                        yielded |=
-                            target.is_some() && target == open.as_ref().and_then(|o| o.1.as_str());
-                    }
                     "user_message" if e.msg.get("hiddenContext").is_some() => {
                         if let Some(turn) = e.msg.get("turnId").and_then(Value::as_str) {
                             hidden_turns.entry(turn.to_owned()).or_default().push(e.seq);
@@ -819,6 +813,19 @@ impl Hub {
             return None;
         }
         let Some((seq, turn_id, prompt_id, trigger)) = open else { return Some(None) };
+        let mut yielded = false;
+        self.store
+            .scan_kinds_after_strict(
+                &session.id,
+                seq,
+                &[super::stop_cause::CANCEL_RECEIPT],
+                &mut |event| {
+                    yielded = super::stop_cause::yielded_turn(&event)
+                        .is_some_and(|target| Some(target) == turn_id.as_str());
+                    !yielded
+                },
+            )
+            .ok()?;
         let hidden = match turn_id.as_str().and_then(|t| hidden_turns.remove(t)) {
             Some(ids) => self.kept_hidden_input(session, seq, ids)?,
             None => false,

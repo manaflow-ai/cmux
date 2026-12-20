@@ -565,9 +565,8 @@ impl WorkFold {
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
-                work.steer_prompts.clear();
+                work.reset_steers();
                 work.extension_steers.clear();
-                work.late_steers.clear();
                 // A new harness runs no carried turn of the old one's.
                 work.carry_next = None;
                 work.turn_carried = false;
@@ -617,7 +616,7 @@ impl WorkFold {
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
-                work.steer_prompts.clear();
+                work.clear_current_steers();
                 work.extension_steers.clear();
                 work.doing = Default::default();
             }
@@ -645,10 +644,7 @@ impl WorkFold {
                 | "prompt_refused" | "user_message",
             ) if current => {
                 if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
-                    work.late_steers.retain(|_, steer| steer.1 != prompt);
-                    // Handoff still needs each answer in wire order.
-                    // Its fallback must not claim a later same-id send.
-                    work.steer_prompts.retain(|_, id| id != prompt);
+                    work.settle_steer(prompt);
                 }
             }
             ("mux", "turn_result") => {
@@ -678,7 +674,7 @@ impl WorkFold {
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
-                work.steer_prompts.clear();
+                work.clear_current_steers();
                 work.extension_steers.clear();
                 work.doing = Default::default();
             }

@@ -89,6 +89,7 @@ type Variant = {
   startSteer?: boolean;
   refuseCorrection?: boolean;
   refuseAfterEcho?: boolean;
+  resubmit?: boolean;
 };
 
 async function drive(v: Variant) {
@@ -229,6 +230,11 @@ async function drive(v: Variant) {
       errorCode: "correction_incomplete",
       error: "daemon diagnostic",
     });
+    if (v.resubmit) {
+      end1();
+      mux("user_message", { promptId: "s1", turnId: "t3", text: "Use the revised instructions.", _meta: person });
+      mux("turn_started", { promptId: "s1", turnId: "t3" });
+    }
     say("Resumed original task.", "resumed");
     try {
       await settle(() => has("Resumed original task."));
@@ -323,6 +329,13 @@ test("a correction refused after its echo still tells its sender to resend", asy
   const { rows } = await drive({ answer: "afterEcho", steered: true, refuseAfterEcho: true });
   const advice = translate("queue.correctionIncomplete");
   expect(rows.filter((row) => row.kind === "notice" && row.text === advice)).toHaveLength(1);
+});
+
+test("resubmitting the same ID after an incomplete steer displays the actual replacement", async () => {
+  const { rows } = await drive({ answer: "afterEcho", steered: true, refuseAfterEcho: true, resubmit: true });
+  const replacements = rows.filter((row) => row.kind === "user" && row.text === "Use the revised instructions.");
+  expect(replacements).toHaveLength(1);
+  expect(replacements[0]?.incoming?.kind).not.toBe("hidden");
 });
 
 for (const [name, variant] of Object.entries(variants))

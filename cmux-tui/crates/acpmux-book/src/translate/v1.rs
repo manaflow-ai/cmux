@@ -37,6 +37,8 @@ struct Message<'a> {
     #[serde(borrow)]
     status: Cow<'a, str>,
     #[serde(borrow)]
+    error_code: Cow<'a, str>,
+    #[serde(borrow)]
     old_message_id: Cow<'a, str>,
     #[serde(borrow)]
     method: Cow<'a, str>,
@@ -200,6 +202,12 @@ fn mux(
         "queue_removed" | "queue_declined" | "prompt_refused" => {
             state.withdrawn(&msg.prompt_id, out);
             state.queue_remove(&msg.prompt_id, out);
+            if kind == "prompt_refused" && msg.error_code == "correction_incomplete" {
+                let mut notice = state.row(RowKind::Notice, out)?;
+                notice.field("notice", "correction_incomplete");
+                notice.open = false;
+                out.row(&notice);
+            }
         }
         "steer_read" => state.steer_read(&msg.prompt_id, out)?,
         "user_message" => {
