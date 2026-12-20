@@ -15,7 +15,6 @@ default = ["http"]
 # Local encrypted offload/fetch, filesystem store (`FsStore`), session-pack bundles, and transcript ledger
 # without `reqwest`, `cmux-egress`, `rustls`, or `tokio`.
 local = [
-    "dep:anyhow",
     "dep:chacha20poly1305",
     "dep:cmux-session-pack",
     "dep:getrandom",
@@ -34,7 +33,7 @@ http = [
 
 [dependencies]
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"], optional = true }
-anyhow = { workspace = true, optional = true }
+anyhow.workspace = true
 cmux-session-pack = { path = "../cmux-session-pack", optional = true }
 chacha20poly1305 = { version = "0.10", optional = true }
 getrandom = { workspace = true, optional = true }
