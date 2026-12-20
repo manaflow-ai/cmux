@@ -28,7 +28,7 @@ final class TranscriptRenderer {
     private var buffers: [MTLBuffer] = []
     private var bufferIndex = 0
     private let inFlight = DispatchSemaphore(value: 3)
-    private var instances: [QuadInstance] = []
+    private(set) var instances: [QuadInstance] = []
     private var imageQuads: [(QuadInstance, MTLTexture)] = []
     private let emptyTexture: MTLTexture
     private let textureLoader: MTKTextureLoader
@@ -230,9 +230,9 @@ final class TranscriptRenderer {
         return SIMD4(c.r, c.g, c.b, c.a)
     }
 
-    private func color(_ role: ColorRole) -> SIMD4<Float> { color(role.rawValue) }
+    func color(_ role: ColorRole) -> SIMD4<Float> { color(role.rawValue) }
 
-    private func build(_ visible: [TranscriptViewport.VisibleBlock], document: TranscriptDocument, overlay: Overlay,
+    func build(_ visible: [TranscriptViewport.VisibleBlock], document: TranscriptDocument, overlay: Overlay,
                        scale: Float, width: Float) {
         instances.removeAll(keepingCapacity: true)
         imageQuads.removeAll(keepingCapacity: true)
@@ -286,6 +286,10 @@ final class TranscriptRenderer {
         if let selection = overlay.selection, !selection.isEmpty {
             let selectionColor = color(.selection)
             for block in visible {
+                // What the page makes unselectable (`user-select: none`: a "Worked for" label, a tool call's header
+                // button, its "more" row, chrome) shows no highlight, as copy leaves it out (verifier on 71af9a2).
+                let kind = document.blocks[block.index].kind
+                if kind == .toolHeader || kind == .toolMore || document.isChrome(block: block.index) { continue }
                 let length = (block.block.text as NSString).length
                 guard let (lower, upper) = selection.range(in: block.index, length: length) else { continue }
                 for rect in block.block.selectionRects(lower, upper, contentWidth: CGFloat(width)) {
