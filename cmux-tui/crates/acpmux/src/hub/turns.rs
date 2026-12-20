@@ -35,7 +35,7 @@ pub(super) fn stopped_before_prompt() -> RpcError {
 }
 
 /// Whether `e` is [`stopped_before_prompt`]: the turn it ends is the Stop's, cancelled, not failed.
-fn is_stopped_before_prompt(e: &RpcError) -> bool {
+pub(super) fn is_stopped_before_prompt(e: &RpcError) -> bool {
     e.data.as_ref().is_some_and(|d| d.get("reason").and_then(Value::as_str) == Some("stopped"))
 }
 
@@ -75,10 +75,12 @@ impl Hub {
         // Stop can arrive during dispatch setup, before session.turn is installed. Keep
         // that epoch through the write checks instead of sampling it after startup.
         let mut cancels = session.cancels.load(Ordering::SeqCst);
-        if admission.steer_epoch.as_ref().is_some_and(|start| start.stopped(session)) {
+        let prompt_id = opts.prompt_id.take().unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+        if let Some(start) = admission.steer_epoch.as_ref()
+            && (start.stopped(session) || self.prompt_is_stopped(session, &prompt_id)?)
+        {
             return Err(stopped_before_prompt());
         }
-        let prompt_id = opts.prompt_id.take().unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
         // A held agent message released, or a queued one sent now, may still name its uploads.
         let mut blocks = blocks;
         let web = opts.control == Control::Web;

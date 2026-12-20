@@ -421,7 +421,7 @@ impl Hub {
             crate::no_panic::JsonExt::set(&mut msg, "sendNow", json!(true));
         }
         let msg = crate::prompt_provenance::marked(msg, opts.provenance.as_ref());
-        self.append_prompt(session, msg, &blocks, opts.display_parts.as_ref());
+        let steer_seq = self.append_prompt(session, msg, &blocks, opts.display_parts.as_ref());
         let mut accepted = json!({"sessionId": session.id, "promptId": prompt_id, "turnId": turn_id, "queued": false, "state": "steered", "steer": true});
         // Steered in: the sender's prompts still queued under its key are replaced (`supersede.rs`).
         if let Some(key) = opts.supersede.as_deref() {
@@ -449,7 +449,10 @@ impl Hub {
             || (!opts.send_now
                 && super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref())
                     .is_some());
-        if !from_agent && session.cancelled_since(cancels, Some(turn_id)) {
+        if self.prompt_is_stopped(session, &prompt_id)?
+            || (!from_agent && session.cancelled_since(cancels, Some(turn_id)))
+        {
+            self.withdraw_stopped_steer(session, &prompt_id, steer_seq);
             return Err(super::turns::stopped_before_prompt());
         }
         let mut params = json!({"sessionId": agent_sid, "prompt": wire_blocks});
@@ -583,6 +586,11 @@ impl Hub {
         let stop_held = std::sync::atomic::AtomicBool::new(false);
         let trigger = crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
         let held = || {
+            // Recheck at the input handoff, after waiting for the writer.
+            // The refusal below propagates any error reading the Stop.
+            if self.prompt_is_stopped(session, &prompt_id).unwrap_or(true) {
+                return true;
+            }
             if agent_message && super::cancel::is_stopping(session, turn_id) {
                 stop_held.store(true, std::sync::atomic::Ordering::SeqCst);
                 true
@@ -737,13 +745,10 @@ impl Hub {
             Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN) => {
                 // A refusal can arrive after Stop. Re-entering run_prompt
                 // would sample the new epoch and start the stopped input.
-                if !from_agent && session.cancelled_since(cancels, Some(turn_id)) {
-                    self.append(
-                        session,
-                        "mux",
-                        "steer_withdrawn",
-                        json!({"promptId":prompt_id, "turnId":turn_id}),
-                    );
+                if self.prompt_is_stopped(session, &prompt_id)?
+                    || (!from_agent && session.cancelled_since(cancels, Some(turn_id)))
+                {
+                    self.withdraw_stopped_steer(session, &prompt_id, steer_seq);
                     return Err(super::turns::stopped_before_prompt());
                 }
                 let Some(blocks) = fallback else {
@@ -797,14 +802,11 @@ impl Hub {
                     ..PromptOptions::default()
                 };
                 let answer = Box::pin(self.run_prompt(session, blocks, client, false, opts)).await;
-                if answer.is_err() && !from_agent && session.cancelled_since(cancels, Some(turn_id))
-                {
-                    self.append(
-                        session,
-                        "mux",
-                        "steer_withdrawn",
-                        json!({"promptId":prompt_id, "turnId":turn_id}),
-                    );
+                if answer.as_ref().is_err_and(|e| {
+                    super::turns::is_stopped_before_prompt(e)
+                        || (!from_agent && session.cancelled_since(cancels, Some(turn_id)))
+                }) {
+                    self.withdraw_stopped_steer(session, &prompt_id, steer_seq);
                 }
                 return answer;
             }

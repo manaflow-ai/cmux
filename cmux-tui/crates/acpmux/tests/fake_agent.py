@@ -3443,6 +3443,13 @@ def main():
             if path:
                 with open(path, "a") as f:
                     f.write(json.dumps(params) + "\n")
+        elif m == "_test/finish_before_refusal" and os.environ.get("FAKE_CODEX_STEER") == "1":
+            sid = params["sessionId"]
+            with lock:
+                original = codex_turns.pop(sid)[0]
+                held = held_steering.pop(sid)
+            send({"jsonrpc": "2.0", "id": original, "result": {"stopReason": "end_turn"}})
+            send({"jsonrpc": "2.0", "id": held, "result": {"outcome": "promptRequired"}})
         elif m == "session/cancel":
             held = held_steering.pop(params.get("sessionId"), None)
             if held is not None:

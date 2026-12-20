@@ -632,9 +632,14 @@ impl Hub {
                 {
                     ended = Some(rec.msg);
                 }
-                ("steer_withdrawn", Some(id))
+                // A queued fallback stopped between dequeue and start records a
+                // refusal with reason "stopped". No model ran this prompt.
+                ("steer_withdrawn" | "prompt_refused", Some(id))
                     if field("promptId") == Some(prompt_id)
-                        && field("turnId") == Some(id.as_str()) =>
+                        && field("turnId") == Some(id.as_str())
+                        && (rec.kind == "steer_withdrawn"
+                            || rec.msg.pointer("/data/reason").and_then(Value::as_str)
+                                == Some("stopped")) =>
                 {
                     // Preserve the terminal decision separately. No later
                     // result (or retry) of the parent owns this correction.

@@ -615,3 +615,130 @@ async fn a_yield_first_claim_is_exclusive_only_for_the_same_turn() {
     assert!(session.delivery_gate("T").try_write_owned().is_ok());
     hub.shutdown_all().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_targeted_stop_before_direct_fallback_outlives_the_prompt_ledger() {
+    stop_during_fallback(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_targeted_stop_between_refusal_and_fallback_survives_replay() {
+    stop_during_fallback(true).await;
+}
+
+async fn stop_during_fallback(during_admission: bool) {
+    let (hub, session) = codex_session("@agentclientprotocol/codex-acp", "2.4.0").await;
+    let mut events = hub.subscribe();
+    let blocks = |text: &str| vec![json!({"type":"text","text":text})];
+    let running = {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(
+            async move { hub.prompt(&session, blocks("external codex"), "test", false).await },
+        )
+    };
+    tokio::time::timeout(WAIT, async {
+        while events.recv().await.unwrap().record.msg["params"]["update"]["content"]["text"]
+            != "turn: external codex"
+        {}
+    })
+    .await
+    .unwrap();
+    let epoch = session.cancels.load(std::sync::atomic::Ordering::SeqCst);
+    let correction = {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(async move {
+            let opts = PromptOptions { prompt_id: Some("only-this".into()), ..Default::default() };
+            hub.prompt_with(&session, blocks("reject after stop"), "test", true, opts).await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        while events.recv().await.unwrap().record.msg["params"]["update"]["content"]["text"]
+            != "waiting for stop"
+        {}
+    })
+    .await
+    .unwrap();
+    let (inside, entered) = tokio::sync::oneshot::channel();
+    let (resume, gate) = tokio::sync::oneshot::channel();
+    if during_admission {
+        *hub.prompt_admission_seam.lock().unwrap() = Some((inside, gate));
+    } else {
+        hub.stop_cancelled_prompt(&session, "only-this").await;
+    }
+    let child = session.child.lock().await.clone().unwrap();
+    child
+        .notify("_test/finish_before_refusal", json!({"sessionId":session.meta().agent_session_id}))
+        .await
+        .unwrap();
+    if during_admission {
+        tokio::time::timeout(WAIT, entered).await.unwrap().unwrap();
+        hub.stop_cancelled_prompt(&session, "only-this").await;
+        resume.send(()).unwrap();
+    }
+    let answer = tokio::time::timeout(WAIT, correction).await.unwrap().unwrap();
+    let original = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
+    assert_eq!(original["stopReason"], "end_turn");
+    assert_eq!(session.cancels.load(std::sync::atomic::Ordering::SeqCst), epoch);
+    assert_eq!(answer.unwrap_err().data.unwrap()["reason"], "stopped");
+    session.prompts.lock().unwrap().clear();
+    let rows = hub.events(&session.id, 0, 1000).unwrap();
+    let kinds: Vec<_> =
+        rows.iter().filter(|r| r.msg["promptId"] == "only-this").map(|r| r.kind.as_str()).collect();
+    assert_eq!(kinds.iter().filter(|&&k| k == "steer_withdrawn").count(), 1, "events: {kinds:?}");
+    assert_eq!(rows.iter().filter(|r| r.kind == "turn_started").count(), 1);
+    let status = tokio::time::timeout(WAIT, hub.prompt_outcome(&session, "only-this"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status["_meta"]["acpmux"]["status"], "withdrawn");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_targeted_stop_before_dispatch_does_not_reach_the_parent_turn() {
+    let (hub, session) = codex_session("@agentclientprotocol/codex-acp", "2.4.0").await;
+    let mut events = hub.subscribe();
+    let blocks = |text: &str| vec![json!({"type":"text","text":text})];
+    let running = {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(
+            async move { hub.prompt(&session, blocks("external codex"), "test", false).await },
+        )
+    };
+    tokio::time::timeout(WAIT, async {
+        while events.recv().await.unwrap().record.msg["params"]["update"]["content"]["text"]
+            != "turn: external codex"
+        {}
+    })
+    .await
+    .unwrap();
+    let opts = {
+        let (hub, session) = (hub.clone(), session.clone());
+        PromptOptions {
+            prompt_id: Some("only-this".into()),
+            on_accepted: Some(Box::new(move |v| {
+                assert_eq!(v["steer"], true);
+                assert_eq!(hub.stop_prompt_retry(&session, "only-this").unwrap(), None);
+            })),
+            ..Default::default()
+        }
+    };
+    let answer = tokio::time::timeout(
+        WAIT,
+        hub.prompt_with(&session, blocks("ordinary follow-up"), "test", true, opts),
+    )
+    .await
+    .unwrap();
+    let rows = hub.events(&session.id, 0, 1000).unwrap();
+    assert!(!rows.iter().any(|r| r.kind == "_session/steering"));
+    assert_eq!(answer.unwrap_err().data.unwrap()["reason"], "stopped");
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.kind == "steer_withdrawn" && r.msg["promptId"] == "only-this")
+            .count(),
+        1
+    );
+    assert!(!running.is_finished());
+    hub.cancel(&session).await.unwrap();
+    let original = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
+    assert_eq!(original["stopReason"], "cancelled");
+}

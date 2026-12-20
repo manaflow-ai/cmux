@@ -28,6 +28,7 @@ enum Receipt {
     PublicThrough(u64),
     Refused(u64),
     Unconfirmed(u64),
+    Withdrawn(u64),
 }
 
 impl Receipt {
@@ -36,7 +37,7 @@ impl Receipt {
             Self::PublicThrough(through) => {
                 event.seq <= through && event.msg.get("hiddenContext").is_none()
             }
-            Self::Refused(seq) | Self::Unconfirmed(seq) => event.seq == seq,
+            Self::Refused(seq) | Self::Unconfirmed(seq) | Self::Withdrawn(seq) => event.seq == seq,
         }
     }
 }
@@ -161,6 +162,18 @@ impl Hub {
         );
     }
 
+    /// A local Stop raced the steer or its fallback. Only settle the
+    /// original admission, under the same lock as a late adapter receipt.
+    pub(super) fn withdraw_stopped_steer(&self, session: &Arc<Session>, prompt: &str, seq: u64) {
+        let _ = self.store_unread_steer(
+            session,
+            prompt,
+            None,
+            Some(Receipt::Withdrawn(seq)),
+            |_, _| Ok(None),
+        );
+    }
+
     fn steer_scan_boundary(&self, session: &Session) -> u64 {
         // An allocated sequence can still be inside append. Wait until the
         // record at the high-water mark is actually visible to the first scan.
@@ -244,9 +257,7 @@ impl Hub {
                 {
                     // Queued, run, read, taken back, returned or refused since: settled.
                     stopped = false;
-                    if e.kind == "user_message" {
-                        withdrawn = false;
-                    }
+                    // A targeted Stop fences this prompt across dequeue and delivery.
                     parent = active_turn
                         .as_ref()
                         .filter(|(t, _)| {
@@ -272,7 +283,9 @@ impl Hub {
         stopped |= session.cancelled_since(epoch, steer.msg.get("turnId").and_then(Value::as_str));
         // Live and replay receivers can observe the same refusal. All
         // outcomes, including withdrawal, share one locked recheck below.
-        withdrawn |= !runs_next(&steer.msg) || (stopped && !agent);
+        withdrawn |= matches!(expected, Some(Receipt::Withdrawn(_)))
+            || !runs_next(&steer.msg)
+            || (stopped && !agent);
         let turn_id = uuid::Uuid::now_v7().to_string();
         let unconfirmed = matches!(expected, Some(Receipt::Unconfirmed(_)));
         let mut queued =

@@ -3,6 +3,19 @@
 use super::*;
 
 impl Hub {
+    /// A Stop for this prompt follows its root across attempts, including
+    /// admission as a steer while a different prompt owns the active turn.
+    pub(in crate::hub) fn prompt_is_stopped(
+        &self,
+        session: &Session,
+        prompt_id: &str,
+    ) -> Result<bool, RpcError> {
+        Ok(self
+            .prompt_stop_set(session)?
+            .as_ref()
+            .is_some_and(|roots| roots.contains(split_attempt(prompt_id).0)))
+    }
+
     /// Starts the chat's turn (`run_prompt`). A continuation (`after` its cut turn) that Stop
     /// or close overtook since it fired is refused instead, in one step with Stop's check. A
     /// prompt that never waits (`exclusive`, `PromptOptions::no_queue`) is refused `retry.busy`
@@ -25,11 +38,7 @@ impl Hub {
         if session.replaced.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(superseded());
         }
-        if self
-            .prompt_stop_set(session)?
-            .as_ref()
-            .is_some_and(|roots| roots.contains(split_attempt(&turn.prompt_id).0))
-        {
+        if self.prompt_is_stopped(session, &turn.prompt_id)? {
             return Err(super::super::turns::stopped_before_prompt());
         }
         Self::compaction_started(session, &turn);

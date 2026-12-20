@@ -861,3 +861,39 @@ async fn a_resend_snapshot_cannot_erase_an_already_settled_correction_failure() 
     let _ = std::fs::remove_dir_all(root);
     assert_eq!(outcome.unwrap().unwrap_err().data.unwrap()["errorCode"], "correction_unconfirmed");
 }
+
+#[tokio::test]
+async fn a_targeted_stop_between_dequeue_and_steering_survives_both_drains() {
+    let mut log = Log { records: Vec::new(), host_seq: 0 };
+    log.push("mux", "host_started", json!({"incarnation":"inc"}), false);
+    log.turn(0, 0);
+    for kind in ["queued", "dequeued", "prompt_stop_requested"] {
+        log.push("mux", kind, json!({"promptId":"private","turnId":"queue-target"}), false);
+    }
+    log.push("mux","user_message",json!({"turnId":"t0","client":"acpmux","promptId":"private","steer":true,"text":"partial","hiddenContext":true}),false);
+    log.push("out","_session/steering",json!({"jsonrpc":"2.0","id":78,"method":"_session/steering","params":{"sessionId":"own","_meta":{"steer":true,"promptId":"private"}}}),true);
+    log.end_turn(0);
+    log.push(
+        "in",
+        "response",
+        json!({"jsonrpc":"2.0","id":78,"result":{"outcome":"promptRequired"}}),
+        true,
+    );
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    for _ in 0..2 {
+        assert!(hub.check_drained_replay(&session, "inc".into()).await);
+    }
+    let rows = hub.events(&session.id, 0, 1000).unwrap();
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(root);
+    let decisions: Vec<_> = rows
+        .iter()
+        .filter(|r| {
+            r.msg["promptId"] == "private"
+                && matches!(r.kind.as_str(), "steer_withdrawn" | "prompt_refused")
+        })
+        .map(|r| r.kind.as_str())
+        .collect();
+    assert_eq!(decisions, ["steer_withdrawn"]);
+}
