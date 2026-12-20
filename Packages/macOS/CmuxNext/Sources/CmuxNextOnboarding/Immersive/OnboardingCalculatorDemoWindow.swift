@@ -61,6 +61,7 @@ final class OnboardingCalculatorDemoController {
 
     func presentAndRun(
         anchoredTo appRect: NSRect,
+        parentWindow: ImmersiveStageWindow? = nil,
         level: NSWindow.Level,
         onClick: @escaping @MainActor () -> Void
     ) async -> Bool {
@@ -93,9 +94,8 @@ final class OnboardingCalculatorDemoController {
         overlay.autoresizingMask = [.width, .height]
         container.addSubview(overlay)
 
-        win.contentView = container
-        win.alphaValue = 1
-        win.orderFrontRegardless()
+        win.contentView = container; win.alphaValue = 1
+        orderIntoTheater(win, parent: parentWindow)
         window = win
         cardView = card
         cursorOverlay = overlay
@@ -170,19 +170,13 @@ final class OnboardingCalculatorDemoController {
         cursorOverlay = nil
         cardView = nil
         if !animated {
-            overlay?.invalidate()
-            win.orderOut(nil)
-            window = nil
-            return
+            overlay?.invalidate(); removeFromTheater(win)
+            window = nil; return
         }
         window = nil
         overlay?.setCursorOpacity(0, duration: 0.14) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
         card?.setPresentation(opacity: 0, scale: 0.94, duration: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        Task {
-            await OnboardingClock.pause(milliseconds: 190)
-            overlay?.invalidate()
-            win.orderOut(nil)
-        }
+        Task { await OnboardingClock.pause(milliseconds: 190); overlay?.invalidate(); self.removeFromTheater(win) }
     }
 }
 
