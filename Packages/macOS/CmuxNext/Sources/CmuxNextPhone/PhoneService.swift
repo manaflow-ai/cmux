@@ -30,6 +30,8 @@ public final class PhoneService {
     /// The app's one iPhone Cable helper (`cmux-iphone-cable`, started on its first call): the Cable driver and Cable's
     /// checklist share it.
     public let cableHelper: any CableHelping = CableHelperProcess()
+    /// A wired iPhone's live screen through the Computer Use helper (the app sets it; nil: stills only).
+    @ObservationIgnored public var liveCapture: IPhoneLiveCapture?
     /// iPhone Use's Bluetooth status for the first real iPhone: its name and the one next step, or ready
     /// (``refreshBluetoothStatus(force:)``). Settings > iPhone Use and the phone tab show it.
     public private(set) var bluetoothStatus: IPhoneBluetoothStatus?

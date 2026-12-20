@@ -42,6 +42,13 @@ checklist in Settings > iPhone Use. Never change the setting yourself.
 Either way there is no accessibility tree today: work from screenshots and
 tap by points.
 
+The screen comes over the cable with either connection. With the iPhone
+plugged in, the phone pane shows it live (about 40 frames a second) and
+`ip_screenshot` is the newest frame, back in tens of milliseconds; the first
+one after a pause takes 1 to 3 s while the capture starts. Without it (the
+cable out, or the capture unavailable) each screenshot is a still that takes
+1 to 2 s.
+
 ## How to work
 
 1. `ip_list_phones`: each connected iPhone's `id` (`dev:<udid>`), name,
@@ -55,7 +62,8 @@ tap by points.
    `cmux.app_pane_new_phone({device})`). It opens to the right of your pane
    and takes no focus, so the person watches each step there: a banner says
    an agent is using the phone, with a Stop button, each tap draws a ripple
-   where it landed, and the screen refreshes after every action. Open it
+   where it landed, and the screen is live (with the cable plugged in; else it
+   refreshes after every action). Open it
    once per task; with the pane already showing the phone, skip it.
 3. `ip_screenshot` (an image one pixel per point; `full: true` for every
    pixel). `ip_get_ui_tree` only when the phone lists `ui` in what it can do;

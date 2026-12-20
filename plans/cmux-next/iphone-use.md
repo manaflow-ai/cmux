@@ -124,9 +124,15 @@ and `Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Bluetooth/` (Swift gl
   collection, which would need no AssistiveTouch, is not tried: iOS reuses the report map it cached for this Mac, so
   a new collection needs the phone to forget and re-pair the Mac (a person's step).
 - **Screen**: the CoreMediaIO screen capture device appears (`kCMIOHardwarePropertyAllowScreenCaptureDevices`, an
-  external muxed `AVCaptureDevice` named like the phone's lockdown `DeviceName`) but on this macOS/iOS pair it
-  delivers no frames: Apple's `iOSScreenCaptureAssistant` logs "StartStream throwing valeria connection not seen".
-  The driver falls back to `devicectl device capture screenshot`: 0.65 to 0.83 s per screenshot, 1290x2796.
+  external muxed `AVCaptureDevice` named like the phone's lockdown `DeviceName`). On 2026-12-11 it delivered no
+  frames ("StartStream throwing valeria connection not seen"); on 2026-12-19 (macOS 27, iPhone 16 Plus on iOS 27.2,
+  Camera already granted) it did: the device 0.4 to 0.9 s after allowing, the first frame 0.9 to 2 s after the session
+  starts, then about 39 fps at 1290x2796, about 36 ms from frame time to delivery, no drops. The Computer Use worker
+  now runs it (`cmux-computer-use` `iphone_capture`): one session per phone, started on demand, stopped once no pane
+  watches and no still was asked for a while. A still is the newest frame (tens of ms) against 1.05 to 2.2 s for a
+  CoreDevice still; the phone pane shows the frames as video. The capture device carries no UDID, so it is matched by
+  the lockdown name (unique among capture devices) plus the frame's shape against the phone's points. The fallback
+  is the Cable helper's session still, then `devicectl device capture screenshot` (0.65 to 0.83 s, 1290x2796).
   `devicectl device capture screen-record` is refused for this phone ("Screen Recording is not supported").
 - **Developer Mode and devicectl** (2026-12-11): `devicectl device process launch` and `devicectl device capture
   screenshot` are both served from the developer disk image: its launchd plists list `dtappserviced`
@@ -162,8 +168,11 @@ bluetooth, mirroring) whatever order they register in.
   phone is unlocked and in use, the tab says "Lock the iPhone to mirror it."; `mirroring_not_connected`).
 - bluetooth ops: `start {record}` publishes the HID record once (`ClassicHIDDevice`), `connect {address}` opens the
   HID channels (waits at most 4 s), `write {steps: [{report, after_ms}]}` writes a planned gesture's reports with its
-  timing (bounded: 4000 steps, 16-byte reports, 10 s per gap, 15 s in all, inside the daemon's 20 s host call), `capture {udid, device_name, path}` reads the phone's
-  capture device (`IPhoneScreenCapture`). The app falls back to `devicectl`'s screenshot when capture gives no frame.
+  timing (bounded: 4000 steps, 16-byte reports, 10 s per gap, 15 s in all, inside the daemon's 20 s host call), `capture {udid, device_name, path, points?, wait_ms?}` writes the newest frame of the
+  phone's capture session, `capture_watch {udid, device_name, points?}` answers the loopback port and secret its
+  frames stream on (the phone pane, `IPhoneLiveStream`). The app (`IPhoneLiveCapture`, `CableLiveScreen`) falls back
+  to stills on any refusal (`capture_no_device`, `capture_ambiguous`, `capture_mismatch`, `capture_no_frame`,
+  `permission`, or an older helper's `bad_request`).
 - The worker's refusal codes (`permission`, `bluetooth_unavailable`, `bluetooth_not_connected`, `capture_no_frame`,
   `remote_host_unavailable`) become one setup sentence (`BluetoothIPhoneDriver.readiness(for:)`); the phone tab shows
   only `PhoneErrorCopy`'s one sentence, the detail goes to the log.
@@ -181,8 +190,9 @@ Still open:
    (`cmux-computer-use/src/iphone_bluetooth.rs`, the wire; `platform/macos/iphone_bluetooth.rs`, the same
    `CBClassicManager` calls as `ClassicHIDDevice`, CoreBluetooth loaded at run time), and the daemon sends
    `computer_use.iphone_bluetooth` to its own worker when it runs one. The Bluetooth grant is the helper's
-   (`NSBluetoothAlwaysUsageDescription` in `bundle-screen-sharing-helper.sh`). Its `capture` answers
-   `capture_no_frame` (no capture device stream there), so the app takes `devicectl`'s screenshot.
+   (`NSBluetoothAlwaysUsageDescription` in `bundle-screen-sharing-helper.sh`). Its `capture` and
+   `capture_watch` run the phone's capture session under the helper's Camera grant (never asked by the worker:
+   without it they refuse `permission`, and the app takes stills).
 3. Bluetooth and Camera do not yet show as rows in `PermissionKind` and the Computer Use setup; macOS asks the helper
    on first use. The private classic manager never prompts: for a process macOS has not asked, TCC's preflight is
    "not determined" and bluetoothd answers the classic session "Unsupported" (2026-12-12, `iphone-use-preview6`). So

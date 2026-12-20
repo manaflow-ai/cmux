@@ -3,8 +3,10 @@ import CmuxNextCompat
 
 /// The phone tab: a device picker and action bar over the phone's screen.
 /// A booted iOS simulator shows live (its IOSurface, frames from SimulatorKit)
-/// and takes clicks, drags and typing. Other phones show a still frame
-/// refreshed after every change the service reports; there is no timer.
+/// and takes clicks, drags and typing. A wired real iPhone shows live too
+/// (its capture through the Computer Use helper) over its still frame. Other
+/// phones show a still frame refreshed after every change the service
+/// reports; there is no timer.
 /// Frames stop while the tab is hidden.
 @MainActor
 public final class PhoneTabView: NSView {
@@ -30,6 +32,8 @@ public final class PhoneTabView: NSView {
     private var liveWatch: SimulatorKitHID.ScreenWatch?
     /// The Android phone streaming into ``screen`` now, if any.
     private var androidStream: (id: PhoneDeviceID, stream: AndroidScreenStream)?
+    /// The wired real iPhone streaming into ``screen`` (PhoneTabView+LiveIPhone.swift), if any.
+    var iPhoneStream: IPhoneStreamSlot?
     /// Where and when a touch on a still frame began (sent as one tap or swipe when it ends).
     private var stillTouch: (point: CGPoint, time: ContinuousClock.Instant)?
     /// The live simulator's finger, moved onto the bottom edge when it goes down in the bottom strip.
@@ -243,6 +247,8 @@ extension PhoneTabView {
     /// Streams a booted simulator into the screen while the tab is visible. False when it cannot.
     func startLiveIfPossible(_ device: PhoneDevice) -> Bool {
         if device.mode.isAndroid { return startAndroidStream(device) }
+        // Video over the still frame, which keeps loading (and taking touches) under it.
+        if device.mode == .device { startIPhoneStream(device); return false }
         guard device.mode == .simulator, screen.isOnScreen, let live = service.live else { return false }
         if liveUDID == device.id.raw { return true }
         stopLive()
@@ -324,6 +330,7 @@ extension PhoneTabView {
     func stopLive() {
         // Anything held on the phone is let go while it still goes to that phone.
         screen.endInput()
+        stopIPhoneStream()
         if let android = androidStream {
             android.stream.stop()
             androidStream = nil

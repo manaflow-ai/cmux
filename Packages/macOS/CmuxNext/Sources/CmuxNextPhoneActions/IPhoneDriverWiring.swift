@@ -7,7 +7,8 @@ public import Foundation
 /// (``PhoneService/cableHelper``), which loads Xcode's CoreDevice out of the app's process. Bluetooth needs the
 /// Bluetooth and Camera grants, which the Computer Use helper holds, so it reaches the helper
 /// through cmux Remote (the app passes `CmuxRemoteService.iphoneBluetooth`) and the person grants each permission once,
-/// to the helper, in the existing Computer Use setup.
+/// to the helper, in the existing Computer Use setup. The helper's Camera grant also gives the phone's live screen
+/// (``IPhoneLiveCapture``), which the Cable driver and the phone pane share.
 ///
 /// The XCTest runner and iPhone Mirroring drivers stay compiled for the judge and tests (``registerUnoffered``), but
 /// the app never registers them, and the app's registry drops them if anything tries.
@@ -19,8 +20,12 @@ public struct IPhoneDriverWiring {
     public static func register(_ phones: PhoneService, bluetooth: @escaping HelperCall,
                                 cable: (any CableHelping)? = nil) {
         let runner = PhoneProcessRunner(developerDirectory: phones.live?.developerDirectory)
-        phones.drivers.register(CableIPhoneDriver(helper: cable ?? phones.cableHelper, runner: runner))
-        phones.drivers.register(BluetoothIPhoneDriver(host: BluetoothHostCall(bluetooth), runner: runner))
+        let host = BluetoothHostCall(bluetooth)
+        // The phone's live screen (only the cable is needed): the Cable driver's stills and the phone pane's video.
+        let capture = IPhoneLiveCapture(host: host)
+        phones.liveCapture = capture
+        phones.drivers.register(CableIPhoneDriver(helper: cable ?? phones.cableHelper, runner: runner, capture: capture))
+        phones.drivers.register(BluetoothIPhoneDriver(host: host, runner: runner))
     }
 
     /// The drivers cmux does not offer (xctest, mirroring), for a test registry made with the test switch on

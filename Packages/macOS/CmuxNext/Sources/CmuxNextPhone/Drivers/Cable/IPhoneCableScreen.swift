@@ -1,10 +1,11 @@
 import CmuxNextCompat
 public import Foundation
 
-/// Where the Cable driver's screen comes from: a still for each screenshot and the screen's size in points. The driver
-/// uses ``CableSessionScreen`` (stills through the helper's open CoreDevice session, devicectl's when it can't). Live
-/// video would be another conformance, handed to ``CableIPhoneDriver`` in its place; input does not change with it
-/// (CoreDevice's media stream needs an entitlement only Apple's apps hold: plans/cmux-next/iphone-wired-stream.md).
+/// Where the Cable driver's screen comes from: a still for each screenshot and the screen's size in points. The app's
+/// driver uses ``CableLiveScreen`` (the newest frame of the phone's live capture, through the Computer Use helper),
+/// which falls back to ``CableSessionScreen`` (stills through the helper's open CoreDevice session, devicectl's when it
+/// can't). Input does not change with the screen (CoreDevice's own media stream needs an entitlement only Apple's apps
+/// hold: plans/cmux-next/iphone-wired-stream.md; the live capture is the screen capture device QuickTime records).
 public protocol IPhoneCableScreen: Sendable {
     /// Writes a PNG of the screen to `file`.
     func screenshot(_ udid: String, to file: URL) async throws
