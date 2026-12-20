@@ -1522,22 +1522,37 @@ public struct WorkspacesList: View {
         return WorkspacesToolbar(model: model, host: self).equatable()
     }
 
-    /// The compose button at the bottom trailing corner (`WorkspaceComposeButton`): New Workspace on
-    /// the target Mac, and the other ways to start in its panel. Its own view (`WorkspaceComposeHost`)
-    /// because the recent folders read the workspaces.
-    func composeButton() -> some View {
+    /// What the compose panel lists (`WorkspaceComposeButton`), read from the store: the target Mac's
+    /// recent folders follow its activity, so each Mac update re-reads them. `WorkspaceComposeHost`
+    /// reads it through a `MenuSnapshot`, so an open panel keeps what it showed when it opened.
+    func composeModel() -> WorkspaceComposeModel {
         let target = target
-        return WorkspaceComposeButton(
-            creator: creator, target: target, showsMacPicker: scope == .all, sameNames: sameNames,
+        return WorkspaceComposeModel(
+            target: target, showsMacPicker: scope == .all, sameNames: sameNames,
             recents: target.map { creator.recentDirectories(on: $0.id) } ?? [],
             tap: target.map { creator.tapStart(on: $0.id) },
             options: target.map { creator.options(on: $0.id) }, macs: creator.availableMacs,
             canNewGroup: target.map { creator.canCreateGroup(on: $0.id) } ?? false,
-            newGroup: { if let id = target?.id { startNewEmptyGroup(on: id) } },
             agentDestinations: NewAgentChatDestination.all(creator),
+            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false
+        )
+    }
+
+    /// The compose button at the bottom trailing corner (`WorkspaceComposeButton`): New Workspace on
+    /// the target Mac, and the other ways to start in its panel, drawn from `model` (a snapshot of
+    /// `composeModel()`, `WorkspaceComposeHost`). `presented` tells the snapshot the panel opened or closed.
+    func composeButton(_ model: WorkspaceComposeModel, presented: @escaping (Bool) -> Void) -> some View {
+        let target = model.target
+        return WorkspaceComposeButton(
+            creator: creator, target: target, showsMacPicker: model.showsMacPicker, sameNames: model.sameNames,
+            recents: model.recents, tap: model.tap, options: model.options, macs: model.macs,
+            canNewGroup: model.canNewGroup,
+            newGroup: { if let id = target?.id { startNewEmptyGroup(on: id) } },
+            agentDestinations: model.agentDestinations,
             createOn: { start, directory, macID in create(start, directory: directory, on: macID) },
-            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false,
-            unavailable: { newWorkspaceUnavailable() }
+            browsesFolders: model.browsesFolders,
+            unavailable: { newWorkspaceUnavailable() },
+            presented: presented
         ) { start, directory in
             create(start, directory: directory, on: target?.id)
         }

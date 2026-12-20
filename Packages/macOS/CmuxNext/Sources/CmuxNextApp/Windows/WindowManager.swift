@@ -333,11 +333,37 @@ final class WindowManager {
             Task {
                 let showSetup = services.environment.setupModalOnboarding
                 let route = showSetup ? nil : services.onboarding.firstRunRoute(isFirstRun: isFirstRun)
+                // An upgrade from Classic must show the NEXT welcome as soon as the
+                // first window exists. Migration can take several seconds before its
+                // first determinate progress update, so waiting for it here makes the
+                // welcome look like it failed to launch. The modal is intentionally
+                // limited to the Classic upgrade gate by `showsClassicWelcome`, and
+                // the fallback below remains for launches
+                // whose first-window callback was missed.
+                if showSetup, services.environment.showsClassicWelcome, !presentedClassicWelcome {
+                    services.onboarding.showSetupModal(upgradingClassic: true)
+                    if services.onboarding.setupModalController?.isPresented == true {
+                        presentedClassicWelcome = true
+                    }
+                }
                 // Migration owns its ledger, retry and failure notice. It must run
                 // once after restore even if setup is skipped or never opened.
                 await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
                 if showSetup {
-                    if !services.environment.showsClassicWelcome { services.onboarding.showSetupModal() }
+                    if services.environment.showsClassicWelcome {
+                        // The Classic welcome is normally mounted while its launch
+                        // window is being ordered in. If that callback was missed,
+                        // present it once after restore, without replaying a welcome
+                        // the person already dismissed during this launch.
+                        if !presentedClassicWelcome {
+                            services.onboarding.showSetupModal(upgradingClassic: true)
+                            if services.onboarding.setupModalController?.isPresented == true {
+                                presentedClassicWelcome = true
+                            }
+                        }
+                    } else {
+                        services.onboarding.showSetupModal()
+                    }
                     return
                 }
                 // Keep the sidebar offer non-blocking. The separate settings

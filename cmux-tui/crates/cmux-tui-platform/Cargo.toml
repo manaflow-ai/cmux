@@ -15,7 +15,7 @@ workspace = true
 test-support = []
 
 [dependencies]
-cmux-link.workspace = true
+cmux-link = { path = "../cmux-link", default-features = false }
 cmux-process.workspace = true
 # Only open_files (Unix RLIMIT_NOFILE restore) and windows_jobs::contains; no portable-pty.
 cmux-pty = { path = "../cmux-pty", default-features = false }

@@ -14,6 +14,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 
@@ -158,7 +164,7 @@ def workflow_files():
 
 def triggers(path):
     """Return the workflow's `on:` mapping, or None if it has no usable one."""
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document = _safe_load_yaml(path.read_text(encoding="utf-8"))
     if not isinstance(document, dict):
         return None
     # YAML 1.1 reads a bare `on:` key as the boolean True.

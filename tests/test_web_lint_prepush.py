@@ -2509,8 +2509,13 @@ class CheckPiecesTests(unittest.TestCase):
         scripts = json.loads((SOURCE / "webviews/package.json").read_text())["scripts"]
         self.assertEqual(scripts["check"], "python3 ../scripts/cmux-next/run-check-pieces.py")
         pieces = [piece.strip() for piece in scripts["check:pieces"].split("&&")]
-        for piece in ("bun run check:text-focus", "vp fmt --check", "vp lint", "vp check --no-fmt --no-lint"):
+        for piece in ("bun run check:text-focus", "vp fmt --check", "vp lint"):
             self.assertIn(piece, pieces)
+        self.assertNotIn("vp check --no-fmt --no-lint", pieces)
+        self.assertIn("vp check --no-fmt --no-lint", scripts["typecheck"])
+        shared_cfg = (SOURCE / "config/vite-plus/check.ts").read_text(encoding="utf-8")
+        self.assertRegex(shared_cfg, r"\btypeAware\s*:\s*true\b")
+        self.assertRegex(shared_cfg, r"\btypeCheck\s*:\s*true\b")
 
     def test_the_prepush_lint_reads_the_pieces_list(self):
         lint = load_lint(SOURCE)
