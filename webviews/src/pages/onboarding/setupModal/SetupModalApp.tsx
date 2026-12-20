@@ -134,7 +134,8 @@ function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: Setu
 function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: SetupCallFn }) {
   const close = () => call("cmux.onboarding.setup.close");
   const restore = state.classicRestoreProgress;
-  const restorePercent = restore ? Math.round(restore.fraction * 100) : 0;
+  const restorePercent = restore ? Math.min(100, Math.max(0, Math.round(restore.fraction * 100))) : 0;
+  const restoreDone = restore ? restore.fraction >= 1 || (restore.total > 0 && restore.handled >= restore.total) : false;
   return (
     <div className="sm-scrim">
       <div className="sm-dialog sm-welcome" role="dialog" aria-modal="true" aria-labelledby="sm-welcome-title">
@@ -162,21 +163,25 @@ function ClassicWelcome({ state, call }: { state: SetupModalPayload; call: Setup
               </article>
             ))}
           </div>
-          {restore && (
-            <div className="sm-classic-restore" role="status" aria-live="polite">
-              <div className="sm-classic-restore-heading">
-                <strong>Restoring Classic workspaces</strong>
-                <span>
-                  {restore.handled} of {restore.total} ({restorePercent}%)
-                </span>
-              </div>
-              <div className="sm-classic-restore-track" aria-hidden="true">
-                <div className="sm-classic-restore-fill" style={{ width: `${restorePercent}%` }} />
-              </div>
-              <p>You can dismiss this welcome while the restore continues.</p>
-            </div>
-          )}
         </div>
+        {restore && (
+          <div className="sm-classic-restore" role="status" aria-live="polite">
+            <div className="sm-classic-restore-heading">
+              <strong>{restoreDone ? "Classic workspaces restored" : "Restoring Classic workspaces"}</strong>
+              <span>
+                {restore.handled} of {restore.total} ({restorePercent}%)
+              </span>
+            </div>
+            <div className="sm-classic-restore-track" aria-hidden="true">
+              <div className="sm-classic-restore-fill" style={{ width: `${restorePercent}%` }} />
+            </div>
+            <p className="sm-classic-restore-note">
+              {restoreDone
+                ? "Your workspaces are ready."
+                : "You can dismiss this welcome while the restore continues."}
+            </p>
+          </div>
+        )}
         {state.classicMessage && <p role="status">{state.classicMessage}</p>}
         <footer>
           {state.canSwitchToClassic && (

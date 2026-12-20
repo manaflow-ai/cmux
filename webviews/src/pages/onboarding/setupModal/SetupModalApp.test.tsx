@@ -1024,3 +1024,27 @@ test("surface blur runs from None to Frosted and defaults to None on a custom ba
     await close();
   }
 });
+
+test("Classic welcome shows restore progress in a divider band and keeps it visible at 100%", async () => {
+  const { host, emit, close } = await mount(true, "workStyle", undefined, {
+    classicRestoreProgress: { fraction: 0.5, handled: 2, total: 4 },
+  });
+  try {
+    const band = host.querySelector(".sm-classic-restore");
+    expect(band).not.toBeNull();
+    expect(band?.parentElement?.classList.contains("sm-welcome")).toBe(true);
+    expect(band?.textContent).toContain("Restoring Classic workspaces");
+    expect(band?.textContent).toContain("2 of 4 (50%)");
+    expect(band?.textContent).toContain("You can dismiss this welcome while the restore continues.");
+
+    await emit({
+      ...fixture(true),
+      classicRestoreProgress: { fraction: 1, handled: 4, total: 4 },
+    });
+    expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("Classic workspaces restored");
+    expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("4 of 4 (100%)");
+    expect(host.querySelector(".sm-classic-restore")?.textContent).toContain("Your workspaces are ready.");
+  } finally {
+    await close();
+  }
+});
