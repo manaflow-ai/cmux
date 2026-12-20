@@ -676,34 +676,24 @@ final class ChatTranscriptCollectionView: UICollectionView {
     #endif
 }
 
-extension UIView {
-    /// A view above this one hides its elements (`accessibilityElementsHidden`, set on a transcript
-    /// whose chat is out of sight, `chatOutOfSight`). A transcript cell checks it itself: on the tab
-    /// grid the open chat's page is drawn scaled in its card, and with the controller's view hidden
-    /// its rows' "More" buttons stayed in the tree under the grid's bar (2026-12-19). The flag on an
-    /// ancestor did not reach a collection view's cells there; a cell's own elements do.
-    var chatAncestorHidesElements: Bool {
-        var view = superview
-        while let current = view {
-            if current.accessibilityElementsHidden { return true }
-            view = current.superview
-        }
-        return false
+extension UICollectionViewCell {
+    /// Out of the accessibility tree while its chat is out of sight (`ChatTranscriptList.outOfSight`).
+    func setChatOutOfSight(_ outOfSight: Bool) {
+        (self as? ChatNativeRowCell)?.outOfSight = outOfSight
+        (self as? ChatRowCell)?.outOfSight = outOfSight
     }
 }
 
 /// A transcript row's cell: SwiftUI content (`ChatRowView`) that measures its own height.
 @MainActor
 final class ChatRowCell: UICollectionViewCell {
-    /// None while the chat is out of sight (`chatAncestorHidesElements`).
-    override var accessibilityElementsHidden: Bool {
-        get { super.accessibilityElementsHidden || chatAncestorHidesElements }
-        set { super.accessibilityElementsHidden = newValue }
-    }
-
-    override var accessibilityElements: [Any]? {
-        get { chatAncestorHidesElements ? [] : super.accessibilityElements }
-        set { super.accessibilityElements = newValue }
+    /// None of its elements while the chat is out of sight (`ChatNativeRowCell.outOfSight`).
+    var outOfSight = false {
+        didSet {
+            guard oldValue != outOfSight else { return }
+            contentView.accessibilityElementsHidden = outOfSight
+            contentView.accessibilityElements = outOfSight ? [] : nil
+        }
     }
 
     /// The row's revision and disclosures this cell draws (set when configured): what its
@@ -800,6 +790,14 @@ enum ChatRowCost {
 @MainActor
 final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
     let collectionView: ChatTranscriptCollectionView
+    /// The chat is out of sight (`chatOutOfSight`): its rows, made ahead ones too, list no elements.
+    /// Each cell is told, as its content view's list is a copy (`ChatNativeRowCell.outOfSight`).
+    var outOfSight = false {
+        didSet {
+            guard oldValue != outOfSight else { return }
+            for case let cell as UICollectionViewCell in collectionView.subviews { cell.setChatOutOfSight(outOfSight) }
+        }
+    }
     let layout: ChatTranscriptLayout
     private(set) var store: AgentChatStore
     #if DEBUG
@@ -1080,6 +1078,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        cell.setChatOutOfSight(outOfSight)
         let shownID = dataSource.itemIdentifier(for: indexPath)
         // A cell made ahead (prefetched) before its row changed shows the row as it is now.
         if let id = shownID, lookup.stale.contains(id) { redraw(cell, id) }
