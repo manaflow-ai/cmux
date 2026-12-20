@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import functools
 import sys
 import tempfile
 import unittest
@@ -62,9 +63,30 @@ EVENT, BASE = "pull_request", "feat-cmux-next"
 GUARDS_SCRIPT_ROUTE = ("cmux-next-guards.yml", "ci-guard-group", "ci-guards.yml")
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=512)
+def _load_yaml_cached(path_str: str, mtime_ns: int, size: int):
+    del mtime_ns, size
+    return yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+
+
 def load_workflows(directory: Path = WORKFLOWS) -> dict:
-    return {path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
-            for path in sorted(directory.glob("*.y*ml"))}
+    out = {}
+    for path in sorted(directory.glob("*.y*ml")):
+        st = path.stat()
+        out[path.name] = _clone_yaml(_load_yaml_cached(str(path), st.st_mtime_ns, st.st_size))
+    return out
 
 
 def triggers(workflow: dict) -> dict:

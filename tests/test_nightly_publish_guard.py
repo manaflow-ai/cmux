@@ -15,6 +15,7 @@ legacy-identity requirement is a dispatch-time variable.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import subprocess
@@ -43,8 +44,25 @@ LIST = ROOT / ".github/nightly-known-bad.json"
 BAD, FIX, BUILD = "b" * 40, "f" * 40, "c" * 40
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=4)
+def _parse_yaml_text(text: str):
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
 def jobs() -> dict:
-    return yaml.safe_load(nightly_text())["jobs"]
+    return _clone_yaml(_parse_yaml_text(nightly_text())["jobs"])
 
 
 def step_index(job: dict, name: str) -> int:

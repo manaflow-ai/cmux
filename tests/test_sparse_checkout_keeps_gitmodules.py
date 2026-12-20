@@ -18,6 +18,8 @@ the foreach reads a local file. Cone mode, and a list with "/*", always include 
 and need no entry.
 """
 
+from __future__ import annotations
+
 import glob
 import os
 import unittest
@@ -47,9 +49,15 @@ def _checkouts(node):
             yield from _checkouts(v)
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def _non_cone_without_gitmodules(path):
-    with open(path) as f:
-        doc = yaml.safe_load(f)
+    with open(path, encoding="utf-8") as f:
+        raw = f.read()
+    if "\\" not in raw and ("sparse-checkout-cone-mode" not in raw or "actions/checkout@" not in raw):
+        return []
+    doc = yaml.load(raw, Loader=_YAML_LOADER)
     bad = []
     for step in _checkouts(doc):
         w = step.get("with") or {}

@@ -8,6 +8,8 @@ bring the action from the mirror first and drop any borrowed .git at its end.
 
 Jobs not converted yet are listed in PENDING with the reason, so each one is a named, known github.com fetch.
 """
+from __future__ import annotations
+
 import re
 import sys
 from pathlib import Path
@@ -73,6 +75,9 @@ PENDING = {
 ACTION = "./.github/actions/mirror-checkout"
 
 
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
 def main() -> int:
     action = ROOT / ".github/actions/mirror-checkout/action.yml"
     text = action.read_text(encoding="utf-8")
@@ -82,7 +87,10 @@ def main() -> int:
     for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
         if wf.name in PENDING:
             continue
-        doc = yaml.load(wf.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        raw = wf.read_text(encoding="utf-8")
+        if "\\" not in raw and (not LABEL.search(raw) or "actions/checkout@" not in raw):
+            continue
+        doc = yaml.load(raw, Loader=_BASE_LOADER)
         for name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict) or not LABEL.search(str(job.get("runs-on", ""))):
                 continue

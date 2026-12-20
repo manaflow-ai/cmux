@@ -11,6 +11,7 @@ back A's own workspace (same inodes, nothing rewritten), and the stash keeps at 
 """
 from __future__ import annotations
 
+import functools
 import os
 import subprocess
 import tempfile
@@ -31,18 +32,26 @@ ROOT = Path(__file__).resolve().parents[1]
 MIRROR = "/var/lib/cmux-git/cmux.git/objects"
 
 
-def pool_steps() -> list[tuple[str, str]]:
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
+@functools.lru_cache(maxsize=1)
+def _pool_steps_cached() -> tuple[tuple[str, str], ...]:
     found = []
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
         text = path.read_text(encoding="utf-8")
-        if MIRROR not in text:
+        if "\\" not in text and (MIRROR not in text or "workspace=$reuse" not in text):
             continue
-        for job_name, job in (yaml.load(text, Loader=yaml.BaseLoader).get("jobs") or {}).items():
+        for job_name, job in (yaml.load(text, Loader=_BASE_LOADER).get("jobs") or {}).items():
             for step in job.get("steps") or []:
                 run = step.get("run") or ""
                 if MIRROR in run and "workspace=$reuse" in run:
                     found.append((f"{path.name}:{job_name}:{step.get('name')}", run))
-    return found
+    return tuple(found)
+
+
+def pool_steps() -> list[tuple[str, str]]:
+    return list(_pool_steps_cached())
 
 
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}

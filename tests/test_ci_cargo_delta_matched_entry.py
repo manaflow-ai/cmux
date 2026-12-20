@@ -22,6 +22,7 @@ Why: docs/ci/cmux-next-workflow-notes/2026-11-27-cargo-delta-matched-entry.md
 
 from __future__ import annotations
 
+import functools
 import subprocess
 import sys
 import unittest
@@ -45,17 +46,28 @@ def prefix(*args: str) -> str:
     return lines[0].removeprefix("prefix=")
 
 
-def delta_steps() -> list[tuple[str, str, list[dict]]]:
-    """(workflow, job, steps) for every job with a step running cargo-target-delta.sh apply."""
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@functools.lru_cache(maxsize=1)
+def _delta_steps_cached() -> tuple[tuple[str, str, list[dict]], ...]:
     found = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text()) or {}
+        raw = path.read_text(encoding="utf-8")
+        if "\\" not in raw and "cargo-target-delta.sh" not in raw and "cmux-next-steps/" not in raw:
+            continue
+        doc = yaml.load(raw, Loader=_YAML_LOADER) or {}
         for name, job in (doc.get("jobs") or {}).items():
             steps = (job or {}).get("steps") or []
             # #73893 moved cmux-next.yml's "Apply the workspace delta" body to scripts/ci/cmux-next-steps/.
             if any("cargo-target-delta.sh apply" in step_run(s) for s in steps):
                 found.append((path.name, name, steps))
-    return found
+    return tuple(found)
+
+
+def delta_steps() -> list[tuple[str, str, list[dict]]]:
+    """(workflow, job, steps) for every job with a step running cargo-target-delta.sh apply."""
+    return list(_delta_steps_cached())
 
 
 class ScriptTest(unittest.TestCase):

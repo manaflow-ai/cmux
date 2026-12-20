@@ -1,7 +1,10 @@
 """gh-merge-green excuses a red check only when the base branch's latest completed run has the same failures."""
+from __future__ import annotations
+
 import ast
 import contextlib
 import copy
+import functools
 import hashlib
 import inspect
 import io
@@ -32,6 +35,37 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=512)
+def _load_yaml_path_cached(path_str: str, mtime_ns: int, size: int):
+    del mtime_ns, size
+    y = excuse.yaml_module()
+    return y.load(Path(path_str).read_text(encoding="utf-8"), Loader=getattr(y, "CSafeLoader", y.SafeLoader))
+
+
+def _load_yaml_path(path: Path):
+    st = path.stat()
+    return _clone_yaml(_load_yaml_path_cached(str(path), st.st_mtime_ns, st.st_size))
+
+
+@functools.lru_cache(maxsize=64)
+def _load_yaml_text_cached(text: str):
+    y = excuse.yaml_module()
+    return y.load(text, Loader=getattr(y, "CSafeLoader", y.SafeLoader))
+
+
+def _load_yaml_text(text: str):
+    return _clone_yaml(_load_yaml_text_cached(text))
 # Imported by name, never loaded by path: one module object per file, so a test that patches it
 # patches what every other test reads (tests/test_script_module_loads.py).
 import sys  # noqa: E402
@@ -2641,8 +2675,7 @@ class Excusing(unittest.TestCase):
     def rule_step(self, workflow, job, step_name, env):
         """Run a workflow step that carries needs_verdict.py's rule, for real: its printed lines, each `::error::` the
         way the runner logs it, and the runner's exit line."""
-        import yaml
-        doc = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"))
+        doc = _load_yaml_path(ROOT / ".github/workflows" / workflow)
         body = next(s for s in doc["jobs"][job]["steps"] if s["name"] == step_name)["run"]
         with tempfile.TemporaryDirectory() as tmp:
             done = subprocess.run(["bash", "-e", "-c", body], capture_output=True, text=True, stdin=subprocess.DEVNULL,
@@ -2674,12 +2707,16 @@ class Excusing(unittest.TestCase):
         never excused on its own red line. Only a job registered for child-level comparison (a routed rollup, judged by
         validate_guard_routes against its failed children; Guard status) gets past it, and the Guard status tests above
         feed its real step output through that path."""
-        import yaml
         sys.path.insert(0, str(ROOT / "scripts/ci"))
         import needs_verdict as nv
+        shell_head = nv.SHELL_RULE.splitlines()[0]
+        py_head = nv.PYTHON_RULE.splitlines()[0]
         whats = []
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            raw = path.read_text(encoding="utf-8")
+            if "\\" not in raw and shell_head not in raw and py_head not in raw:
+                continue
+            doc = _load_yaml_path(path)
             for job_id, job in (doc.get("jobs") or {}).items():
                 for st in job.get("steps") or []:
                     body = st.get("run") or ""
@@ -2898,8 +2935,7 @@ class Excusing(unittest.TestCase):
     def guard_step_output(self, tests_result):
         """What ci-guards.yml's `Check routed guard jobs` step prints, run for real, as its log lines: stdout and
         stderr, each `::error::` annotation the way the runner logs it (`##[error]`), then the runner's exit line."""
-        import yaml
-        doc = yaml.safe_load((ROOT / ".github/workflows/ci-guards.yml").read_text(encoding="utf-8"))
+        doc = _load_yaml_path(ROOT / ".github/workflows/ci-guards.yml")
         body = next(s for s in doc["jobs"]["guard-status"]["steps"] if s["name"] == "Check routed guard jobs")["run"]
         inputs = {"submodule_forward_only": "false", "linux_guard_tests": "true",
                   "linux_guard_test_groups": '["release-notary"]', "linux_guard_history": "false",
@@ -4013,10 +4049,9 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
     def scan(cls) -> tuple[dict[str, list[str]], list[str], set[str]]:
         """{context: [where]} for each step that can post a red status, the steps whose context the scan could not
         read, and every job name (each quoted alternative of a computed one)."""
-        yaml = excuse.yaml_module()
         red, unread, jobs = {}, [], set()
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            workflow = _load_yaml_path(path) or {}
             for job_id, job in (workflow.get("jobs") or {}).items():
                 if not isinstance(job, dict):
                     continue
@@ -4861,8 +4896,7 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
 
     def test_split_legs_match_the_base_workflow(self):
         # SPLIT_LEGS is what the check-suite read asks under (split_check_names): the legs cmux-next-base-linux.yml runs.
-        yaml = excuse.yaml_module()
-        doc = yaml.safe_load((excuse.WORKFLOWS / "cmux-next-base-linux.yml").read_text())
+        doc = _load_yaml_path(excuse.WORKFLOWS / "cmux-next-base-linux.yml")
         names = [leg.get("name") for job in doc["jobs"].values() if isinstance(job, dict)
                  for leg in ((job.get("strategy") or {}).get("matrix") or {}).get("include") or []]
         for check, count in excuse.SPLIT_LEGS.items():
@@ -4911,18 +4945,17 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
             self.judge(PipelineLinuxBaseGitHub(base=()))
 
     def test_each_base_check_for_entry_names_the_same_step_table_job_on_base_pushes(self):
-        yaml = excuse.yaml_module()
         self.assertTrue(excuse.BASE_CHECK_FOR)
         for (branch, pr_file, check), (base_file, base_check) in excuse.BASE_CHECK_FOR.items():
-            pr = yaml.safe_load((excuse.WORKFLOWS / pr_file).read_text())
-            pushed = yaml.safe_load((excuse.WORKFLOWS / base_file).read_text())
+            pr = _load_yaml_path(excuse.WORKFLOWS / pr_file)
+            pushed = _load_yaml_path(excuse.WORKFLOWS / base_file)
             # The PR check is '<caller name> / <callee job name>' of a pull-request-only caller.
             callers = [(job, f"{job.get('name', job_id)} / ") for job_id, job in pr["jobs"].items()
                        if isinstance(job, dict) and check.startswith(f"{job.get('name', job_id)} / ")
                        and str(job.get("uses", "")).startswith("./.github/workflows/")]
             self.assertEqual(len(callers), 1, check)
             caller, prefix = callers[0]
-            callee = yaml.safe_load((excuse.WORKFLOWS.parent.parent / caller["uses"].removeprefix("./")).read_text())
+            callee = _load_yaml_path(excuse.WORKFLOWS.parent.parent / caller["uses"].removeprefix("./"))
             callee_jobs = [job for job_id, job in callee["jobs"].items()
                            if job.get("name", job_id) == check.removeprefix(prefix)]
 
@@ -5022,15 +5055,14 @@ class RoutedCalleeIsItsOwnBase(unittest.TestCase):
 
     def test_every_routed_callee_without_a_base_push_is_listed(self):
         # The detector for the class: a new routed workflow with no base push fails here, naming itself.
-        yaml = excuse.yaml_module()
-        router = yaml.safe_load((excuse.WORKFLOWS / "pr-router.yml").read_text())
+        router = _load_yaml_path(excuse.WORKFLOWS / "pr-router.yml")
         without = set()
         for job_id, job in router["jobs"].items():
             uses = str(job.get("uses", "")) if isinstance(job, dict) else ""
             if not uses.startswith("./.github/workflows/"):
                 continue
             callee = uses.removeprefix("./.github/workflows/")
-            doc = yaml.safe_load((excuse.WORKFLOWS / callee).read_text())
+            doc = _load_yaml_path(excuse.WORKFLOWS / callee)
             push = (doc.get(True, doc.get("on")) or {}).get("push")
             branches = push.get("branches") if isinstance(push, dict) else None
             if "feat-cmux-next" not in (branches or []):
@@ -5688,9 +5720,8 @@ class BaseDispatchForPullRequestOnlyWorkflows(unittest.TestCase):
         self.assertEqual(gh.dispatched, [])
 
     def test_each_base_dispatch_workflow_can_be_dispatched(self):
-        yaml = excuse.yaml_module()
         for branch, file in self.LISTED:
-            workflow = yaml.safe_load((excuse.WORKFLOWS / file).read_text())
+            workflow = _load_yaml_path(excuse.WORKFLOWS / file)
             triggers = workflow.get(True, workflow.get("on")) or {}
             self.assertIn("workflow_dispatch", triggers, file)
 
@@ -18811,7 +18842,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         cls.yaml = excuse.yaml_module()
         cls.workflows = {}
         for path in sorted(excuse.WORKFLOWS.glob("*.y*ml")):
-            doc = cls.yaml.safe_load(path.read_text())
+            doc = _load_yaml_path(path)
             if isinstance(doc, dict):
                 cls.workflows[path.name] = doc
 
@@ -19363,10 +19394,8 @@ class OtherPrSetupRed(unittest.TestCase):
     def test_the_install_red_is_a_line_install_axe_ci_prints(self):
         # #43915: the step's AXe install is scripts/install-axe-ci.sh (#43820), in the workflow today and in the
         # fixtures, and its red is a line that script prints, so the case is the step as it runs now.
-        yaml = excuse.yaml_module()
-
         def step(text):
-            steps = yaml.safe_load(text)["jobs"]["mac-ios-e2e"]["steps"]
+            steps = _load_yaml_text(text)["jobs"]["mac-ios-e2e"]["steps"]
             return next(spec["run"] for spec in steps if spec.get("name") == "Install build prerequisites")
         recorded = step((OTHER_PR_SETUP_FIXTURES / "ios-e2e.yml").read_text())
         self.assertEqual(recorded, step((ROOT / self.PATH).read_text()))
@@ -20128,9 +20157,8 @@ class SetupOnlyStepsReadNothingUnlisted(unittest.TestCase):
         return missing
 
     def test_every_allow_listed_step_lists_what_it_reads(self):
-        yaml = excuse.yaml_module()
         for path, steps in excuse.SETUP_ONLY_STEPS.items():
-            jobs = yaml.safe_load((ROOT / path).read_text())["jobs"]
+            jobs = _load_yaml_path(ROOT / path)["jobs"]
             for job_id, job in jobs.items():
                 declared = [step.get("name") for step in job.get("steps") or []]
                 for k, step in enumerate(job.get("steps") or []):

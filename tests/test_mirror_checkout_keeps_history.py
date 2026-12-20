@@ -7,6 +7,9 @@ its mirror-checkout step must set `keep-git: true`, or every git read fails once
 2026-11-30: cmux-tui tree request refused every requested commit as "not on feat-cmux-next" (runs 46430780268,
 46469899109, 46471035924; commits 11-55 behind the tip) when the host mirror served its checkout with no .git.
 """
+from __future__ import annotations
+
+import functools
 import sys
 from pathlib import Path
 
@@ -20,10 +23,16 @@ def truthy(v):
     return v is True or str(v).strip().lower() == "true"
 
 
-def problems(root=ROOT):
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _scan_problems(root: Path) -> list[str]:
     out = []
     for wf in sorted((root / ".github/workflows").glob("*.y*ml")):
-        doc = yaml.safe_load(wf.read_text()) or {}
+        raw = wf.read_text(encoding="utf-8")
+        if "\\" not in raw and ("mirror-checkout" not in raw or "fetch-depth" not in raw or "outputs.served" not in raw):
+            continue
+        doc = yaml.load(raw, Loader=_YAML_LOADER) or {}
         for job_name, job in (doc.get("jobs") or {}).items():
             steps = (job or {}).get("steps") or []
             by_id = {s.get("id"): s for s in steps if isinstance(s, dict) and s.get("id")}
@@ -45,6 +54,17 @@ def problems(root=ROOT):
                     out.append(f"{wf.name}:{job_name}:{mirror_id}: its fallback fetches history (fetch-depth: 0) "
                                "but the sparse mirror checkout keeps no .git; set keep-git: true")
     return out
+
+
+@functools.lru_cache(maxsize=1)
+def _cached_default_problems() -> tuple[str, ...]:
+    return tuple(_scan_problems(ROOT))
+
+
+def problems(root=ROOT):
+    if root == ROOT:
+        return list(_cached_default_problems())
+    return _scan_problems(root)
 
 
 def test_detects_sparse_without_keep_git(tmp_path):

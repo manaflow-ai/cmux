@@ -18,6 +18,7 @@ Run: python3 tests/test_ci_fleet_waits_fit_the_job.py
 """
 from __future__ import annotations
 
+import functools
 import re
 import unittest
 from pathlib import Path
@@ -66,13 +67,24 @@ def violations(workflow: dict) -> list[str]:
     return bad
 
 
-def scan() -> dict[str, list[str]]:
-    found = {}
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@functools.lru_cache(maxsize=1)
+def _scan_cached() -> tuple[tuple[str, tuple[str, ...]], ...]:
+    found: list[tuple[str, tuple[str, ...]]] = []
     for wf in sorted(WORKFLOWS.glob("*.yml")):
-        bad = violations(yaml.safe_load(wf.read_text()) or {})
+        raw = wf.read_text(encoding="utf-8")
+        if "\\" not in raw and "ci-client.py" not in raw:
+            continue
+        bad = violations(yaml.load(raw, Loader=_YAML_LOADER) or {})
         if bad:
-            found[wf.name] = bad
-    return found
+            found.append((wf.name, tuple(bad)))
+    return tuple(found)
+
+
+def scan() -> dict[str, list[str]]:
+    return {name: list(bad) for name, bad in _scan_cached()}
 
 
 class FleetWaitsFitTheJob(unittest.TestCase):
@@ -98,7 +110,7 @@ class FleetWaitsFitTheJob(unittest.TestCase):
         self.assertEqual(len(violations(wf)), 1)
 
     def test_swift_listed_suites_budget_from_the_job_clock(self):
-        wf = yaml.safe_load((WORKFLOWS / "swift-linux-packages.yml").read_text())
+        wf = yaml.load((WORKFLOWS / "swift-linux-packages.yml").read_text(encoding="utf-8"), Loader=_YAML_LOADER)
         # The Mac fallback is "mac-fallback-fleet" once it runs on the gateway (cmux#78568); "mac-fallback" before.
         fallback = next(j for j in ("mac-fallback-fleet", "mac-fallback") if j in wf["jobs"])
         for job, step_id in (("swift-linux-packages", "fleet-suites"), (fallback, None)):
@@ -123,7 +135,7 @@ class FleetWaitsFitTheJob(unittest.TestCase):
 
 class FfiSeedMacBuildsWarm(unittest.TestCase):
     def test_seed_mac_builds_in_a_warm_slot_with_room_for_one_cold_build(self):
-        mac = yaml.safe_load((WORKFLOWS / "ios-link-ffi-cache-seed.yml").read_text())["jobs"]["mac"]
+        mac = yaml.load((WORKFLOWS / "ios-link-ffi-cache-seed.yml").read_text(encoding="utf-8"), Loader=_YAML_LOADER)["jobs"]["mac"]
         self.assertGreaterEqual(mac["timeout-minutes"], 60)
         build = next(s for s in mac["steps"] if s.get("name") == "Build CmuxMobileLinkFFI.xcframework")
         self.assertIn("scripts/ci/ios_ffi_cache.py build", build["run"])

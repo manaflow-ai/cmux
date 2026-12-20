@@ -147,25 +147,44 @@ def strings(node, path):
             yield from strings(child, path + (str(key),))
 
 
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
 def violations(directory: Path = WORKFLOWS) -> list[str]:
     found = []
     for workflow in sorted(directory.glob("*.y*ml")):
-        document = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader) or {}
+        raw = workflow.read_text(encoding="utf-8")
+        if "\\" not in raw and "blacksmith-" not in raw and "head.repo.full_name" not in raw:
+            continue
+        document = yaml.load(raw, Loader=_BASE_LOADER) or {}
         jobs = document.get("jobs", {})
-        frozen = marked_jobs(workflow.read_text(encoding="utf-8"), EPHEMERAL_MARK)
+        frozen: set[str] | None = None
+        signing_cache: dict[str, bool] = {}
         for path, value in selections(jobs, ("jobs",)):
+            value = without_fork_hosted_default(value)
+            fork_var = bool(FORK_READS_POOLS.search(value) or any(
+                VARS_READ.search(value[span.start:span.stop]) for span in fork_operands(value)))
+            pins = pins_in(value)
+            if not fork_var and not pins:
+                continue
             if (workflow.name, ".".join(path)) in SELECTIONS_KEPT_LITERAL:
                 continue
-            if holds_signing_material(jobs.get(path[1])):
+            job_id = path[1]
+            is_signing = signing_cache.get(job_id)
+            if is_signing is None:
+                is_signing = bool(holds_signing_material(jobs.get(job_id)))
+                signing_cache[job_id] = is_signing
+            if is_signing:
                 continue
-            if path[1] in frozen and path[2:] == ("runs-on",):
-                continue
-            value = without_fork_hosted_default(value)
-            if FORK_READS_POOLS.search(value) or any(
-                    VARS_READ.search(value[span.start:span.stop]) for span in fork_operands(value)):
+            if path[2:] == ("runs-on",):
+                if frozen is None:
+                    frozen = marked_jobs(raw, EPHEMERAL_MARK)
+                if job_id in frozen:
+                    continue
+            if fork_var:
                 found.append(f"{workflow.name}: {'.'.join(path)} gives fork pull requests a repository variable, "
                              f"which a fork's run cannot read; keep that branch a quoted label")
-            for label in pins_in(value):
+            for label in pins:
                 found.append(f"{workflow.name}: {'.'.join(path)} routes to the literal {label!r}; "
                              f"read its size's pool, fromJSON(vars.RUNNER_POOLS).<pool>, instead")
     return found
@@ -203,7 +222,7 @@ class NoSingleSizePins(unittest.TestCase):
     def test_every_kept_selection_still_exists(self) -> None:
         for workflow, path in SELECTIONS_KEPT_LITERAL:
             with self.subTest(workflow=workflow, path=path):
-                document = yaml.load((WORKFLOWS / workflow).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+                document = yaml.load((WORKFLOWS / workflow).read_text(encoding="utf-8"), Loader=_BASE_LOADER)
                 found = dict((".".join(p), v) for p, v in selections(document["jobs"], ("jobs",)))
                 self.assertIn(path, found)
                 self.assertTrue(pins_in(found[path]), "the selection no longer keeps a literal; drop its exception")

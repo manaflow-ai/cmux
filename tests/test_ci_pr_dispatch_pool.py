@@ -14,6 +14,7 @@ off at once, and every identity spent waits once for the soonest reset (media) o
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 import stat
@@ -71,10 +72,16 @@ def pr_jobs(doc: dict) -> set[str]:
     return {jid for jid in jobs if reachable(jid)}
 
 
-def lone_token_dispatches(root: Path = WORKFLOWS) -> list[str]:
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _lone_token_dispatches_in(root: Path) -> list[str]:
     found = []
     for wf in sorted(root.glob("*.y*ml")):
-        doc = yaml.safe_load(wf.read_text())
+        raw = wf.read_text(encoding="utf-8")
+        if "\\" not in raw and "gh workflow run" not in raw and "/dispatches" not in raw:
+            continue
+        doc = yaml.load(raw, Loader=_YAML_LOADER)
         if not isinstance(doc, dict) or not (triggers(doc) & PR_EVENTS):
             continue
         for jid in sorted(pr_jobs(doc)):
@@ -91,6 +98,17 @@ def lone_token_dispatches(root: Path = WORKFLOWS) -> list[str]:
                 if LONE_JOB_TOKEN.match(token):
                     found.append(f"{wf.name}#{jid}: {step.get('name')}")
     return found
+
+
+@functools.lru_cache(maxsize=1)
+def _cached_default_dispatches() -> tuple[str, ...]:
+    return tuple(_lone_token_dispatches_in(WORKFLOWS))
+
+
+def lone_token_dispatches(root: Path = WORKFLOWS) -> list[str]:
+    if root == WORKFLOWS:
+        return list(_cached_default_dispatches())
+    return _lone_token_dispatches_in(root)
 
 
 class NoLoneJobTokenDispatch(unittest.TestCase):
@@ -144,8 +162,13 @@ FAKE_SLEEP = '#!/usr/bin/env bash\necho "$1" >> "$FAKE_DIR/slept"\n'
 IDENTITIES = {"POOL_1": "p1", "POOL_2": "p2", "CMUX_BOT": "bot", "JOB_TOKEN": "job"}
 
 
+@functools.lru_cache(maxsize=16)
+def _load_wf(workflow: str) -> dict:
+    return yaml.load((WORKFLOWS / workflow).read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+
+
 def step(workflow: str, job: str, name: str) -> dict:
-    doc = yaml.safe_load((WORKFLOWS / workflow).read_text())
+    doc = _load_wf(workflow)
     return next(s for s in doc["jobs"][job]["steps"] if s.get("name") == name)
 
 
@@ -215,7 +238,7 @@ class PooledDispatchSteps(unittest.TestCase):
         self.assertEqual(tries[-1], "bot")
 
     def test_media_job_timeout_covers_its_wait(self) -> None:
-        doc = yaml.safe_load((WORKFLOWS / "cmux-next-media.yml").read_text())
+        doc = _load_wf("cmux-next-media.yml")
         self.assertGreaterEqual(doc["jobs"]["hand-off"]["timeout-minutes"] * 60, 3900 + 120)
 
     def test_golden_ends_green_with_a_notice_when_every_identity_is_spent(self) -> None:
