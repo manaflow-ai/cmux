@@ -1114,7 +1114,7 @@ async fn a_recovered_stop_reserves_a_successor_before_the_previous_result_is_dur
 
 #[tokio::test]
 async fn a_recovered_stop_cannot_resurrect_a_delayed_steers_completed_owner() {
-    for ended in [false, true] {
+    for (ended, fresh) in [(false, false), (true, false), (true, true)] {
         let mut log = hosted_log_of(0, 0);
         log.push(
             "mux",
@@ -1134,7 +1134,7 @@ async fn a_recovered_stop_cannot_resurrect_a_delayed_steers_completed_owner() {
             false,
         );
         log.push("out","session/prompt",json!({"id":94,"method":"session/prompt","params":{"sessionId":"own","_meta":{"steer":true,"promptId":"delayed"}}}),true);
-        if ended {
+        if fresh {
             log.push(
                 "mux",
                 "user_message",
@@ -1148,13 +1148,73 @@ async fn a_recovered_stop_cannot_resurrect_a_delayed_steers_completed_owner() {
         for _ in 0..2 {
             let mut work = hub.recovery_work(&session, "inc", u64::MAX);
             assert_eq!(work.turn.as_ref().unwrap().1, "b");
-            assert_eq!(work.steer_prompts.get("94").map(String::as_str), Some("delayed"));
             let mut unclaimed = std::mem::take(&mut work.late_steers);
-            let early = work.take_successor(&mut unclaimed);
-            assert_eq!(early.as_ref().map(|(owner, _)| owner.as_str()), ended.then_some("c"));
-            if let Some((_, next)) = early {
-                assert_eq!(next.steer_prompts["95"], "fresh");
+            let mut early = work.take_successor(&mut unclaimed);
+            if !ended {
+                assert_eq!(work.steer_prompts.get("94").map(String::as_str), Some("delayed"));
+                assert!(early.is_none());
+                continue;
             }
+            let result = response_result(work.prompt_response.as_ref().unwrap());
+            *session.turn.lock().unwrap() =
+                Some(crate::hub::TurnInfo::prompted("cli", "next", "b", "next", Control::Local));
+            let next = hub.recovered_next(&session, "b", &result, &mut early).unwrap();
+            assert_ne!(next.next.turn_id, "t0");
+            assert_ne!(next.next.turn_id, "b");
+            if fresh {
+                assert_eq!(next.next.turn_id, "c");
+            }
+            hub.take_turn(&session, "b", Some(next.next.clone()));
+            let mut ids = std::collections::HashSet::from(["94".to_string()]);
+            if fresh {
+                ids.insert("95".into());
+            }
+            assert_eq!(
+                session.steer_now.lock().unwrap().adopted_steer.clone(),
+                Some((next.next.turn_id, ids))
+            );
+            assert!(!unclaimed.contains_key("94"));
+        }
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[tokio::test]
+async fn a_recovered_stop_keeps_a_crossing_wire_after_the_carry_id_is_durable() {
+    for stage in 0..=2 {
+        let mut log = hosted_log_of(0, 0);
+        log.push("in","response",json!({"id":0,"result":{"stopReason":"end_turn","_meta":{"claude":{"carried":{"seq":3,"promptIds":["next"]}}}}}),true);
+        for n in 0..=2 {
+            if n == stage {
+                log.push(
+                    "mux",
+                    "user_message",
+                    json!({"turnId":"t0","promptId":"slow","text":"oops","steer":true}),
+                    false,
+                );
+                log.push("out","session/prompt",json!({"id":99,"method":"session/prompt","params":{"sessionId":"own","_meta":{"steer":true,"promptId":"slow"}}}),true);
+            }
+            if n == 0 {
+                log.push(
+                    "mux",
+                    "turn_result",
+                    json!({"turnId":"t0","carriedTo":{"turnId":"b","promptId":"next","seq":3}}),
+                    false,
+                );
+            } else if n == 1 {
+                log.push("mux","turn_started",json!({"turnId":"b","promptId":"next","carried":{"fromTurnId":"t0","promptIds":["next"]}}),false);
+            }
+        }
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        for _ in 0..2 {
+            let work = hub.recovery_work(&session, "inc", u64::MAX);
+            assert_eq!(
+                work.steer_prompts.get("99").map(String::as_str),
+                Some("slow"),
+                "stage {stage}"
+            );
         }
         hub.shutdown_all().await;
         let _ = std::fs::remove_dir_all(&root);

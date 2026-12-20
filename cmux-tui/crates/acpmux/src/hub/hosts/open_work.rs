@@ -66,6 +66,10 @@ pub(in crate::hub) struct OpenWork {
     future_prompts: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     early_writes: Vec<EarlyWrite>,
+    /// A native response moved Claude to the successor. Outbound requests
+    /// after it use the new wire, even when labelled for an older owner.
+    #[serde(default)]
+    after_carry: bool,
     /// The `session/prompt` request id written to this host for that turn,
     /// and its answer when it is already logged.
     pub(super) prompt_request: Option<Value>,
@@ -174,6 +178,7 @@ struct EarlyWrite {
     id: Value,
     prompt: String,
     owner: String,
+    after_carry: bool,
     extension: bool,
     answer: Option<Value>,
 }
@@ -186,6 +191,7 @@ impl OpenWork {
     }
 
     pub(super) fn promote_steers(&mut self, owner: &str) {
+        self.after_carry = false;
         self.future_prompts.clear();
         for write in std::mem::take(&mut self.early_writes).into_iter().filter(|w| w.owner == owner)
         {
@@ -211,20 +217,17 @@ impl OpenWork {
         if self.early_writes.is_empty() {
             return;
         }
-        let Some((started, _, ..)) = self.turn.as_ref() else { return };
-        let mut candidates = std::collections::HashSet::new();
-        if self
-            .prompt_response
+        let Some((started, ..)) = self.turn.as_ref() else { return };
+        let mut candidates: std::collections::HashSet<_> = self
+            .early_writes
             .iter()
-            .chain(self.steers.iter().filter_map(|(_, answer)| answer.as_ref()))
-            .any(|answer| crate::hub::carried_turn::carried(&response_result(answer)).is_some())
-        {
-            candidates.extend(
-                self.early_writes.iter().map(|w| w.owner.clone()).filter(|s| !s.is_empty()),
-            );
+            .filter(|w| w.after_carry && !w.owner.is_empty())
+            .map(|w| w.owner.clone())
+            .collect();
+        if !candidates.is_empty() {
             // Only this narrow publication gap requires an older ID
             // lookup. Ordinary adoptions still use just the checkpoint.
-            let result = hub.store.scan_back(
+            let result = hub.store.scan_back_indexed(
                 &session.id,
                 0,
                 *started,
@@ -243,8 +246,12 @@ impl OpenWork {
                 candidates.clear();
             }
         }
-        for write in std::mem::take(&mut self.early_writes) {
-            if candidates.contains(&write.owner) {
+        // Identity and delivery are independent. Recover a known new ID
+        // or allocate one, keeping *all* post-answer requests together.
+        let successor = candidates.into_iter().next().unwrap_or_default();
+        for mut write in std::mem::take(&mut self.early_writes) {
+            if write.after_carry {
+                write.owner.clone_from(&successor);
                 self.early_writes.push(write);
             } else {
                 self.adopt_write(write);
@@ -271,13 +278,22 @@ impl OpenWork {
                 next.private_steers.insert(prompt.clone(), *receipt);
             }
         }
-        Some((owner, next))
+        let id = if owner.is_empty() { uuid::Uuid::now_v7().to_string() } else { owner };
+        Some((id, next))
     }
 
     pub(super) fn ended_steers(&mut self) {
         let to = self.carry_next.as_ref().and_then(|(_, n, _)| n["turnId"].as_str());
         self.future_prompts.retain(|_, t| Some(t.as_str()) == to);
-        self.early_writes.retain(|w| Some(w.owner.as_str()) == to);
+        self.after_carry = false;
+        self.early_writes.retain_mut(|w| {
+            if w.after_carry
+                && let Some(actual) = to
+            {
+                w.owner = actual.to_owned();
+            }
+            Some(w.owner.as_str()) == to
+        });
     }
 
     /// Older daemons also recorded the parent turn for a client
@@ -305,10 +321,14 @@ impl OpenWork {
             let prompt = e.msg.pointer("/params/_meta/promptId").and_then(Value::as_str);
             if let (Some(id), Some(prompt)) = (&id, prompt) {
                 self.pending_steer(id, prompt, !extension);
-                if let Some(owner) = self.future_prompts.remove(prompt) {
+                let named = self.future_prompts.remove(prompt);
+                let published =
+                    self.carry_next.as_ref().and_then(|(_, next, _)| next["turnId"].as_str());
+                if named.is_some() || published.is_some() || self.after_carry {
                     self.early_writes.push(EarlyWrite {
                         id: id.clone(),
-                        owner,
+                        owner: published.map(str::to_owned).or(named).unwrap_or_default(),
+                        after_carry: self.after_carry,
                         prompt: prompt.into(),
                         extension,
                         answer: None,
@@ -349,6 +369,16 @@ impl OpenWork {
     }
 
     pub(super) fn late_answer(&mut self, id: Option<&Value>, message: &Value) {
+        if message.pointer("/result/_meta/claude/carried/seq").and_then(Value::as_u64).is_some()
+            && self.turn.is_some()
+            && id.is_some_and(|id| {
+                self.prompt_request.as_ref() == Some(id)
+                    || self.steers.iter().any(|(i, _)| i == id)
+                    || self.early_writes.iter().any(|w| &w.id == id)
+            })
+        {
+            self.after_carry = true;
+        }
         if self.late_steers.is_empty() {
             return;
         }
@@ -397,6 +427,7 @@ impl OpenWork {
     }
 
     pub(super) fn reset_steers(&mut self) {
+        self.after_carry = false;
         self.early_writes.clear();
         self.future_prompts.clear();
         self.late_steers.clear();
