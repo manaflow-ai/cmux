@@ -376,7 +376,7 @@ pub enum Command {
         /// The link, an id, `HOST/NAME`, a name, a spoken handle, a bead id, or `@` for this session.
         query: String,
     },
-    /// List the agents in a cmux workspace or find the agent in a tab.
+    /// Find chats in a workspace or tab by harness, model and turn status.
     Who(crate::cli::who::WhoArgs),
     /// Who else works on these files: the other live and recent sessions, here and on peers, that
     /// read or edited them, share this worktree or branch, or work on the same topic. With no

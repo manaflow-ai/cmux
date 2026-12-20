@@ -20,19 +20,49 @@ pub(crate) struct Session {
     pub host: Option<String>,
     pub host_name: Option<String>,
     pub state: String,
+    pub details: Details,
     pub workspace_id: Option<String>,
     pub tab_id: Option<String>,
+}
+
+/// Only daemon summaries may supply these fields. Never copy an error, prompt,
+/// or arbitrary metadata from an app tab into a roster.
+#[derive(Clone, Debug, Default, Serialize)]
+pub(crate) struct Details {
+    /// Resolve local summaries only after the workspace and tab filters.
+    #[serde(skip)]
+    pub local_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lane_state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lane_since: Option<u64>,
+    /// End of the failed chat turn, independent of work in a child session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_turn_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Row {
     pub session: Option<String>,
+    /// A terminal hook or an older app can bind the harness-native ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acp_session: Option<String>,
     pub name: Option<String>,
     pub title: Option<String>,
     pub harness: Option<String>,
     pub host: Option<String>,
     pub host_name: Option<String>,
     pub state: &'static str,
+    #[serde(flatten)]
+    pub details: Details,
     pub tab_id: Option<String>,
     pub pane_id: Option<String>,
     pub agent_link: Option<String>,
@@ -159,10 +189,14 @@ fn row(tab: Option<&Value>, known: Option<&Session>, source: &'static str) -> Ro
             .or_else(|| tab.and_then(|t| text(t, "name")).map(str::to_owned)),
         title: known.and_then(|s| s.title.clone()),
         agent_link: family.zip(link_id).and_then(|(h, id)| agent_link(h, id)),
+        acp_session: known
+            .filter(|s| Some(s.session.as_str()) != session.as_deref())
+            .map(|s| s.session.clone()),
         session,
         harness,
         host: field("host").or_else(|| known.and_then(|s| s.host.clone())),
         host_name: field("host_name").or_else(|| known.and_then(|s| s.host_name.clone())),
+        details: known.map(|s| s.details.clone()).unwrap_or_default(),
         state: state(
             known
                 .map(|s| s.state.as_str())
@@ -223,11 +257,13 @@ fn rows(
     include_tab: impl Fn(&Value) -> bool,
     include_env: impl Fn(&Session) -> bool,
 ) -> Vec<Row> {
-    let mut known = HashMap::new();
+    // A move keeps the same ID on both hosts. Keep all candidates until
+    // the tab tells us which host it follows, including for native IDs.
+    let mut known: HashMap<&str, Vec<&Session>> = HashMap::new();
     for session in sessions {
-        known.entry(session.session.as_str()).or_insert(session);
+        known.entry(&session.session).or_default().push(session);
         if let Some(id) = session.agent_session_id.as_deref() {
-            known.entry(id).or_insert(session);
+            known.entry(id).or_default().push(session);
         }
     }
 
@@ -243,7 +279,23 @@ fn rows(
                 bound.insert(id);
             }
             if include_tab(tab) {
-                out.push(row(Some(tab), session.and_then(|id| known.get(id).copied()), "tab"));
+                let binding = agent(tab);
+                let host_matches = |s: &Session, key| {
+                    text(binding, key).is_some_and(|host| {
+                        s.host_name.as_deref() == Some(host) || s.host.as_deref() == Some(host)
+                    })
+                };
+                let matched = session.and_then(|id| {
+                    known.get(id)?.iter().copied().min_by_key(|s| {
+                        (
+                            !host_matches(s, "host_name"),
+                            !host_matches(s, "host"),
+                            matches!(state(&s.state), "ended" | "unknown"),
+                            s.session != id,
+                        )
+                    })
+                });
+                out.push(row(Some(tab), matched, "tab"));
             }
         } else if kind == Some("terminal") {
             // The shell's surface may name the terminal rather than its tab.

@@ -98,3 +98,107 @@ async fn resolve_tab_link_reports_an_empty_tab() {
     assert_eq!(reply["sessions"], json!([]));
     assert_eq!(reply["message"], "no agent in this tab");
 }
+
+#[tokio::test]
+async fn workspace_roster_distinguishes_failed_turn_from_idle_process() {
+    let hub = hub();
+    let meta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "chat", "name": "chat",
+        "cwd": std::env::temp_dir(), "harness": "fake", "agentSessionId": "native",
+        "status": "idle", "modelRequest": "gemini-test", "createdAt": 1, "updatedAt": 1000,
+        "lastTurn": {"status": "failed", "endedAt": 1000,
+            "errorText": "Individual quota reached. Private detail. Resets in 1h2m3s."}
+    }))
+    .unwrap();
+    let session = hub.make_session(meta);
+    hub.sessions.lock().unwrap().insert(session.id.clone(), session);
+    let tabs = json!([{"id": TAB, "content_kind": "conversation",
+        "agent": {"session": "native", "harness": "fake"}}]);
+    for request in
+        [json!({"workspace": WORKSPACE, "tabs": tabs}), json!({"link": TAB, "tabs": tabs})]
+    {
+        let reply = hub.workspace_roster(&request).unwrap();
+        let row = &reply["sessions"][0];
+        assert_eq!(row["state"], "idle");
+        assert_eq!(row["status"], "idle");
+        assert_eq!(row["model"], "gemini-test");
+        assert_eq!(row["lane_state"], "failed");
+        assert_eq!(row["failure"], "quota");
+        assert_eq!(row["lane_since"], 1000);
+        assert_eq!(row["resets_at"], 3_724_000);
+        assert!(!reply.to_string().contains("Private detail"));
+    }
+}
+
+#[test]
+fn workspace_roster_shows_only_current_peer_state() {
+    let mut peer = json!({
+        "sessionId": "peer/chat", "peer": "peer", "workspaceId": WORKSPACE,
+        "status": "ready", "model": "gemini-test",
+        "lane": {"state": "idle", "since": 3000, "error": "Individual quota reached"}
+    });
+    let snapshot = |peer: &Value| {
+        serde_json::to_value(roster::join(WORKSPACE, None, &[], &[remote(peer).unwrap()])).unwrap()
+    };
+    let rows = snapshot(&peer);
+    assert_eq!(rows[0]["model"], "gemini-test");
+    assert_eq!(rows[0]["lane_state"], "idle");
+    assert!(rows[0].get("failure").is_none());
+    peer["stale"] = json!(true);
+    let rows = snapshot(&peer);
+    assert_eq!(rows[0]["state"], "unknown");
+    assert!(rows[0].get("lane_state").is_none());
+    assert!(rows[0].get("model").is_none());
+}
+
+#[test]
+fn working_lane_does_not_hide_a_settled_quota_failure_or_shift_its_reset() {
+    let row = json!({
+        "status": "ready", "turn": null, "queued": 0, "pendingPermissions": 0,
+        "retry": null, "starting": false, "bgTasksRunning": 0,
+        "lane": {"state":"working", "since":90000, "error":null},
+        "lastTurn": {"status":"failed", "endedAt":1000,
+            "errorText":"Individual quota reached. Resets in 1h2m3s."}
+    });
+    let fields = serde_json::to_value(details(&row)).unwrap();
+    assert_eq!(fields["lane_state"], "working");
+    assert_eq!(fields["lane_since"], 90000);
+    assert_eq!(fields["failed_turn_at"], 1000);
+    assert_eq!(fields["failure"], "quota");
+    assert_eq!(fields["resets_at"], 3_724_000);
+    for (key, value) in [
+        ("status", json!("running")),
+        ("turn", json!({"startedAt": 2000})),
+        ("queued", json!(1)),
+        ("pendingPermissions", json!(1)),
+        ("retry", json!({})),
+        ("retryDeciding", json!(true)),
+        ("starting", json!(true)),
+        ("capacityWait", json!({})),
+        ("bgTasksRunning", json!(1)),
+        ("subsessionsWaiting", json!(1)),
+        ("lastTurn", json!({"status":"failed","endedAt":1000,"recoveredAt":2000})),
+    ] {
+        let mut busy = row.clone();
+        busy[key] = value;
+        let fields = serde_json::to_value(details(&busy)).unwrap();
+        assert!(fields.get("failed_turn_at").is_none(), "{key}");
+        assert!(fields.get("failure").is_none(), "{key}");
+    }
+}
+
+#[test]
+fn workspace_roster_uses_lane_error_when_turn_error_is_unavailable() {
+    let mut row = json!({
+        "status": "ready", "turn": null, "queued": 0, "pendingPermissions": 0,
+        "lane": {"state":"failed", "since":90000,
+            "error":"Individual quota reached. Resets in 1h2m3s."},
+        "lastTurn": {"status":"failed", "endedAt":1000}
+    });
+    for text in [Value::Null, json!({"detail":"private"})] {
+        row["lastTurn"] = json!({"status":"failed", "endedAt":1000, "errorText":text});
+        let fields = details(&row);
+        assert_eq!(fields.failure, Some("quota"));
+        assert_eq!(fields.resets_at, Some(3_724_000));
+    }
+}

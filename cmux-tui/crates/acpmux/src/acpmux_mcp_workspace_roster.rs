@@ -14,7 +14,7 @@ pub(super) const NAME: &str = "workspace_roster";
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "List agents and empty chats in your workspace or another (workspace ID or link), or resolve one tab ID or link. Up to 12 rows and 6000 characters. Set detail for all.",
+        "description": "Find agent chats and empty tabs by workspace ID or link (default: yours), or resolve a tab ID or link. Shows harness, model, process status, lane_state, failure category and quota reset time (resets_at in Unix ms) when known. Up to 12 rows and 6000 characters. Set detail for all.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -65,7 +65,7 @@ fn bound(answer: &mut Value) {
     let mut cuts = Vec::new();
     for row in rows {
         let mut clipped = 0usize;
-        for key in ["name", "title", "host_name"] {
+        for key in ["name", "title", "host_name", "model"] {
             if let Some(field) = row.get_mut(key)
                 && let Some(s) = field.as_str()
                 && s.chars().nth(120).is_some()

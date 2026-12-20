@@ -35,6 +35,7 @@ pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &[
     "notices",
     "resolve",
     "find",
+    "who",
     "who-else",
     "whoelse",
     "overlap",

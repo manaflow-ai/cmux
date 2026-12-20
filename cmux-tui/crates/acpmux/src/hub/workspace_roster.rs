@@ -2,8 +2,71 @@
 //! A disconnected peer should never delay discovery of an open chat.
 use super::{Hub, app_exit, host_label};
 use crate::rpc::RpcError;
-use crate::workspace_roster::{self as roster, Session};
+use crate::workspace_roster::{self as roster, Details, Session};
 use serde_json::{Value, json};
+
+/// A child session can keep the lane working after the parent hit quota.
+/// Count only a settled failure. A running or scheduled retry supersedes it.
+fn failed_turn_at(row: &Value) -> Option<u64> {
+    let last = &row["lastTurn"];
+    if !matches!(row["status"].as_str(), Some("ready" | "idle"))
+        || !matches!(row.get("turn"), Some(Value::Null))
+        || row["queued"] != 0
+        || row["pendingPermissions"] != 0
+        || !row["retry"].is_null()
+        || row["retryDeciding"] == true
+        || !row["capacityWait"].is_null()
+        || row["starting"] == true
+        || row["bgTasksRunning"].as_u64().unwrap_or(0) > 0
+        || row["subsessionsWaiting"].as_u64().unwrap_or(0) > 0
+        || last["recoveredAt"].is_u64()
+        || super::stalled_turn::shown_last_status(row) != Some("failed")
+    {
+        return None;
+    }
+    last["endedAt"].as_u64()
+}
+
+/// Use the same failure and recovery decisions as `ls`. Keep process
+/// status separate: a ready process can still have a failed turn.
+fn details(row: &Value) -> Details {
+    if row["stale"] == true {
+        return Details::default();
+    }
+    let lane = &row["lane"];
+    let lane_since = lane["since"].as_u64();
+    let mut details = Details {
+        model: row["model"].as_str().map(str::to_owned),
+        status: row["status"].as_str().map(str::to_owned),
+        lane_state: lane["state"].as_str().map(str::to_owned),
+        lane_since,
+        failed_turn_at: failed_turn_at(row),
+        ..Details::default()
+    };
+    let error = details
+        .failed_turn_at
+        .and_then(|_| row.pointer("/lastTurn/errorText")?.as_str())
+        .or_else(|| match details.lane_state.as_deref() {
+            Some("failed") => lane.get("error")?.as_str(),
+            _ => None,
+        });
+    if let Some(error) = error {
+        use crate::usage_limit::{AccountLimitKind, account_limit};
+        let cause = match account_limit(error).map(|limit| limit.kind) {
+            Some(AccountLimitKind::UsageLimit) => "quota",
+            Some(AccountLimitKind::Disabled) => "account_disabled",
+            None => super::pause_state::cause(error),
+        };
+        details.failure = Some(cause);
+        if matches!(cause, "quota" | "rate_limit" | "capacity") {
+            details.resets_at = details
+                .failed_turn_at
+                .or(lane_since)
+                .and_then(|at| super::auto_resume::reset_hint::reset_at(error, None, at));
+        }
+    }
+    details
+}
 
 fn remote(row: &Value) -> Option<Session> {
     let field = |key: &str| row.get(key)?.as_str().map(str::to_owned);
@@ -24,6 +87,7 @@ fn remote(row: &Value) -> Option<Session> {
         family: field("family"),
         host_name: peer.clone(),
         host: peer,
+        details: details(row),
         state: if row["stale"] == true {
             "unknown".into()
         } else {
@@ -76,6 +140,7 @@ impl Hub {
                 host: Some(host_label().to_owned()),
                 host_name: Some(host_label().to_owned()),
                 state: app_exit::row_status(&s, m.status),
+                details: Details { local_id: Some(m.id.clone()), ..Details::default() },
                 workspace_id: m
                     .session_env
                     .get("CMUX_WORKSPACE_ID")
@@ -96,6 +161,16 @@ impl Hub {
         sessions
     }
 
+    fn roster_details(&self, rows: &mut [roster::Row]) {
+        for row in rows {
+            let Some(id) = row.details.local_id.take() else { continue };
+            let session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned();
+            if let Some(s) = session {
+                row.details = details(&self.session_list_summary(&s));
+            }
+        }
+    }
+
     pub(crate) fn workspace_roster(&self, params: &Value) -> Result<Value, RpcError> {
         let tabs = params
             .get("tabs")
@@ -105,7 +180,8 @@ impl Hub {
             (Some(Value::String(workspace)), None) => {
                 let ws = roster::workspace_id(workspace).map_err(RpcError::invalid_params)?;
                 let key = params.get("workspace_key").and_then(Value::as_str);
-                let rows = roster::join(ws, key, tabs, &self.roster_sessions(tabs));
+                let mut rows = roster::join(ws, key, tabs, &self.roster_sessions(tabs));
+                self.roster_details(&mut rows);
                 Ok(json!({"workspace":ws,"sessions":rows}))
             }
             (None, Some(Value::String(link))) => {
@@ -113,7 +189,10 @@ impl Hub {
                 let row = roster::resolve_tab(id, tabs, &self.roster_sessions(tabs))
                     .map_err(RpcError::invalid_params)?;
                 Ok(match row {
-                    Some(row) => json!({"tab_id":id,"sessions":[row]}),
+                    Some(mut row) => {
+                        self.roster_details(std::slice::from_mut(&mut row));
+                        json!({"tab_id":id,"sessions":[row]})
+                    }
                     None => json!({"tab_id":id,"sessions":[],"message":"no agent in this tab"}),
                 })
             }

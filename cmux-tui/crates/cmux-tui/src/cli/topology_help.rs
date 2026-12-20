@@ -52,6 +52,9 @@ USAGE
   cmux workspace group <group> add --workspace <selector> [--index <n>]
   cmux workspace group remove --workspace <selector>
 
+To find chats in a workspace, use `cmux who --workspace <id-or-link>`.
+Add --failed for failed turns or --model <prefix> to find a model family.
+
 create --worktree <name> makes a git worktree of the repository --repo is in
 (default: the current folder) on a new branch cmux/<name>, in
 ~/.cmux/worktrees/<project>/<name>, and a workspace named <name> whose

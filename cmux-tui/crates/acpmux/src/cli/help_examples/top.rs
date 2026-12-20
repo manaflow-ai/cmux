@@ -196,6 +196,10 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[
             ("List the agents in this workspace", "acpmux who --workspace current"),
             (
+                "Find failed Gemini chats in this workspace",
+                "acpmux who --harness antigravity --model gemini --failed",
+            ),
+            (
                 "Read a workspace roster as JSON",
                 "acpmux who --workspace cmux://workspace/ws_0123456789abcdef0123456789abcdef --json",
             ),
