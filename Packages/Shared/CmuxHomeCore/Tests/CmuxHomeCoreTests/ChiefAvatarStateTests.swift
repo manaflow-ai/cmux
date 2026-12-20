@@ -135,6 +135,33 @@ import Testing
         }
     }
 
+    @Test func aDoneRunCanStillSettleAfterItsRowFetchOrAnotherTerminalUpdate() {
+        for terminal in ["failed", "cancelled", "rows"] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            activity(store, "Writing the reply")
+            let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "first",
+                                      isTalk: true, seq: 0, text: "Checking.", isFinal: true)
+            store.handle(.live(.delta(delta)))
+            var update = HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "running")
+            update.talkRows = [.init(id: "first", place: 1, revision: 1, text: "Checking.")]
+            store.handle(.live(.run(update)))
+            activity(store, "Writing the reply")
+            update.talkRows = []
+            update.status = "done"
+            store.handle(.live(.run(update)))
+            #expect(store.liveRun(in: conv)?.text == "Checking.")
+            if terminal == "rows" {
+                let row = HomeLiveRunSnapshot.Step(step: "last", isTalk: true, seq: 0, text: "NO_REPLY", place: 4)
+                store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [row])))
+            } else {
+                update.status = terminal
+                store.handle(.live(.run(update)))
+            }
+            #expect(store.liveRun(in: conv) == nil)
+        }
+    }
+
     @Test func modelLinesAreNotTools() {
         for line in HomeLiveActivity.modelLines {
             #expect(!HomeLiveActivity(line: line, since: .distantPast).isTool)

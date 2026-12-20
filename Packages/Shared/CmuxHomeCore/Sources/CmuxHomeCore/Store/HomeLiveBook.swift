@@ -155,7 +155,7 @@ struct HomeLiveBook {
             // not come yet (a Chief writes open rows too). Its row is its text so far; it stays open:
             // a seq-0 frame replaces it, a later frame asks for the snapshot (cx-kdm25).
             let key = Key(conversation: conversation, author: author, run: run)
-            guard !ended.contains(key), var live = runs[key] else { return .ignored }
+            guard var live = runs[key] else { return .ignored }
             var changed = false
             for row in rows where row.isTalk {
                 // A reconnect can miss an append while still holding
@@ -169,6 +169,9 @@ struct HomeLiveBook {
                         changed = true
                     }
                 }
+                // A read issued at reconnect can finish after done.
+                // It may settle a silent turn, never redraw the bubble.
+                if live.awaitingReply { continue }
                 // A step this client holds takes its place from its row (cx-5ylym).
                 if var held = live.steps[row.step] {
                     if let place = row.place, held.place != place { held.place = place; live.steps[row.step] = held; changed = true }
@@ -180,6 +183,11 @@ struct HomeLiveBook {
                 changed = true
             }
             guard changed else { return .ignored }
+            if live.awaitingReply {
+                if live.lastTalkRow?.silent == true { return end(key) ? .changed : .ignored }
+                runs[key] = live
+                return .ignored
+            }
             runs[key] = live
             return .changed
         case .run(let change):
@@ -188,7 +196,12 @@ struct HomeLiveBook {
             // Bind it while the bubble is waiting, never after removal.
             if ended.contains(key), runs[key] == nil { return .ignored }
             if let turn = change.turn { turns[key] = turn }
-            guard !ended.contains(key) else { return .ignored }
+            if runs[key]?.awaitingReply == true {
+                if change.status == "failed" || change.status == "cancelled" {
+                    return end(key) ? .changed : .ignored
+                }
+                return .ignored
+            }
             if !change.talkRows.isEmpty {
                 var run = runs[key] ?? newRun()
                 for row in change.talkRows { run.observe(row) }
