@@ -237,3 +237,31 @@ impl Iterator for Parser {
         self.internal_events.pop_front()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn zero_byte_read_returns_unexpected_eof() {
+        let (reader, writer) = UnixStream::pair().expect("unix stream pair");
+        reader.set_nonblocking(true).expect("set nonblocking");
+        drop(writer);
+
+        #[cfg(feature = "libc")]
+        let input_fd = {
+            use std::os::unix::io::IntoRawFd;
+            FileDesc::new(reader.into_raw_fd(), true)
+        };
+        #[cfg(not(feature = "libc"))]
+        let input_fd = FileDesc::Owned(reader.into());
+
+        let mut source =
+            UnixInternalEventSource::from_file_descriptor(input_fd).expect("event source");
+        let error = source
+            .try_read(Some(Duration::from_secs(1)))
+            .expect_err("closed input must return an error");
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+}

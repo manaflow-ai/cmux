@@ -43,7 +43,9 @@ const CHILD_TEST: &str = "reader_child_entry_point";
 const READER_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Verdicts the child can report.
-const READER_REPORTED_ERROR: &str = "reported-error";
+const READER_REPORTED_EOF: &str = "reported-eof";
+const READER_REPORTED_EIO: &str = "reported-eio";
+const READER_REPORTED_OTHER_ERROR: &str = "reported-other-error";
 const READER_DELIVERED_EVENT: &str = "delivered-event";
 /// The reader never returned. The pty was hung up, so this is the bug.
 const READER_SPUN: &str = "spun";
@@ -57,11 +59,10 @@ fn a_hung_up_tty_is_reported_instead_of_read_again() {
         return;
     }
     let verdict = run_reader(true, |_| {});
-    assert_eq!(
-        verdict,
-        READER_REPORTED_ERROR,
+    assert!(
+        verdict == READER_REPORTED_EOF || verdict == READER_REPORTED_EIO,
         "{}",
-        explain(&verdict, "a hung-up terminal must be reported as an error")
+        explain(&verdict, "a hung-up terminal must report EOF or EIO")
     );
 }
 
@@ -87,11 +88,13 @@ fn a_live_tty_still_delivers_events() {
 /// Turns a verdict into the reason it is the wrong one, or an empty string when
 /// it is the one the scenario asked for.
 fn explain(verdict: &str, wanted: &str) -> String {
-    match verdict {
-        READER_REPORTED_ERROR | READER_DELIVERED_EVENT => format!(
+    if matches!(verdict, READER_REPORTED_EOF | READER_REPORTED_EIO | READER_DELIVERED_EVENT) {
+        return format!(
             "the reader reported {verdict:?}, but {wanted}; the tests disagree about what a \
              correct reader does, so neither result means anything"
-        ),
+        );
+    }
+    match verdict {
         READER_SPUN => format!(
             "the reader never returned within {READER_DEADLINE:?} even though its terminal hung \
              up: it re-read the terminal instead of reporting the end of input"
@@ -100,6 +103,9 @@ fn explain(verdict: &str, wanted: &str) -> String {
             "the reader never returned, but a raw read of the same terminal still showed it \
             open, so this run never exercised {wanted}"
         ),
+        other if other.starts_with(READER_REPORTED_OTHER_ERROR) => {
+            format!("the reader reported an unexpected error {other:?}, but {wanted}")
+        }
         other => format!("the reader reported an unknown verdict {other:?}"),
     }
 }
@@ -196,8 +202,18 @@ fn await_exit(child: &mut Child) -> std::process::ExitStatus {
     }
 }
 
+fn classify_reader_error(error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::UnexpectedEof {
+        READER_REPORTED_EOF.to_string()
+    } else if error.raw_os_error() == Some(libc::EIO) {
+        READER_REPORTED_EIO.to_string()
+    } else {
+        format!("{READER_REPORTED_OTHER_ERROR}: {error}")
+    }
+}
+
 /// The reader half: read the terminal the way the interactive client does, and record
-/// whether the poll reported an error, delivered an event, or never returned at all.
+/// whether the poll reported EOF, EIO, another error, delivered an event, or never returned.
 fn reader_child() -> ! {
     let directory = PathBuf::from(std::env::var_os(CHILD_DIR_ENV).expect("child directory"));
     let ready_path = directory.join("ready");
@@ -210,11 +226,11 @@ fn reader_child() -> ! {
     std::thread::spawn(move || {
         let deadline = Instant::now() + READER_DEADLINE;
         let mut announced = false;
-        let mut verdict = READER_SPUN;
+        let mut verdict = READER_SPUN.to_string();
         while Instant::now() < deadline {
             match crossterm::event::poll(Duration::from_millis(100)) {
-                Err(_) => {
-                    verdict = READER_REPORTED_ERROR;
+                Err(error) => {
+                    verdict = classify_reader_error(&error);
                     break;
                 }
                 Ok(ready) => {
@@ -227,8 +243,8 @@ fn reader_child() -> ! {
                     }
                     if ready {
                         verdict = match crossterm::event::read() {
-                            Err(_) => READER_REPORTED_ERROR,
-                            Ok(_) => READER_DELIVERED_EVENT,
+                            Err(error) => classify_reader_error(&error),
+                            Ok(_) => READER_DELIVERED_EVENT.to_string(),
                         };
                         break;
                     }
@@ -244,9 +260,9 @@ fn reader_child() -> ! {
         // really did hang up, so a run that never closed it cannot be mistaken for the bug.
         Err(_) => {
             if terminal_ended() {
-                READER_SPUN
+                READER_SPUN.to_string()
             } else {
-                READER_NEVER_HUNG_UP
+                READER_NEVER_HUNG_UP.to_string()
             }
         }
     };

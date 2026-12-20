@@ -22,6 +22,7 @@ stopped responding to `SIGTERM`.
 The cmux patch returns `UnexpectedEof` for a read of zero bytes and propagates
 every other read error, so the caller learns the terminal is gone. It carries
 only the classification, not wording, so the client can localize the reason.
-Regression coverage: `cmux-tui/crates/cmux-tui/tests/dead_tty_input.rs`. Remove
-this part of the patch when the Crossterm version used by cmux reports end of
-input.
+Regression coverage: `cmux-tui/crates/cmux-tui/tests/dead_tty_input.rs` and the
+`zero_byte_read_returns_unexpected_eof` unit test in
+`cmux-tui/vendor/crossterm/src/event/source/unix/mio.rs`. Remove this part of
+the patch when the Crossterm version used by cmux reports end of input.
