@@ -597,16 +597,38 @@ pub fn error_head(error: &str) -> &str {
     error.split("; its agent process").next().unwrap_or(error)
 }
 
-/// Keep the actual cause from the terminal event, without process
-/// details or the full in-progress transcript.
+/// Terminal diagnostics can include an entire event or the process log.
+/// Only project known causes and a numeric wait into a Home reply.
 pub(crate) fn recovery_notice(error: &str) -> String {
-    let reason: String = error_head(error)
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .take(400)
-        .collect();
+    let error = error_head(error).trim();
+    let lower = error.to_ascii_lowercase();
+    let reason = match error {
+        "Pi retried the request but returned no answer."
+        | "Pi finished without an answer after using a tool." => error.to_owned(),
+        "the turn stopped early (max_tokens)" => "Pi reached its output limit.".to_owned(),
+        "the turn stopped early (max_turn_requests)" => "Pi reached its request limit.".to_owned(),
+        "the turn stopped early (refusal)" => "The model declined the request.".to_owned(),
+        _ if lower.contains("quota exhausted") => {
+            let wait = lower
+                .split_once("quota exhausted, reset in ")
+                .and_then(|(_, wait)| {
+                    let mut words = wait.split_whitespace();
+                    let n: u32 = words.next()?.parse().ok()?;
+                    let unit = words.next()?.trim_end_matches(['.', ',']);
+                    matches!(
+                        unit,
+                        "minute" | "minutes" | "hour" | "hours" | "second" | "seconds"
+                    )
+                    .then(|| format!(", reset in {n} {unit}"))
+                })
+                .unwrap_or_default();
+            format!("Pi reported quota exhausted{wait}.")
+        }
+        _ if lower.contains("rate limit") || lower.contains("http 429") => {
+            "Pi reached its rate limit.".to_owned()
+        }
+        _ => "Pi stopped before it could finish the reply.".to_owned(),
+    };
     format!("{reason} Check any work already done before retrying.")
 }
 

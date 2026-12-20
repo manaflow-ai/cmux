@@ -94,6 +94,66 @@ fn a_pi_send_flushed_while_the_orphan_is_busy_keeps_the_later_answer() {
     assert_eq!(sends[1].1, "Published ticket 216");
 }
 
+#[test]
+fn a_pi_error_after_a_sent_progress_post_reaches_the_person() {
+    let h = pi_post_send(true, "error");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert!(posts[0].1.contains("quota exhausted"), "{posts:?}");
+}
+
+#[test]
+fn a_pi_result_after_a_token_cut_cannot_execute_the_tool_twice() {
+    let h = pi_post_send(true, "tokens");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert!(posts[0].1.contains("output limit"), "{posts:?}");
+}
+
+#[test]
+fn a_pi_result_keeps_provider_details_out_of_home() {
+    let h = pi_post_send(false, "internal");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert!(
+        posts[0].1.contains("Check any work already done"),
+        "{posts:?}"
+    );
+    assert!(!posts[0].1.contains("private payload"), "{posts:?}");
+}
+
+#[test]
+fn a_pi_result_ready_before_home_respects_offline_retraction() {
+    let h = pi_post_send(true, "early_retracted");
+    assert!(h.owner.lock().unwrap().sends().is_empty());
+}
+
+#[test]
+fn a_pi_threaded_progress_post_cannot_hide_an_already_completed_answer() {
+    let h = pi_post_send(true, "threaded");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    assert_eq!(posts[0].1, "Looking now");
+    assert_eq!(posts[1].1, "Published ticket 216");
+}
+
+#[test]
+fn a_pi_threaded_progress_post_cannot_consume_a_refused_answer() {
+    let h = pi_post_send(true, "threaded_refused");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 3, "{posts:?}");
+    assert_eq!(posts[2].1, "Published ticket 216");
+    assert_eq!(h.owner.lock().unwrap().messages.len(), 3, "{posts:?}");
+}
+
+#[test]
+fn a_pi_post_from_an_older_turn_cannot_release_the_current_turn() {
+    let h = pi_post_send(true, "unrelated");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    assert_eq!(posts[1].1, "Published ticket 216");
+}
+
 fn pi_tool_recovery(sent: bool) -> Harness {
     pi_post_send(sent, "same")
 }
@@ -107,23 +167,34 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         let file = StateFile::new(&home.join("host.json")).attach(open_chat(&home.join("chat")));
         let mut state = file.load();
         assert_eq!(state.turn.as_ref().unwrap().answers, ["msg_1"]);
-        if route == "queued" {
+        if matches!(route, "queued" | "unrelated") || route.starts_with("threaded") {
             let id = format!(
                 "send-{}-{}-0000000000000001",
                 state.conversation.as_ref().unwrap(),
-                state.turn.as_ref().unwrap().key
+                if route == "unrelated" {
+                    "old-turn"
+                } else {
+                    &state.turn.as_ref().unwrap().key
+                }
             );
-            state.outbox.push(serde_json::from_value(json!({
-                "conversation":state.conversation, "idempotency_key":id,
-                "op":{"kind":"message.send","client_msg_id":id,"parts":[{"type":"text","text":"Looking now"}]}
-            })).unwrap());
+            let mut op = json!({"kind":"message.send","client_msg_id":id,"parts":[{"type":"text","text":"Looking now"}]});
+            if route.starts_with("threaded") {
+                op["reply_to"] = json!({"message_id":"msg_1","part_index":0});
+                op["thread_root"] = json!("msg_1");
+            }
+            state.outbox.push(
+                serde_json::from_value(json!({
+                    "conversation":state.conversation, "idempotency_key":id,"op":op
+                }))
+                .unwrap(),
+            );
         } else {
             state
                 .turn
                 .as_mut()
                 .unwrap()
                 .sent_progress
-                .push("msg_1".into());
+                .insert("msg_1".into(), 1);
             state.awaiting.clear();
         }
         assert!(state.open_answers.is_empty());
@@ -144,17 +215,32 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
     };
     events.drain(3..5);
     events.insert(1, talk("Checking now."));
-    if sent {
+    if route == "early_retracted" {
+        h.owner.lock().unwrap().messages[0].retracted_at = Some("now".into());
+    }
+    if route == "tokens" {
+        events.pop();
+        events.push(json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"max_tokens"}}));
+    } else if route == "internal" {
+        events.pop();
+        events.push(json!({"dir":"mux","kind":"turn_error","msg":{"error":"agent failed: private payload and stderr"}}));
+    } else if route == "error" {
+        events.pop();
+        events.push(json!({"dir":"mux","kind":"turn_error","msg":{"error":"quota exhausted, reset in 10 minutes"}}));
+    } else if sent {
         events.insert(4, talk("Published ticket 216"));
     }
-    if route == "refused" {
+    if route == "threaded_refused" {
+        h.owner.lock().unwrap().rejects.push_back(None);
+    }
+    if route.ends_with("refused") {
         h.owner
             .lock()
             .unwrap()
             .rejects
             .push_back(Some("agent_budget".into()));
     }
-    if matches!(route, "changed" | "retracted" | "queued") {
+    if matches!(route, "changed" | "retracted" | "queued" | "unrelated") {
         {
             let mut o = h.owner.lock().unwrap();
             if route == "changed" {
@@ -167,6 +253,9 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         h.agents.inner.lock().unwrap().conditional_busy = true;
         h.agents.set_events("s1", events[..4].to_vec());
         h.connect();
+        if route == "unrelated" {
+            assert_eq!(h.brain.awaiting_replies().len(), 1);
+        }
         h.agents.inner.lock().unwrap().conditional_busy = false;
         h.brain.step(optchat_chief::brain::Input::from(
             optchat_chief::acpmux::AgentEvent::Down,
@@ -174,8 +263,18 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
     }
     h.agents.set_events("s1", events);
     h.connect();
-    if route == "refused" {
-        h.settle();
+    if route.ends_with("refused") {
+        // The agent gap may still be holding the second post. Drive
+        // delivery to the owner's refusal before the watchdog deadline.
+        h.settle_posts();
+        let awaiting = h.brain.awaiting_replies();
+        assert_eq!(awaiting.len(), 1, "{awaiting:?}");
+        assert_eq!(
+            awaiting[0].final_notice.as_deref(),
+            Some("Published ticket 216")
+        );
+        assert!(awaiting[0].due_ms.is_some());
+        assert!(h.brain.state().outbox.is_empty());
         h.brain.fire_reply_checks_at(u64::MAX / 2);
     }
     h.settle_posts();

@@ -44,6 +44,7 @@ mod memory;
 mod mux_ack;
 mod outbox;
 mod outcome_ledger;
+mod pi_delivery;
 mod previews;
 mod prewarm;
 pub mod reaction_wake;

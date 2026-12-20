@@ -998,8 +998,8 @@ pub struct PendingTurn {
     pub mid: Vec<Batch>,
     /// Watchdog entries actually settled by this turn's send tool.
     /// A retraction or a Home replacement is not proof of delivery.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sent_progress: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sent_progress: BTreeMap<String, u64>,
     /// E22: the ids of the messages the reply answers: the turn's own and
     /// the steered ones, and for a subagent's report the messages of the
     /// turn that spawned it.
@@ -1759,9 +1759,6 @@ pub struct Awaiting {
     /// Rows written before that distinction need a history lookup on upgrade.
     #[serde(default)]
     pub sender_checked: bool,
-    /// Absent on older ledgers. A retry may never assume permission.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retry_requires_approval: Option<bool>,
     /// The message's id in the conversation.
     pub id: String,
     pub seq: u64,
@@ -1818,8 +1815,8 @@ pub struct AdoptedReply {
     /// acknowledgement can arrive while a different turn is running.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub turn_key: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sent_progress: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sent_progress: BTreeMap<String, u64>,
     pub answers: Vec<String>,
     pub requires_approval: bool,
 }

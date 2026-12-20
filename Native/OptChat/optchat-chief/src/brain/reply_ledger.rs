@@ -155,8 +155,12 @@ impl Brain {
     /// Posting can be refused after the originating session was dropped.
     pub(super) fn retain_notice(&mut self, answers: &[String], notice: &str, key: &str) {
         if let Some(turn) = self.state.turn.as_ref().filter(|t| t.key == key) {
-            let mut progress = turn.sent_progress.clone();
-            progress.retain(|id| answers.contains(id));
+            let progress: Vec<_> = turn
+                .sent_progress
+                .keys()
+                .filter(|id| answers.contains(id))
+                .cloned()
+                .collect();
             self.retain_delivery(&progress);
         }
         for a in &mut self.state.awaiting {
@@ -204,9 +208,23 @@ impl Brain {
         }
         // A report from another session can arrive after a newer
         // question was read. Only explicitly named answers count then.
-        let chief_post = key.starts_with("send-")
-            || (key.starts_with("turn:optchat:")
-                && !key.starts_with(crate::pacing::BACKGROUND_REPLY));
+        let source = source_turn(conversation, key);
+        let seen = source.and_then(|source| {
+            self.state
+                .turn
+                .as_ref()
+                .filter(|t| t.key == source)
+                .map(|t| &t.answers)
+                .or_else(|| {
+                    self.state
+                        .orphan_replies
+                        .values()
+                        .find(|o| o.turn_key == source)
+                        .map(|o| &o.answers)
+                })
+        });
+        let chief_post =
+            key.starts_with("turn:optchat:") && !key.starts_with(crate::pacing::BACKGROUND_REPLY);
         let mut named: Vec<String> = answers.clone();
         if let Some(parent) = reply_to {
             named.push(parent.message_id.clone());
@@ -222,7 +240,7 @@ impl Brain {
                 if done && a.notice_done_session.is_none() {
                     return true;
                 }
-                if answers_pending.contains(&a.id)
+                if (answers_pending.contains(&a.id) || source.is_some())
                     && let Some(origin) = a.notice_key.as_deref()
                     && crate::pacing::pi_result(origin)
                     && crate::pacing::delivery_origin(key) != origin
@@ -230,30 +248,29 @@ impl Brain {
                     return true;
                 }
                 let answered = named.contains(&a.id)
-                    || (chief_post && a.final_notice.is_none() && !self.reply_queued(&a.id));
-                if answered && key.starts_with("send-") {
-                    settled.push(a.id.clone());
+                    || ((chief_post || seen.is_some_and(|ids| ids.contains(&a.id)))
+                        && a.final_notice.is_none()
+                        && !self.reply_queued(&a.id));
+                if answered && source.is_some() {
+                    settled.push((a.id.clone(), a.seq));
                 }
                 !answered
             })
             .collect();
         if !settled.is_empty()
-            && let Some((source, _)) = key
-                .strip_prefix(&format!("send-{conversation}-"))
-                .and_then(|k| k.rsplit_once('-'))
-            && !source.is_empty()
+            && let Some(source) = source
         {
             if let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == source) {
-                settled.retain(|id| turn.answers.contains(id));
-                super::turns::add_answers(&mut turn.sent_progress, settled);
+                settled.retain(|(id, _)| turn.answers.contains(id));
+                turn.sent_progress.extend(settled);
             } else if let Some(orphan) = self
                 .state
                 .orphan_replies
                 .values_mut()
                 .find(|o| o.turn_key == source)
             {
-                settled.retain(|id| orphan.answers.contains(id));
-                super::turns::add_answers(&mut orphan.sent_progress, settled);
+                settled.retain(|(id, _)| orphan.answers.contains(id));
+                orphan.sent_progress.extend(settled);
             }
         }
         if self.state.awaiting.len() != before {
@@ -305,7 +322,7 @@ impl Brain {
             )
         {
             let n = sent.len();
-            sent.retain(|id| !ids.contains(id));
+            sent.retain(|id, _| !ids.contains(id));
             changed |= n != sent.len();
         }
         if changed || self.state.awaiting.len() != before {
@@ -753,4 +770,12 @@ mod tests {
         assert!(t.contains("\"deploy it\""), "{t}");
         assert!(t.contains("4 times"), "{t}");
     }
+}
+
+/// A send token embeds its originating turn and ends with a fingerprint.
+pub(super) fn source_turn<'a>(conversation: &str, key: &'a str) -> Option<&'a str> {
+    let (turn, _) = key
+        .strip_prefix(&format!("send-{conversation}-"))?
+        .rsplit_once('-')?;
+    (!turn.is_empty()).then_some(turn)
 }

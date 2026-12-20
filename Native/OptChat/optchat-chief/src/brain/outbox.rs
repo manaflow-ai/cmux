@@ -86,6 +86,21 @@ impl Brain {
                 self.outbox_timer = Some(Instant::now() + Duration::from_millis(at - now + 50));
                 return;
             }
+            if pacing::pi_result(&key) {
+                match self.pi_delivery_needed(&conversation, &op) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.state.outbox.remove(at);
+                        self.save();
+                        continue;
+                    }
+                    Err(e) => {
+                        (self.log)(&format!("checking a recovered reply: {e}"));
+                        self.drop_daemon();
+                        return;
+                    }
+                }
+            }
             if !attempted {
                 self.state.outbox[at].attempted = true;
                 self.save();
