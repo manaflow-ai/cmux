@@ -21,15 +21,18 @@ import sys
 import unittest
 from pathlib import Path
 
+try:
+    import yaml
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci" / "_vendor"))
+    import yaml  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
 _YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def _safe_load_yaml(stream):
     return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci" / "_vendor"))
-import yaml  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 GUARD = "[deterministic guard]"

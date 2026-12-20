@@ -19,12 +19,6 @@ from pathlib import Path
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -62,7 +56,7 @@ class WebBundleBuildersSetUpBunTest(unittest.TestCase):
             if not BUILDS.search(text):
                 continue
             scanned += 1
-            found += problems(_safe_load_yaml(text) or {}, path.name)
+            found += problems(yaml.safe_load(text) or {}, path.name)
         self.assertGreater(scanned, 1, "the scan found the workflows that run reload.sh")
         self.assertEqual(found, [])
 

@@ -19,12 +19,6 @@ from pathlib import Path
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import owned_linux_spill as spill  # noqa: E402
@@ -116,7 +110,7 @@ def protected_environment(job: dict) -> bool:
 
 def pull_request_jobs():
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        document = _safe_load_yaml(path.read_text())
+        document = yaml.safe_load(path.read_text())
         if not isinstance(document, dict):
             continue
         events = events_of(document)
@@ -142,7 +136,7 @@ class OwnedLinuxSpill(unittest.TestCase):
         # use their linux runners". Every non-release job on the label now names it on attempt 1 only.
         offenders = []
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            document = _safe_load_yaml(path.read_text())
+            document = yaml.safe_load(path.read_text())
             if not isinstance(document, dict):
                 continue
             for job_id, job in (document.get("jobs") or {}).items():
@@ -156,7 +150,7 @@ class OwnedLinuxSpill(unittest.TestCase):
     def test_write_token_owned_names_real_jobs(self) -> None:
         for pair in WRITE_TOKEN_OWNED:
             name, job_id = pair.split(":")
-            jobs = _safe_load_yaml((WORKFLOWS / name).read_text()).get("jobs") or {}
+            jobs = yaml.safe_load((WORKFLOWS / name).read_text()).get("jobs") or {}
             self.assertIn(job_id, jobs, f"{pair} is gone; drop it from WRITE_TOKEN_OWNED")
             self.assertIn("cmux-need-secret", jobs[job_id]["runs-on"], f"{pair} left cmux-need-secret; drop it")
 
