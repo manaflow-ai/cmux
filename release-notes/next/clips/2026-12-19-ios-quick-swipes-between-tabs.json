@@ -1,0 +1,11 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, quick swipes between a workspace's tabs each move a tab at once: four flicks on, four back, without waiting for the page to settle.",
+  "launch_args": ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.horizontalTabs", "<true/>", "-cmux-mobile-demo", "rapid-paging"],
+  "env": {"CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_STRIP": "1"},
+  "steps": [
+    {"title": "A workspace opens on its first agent chat", "wait": 4},
+    {"title": "Four quick flicks on and four back, each catching the page mid-slide", "wait": 9, "clip": true}
+  ],
+  "crop": [0, 0, 1, 0.7]
+}
