@@ -39,7 +39,14 @@ export const FIND_MATCH_CAP = 9999;
 // @pierre/diffs keeps each line's trailing newline; strip it so column
 // offsets line up with the rendered text.
 function lineContent(lines: string[], index: number): string {
-  return (lines[index] ?? "").replace(/\r?\n$/, "");
+  const raw = lines[index];
+  if (!raw) return "";
+  let end = raw.length;
+  if (raw.charCodeAt(end - 1) === 10) {
+    end -= 1;
+    if (end > 0 && raw.charCodeAt(end - 1) === 13) end -= 1;
+  }
+  return end === raw.length ? raw : raw.slice(0, end);
 }
 
 function pushLineMatches(
@@ -50,6 +57,7 @@ function pushLineMatches(
   lineNumber: number,
   lineText: string,
 ): void {
+  if (lineText.length < query.length) return;
   const haystack = foldFind(lineText);
   let from = 0;
   let occurrence = 0;
@@ -203,14 +211,16 @@ function flatFile(item: DiffItem): FlatFile {
   if (cached != null) {
     return cached;
   }
-  const side: number[] = [];
-  const lineNumber: number[] = [];
-  const index: number[] = [];
-  const push = (s: number, n: number, i: number) => {
-    side.push(s);
-    lineNumber.push(n);
-    index.push(i);
-  };
+  let total = 0;
+  for (const hunk of fileDiff.hunks) {
+    for (const segment of hunk.hunkContent ?? []) {
+      total += segment.type === "context" ? segment.lines : segment.deletions + segment.additions;
+    }
+  }
+  const side = new Uint8Array(total);
+  const lineNumber = new Int32Array(total);
+  const index = new Int32Array(total);
+  let at = 0;
   for (const hunk of fileDiff.hunks) {
     let additionLine = hunk.additionStart;
     let deletionLine = hunk.deletionStart;
@@ -219,7 +229,10 @@ function flatFile(item: DiffItem): FlatFile {
     for (const segment of hunk.hunkContent ?? []) {
       if (segment.type === "context") {
         for (let i = 0; i < segment.lines; i += 1) {
-          push(SIDE_ADDITIONS, additionLine, additionIndex);
+          side[at] = SIDE_ADDITIONS;
+          lineNumber[at] = additionLine;
+          index[at] = additionIndex;
+          at += 1;
           additionLine += 1;
           deletionLine += 1;
           additionIndex += 1;
@@ -227,12 +240,18 @@ function flatFile(item: DiffItem): FlatFile {
         }
       } else {
         for (let i = 0; i < segment.deletions; i += 1) {
-          push(SIDE_DELETIONS, deletionLine, deletionIndex);
+          side[at] = SIDE_DELETIONS;
+          lineNumber[at] = deletionLine;
+          index[at] = deletionIndex;
+          at += 1;
           deletionLine += 1;
           deletionIndex += 1;
         }
         for (let i = 0; i < segment.additions; i += 1) {
-          push(SIDE_ADDITIONS, additionLine, additionIndex);
+          side[at] = SIDE_ADDITIONS;
+          lineNumber[at] = additionLine;
+          index[at] = additionIndex;
+          at += 1;
           additionLine += 1;
           additionIndex += 1;
         }
@@ -240,9 +259,9 @@ function flatFile(item: DiffItem): FlatFile {
     }
   }
   const flat: FlatFile = {
-    side: Uint8Array.from(side),
-    lineNumber: Int32Array.from(lineNumber),
-    index: Int32Array.from(index),
+    side,
+    lineNumber,
+    index,
     lines: [
       Array.isArray(fileDiff.additionLines) ? fileDiff.additionLines : [],
       Array.isArray(fileDiff.deletionLines) ? fileDiff.deletionLines : [],
