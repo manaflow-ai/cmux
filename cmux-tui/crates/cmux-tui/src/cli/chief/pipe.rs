@@ -31,7 +31,6 @@ pub(super) fn run(mut session: Session, text: &str, args: &Args, output: OutputM
         eprintln!("cmux: {}", m.empty_message);
         return 2;
     }
-    session.sender = args.sender(&|key| std::env::var(key).ok(), &super::caller::host_name);
     let (seq, id) = match session.send(text) {
         Ok(sent) => sent,
         Err(LinkError::Transport(message)) => {
