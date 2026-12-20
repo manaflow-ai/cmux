@@ -361,7 +361,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         var controls: [PlacedControl] = []
         if firstLine, language != .plain {
             var name = DisplayBuilder()
-            name.append(Self.languageName(language), font: label, color: MacColor.codeText.index)
+            name.append(Self.languageLabel(Self.fenceTag(item.text, at: Int(block.extra)) ?? Self.languageName(language)),
+                        font: label, color: MacColor.codeText.index)
             let title = TextLayoutEngine.layout(name, fonts: context.fonts, left: col.left + 46.5, top: top + 12.75,
                                                 width: 300, lineHeight: .fixed(20), wrap: false)
             text.glyphs += title.glyphs
@@ -571,18 +572,51 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         return (title.isEmpty ? "Tool" : title, "tool.group")
     }
 
+    /// The fence tag a language came from when the opening line is out of reach (codeBlockModel.ts spells it).
     static func languageName(_ language: CodeLanguage) -> String {
         switch language {
-        case .plain: return "Text"
-        case .rust: return "Rust"
-        case .swift: return "Swift"
-        case .typescript: return "TypeScript"
-        case .python: return "Python"
-        case .shell: return "Shell"
-        case .json: return "JSON"
-        case .go: return "Go"
-        case .c: return "C"
+        case .plain: return "text"
+        case .rust: return "rust"
+        case .swift: return "swift"
+        case .typescript: return "typescript"
+        case .python: return "python"
+        case .shell: return "sh"
+        case .json: return "json"
+        case .go: return "go"
+        case .c: return "c"
         }
+    }
+
+    /// The header label for a fence tag (codeBlockModel.ts `languageLabel`): a known tag's name, else the tag as typed.
+    static func languageLabel(_ tag: String) -> String {
+        switch tag {
+        case "text", "txt": return "Plain text"
+        case "python", "py": return "Python"
+        case "json": return "JSON"
+        case "diff": return "Diff"
+        case "ts", "typescript": return "TypeScript"
+        case "js", "javascript": return "JavaScript"
+        case "swift": return "Swift"
+        case "sh", "bash": return "Shell"
+        case "html", "htm": return "HTML"
+        case "svg": return "SVG"
+        case "markdown", "md": return "Markdown"
+        default: return tag
+        }
+    }
+
+    /// The tag on the fence line opening at `offset` in `text` (its first word after the ``` or ~~~), if any.
+    static func fenceTag(_ text: [UInt8], at offset: Int) -> String? {
+        guard offset >= 0, offset < text.count else { return nil }
+        var at = offset
+        while at < text.count, text[at] == 0x20 { at += 1 }
+        let marker = at < text.count ? text[at] : 0
+        guard marker == 0x60 || marker == 0x7E else { return nil }
+        while at < text.count, text[at] == marker { at += 1 }
+        while at < text.count, text[at] == 0x20 { at += 1 }
+        var end = at
+        while end < text.count, text[end] != 0x20, text[end] != 0x0A, text[end] != 0x0D, text[end] != 0x7B { end += 1 }
+        return end > at ? String(decoding: text[at..<end], as: UTF8.self) : nil
     }
 
     static func system(_ size: CGFloat, bold: Bool) -> CTFont {
