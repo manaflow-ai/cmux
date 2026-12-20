@@ -79,19 +79,16 @@ pub async fn end_hosts(
 ) -> Vec<OwnedHost> {
     let mut under = under_live(&hosts);
     for h in &hosts {
-        signal_if_live(h, libc::SIGTERM, &[]);
+        signal_if_live(h, libc::SIGTERM);
     }
     let left = wait_all(clock, hosts, grace).await;
-    // A live host may have reaped its leader since the first snapshot.
-    // Only the last snapshot can witness the edge at escalation.
-    let latest = under_live(&left);
-    for h in &left {
-        signal_if_live(h, libc::SIGKILL, &latest);
-    }
-    for p in latest {
+    for p in under_live(&left) {
         if !under.contains(&p) {
             under.push(p);
         }
+    }
+    for h in &left {
+        signal_if_live(h, libc::SIGKILL);
     }
     let left = wait_all(clock, left, grace).await;
     super::tree::kill_still_running(&under);
@@ -111,23 +108,39 @@ pub async fn end_hosts(
 /// Signal the host (and, for SIGKILL, first its harness group, which a
 /// killed host can no longer end) only while its lock proves the pid.
 #[cfg(unix)]
-fn signal_if_live(h: &OwnedHost, signal: i32, latest: &[super::tree::Started]) {
+fn signal_if_live(h: &OwnedHost, signal: i32) {
     if h.liveness() != Liveness::Live {
         return;
     }
     let Ok(pid) = i32::try_from(h.host_pid) else { return };
     if signal == libc::SIGKILL
-        && let Some((_, leader)) = cleanup_root(&h.dir, &h.session_id, &h.start_nonce, h.host_pid)
-        && leader.is_none_or(|pid| latest.iter().any(|p| p.pid == pid && p.ppid() == h.host_pid))
-        && let Some(pg) =
-            leader.or(h.harness_pid).and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 1)
+        && let Some(pg) = escalation_group(h)
     {
-        // SAFETY: this host still holds its lock. For a new direct
-        // Linux harness we also require the current host-to-leader edge.
+        // SAFETY: the host still holds its lock. For a new direct
+        // Linux harness we also require its current parent and group.
         unsafe { libc::killpg(pg, libc::SIGKILL) };
     }
     // SAFETY: the held lock proves `pid` is this record's live host.
     unsafe { libc::kill(pid, signal) };
+}
+
+#[cfg(unix)]
+fn escalation_group(h: &OwnedHost) -> Option<i32> {
+    #[cfg(target_os = "linux")]
+    if let Some(pid) = cleanup_root(&h.dir, &h.session_id, &h.start_nonce, h.host_pid)?.1 {
+        // The host may outlive its reaped leader. Check this one
+        // process at escalation, even if ps was unavailable for the
+        // descendant snapshots. Both fields come from the same read.
+        let fields = crate::cpu_class::stat_fields(pid)?;
+        let parent = fields.get(1)?.parse::<u32>().ok()?;
+        let group = fields.get(2)?.parse::<u32>().ok()?;
+        if parent != h.host_pid || group != pid {
+            return None;
+        }
+        return i32::try_from(group).ok();
+    }
+    // Older and adopted hosts have no direct-child mark.
+    h.harness_pid.and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 1)
 }
 
 /// The processes under each host whose lock is held: the held lock proves
