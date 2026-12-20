@@ -95,11 +95,22 @@ async fn antigravity_stale_handoff_on_adoption_keeps_the_last_prompt_in_charge()
 
 #[tokio::test]
 async fn adopt_handoffs_preserves_steer_prompt_ids_and_skips_logged_tap_entries() {
-    let (hub, root) = hub_with(1, &hosted_log_of(0, 0)).await;
-    let session = hub.resolve("chat0").unwrap();
+    let root = std::env::temp_dir().join(format!("acpmux-adopt-handoff-{}", uuid::Uuid::now_v7()));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let id = format!("adopt-handoff-{}", uuid::Uuid::now_v7());
+    let store = crate::store::open(&cfg.store, &root).unwrap();
+    let meta = json!({
+        "schema": crate::store::META_SCHEMA, "id": id, "name": id, "harness": "claude",
+        "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 2,
+    });
+    store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+    drop(store);
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
+    let session = hub.resolve(&id).unwrap();
 
     // Case 1: base and steer both unanswered at adoption -> base end_turn emits steer_read for adopted steer.
-    let _slots = crate::hub::steer_end::adopt_handoffs(
+    let slots = crate::hub::steer_end::adopt_handoffs(
         &session,
         "t-adopted",
         false,
@@ -107,16 +118,17 @@ async fn adopt_handoffs_preserves_steer_prompt_ids_and_skips_logged_tap_entries(
     );
     hub.on_steer_handoff_response(&session, &json!({"stopReason": "end_turn"}));
     let reads: Vec<String> = hub
-        .events("chat0", 0, 100_000)
+        .events(&id, 0, 100_000)
         .unwrap()
         .into_iter()
         .filter(|e| e.dir == "mux" && e.kind == "steer_read")
         .filter_map(|e| e.msg.get("promptId").and_then(Value::as_str).map(str::to_owned))
         .collect();
     assert_eq!(reads, vec!["p-steer-adopted"]);
+    drop(slots);
 
     // Case 2: base already logged before restart, steer1 unanswered -> new steer2 enters and steer1 end_turn emits steer_read for steer2 (not duplicating steer1).
-    let _slots2 = crate::hub::steer_end::adopt_handoffs(
+    let slots2 = crate::hub::steer_end::adopt_handoffs(
         &session,
         "t-adopted-2",
         true,
@@ -126,7 +138,7 @@ async fn adopt_handoffs_preserves_steer_prompt_ids_and_skips_logged_tap_entries(
     steer2_slot.enter(true, Some("p-steer-2".to_owned()));
     hub.on_steer_handoff_response(&session, &json!({"stopReason": "end_turn"}));
     let reads2: Vec<String> = hub
-        .events("chat0", 0, 100_000)
+        .events(&id, 0, 100_000)
         .unwrap()
         .into_iter()
         .filter(|e| e.dir == "mux" && e.kind == "steer_read")
@@ -136,6 +148,7 @@ async fn adopt_handoffs_preserves_steer_prompt_ids_and_skips_logged_tap_entries(
     assert_eq!(reads2, vec!["p-steer-2"]);
 
     drop(steer2_slot);
+    drop(slots2);
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
