@@ -246,5 +246,7 @@ struct MetalTranscriptTests {
         let tool = TranscriptSelection(anchor: try find("Done"), focus: try end(of: "green")).clipboard(in: document)
         #expect(tool.plain == "Done.\n\nok 3 passed\n\nAll green")
         #expect(!tool.plain.contains("Run tests"))
+        // Its HTML keeps the reply's markup, as a browser's own copy does.
+        #expect(tool.html?.contains("<strong>green</strong>") == true)
     }
 }
