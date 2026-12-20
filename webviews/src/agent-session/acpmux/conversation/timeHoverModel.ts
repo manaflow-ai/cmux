@@ -86,13 +86,22 @@ function clockLists(text: string): Array<{ start: number; end: number; plain?: b
       lists.push({ start: run.start, end: run.end, plain: true });
   };
   // Clock-like pieces of an ISO timestamp ("T05:21", "-07:00") are not clock times themselves.
-  const iso = [...text.matchAll(ISO_SPAN)].map((m) => [m.index!, m.index! + m[0].length] as const);
+  const isoStarts: number[] = [];
+  const isoEnds: number[] = [];
+  if (text.includes("-")) {
+    ISO_SPAN.lastIndex = 0;
+    for (let m = ISO_SPAN.exec(text); m !== null; m = ISO_SPAN.exec(text)) {
+      isoStarts.push(m.index);
+      isoEnds.push(m.index + m[0].length);
+    }
+  }
   let isoAt = 0;
-  for (const match of text.matchAll(CLOCK_TOKEN)) {
-    const start = match.index!;
-    while (isoAt < iso.length && iso[isoAt]![1] <= start) isoAt++;
+  CLOCK_TOKEN.lastIndex = 0;
+  for (let match = CLOCK_TOKEN.exec(text); match !== null; match = CLOCK_TOKEN.exec(text)) {
+    const start = match.index;
+    while (isoAt < isoEnds.length && isoEnds[isoAt]! <= start) isoAt += 1;
     if (
-      (isoAt < iso.length && start >= iso[isoAt]![0]) ||
+      (isoAt < isoStarts.length && start >= isoStarts[isoAt]!) ||
       DATE_BEFORE.test(text.slice(Math.max(0, start - 32), start))
     ) {
       close();
@@ -102,7 +111,7 @@ function clockLists(text: string): Array<{ start: number; end: number; plain?: b
     const end = start + match[0].length;
     if (run && start - run.end <= MAX_JOIN && CLOCK_JOIN.test(text.slice(run.end, start))) {
       run.end = end;
-      run.count++;
+      run.count += 1;
     } else {
       close();
       run = { start, end, count: 1 };
@@ -142,8 +151,10 @@ export function decorateTimes(text: string, messageAt?: number): string {
     if (tick < 0) break;
     const before = text.slice(at, tick);
     out += decorateProse(before, messageAt);
-    const run = text.slice(tick).match(/^`+/)![0];
-    const close = text.indexOf(run, tick + run.length);
+    let tickEnd = tick + 1;
+    while (tickEnd < text.length && text.charCodeAt(tickEnd) === 96) tickEnd += 1;
+    const run = text.slice(tick, tickEnd);
+    const close = text.indexOf(run, tickEnd);
     if (close < 0) {
       out += text.slice(tick);
       return out;
@@ -448,12 +459,13 @@ export function splitTimeTokens(text: string): Array<string | TimeToken> {
   if (!text.includes(TOKEN_START)) return [text];
   const out: Array<string | TimeToken> = [];
   let from = 0;
-  for (const match of text.matchAll(TIME_TOKEN_RE)) {
-    if (match.index! > from) out.push(text.slice(from, match.index));
+  TIME_TOKEN_RE.lastIndex = 0;
+  for (let match = TIME_TOKEN_RE.exec(text); match !== null; match = TIME_TOKEN_RE.exec(text)) {
+    if (match.index > from) out.push(text.slice(from, match.index));
     const decoded = decodeToken(match[0]!);
     if (decoded) out.push(decoded);
     else out.push(match[0]!);
-    from = match.index! + match[0]!.length;
+    from = match.index + match[0]!.length;
   }
   if (from < text.length) out.push(text.slice(from));
   return out.length ? out : [text];

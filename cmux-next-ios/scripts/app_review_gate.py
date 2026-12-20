@@ -66,12 +66,10 @@ import ssl
 import subprocess
 import sys
 import tempfile
-import urllib.error
 import urllib.parse
-import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 SEVERITY_ORDER = {"blocker": 0, "warning": 1, "info": 2}
 
@@ -99,6 +97,34 @@ LOCALIZABLE_GLOB = "cmux-next-ios/CmuxMobileKit/Sources/*/Resources/Localizable.
 # dictation in CmuxMobileSupport) is still the app's prompt.
 LINKED_PACKAGE_ROOTS = ("cmux-next-ios/CmuxMobileKit",)
 PACKAGE_PATH_RE = re.compile(r'\.package\(\s*(?:name:\s*"[^"]*",\s*)?path:\s*"([^"]+)"')
+_EXTERNAL_PURCHASE_RE = re.compile(
+    r"(checkout\.stripe\.com|billing\.stripe\.com|buy\.stripe\.com|js\.stripe\.com"
+    r"|cmux\.com/pricing|cmux\.com/billing|/api/billing/(checkout|portal))"
+)
+_EXEC_PATTERNS = (
+    (re.compile(r"\bdlopen\("), "dlopen"),
+    (re.compile(r"Bundle\(url:[^)]*\)\??\.load\(\)"), "loading a bundle from a URL"),
+    (re.compile(r"\bNSClassFromString\([^\"]"), "dynamic class lookup from a non-literal"),
+    (re.compile(r"evaluateScript\("), "JavaScriptCore evaluateScript"),
+)
+_VPN_RE = re.compile(r"\b(NEVPNManager|NETunnelProviderManager|NEPacketTunnelProvider|NETunnelProviderSession)\b")
+_PLACEHOLDER_RE = re.compile(r"\b(TODO|FIXME|XXX)\b|(?i:lorem ipsum|coming soon|\bplaceholder text\b)")
+_RAW_ERROR_RE = re.compile(r"\?\?\s*String\(describing:\s*error\)")
+_LOG_LINE_RE = re.compile(r"\blog\.|Log\.|Logger\(|privacy:|telemetry|detail:")
+_URL_LITERAL_RE = re.compile(r"\"(https://[^\"\\\s]+)\"")
+_UNFINISHED_HINT_RE = re.compile(
+    r"still in progress|coming soon|not yet implemented|under construction|work in progress",
+    re.IGNORECASE,
+)
+_UNFINISHED_RE = re.compile(
+    r"(?:Text\(|Label\(|Button\(|defaultValue: )\"[^\"\n]*"
+    r"(?i:still in progress|coming soon|not yet implemented|under construction|work in progress)"
+)
+_IPV4_ONLY_RE = re.compile(r"\b(gethostbyname|inet_addr)\(|\"https?://\d{1,3}(?:\.\d{1,3}){3}[:/\"]")
+_PRE_PROMPT_RE = re.compile(r"Button\(\"Allow(?: [A-Z][a-z]+)?\"")
+_UIWEBVIEW_RE = re.compile(r"\bUIWebView\b")
+_IMPORT_STOREKIT_RE = re.compile(r"^\s*import StoreKit\b", re.M)
+_UNFINISHED_PHRASES = ("still in progress", "coming soon", "not yet implemented", "under construction", "work in progress")
 PROJECT_PACKAGE_PATH_RE = re.compile(r"^\s{4}path:\s*(\.\./Packages/\S+|CmuxMobileKit)\s*$", re.M)
 # The NEXT app's App Store review package (metadata, screenshots, reviewer
 # notes) and the rejection history live beside the app.
@@ -328,6 +354,8 @@ STORE_RULES = "scripts/cmux-next/check-app-store-rules.py"
 def billing_enabled(texts: dict[Path, str]) -> bool | None:
     """BillingGate.billingEnabled in the app's sources; None for a tree without the gate."""
     for text in texts.values():
+        if "billingEnabled" not in text:
+            continue
         match = BILLING_ENABLED.search(text)
         if match:
             return match.group(1) == "true"
@@ -336,7 +364,8 @@ def billing_enabled(texts: dict[Path, str]) -> bool | None:
 
 def apps_without_subscriptions(texts: dict[Path, str]) -> set[str]:
     """The bundle ids the app's sources list in appsWithoutSubscriptions."""
-    return {bundle for text in texts.values() for match in APPS_WITHOUT_SUBSCRIPTIONS.finditer(text)
+    return {bundle for text in texts.values() if "appsWithoutSubscriptions" in text
+            for match in APPS_WITHOUT_SUBSCRIPTIONS.finditer(text)
             for bundle in re.findall(r'"([\w.-]+)"', match.group(1))}
 
 
@@ -423,20 +452,21 @@ class Lint:
         for base in bases:
             if not base.is_dir():
                 continue
-            for path in base.rglob("*.swift"):
-                parts = set(path.parts)
-                if "Tests" in parts or any(p.endswith("Tests") for p in path.parts) or path.name == "Package.swift":
-                    continue
-                if "Debug" in parts or "Previews" in parts:
-                    continue
-                # DEBUG-only mock content (MockAgentSession, ChiefMockBackend,
-                # DemoDriver): compiled out of shipping builds, and
-                # cmux-next-ios/scripts/check-production-binary.sh proves it on
-                # the binary.
-                stem = path.stem
-                if stem.startswith("Mock") or stem.endswith("MockBackend") or stem in ("DemoDriver", "DemoDirector"):
-                    continue
-                yield path
+            base_parts = base.parts
+            if any(p in ("Tests", "Debug", "Previews") or p.endswith("Tests") for p in base_parts):
+                continue
+            for dirpath, dirnames, filenames in os.walk(base):
+                dirnames[:] = sorted(
+                    d for d in dirnames
+                    if d not in ("Tests", "Debug", "Previews") and not d.endswith("Tests")
+                )
+                for fname in sorted(filenames):
+                    if not fname.endswith(".swift") or fname == "Package.swift":
+                        continue
+                    stem = fname[:-6]
+                    if stem.startswith("Mock") or stem.endswith("MockBackend") or stem in ("DemoDriver", "DemoDirector"):
+                        continue
+                    yield Path(dirpath) / fname
 
     def rel(self, path: Path) -> str:
         try:
@@ -578,42 +608,35 @@ class Lint:
             self.check_apple_sign_in_ships()
 
         # 3.1.1 / 3.1.3: no external purchase routes in the App Store build.
-        external = re.compile(r"(checkout\.stripe\.com|billing\.stripe\.com|buy\.stripe\.com|js\.stripe\.com|cmux\.com/pricing|cmux\.com/billing|/api/billing/(checkout|portal))")
         for path, text in texts.items():
             if not any(tok in text for tok in ("stripe.com", "cmux.com/pricing", "cmux.com/billing", "/api/billing/")):
                 continue
             for lineno, line in enumerate(text.splitlines(), 1):
-                if external.search(line) and not line.lstrip().startswith("//"):
+                hit = _EXTERNAL_PURCHASE_RE.search(line)
+                if hit and not line.lstrip().startswith("//"):
                     self.add("iap.external-purchase", "3.1.1", "blocker",
-                             f"external purchase or billing route in an iOS source: {external.search(line).group(0)}",
+                             f"external purchase or billing route in an iOS source: {hit.group(0)}",
                              f"{self.rel(path)}:{lineno}")
 
         # 3.1.1 / 3.1.2 / 2.1(b): what an app that sells subscriptions owes the reviewer.
         self.check_subscriptions(texts)
 
         # 2.5.2: no downloaded or interpreted executable code.
-        exec_patterns = {
-            r"\bdlopen\(": "dlopen",
-            r"Bundle\(url:[^)]*\)\??\.load\(\)": "loading a bundle from a URL",
-            r"\bNSClassFromString\([^\"]": "dynamic class lookup from a non-literal",
-            r"evaluateScript\(": "JavaScriptCore evaluateScript",
-        }
         for path, text in texts.items():
             if not any(tok in text for tok in ("dlopen(", "Bundle(url:", "NSClassFromString(", "evaluateScript(")):
                 continue
-            for pattern, label in exec_patterns.items():
-                for match in re.finditer(pattern, text):
+            for pattern, label in _EXEC_PATTERNS:
+                for match in pattern.finditer(text):
                     lineno = text.count("\n", 0, match.start()) + 1
                     self.add("exec.dynamic-code", "2.5.2", "warning",
                              f"{label}: confirm it never runs code that was not in the reviewed binary",
                              f"{self.rel(path)}:{lineno}")
 
         # Private and system APIs that already cost us a rejection.
-        vpn = re.compile(r"\b(NEVPNManager|NETunnelProviderManager|NEPacketTunnelProvider|NETunnelProviderSession)\b")
         for path, text in texts.items():
             if "NE" not in text:
                 continue
-            for match in vpn.finditer(text):
+            for match in _VPN_RE.finditer(text):
                 lineno = text.count("\n", 0, match.start()) + 1
                 window = text[max(0, match.start() - 4000):match.start()]
                 guarded = "CMUX_MOBILE_PRODUCTION" in window or "#if DEBUG" in window
@@ -624,7 +647,6 @@ class Lint:
 
         # 2.1: placeholder copy in user-facing strings (one catalog per kit module).
         # Case-sensitive TODO/FIXME: "Todo" is the name of a feature here.
-        bad = re.compile(r"\b(TODO|FIXME|XXX)\b|(?i:lorem ipsum|coming soon|\bplaceholder text\b)")
         for loc in sorted(self.root.glob(LOCALIZABLE_GLOB)):
             try:
                 strings = json.loads(loc.read_text())
@@ -633,20 +655,18 @@ class Lint:
                 continue
             for key, entry in (strings.get("strings") or {}).items():
                 value = (((entry or {}).get("localizations") or {}).get("en") or {}).get("stringUnit", {}).get("value", key)
-                if isinstance(value, str) and bad.search(value):
+                if isinstance(value, str) and _PLACEHOLDER_RE.search(value):
                     self.add("copy.placeholder", "2.1", "blocker", f"user-facing string looks unfinished: {value[:80]!r}", f"{self.rel(loc)} [{key}]")
 
         # 2.1 (completeness): a raw Swift error dump in user-facing text ("LinkError(code: ...)",
         # "The operation couldn't be completed. (... error 1.)"). Display sites use
         # UserFacingError.message(_:); logs and telemetry keep the raw error.
-        raw_error = re.compile(r"\?\?\s*String\(describing:\s*error\)")
-        log_line = re.compile(r"\blog\.|Log\.|Logger\(|privacy:|telemetry|detail:")
         for path, text in texts.items():
             if "String(describing:" not in text:
                 continue
             for lineno, line in enumerate(text.splitlines(), 1):
                 stripped = line.lstrip()
-                if stripped.startswith("//") or not raw_error.search(line) or log_line.search(line):
+                if stripped.startswith("//") or not _RAW_ERROR_RE.search(line) or _LOG_LINE_RE.search(line):
                     continue
                 self.add("ux.raw-error", "2.1", "warning",
                          "an error shown as String(describing:) reads as a Swift dump; use UserFacingError.message(_:)",
@@ -655,9 +675,10 @@ class Lint:
         self.check_ai_and_copy(texts, joined)
 
         # URLs the app opens.
-        url_literal = re.compile(r"\"(https://[^\"\\\s]+)\"")
         for path, text in texts.items():
-            for match in url_literal.finditer(text):
+            if '"https://' not in text:
+                continue
+            for match in _URL_LITERAL_RE.finditer(text):
                 url = match.group(1)
                 if self.ignorable_url(url):
                     continue
@@ -694,26 +715,30 @@ class Lint:
             if not re.search(r"ChiefReport\.open\(", joined):
                 self.add("ugc.report", "1.2", "blocker",
                          "no way to report an AI reply or a message (ChiefReport in Chief's menu and info page)", APP_DIR)
-        # 2.1 / 2.3.1: user-facing copy that says a feature is unfinished.
-        unfinished = re.compile(r"(?:Text\(|Label\(|Button\(|defaultValue: )\"[^\"\n]*"
-                                r"(?i:still in progress|coming soon|not yet implemented|under construction|work in progress)")
-        # 2.5.5: App Review runs on an IPv6-only network; IPv4-only lookups fail there.
-        ipv4_only = re.compile(r"\b(gethostbyname|inet_addr)\(|\"https?://\d{1,3}(?:\.\d{1,3}){3}[:/\"]")
-        # 5.1.1(iv): a pre-permission screen whose button says Allow reads as forcing consent.
-        pre_prompt = re.compile(r"Button\(\"Allow(?: [A-Z][a-z]+)?\"")
+        # 2.1 / 2.3.1 (unfinished copy), 2.5.5 (IPv4-only lookups), 5.1.1(iv) (pre-prompts).
+        # Whole-file regex prefilter skips line splitting for the vast majority of clean files.
         for path, text in texts.items():
+            if text.isascii():
+                low = text.lower()
+                has_unfinished = any(ph in low for ph in _UNFINISHED_PHRASES) and _UNFINISHED_RE.search(text) is not None
+            else:
+                has_unfinished = _UNFINISHED_HINT_RE.search(text) is not None and _UNFINISHED_RE.search(text) is not None
+            has_ipv4 = ("gethostbyname(" in text or "inet_addr(" in text or '"http' in text) and _IPV4_ONLY_RE.search(text) is not None
+            has_pre = 'Button("Allow' in text
+            if not (has_unfinished or has_ipv4 or has_pre):
+                continue
             for lineno, line in enumerate(text.splitlines(), 1):
                 if line.lstrip().startswith("//"):
                     continue
-                if unfinished.search(line):
+                if has_unfinished and _UNFINISHED_RE.search(line):
                     self.add("copy.unfinished", "2.1", "blocker",
                              "user-facing copy says the feature is unfinished; ship it finished or leave it out",
                              f"{self.rel(path)}:{lineno}")
-                if ipv4_only.search(line):
+                if has_ipv4 and _IPV4_ONLY_RE.search(line):
                     self.add("net.ipv4-only", "2.5.5", "warning",
                              "an IPv4-only lookup or address; App Review's network is IPv6-only (NAT64)",
                              f"{self.rel(path)}:{lineno}")
-                if pre_prompt.search(line):
+                if has_pre and _PRE_PROMPT_RE.search(line):
                     self.add("privacy.pre-prompt", "5.1.1(iv)", "warning",
                              "a button titled Allow before a permission prompt; let the system prompt ask",
                              f"{self.rel(path)}:{lineno}")
@@ -739,7 +764,7 @@ class Lint:
         could not locate the in-app purchases). Nothing applies to an app
         without StoreKit."""
         storekit = [path for path, text in texts.items()
-                    if re.search(r"^\s*import StoreKit\b", text, re.M)]
+                    if "StoreKit" in text and _IMPORT_STOREKIT_RE.search(text)]
         if not storekit:
             return
         self.ran("subscriptions")
@@ -1075,7 +1100,7 @@ class Lint:
             if "UIWebView" not in text:
                 continue
             for lineno, line in enumerate(text.splitlines(), 1):
-                if re.search(r"\bUIWebView\b", line) and not line.lstrip().startswith("//"):
+                if _UIWEBVIEW_RE.search(line) and not line.lstrip().startswith("//"):
                     self.add("api.uiwebview", "2.5.1", "blocker",
                              "UIWebView is deprecated and App Store Connect refuses it (ITMS-90809); use WKWebView",
                              f"{self.rel(path)}:{lineno}")

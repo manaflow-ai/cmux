@@ -82,12 +82,24 @@ const MAX_COLUMNS = 128;
 
 /** A short key of a table's header row: its cell texts (FNV-1a, 32 bits, hex) and column count. */
 export function headerKey(cells: readonly string[]): string {
-  let hash = 0x811c9dc5;
-  for (const char of cells.join("\u001f")) {
-    hash ^= char.codePointAt(0)!;
-    hash = Math.imul(hash, 0x01000193) >>> 0;
+  let hash = 0x811c9dc5 | 0;
+  for (let c = 0; c < cells.length; c += 1) {
+    if (c > 0) hash = Math.imul(hash ^ 0x1f, 0x01000193);
+    const cell = cells[c]!;
+    const len = cell.length;
+    for (let i = 0; i < len; i += 1) {
+      let cp = cell.charCodeAt(i);
+      if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < len) {
+        const low = cell.charCodeAt(i + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          cp = ((cp - 0xd800) << 10) + (low - 0xdc00) + 0x10000;
+          i += 1;
+        }
+      }
+      hash = Math.imul(hash ^ cp, 0x01000193);
+    }
   }
-  return `${cells.length}-${hash.toString(16).padStart(8, "0")}`;
+  return `${cells.length}-${(hash >>> 0).toString(16).padStart(8, "0")}`;
 }
 
 /** The saved tables in `value`, or [] when it is not a `SavedTableWidths`. */
@@ -133,25 +145,44 @@ export function tableWidthsOver(path: () => string | undefined, backend: TableWi
       const file = path();
       if (!file) return null;
       const saved = tables(file);
-      const exact = saved.find((table) => table.i === index && table.h === header);
-      if (exact) return exact.w;
+      let moved: number[] | null = null;
+      let movedCount = 0;
+      for (let i = 0; i < saved.length; i += 1) {
+        const table = saved[i]!;
+        if (table.h !== header) continue;
+        if (table.i === index) return table.w;
+        moved = table.w;
+        movedCount += 1;
+      }
       // A table added or removed above moves the others: the one saved table with this header.
-      const moved = saved.filter((table) => table.h === header);
-      return moved.length === 1 ? moved[0]!.w : null;
+      return movedCount === 1 ? moved : null;
     },
     set(index, header, widths, live) {
       const file = path();
       if (!file) return;
       // Each saved table stays where its header is now (moved when it is the one table with that
       // header), and a header no table has any more is dropped.
+      const saved = tables(file);
+      let uniqueLive: Map<string, number> | undefined;
       const kept: SavedTable[] = [];
-      for (const table of tables(file)) {
+      const usedIndices = new Set<number>();
+      for (let s = 0; s < saved.length; s += 1) {
+        const table = saved[s]!;
         let at = table.i;
         if (live[at] !== table.h) {
-          const first = live.indexOf(table.h);
-          at = first >= 0 && live.lastIndexOf(table.h) === first ? first : -1;
+          if (!uniqueLive) {
+            uniqueLive = new Map();
+            for (let i = 0; i < live.length; i += 1) {
+              const h = live[i]!;
+              uniqueLive.set(h, uniqueLive.has(h) ? -1 : i);
+            }
+          }
+          at = uniqueLive.get(table.h) ?? -1;
         }
-        if (at >= 0 && at !== index && !kept.some((other) => other.i === at)) kept.push({ ...table, i: at });
+        if (at >= 0 && at !== index && !usedIndices.has(at)) {
+          usedIndices.add(at);
+          kept.push({ ...table, i: at });
+        }
       }
       if (widths) kept.push({ i: index, h: header, w: widths.slice(0, MAX_COLUMNS).map((width) => Math.round(width)) });
       save(file, kept.sort((a, b) => a.i - b.i).slice(0, MAX_TABLES));
