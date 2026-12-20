@@ -2369,6 +2369,7 @@ impl Brain {
             .collect();
         for resume in fresh.into_iter().rev() {
             self.queue.push_front(Queued {
+                arrival: 0,
                 text: super::recover::RESUMED.to_owned(),
                 source: Source::Resume {
                     remote: resume.remote,

@@ -43,8 +43,8 @@ pub(super) struct Steering {
     pub(super) id: u64,
     pub(super) key: String,
     pub(super) items: Vec<Queued>,
-    /// The report left immediately before a priority correction.
-    after: Option<Source>,
+    /// The correction left one or more reports in the queue.
+    passed_reports: bool,
     /// Delivery callbacks can arrive in a different order from the writes.
     receipt: Option<Result<(), String>>,
     /// Revisions that were never part of the serialized request.
@@ -184,10 +184,6 @@ impl Brain {
         if take == 0 {
             return false;
         }
-        let after = skip
-            .checked_sub(1)
-            .and_then(|i| self.queue.get(i))
-            .map(|q| q.source.clone());
         let items: Vec<Queued> = self.queue.drain(skip..skip + take).collect();
         let mut blocks: Vec<serde_json::Value> = items
             .iter()
@@ -235,7 +231,7 @@ impl Brain {
             id,
             key,
             items,
-            after,
+            passed_reports: skip > 0,
             receipt: None,
             edited: Default::default(),
         });
@@ -315,25 +311,19 @@ impl Brain {
         self.maybe_start_turn();
     }
 
-    /// A refusal, edit or withdrawal puts input back at the original
-    /// gap, after any other input already returned in this receipt batch.
-    /// If a relay was retracted, use the previous surviving message.
+    /// Refusal, edit and withdrawal preserve the original position even
+    /// when the same peer reported again or an earlier item was removed.
     fn restore_position(&self, steer: &Steering) -> usize {
-        let (Some(after), Some(first)) = (&steer.after, steer.items.first()) else {
+        if !steer.passed_reports {
+            return 0;
+        }
+        let Some(first) = steer.items.first() else {
             return 0;
         };
-        let prior = self.queue.iter().rposition(|q| {
-            if q.conversation != first.conversation {
-                return false;
-            }
-            if let (Source::Message { seq, .. }, Source::Message { seq: newer, .. }) =
-                (&q.source, &first.source)
-            {
-                return seq < newer;
-            }
-            &q.source == after
-        });
-        prior.map_or(0, |i| i + 1)
+        self.queue
+            .iter()
+            .rposition(|q| q.arrival < first.arrival)
+            .map_or(0, |i| i + 1)
     }
 
     fn apply_receipt(
@@ -774,6 +764,7 @@ pub(super) fn trusted_relays(items: &[Queued]) -> Option<String> {
 #[test]
 fn owner_priority_keeps_reports_together_without_passing_another_chat_or_action() {
     let message = |seq, requires_approval| Queued {
+        arrival: seq,
         text: String::new(),
         source: Source::Message {
             seq,

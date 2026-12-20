@@ -804,6 +804,10 @@ const REPLY_BYTES: usize = 60_000;
 /// items of its head item's conversation and answers there (G9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Queued {
+    /// FIFO position for live input. Zero is reserved for explicit
+    /// front-of-queue notes and recovery, which never wait behind a
+    /// report. New hosts reconstruct order from the durable inbox.
+    arrival: u64,
     text: String,
     source: Source,
     /// The images of a human message, for the turn's prompt (never logged).
@@ -958,6 +962,7 @@ pub struct Brain {
     /// Highest conversation seq handled (queued or skipped).
     handled: u64,
     queue: VecDeque<Queued>,
+    last_arrival: u64,
     phase: Phase,
     agents_up: bool,
     /// The new link can be ready before the old worker reports its cut.
@@ -1385,6 +1390,7 @@ impl Brain {
             mux_messages: HashSet::new(),
             handled,
             queue: VecDeque::new(),
+            last_arrival: 0,
             phase: Phase::Idle,
             agents_up: false,
             reconnected_during_turn: false,
@@ -1551,6 +1557,7 @@ impl Brain {
         let resumes = brain.state.resumes.clone();
         for resume in resumes {
             brain.queue.push_back(Queued {
+                arrival: 0,
                 text: recover::RESUMED.to_owned(),
                 source: Source::Resume {
                     remote: resume.remote,
@@ -2801,7 +2808,9 @@ impl Brain {
         // the next turn and never stops it (decision 2026-10-09).
         let human = matches!(source, Source::Message { .. } | Source::Spawn(_));
         let same = self.phase == Phase::Running && self.turn_side() == conversation;
+        self.last_arrival += 1;
         let item = Queued {
+            arrival: self.last_arrival,
             logged: false,
             text,
             source,
@@ -2838,6 +2847,7 @@ impl Brain {
     /// behind other reports).
     fn queue_urgent(&mut self, text: String) {
         let item = Queued {
+            arrival: 0,
             logged: false,
             text,
             source: Source::Note,
