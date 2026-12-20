@@ -20,15 +20,19 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import type * as ts from "typescript";
-
-const require = createRequire(import.meta.url);
-let tsModule: typeof import("typescript") | undefined;
-function getTs(): typeof import("typescript") {
-  tsModule ??= require("typescript") as typeof import("typescript");
-  return tsModule;
-}
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import {
+  createLineIndex,
+  forEachOxcChild,
+  getStaticMemberProperty,
+  getStaticPropertyKeyName,
+  getStringLikeText,
+  isStringLiteral,
+  parseOxc,
+  runInBoundedWorkers,
+  type OxcNode,
+  type Wave26WorkerData,
+} from "./oxcAstWalk";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "../src");
 
@@ -63,61 +67,70 @@ function badClassTokens(text: string): string[] {
   return text.split(/\s+/).filter((token) => token && HINT_CLASS.test(token) && !OWN_CLASSES.has(token));
 }
 
-function isStringish(node: ts.Node): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
-  return getTs().isStringLiteral(node) || getTs().isNoSubstitutionTemplateLiteral(node);
+function unwrapChain(node: OxcNode): OxcNode {
+  let at = node;
+  while (at.type === "ChainExpression") at = at.expression as OxcNode;
+  return at;
+}
+
+function quasiText(quasi: OxcNode): string {
+  const val = quasi.value as { cooked?: string | null; raw?: string } | undefined;
+  return val?.cooked ?? val?.raw ?? "";
 }
 
 /** The literal text pieces (strings, template parts, object keys) anywhere inside a class expression. */
-function classPieces(node: ts.Node): { node: ts.Node; text: string }[] {
-  const pieces: { node: ts.Node; text: string }[] = [];
-  const visit = (n: ts.Node) => {
-    if (isStringish(n)) pieces.push({ node: n, text: n.text });
-    else if (getTs().isTemplateExpression(n)) {
-      pieces.push({ node: n, text: n.head.text });
-      for (const span of n.templateSpans) {
-        visit(span.expression);
-        pieces.push({ node: span.literal, text: span.literal.text });
+function classPieces(node: OxcNode): { node: OxcNode; text: string }[] {
+  const pieces: { node: OxcNode; text: string }[] = [];
+  const visit = (n: OxcNode) => {
+    const str = getStringLikeText(n);
+    if (str !== undefined) {
+      pieces.push({ node: n, text: str });
+      return;
+    }
+    if (n.type === "TemplateLiteral") {
+      const quasis = n.quasis as OxcNode[];
+      const exprs = n.expressions as OxcNode[];
+      pieces.push({ node: n, text: quasiText(quasis[0]!) });
+      for (let i = 0; i < exprs.length; i++) {
+        visit(exprs[i]!);
+        pieces.push({ node: quasis[i + 1]!, text: quasiText(quasis[i + 1]!) });
       }
       return;
-    } else if (getTs().isPropertyAssignment(n) || getTs().isShorthandPropertyAssignment(n)) {
-      if (getTs().isStringLiteral(n.name) || getTs().isIdentifier(n.name))
-        pieces.push({ node: n.name, text: n.name.text });
     }
-    getTs().forEachChild(n, visit);
+    if (n.type === "Property" && n.kind === "init" && !n.method && !n.computed) {
+      const key = n.key as OxcNode;
+      if (key.type === "Identifier") pieces.push({ node: key, text: key.name as string });
+      else if (isStringLiteral(key)) pieces.push({ node: key, text: key.value as string });
+    }
+    forEachOxcChild(n, visit);
   };
   visit(node);
   return pieces;
 }
 
-/** The string-ish expressions a JSX child or a text assignment resolves to (through ?:, &&, ||, ??). */
-function textValues(node: ts.Expression): ts.Expression[] {
-  if (getTs().isParenthesizedExpression(node)) return textValues(node.expression);
-  if (getTs().isConditionalExpression(node)) return [...textValues(node.whenTrue), ...textValues(node.whenFalse)];
-  if (
-    getTs().isBinaryExpression(node) &&
-    [
-      getTs().SyntaxKind.AmpersandAmpersandToken,
-      getTs().SyntaxKind.BarBarToken,
-      getTs().SyntaxKind.QuestionQuestionToken,
-      getTs().SyntaxKind.PlusToken,
-    ].includes(node.operatorToken.kind)
-  )
-    return [...textValues(node.left), ...textValues(node.right)];
-  if (isStringish(node) || getTs().isTemplateExpression(node)) return [node];
+/** The string-ish expressions a JSX child or a text assignment resolves to (through ?:, &&, ||, ??, +). */
+function textValues(node: OxcNode): OxcNode[] {
+  if (node.type === "ParenthesizedExpression") return textValues(node.expression as OxcNode);
+  if (node.type === "ConditionalExpression") {
+    return [...textValues(node.consequent as OxcNode), ...textValues(node.alternate as OxcNode)];
+  }
+  if (node.type === "LogicalExpression" || (node.type === "BinaryExpression" && node.operator === "+")) {
+    return [...textValues(node.left as OxcNode), ...textValues(node.right as OxcNode)];
+  }
+  if (isStringLiteral(node) || node.type === "TemplateLiteral") return [node];
   return [];
 }
 
-function literalText(node: ts.Expression): string {
-  if (isStringish(node)) return node.text;
-  if (getTs().isTemplateExpression(node))
-    return node.head.text + node.templateSpans.map((s) => s.literal.text).join("");
+function literalText(node: OxcNode): string {
+  if (isStringLiteral(node)) return node.value as string;
+  if (node.type === "TemplateLiteral") return (node.quasis as OxcNode[]).map(quasiText).join("");
   return "";
 }
 
-function calleeName(expr: ts.Expression): string | undefined {
-  if (getTs().isIdentifier(expr)) return expr.text;
-  if (getTs().isPropertyAccessExpression(expr)) return expr.name.text;
-  return undefined;
+function calleeName(expr: OxcNode): string | undefined {
+  const unwrapped = unwrapChain(expr);
+  if (unwrapped.type === "Identifier") return unwrapped.name as string;
+  return getStaticMemberProperty(unwrapped);
 }
 
 /** Ad-hoc key-hint markup in one .ts/.tsx file (`file` is its path under src/). */
@@ -135,99 +148,93 @@ export function keyHintFindings(file: string, text: string): KeyHintFinding[] {
   ) {
     return [];
   }
-  const tsRuntime = getTs();
-  const kind = isTsx ? tsRuntime.ScriptKind.TSX : tsRuntime.ScriptKind.TS;
-  const source = tsRuntime.createSourceFile(file, text, tsRuntime.ScriptTarget.Latest, false, kind);
+  const parsed = parseOxc(file, text, isTsx ? "tsx" : "ts");
+  const lineIndex = createLineIndex(text);
   let lines: string[] | undefined;
   const findings: KeyHintFinding[] = [];
   const seen = new Set<string>();
-  const report = (node: ts.Node, what: string) => {
+  const report = (node: OxcNode, what: string) => {
     lines ??= text.split("\n");
-    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    const line = lineIndex.lineOf1(node.start);
     const key = `${line}:${what}`;
     if (seen.has(key) || allowed(lines, line)) return;
     seen.add(key);
     findings.push({ file, line, what });
   };
-  const checkClasses = (node: ts.Node) => {
+  const checkClasses = (node: OxcNode) => {
     for (const piece of classPieces(node))
       for (const token of badClassTokens(piece.text)) report(piece.node, `class "${token}"`);
   };
-  const checkText = (node: ts.Expression, where: string) => {
+  const checkText = (node: OxcNode, where: string) => {
     for (const value of textValues(node))
       if (MODIFIER.test(literalText(value)))
         report(value, `shortcut text ${JSON.stringify(literalText(value))} ${where}`);
   };
 
-  const visit = (node: ts.Node, inJsxContainer = false) => {
+  const visit = (node: OxcNode, inJsxContainer = false) => {
     // a. <kbd>
-    if (
-      (getTs().isJsxOpeningElement(node) || getTs().isJsxSelfClosingElement(node)) &&
-      getTs().isIdentifier(node.tagName) &&
-      node.tagName.text === "kbd"
-    )
-      report(node, "<kbd> element");
+    if (node.type === "JSXOpeningElement") {
+      const tag = node.name as OxcNode;
+      if (tag.type === "JSXIdentifier" && tag.name === "kbd") report(node, "<kbd> element");
+    }
 
-    if (getTs().isCallExpression(node)) {
-      const name = calleeName(node.expression);
+    if (node.type === "CallExpression") {
+      const callee = unwrapChain(node.callee as OxcNode);
+      const name = calleeName(callee);
+      const args = node.arguments as OxcNode[];
       // b. createElement("kbd"), make(doc, "kbd", ...)
-      const kbdArg = node.arguments.some((arg) => isStringish(arg) && arg.text.toLowerCase() === "kbd");
-      if (kbdArg && (name === "createElement" || node.arguments.length >= 2)) report(node, `${name ?? "call"}("kbd")`);
+      const kbdArg = args.some((arg) => getStringLikeText(arg)?.toLowerCase() === "kbd");
+      if (kbdArg && (name === "createElement" || args.length >= 2)) report(node, `${name ?? "call"}("kbd")`);
       // c. classList.add("x-keycap"), cx("x-keycap", ...), setAttribute("class", ...)
-      const target = getTs().isPropertyAccessExpression(node.expression) ? node.expression.expression : undefined;
+      const target =
+        callee.type === "MemberExpression" && !callee.computed ? unwrapChain(callee.object as OxcNode) : undefined;
       if (
         name &&
         ["add", "toggle", "remove", "replace"].includes(name) &&
         target &&
-        getTs().isPropertyAccessExpression(target) &&
-        target.name.text === "classList"
+        getStaticMemberProperty(target) === "classList"
       )
-        for (const arg of node.arguments) checkClasses(arg);
-      else if (name && CLASS_HELPERS.has(name)) for (const arg of node.arguments) checkClasses(arg);
-      else if (
-        name === "setAttribute" &&
-        node.arguments.length >= 2 &&
-        isStringish(node.arguments[0]!) &&
-        node.arguments[0].text === "class"
-      )
-        checkClasses(node.arguments[1]!);
+        for (const arg of args) checkClasses(arg);
+      else if (name && CLASS_HELPERS.has(name)) for (const arg of args) checkClasses(arg);
+      else if (name === "setAttribute" && args.length >= 2 && getStringLikeText(args[0]!) === "class")
+        checkClasses(args[1]!);
     }
 
     // c. className="..." / class="..." / className={...}
-    if (
-      getTs().isJsxAttribute(node) &&
-      getTs().isIdentifier(node.name) &&
-      ["className", "class"].includes(node.name.text) &&
-      node.initializer
-    )
-      checkClasses(node.initializer);
+    if (node.type === "JSXAttribute" && node.value) {
+      const attrName = node.name as OxcNode;
+      if (attrName.type === "JSXIdentifier" && ["className", "class"].includes(attrName.name as string))
+        checkClasses(node.value as OxcNode);
+    }
     // c. { className: "..." } (props objects, DOM builders)
-    if (
-      getTs().isPropertyAssignment(node) &&
-      (getTs().isIdentifier(node.name) || getTs().isStringLiteral(node.name)) &&
-      ["className", "class"].includes(node.name.text)
-    )
-      checkClasses(node.initializer);
+    if (node.type === "Property" && node.kind === "init" && !node.method && !node.shorthand && !node.computed) {
+      const propName = getStaticPropertyKeyName(node);
+      if (propName && ["className", "class"].includes(propName)) checkClasses(node.value as OxcNode);
+    }
 
-    if (getTs().isBinaryExpression(node) && node.operatorToken.kind === getTs().SyntaxKind.EqualsToken) {
-      const prop = getTs().isPropertyAccessExpression(node.left) ? node.left.name.text : undefined;
+    if (node.type === "AssignmentExpression" && node.operator === "=") {
+      const prop = getStaticMemberProperty(unwrapChain(node.left as OxcNode));
       // c. el.className = "..."
-      if (prop === "className") checkClasses(node.right);
+      if (prop === "className") checkClasses(node.right as OxcNode);
       // d. el.textContent = "⌘K"
-      if (prop === "textContent" || prop === "innerText") checkText(node.right, `assigned to ${prop}`);
+      if (prop === "textContent" || prop === "innerText") checkText(node.right as OxcNode, `assigned to ${prop}`);
     }
 
     // d. <span>⌘K</span>
-    if (getTs().isJsxText(node) && MODIFIER.test(node.text))
-      report(node, `shortcut text ${JSON.stringify(node.text.trim())} in JSX`);
+    if (node.type === "JSXText" && MODIFIER.test(node.value as string))
+      report(node, `shortcut text ${JSON.stringify((node.value as string).trim())} in JSX`);
     // d. <span>{"⌃⌘M"}</span>
-    if (tsRuntime.isJsxExpression(node) && node.expression && inJsxContainer)
-      checkText(node.expression, "as a JSX child");
+    if (
+      node.type === "JSXExpressionContainer" &&
+      inJsxContainer &&
+      (node.expression as OxcNode).type !== "JSXEmptyExpression"
+    )
+      checkText(node.expression as OxcNode, "as a JSX child");
 
-    const childInJsx = tsRuntime.isJsxElement(node) || tsRuntime.isJsxFragment(node);
-    tsRuntime.forEachChild(node, (child) => visit(child, childInJsx));
+    const childInJsx = node.type === "JSXElement" || node.type === "JSXFragment";
+    forEachOxcChild(node, (child) => visit(child, childInJsx));
   };
-  visit(source, false);
+  visit(parsed.program as unknown as OxcNode, false);
   return findings;
 }
 
@@ -296,22 +303,56 @@ function walk(dir: string): string[] {
   });
 }
 
-/** Every finding under src/. */
-export function findAllKeyHints(srcDir: string = SRC): KeyHintFinding[] {
-  const findings: KeyHintFinding[] = [];
+type KeyHintTarget = { path: string; file: string; kind: "ts" | "css" };
+
+function collectKeyHintTargets(srcDir: string): KeyHintTarget[] {
+  const targets: KeyHintTarget[] = [];
   for (const path of walk(srcDir)) {
     const file = relative(srcDir, path).replaceAll("\\", "/");
     const name = file.slice(file.lastIndexOf("/") + 1);
     if (/\.test\./.test(name) || name.endsWith(".d.ts")) continue;
-    if (/\.tsx?$/.test(name)) findings.push(...keyHintFindings(file, readFileSync(path, "utf8")));
-    else if (name.endsWith(".css") && !userContentCss(file))
-      findings.push(...cssKeyHintFindings(file, readFileSync(path, "utf8")));
+    if (/\.tsx?$/.test(name)) {
+      if (!KEY_HINT_HOME.has(file)) targets.push({ path, file, kind: "ts" });
+    } else if (name.endsWith(".css") && !userContentCss(file) && file !== KEY_HINT_CSS) {
+      targets.push({ path, file, kind: "css" });
+    }
+  }
+  return targets;
+}
+
+function scanKeyHintSlice(targets: KeyHintTarget[]): KeyHintFinding[] {
+  const findings: KeyHintFinding[] = [];
+  for (const { path, file, kind } of targets) {
+    const text = readFileSync(path, "utf8");
+    findings.push(...(kind === "ts" ? keyHintFindings(file, text) : cssKeyHintFindings(file, text)));
   }
   return findings;
 }
 
-if (import.meta.main) {
-  const found = findAllKeyHints();
+/** Every finding under src/. */
+export function findAllKeyHints(srcDir: string = SRC): KeyHintFinding[] {
+  return scanKeyHintSlice(collectKeyHintTargets(srcDir));
+}
+
+export async function findAllKeyHintsAsync(srcDir: string = SRC): Promise<KeyHintFinding[]> {
+  const targets = collectKeyHintTargets(srcDir);
+  const chunks = await runInBoundedWorkers(
+    "key-hints",
+    fileURLToPath(import.meta.url),
+    targets,
+    (slice) => scanKeyHintSlice(slice),
+    {
+      minItemsPerWorker: 128,
+    },
+  );
+  return chunks.flat();
+}
+
+if (!isMainThread && (workerData as Wave26WorkerData<KeyHintTarget> | null)?.__wave26Worker === "key-hints") {
+  const { items } = workerData as Wave26WorkerData<KeyHintTarget>;
+  parentPort!.postMessage(scanKeyHintSlice(items));
+} else if (isMainThread && import.meta.main) {
+  const found = await findAllKeyHintsAsync();
   for (const f of found) console.error(`key hints: ${f.file}:${f.line}: ${f.what} — ${ADVICE}`);
   if (found.length) process.exitCode = 1;
   else console.log("Key hints checked: every shortcut is drawn by ui/KeyHint.");
