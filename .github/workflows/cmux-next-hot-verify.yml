@@ -1260,13 +1260,52 @@ jobs:
           proof.mkdir(parents=True, exist_ok=True)
           stage = json.loads((Path(os.environ["RUNNER_TEMP"]) / "hv" / "stage.json").read_text())
           allowed = {item.get("rel") for item in stage.get("staged", []) if isinstance(item, dict)}
-          candidates = [
-              ("video.mp4", ".video-timestamps.json"),
-              ("flow/after.mp4", "flow/.after-timestamps.json"),
-              ("flow/before.mp4", "flow/.before-timestamps.json"),
-          ]
+
+          receipt = {}
+          receipt_path = out / "receipt.json"
+          if receipt_path.is_file():
+              try:
+                  loaded = json.loads(receipt_path.read_text())
+                  if isinstance(loaded, dict):
+                      receipt = loaded
+              except (OSError, ValueError):
+                  receipt = {}
+          hw_info = receipt.get("host_world")
+          if not isinstance(hw_info, dict):
+              flow_rec = receipt.get("flow") if isinstance(receipt.get("flow"), dict) else {}
+              hw_info = flow_rec.get("host_world") if isinstance(flow_rec.get("host_world"), dict) else {}
+          executed_suite = str(hw_info.get("suite") or "") or None
+
+          selected = [item for item in plan.get("selected", []) if isinstance(item, dict) and item.get("name")]
+          planned_names = [str(item["name"]) for item in selected]
+          if executed_suite:
+              mode = "direct-host-world"
+              candidates = [
+                  ("flow/after.mp4", "flow/.after-timestamps.json"),
+                  ("video.mp4", ".video-timestamps.json"),
+                  ("flow/before.mp4", "flow/.before-timestamps.json"),
+              ]
+              targets = [item for item in selected if str(item["name"]) == executed_suite]
+              if not targets:
+                  targets = [{
+                      "name": executed_suite,
+                      "fps": hw_info.get("fps") or 120,
+                      "why": hw_info.get("title") or executed_suite,
+                      "backend": hw_info.get("backend") or "host-world-native",
+                      "budgets": {},
+                  }]
+          else:
+              mode = "legacy-repackaged"
+              candidates = [
+                  ("video.mp4", ".video-timestamps.json"),
+                  ("flow/after.mp4", "flow/.after-timestamps.json"),
+                  ("flow/before.mp4", "flow/.before-timestamps.json"),
+              ]
+              targets = selected[:1]
+
           packaged = []
-          for item in plan.get("selected", []):
+          entries = []
+          for item in targets:
               name = str(item.get("name") or "")
               if not name:
                   continue
@@ -1290,11 +1329,29 @@ jobs:
                   print(f"::warning title=ui proof::{name}: packaging failed with exit {exc.returncode}")
                   continue
               packaged.append(name)
-          (proof / "manifest.json").write_text(json.dumps({"schema": "cmux.ui-proof-ci.v1", "suites": packaged}, indent=2) + "\n")
-          print("packaged=" + ",".join(packaged))
+              entries.append({
+                  "suite": name,
+                  "mode": mode,
+                  "executed": executed_suite == name,
+                  "clip": str(clip.relative_to(out)),
+                  **({"fixture_digest": hw_info.get("fixture_digest")} if executed_suite == name and hw_info.get("fixture_digest") else {}),
+              })
+          skipped_unexecuted = [name for name in planned_names if name not in packaged]
+          manifest = {
+              "schema": "cmux.ui-proof-ci.v1",
+              "mode": mode,
+              "executed_suite": executed_suite,
+              "planned_suites": planned_names,
+              "suites": packaged,
+              "skipped_unexecuted": skipped_unexecuted,
+              "entries": entries,
+          }
+          (proof / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          print("packaged=" + ",".join(packaged) + " mode=" + mode + " executed_suite=" + str(executed_suite or "none"))
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"has_proof={'true' if packaged else 'false'}\n")
               output.write(f"suites={','.join(packaged) or 'none'}\n")
+              output.write(f"mode={mode}\n")
           PY
       - name: Upload Host-World UI proof bundle
         id: ui-proof-upload

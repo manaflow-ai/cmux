@@ -13,6 +13,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 # `python3 -I` does not put the tests directory on sys.path.
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "tests") not in sys.path:
@@ -242,7 +249,7 @@ class LinuxGuardRoutingTests(unittest.TestCase):
         # The router reads ci-guards.yml without PyYAML. Hold its scanner to the
         # real parser on the real workflow, field by field.
         text = GUARD_WORKFLOW.read_text(encoding="utf-8")
-        job = yaml.safe_load(text)["jobs"]["workflow-guard-tests"]
+        job = _safe_load_yaml(text)["jobs"]["workflow-guard-tests"]
         self.assertEqual(
             job["strategy"]["matrix"]["group"],
             "${{ fromJSON(inputs.linux_guard_test_groups) }}",

@@ -16,6 +16,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/nightly/deltas-variant-from-feed.sh"
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 
 
@@ -25,11 +26,14 @@ class DeltasVariantFromFeedTests(unittest.TestCase):
             def __init__(self, *args, **kwargs):
                 super().__init__(*args, directory=str(directory), **kwargs)
 
+            def address_string(self):
+                return self.client_address[0]
+
             def log_message(self, format, *args):
                 pass
 
         httpd = socketserver.TCPServer(("127.0.0.1", 0), QuietHandler)
-        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
         self.addCleanup(httpd.shutdown)
         self.addCleanup(httpd.server_close)
@@ -96,7 +100,7 @@ class DeltasVariantFromFeedTests(unittest.TestCase):
             self.assertFalse((out / "appcast-arm64.xml").exists())
 
     def test_build_nightly_deltas_tries_feed_first_and_fixes_rc_variant_artifact_name(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)["jobs"]
         steps = jobs["build-nightly-deltas"]["steps"]
         parallel = next(s for s in steps if s.get("id") == "variant-parallel")
         fallback = next(s for s in steps if s.get("name") == "Download published variant")

@@ -6,6 +6,8 @@
 [step.wire-manifest-current]
 job = "linux"
 timeout = 1200
+# reads_diff = false: it rebuilds wire manifests from the tree and compares them to spec/wire/*.json, never the diff (shadow key only).
+reads_diff = false
 title = "Wire manifests match the protocol code"
 about = "acpmux, cmux-remote-protocol and the relay frame each rebuild their wire manifest from code and compare it to cmux-tui/spec/wire/*.json; regenerate with CMUX_UPDATE_WIRE_MANIFEST=1 and the same test"
 needs = ["rust"]
