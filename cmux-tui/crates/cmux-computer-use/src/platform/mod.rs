@@ -108,3 +108,16 @@ pub fn iphone_bluetooth() -> Option<Arc<dyn crate::iphone_bluetooth::Backend>> {
         None
     }
 }
+
+/// iPhone Use's live screen of a wired iPhone (AVFoundation's screen capture devices); None
+/// elsewhere.
+pub fn iphone_capture() -> Option<Arc<dyn crate::iphone_capture::Backend>> {
+    #[cfg(target_os = "macos")]
+    {
+        Some(Arc::new(macos::iphone_capture::MacCapture::new()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}

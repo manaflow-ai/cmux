@@ -142,8 +142,6 @@ fn malformed_requests_are_bad_requests() {
         json!({"op": "write", "steps": [{"report": "a1".repeat(17)}]}),
         json!({"op": "write", "steps": [{"report": "a1", "after_ms": 10_001}]}),
         json!({"op": "write", "steps": [{"report": "a1", "after_ms": -1}]}),
-        json!({"op": "capture", "udid": "u", "device_name": "n", "path": "relative.png"}),
-        json!({"op": "capture", "udid": "", "device_name": "n", "path": "/tmp/x.png"}),
     ] {
         assert_eq!(code(session.handle(&fake, &request)), "bad_request", "{request}");
     }
@@ -224,13 +222,6 @@ fn connect_gives_up_after_its_wait() {
     assert_eq!(Session::default().handle(&never, &request).unwrap(), json!({"connected": false}));
     assert!(started.elapsed() >= CONNECT_WAIT);
     assert!(never.0.load(Ordering::SeqCst) > 1);
-}
-
-#[test]
-fn capture_answers_no_frame_so_the_app_takes_devicectls_screenshot() {
-    let request =
-        json!({"op": "capture", "udid": "0000", "device_name": "iPhone", "path": "/tmp/s.png"});
-    assert_eq!(code(Session::default().handle(&Fake::default(), &request)), "capture_no_frame");
 }
 
 #[test]

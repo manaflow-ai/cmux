@@ -18,6 +18,7 @@ mod idle;
 mod input;
 pub mod iphone_bluetooth;
 mod iphone_bluetooth_link;
+pub mod iphone_capture;
 pub mod iphone_mirroring;
 mod key_focus;
 mod keymap;

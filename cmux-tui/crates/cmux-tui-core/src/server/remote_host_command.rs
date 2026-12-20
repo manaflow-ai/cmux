@@ -411,10 +411,11 @@ fn own_iphone_bluetooth(
 /// Use's own policy first.
 fn computer_use_iphone_bluetooth(caller: &Caller, params: &Value) -> Result<(), RemoteRefused> {
     let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
-    if !matches!(op, "start" | "connect" | "write" | "capture") {
+    if !matches!(op, "start" | "connect" | "write" | "capture" | "capture_watch") {
         return Err(RemoteRefused {
             code: "bad_request",
-            message: "computer_use.iphone_bluetooth op is start, connect, write or capture".into(),
+            message: "computer_use.iphone_bluetooth op is start, connect, write, capture or capture_watch"
+                .into(),
         });
     }
     if !caller.verified_app {

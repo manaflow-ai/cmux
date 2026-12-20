@@ -53,6 +53,7 @@ fn platform(host: Option<Arc<dyn HostServices>>) -> Platform {
     Platform {
         iphone_mirroring: cmux_computer_use::platform::iphone_mirroring(&desktop),
         iphone_bluetooth: cmux_computer_use::platform::iphone_bluetooth(),
+        iphone_capture: cmux_computer_use::platform::iphone_capture(),
         desktop,
         cursor: cmux_computer_use::platform::cursor_overlay(),
         takeover: cmux_computer_use::platform::person_activity(),

@@ -25,6 +25,7 @@
 //! <- {"type":"iphone-mirroring","id":N,"result":{...}}          (or "error":{code,message})
 //! -> {"type":"iphone-bluetooth","id":N,"request":{"op":...}}   (crate::iphone_bluetooth)
 //! <- {"type":"iphone-bluetooth","id":N,"result":{...}}          (or "error":{code,message})
+//!    (its `capture` and `capture_watch` ops: crate::iphone_capture, on their own threads)
 //! <- {"type":"replaced"}
 //! ```
 //!
@@ -152,6 +153,8 @@ pub struct Platform {
     pub iphone_mirroring: Option<Arc<dyn crate::iphone_mirroring::Backend>>,
     /// iPhone Use's Bluetooth keyboard and pointer (a Mac's); None where there is none.
     pub iphone_bluetooth: Option<Arc<dyn crate::iphone_bluetooth::Backend>>,
+    /// iPhone Use's live screen of a wired iPhone (a Mac's); None where there is none.
+    pub iphone_capture: Option<Arc<dyn crate::iphone_capture::Backend>>,
 }
 
 /// This machine's desktop, or why there is none. Debug and test builds
@@ -166,6 +169,7 @@ pub fn platform() -> Result<Platform, String> {
             takeover: Arc::new(NoTakeover),
             iphone_mirroring: None,
             iphone_bluetooth: None,
+            iphone_capture: None,
         });
     }
     #[cfg(feature = "desktop")]
@@ -174,6 +178,7 @@ pub fn platform() -> Result<Platform, String> {
         Ok(Platform {
             iphone_mirroring: crate::platform::iphone_mirroring(&desktop),
             iphone_bluetooth: crate::platform::iphone_bluetooth(),
+            iphone_capture: crate::platform::iphone_capture(),
             desktop,
             cursor: crate::platform::cursor_overlay(),
             takeover: crate::platform::person_activity(),
@@ -363,8 +368,15 @@ pub fn run_watching(
     }
     let mirroring = Mirroring::start(platform.iphone_mirroring, Arc::clone(&out));
     let bluetooth = bluetooth_queue(platform.iphone_bluetooth, Arc::clone(&out));
-    let controls =
-        Controls { activity, show_cursor: Arc::clone(&show_cursor), mirroring, bluetooth };
+    let capture = platform.iphone_capture.map(crate::iphone_capture::Hub::new);
+    let controls = Controls {
+        activity,
+        show_cursor: Arc::clone(&show_cursor),
+        mirroring,
+        bluetooth,
+        capture: capture.clone(),
+        out: Arc::clone(&out),
+    };
     let served = match &swap {
         Some(swap) => crate::server::serve_replaceable(
             Arc::clone(&engine),
@@ -409,6 +421,9 @@ pub fn run_watching(
     };
     approver.close();
     server.stop();
+    if let Some(capture) = &capture {
+        capture.close();
+    }
     if replaced {
         emit(&out, &json!({"type": "replaced"}));
     }
@@ -446,6 +461,28 @@ struct Controls {
     show_cursor: Arc<crate::cursor_draw::ShowCursor>,
     mirroring: Mirroring,
     bluetooth: crate::iphone_bluetooth::Queue,
+    /// The live screens of wired iPhones (`capture` ops of `iphone-bluetooth`); None off a Mac.
+    capture: Option<crate::iphone_capture::Hub>,
+    out: Out,
+}
+
+/// A `capture` or `capture_watch` request: answered by the capture hub on its own thread, so a
+/// still waiting for a first frame never holds the Bluetooth queue or this loop.
+fn submit_capture(controls: &Controls, id: Option<u64>, request: Value) {
+    let out = Arc::clone(&controls.out);
+    let answer = move |answer: Result<Value, crate::iphone_capture::Failure>| {
+        let Some(id) = id else { return };
+        let kind = crate::iphone_bluetooth::CONTROL_TYPE;
+        let line = match answer {
+            Ok(result) => json!({"type": kind, "id": id, "result": result}),
+            Err(failure) => json!({"type": kind, "id": id, "error": failure.to_json()}),
+        };
+        emit(&out, &line);
+    };
+    match &controls.capture {
+        Some(hub) => hub.submit(request, answer),
+        None => answer(Err(crate::iphone_capture::Failure::Unavailable)),
+    }
 }
 
 /// iPhone Use's Bluetooth requests (crate::iphone_bluetooth), answered on `out`.
@@ -666,6 +703,9 @@ fn control(
         // iPhone Use's Bluetooth keyboard and pointer (crate::iphone_bluetooth), off this loop.
         "iphone-bluetooth" => {
             let request = message.get("request").cloned().unwrap_or(Value::Null);
+            if crate::iphone_capture::is_capture_op(&request) {
+                return submit_capture(controls, id, request);
+            }
             controls.bluetooth.submit(id, request);
         }
         "iphone-mirroring" => {

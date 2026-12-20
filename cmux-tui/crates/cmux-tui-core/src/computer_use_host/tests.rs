@@ -18,6 +18,7 @@ fn fake() -> Result<Platform, String> {
         takeover: Arc::new(cmux_computer_use::engine::NoTakeover),
         iphone_mirroring: None,
         iphone_bluetooth: None,
+        iphone_capture: None,
     })
 }
 
@@ -691,7 +692,8 @@ fn iphone_bluetooth_requests_reach_the_workers_hid_device() {
             wait,
         )
         .unwrap_err();
-    assert_eq!(capture.0, "capture_no_frame");
+    // No capture backend in this worker (off a Mac): refused at once, and the app uses its stills.
+    assert_eq!(capture.0, "capture_unavailable");
     let refused =
         f.host.iphone_bluetooth(json!({"op": "connect", "address": "nope"}), wait).unwrap_err();
     assert_eq!(refused.0, "bad_request");

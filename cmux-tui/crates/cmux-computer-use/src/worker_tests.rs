@@ -17,6 +17,7 @@ fn fake() -> Result<Platform, String> {
         takeover: Arc::new(NoTakeover),
         iphone_mirroring: None,
         iphone_bluetooth: None,
+        iphone_capture: None,
     })
 }
 

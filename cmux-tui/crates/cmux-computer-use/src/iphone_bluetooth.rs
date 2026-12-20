@@ -18,11 +18,11 @@
 //!   `{"connected": bool}` after at most [`CONNECT_WAIT`].
 //! - `write {steps: [{report, after_ms}]}`: writes the reports in order, waiting `after_ms` after
 //!   each. `{"written": N}`.
-//! - `capture {udid, device_name, path}`: the phone's capture device. This worker has none, so it
-//!   answers `capture_no_frame` at once and the app's driver takes `devicectl`'s screenshot.
+//! - `capture` and `capture_watch`: the phone's live screen over the cable, answered by
+//!   [`crate::iphone_capture`] (the worker routes them there, off this queue).
 //!
 //! Refusal codes: `bluetooth_unavailable`, `permission`, `bluetooth_not_connected`,
-//! `capture_no_frame`, `bad_request`, `failed`. The platform part (CoreBluetooth's private classic
+//! `bad_request`, `failed`. The platform part (CoreBluetooth's private classic
 //! manager) is `platform/macos/iphone_bluetooth.rs`.
 
 use std::sync::Arc;
@@ -56,7 +56,6 @@ pub enum Failure {
     /// The grant that is missing ("Bluetooth").
     Permission(String),
     NotConnected,
-    NoFrame,
     BadRequest(String),
     Failed(String),
 }
@@ -68,7 +67,6 @@ impl Failure {
             Failure::BluetoothOff => "bluetooth_off",
             Failure::Permission(_) => "permission",
             Failure::NotConnected => "bluetooth_not_connected",
-            Failure::NoFrame => "capture_no_frame",
             Failure::BadRequest(_) => "bad_request",
             Failure::Failed(_) => "failed",
         }
@@ -84,7 +82,6 @@ impl Failure {
                 format!("{what} permission is not granted to cmux Computer Use")
             }
             Failure::NotConnected => "no Bluetooth HID channel to the iPhone is open".into(),
-            Failure::NoFrame => "the iPhone's capture device gave no frame".into(),
             Failure::BadRequest(why) | Failure::Failed(why) => why.clone(),
         }
     }
@@ -108,7 +105,6 @@ pub enum Request {
     Start { record: Vec<u8> },
     Connect { address: String },
     Write(Vec<Step>),
-    Capture,
 }
 
 impl Request {
@@ -133,20 +129,6 @@ impl Request {
                     .and_then(Value::as_array)
                     .ok_or_else(|| Failure::BadRequest("write needs steps".into()))?;
                 steps(raw).map(Request::Write)
-            }
-            Some("capture") => {
-                let text = |key: &str| {
-                    request.get(key).and_then(Value::as_str).filter(|value| !value.is_empty())
-                };
-                if text("udid").is_none()
-                    || text("device_name").is_none()
-                    || !text("path").is_some_and(|path| path.starts_with('/'))
-                {
-                    return Err(Failure::BadRequest(
-                        "capture needs udid, device_name and an absolute path".into(),
-                    ));
-                }
-                Ok(Request::Capture)
             }
             other => Err(Failure::BadRequest(format!(
                 "unknown iphone-bluetooth op {}",
@@ -314,8 +296,6 @@ impl Session {
             }
             Request::Connect { address } => Ok(json!({"connected": connect(backend, &address)})),
             Request::Write(steps) => write(backend, &steps),
-            // No capture device stream here: the app's driver takes devicectl's screenshot.
-            Request::Capture => Err(Failure::NoFrame),
         }
     }
 }
