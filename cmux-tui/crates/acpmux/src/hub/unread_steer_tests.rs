@@ -571,3 +571,28 @@ async fn a_public_steers_late_answer_cannot_settle_a_new_message_with_the_same_i
         hub.shutdown_all().await;
     }
 }
+
+#[tokio::test]
+async fn a_prompt_cancel_during_rebuild_records_one_terminal_withdrawal() {
+    for other_receiver in [false, true] {
+        let (hub, session) = hub_with_a_steer();
+        hub.requeue_unread_steer(&session, "p-1", None, None, |e, id| {
+            let copy = hub.queued_copy_of(&session, e, id).unwrap();
+            hub.append(&session, "mux", "prompt_stop_requested", json!({"promptId":"p-1"}));
+            if other_receiver {
+                let log = json!({"jsonrpc":"2.0","id":7,"result":{"outcome":"promptRequired"}});
+                hub.steer_answered_unread(&session, Some("p-1"), &log, true);
+            }
+            Ok(copy)
+        });
+        assert_eq!(queued(&hub, &session), 0);
+        let events = hub.events(&session.id, 0, 1_000_000).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|r| r.kind == "steer_withdrawn" && r.msg["promptId"] == "p-1")
+                .count(),
+            1
+        );
+    }
+}

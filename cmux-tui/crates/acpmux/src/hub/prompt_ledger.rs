@@ -115,6 +115,15 @@ pub(crate) fn keep_prompt(prompt_id: &str) -> impl FnMut(&crate::store::KindHead
     }
 }
 
+/// A resend response can be a transient receipt or a summary that
+/// omits the original RPC error. Read its outcome from the journal.
+pub(super) fn incomplete_snapshot(value: &Value) -> bool {
+    let Some(meta) = value.pointer("/_meta/acpmux") else { return false };
+    meta.get("awaitingSteer").and_then(Value::as_bool) == Some(true)
+        || (meta.get("duplicate").and_then(Value::as_bool) == Some(true)
+            && meta.get("status").and_then(Value::as_str) == Some("failed"))
+}
+
 impl Hub {
     /// Read an accepted prompt without submitting another turn. An adopted active turn
     /// may have no in-memory ledger entry: its persisted completion wakes this wait.
@@ -144,7 +153,7 @@ impl Hub {
                     .ok_or_else(|| RpcError::internal("prompt outcome is missing"))??;
                 // The duplicate caller can publish a snapshot to existing
                 // subscribers even after evicting it from the ledger.
-                if result.pointer("/_meta/acpmux/awaitingSteer") != Some(&Value::Bool(true)) {
+                if !incomplete_snapshot(&result) {
                     return Ok(result);
                 }
             }

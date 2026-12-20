@@ -221,7 +221,12 @@ impl Hub {
                         .zip(e.msg.get("promptId").and_then(Value::as_str))
                         .map(|(t, p)| (t.to_owned(), p.to_owned()));
                 }
-                withdrawn |= prompt_cancelled(&e, prompt_id);
+                // Requesting cancellation is not a delivery receipt. A later
+                // terminal withdrawal must still be published exactly once.
+                if e.kind == "prompt_stop_requested" {
+                    withdrawn |= prompt_cancelled(&e, prompt_id);
+                    return true;
+                }
                 if e.dir == "mux"
                     && matches!(
                         e.kind.as_str(),
@@ -239,6 +244,9 @@ impl Hub {
                 {
                     // Queued, run, read, taken back, returned or refused since: settled.
                     stopped = false;
+                    if e.kind == "user_message" {
+                        withdrawn = false;
+                    }
                     parent = active_turn
                         .as_ref()
                         .filter(|(t, _)| {
@@ -262,19 +270,13 @@ impl Hub {
         let agent = steer.msg.get("sendNow") != Some(&Value::Bool(true))
             && super::digest::agent_sender(provenance.as_ref(), declared).is_some();
         stopped |= session.cancelled_since(epoch, steer.msg.get("turnId").and_then(Value::as_str));
-        if withdrawn || !runs_next(&steer.msg) || (stopped && !agent) {
-            return self
-                .append_stored(
-                    session,
-                    "mux",
-                    "steer_withdrawn",
-                    json!({"promptId":prompt_id, "turnId":steer.msg.get("turnId"),"steerSeq":steer.seq}),
-                )
-                .then_some(false);
-        }
+        // Live and replay receivers can observe the same refusal. All
+        // outcomes, including withdrawal, share one locked recheck below.
+        withdrawn |= !runs_next(&steer.msg) || (stopped && !agent);
         let turn_id = uuid::Uuid::now_v7().to_string();
         let unconfirmed = matches!(expected, Some(Receipt::Unconfirmed(_)));
-        let mut queued = if unconfirmed { None } else { rebuild(&steer, &turn_id).ok()? };
+        let mut queued =
+            if unconfirmed || withdrawn { None } else { rebuild(&steer, &turn_id).ok()? };
         if let Some(copy) = &mut queued {
             if let Some(name) = declared.filter(|_| agent) {
                 crate::no_panic::JsonExt::set(copy, "fromAgent", json!(name));
@@ -299,7 +301,10 @@ impl Hub {
                         if e.dir != "mux" || e.seq <= steer.seq {
                             return true;
                         }
-                        withdrawn |= prompt_cancelled(&e, prompt_id);
+                        if e.kind == "prompt_stop_requested" {
+                            withdrawn |= prompt_cancelled(&e, prompt_id);
+                            return true;
+                        }
                         if matches!(
                             e.kind.as_str(),
                             "turn_result"

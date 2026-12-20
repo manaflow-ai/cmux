@@ -806,3 +806,58 @@ async fn a_settlement_after_a_private_index_snapshot_is_not_a_parent_delivery_ac
         );
     }
 }
+
+#[tokio::test]
+async fn a_cancelled_private_correction_settles_on_either_drain() {
+    let mut log = private_log("pending");
+    log.push("mux", "prompt_stop_requested", json!({"promptId":"private"}), false);
+    log.push(
+        "in",
+        "response",
+        json!({"jsonrpc":"2.0","id":78,"result":{"outcome":"promptRequired"}}),
+        true,
+    );
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let mut idle = vec![];
+    for _ in 0..2 {
+        idle.push(hub.check_drained_replay(&session, "inc".into()).await);
+    }
+    let rows = hub.events(&session.id, 0, 1000).unwrap();
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        hub.prompt_outcome(&session, "private"),
+    )
+    .await;
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(idle, [true, true]);
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.kind == "steer_withdrawn" && r.msg["promptId"] == "private")
+            .count(),
+        1
+    );
+    assert_eq!(outcome.unwrap().unwrap()["_meta"]["acpmux"]["status"], "withdrawn");
+}
+
+#[tokio::test]
+async fn a_resend_snapshot_cannot_erase_an_already_settled_correction_failure() {
+    let log = private_log("pending");
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let (seq, _) = hub.recovery_work(&session, "inc", log.host_seq).private_steers["private"];
+    hub.unconfirmed_steer(&session, "private", seq);
+    let snapshot = hub.logged_prompt(&session, "private").unwrap().unwrap();
+    assert_eq!(snapshot["_meta"]["acpmux"]["status"], "failed");
+    let (tx, _) = tokio::sync::watch::channel(Some(Ok(snapshot)));
+    session.prompts.lock().unwrap().push_back(("private".into(), std::sync::Arc::new(tx)));
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        hub.prompt_outcome(&session, "private"),
+    )
+    .await;
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(outcome.unwrap().unwrap_err().data.unwrap()["errorCode"], "correction_unconfirmed");
+}
