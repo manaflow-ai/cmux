@@ -1,7 +1,6 @@
 public import CmuxNextAgentActivity
 import CmuxNextCompat
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 public import CmuxNextDesign
 
 extension BackdropAgentGlow.Agent {
@@ -19,11 +18,11 @@ extension BackdropAgentGlow.Agent {
     ///   - machineName: a machine's display name, the name its color is keyed by.
     ///   - localMachine: this Mac's name, the machine of a lane with no peer.
     @MainActor
-    public static func current(workspaces: [(WorkspaceModel, DaemonService)], machineName: (DaemonService) -> String?,
+    public static func current(workspaces: [(WorkspaceModel, ChiefViewsHost.Machine)],
                                localMachine: String, lanes: AgentLaneStore = .shared) -> [Self] {
         var agents = Self.lanes(localMachine: localMachine, lanes: lanes)
-        for (workspace, daemon) in workspaces {
-            let machine = machineName(daemon) ?? daemon.machineID
+        for (workspace, info) in workspaces {
+            let machine = info.name() ?? info.id
             for tab in workspace.screens.flatMap(\.panes).flatMap(\.tabs) {
                 // A chat tab is an acpmux session: its lane above already counts it.
                 guard tab.agentSession == nil, !tab.dead, let state = tab.agentState else { continue }
@@ -70,7 +69,7 @@ extension ChiefViewsHost {
     public func followingAgentGlow(localMachine: @escaping @MainActor () -> String?, _ design: DesignSettings = .shared,
                                    theme: ThemeStore = ThemeScope.app.store, lanes: AgentLaneStore = .shared) -> Self {
         var host = self
-        let terminals = AgentGlowTerminals(enabled: { design.agentGlowEnabled }, workspaces: workspaces, machineName: machineName)
+        let terminals = AgentGlowTerminals(enabled: { design.agentGlowEnabled }, workspaces: workspaces)
         terminals.start()
         host.agentGlow = AgentGlowReader(Task {
             for await glow in ObservationStream({ () -> BackdropAgentGlow in

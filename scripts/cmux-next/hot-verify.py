@@ -2303,21 +2303,24 @@ def kit_launch_args(env: dict) -> list[str]:
     return [part for key in keys for part in ("--env", f"{key}={env[key]}")]
 
 
-def host_world_launch_args(state_path: str | None) -> list[str]:
-    """Extract allowlisted Host-World env vars (`CMUX_HOST_WORLD_*`, `CMUX_UI_PROOF_*`) from a `--state` flow JSON."""
-    if not state_path:
-        return []
-    try:
-        data = json.loads(Path(state_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    raw = data.get("host_world_env") if isinstance(data, dict) else None
-    if not isinstance(raw, dict):
-        return []
+def host_world_launch_args(state_path: str | None = None, host_world_env: dict | None = None) -> list[str]:
+    """Extract allowlisted Host-World env vars (`CMUX_HOST_WORLD_*`, `CMUX_UI_PROOF_*`) from a `--state` flow JSON
+    or a compiled Host-World flow's `host_world_env` mapping."""
+    merged: dict[str, object] = {}
+    if state_path:
+        try:
+            data = json.loads(Path(state_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        raw = data.get("host_world_env") if isinstance(data, dict) else None
+        if isinstance(raw, dict):
+            merged.update(raw)
+    if isinstance(host_world_env, dict):
+        merged.update(host_world_env)
     out: list[str] = []
-    for key in sorted(raw):
+    for key in sorted(merged):
         if isinstance(key, str) and key.startswith(("CMUX_HOST_WORLD_", "CMUX_UI_PROOF_")):
-            val = raw[key]
+            val = merged[key]
             if isinstance(val, (str, int, float, bool)):
                 out.extend(["--env", f"{key}={val}"])
     return out
@@ -3972,13 +3975,78 @@ def broken_flows(changed: list) -> list[str]:
     return out
 
 
+BUILTIN_RUN_STEP_KINDS = frozenset({"action", "rpc", "cmux", "wait", "shot", "waitFor"})
+HOST_WORLD_PATH_MIN_SCORE = 10
+
+
+def _load_ui_proof_suites():
+    """Import sibling ui_proof_suites.py on demand; returns None when absent in sparse/exported checkouts."""
+    mod = sys.modules.get("ui_proof_suites")
+    if mod is not None:
+        return mod
+    script = HERE / "ui_proof_suites.py"
+    if not script.is_file():
+        return None
+    try:
+        if str(HERE) not in sys.path:
+            sys.path.insert(0, str(HERE))
+        import ui_proof_suites as loaded  # noqa: E402
+        return loaded
+    except Exception:  # noqa: BLE001 - optional in sparse checkouts
+        return None
+
+
+def select_host_world_suite(changed, *, suite_name: str | None = None):
+    """Pick a Host-World scenario suite (via ui_proof_suites.plan_suites) by explicit --suite NAME or path triggers.
+
+    Returns (module, suite_dict, selected_entry) or (None, None, None). Explicit unknown --suite raises Usage."""
+    mod = _load_ui_proof_suites()
+    if suite_name:
+        if mod is None:
+            raise Usage(f"--suite {suite_name}: scripts/cmux-next/ui_proof_suites.py is not available")
+        try:
+            suites = mod.load_suites()
+        except Exception as error:  # noqa: BLE001
+            raise Usage(f"--suite {suite_name}: could not load Host-World suites: {error}") from None
+        plan = mod.plan_suites(suites, list(changed or []), cli_suites=[suite_name], max_suites=1)
+        if plan.get("unknown_suites"):
+            avail = ", ".join(s["name"] for s in suites)
+            raise Usage(f"--suite {suite_name}: unknown Host-World suite (available: {avail})")
+        selected = next((s for s in (plan.get("selected") or []) if s.get("name") == suite_name), None)
+        by_name = {s["name"]: s for s in suites}
+        if selected is None or suite_name not in by_name:
+            raise Usage(f"--suite {suite_name}: suite could not be selected")
+        return mod, by_name[suite_name], selected
+
+    changed_list = list(changed or [])
+    if mod is None or not changed_list:
+        return None, None, None
+    try:
+        suites = mod.load_suites()
+        plan = mod.plan_suites(suites, changed_list, max_suites=1)
+    except Exception:  # noqa: BLE001 - advisory selector must never crash planning
+        return None, None, None
+    selected_list = plan.get("selected") or []
+    if not selected_list:
+        return None, None, None
+    top = selected_list[0]
+    if int(top.get("score") or 0) < HOST_WORLD_PATH_MIN_SCORE or not top.get("matched_paths"):
+        return None, None, None
+    by_name = {s["name"]: s for s in suites}
+    suite = by_name.get(top.get("name"))
+    if suite is None:
+        return None, None, None
+    return mod, suite, top
+
+
 def planned_flow(changed) -> str | None:
-    """The name of the flow CHANGED's paths pick (look_flow.select), None for the generic walk. A broken flow file
-    the change touches (broken_flows) fails the plan with look_flow's own words (Usage): cmux#81349 (2026-12-13)
-    added look-flows/annotation-scroll.json with clicks no `look` step waited for or read back
-    (look_flow.click_problems); this returned None, the plan read flow:null with no reason, the client queued the
-    generic walk, and the PR merged at 05:40Z with its declared flow never run. A broken flow the change does not
-    touch stays the generic walk (choose_flow names it in the receipt), so one bad file does not stop every plan."""
+    """The name of the flow CHANGED's paths pick (look_flow.select, else a path-matched Host-World suite from
+    ui_proof_suites.plan_suites), None for the generic walk. A broken flow file the change touches (broken_flows)
+    fails the plan with look_flow's own words (Usage): cmux#81349 (2026-12-13) added look-flows/annotation-scroll.json
+    with clicks no `look` step waited for or read back (look_flow.click_problems); this returned None, the plan read
+    flow:null with no reason, the client queued the generic walk, and the PR merged at 05:40Z with its declared flow
+    never run. A broken flow the change does not touch stays the generic walk (choose_flow names it in the receipt),
+    so one bad file does not stop every plan."""
     changed = list(changed or [])
     try:
         flow, _ = look_flow.select(look_flow.load_flows(), changed)
@@ -3989,7 +4057,10 @@ def planned_flow(changed) -> str | None:
                         "(scripts/cmux-next/look_flow.py says what a flow needs); a broken flow is never dropped "
                         "for the generic walk") from None
         return None
-    return flow["name"] if flow else None
+    if flow:
+        return flow["name"]
+    _, _, hw_selected = select_host_world_suite(changed)
+    return hw_selected["name"] if hw_selected else None
 
 
 def planned_flow_steps(name: str | None) -> list:
@@ -3999,8 +4070,26 @@ def planned_flow_steps(name: str | None) -> list:
     try:
         flows = look_flow.load_flows()
     except look_flow.FlowError:
+        flows = []
+    found = next((list(f.get("steps") or []) for f in flows if f.get("name") == name), None)
+    if found is not None:
+        return found
+    mod = _load_ui_proof_suites()
+    if mod is None:
         return []
-    return next((list(f.get("steps") or []) for f in flows if f.get("name") == name), [])
+    try:
+        suites = mod.load_suites()
+    except Exception:  # noqa: BLE001
+        return []
+    suite = next((s for s in suites if s.get("name") == name), None)
+    if suite is None:
+        return []
+    try:
+        compiled = mod.suite_to_flow(suite, {"steps": suite.get("steps") or [], "cleanup": suite.get("cleanup") or [],
+                                             "env": {}})
+        return list(compiled.get("steps") or [])
+    except Exception:  # noqa: BLE001
+        return list(suite.get("steps") or [])
 
 
 def planned_galleries(repo: Path, changed: list[str]) -> list[str]:
@@ -4056,11 +4145,112 @@ def state_flow(path: str, steps: list, kit) -> dict | None:
     return {"name": "state", "steps": kept, **({"cleanup": cleanup} if isinstance(cleanup, list) and cleanup else {})}
 
 
+def _compile_host_world_suite(mod, suite: dict, selected_entry: dict, kit, scratch: Path, info: dict, *,
+                              explicit: bool = False):
+    """Materialize a Host-World suite's deterministic fixture, compile its flow.json, and validate against kit."""
+    suite_name = suite["name"]
+    matched_paths = list(selected_entry.get("matched_paths") or [])
+    hw_dir = scratch / "host-world" / suite_name
+    try:
+        fixture_manifest = mod.materialize_fixture(suite, hw_dir)
+        compiled = mod.suite_to_flow(suite, fixture_manifest)
+        flow_path = hw_dir / "flow.json"
+        flow_path.write_text(json.dumps(compiled, indent=2) + "\n", encoding="utf-8")
+    except Exception as error:  # noqa: BLE001 - fall back cleanly instead of crashing look
+        info["name"], info["matched_paths"] = suite_name, matched_paths
+        info["errors"].append(f"host-world suite {suite_name}: {str(error)[:300]}")
+        return None, load_steps(None, kit), info
+
+    hw_meta = {
+        "suite": suite_name,
+        "title": suite.get("title", suite_name),
+        "fixture_id": fixture_manifest.get("fixture_id"),
+        "fixture_digest": fixture_manifest.get("digest_sha256"),
+        "backend": suite.get("backend", "host-world-native"),
+        "fps": int(compiled.get("fps") or 120),
+        "flow_path": str(flow_path),
+        "explicit": bool(explicit),
+    }
+    raw_steps = list(compiled.get("steps") or [])
+    cleanup = list(compiled.get("cleanup") or [])
+    if kit is None:
+        kit_kinds = sorted({
+            *(compiled.get("kit_step_kinds") or []),
+            *{
+                next((k for k in step if k not in ("name", "record")), "?")
+                for step in raw_steps
+                if isinstance(step, dict)
+            } - BUILTIN_RUN_STEP_KINDS,
+        })
+        if kit_kinds or cleanup:
+            reason = ", ".join(kit_kinds) if kit_kinds else "cleanup"
+            info["name"], info["matched_paths"] = suite_name, matched_paths
+            info["steps_source"] = (f"generic walk: host-world suite {suite_name} needs the capture kit for its "
+                                    f"{reason} steps")
+            info["host_world_skipped"] = f"needs capture kit ({reason})"
+            return None, load_steps(None, kit), info
+        info.update(
+            name=suite_name,
+            matched_paths=matched_paths,
+            steps_source=f"--suite {suite_name}" if explicit else f"ui-proof-suites/{suite_name}.json",
+            host_world=hw_meta,
+        )
+        return None, raw_steps, info
+
+    try:
+        steps = kit.validate({"steps": raw_steps})
+    except (ValueError, KeyError, TypeError) as error:
+        info["name"], info["matched_paths"] = suite_name, matched_paths
+        info["errors"].append(f"host-world suite {suite_name}: the capture kit refused its steps: {str(error)[:300]}")
+        return None, load_steps(None, kit), info
+
+    flow = {
+        "name": suite_name,
+        "suite": suite_name,
+        "title": compiled.get("title", suite_name),
+        "why": compiled.get("why", ""),
+        "backend": compiled.get("backend", "host-world-native"),
+        "fps": int(compiled.get("fps") or 120),
+        "compare": bool(compiled.get("compare", True)),
+        "host_world_env": dict(compiled.get("host_world_env") or {}),
+        "steps": steps,
+        **({"cleanup": cleanup} if cleanup else {}),
+    }
+    info.update(
+        name=suite_name,
+        matched_paths=matched_paths,
+        steps_source=f"--suite {suite_name}" if explicit else f"ui-proof-suites/{suite_name}.json",
+        host_world=hw_meta,
+    )
+    return flow, steps, info
+
+
+def _state_host_world_meta(state_path: str) -> dict | None:
+    """Extract Host-World metadata when --state points directly at a compiled `cmux.host-world-flow.v1` JSON."""
+    try:
+        data = json.loads(Path(state_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != "cmux.host-world-flow.v1" or not data.get("suite"):
+        return None
+    env = data.get("host_world_env") if isinstance(data.get("host_world_env"), dict) else {}
+    return {
+        "suite": str(data["suite"]),
+        "title": str(data.get("title") or data["suite"]),
+        "fixture_digest": env.get("CMUX_HOST_WORLD_DIGEST"),
+        "backend": str(data.get("backend") or "host-world-native"),
+        "fps": int(data.get("fps") or 120),
+        "flow_path": str(Path(state_path).resolve()),
+        "explicit": True,
+    }
+
+
 def choose_flow(args, planned: dict, kit, scratch: Path):
     """The look's flow and steps: (flow or None, steps, info), info being the receipt's `flow` record
-    {name, matched_paths, steps_source, gif, errors}. --state's steps win; else the flow whose paths match what the
-    change touches (look_flow.select); else the generic walk. A broken flow file, or a flow the capture kit's
-    validator refuses, is an error in the record (and the walk runs): never a quiet fallback."""
+    {name, matched_paths, steps_source, gif, errors, host_world?}. --state's steps win; else explicit --suite NAME;
+    else the legacy look-flow whose paths match what the change touches (look_flow.select); else a path-matched
+    Host-World scenario suite (ui_proof_suites.plan_suites); else the generic walk. A broken flow file, or a flow the
+    capture kit's validator refuses, is an error in the record (and the walk runs): never a quiet fallback."""
     info = {"name": None, "matched_paths": [], "steps_source": "generic walk", "gif": False, "errors": []}
     if args.state:
         info["steps_source"] = "--state"
@@ -4068,14 +4258,27 @@ def choose_flow(args, planned: dict, kit, scratch: Path):
         flow = state_flow(args.state, steps, kit)
         if flow is not None:
             info.update(name=flow["name"], steps_source="--state, before and after")
+        hw_meta = _state_host_world_meta(args.state)
+        if hw_meta is not None:
+            info["host_world"] = hw_meta
         return flow, (flow["steps"] if flow else steps), info
+
+    explicit_suite = getattr(args, "suite", None)
+    if explicit_suite:
+        mod, suite, selected = select_host_world_suite(list(planned.get("changed") or []), suite_name=explicit_suite)
+        return _compile_host_world_suite(mod, suite, selected, kit, scratch, info, explicit=True)
+
     try:
         flows = look_flow.load_flows()
     except look_flow.FlowError as error:
         info["errors"].append(f"look-flows: {error}")
         return None, load_steps(None, kit), info
-    flow, paths = look_flow.select(flows, list(planned.get("changed") or []))
+    changed = list(planned.get("changed") or [])
+    flow, paths = look_flow.select(flows, changed)
     if flow is None:
+        mod, suite, selected = select_host_world_suite(changed)
+        if suite is not None and selected is not None:
+            return _compile_host_world_suite(mod, suite, selected, kit, scratch, info, explicit=False)
         return None, load_steps(None, kit), info
     steps = look_flow.materialize(flow["steps"], scratch / "look-fixture.png")
     if kit is None:
@@ -4453,6 +4656,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         shutil.rmtree(scratch, ignore_errors=True)
         raise Usage(refused)
     receipt["flow"] = flow_info
+    if isinstance(flow_info.get("host_world"), dict):
+        receipt["host_world"] = flow_info["host_world"]
     route_steps, receipt["route"] = route_plan(planned, flow_info, read=change_lines(repo, planned),
                                                registry=head_registry(repo, planned))
     refused = unreached_refusal(receipt["route"])
@@ -4488,7 +4693,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
 
     def reusable_running_look(app: Path) -> tuple[int, str, Repaint] | None:
         """Reuse an already-running warm copy of APP when --reuse-side is set and no binary/home state differs."""
-        if not getattr(args, "reuse_side", False) or kit is not None or built_app is not None:
+        hw_flow_path = (flow_info.get("host_world") or {}).get("flow_path") if isinstance(flow_info, dict) else None
+        hw_env = (flow or {}).get("host_world_env") if isinstance(flow, dict) else None
+        if (not getattr(args, "reuse_side", False) or kit is not None or built_app is not None
+                or bool(host_world_launch_args(args.state or hw_flow_path, hw_env))):
             return None
         if planned.get("ffi_baseline") or "rust" in (planned.get("layers") or []):
             return None
@@ -4550,7 +4758,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         # The kit's Recorder records the main display (Video), so a kit look shows the copy there; else the copy
         # is parked on a display no person looks at (side-instance.sh launch, "parked") and shot by its window.
         launch_args = ["--shown", *kit_launch_args(step_env), "--", *KIT_APP_ARGS] if kit is not None else []
-        hw_args = host_world_launch_args(args.state)
+        hw_flow_path = (flow_info.get("host_world") or {}).get("flow_path") if isinstance(flow_info, dict) else None
+        hw_env = (flow or {}).get("host_world_env") if isinstance(flow, dict) else None
+        hw_args = host_world_launch_args(args.state or hw_flow_path, hw_env)
         if hw_args:
             cut = launch_args.index("--") if "--" in launch_args else len(launch_args)
             launch_args = [*launch_args[:cut], *hw_args, *launch_args[cut:]]
@@ -5615,6 +5825,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--side", default=DEFAULT_SIDE)
     p.add_argument("--kit")
     p.add_argument("--state")
+    p.add_argument("--suite", help="run a named Host-World UI proof suite (scripts/cmux-next/ui-proof-suites/*.json) directly")
     p.add_argument("--no-video", action="store_true")
     p.add_argument("--no-page-log", action="store_true",
                    help="no page/ (the agent pane's console and a DOM snapshot with each shot) for published web")

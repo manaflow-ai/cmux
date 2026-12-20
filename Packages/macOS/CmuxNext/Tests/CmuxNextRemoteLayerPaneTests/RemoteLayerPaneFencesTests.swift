@@ -32,15 +32,19 @@ struct RemoteLayerPaneFencesTests {
         let second: UInt64 = 1_000_000_000
         // 60 Hz, vsyncs at 10 s + n/60: a fence sent 1 ms after one is due an eighth of a frame before the next.
         let early = RemoteLayerPaneFences.vsyncDeadline(now: 10 * second + 1_000_000, last: 10, period: 1.0 / 60)
-        #expect(abs(Double(early) / 1e9 - (10 + 1.0 / 60 - 1.0 / 480)) < 1e-6)
+        let earlyDelta: Double = abs(Double(early) / 1e9 - (10.0 + 1.0 / 60.0 - 1.0 / 480.0))
+        #expect(earlyDelta < 1e-6)
         // Sent 0.5 ms before that deadline: cmux's own frame cannot make that vsync, so the one after.
         let late = RemoteLayerPaneFences.vsyncDeadline(now: early - 500_000, last: 10, period: 1.0 / 60)
-        #expect(abs(Double(late) / 1e9 - (10 + 2.0 / 60 - 1.0 / 480)) < 1e-6)
+        let lateDelta: Double = abs(Double(late) / 1e9 - (10.0 + 2.0 / 60.0 - 1.0 / 480.0))
+        #expect(lateDelta < 1e-6)
         // A stale last update still lands on its grid; 120 Hz composites in at least 2 ms; no period reads as 60 Hz.
         let stale = RemoteLayerPaneFences.vsyncDeadline(now: 12 * second + 1_000_000, last: 10, period: 1.0 / 60)
-        #expect(abs(Double(stale) / 1e9 - (12 + 1.0 / 60 - 1.0 / 480)) < 1e-6)
+        let staleDelta: Double = abs(Double(stale) / 1e9 - (12.0 + 1.0 / 60.0 - 1.0 / 480.0))
+        #expect(staleDelta < 1e-6)
         let fast = RemoteLayerPaneFences.vsyncDeadline(now: 10 * second + 1_000_000, last: 10, period: 1.0 / 120)
-        #expect(abs(Double(fast) / 1e9 - (10 + 1.0 / 120 - 0.002)) < 1e-6)
+        let fastDelta: Double = abs(Double(fast) / 1e9 - (10.0 + 1.0 / 120.0 - 0.002))
+        #expect(fastDelta < 1e-6)
         #expect(RemoteLayerPaneFences.vsyncDeadline(now: 10 * second + 1_000_000, last: 10, period: 0) == early)
     }
 

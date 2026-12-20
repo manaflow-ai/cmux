@@ -41,10 +41,12 @@ HEADER = "# check-motion-tokens.py baseline: kind<TAB>path<TAB>count (it only sh
 def counts(root: Path) -> tuple[dict[tuple[str, str], int], dict[tuple[str, str], list[str]]]:
     found: dict[tuple[str, str], int] = {}
     where: dict[tuple[str, str], list[str]] = {}
-    for path, sites in mi.raw_durations(mi.inventory(root)).items():
+    raw_cache: dict[str, bytes] = {}
+    body_cache: dict[str, str] = {}
+    for path, sites in mi.raw_durations(mi.inventory(root, _raw_cache=raw_cache, _body_cache=body_cache)).items():
         found[("duration", path)] = len(sites)
         where[("duration", path)] = [f"{path}:{s.line}: {s.text}" for s in sites]
-    for path, hits in mi.raw_colours(root).items():
+    for path, hits in mi.raw_colours(root, _raw_cache=raw_cache, _body_cache=body_cache).items():
         found[("colour", path)] = len(hits)
         where[("colour", path)] = [f"{path}:{line}: {text}" for line, text in hits]
     return found, where
