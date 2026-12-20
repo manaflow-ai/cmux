@@ -212,7 +212,7 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, id: &str) {
 /// takes the first copy's Stop.
 pub(super) fn cancel_on_connection(hub: &Hub, conn: &Conn, params: Option<&Value>) {
     let Some(params) = params else { return };
-    if params.pointer(crate::hub::cancel::TEXT_CONDITION).is_some() {
+    if crate::hub::cancel::conditional(params) {
         return;
     }
     if let Ok(key) = session_key(params)
@@ -242,7 +242,7 @@ pub(super) async fn handle_notification(
         method::SESSION_CANCEL => {
             // Guarded cancels require a local request and reply. Never
             // forward them as plain Stop notifications to an older peer.
-            if params.pointer(crate::hub::cancel::TEXT_CONDITION).is_some() {
+            if crate::hub::cancel::conditional(&params) {
                 return;
             }
             // Notifications have no response channel, but they still cross
@@ -1066,17 +1066,17 @@ async fn prepare_request<'m>(
     // The revision belongs to an exact id, never to a recyclable alias
     // or prefix. Leave the original key for the local ownership checks
     // and exact-id check below. Never ignore a misplaced guard on kill.
-    if params.pointer(crate::hub::cancel::TEXT_CONDITION).is_some() {
+    if crate::hub::cancel::conditional(&params) {
         if m != method::SESSION_CANCEL || !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
-            return Err(RpcError::invalid_params("ifTextAtRevision requires local session/cancel"));
+            return Err(RpcError::invalid_params(
+                "conditional cancel requires local session/cancel",
+            ));
         }
         // The VM boundary can rewrite aliases even for a local device.
         // A revision belongs to the caller's original, exact session id.
         let key = session_key(&params)?;
         if hub.resolve(key)?.id != key {
-            return Err(RpcError::invalid_params(
-                "conditional text interrupt requires an exact id",
-            ));
+            return Err(RpcError::invalid_params("conditional cancel requires an exact id"));
         }
     } else if conn.origin == Origin::Local {
         route_bare_key(hub, m, &mut params)?;
@@ -1392,27 +1392,18 @@ async fn dispatch_request_with_identity(
     }
     // After the usual request and ownership checks, before any peer or
     // mesh forward. An older peer could treat this as plain Stop.
-    if m == method::SESSION_CANCEL
-        && let Some(condition) = params.pointer(crate::hub::cancel::TEXT_CONDITION)
-    {
-        let revision = condition.as_u64().ok_or_else(|| {
-            RpcError::invalid_params("ifTextAtRevision needs an unsigned revision")
-        })?;
+    if m == method::SESSION_CANCEL && crate::hub::cancel::conditional(&params) {
         let key = session_key(&params)?;
         if !matches!(conn.origin, Origin::Local | Origin::LocalApp)
             || hub.moved_forward(key).is_some()
         {
-            return Err(RpcError::invalid_params(
-                "conditional text interrupt requires a local session",
-            ));
+            return Err(RpcError::invalid_params("conditional cancel requires a local session"));
         }
         let session = hub.resolve(key)?;
         if session.id != key {
-            return Err(RpcError::invalid_params(
-                "conditional text interrupt requires an exact id",
-            ));
+            return Err(RpcError::invalid_params("conditional cancel requires an exact id"));
         }
-        heap(|| hub.interrupt_text(&session, revision)).await?;
+        heap(|| hub.conditional_cancel(&session, &params)).await?;
         return Ok(json!({"accepted":true}));
     }
     // Rows by key (`info.rs`) are answered here, a peer's from its mirror: never forwarded, and

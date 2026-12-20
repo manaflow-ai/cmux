@@ -647,3 +647,40 @@ async fn check_end_after_interrupt(tag: &str, text: &str, adopt: bool, stop: boo
     assert_eq!(result["msg"]["textYield"] == true, !stop, "{result}");
     assert_eq!(history.iter().filter(|e| e["kind"] == "turn_result").count(), 1);
 }
+
+#[tokio::test]
+async fn a_recovered_stop_only_hits_its_exact_running_prompt() {
+    let (daemon, session, _gate, _) =
+        adopted_after("it-stop-prompt", "tool-then-cancel", |e| e["kind"] == "tool_call").await;
+    let mut client = daemon.rpc().await;
+    let events = daemon.events(&session);
+    let prompt = events.iter().find(|e| e["kind"] == "turn_started").unwrap()["msg"]["promptId"]
+        .as_str()
+        .unwrap();
+    assert!(!prompt.is_empty());
+    let stop = |id: &str| json!({"sessionId":session,"_meta":{"acpmux":{"ifRunningPromptId":id}}});
+
+    // A stale Stop survives a restart but has no authority over this tool.
+    let stale = client.reply("session/cancel", stop("unrelated")).await;
+    assert_eq!(stale["result"]["accepted"], true, "{stale}");
+    let mut mixed = stop(prompt);
+    mixed["_meta"]["acpmux"]["ifTextAtRevision"] = json!(2);
+    let mut prefix = stop(prompt);
+    prefix["sessionId"] = json!(&session[..session.len() - 1]);
+    for invalid in [stop(""), mixed, prefix] {
+        let reply = client.reply("session/cancel", invalid).await;
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    }
+    assert!(
+        !daemon
+            .events(&session)
+            .iter()
+            .any(|e| e["kind"] == "stopping" || e["kind"] == "turn_result")
+    );
+    let reply = client.reply("session/cancel", stop(prompt)).await;
+    assert_eq!(reply["result"]["accepted"], true, "{reply}");
+    let result =
+        daemon.wait_event(&session, "matched prompt was stopped", |e| e["kind"] == "turn_result");
+    assert!(result.to_string().contains("cancelled"), "{result}");
+    client.call("_acpmux/kill", json!({"sessionId":session})).await;
+}

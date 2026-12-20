@@ -5,7 +5,13 @@ use super::*;
 /// Local request-form session/cancel only. The caller must check this
 /// feature on its connection. Older daemons ignore the condition.
 pub(crate) const TEXT_FEATURE: &str = "cancelTextAtRevision";
-pub(crate) const TEXT_CONDITION: &str = "/_meta/acpmux/ifTextAtRevision";
+pub(crate) const PROMPT_FEATURE: &str = "cancelRunningPrompt";
+const TEXT_CONDITION: &str = "/_meta/acpmux/ifTextAtRevision";
+const PROMPT_CONDITION: &str = "/_meta/acpmux/ifRunningPromptId";
+
+pub(crate) fn conditional(params: &Value) -> bool {
+    params.pointer(TEXT_CONDITION).is_some() || params.pointer(PROMPT_CONDITION).is_some()
+}
 
 fn changed_text() -> RpcError {
     RpcError::new(
@@ -15,6 +21,35 @@ fn changed_text() -> RpcError {
 }
 
 impl Hub {
+    /// A recovered Stop can arrive after the session has changed hands.
+    /// The first check avoids writing a retry fence for an absent prompt.
+    /// cancel_prompt checks again under the turn lock before recording a
+    /// cancellation, even if the journal work raced a successor.
+    pub(crate) async fn conditional_cancel(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        params: &Value,
+    ) -> Result<(), RpcError> {
+        match (params.pointer(TEXT_CONDITION), params.pointer(PROMPT_CONDITION)) {
+            (Some(value), None) => {
+                let revision = value.as_u64().ok_or_else(|| {
+                    RpcError::invalid_params("ifTextAtRevision needs an unsigned revision")
+                })?;
+                self.interrupt_text(session, revision).await
+            }
+            (None, Some(value)) => {
+                let id = value.as_str().filter(|v| !v.trim().is_empty()).ok_or_else(|| {
+                    RpcError::invalid_params("ifRunningPromptId needs a prompt id")
+                })?;
+                if session.turn().is_some_and(|turn| turn.prompt_id == id) {
+                    self.cancel_prompt(session, id).await?;
+                }
+                Ok(())
+            }
+            _ => Err(RpcError::invalid_params("expected one cancellation condition")),
+        }
+    }
+
     /// A cooperative yield for an observed text turn, never a general Stop.
     /// No delayed escalation, permission denial or following a carried
     /// successor. A retry has to present the new revision and pass again.

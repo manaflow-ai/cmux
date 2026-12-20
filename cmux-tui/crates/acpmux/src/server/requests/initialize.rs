@@ -345,6 +345,7 @@ pub(super) fn initialize(
             reply.pointer_mut("/_meta/acpmux/features").and_then(Value::as_array_mut)
     {
         features.push(json!(crate::hub::cancel::TEXT_FEATURE));
+        features.push(json!(crate::hub::cancel::PROMPT_FEATURE));
     }
     if conn.list_stream
         && let Some(features) =

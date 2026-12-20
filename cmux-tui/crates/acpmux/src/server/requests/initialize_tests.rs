@@ -100,5 +100,9 @@ async fn a_text_interrupt_is_negotiated_only_on_local_links() {
             meta["features"].as_array().unwrap().iter().any(|f| f == "cancelTextAtRevision"),
             expected
         );
+        assert_eq!(
+            meta["features"].as_array().unwrap().iter().any(|f| f == "cancelRunningPrompt"),
+            expected
+        );
     }
 }
