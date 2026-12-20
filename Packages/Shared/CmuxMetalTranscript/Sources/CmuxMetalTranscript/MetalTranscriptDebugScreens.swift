@@ -33,10 +33,11 @@ import AppKit
 /// app or taking key focus, on the screen `CMUX_METAL_TRANSCRIPT_SCREEN` names.
 @MainActor
 public final class MetalTranscriptDebugWindow: NSObject, NSWindowDelegate {
-    public static var shared: MetalTranscriptDebugWindow?
     public let window: NSWindow
     public let view: MetalTranscriptNSView
     private var bench: MetalTranscriptBench?
+    /// Runs when the window closes (its holder lets go of it).
+    public var onClose: (() -> Void)?
 
     /// `presenter`: the look the window draws in (the Mac app passes the React pane's).
     public init?(size: CGSize = CGSize(width: 1440, height: 900),
@@ -63,17 +64,20 @@ public final class MetalTranscriptDebugWindow: NSObject, NSWindowDelegate {
         return NSScreen.screens.first { $0.localizedName.localizedCaseInsensitiveContains(name) } ?? NSScreen.main
     }
 
-    /// Opens on the environment's fixture or bench, if any. Call once from the app's launch (DEBUG builds).
-    public static func openFromEnvironment(presenter: @autoclosure () -> TranscriptPresenter = DefaultTranscriptPresenter()) {
-        guard MetalTranscriptDebug.fixture != nil || MetalTranscriptDebug.benchFixtures != nil else { return }
-        guard let screen = MetalTranscriptDebugWindow(presenter: presenter()) else { return }
-        shared = screen
+    /// Opens on the environment's fixture or bench, if any, and returns the window for its caller to hold. Call once
+    /// from the app's launch (DEBUG builds).
+    @discardableResult
+    public static func openFromEnvironment(presenter: @autoclosure () -> TranscriptPresenter = DefaultTranscriptPresenter())
+        -> MetalTranscriptDebugWindow? {
+        guard MetalTranscriptDebug.fixture != nil || MetalTranscriptDebug.benchFixtures != nil else { return nil }
+        guard let screen = MetalTranscriptDebugWindow(presenter: presenter()) else { return nil }
         screen.show()
         if let fixtures = MetalTranscriptDebug.benchFixtures {
             screen.runBench(fixtures)
         } else if let fixture = MetalTranscriptDebug.fixture {
             screen.view.setItems(MetalTranscriptDebug.fixtureItems(fixture))
         }
+        return screen
     }
 
     public func show() {
@@ -95,7 +99,7 @@ public final class MetalTranscriptDebugWindow: NSObject, NSWindowDelegate {
     }
 
     public func windowWillClose(_ notification: Notification) {
-        if Self.shared === self { Self.shared = nil }
+        onClose?()
     }
 }
 #endif
