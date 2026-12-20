@@ -51,11 +51,31 @@ struct HomeLiveBook {
     struct SentReply: Equatable {
         let seq: Seq
         let text: String
+        let previews: Set<String>
 
         // The Chief's outbox can combine equally addressed, unsent
         // paragraphs under the first delivery key (pacing::coalesce).
         func containsFinal(_ answer: String) -> Bool {
-            text == answer || text.hasSuffix("\n\n" + answer)
+            if text == answer || text.hasSuffix("\n\n" + answer) { return true }
+            guard !previews.isEmpty else { return false }
+            // link_preview/split.rs trims blank lines at the edges of
+            // text blocks adjoining a URL card. Keep all other spacing.
+            var result = [Substring]()
+            var blanks = [Substring]()
+            var afterCard = false
+            for line in answer.split(separator: "\n", omittingEmptySubsequences: false) {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty {
+                    if !afterCard { blanks.append(line) }
+                    continue
+                }
+                afterCard = previews.contains(trimmed)
+                if !afterCard { result.append(contentsOf: blanks) }
+                blanks.removeAll(keepingCapacity: true)
+                result.append(afterCard ? trimmed[...] : line)
+            }
+            let rendered = result.joined(separator: "\n")
+            return text == rendered || text.hasSuffix("\n\n" + rendered)
         }
     }
 
@@ -169,6 +189,11 @@ struct HomeLiveBook {
             // a seq-0 frame replaces it, a later frame asks for the snapshot (cx-kdm25).
             let key = Key(conversation: conversation, author: author, run: run)
             guard var live = runs[key] else { return .ignored }
+            // Snapshot the current stream before the oldest-first read
+            // inserts earlier steps into order. Seeds are not live frames.
+            let current = live.newerTalkFrame ? live.order.enumerated()
+                .filter { live.steps[$0.element]?.isTalk == true && live.steps[$0.element]?.fromRow == false }
+                .max { (Self.place(live.steps[$0.element]), $0.offset) < (Self.place(live.steps[$1.element]), $1.offset) }?.element : nil
             var changed = false
             for row in rows where row.isTalk {
                 // A reconnect can miss an append while still holding
@@ -177,8 +202,7 @@ struct HomeLiveBook {
                 // Only a completion of the currently displayed step can
                 // supersede an unplaced partial snapshot. A different
                 // step, an older prefix or an unrelated retry cannot.
-                let extendsCurrent = live.newerTalkFrame
-                    && live.order.last(where: { live.steps[$0]?.isTalk == true }) == row.step
+                let extendsCurrent = current == row.step
                     && live.steps[row.step].map { row.text.hasPrefix($0.text) } == true
                 if let place = row.place, !live.newerTalkFrame || extendsCurrent {
                     let latest = live.lastTalkRow
@@ -308,20 +332,25 @@ struct HomeLiveBook {
         return answer == "NO_REPLY" || run.sentReply?.containsFinal(answer) == true
     }
 
+    private static func deliveryID(_ message: Message) -> Substring {
+        var id = message.clientMessageID.rawValue[...]
+        if id.hasPrefix("delivery-") {
+            let attempt = id.dropFirst("delivery-".count).prefix(while: { $0.isNumber })
+            guard !attempt.isEmpty else { return message.clientMessageID.rawValue[...] }
+            id = id.dropFirst("delivery-".count + attempt.count)
+            guard id.first == "-" else { return message.clientMessageID.rawValue[...] }
+            id = id.dropFirst()
+        }
+        return id
+    }
+
     /// An explicit Chief send has its own idempotency key (brain/send.rs).
     /// It may be progress. Only the last talk of the matching completed
     /// run can turn it into a final answer.
     private func explicitSend(_ message: Message, for key: Key) -> SentReply? {
         guard message.conversation == key.conversation, message.author == key.author,
               message.editedAt == nil, message.retractedAt == nil else { return nil }
-        var id = message.clientMessageID.rawValue[...]
-        if id.hasPrefix("delivery-") {
-            let attempt = id.dropFirst("delivery-".count).prefix(while: { $0.isNumber })
-            guard !attempt.isEmpty else { return nil }
-            id = id.dropFirst("delivery-".count + attempt.count)
-            guard id.first == "-" else { return nil }
-            id = id.dropFirst()
-        }
+        let id = Self.deliveryID(message)
         guard id.hasPrefix("send-") else { return nil }
         let prefix = "send-\(key.conversation.rawValue)-\(turn(of: key).rawValue)-"
         guard id.hasPrefix(prefix) else { return nil }
@@ -330,15 +359,19 @@ struct HomeLiveBook {
         guard token.count >= 16, token.prefix(16).allSatisfy({ $0.isHexDigit }),
               ["", ":top", ":text", ":text:top", ":top:text"].contains(String(suffix)) else { return nil }
         var lines = [String]()
+        var previews = Set<String>()
         for part in message.parts {
             switch part {
             case .text(let text, _): lines.append(text)
-            case .linkPreview(let link): lines.append(link.url)
+            case .linkPreview(let link):
+                previews.insert(link.url)
+                lines.append(link.url)
+            case .attachment: continue
             default: return nil
             }
         }
         guard let text = Self.replyText(lines.joined(separator: "\n")) else { return nil }
-        return SentReply(seq: message.seq, text: text)
+        return SentReply(seq: message.seq, text: text, previews: previews)
     }
 
     /// A page can bring a later post after a progress message or even
@@ -380,7 +413,7 @@ struct HomeLiveBook {
                     runs[key] = run
                 }
             } else if runs[key]?.awaitingReply == true,
-                      !message.clientMessageID.rawValue.hasPrefix("send-") {
+                      !Self.deliveryID(message).hasPrefix("send-") {
                 changed = end(key) || changed
             }
         }
