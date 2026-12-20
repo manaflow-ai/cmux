@@ -1,4 +1,4 @@
-public import CmuxNextAgentPanePlacement
+import CmuxNextAgentPanePlacement
 
 /// Side sessions (`chat.sideChat`: New side chat and the side sessions `/btw` starts;
 /// `chat.offer.open`: Session Info's sessions and the transcript's session cards) share one tracker

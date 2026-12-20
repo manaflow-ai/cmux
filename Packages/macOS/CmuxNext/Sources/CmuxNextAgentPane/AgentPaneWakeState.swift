@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import WebKit
 
 /// What a chat page holds that acpmux does not (#20162 follow-up): the composer's attachments,

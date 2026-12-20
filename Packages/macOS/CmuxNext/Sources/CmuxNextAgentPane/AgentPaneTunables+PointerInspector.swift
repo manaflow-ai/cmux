@@ -1,7 +1,7 @@
 import Observation
 import CmuxNextCompat
 public import CmuxNextDesign
-public import CmuxNextPages
+import CmuxNextPages
 
 nonisolated extension AgentPaneTunables {
     /// The cmux NEXT own-window UI pointer inspector. Leo asked for it

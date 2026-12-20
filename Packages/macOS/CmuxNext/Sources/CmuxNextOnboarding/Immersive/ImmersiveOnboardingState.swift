@@ -1,8 +1,8 @@
 public import AppKit
 import CmuxNextBrowserImport
 import CmuxNextCompat
-public import CmuxNextDesign
-public import CmuxNextSettings
+import CmuxNextDesign
+import CmuxNextSettings
 public import Foundation
 import ImageIO
 public import Observation

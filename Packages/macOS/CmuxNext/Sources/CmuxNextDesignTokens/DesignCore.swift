@@ -1,5 +1,5 @@
 internal import CCmuxDesignFFI
-package import CmuxNextCompat
+import CmuxNextCompat
 public import Foundation
 
 /// The design system's rules live in Rust (cmux-tui/crates/cmux-design-core); this is the one

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// The columns of a password CSV whose header names none that
 /// ``PasswordCSVReader`` knows, as the person matched them in the column sheet

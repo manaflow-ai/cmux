@@ -2,7 +2,7 @@ public import AppKit
 import CCmuxLaunchShellFFI
 import CCmuxLayoutCacheFFI
 import CmuxNextCompat
-public import CmuxNextWakeups
+import CmuxNextWakeups
 
 /// Stage 0 of the launch (cmuxterm-hq docs/design/launch-shell-first.md, "Decision: stage 0 is its
 /// own window"): a plain window made in `applicationDidFinishLaunching` before the Cloud environment

@@ -1,4 +1,4 @@
-public import AppKit
+import AppKit
 
 // The coordinator's handling of the mouse around its card: which events the card window takes, and
 // what a press, a key or a wheel scroll seen by the dismissal monitor does.

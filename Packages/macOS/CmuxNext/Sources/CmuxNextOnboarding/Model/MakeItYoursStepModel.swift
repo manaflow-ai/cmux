@@ -1,6 +1,6 @@
 public import CmuxNextDesign
 public import CmuxNextSettings
-public import Foundation
+import Foundation
 public import Observation
 
 /// How a new person wants to work in cmux (cmux#48416): GUI-first, the recommended default (agent

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import CmuxNextCompat
 
 /// Starts and opens of a chat in this pane (`session/new`, `session/load`, `session/resume`,
