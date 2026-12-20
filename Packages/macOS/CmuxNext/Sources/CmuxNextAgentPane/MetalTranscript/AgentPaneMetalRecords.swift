@@ -161,11 +161,13 @@ nonisolated struct AgentPaneMetalRecords {
             // turn that ended in its work gets its row too (TurnFooter: Copy, Fork, Timeline when it ran tools, More).
             let tail = reply.map { String(decoding: $0.text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
             let pad = reply.map { items.last?.id == $0.id } == true && !(tail?.hasSuffix("```") == true || tail?.hasSuffix("~~~") == true)
+            // With no reply, its room depends on the fold: `fold` closed, `pad` open (``toggle(_:)`` swaps them).
             let buttons = [reply.map { "copy:\($0.id)=action.copy" } ?? "copy-turn=action.copy", "fork:\(seq)=agent.fork"]
                 + (folded.contains { $0.kind == .tool || $0.kind == .diff } ? ["timeline=time.waiting"] : [])
                 + (reply.map { ["speak:\($0.id)=media.audio", "more:\($0.id)=action.more"] } ?? ["more=action.more"])
             items.append(TranscriptItem(id: "reply-footer-\(seq)", role: .assistant, kind: .tool,
-                                        title: cardMark + (["footer"] + (pad ? ["pad"] : []) + buttons).joined(separator: field),
+                                        title: cardMark + (["footer"] + (reply == nil ? [open ? "pad" : "fold"] : pad ? ["pad"] : []) + buttons)
+                                            .joined(separator: field),
                                         text: []))
         }
         if status == "failed" {
@@ -246,6 +248,13 @@ nonisolated struct AgentPaneMetalRecords {
                 let item = open ? mark(row) : Self.stub(row)
                 items[fold.row + 1 + offset] = item
                 ops.append(.replace(fold.row + 1 + offset, item))
+            }
+            // A reply-less turn's footer sits under its fold closed, under its rows open.
+            let footer = fold.row + 1 + fold.work.count, field = MacAgentPaneMarks.field
+            if footer < items.count, items[footer].id.hasPrefix("reply-footer-") {
+                let (from, to) = open ? ("fold", "pad") : ("pad", "fold")
+                items[footer].title = items[footer].title.replacingOccurrences(of: field + from + field, with: field + to + field)
+                ops.append(.replace(footer, items[footer]))
             }
         }
         guard let index = items.firstIndex(where: { $0.id == id }) else { return ops }

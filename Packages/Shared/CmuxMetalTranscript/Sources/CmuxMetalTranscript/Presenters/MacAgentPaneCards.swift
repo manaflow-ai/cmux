@@ -52,11 +52,11 @@ extension MacAgentPanePresenter {
         let fields = MacAgentPaneMarks.fields(item)
         switch fields.first {
         case "error": return errorCard(item, fields: fields, top: top, col: col, context: context)
-        case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 0, above: context.previous)
-        case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false, bottom: 0, above: context.previous)
+        case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 0)
+        case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false, bottom: 0)
         // The chat's last: the room the pane keeps under its last turn (measured: the composer's band, 146 under
         // the row; the Metal side has no composer of its own, so this stands for the page's bottom inset).
-        case "footer-end": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 146, above: context.previous)
+        case "footer-end": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 146)
         // The same room under a last turn that has no footer (it ended on its fold or a row).
         case "end": return LaidBlock(height: top + 146, glyphs: [], rects: [], lines: [], text: "", links: [], linkRanges: [],
                                      imageFrame: nil)
@@ -137,18 +137,13 @@ extension MacAgentPanePresenter {
     /// last turn shows its row; an older turn's keeps its room (`footer-rest`; the pane shows it on hover).
     /// A `pad` field: the row follows a reply's last paragraph, which keeps no room of its own below (a code card keeps
     /// 19); React's row sits 24 under either (measured at 2x), and an older turn's next prompt 74 under it. Under a
-    /// turn that ended in its work (measured at 1x): the row's icons 40 under a closed fold's line, 40 under a tool
-    /// row's and 32 under a Shell card.
-    private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool, bottom: CGFloat,
-                        above: TranscriptItem?) -> LaidBlock {
-        let underFold = above.map { MacAgentPaneMarks.isHidden($0) || MacAgentPaneMarks.isFold($0) || $0.kind == .thought } ?? false
-        let underRow = above.map {
-            ($0.kind == .tool || $0.kind == .diff) && !MacAgentPaneMarks.isCard($0) && !$0.title.hasPrefix("Edited ")
-        } ?? false
-        let top = top + (buttons.first == "pad" || underRow && !underFold ? 19 : underFold ? 27 : 0)
+    /// turn that ended in its work (measured at 1x): `pad` too under its opened rows (the icons 40 under a tool row's
+    /// line, 32 under a Shell card), `fold` under its closed fold (40 under the fold's line).
+    private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool, bottom: CGFloat) -> LaidBlock {
+        let top = top + (buttons.first == "pad" ? 19 : buttons.first == "fold" ? 27 : 0)
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         var x = col.left - 2
-        for button in buttons where button != "pad" {
+        for button in buttons where button != "pad" && button != "fold" {
             let parts = button.split(separator: "=").map(String.init)
             guard parts.count == 2 else { continue }
             let narrow = parts[0] == "retry-model"

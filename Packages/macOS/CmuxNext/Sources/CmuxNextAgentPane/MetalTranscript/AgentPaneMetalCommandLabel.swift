@@ -16,16 +16,16 @@ nonisolated enum AgentPaneMetalCommandLabel {
             return description
         }
         let line = main(command)
-        let words = line.map { stage in stage.split(separator: " ").map(unquote) } ?? []
-        if let read = words.first.flatMap(reads) { return read }
-        if succeeded, let words = words.first, let action = action(words) { return action }
-        return "Ran " + (line.map { $0 } ?? command).trimmingCharacters(in: .whitespaces)
+        let words = line.map { $0.split(separator: " ").map(unquote) }
+        if let words, let read = reads(words) { return read }
+        if succeeded, let words, let action = Self.action(words) { return action }
+        return "Ran " + (line ?? command).trimmingCharacters(in: .whitespaces)
     }
 
     /// A shell call's (`kind: execute`) marked title (``MacAgentPaneMarks/shell(_:)``): its command, then its words.
     static func title(_ call: [String: Any], status: TranscriptItem.Status) -> String? {
         let input = call["rawInput"] as? [String: Any]
-        guard call["kind"] as? String == "execute", let command = command(input?["command"]) else { return nil }
+        guard call["kind"] as? String == "execute", let command = Self.command(input?["command"]) else { return nil }
         let words = status == .running ? command
             : said(command: command, description: input?["description"] as? String, succeeded: status == .completed)
         return "Run `\(command)`" + MacAgentPaneMarks.field + words
@@ -122,7 +122,8 @@ nonisolated enum AgentPaneMetalCommandLabel {
             default: return nil
             }
         case "pytest", "vitest", "jest": return tested(program, args)
-        case "python", "python3" where args.first == "-m" && args.dropFirst().first == "pytest": return "Ran tests with pytest"
+        case "python", "python3":
+            return args.first == "-m" && args.dropFirst().first == "pytest" ? "Ran tests with pytest" : nil
         case "rg" where args.contains("--files"): return "Listed files"
         case "rg", "grep":
             let valued: Set<String> = ["-g", "--glob", "-t", "--type", "-A", "-B", "-C", "-m", "--max-count", "--include",
