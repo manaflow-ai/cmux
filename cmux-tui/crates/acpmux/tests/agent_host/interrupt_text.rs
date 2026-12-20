@@ -565,6 +565,24 @@ async fn a_wedged_host_never_claims_a_detached_server_for_cleanup() {
 }
 
 #[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_unreadable_wedged_host_never_claims_a_detached_server_for_cleanup() {
+    detached_after("unreadable").await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_sweep_without_the_leader_field_never_claims_a_detached_server() {
+    detached_after("missing-leader").await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_wedged_host_without_its_record_never_claims_a_detached_server() {
+    detached_after("no-record").await;
+}
+
+#[cfg(target_os = "linux")]
 async fn detached_after(path: &str) {
     let scratch = daemon_env::Scratch::new("detach");
     let dir = scratch.path().to_path_buf();
@@ -610,7 +628,14 @@ for line in sys.stdin:
     assert!(dir.join("ready").is_file());
     let hosts = dir.join("hosts");
     match path {
-        "sweep" => {
+        "sweep" | "missing-leader" => {
+            if path == "missing-leader" {
+                let file = agent_host::record_path(&hosts, "s-detach");
+                let mut value: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                assert!(value.as_object_mut().unwrap().remove("harness_pid").is_some());
+                std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+            }
             let owned = agent_host::sweep::running_hosts(&hosts);
             assert_eq!(owned.len(), 1);
             assert_eq!(owned[0].host_pid, record.host_pid);
@@ -622,7 +647,22 @@ for line in sys.stdin:
             .await;
             assert!(live.is_empty());
         }
-        "wedged" => {
+        "wedged" | "unreadable" | "no-record" => {
+            if path == "no-record" {
+                std::fs::remove_file(agent_host::record_path(&hosts, "s-detach")).unwrap();
+            }
+            if path == "unreadable" {
+                let file = agent_host::record_path(&hosts, "s-detach");
+                let mut value: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                assert!(value.as_object_mut().unwrap().remove("owner_token").is_some());
+                std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+                let (known, bad) = agent_host::load_records(&hosts).unwrap();
+                assert!(known.is_empty());
+                assert_eq!(bad.len(), 1);
+                assert_eq!(bad[0].harness_pid, record.harness_pid);
+                assert!(bad[0].harness_pid.is_some());
+            }
             // SAFETY: this test holds the launch record and live lock of its own host.
             assert_eq!(unsafe { libc::kill(record.host_pid as i32, libc::SIGSTOP) }, 0);
             let ended = tokio::task::spawn_blocking(move || {

@@ -114,7 +114,9 @@ fn signal_if_live(h: &OwnedHost, signal: i32) {
     }
     let Ok(pid) = i32::try_from(h.host_pid) else { return };
     if signal == libc::SIGKILL
-        && let Some(pg) = h.harness_pid.and_then(|p| i32::try_from(p).ok())
+        && let Some((_, leader)) = cleanup_root(&h.dir, &h.session_id, &h.start_nonce, h.host_pid)
+        && let Some(pg) =
+            leader.or(h.harness_pid).and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 1)
     {
         // SAFETY: the held lock proves the host that leads this group runs.
         unsafe { libc::killpg(pg, libc::SIGKILL) };
@@ -130,12 +132,7 @@ fn under_live(hosts: &[OwnedHost]) -> Vec<super::tree::Started> {
     let roots: Vec<_> = hosts
         .iter()
         .filter(|h| h.liveness() == Liveness::Live)
-        .map(|h| {
-            // A Linux host can now also parent a detached orphan. Keep
-            // the old tree for legacy hosts with no recorded harness.
-            let leader = if cfg!(target_os = "linux") { h.harness_pid } else { None };
-            (h.host_pid, leader)
-        })
+        .filter_map(|h| cleanup_root(&h.dir, &h.session_id, &h.start_nonce, h.host_pid))
         .collect();
     if roots.is_empty() {
         return Vec::new();

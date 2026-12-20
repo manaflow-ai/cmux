@@ -268,7 +268,18 @@ async fn start(spec: &SpawnSpec) -> Result<Started> {
         local_chatgpt_expiry: spec.local_chatgpt_expiry,
         local_kimi_expiry: spec.local_kimi_expiry,
     };
-    if let Err(e) = write_record_atomic(&record_path(&spec.hosts_dir, &spec.session_id), &record) {
+    let publish = || -> Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            // Publish the edge under the nonce-bound lock before the
+            // record is visible. Failure takes the same child cleanup path.
+            let pid = record.harness_pid.ok_or_else(|| anyhow!("missing harness pid"))?;
+            std::io::Write::write_all(&mut &live, &record.host_pid.to_le_bytes())?;
+            std::io::Write::write_all(&mut &live, &pid.to_le_bytes())?;
+        }
+        write_record_atomic(&record_path(&spec.hosts_dir, &spec.session_id), &record)
+    };
+    if let Err(e) = publish() {
         if let Some(pg) = child.id() {
             // SAFETY: the harness just started as the leader of this group.
             unsafe { libc::killpg(pg as i32, libc::SIGKILL) };

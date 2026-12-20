@@ -649,6 +649,39 @@ pub fn liveness(_dir: &Path, _session_id: &str, _start_nonce: &str) -> Liveness 
     Liveness::Unknown
 }
 
+/// The liveness inode stays with a host across adoption and pool moves.
+/// Keep the first parent edge there as well: the replaceable JSON can
+/// lose fields, be from another build, or disappear during escalation.
+/// Empty locks predate Linux subreaping or belong to an adopted host.
+#[cfg(unix)]
+fn cleanup_root(dir: &Path, session: &str, nonce: &str, host: u32) -> Option<(u32, Option<u32>)> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Read;
+        let mut file = crate::home_fs::OpenOptions::new()
+            .read(true)
+            .open(live_path(dir, session, nonce))
+            .ok()?;
+        match file.metadata().ok()?.len() {
+            0 => {}
+            8 => {
+                let mut word = [0u8; 4];
+                file.read_exact(&mut word).ok()?;
+                if u32::from_le_bytes(word) != host {
+                    return None;
+                }
+                file.read_exact(&mut word).ok()?;
+                let leader = u32::from_le_bytes(word);
+                return (leader > 1 && leader <= i32::MAX as u32).then_some((host, Some(leader)));
+            }
+            _ => return None,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (dir, session, nonce);
+    Some((host, None))
+}
+
 /// End a host without speaking its protocol: the path for a host this build
 /// cannot adopt, frozen across versions. Signals the host only with proof
 /// that the recorded PID is this session's live host: the exact lock its
@@ -691,20 +724,8 @@ pub fn terminate_unadoptable(
         // its harness: take the processes under it (by pid and start time)
         // while the lock still proves `pid` is the host, and end them after
         // it, so no harness runs on without an owner.
-        // Like ordinary shutdown, select the original harness edge
-        // instead of claiming Linux children that returned to this host.
-        let leader = if cfg!(target_os = "linux") {
-            std::fs::read(record_path(dir, session_id))
-                .ok()
-                .and_then(|data| serde_json::from_slice::<HostRecord>(&data).ok())
-                .filter(|r| {
-                    r.host_pid == pid as u32 && r.start_nonce == nonce && r.session_id == session_id
-                })
-                .and_then(|r| r.harness_pid)
-        } else {
-            None
-        };
-        let under = tree::host_descendants(&[(pid as u32, leader)]);
+        let root = cleanup_root(dir, session_id, nonce, pid as u32);
+        let under = tree::host_descendants(root.as_slice());
         if liveness(dir, session_id, nonce) != Liveness::Live {
             return Ok(dead_within(TERM_GRACE));
         }
