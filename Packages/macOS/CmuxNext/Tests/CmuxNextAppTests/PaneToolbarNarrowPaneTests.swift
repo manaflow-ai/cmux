@@ -1,12 +1,13 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextDesignTestSupport
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Testing
 
 /// A narrow pane folds the chat's tools into its "..." before its tabs lose their titles (Leo 2026-12-14: "what if we
 /// had the terminal/browser icon, maybe even session info, gradually shrink into the ellipsis at narrower widths?").
-@MainActor @Suite(.serialized, .closesItsWindows) struct PaneToolbarNarrowPaneTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct PaneToolbarNarrowPaneTests {
     private static let chatTools = [
         PaneTabRowTool(id: "inspector", symbol: "view.list.short", label: "Session Info"),
         PaneTabRowTool(id: "changes", symbol: "plusminus", label: "Changes"),
@@ -189,10 +190,16 @@ import Testing
         #expect(strip.newTabMenuButton.alphaValue == 0, "rightmost chevron stays hidden until + is hovered")
     }
 
-    /// Crowded inner pane: hovering + reveals ⌄ in the trailing room right of + with 0.0 pt shift of the + glyph,
-    /// clean positive separation between + and ⌄, seamless split fill with zero double-paint, and flicker-free glide.
-    @Test func crowdedInnerPaneHoverRevealsChevronWithoutShiftingPlus() {
+    /// Crowded inner pane across every density (including default `.compact`): hovering + reveals ⌄ in the trailing
+    /// room right of + with 0.0 pt shift of the + glyph, >= 2 pt separation between + and ⌄, seamless split fill with
+    /// zero double-paint, and flicker-free glide.
+    @Test(arguments: DensityPreset.allCases)
+    func crowdedInnerPaneHoverRevealsChevronWithoutShiftingPlus(_ preset: DensityPreset) {
         _ = NSApplication.shared
+        let design = DesignSettings.shared
+        let savedDensity = design.densityTokens
+        design.densityTokens = preset.tokens
+        defer { design.densityTokens = savedDensity }
         let tabs = (1...6).map { TabItem(id: TabID("t\($0)"), title: "Long Tab Title \($0)") }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
                               styleMask: [.titled, .closable, .resizable, .fullSizeContentView],

@@ -22,8 +22,9 @@ enum NewTabChooserInPlus {
         }
     }
 
-    /// Minimum width of ⌄ in compact mode on a crowded inner pane.
-    static func inlineWidth(_ strip: TabStripView) -> CGFloat { (strip.metrics.newTabButtonWidth * 0.45).rounded() }
+    /// Minimum width of ⌄ in compact mode on a crowded inner pane: fits the ⌄ glyph with a tight `space1` margin so
+    /// ⌄ sits cleanly in the trailing room right of + with >= 2 pt glyph clearance and 0.0 pt shift at every density.
+    static func inlineWidth(_ strip: TabStripView) -> CGFloat { (PlusButtonLook.chevronHalfWidth * 2 + Metrics.space1).rounded(.up) }
 
     /// True only when hover-only mode is active and there is not enough strip width right of + for a full-width ⌄.
     static func isInline(beside buttonFrame: CGRect, in strip: TabStripView) -> Bool {
@@ -43,7 +44,7 @@ enum NewTabChooserInPlus {
         guard inline else {
             return (CGRect(x: buttonFrame.maxX, y: buttonFrame.minY, width: segWidth, height: buttonFrame.height), false, 0)
         }
-        let minWidth = max(inlineWidth(strip), (PlusButtonLook.chevronHalfWidth * 2 + Metrics.space2).rounded(.up))
+        let minWidth = inlineWidth(strip)
         let trailingRoom = max(0, strip.bounds.width - buttonFrame.maxX)
         let width = min(segWidth, max(minWidth, trailingRoom))
         let maxX = min(buttonFrame.maxX + segWidth, strip.bounds.width)
