@@ -29,8 +29,10 @@ nonisolated extension AgentPaneMetalRecords {
             var i = 0, j = 0
             while i < n || j < m {
                 if i < n, j < m, midA[i] == midB[j] { marked.append((" ", midA[i])); i += 1; j += 1 }
-                else if j < m, i == n || lcs[i * (m + 1) + j + 1] >= lcs[(i + 1) * (m + 1) + j] { marked.append(("+", midB[j])); j += 1 }
-                else { marked.append(("-", midA[i])); i += 1 }
+                // On a tie the removal comes first, so a replaced run reads removed then added, as git and the
+                // React pane order it.
+                else if i < n, j == m || lcs[(i + 1) * (m + 1) + j] >= lcs[i * (m + 1) + j + 1] { marked.append(("-", midA[i])); i += 1 }
+                else { marked.append(("+", midB[j])); j += 1 }
             }
         } else {
             marked += midA.map { ("-", $0) } + midB.map { ("+", $0) }
