@@ -449,7 +449,7 @@ enum BlockLayout {
                              lineTop: CGFloat, lineHeight: CGFloat,
                              inlineCode: InlineCodeStyle? = InlineCodeStyle(background: ColorRole.inlineCodeBackground.rawValue)) {
         let runs = (CTLineGetGlyphRuns(line) as? [CTRun]) ?? []
-        var codeSpans: [(start: Int, end: Int, font: CTFont)] = []
+        var codeSpans: [(start: Int, end: Int, font: CTFont, minX: CGFloat, maxX: CGFloat)] = []
         for run in runs {
             let count = CTRunGetGlyphCount(run)
             guard count > 0 else { continue }
@@ -467,20 +467,24 @@ enum BlockLayout {
             }
             if lineHeight > 0, inlineCode != nil, attributes[TranscriptAttribute.inlineCode.rawValue] != nil {
                 let range = CTRunGetStringRange(run)
+                var advances = [CGSize](repeating: .zero, count: count)
+                CTRunGetAdvances(run, CFRange(location: 0, length: count), &advances)
+                let minX = positions[0].x, maxX = positions[count - 1].x + advances[count - 1].width
                 if let last = codeSpans.last, last.end == range.location {
                     codeSpans[codeSpans.count - 1].end = range.location + range.length
+                    codeSpans[codeSpans.count - 1].maxX = max(last.maxX, maxX)
                 } else {
-                    codeSpans.append((range.location, range.location + range.length, font))
+                    codeSpans.append((range.location, range.location + range.length, font, minX, maxX))
                 }
             }
         }
-        // One chip per code span on the line, from its string offsets: the layout gave the span its padding as kern
-        // (``paddingInlineCode``), so the chip spans the text plus that room, between the neighbours.
+        // One chip per code span on the line, from its glyphs: the layout gave the span its padding as kern
+        // (``paddingInlineCode``), so the chip spans the text plus that room, between the neighbours. Not from string
+        // offsets: CoreText puts an index's caret halfway into the kern before it, which drew the chip half a pad left.
         guard let inlineCode else { return }
         let lineStart = CTLineGetStringRange(line).location
         for span in codeSpans {
-            let startX = CTLineGetOffsetForStringIndex(line, span.start, nil)
-            let endX = CTLineGetOffsetForStringIndex(line, span.end, nil)
+            let startX = span.minX, endX = span.maxX
             // A span that starts on an earlier line has no room before it here (CSS `box-decoration-break: slice`).
             let left = startX - (span.start > lineStart ? inlineCode.padX : 0)
             let ascent = CTFontGetAscent(span.font), descent = CTFontGetDescent(span.font)
