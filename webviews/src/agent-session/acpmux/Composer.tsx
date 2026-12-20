@@ -87,7 +87,8 @@ import {
   mentionPath,
   mentionWantsFiles,
 } from "./mentionItems";
-import type { ContextMenuItem } from "../../ui/ContextMenu";
+import type { ContextMenuItem, ContextMenuOpening } from "../../ui/ContextMenu";
+import type { TableAction, TableEditCapabilities } from "../../pages/markdown/tables";
 import { openChipMenu } from "./composerChipMenu";
 import type { FileSearchSource } from "./fileSearchModel";
 import {
@@ -2831,17 +2832,21 @@ function ComposerFrame({
     else if (typedSlash) promptRef.current.dismiss("slash");
     else if (mentionAt) promptRef.current.dismiss("mention");
   };
-  // Prompt context menu, as a text field's (POLISH.md): edit items, Select All, Attach Files…, Insert Mention. Cut/Copy need a selection, Undo/Redo a history, read on open.
+  // Prompt context menu, as a text field's (POLISH.md): edit items, Select All, table edits when inside a table, Attach Files…, Insert Mention. Cut/Copy need a selection, Undo/Redo a history, read on open.
   const [fieldSelected, setFieldSelected] = useState(false);
   const [fieldHistory, setFieldHistory] = useState({ undo: false, redo: false });
-  const noteSelection = () => {
+  const [fieldTable, setFieldTable] = useState<TableEditCapabilities | null>(null);
+  const noteSelection = (opening?: ContextMenuOpening) => {
     const shellInput = shellField.current;
     if (shell && shellInput) {
+      setFieldTable(null);
       setFieldSelected(shellInput.selectionStart !== shellInput.selectionEnd);
       // A plain text area's history is unreadable by the page: both stay offered.
       setFieldHistory({ undo: true, redo: true });
       return;
     }
+    const table = field.current?.tableCapabilities(opening) ?? null;
+    setFieldTable(table);
     const selection = window.getSelection();
     const element = field.current?.element();
     setFieldSelected(Boolean(selection && !selection.isCollapsed && element?.contains(selection.anchorNode)));
@@ -2860,11 +2865,70 @@ function ComposerFrame({
   };
   /// Focuses the visible prompt: the shell line in shell mode (Markdown field hidden).
   const focusPrompt = () => (shell ? shellField.current : field.current)?.focus();
+  const runTable = (action: TableAction) => {
+    focusPrompt();
+    field.current?.runTableAction(action);
+  };
   const runEdit = (command: ComposerEditCommand) => {
     focusPrompt();
     if (command === "pasteAsPlainText") box.current?.plainPaste();
     onEdit?.(command);
   };
+  const tableMenu: ContextMenuItem[] =
+    !shell && fieldTable?.inTable
+      ? [
+          ...(fieldTable.canAddRowAbove
+            ? [
+                {
+                  id: "tableAddRowAbove",
+                  label: t(COMPOSER_LABELS.tableAddRowAbove),
+                  separatorBefore: true,
+                  onSelect: () => runTable("addRowBefore"),
+                },
+              ]
+            : []),
+          {
+            id: "tableAddRowBelow",
+            label: t(COMPOSER_LABELS.tableAddRowBelow),
+            separatorBefore: !fieldTable.canAddRowAbove,
+            onSelect: () => runTable("addRowAfter"),
+          },
+          {
+            id: "tableAddColumnLeft",
+            label: t(COMPOSER_LABELS.tableAddColumnLeft),
+            onSelect: () => runTable("addColumnBefore"),
+          },
+          {
+            id: "tableAddColumnRight",
+            label: t(COMPOSER_LABELS.tableAddColumnRight),
+            onSelect: () => runTable("addColumnAfter"),
+          },
+          ...(fieldTable.canDeleteRow
+            ? [
+                {
+                  id: "tableDeleteRow",
+                  label: t(COMPOSER_LABELS.tableDeleteRow),
+                  onSelect: () => runTable("deleteRow"),
+                },
+              ]
+            : []),
+          ...(fieldTable.canDeleteColumn
+            ? [
+                {
+                  id: "tableDeleteColumn",
+                  label: t(COMPOSER_LABELS.tableDeleteColumn),
+                  onSelect: () => runTable("deleteColumn"),
+                },
+              ]
+            : []),
+          {
+            id: "tableDeleteTable",
+            label: t(COMPOSER_LABELS.tableDeleteTable),
+            destructive: true,
+            onSelect: () => runTable("deleteTable"),
+          },
+        ]
+      : [];
   const fieldMenu: ContextMenuItem[] = [
     {
       id: "undo",
@@ -2904,6 +2968,7 @@ function ComposerFrame({
       onSelect: () => runEdit("pasteAsPlainText"),
     },
     { id: "selectAll", label: t(COMPOSER_LABELS.selectAll), onSelect: () => runField("selectAll") },
+    ...tableMenu,
     {
       id: "attach",
       label: t(COMPOSER_LABELS.attachFiles),

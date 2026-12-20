@@ -44,4 +44,11 @@ export const COMPOSER_LABELS = {
   scrollToBottomOnSend: "composer.menu.scrollToBottomOnSend",
   attachmentsInline: "composer.menu.attachmentsInline",
   attachmentsTop: "composer.menu.attachmentsTop",
+  tableAddRowAbove: "composer.menu.table.addRowAbove",
+  tableAddRowBelow: "composer.menu.table.addRowBelow",
+  tableAddColumnLeft: "composer.menu.table.addColumnLeft",
+  tableAddColumnRight: "composer.menu.table.addColumnRight",
+  tableDeleteRow: "composer.menu.table.deleteRow",
+  tableDeleteColumn: "composer.menu.table.deleteColumn",
+  tableDeleteTable: "composer.menu.table.deleteTable",
 } as const satisfies Record<string, StringKey>;
