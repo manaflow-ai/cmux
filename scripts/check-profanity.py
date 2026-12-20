@@ -125,6 +125,8 @@ def _has_masked(text: str, lowered: str) -> bool:
 
 def maybe_masked(lowered: str) -> bool:
     return _MASK_SEED_RE.search(lowered) is not None
+
+
 # A long run with digits is an id, hash or encoded blob: its letters are noise.
 BLOB = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
 # Words are Unicode-aware, so `retardée` or `assíncrona` stay one (non-English) word.

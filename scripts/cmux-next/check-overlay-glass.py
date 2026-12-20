@@ -309,6 +309,7 @@ def unthemed_style_lines(stripped_lines: list[str]) -> list[int]:
             bad.append(bisect.bisect_right(starts, match.start()) - 1)
     return bad
 
+
 P = SOURCES + "/"
 # path (repo-relative) -> {rule -> why it stays solid}
 ALLOWED: dict[str, dict[str, str]] = {
