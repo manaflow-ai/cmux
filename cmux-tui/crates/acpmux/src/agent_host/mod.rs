@@ -691,7 +691,23 @@ pub fn terminate_unadoptable(
         // its harness: take the processes under it (by pid and start time)
         // while the lock still proves `pid` is the host, and end them after
         // it, so no harness runs on without an owner.
-        let under = tree::descendants(&[pid as u32]);
+        // Like ordinary shutdown, select the original harness edge
+        // instead of claiming Linux children that returned to this host.
+        let leader = if cfg!(target_os = "linux") {
+            std::fs::read(record_path(dir, session_id))
+                .ok()
+                .and_then(|data| serde_json::from_slice::<HostRecord>(&data).ok())
+                .filter(|r| {
+                    r.host_pid == pid as u32 && r.start_nonce == nonce && r.session_id == session_id
+                })
+                .and_then(|r| r.harness_pid)
+        } else {
+            None
+        };
+        let under = tree::host_descendants(&[(pid as u32, leader)]);
+        if liveness(dir, session_id, nonce) != Liveness::Live {
+            return Ok(dead_within(TERM_GRACE));
+        }
         // SAFETY: as above, re-proven just now.
         unsafe { libc::kill(pid, libc::SIGKILL) };
         let dead = dead_within(TERM_GRACE);

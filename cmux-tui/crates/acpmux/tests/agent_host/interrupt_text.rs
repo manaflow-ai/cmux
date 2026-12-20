@@ -549,6 +549,23 @@ async fn a_text_interrupt_checks_active_mcp_work_with_hibernation() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_text_interrupt_watch_never_claims_a_detached_server_for_cleanup() {
+    detached_after("normal").await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_sweep_never_claims_a_detached_server_for_cleanup() {
+    detached_after("sweep").await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_wedged_host_never_claims_a_detached_server_for_cleanup() {
+    detached_after("wedged").await;
+}
+
+#[cfg(target_os = "linux")]
+async fn detached_after(path: &str) {
     let scratch = daemon_env::Scratch::new("detach");
     let dir = scratch.path().to_path_buf();
     let mut launch = spec(&dir, "s-detach");
@@ -591,8 +608,42 @@ for line in sys.stdin:
     .await;
     read_until(&link, &mut h, |e| is_response(e, 1)).await;
     assert!(dir.join("ready").is_file());
-    link.terminate(Duration::from_millis(500)).await.unwrap();
-    read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
+    let hosts = dir.join("hosts");
+    match path {
+        "sweep" => {
+            let owned = agent_host::sweep::running_hosts(&hosts);
+            assert_eq!(owned.len(), 1);
+            assert_eq!(owned[0].host_pid, record.host_pid);
+            let live = agent_host::sweep::end_hosts(
+                &*acpmux::clock::TokioClock::new(),
+                owned,
+                Duration::from_secs(2),
+            )
+            .await;
+            assert!(live.is_empty());
+        }
+        "wedged" => {
+            // SAFETY: this test holds the launch record and live lock of its own host.
+            assert_eq!(unsafe { libc::kill(record.host_pid as i32, libc::SIGSTOP) }, 0);
+            let ended = tokio::task::spawn_blocking(move || {
+                agent_host::terminate_unadoptable(
+                    &hosts,
+                    "s-detach",
+                    Some(&record.start_nonce),
+                    Some(record.host_pid),
+                )
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(ended, "forced termination failed");
+        }
+        "normal" => {
+            link.terminate(Duration::from_millis(500)).await.unwrap();
+            read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
+        }
+        _ => panic!("unknown shutdown route"),
+    }
     wait_dead(lock).await;
     std::fs::write(dir.join("after"), b"ping").unwrap();
     let limit = std::time::Instant::now() + Duration::from_secs(3);

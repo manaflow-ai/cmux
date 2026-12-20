@@ -127,12 +127,20 @@ fn signal_if_live(h: &OwnedHost, signal: i32) {
 /// the host pid, so its descendants by parent are its own.
 #[cfg(unix)]
 fn under_live(hosts: &[OwnedHost]) -> Vec<super::tree::Started> {
-    let roots: Vec<u32> =
-        hosts.iter().filter(|h| h.liveness() == Liveness::Live).map(|h| h.host_pid).collect();
+    let roots: Vec<_> = hosts
+        .iter()
+        .filter(|h| h.liveness() == Liveness::Live)
+        .map(|h| {
+            // A Linux host can now also parent a detached orphan. Keep
+            // the old tree for legacy hosts with no recorded harness.
+            let leader = if cfg!(target_os = "linux") { h.harness_pid } else { None };
+            (h.host_pid, leader)
+        })
+        .collect();
     if roots.is_empty() {
         return Vec::new();
     }
-    super::tree::descendants(&roots)
+    super::tree::host_descendants(&roots)
 }
 
 /// Wait until every host is dead or `grace` passed on `clock`; the hosts
