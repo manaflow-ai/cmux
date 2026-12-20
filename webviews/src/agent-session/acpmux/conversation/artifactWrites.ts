@@ -4,7 +4,9 @@ import type { Artifact } from "./artifactPreview";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const cache = new WeakMap<Tool, Artifact[]>();
+const EMPTY_ARTIFACTS: Artifact[] = [];
 const HTML_FILE = /\.html?$/i;
+const HTML_HINT = /\.htm/i;
 const WRITE = /^(?:write|write_file|writefile|create_file)(?:[\s:]|$)/i;
 // Older logs did not mark replacement-only diffs as fragments. These calls describe edits, and
 // Claude Code's Edit/MultiEdit diff is its replacement strings, not the file. Gemini's replace and
@@ -26,6 +28,14 @@ type AddedProvenance = { rawPaths: Set<string>; canonicalKeys: Set<string> };
 
 function inputRecord(summary: string | undefined): RecordedInput | undefined {
   if (!summary) return undefined;
+  let i = 0;
+  const len = summary.length;
+  while (i < len) {
+    const c = summary.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+    i += 1;
+  }
+  if (i >= len || summary.charCodeAt(i) !== 123) return undefined;
   try {
     const parsed: unknown = JSON.parse(summary);
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as RecordedInput) : undefined;
@@ -115,40 +125,61 @@ function completeEditDiff(diff: Diff, replacements: Set<string> | undefined): bo
 }
 
 export function toolArtifacts(tool: Tool): Artifact[] {
-  if (tool.status !== "completed" || (tool.kind !== "edit" && tool.kind !== "fileChange")) return [];
+  if (tool.status !== "completed" || (tool.kind !== "edit" && tool.kind !== "fileChange")) return EMPTY_ARTIFACTS;
   const previous = cache.get(tool);
   if (previous) return previous;
+  const allDiffs = tool.diffs;
+  let diffs: Diff[] | undefined;
+  if (allDiffs && allDiffs.length > 0) {
+    for (let i = 0; i < allDiffs.length; i += 1) {
+      const diff = allDiffs[i]!;
+      if (HTML_FILE.test(diff.path)) {
+        if (!diffs) diffs = [];
+        diffs.push(diff);
+      }
+    }
+  }
+  const isWrite = WRITE.test(tool.title);
+  const rawSummary = tool.inputSummary;
+  const canWriteHtml = isWrite && Boolean(rawSummary) && (HTML_HINT.test(rawSummary!) || rawSummary!.includes("\\u"));
+  if (!diffs && !canWriteHtml) {
+    cache.set(tool, EMPTY_ARTIFACTS);
+    return EMPTY_ARTIFACTS;
+  }
+  const partialEdit = diffs !== undefined && PARTIAL_EDIT.test(tool.title);
+  const input = partialEdit || canWriteHtml ? inputRecord(rawSummary) : undefined;
   const found: Artifact[] = [];
   const seen = new Set<string>();
-  const input = inputRecord(tool.inputSummary);
-  const partialEdit = PARTIAL_EDIT.test(tool.title);
-  const diffs = (tool.diffs ?? []).filter((diff) => HTML_FILE.test(diff.path));
-  const provenance = partialEdit && input ? addedProvenance(input, pathIndex(tool, diffs)) : undefined;
   const add = (file: { path: string; canonical?: string }, code: string) => {
     const path = pathKey(file);
     if (!HTML_FILE.test(file.path) || !code.trim() || seen.has(path)) return;
     seen.add(path);
     found.push({ kind: "html", lang: "html", code, path });
   };
-  const replacements = partialEdit ? replacementTexts(input) : undefined;
-  for (const diff of diffs) {
-    const wholeDiff = !diff.fragment || (diff.fromInput && diff.oldText == null);
-    const completeAddedDiff = provenance ? isCompleteAddedDiff(diff, provenance) : false;
-    const completeEdit = partialEdit && completeEditDiff(diff, replacements);
-    if ((!partialEdit && wholeDiff) || completeAddedDiff || completeEdit) add(diff, diff.newText);
+  if (diffs) {
+    const provenance = partialEdit && input ? addedProvenance(input, pathIndex(tool, diffs)) : undefined;
+    const replacements = partialEdit ? replacementTexts(input) : undefined;
+    for (let i = 0; i < diffs.length; i += 1) {
+      const diff = diffs[i]!;
+      const wholeDiff = !diff.fragment || (diff.fromInput && diff.oldText == null);
+      const completeAddedDiff = provenance ? isCompleteAddedDiff(diff, provenance) : false;
+      const completeEdit = partialEdit && completeEditDiff(diff, replacements);
+      if ((!partialEdit && wholeDiff) || completeAddedDiff || completeEdit) add(diff, diff.newText);
+    }
   }
 
   // Claude/pi/OpenCode/Gemini whole-file writes may carry their contents only in rawInput, each
   // naming the file its own way (toolPaths.ts). Even when their diff is marked unknown-old/fragment,
   // the completed Write still records the whole new file. Other tools' content fields, shell
   // redirections and patches are never treated this way.
-  if (WRITE.test(tool.title) && input) {
+  if (canWriteHtml && input) {
     const path = input.file_path ?? input.filePath ?? input.absolute_path ?? input.path;
     if (typeof path === "string" && typeof input.content === "string")
       add({ path, canonical: toolCanonical(tool, path) }, input.content);
   }
   // mergeToolItem allocates a new tool for each update; completion and late content cannot
   // reuse an earlier result. Only completed tools enter this weak cache.
-  cache.set(tool, found);
-  return found;
+  const result = found.length ? found : EMPTY_ARTIFACTS;
+  cache.set(tool, result);
+  return result;
 }

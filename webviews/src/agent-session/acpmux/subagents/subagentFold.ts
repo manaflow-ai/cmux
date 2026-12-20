@@ -1368,26 +1368,59 @@ export class SubagentFold {
   }
 }
 
+const AGENT_ID_AFTER_Y = /\s*([A-Za-z0-9_-]+)/y;
+const CONVERSATION_ID_AFTER_Y = /"?\s*:\s*"?([A-Za-z0-9_-]+)/y;
+const CONVERSATION_ID_RE = /"?conversationId"?\s*:\s*"?([A-Za-z0-9_-]+)"?/g;
+const WORKTREE_PATH_RE = /^worktreePath:[ \t]*(\/[^\r\n]*?)[ \t]*$/m;
+const WORKTREE_BRANCH_RE = /^worktreeBranch:[ \t]*(\S+)/m;
+
+function isWordChar(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
 /// The agentId a Claude Code Agent call's result names (`agentId: a39e817af38ddf5e7 (…)`): the
 /// last, as Claude appends it after the report, which may itself say `agentId:`.
 export function agentIdIn(text: string): string | undefined {
-  return [...text.matchAll(/\bagentId:\s*([A-Za-z0-9_-]+)/g)].at(-1)?.[1];
+  let pos = text.lastIndexOf("agentId:");
+  while (pos >= 0) {
+    if (pos === 0 || !isWordChar(text.charCodeAt(pos - 1))) {
+      AGENT_ID_AFTER_Y.lastIndex = pos + 8;
+      const match = AGENT_ID_AFTER_Y.exec(text);
+      if (match) return match[1];
+    }
+    if (pos === 0) break;
+    pos = text.lastIndexOf("agentId:", pos - 1);
+  }
+  return undefined;
 }
 
 /// The child conversationId an Antigravity `invoke_subagent` result names (`"conversationId": "..."`
 /// or `conversationId: ...`), so `AgentNamesContext` and `AgentOpenContext` map a `send_message`
 /// recipient UUID back to the subagent's role and view even when daemon metadata omitted `agentId`.
 export function conversationIdIn(text: string): string | undefined {
-  return [...text.matchAll(/"?conversationId"?\s*:\s*"?([A-Za-z0-9_-]+)"?/g)].at(-1)?.[1];
+  const first = text.indexOf("conversationId");
+  if (first < 0) return undefined;
+  const last = text.lastIndexOf("conversationId");
+  if (first === last) {
+    CONVERSATION_ID_AFTER_Y.lastIndex = last + 14;
+    return CONVERSATION_ID_AFTER_Y.exec(text)?.[1];
+  }
+  CONVERSATION_ID_RE.lastIndex = first > 0 && text.charCodeAt(first - 1) === 34 ? first - 1 : first;
+  let found: string | undefined;
+  for (let match = CONVERSATION_ID_RE.exec(text); match !== null; match = CONVERSATION_ID_RE.exec(text)) {
+    found = match[1];
+  }
+  return found;
 }
 
 /// The worktree a Claude Code Agent call's result reports for a subagent that ran in one and
 /// changed something (`worktreePath: …` and `worktreeBranch: …`, a line each), or undefined.
 export function worktreeIn(text: string): { path: string; branch?: string } | undefined {
+  if (!text.includes("worktreePath:")) return undefined;
   // The rest of the line: a worktree path may hold a space.
-  const path = /^worktreePath:[ \t]*(\/[^\r\n]*?)[ \t]*$/m.exec(text)?.[1];
+  const path = WORKTREE_PATH_RE.exec(text)?.[1];
   if (!path) return undefined;
-  const branch = /^worktreeBranch:[ \t]*(\S+)/m.exec(text)?.[1];
+  const branch = text.includes("worktreeBranch:") ? WORKTREE_BRANCH_RE.exec(text)?.[1] : undefined;
   return branch ? { path, branch } : { path };
 }
 
@@ -1516,8 +1549,10 @@ function sameIdentity(a: ChildIdentity, b: ChildIdentity): boolean {
   return a.name === b.name && a.prompt === b.prompt;
 }
 
+const TERMINAL_STATUSES = new Set(["completed", "failed", "stopped", "cancelled", "timed_out", "timed-out", "timeout"]);
+
 function isTerminal(status: unknown): boolean {
-  return ["completed", "failed", "stopped", "cancelled", "timed_out", "timed-out", "timeout"].includes(String(status));
+  return TERMINAL_STATUSES.has(typeof status === "string" ? status : String(status));
 }
 
 /// When a subagent started: acpmux's `startedAt` if present; else, for one first seen via progress,
