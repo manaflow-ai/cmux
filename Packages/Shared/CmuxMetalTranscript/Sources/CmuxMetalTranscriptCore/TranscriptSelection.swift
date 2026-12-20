@@ -161,8 +161,8 @@ public struct TranscriptSelectionDrag: Sendable {
 
     /// The drag with its anchor inside a document of `blockCount` blocks (a tail rescan can end shorter).
     public func clamped(blockCount: Int) -> TranscriptSelectionDrag? {
-        guard blockCount > 0 else { return nil }
-        let moved = TranscriptSelection(anchor: anchorLower, focus: anchorUpper).clamped(blockCount: blockCount)
+        guard let moved = TranscriptSelection(anchor: anchorLower, focus: anchorUpper).clamped(blockCount: blockCount)
+        else { return nil }
         return TranscriptSelectionDrag(granularity, moved.lower, moved.upper)
     }
 
