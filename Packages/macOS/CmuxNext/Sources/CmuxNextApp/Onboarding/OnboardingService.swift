@@ -11,6 +11,7 @@ import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextCookieImport
 import CmuxNextDaemon
+import CmuxNextDesign
 import CmuxNextHome
 import CmuxNextHomeModel
 import CmuxNextImportCards

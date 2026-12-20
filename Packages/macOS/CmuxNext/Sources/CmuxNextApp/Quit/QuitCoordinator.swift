@@ -75,9 +75,6 @@ final class QuitCoordinator {
         shortcutGuard.onHeldQuit = { [weak self] in self?.requestQuit(.interactive) }
     }
 
-    /// A window-scoped dialog would appear inside the tour's covered workspace.
-    private var tourIsPresented: Bool { services.onboarding.immersiveController?.isPresented == true }
-
     /// Whether this run of Quit waits instead (`QuitShortcutGuard.holds`): the shortcut's first press
     /// asks "Quit cmux?" in the active window (Quit, Cancel, "Don't ask again").
     func holdsShortcutQuit(_ invocation: ActionInvocation) -> Bool {
@@ -180,7 +177,8 @@ final class QuitCoordinator {
 
     /// The unsaved step for `origin` (`QuitUnsavedStep.resolve`).
     private func resolveUnsaved(_ origin: QuitOrigin) async -> Bool {
-        let window = tourIsPresented ? nil : sheetWindow()
+        // A window-scoped dialog would appear inside the tour's covered workspace.
+        let window = services.onboarding.immersiveController?.isPresented == true ? nil : sheetWindow()
         return await QuitUnsavedStep.resolve(origin, registry: unsaved, scope: window.map { .window($0) } ?? .app,
                                              writeDrafts: { [drafts = services.recoveryDrafts] in await drafts.writePending() })
     }
