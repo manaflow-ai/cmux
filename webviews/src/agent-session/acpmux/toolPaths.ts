@@ -25,21 +25,45 @@ const PATH_KEYS = ["file_path", "filePath", "notebook_path", "notebookPath", "ab
 const PATCH_KEYS = ["patch", "patchText", "input"];
 const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm;
 const PATCH_MOVE = /^\*\*\* Move to: (.+)$/gm;
+const CUT_PATH_KEY_RE = new RegExp(`"(?:${PATH_KEYS.join("|")})"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`, "g");
+const JSON_START_RE = /^\s*[[{]/;
+const BAD_PATH_CHAR_RE = /[\n{}"]/;
+const FILE_EXT_RE = /^[\w.-]+\.[A-Za-z0-9]{1,12}$/;
+const ESCAPED_NEWLINE_RE = /\\n/g;
+function hasEscapeOrControl(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    const c = raw.charCodeAt(i);
+    if (c === 92 || c < 0x20) return true;
+  }
+  return false;
+}
 
 /// The edited paths, in first-seen order without repeats.
 export function editedPaths(tool: Tool): string[] {
   const found: string[] = [];
+  let seen: Set<string> | undefined;
   const add = (value: unknown) => {
     if (typeof value !== "string") return;
     const path = value.trim();
-    if (path && path.length <= 4096 && !path.includes("\n") && !found.includes(path)) found.push(path);
+    if (!path || path.length > 4096 || path.indexOf("\n") >= 0) return;
+    if (seen) {
+      if (seen.has(path)) return;
+      seen.add(path);
+    } else if (found.length >= 8) {
+      seen = new Set(found);
+      if (seen.has(path)) return;
+      seen.add(path);
+    } else if (found.includes(path)) {
+      return;
+    }
+    found.push(path);
   };
   const input = parseInput(tool.inputSummary);
   if (input) fromInput(input, add);
   if (!found.length) for (const location of tool.locations ?? []) add(location.path);
   if (!found.length && tool.inputSummary && !input) {
     // A summary that is not JSON: a cut-off input, or the path itself (`notes.txt`).
-    if (/^\s*[[{]/.test(tool.inputSummary)) fromCutInput(tool.inputSummary, add);
+    if (JSON_START_RE.test(tool.inputSummary)) fromCutInput(tool.inputSummary, add);
     else add(looksLikePath(tool.inputSummary.trim()));
   }
   if (!found.length) {
@@ -220,30 +244,53 @@ function patchPaths(text: unknown, add: (value: unknown) => void) {
 
 /// A path field in an input that is not whole JSON (a long input cut off on the way).
 function fromCutInput(text: string, add: (value: unknown) => void) {
-  const keys = PATH_KEYS.join("|");
-  for (const match of text.matchAll(new RegExp(`"(?:${keys})"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`, "g"))) {
+  CUT_PATH_KEY_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = CUT_PATH_KEY_RE.exec(text)) !== null) {
+    const raw = match[1]!;
+    if (!hasEscapeOrControl(raw)) {
+      add(raw);
+      continue;
+    }
     try {
-      add(JSON.parse(`"${match[1]}"`));
+      add(JSON.parse(`"${raw}"`));
     } catch {
       // A field cut inside its escape is no path.
     }
   }
-  patchPaths(text.replace(/\\n/g, "\n"), add);
+  if (text.indexOf("*** ") >= 0) patchPaths(text.replace(ESCAPED_NEWLINE_RE, "\n"), add);
 }
 
 /// `Write /tmp/a.py`, `Edit \`src/a.ts\``: the title's last word when it reads as a path.
 function titlePath(title: string): string | undefined {
-  return looksLikePath(title.trim().split(/\s+/).slice(1).join(" ").replace(/^`|`$/g, ""));
+  const trimmed = title.trim();
+  if (!trimmed) return undefined;
+  const parts = trimmed.split(/\s+/);
+  if (parts.length <= 1) return undefined;
+  let rest = parts.length === 2 ? parts[1]! : parts.slice(1).join(" ");
+  if (rest.charCodeAt(0) === 96) rest = rest.slice(1);
+  if (rest.length > 0 && rest.charCodeAt(rest.length - 1) === 96) rest = rest.slice(0, -1);
+  return looksLikePath(rest);
 }
 
 /// `text` when it reads as one path: a folder in it, or a file name with an extension.
 function looksLikePath(text: string): string | undefined {
-  if (!text || /[\n{}"]/.test(text)) return undefined;
-  return /\//.test(text) || /^[\w.-]+\.[A-Za-z0-9]{1,12}$/.test(text) ? text : undefined;
+  if (!text || BAD_PATH_CHAR_RE.test(text)) return undefined;
+  return text.indexOf("/") >= 0 || FILE_EXT_RE.test(text) ? text : undefined;
 }
 
 function parseInput(summary: string | undefined): Record<string, unknown> | undefined {
   if (!summary) return undefined;
+  let i = 0;
+  while (i < summary.length) {
+    const c = summary.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) {
+      if (c !== 123) return undefined;
+      break;
+    }
+    i += 1;
+  }
+  if (i >= summary.length) return undefined;
   try {
     const value: unknown = JSON.parse(summary);
     return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;

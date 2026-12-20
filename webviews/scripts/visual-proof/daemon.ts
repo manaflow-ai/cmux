@@ -54,7 +54,8 @@ const DEFAULT_MAX_MEMORY_MB = 1536;
 const DEFAULT_VIEWPORT_WIDTH = 1280;
 const DEFAULT_VIEWPORT_HEIGHT = 800;
 const DEFAULT_DEVICE_SCALE_FACTOR = 2;
-const DEFAULT_SHOT_TIMEOUT_MS = 15_000;
+export const DEFAULT_SHOT_TIMEOUT_MS = 15_000;
+export const DEFAULT_GALLERY_SHOT_TIMEOUT_MS = 60_000;
 const DEFAULT_TELEMETRY_FRAMES = 8;
 
 const MIME_TYPES: Record<string, string> = {
@@ -710,7 +711,6 @@ export class VisualProofDaemon {
     const height = request.height ?? DEFAULT_VIEWPORT_HEIGHT;
     const deviceScaleFactor = request.deviceScaleFactor ?? DEFAULT_DEVICE_SCALE_FACTOR;
     const theme: VisualProofTheme = request.theme ?? "dark";
-    const timeoutMs = request.timeoutMs ?? DEFAULT_SHOT_TIMEOUT_MS;
 
     let fixtureToken: string | null = null;
     let context: BrowserContext | null = null;
@@ -719,6 +719,7 @@ export class VisualProofDaemon {
 
     try {
       const { targetLabel, resolvedUrl, isGallery } = await this.resolveTarget(request, theme);
+      const timeoutMs = request.timeoutMs ?? (isGallery ? DEFAULT_GALLERY_SHOT_TIMEOUT_MS : DEFAULT_SHOT_TIMEOUT_MS);
       if (resolvedUrl.startsWith(`${this.fixtureBaseUrl}/__vp_fixture/`)) {
         const match = /\/__vp_fixture\/([a-f0-9]+)\//.exec(resolvedUrl);
         fixtureToken = match?.[1] ?? null;
@@ -732,37 +733,156 @@ export class VisualProofDaemon {
       });
       this.activeContextSet.add(context);
       await context.addInitScript(`${buildBrowserInvariantInitScript()}\n${buildThemeInitScript(theme)}`);
-      page = await context.newPage();
       const contextCreateMs = roundMs(performance.now() - ctxStart);
 
       const runtimeEvents: RuntimeEvent[] = [];
-      page.on("console", (msg) => {
-        if (msg.type() === "error") {
-          runtimeEvents.push({ kind: "console-error", text: msg.text() });
-        }
-      });
-      page.on("pageerror", (err) => {
-        runtimeEvents.push({ kind: "page-error", text: err.message || String(err) });
-      });
-
+      const failedRequests: string[] = [];
       const collectTelemetry = request.telemetry !== false;
-      if (collectTelemetry) {
-        cdp = await context.newCDPSession(page);
-        await cdp.send("Performance.enable");
-      }
+
+      const isTransientGalleryNavError = (msg: string): boolean =>
+        /ERR_NETWORK_CHANGED|ERR_CONNECTION_RESET|ERR_ABORTED|Execution context was destroyed|frame was detached/i.test(
+          msg,
+        ) || failedRequests.some((entry) => /ERR_NETWORK_CHANGED|ERR_CONNECTION_RESET/i.test(entry));
+
+      const formatNavDiagnostics = async (targetPage: Page | null): Promise<string> => {
+        const parts: string[] = [`url=${resolvedUrl}`];
+        if (targetPage && !targetPage.isClosed()) {
+          const domDiag = await targetPage
+            .evaluate(() => ({
+              ready: document.documentElement?.dataset?.galleryReady ?? "",
+              body: (document.body?.innerText ?? "").trim().replace(/\s+/g, " ").slice(0, 200),
+            }))
+            .catch(() => null);
+          if (domDiag) {
+            if (isGallery) parts.push(`galleryReady=${JSON.stringify(domDiag.ready || "unset")}`);
+            if (domDiag.body) parts.push(`body=${JSON.stringify(domDiag.body)}`);
+          }
+        }
+        if (runtimeEvents.length > 0) {
+          parts.push(
+            `runtimeErrors=${JSON.stringify(runtimeEvents.slice(0, 3).map((e) => `${e.kind}: ${e.text.slice(0, 180)}`))}`,
+          );
+        }
+        if (failedRequests.length > 0) {
+          parts.push(`failedRequests=${JSON.stringify(failedRequests.slice(0, 3))}`);
+        }
+        return parts.join("; ");
+      };
 
       const navStart = performance.now();
-      await page.goto(resolvedUrl, {
-        waitUntil: request.waitUntil ?? "load",
-        timeout: timeoutMs,
-      });
-      if (isGallery) {
-        await page.waitForFunction(() => Boolean(document.documentElement.dataset.galleryReady), undefined, {
-          timeout: timeoutMs,
+      const maxNavAttempts = isGallery ? 3 : 1;
+      for (let attempt = 1; attempt <= maxNavAttempts; attempt += 1) {
+        runtimeEvents.length = 0;
+        failedRequests.length = 0;
+        if (cdp) {
+          await cdp.detach().catch(() => {});
+          cdp = null;
+        }
+        if (page) {
+          await page.close().catch(() => {});
+          page = null;
+        }
+        const currentPage = await context.newPage();
+        page = currentPage;
+
+        let abortForTransientNetwork: ((err: Error) => void) | null = null;
+        const transientNetworkAbort = new Promise<never>((_resolve, reject) => {
+          abortForTransientNetwork = reject;
         });
+        // Prevent unhandledRejection when navigation succeeds without triggering abort.
+        transientNetworkAbort.catch(() => {});
+
+        currentPage.on("console", (msg) => {
+          if (msg.type() === "error") {
+            const locUrl = msg.location()?.url;
+            const baseText = msg.text();
+            const enriched =
+              locUrl && !baseText.includes(locUrl) && /Failed to load resource/i.test(baseText)
+                ? `${baseText} (${locUrl})`
+                : baseText;
+            runtimeEvents.push({ kind: "console-error", text: enriched });
+          }
+        });
+        currentPage.on("pageerror", (err) => {
+          runtimeEvents.push({ kind: "page-error", text: err.message || String(err) });
+        });
+        currentPage.on("requestfailed", (req) => {
+          const errText = req.failure()?.errorText ?? "failed";
+          const entry = `${req.method()} ${req.url()} (${errText})`;
+          if (failedRequests.length < 10) {
+            failedRequests.push(entry);
+          }
+          if (isGallery && /ERR_NETWORK_CHANGED|ERR_CONNECTION_RESET/i.test(errText)) {
+            abortForTransientNetwork?.(new Error(`transient Vite module fetch error: ${entry}`));
+          }
+        });
+        currentPage.on("response", (res) => {
+          if (res.status() >= 400 && failedRequests.length < 10) {
+            failedRequests.push(`HTTP ${res.status()} ${res.url()}`);
+          }
+        });
+
+        if (collectTelemetry) {
+          cdp = await context.newCDPSession(currentPage);
+          await cdp.send("Performance.enable");
+        }
+
+        try {
+          await Promise.race([
+            (async () => {
+              await currentPage.goto(resolvedUrl, {
+                waitUntil: request.waitUntil ?? "load",
+                timeout: timeoutMs,
+              });
+              if (isGallery) {
+                await currentPage.waitForFunction(
+                  () => Boolean(document.documentElement.dataset.galleryReady),
+                  undefined,
+                  { timeout: timeoutMs },
+                );
+                const readyState = await currentPage.evaluate(() => ({
+                  ready: document.documentElement.dataset.galleryReady ?? "",
+                  body: (document.body?.innerText ?? "").trim().replace(/\s+/g, " ").slice(0, 260),
+                }));
+                if (readyState.ready !== "1") {
+                  throw new Error(
+                    `gallery stage failed to render (galleryReady=${JSON.stringify(readyState.ready)}): ${readyState.body || "no details"}`,
+                  );
+                }
+                // Flush initial gallery loading-placeholder swap CLS before measuring post-ready interactions & stability.
+                await currentPage.evaluate(
+                  () =>
+                    new Promise<void>((resolve) => {
+                      requestAnimationFrame(() => {
+                        requestAnimationFrame(() => {
+                          (
+                            globalThis as unknown as { __cmuxResetLayoutShifts?: () => void }
+                          ).__cmuxResetLayoutShifts?.();
+                          resolve();
+                        });
+                      });
+                    }),
+                );
+              }
+              if (request.waitForSelector) {
+                await currentPage.waitForSelector(request.waitForSelector, { timeout: timeoutMs });
+              }
+            })(),
+            ...(isGallery ? [transientNetworkAbort] : []),
+          ]);
+          break;
+        } catch (navErr) {
+          const msg = navErr instanceof Error ? navErr.message : String(navErr);
+          if (isGallery && attempt < maxNavAttempts && isTransientGalleryNavError(msg)) {
+            await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+            continue;
+          }
+          const diag = await formatNavDiagnostics(currentPage);
+          throw new Error(`${msg} [${diag}]`);
+        }
       }
-      if (request.waitForSelector) {
-        await page.waitForSelector(request.waitForSelector, { timeout: timeoutMs });
+      if (!page) {
+        throw new Error("VisualProofDaemon failed to initialize page");
       }
       const navigateMs = roundMs(performance.now() - navStart);
 
@@ -814,14 +934,25 @@ export class VisualProofDaemon {
         const cdpMetricsAfter = await collectCdpMetrics(cdp);
         const frameStats = summarizeFrameDeltas(frameDeltas);
         const delta = (key: string) => Math.max(0, (cdpMetricsAfter[key] ?? 0) - (cdpMetricsBefore[key] ?? 0));
+        const layoutDurationDeltaMs = roundMs(delta("LayoutDuration") * 1000);
+        const recalcStyleDurationDeltaMs = roundMs(delta("RecalcStyleDuration") * 1000);
+        const scriptDurationDeltaMs = roundMs(delta("ScriptDuration") * 1000);
+        const displayRefreshHz = frameStats.frameCount > 0 ? (frameStats.frameDeltaP50Ms < 11 ? 120 : 60) : undefined;
+        const vsyncPeriodMs = displayRefreshHz ? roundMs(1000 / displayRefreshHz) : undefined;
+        const mainThreadWorkPerFrameMs =
+          frameStats.frameCount > 0
+            ? roundMs(
+                (layoutDurationDeltaMs + recalcStyleDurationDeltaMs + scriptDurationDeltaMs) / frameStats.frameCount,
+              )
+            : undefined;
         telemetry = {
           cdpMetricsBefore,
           cdpMetricsAfter,
           layoutCountDelta: Math.round(delta("LayoutCount")),
           recalcStyleCountDelta: Math.round(delta("RecalcStyleCount")),
-          layoutDurationDeltaMs: roundMs(delta("LayoutDuration") * 1000),
-          recalcStyleDurationDeltaMs: roundMs(delta("RecalcStyleDuration") * 1000),
-          scriptDurationDeltaMs: roundMs(delta("ScriptDuration") * 1000),
+          layoutDurationDeltaMs,
+          recalcStyleDurationDeltaMs,
+          scriptDurationDeltaMs,
           jsHeapUsedBytes: Math.round(cdpMetricsAfter.JSHeapUsedSize ?? 0),
           domNodes: Math.round(cdpMetricsAfter.Nodes ?? 0),
           frameCount: frameStats.frameCount,
@@ -832,6 +963,9 @@ export class VisualProofDaemon {
           framesOver16_67ms: frameStats.framesOver16_67ms,
           forcedSyncLayouts: 0,
           clsScore: 0,
+          displayRefreshHz,
+          vsyncPeriodMs,
+          mainThreadWorkPerFrameMs,
         };
         telemetryMs = roundMs(performance.now() - telStart);
       }
@@ -1143,13 +1277,51 @@ export class VisualProofDaemon {
         return false;
       };
 
+      const NON_RENDERED_SVG_TAGS = new Set([
+        "defs",
+        "filter",
+        "clippath",
+        "mask",
+        "symbol",
+        "pattern",
+        "marker",
+        "lineargradient",
+        "radialgradient",
+        "style",
+        "title",
+        "desc",
+        "metadata",
+      ]);
+
+      const isEffectivelyHidden = (el: Element): boolean => {
+        let cur: Element | null = el;
+        while (cur) {
+          if (cur.hasAttribute("hidden")) return true;
+          const st = getComputedStyle(cur);
+          if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      };
+
+      const isNonRenderedSvgDefsHolder = (el: Element, style: CSSStyleDeclaration): boolean => {
+        const explicitZero =
+          (el.getAttribute("width") === "0" && el.getAttribute("height") === "0") ||
+          (el.getAttribute("aria-hidden") === "true" && style.width === "0px" && style.height === "0px");
+        if (!explicitZero) return false;
+        for (const child of Array.from(el.children)) {
+          if (!NON_RENDERED_SVG_TAGS.has(child.tagName.toLowerCase())) return false;
+        }
+        return true;
+      };
+
       const allElements = Array.from(document.querySelectorAll("body *")).slice(0, 600);
       for (const el of allElements) {
         const tag = el.tagName.toLowerCase();
         if (tag === "script" || tag === "style" || tag === "noscript" || tag === "template") continue;
         const style = getComputedStyle(el);
         const rect = el.getBoundingClientRect();
-        const visible = style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0;
+        const visible = !isEffectivelyHidden(el);
 
         if (visible && rect.width > 0 && rect.height > 0) {
           if (rect.right > viewportWidth + 1 && overflowingElements.length < 15) {
@@ -1216,7 +1388,12 @@ export class VisualProofDaemon {
           }
         }
 
-        if (cfg.checkRuntimeHygiene && visible && (tag === "img" || tag === "svg") && mediaAudit.length < 60) {
+        if (
+          cfg.checkRuntimeHygiene &&
+          visible &&
+          (tag === "img" || (tag === "svg" && !isNonRenderedSvgDefsHolder(el, style))) &&
+          mediaAudit.length < 60
+        ) {
           const img = tag === "img" ? (el as HTMLImageElement) : null;
           mediaAudit.push({
             tag: tag as "img" | "svg",

@@ -1724,7 +1724,9 @@ fn start(
                 .with_warm(crate::compactor::WARM_SESSIONS)
                 .shared();
             let text = match main.direct_compactor_model() {
-                Some(id) => format!("{id} via OpenCode (direct text when allowed by acpmux)"),
+                Some(id) => {
+                    format!("{id} via {compactor_harness} (direct text when allowed by acpmux)")
+                }
                 None => format!(
                     "{} at effort {} in deny-all {compactor_harness} sessions through acpmux",
                     compactor_model
@@ -1796,9 +1798,10 @@ fn start(
                         })
                     };
                     let following = Arc::new(
-                        crate::compactor_follow::FollowingCompactor::from_engine(
+                        crate::compactor_follow::FollowingCompactor::from_engine_with_default(
                             crate::engine::path(home),
                             inputs,
+                            env("OPTCHAT_CHIEF_MODEL"),
                             build_route,
                             compactor_log.clone(),
                         )
@@ -2346,6 +2349,7 @@ fn start(
     let turn_limit = env("OPTCHAT_CHIEF_TURN_LIMIT_MIN")
         .and_then(|m| m.parse::<u64>().ok())
         .unwrap_or(DEFAULT_TURN_LIMIT_MIN);
+    let default_turn_harness = harness.clone();
     let settings = Settings {
         session_dir: paths.session.clone(),
         harness,
@@ -2516,10 +2520,9 @@ fn start(
     brain.set_check_ins(crate::check_in::Mode::parse(
         env("OPTCHAT_CHECK_INS").as_deref(),
     ));
-    // The nightly memory review (dream.rs) on the same deny-all sessions as
-    // the reaction classifier; the Messages API route has none.
-    // Follows the active compactor route: Opus 5.5 on Claude, else the route's
-    // own model (or harness default), unless OPTCHAT_MEMORY_REVIEW_MODEL names one.
+    // The nightly review uses the auxiliary route, independently of the
+    // summary picker. Pi can use its verified text provider. Other
+    // harnesses use deny-all sessions. The Messages API route has none.
     let explicit_review_model = env("OPTCHAT_MEMORY_REVIEW_MODEL");
     match &judge {
         Some(judge) if env("OPTCHAT_MEMORY_REVIEW").as_deref() != Some("0") => {
@@ -2531,8 +2534,22 @@ fn start(
             };
             let pick_route: Arc<dyn Fn() -> crate::compactor_follow::Route + Send + Sync> =
                 match follower.clone() {
-                    Some(f) => Arc::new(move || f.auxiliary_route()),
-                    None => Arc::new(move || static_route.clone()),
+                    Some(f) => Arc::new(move || f.review_route()),
+                    None => {
+                        let engine = crate::engine::path(home);
+                        let default_model = env("OPTCHAT_CHIEF_MODEL");
+                        Arc::new(move || {
+                            let mut route = static_route.clone();
+                            if route.harness == "pi" {
+                                route.use_pi_turn(
+                                    &crate::engine::load(&engine),
+                                    &default_turn_harness,
+                                    default_model.as_deref(),
+                                );
+                            }
+                            route
+                        })
+                    }
                 };
             let pick_route_and_model: Arc<
                 dyn Fn() -> (Option<String>, Option<String>) + Send + Sync,
@@ -2543,7 +2560,7 @@ fn start(
                 Arc::new(move || {
                     let route = pick_route();
                     let model = crate::dream::model_for_route(explicit.as_deref(), &route);
-                    let harness = (!pinned).then_some(route.harness);
+                    let harness = (!pinned || route.harness == "pi").then_some(route.harness);
                     (harness, model)
                 })
             };
