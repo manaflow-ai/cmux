@@ -9,7 +9,10 @@ import QuartzCore
 public final class MetalTranscriptNSView: NSView {
     public let surface: TranscriptSurface
     public var onOpenLink: ((URL) -> Void)?
-    private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+    /// A control in the transcript was pressed and released on (item id, action): the host runs the action the web
+    /// pane runs for it.
+    public var onControl: ((_ itemID: String, _ action: String) -> Void)?
+    private let metalLayer = CAMetalLayer()
     private var link: CADisplayLink?
     private var idleTicks = 0
     // Pointer state (MetalTranscriptView+macOSInput.swift).
@@ -18,6 +21,8 @@ public final class MetalTranscriptNSView: NSView {
     var dragPointer: CGPoint?
     /// A press that landed inside the selection: a drag carries the text out, a click clears the selection.
     var pressedInsideSelection = false
+    /// The control a press began on: it fires only if the release is on it too, as a web button does.
+    var pressedControl: TranscriptControlRef?
     var pointerTracking: NSTrackingArea?
     private var accessibilityCache: [NSAccessibilityElement] = []
 
@@ -46,7 +51,7 @@ public final class MetalTranscriptNSView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    override public func makeBackingLayer() -> CALayer { CAMetalLayer() }
+    override public func makeBackingLayer() -> CALayer { metalLayer }
     override public var isFlipped: Bool { true }
     override public var acceptsFirstResponder: Bool { true }
     override public var isOpaque: Bool { true }
@@ -164,8 +169,36 @@ public final class MetalTranscriptNSView: NSView {
                            height: item.frame.height))
                 return element
             }
+            // Each visible control is a button VoiceOver can press: the same action as a click.
+            for visible in surface.lastVisible {
+                for (index, control) in visible.block.controls.enumerated() {
+                    let ref = TranscriptControlRef(block: visible.index, index: index)
+                    let element = TranscriptControlElement()
+                    element.setAccessibilityRole(.button)
+                    element.setAccessibilityLabel(control.label)
+                    element.setAccessibilityParent(self)
+                    let frame = control.rect.offsetBy(dx: 0, dy: CGFloat(visible.y))
+                    element.setAccessibilityFrameInParentSpace(
+                        NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height))
+                    element.press = { [weak self] in
+                        guard let self, let (itemID, control) = self.surface.document.control(ref) else { return }
+                        self.onControl?(itemID, control.action)
+                    }
+                    accessibilityCache.append(element)
+                }
+            }
         }
         return accessibilityCache
+    }
+}
+
+/// A transcript control as VoiceOver sees it: a button whose press runs the control's action.
+private final class TranscriptControlElement: NSAccessibilityElement {
+    var press: (() -> Void)?
+    override func accessibilityPerformPress() -> Bool {
+        guard let press else { return false }
+        press()
+        return true
     }
 }
 
@@ -177,7 +210,7 @@ private func symbolImage(_ name: String, _ size: CGSize, _ scale: CGFloat) -> CG
     let pixels = CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
     var rect = CGRect(origin: .zero, size: pixels)
     guard let context = CGContext(data: nil, width: Int(pixels.width), height: Int(pixels.height), bitsPerComponent: 8,
-                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                       | CGBitmapInfo.byteOrder32Little.rawValue),
           let image = symbol.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }

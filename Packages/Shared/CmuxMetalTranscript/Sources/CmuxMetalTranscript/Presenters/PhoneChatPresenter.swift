@@ -11,7 +11,7 @@ import UIKit
 /// The phone's rows carry what the item model has no field for (the row's style, its icon, the gap above it) in
 /// the item's id (`PhoneChatRowID`), so a row's look is a pure function of its item. Items without it (the
 /// fixtures, the bench) take a style from their kind and role.
-public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable {
+public final class PhoneChatPresenter: TranscriptPresenter {
     // Fonts, at the Dynamic Type size this was made at (UIKit's text styles).
     let body: CTFont, bodyBold: CTFont, bodyItalic: CTFont, bodyBoldItalic: CTFont, bodyMono: CTFont
     let subheadline: CTFont, subheadlineBold: CTFont, subheadlineSemibold: CTFont

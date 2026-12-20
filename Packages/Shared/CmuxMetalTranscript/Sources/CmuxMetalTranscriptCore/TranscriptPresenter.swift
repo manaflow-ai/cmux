@@ -10,7 +10,7 @@ import Foundation
 /// designs; share only the renderer"). `DefaultTranscriptPresenter` is a neutral fallback for tests and benches.
 ///
 /// `layout` and `estimate` run on any thread: a presenter keeps no mutable state.
-public protocol TranscriptPresenter: AnyObject, Sendable {
+public protocol TranscriptPresenter: AnyObject {
     /// Lays out one block at `context.width`.
     func layout(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> LaidBlock
     /// The block's height before layout (close is enough: anchoring absorbs the difference).
@@ -146,7 +146,7 @@ public enum TextLayoutEngine {
 }
 
 /// The neutral look the package started with: a fallback for tests and benches, not either app's design.
-public final class DefaultTranscriptPresenter: TranscriptPresenter, @unchecked Sendable {
+public final class DefaultTranscriptPresenter: TranscriptPresenter {
     public init() {}
     public let toolFoldLines = 12
 

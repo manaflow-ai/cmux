@@ -100,7 +100,7 @@ public struct TranscriptMetrics: Sendable {
 
 /// The fonts layout uses, and a registry giving every CoreText font a small id the glyph atlas keys on. The
 /// registry also holds fonts CoreText substituted (emoji, CJK), found on the glyph runs layout reads back.
-public final class TranscriptFonts: @unchecked Sendable {
+public final class TranscriptFonts {
     public let body: CTFont
     public let bold: CTFont
     public let italic: CTFont

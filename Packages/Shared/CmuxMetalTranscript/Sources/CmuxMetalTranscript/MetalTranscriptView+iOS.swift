@@ -5,8 +5,23 @@ import UIKit
 
 /// The layer the transcript draws into, behind the scroll view.
 private final class MetalLayerView: UIView {
-    override class var layerClass: AnyClass { CAMetalLayer.self }
-    var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+    let metalLayer = CAMetalLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.addSublayer(metalLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metalLayer.frame = bounds
+        CATransaction.commit()
+    }
 }
 
 /// The phone host: a CAMetalLayer under a transparent UIScrollView, so scrolling is UIKit's own (its physics,
