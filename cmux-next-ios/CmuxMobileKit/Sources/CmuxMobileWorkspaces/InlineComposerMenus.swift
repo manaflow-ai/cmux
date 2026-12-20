@@ -153,7 +153,7 @@ struct InlineComposerMenus: View, Equatable {
                     CmuxSpinner(role: .inline)
                         .frame(width: 16, height: 16)
                 } else if case .failed = model.agents {
-                    Image(systemName: AgentChooser.errorSymbol)
+                    Image(systemName: "exclamationmark.triangle")
                         .frame(width: 16, height: 16)
                 } else {
                     AgentBrandMark(agent: model.family, size: 16, style: .brand)
