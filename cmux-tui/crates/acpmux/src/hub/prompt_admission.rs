@@ -288,6 +288,7 @@ pub(super) struct Deferral {
     supersede: Option<String>,
     full_access_device: Option<String>,
     admitted: bool,
+    fallback_steer_seq: Option<u64>,
     on_accepted: Arc<StdMutex<Option<Box<dyn FnOnce(Value) + Send>>>>,
 }
 
@@ -367,6 +368,7 @@ impl Unanswered {
             supersede: opts.supersede.clone(),
             full_access_device: opts.full_access_device.clone(),
             admitted: opts.admitted,
+            fallback_steer_seq: opts.fallback_steer_seq,
             on_accepted,
         }))
     }
@@ -419,6 +421,7 @@ impl Hub {
             replaced: &replaced,
             no_queue: false,
             admitted: d.admitted,
+            fallback_steer_seq: d.fallback_steer_seq,
             steer_epoch: None,
             after_turn: false,
             steer_on_start,

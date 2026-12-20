@@ -2226,6 +2226,7 @@ async fn dispatch_method(
                 full_access_device: super::remote_guard::sending_device(conn, &params),
                 no_queue: false,
                 admitted: false,
+                fallback_steer_seq: None,
                 send_now: false,
                 thread,
                 wake_or_fail: flag("wakeOrFail") == Some(true),

@@ -332,7 +332,7 @@ async fn stopping_an_unrelated_turn_preserves_a_steer_at_admission_and_before_re
 
 #[tokio::test]
 async fn stopping_an_unrelated_turn_inside_dispatch_keeps_the_direct_fallback() {
-    yielded_steer_during_setup(false, false, false, true, true, true).await;
+    yielded_steer_during_setup(false, false, false, true, true, true, None).await;
 }
 
 async fn yielded_steer_with_origin(
@@ -349,8 +349,19 @@ async fn yielded_steer_with_origin(
         local_click,
         stop_other,
         false,
+        None,
     )
     .await;
+}
+
+#[tokio::test]
+async fn removing_a_live_fallback_retires_the_steer_echo_in_both_replays() {
+    yielded_steer_during_setup(false, true, false, true, false, false, Some("remove")).await;
+}
+
+#[tokio::test]
+async fn editing_a_live_fallback_retires_the_steer_echo_in_both_replays() {
+    yielded_steer_during_setup(false, true, false, true, false, false, Some("update")).await;
 }
 
 async fn yielded_steer_during_setup(
@@ -360,6 +371,7 @@ async fn yielded_steer_during_setup(
     local_click: bool,
     stop_other: bool,
     inside: bool,
+    queue_action: Option<&str>,
 ) {
     use crate::hub::stop_cause::{StopCause, note_interrupt};
     let (hub, session) = codex_session("fake", "0").await;
@@ -471,6 +483,18 @@ async fn yielded_steer_during_setup(
         })
         .await
         .expect("steer was not queued while the tap was delayed");
+        if let Some(action) = queue_action {
+            let id = session.queue()[0].prompt_id.clone();
+            if action == "remove" {
+                assert!(hub.remove_queued(&session, &id));
+            } else {
+                let edit = json!({"op":"update","sessionId":session.id,"promptId":id,"text":"keep these new words"});
+                hub.queue_edit(&session, &edit, crate::hub::Control::Local, true, None)
+                    .await
+                    .unwrap();
+                assert_eq!(session.queue()[0].run.blocks[0]["text"], "keep these new words");
+            }
+        }
     }
     note_interrupt(&session, &old, StopCause::TextYield);
     let child = session.child.lock().await.clone().unwrap();
@@ -526,6 +550,19 @@ async fn yielded_steer_during_setup(
     }
     let answer = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap();
     let frames = hub.events(&session.id, 0, 100_000).unwrap();
+    if let Some(action) = queue_action {
+        let _ = answer.unwrap();
+        session.meta.lock().unwrap().agent_behind_seq = Some(0);
+        let full = hub.transcript(&session, 65_536, "next").unwrap();
+        let missed = hub.missed_turns(&session, 65_536).unwrap();
+        hub.shutdown_all().await;
+        for text in [full.as_str(), missed["text"].as_str().unwrap()] {
+            assert!(text.contains("external codex"), "{text}");
+            assert!(!text.contains("ordinary follow-up"), "{action}: {text}");
+            assert_eq!(text.contains("keep these new words"), action == "update", "{text}");
+        }
+        return;
+    }
     hub.shutdown_all().await;
     if !local_click {
         let err = answer.expect_err("a device cannot write here");

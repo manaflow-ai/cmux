@@ -328,6 +328,7 @@ async fn task_and_offer_results_name_their_sender_and_join_the_window() {
             no_queue: false,
             admitted: false,
             steer_epoch: None,
+            fallback_steer_seq: None,
             after_turn: false,
             steer_on_start: false,
             agent_steer: false,

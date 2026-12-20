@@ -1024,6 +1024,9 @@ pub struct PromptOptions {
     /// first): its room is not checked again (`queue_admission.rs`), so a prompt it accepted is
     /// never refused for room.
     pub admitted: bool,
+    /// The echo already logged when an accepted steer falls back to the
+    /// normal queue. Editing that queue row retires just this echo.
+    pub fallback_steer_seq: Option<u64>,
     /// A queued prompt sent now (`queue.rs` `steer_queued`): it steers in even past the running
     /// turn's cap (`turn_cap.rs`).
     pub send_now: bool,

@@ -799,6 +799,7 @@ impl Hub {
                     full_access_device: opts.full_access_device,
                     // Accepted as a steer already: a full queue does not refuse it now.
                     admitted: true,
+                    fallback_steer_seq: Some(steer_seq),
                     ..PromptOptions::default()
                 };
                 let answer = Box::pin(self.run_prompt(session, blocks, client, false, opts)).await;

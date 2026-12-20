@@ -225,6 +225,7 @@ pub(super) struct Slot<'a> {
     pub(super) no_queue: bool,
     /// `PromptOptions::admitted`.
     pub(super) admitted: bool,
+    pub(super) fallback_steer_seq: Option<u64>,
     /// Only until accepted: a Stop after queueing deliberately starts the queue.
     pub(super) steer_epoch: Option<&'a super::prompt_admission::SteerStart>,
     /// An automatic continuation (`PromptOptions::after_turn`, `auto_resume.rs`): it never
@@ -916,6 +917,10 @@ impl Hub {
         // run it (`restore_queues`). Made, and its images kept, before the queue's lock: a large
         // image is written without holding up the queue.
         let mut queued = json!({"text": p.text, "client": p.client, "promptId": p.prompt_id, "turnId": turn_id, "prompt": p.blocks, "control": p.control.as_str(), "trustGate": p.trust_gate, "cloudMobile": p.cloud_mobile, "phoneAsApp": self.phone_record(p.control, p.full_access_device)});
+        if let Some(seq) = p.fallback_steer_seq {
+            // Recovered rows have separate restart ordering semantics.
+            queued.set("fallbackSteerSeq", json!(seq));
+        }
         if let Some(agent) = p.agent {
             queued.set("fromAgent", json!(agent));
         }

@@ -215,6 +215,7 @@ async fn dropping_an_unaccepted_turn_lock_wait_retires_its_queue_count() {
         no_queue: false,
         admitted: false,
         steer_epoch: None,
+        fallback_steer_seq: None,
         after_turn: false,
         steer_on_start: false,
         agent_steer: false,

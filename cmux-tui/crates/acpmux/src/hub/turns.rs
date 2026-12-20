@@ -481,6 +481,7 @@ impl Hub {
             replaced: &replaced,
             no_queue: opts.no_queue,
             admitted: opts.admitted,
+            fallback_steer_seq: opts.fallback_steer_seq,
             steer_epoch: admission.steer_epoch.as_ref(),
             after_turn: after_turn.is_some(),
             steer_on_start,

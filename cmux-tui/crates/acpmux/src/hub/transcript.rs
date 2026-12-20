@@ -116,7 +116,11 @@ impl Hub {
         if !replaced.is_empty() {
             self.store.scan_kinds_after_strict(id, after, &["queued"], &mut |e| {
                 if e.dir == "mux"
-                    && let Some(seq) = e.msg.get("recoveredSteerSeq").and_then(Value::as_u64)
+                    && let Some(seq) = e
+                        .msg
+                        .get("recoveredSteerSeq")
+                        .or_else(|| e.msg.get("fallbackSteerSeq"))
+                        .and_then(Value::as_u64)
                     && seq > after
                     && seq < e.seq
                     && let Some(turn) = e.msg.get("turnId").and_then(Value::as_str)
