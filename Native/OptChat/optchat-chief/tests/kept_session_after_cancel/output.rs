@@ -141,12 +141,12 @@ fn report_to_own_message(explicit: bool) {
         })
         .unwrap();
     }
-    assert!(
-        h.brain
-            .awaiting_replies()
-            .iter()
-            .any(|a| a.preview.contains("earlier report"))
-    );
+    let awaiting_report = h
+        .brain
+        .awaiting_replies()
+        .iter()
+        .any(|a| a.preview.contains("earlier report"));
+    assert!(awaiting_report);
     observed_bracket(&mut h, "s2", "ended", body);
     h.agents.hold(false);
     h.agents.release();
@@ -182,11 +182,8 @@ fn a_stopped_report_cannot_send_during_cancel() {
     let mut h = two_open_reports();
     let target = line_of(&h, "send me the other report tomorrow");
     let sp = spawner(&h);
-    assert!(
-        run(&mut h, move || sp.stop_session("s2"))
-            .unwrap()
-            .starts_with("outcome: done")
-    );
+    let outcome = run(&mut h, move || sp.stop_session("s2")).unwrap();
+    assert!(outcome.starts_with("outcome: done"), "{outcome}");
     let caller = spawner(&h).for_turn_session("s2").unwrap();
     let args = serde_json::json!({"reply_to":target,"text":"already stopped"});
     let gate = run(&mut h, move || {

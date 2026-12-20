@@ -1273,10 +1273,10 @@ fn a_gap_process_does_not_hide_the_admitted_tool_after_a_restart() {
         .count();
     assert_eq!(unique, 1, "lost or replayed tool result");
     assert!(logged(&h, "talk", "Other progress 267.").is_empty());
-    assert!(
-        log.iter()
-            .any(|(k, s)| k == "note" && s.contains("Other progress 267."))
-    );
+    let logged_progress = log
+        .iter()
+        .any(|(k, s)| k == "note" && s.contains("Other progress 267."));
+    assert!(logged_progress);
 }
 
 #[test]
@@ -1336,16 +1336,16 @@ fn a_gap_process_recovery_does_not_relog_our_own_queued_message() {
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
     ]);
     let h = restart_at(h, true);
-    assert!(
-        h.log()
-            .iter()
-            .any(|(_, s)| s.contains("Visible intervening context 167"))
-    );
-    assert!(
-        !h.log()
-            .iter()
-            .any(|(_, s)| s.contains("Chief own queued prompt 167"))
-    );
+    let logged_context = h
+        .log()
+        .iter()
+        .any(|(_, s)| s.contains("Visible intervening context 167"));
+    assert!(logged_context);
+    let echoed_prompt = h
+        .log()
+        .iter()
+        .any(|(_, s)| s.contains("Chief own queued prompt 167"));
+    assert!(!echoed_prompt);
 }
 
 #[test]
@@ -1432,11 +1432,10 @@ fn recovered_prefix(carry: bool) {
         })
         .collect();
     assert_eq!(replies.len(), 1);
-    assert!(
-        replies[0]
-            .iter()
-            .any(|part| matches!(part,Part::Text{text,..} if text=="answer 0"))
-    );
+    let has_answer = replies[0]
+        .iter()
+        .any(|part| matches!(part,Part::Text{text,..} if text=="answer 0"));
+    assert!(has_answer);
 }
 
 #[test]
@@ -2168,12 +2167,11 @@ fn a_gap_process_live_stop_uses_the_admitted_prompt_even_after_its_worker_lags()
             let inner = h.agents.inner.lock().unwrap();
             assert!(inner.cancels.is_empty(), "stopped a third prompt");
             if !inner.exact_stops.is_empty() {
-                assert!(
-                    inner
-                        .exact_stops
-                        .iter()
-                        .all(|(s, p)| s == "s1" && p == &prompt)
-                );
+                let only_target_stopped = inner
+                    .exact_stops
+                    .iter()
+                    .all(|(s, p)| s == "s1" && p == &prompt);
+                assert!(only_target_stopped);
                 break;
             }
         }
@@ -2183,11 +2181,11 @@ fn a_gap_process_live_stop_uses_the_admitted_prompt_even_after_its_worker_lags()
     h.agents.hold(false);
     h.settle_posts();
     assert!(h.agents.inner.lock().unwrap().ended.is_empty());
-    assert!(
-        !h.log()
-            .iter()
-            .any(|(_, text)| text.contains("Unrelated draft."))
-    );
+    let published_foreign_draft = h
+        .log()
+        .iter()
+        .any(|(_, text)| text.contains("Unrelated draft."));
+    assert!(!published_foreign_draft);
 }
 
 fn live_memory(h: &mut Harness, id: &str) {
@@ -2230,11 +2228,11 @@ fn a_gap_process_live_admitted_memory_request_must_be_from_our_prompt() {
             Some("see".to_string())
         )]
     );
-    assert!(
-        !h.log()
-            .iter()
-            .any(|(_, text)| text.contains("Unrelated draft."))
-    );
+    let published_foreign_draft = h
+        .log()
+        .iter()
+        .any(|(_, text)| text.contains("Unrelated draft."));
+    assert!(!published_foreign_draft);
 }
 
 #[test]
@@ -2448,15 +2446,15 @@ fn a_gap_process_owner_stop_after_restart_follows_only_our_active_carry() {
             ours,
             "id={id} stops={stops:?}"
         );
-        assert!(
-            !h.agents
-                .inner
-                .lock()
-                .unwrap()
-                .ended
-                .iter()
-                .any(|s| s == "s1")
-        );
+        let ended_session = h
+            .agents
+            .inner
+            .lock()
+            .unwrap()
+            .ended
+            .iter()
+            .any(|s| s == "s1");
+        assert!(!ended_session);
     }
 }
 
@@ -2554,11 +2552,11 @@ fn a_gap_process_a_foreign_carry_cannot_borrow_the_foregrounds_permissions() {
     h.settle_posts();
     let responses = h.agents.inner.lock().unwrap().responses.clone();
     assert!(responses.is_empty(), "{responses:?}");
-    assert!(
-        !h.log()
-            .iter()
-            .any(|(_, s)| s.contains("Unrelated foreign carry."))
-    );
+    let published_foreign_carry = h
+        .log()
+        .iter()
+        .any(|(_, s)| s.contains("Unrelated foreign carry."));
+    assert!(!published_foreign_carry);
 }
 
 #[test]
@@ -2642,11 +2640,11 @@ fn a_gap_process_replay_of_a_foreign_carry_omits_its_transcript() {
     ]);
     let mut h = restart_at(h, true);
     h.settle_posts();
-    assert!(
-        !h.log()
-            .iter()
-            .any(|(_, s)| s.contains("An unrelated continuation."))
-    );
+    let published_continuation = h
+        .log()
+        .iter()
+        .any(|(_, s)| s.contains("An unrelated continuation."));
+    assert!(!published_continuation);
 }
 
 #[test]

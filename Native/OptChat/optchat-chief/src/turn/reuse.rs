@@ -1,7 +1,7 @@
 //! Read the gap between prompts on the turn thread. A missed wake must
 //! neither hide an earlier report nor make it the answer to the new prompt.
 
-use super::{Entry, Kind, Reuse, TurnFold, append_folded, between_turn_entries};
+use super::{Entry, Kind, Reuse, TurnFold};
 use crate::acpmux::AgentPort;
 use crate::brain::Input;
 use cmux_chief::acp::{AcpmuxEvent, SessionStatus};
@@ -71,8 +71,8 @@ impl Reuse {
             hand_off(None);
             return None;
         };
-        let entries = between_turn_entries(&events, after);
-        if append_folded(chat, session, &entries, last, Vec::new(), log).is_err() {
+        let entries = super::between_turn_entries(&events, after);
+        if super::append_folded(chat, session, &entries, last, Vec::new(), log).is_err() {
             hand_off(None);
             return None;
         }
