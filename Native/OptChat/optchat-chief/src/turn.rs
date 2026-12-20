@@ -794,6 +794,7 @@ pub fn run_with_drafts(
     // The limit covers the session's start too: a harness that never
     // initializes must not hold the turn (and every later message) forever.
     let deadline = start.limit.map(|limit| Instant::now() + limit);
+    let candidate = start.reuse.as_ref().and_then(Reuse::take);
     // Claude only through acpmux's own Claude Code adapter: the profile is
     // found by kind and command, never by the name alone.
     let (admitted, catalog) =
@@ -801,6 +802,9 @@ pub fn run_with_drafts(
             Ok(admitted) => admitted,
             Err(reason) => {
                 log(&format!("turn {}: {reason}", start.key));
+                if let Some(r) = candidate {
+                    r.hand_off(r.kept.after, None);
+                }
                 return refused(trace, start, &reason);
             }
         };
@@ -809,7 +813,7 @@ pub fn run_with_drafts(
         ..start.session.clone()
     };
     // The kept session, while acpmux still has it and nothing waits in it.
-    let ready = start.reuse.as_ref().and_then(Reuse::take).and_then(|r| {
+    let ready = candidate.and_then(|r| {
         r.before_prompt(agents, chat, &start.key, log)
             .map(|after| (r, after))
     });
@@ -903,6 +907,15 @@ pub fn run_with_drafts(
     {
         gateway.mark_healthy();
     }
+    // Admission can fail after this session acquired work. Only an
+    // unshared, freshly-created session belongs to this attempt alone.
+    let abandon_unstarted = || {
+        if let Some(r) = reused {
+            r.hand_off(after, None);
+        } else {
+            let _ = agents.end_session(&session);
+        }
+    };
     let mut fold = TurnFold::after(after);
     // acpmux resolves a name that is also a family through its preference
     // list: the session's own harness is what answers.
@@ -910,7 +923,7 @@ pub fn run_with_drafts(
         Ok(actual) => actual,
         Err(reason) => {
             log(&format!("turn {}: {reason}", start.key));
-            let _ = agents.end_session(&session);
+            abandon_unstarted();
             return refused(trace, start, &reason);
         }
     };
@@ -928,7 +941,7 @@ pub fn run_with_drafts(
             start.session.policy
         );
         log(&format!("turn {}: {reason}", start.key));
-        let _ = agents.end_session(&session);
+        abandon_unstarted();
         return refused(trace, start, &reason);
     }
     // codex under approve-all: no workspace-write sandbox, so the turn's
@@ -947,7 +960,7 @@ pub fn run_with_drafts(
         if admitted.family == crate::acpmux::Family::Claude && mode != "bypassPermissions" {
             let reason = format!("the turn's permission mode {mode} did not apply: {e}");
             log(&format!("turn {}: {reason}", start.key));
-            let _ = agents.end_session(&session);
+            abandon_unstarted();
             return refused(trace, start, &reason);
         }
         log(&format!(
@@ -1014,7 +1027,7 @@ pub fn run_with_drafts(
         (crate::state::pi_failed_key(&session), None),
     ];
     if append_folded(chat, &session, &[], after, adapter, log).is_err() {
-        let _ = agents.end_session(&session);
+        abandon_unstarted();
         return TurnOutcome {
             error: Some("I couldn’t save the request to memory, so I didn’t start it.".into()),
             ..TurnOutcome::default()
@@ -1064,7 +1077,7 @@ pub fn run_with_drafts(
     retire.end();
     if let Err(e) = started {
         interrupt.wake_with(None);
-        let _ = agents.end_session(&session);
+        abandon_unstarted();
         if reused.is_some() {
             // The kept session refused the prompt: a fresh one takes the turn.
             log(&format!(
@@ -1112,7 +1125,7 @@ pub fn run_with_drafts(
     let hard_cancel = || agents.cancel(&session).map(|()| delivered.set(true));
     // The ready snapshot predates admission, and a queued prompt can
     // wait behind another agent. Only our journal start owns the reply.
-    let awaiting = std::cell::RefCell::new(reused.map(|_| reuse::Between::new(after)));
+    let awaiting = std::cell::RefCell::new(reused.map(|r| reuse::Admission::new(r, after)));
     let fetch_before = |fold: &mut TurnFold, by: Instant| -> Result<(), String> {
         let was_hard = interrupt.is_hard();
         let keep_reading = || was_hard || !interrupt.is_hard();
@@ -1165,7 +1178,9 @@ pub fn run_with_drafts(
                     // are already durable in acpmux.
                     if commit(&entries, fold.seq(), pending.changes(&session, fold)) {
                         optchat_host::fault("turn:after-fold");
-                        progress(&session, fold.seq());
+                        if awaiting.borrow().is_none() {
+                            progress(&session, fold.seq());
+                        }
                     }
                     publish(fold);
                     // A wake run past its cost limit stops now (check_in.rs).
@@ -1243,6 +1258,16 @@ pub fn run_with_drafts(
     };
     let mut last_fetch = Instant::now();
     let mut stream_due: Option<Instant> = None;
+    // Most starts are pushed immediately. A lost notification must
+    // not leave a tool or correction waiting for an entire response.
+    // Check only while awaiting admission, at most three extra reads.
+    let mut admission_checks = [
+        Duration::from_millis(300),
+        Duration::from_secs(1),
+        Duration::from_secs(3),
+    ]
+    .into_iter()
+    .peekable();
     let mut orphan = None;
     let mut totals = None;
     let mut cost = None;
@@ -1454,8 +1479,14 @@ pub fn run_with_drafts(
             .get()
             .map(|(at, _)| at)
             .filter(|_| missing_page.get().is_none());
+        let admission_due = if awaiting.borrow().is_some() && missing_page.get().is_none() {
+            admission_checks.peek().map(|delay| last_fetch + *delay)
+        } else {
+            None
+        };
         let read_due = stream_due
             .into_iter()
+            .chain(admission_due)
             .chain(missing_page.get())
             .chain(review_due)
             .min();
@@ -1611,6 +1642,9 @@ pub fn run_with_drafts(
                     continue;
                 }
                 last_fetch = Instant::now();
+                if admission_due.is_some_and(|due| last_fetch >= due) {
+                    admission_checks.next();
+                }
                 read_for_cancel = interrupt.is_set();
                 if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
                     break;

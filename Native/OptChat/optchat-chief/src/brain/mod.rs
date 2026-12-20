@@ -2159,6 +2159,7 @@ impl Brain {
                     .as_ref()
                     .and_then(|t| t.session_id.as_deref())
                     != Some(&session)
+                    || self.state.kept_session.as_ref() == Some(&session)
                     || self.background_live.contains_key(&session)
                 {
                     self.refuse_report_tool(&session, *call);

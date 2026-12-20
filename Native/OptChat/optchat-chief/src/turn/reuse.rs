@@ -8,6 +8,15 @@ use cmux_chief::acp::{AcpmuxEvent, SessionStatus};
 use optchat_host::OptChat;
 
 impl Reuse {
+    pub(super) fn hand_off(&self, after: u64, completed: Option<Vec<AcpmuxEvent>>) {
+        let _ = self.reports.send(Input::BetweenPrompts {
+            session: self.kept.session.clone(),
+            after,
+            conversation: self.conversation.clone(),
+            completed,
+        });
+    }
+
     /// Hand an unfinished or unreadable gap to the normal independent
     /// reader. A wholly closed bracket can be delivered without losing
     /// the harness context. Other agents' unbracketed messages stay notes
@@ -21,14 +30,7 @@ impl Reuse {
     ) -> Option<u64> {
         let session = &self.kept.session;
         let after = self.kept.after;
-        let hand_off = |completed| {
-            let _ = self.reports.send(Input::BetweenPrompts {
-                session: session.clone(),
-                after,
-                conversation: self.conversation.clone(),
-                completed,
-            });
-        };
+        let hand_off = |completed| self.hand_off(after, completed);
         let ready = matches!(
             agents.session(session),
             Ok(Some(s)) if matches!(s.status, SessionStatus::Ready | SessionStatus::Idle)
@@ -150,11 +152,46 @@ impl Between {
     }
 }
 
+/// A bracket that finishes before our admission is an independent
+/// reply. Send it to the durable outbox before moving the foreground
+/// progress receipt. Retaining its old cursor as the new turn's history
+/// position would repeat the intervening tools on the next question.
+pub(super) struct Admission<'a> {
+    owner: &'a Reuse,
+    after: u64,
+    log: Between,
+    bracket: Option<Vec<AcpmuxEvent>>,
+}
+
+impl<'a> Admission<'a> {
+    pub(super) fn new(owner: &'a Reuse, after: u64) -> Self {
+        Self {
+            owner,
+            after,
+            log: Between::new(after),
+            bracket: None,
+        }
+    }
+    fn observe(&mut self, e: &AcpmuxEvent) {
+        let boundary = e.dir == "mux" && e.kind == "background_turn";
+        if boundary && e.msg.get("state").and_then(|s| s.as_str()) == Some("started") {
+            self.bracket.get_or_insert_with(Vec::new);
+        }
+        if let Some(events) = &mut self.bracket {
+            events.push(e.clone());
+            if boundary && e.msg.get("state").and_then(|s| s.as_str()) == Some("ended") {
+                self.owner.hand_off(self.after, self.bracket.take());
+                self.after = e.seq;
+            }
+        }
+    }
+}
+
 /// A user_message can precede an earlier turn's end. Wait for the
 /// matching turn_started even across page boundaries. Unkeyed inbox
 /// and background turns cannot claim this host's explicit prompt ID.
 pub(super) fn before_start(
-    waiting: &mut Option<Between>,
+    waiting: &mut Option<Admission<'_>>,
     prompt: &str,
     fold: &mut TurnFold,
     event: &AcpmuxEvent,
@@ -166,13 +203,17 @@ pub(super) fn before_start(
     }
     let ours = event.msg.get("promptId").and_then(|v| v.as_str()) == Some(prompt);
     if event.dir == "mux" && event.kind == "turn_started" && ours {
-        gap.finish(out);
+        gap.log.finish(out);
+        if gap.bracket.is_some() {
+            fold.background_after.get_or_insert(gap.after);
+        }
         *waiting = None;
         return false;
     }
     if event.dir != "mux" || event.kind != "user_message" || !ours {
-        gap.record(event, out);
+        gap.log.record(event, out);
     }
+    gap.observe(event);
     fold.observe_before_start(event);
     true
 }

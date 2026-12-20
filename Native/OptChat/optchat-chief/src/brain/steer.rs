@@ -210,6 +210,10 @@ impl Brain {
         let Some(turn) = self.state.turn.as_ref() else {
             return false;
         };
+        // The reused session can be finishing another agent's turn.
+        if turn.session_id.is_some() && self.state.kept_session == turn.session_id {
+            return false;
+        }
         // A pending update lets this turn finish. Leave new input unread
         // for the replacement host, even if a steer would be refused.
         if self.handoff_at.is_some()

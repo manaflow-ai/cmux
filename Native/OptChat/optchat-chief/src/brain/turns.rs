@@ -1283,18 +1283,23 @@ impl Brain {
         let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == key) else {
             return;
         };
-        let first = turn.session_id.is_none();
-        if first {
+        // The initial reused receipt saves the session for crash recovery.
+        // It cannot authorize foreground tools or steering. Only the
+        // matching journal start issues the second progress receipt.
+        let pending = self.state.kept_session.as_ref() == Some(&session_id);
+        let first = turn.session_id.as_ref() != Some(&session_id);
+        let admitted = if first { !pending } else { pending };
+        if admitted {
             self.state.kept_session = None;
             self.state.kept_turn = None;
         }
-        if turn.session_id.as_deref() != Some(session_id.as_str()) || turn.after != after {
+        if first || admitted || turn.after != after {
             turn.session_id = Some(session_id);
             turn.after = after;
             self.save();
         }
         // Messages that came before the turn's session existed go in now.
-        if first && self.phase == Phase::Running && self.uses_acpmux_turn() {
+        if admitted && self.phase == Phase::Running && self.uses_acpmux_turn() {
             self.try_steer();
         }
     }

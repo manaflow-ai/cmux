@@ -500,13 +500,6 @@ impl TurnFold {
             self.apply(event);
             return;
         }
-        if event.dir == "mux"
-            && event.kind == "background_turn"
-            && event.msg.get("state").and_then(Value::as_str) == Some("started")
-        {
-            self.background_after
-                .get_or_insert(event.seq.saturating_sub(1));
-        }
         self.observe_ask(event);
         self.last_seq = event.seq;
     }

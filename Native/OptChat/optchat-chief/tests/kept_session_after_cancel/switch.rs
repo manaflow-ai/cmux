@@ -506,7 +506,7 @@ fn a_racing_unkeyed_agent_before_the_prompt_id_cannot_answer_the_owner() {
     race_before_prompt(false, None);
 }
 
-fn race_before_prompt(background: bool, other: Option<&'static str>) {
+fn race_harness(background: bool, other: Option<&'static str>) -> Harness {
     let agents = Arc::new(std::sync::OnceLock::<std::sync::Weak<FakeAgents>>::new());
     let ids = agents.clone();
     let script: Script = Box::new(move |turn, blocks| {
@@ -551,6 +551,11 @@ fn race_before_prompt(background: bool, other: Option<&'static str>) {
     h.connect();
     h.say("user_local", "one");
     h.settle_posts();
+    h
+}
+
+fn race_before_prompt(background: bool, other: Option<&'static str>) {
+    let mut h = race_harness(background, other);
     h.say("user_local", "two");
     h.settle_posts();
     assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s1", "s1"]);
@@ -561,4 +566,153 @@ fn race_before_prompt(background: bool, other: Option<&'static str>) {
         "misattributed an earlier turn"
     );
     assert_eq!(posted(&h, "answer 0"), 1);
+}
+
+#[test]
+fn a_racing_report_arrives_before_the_foreground_is_stopped() {
+    let mut h = race_harness(true, None);
+    h.agents.hold(true);
+    h.say("user_local", "two");
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while posted(&h, "Earlier report.") == 0 && std::time::Instant::now() < deadline {
+        tick(&mut h);
+    }
+    let before = posted(&h, "Earlier report.");
+    let (reply, _) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    h.agents.hold(false);
+    h.settle_posts();
+    assert_eq!(before, 1, "report waited for the foreground");
+    assert_eq!(posted(&h, "Earlier report."), 1);
+}
+
+#[test]
+fn a_racing_report_survives_an_update_after_the_page_commit() {
+    let mut h = race_harness(true, None);
+    h.say("user_local", "two");
+    let mut withheld = false;
+    loop {
+        let input = h.rx.recv_timeout(WAIT).unwrap();
+        match input {
+            Input::TurnEnded { .. } => break,
+            Input::BetweenPrompts {
+                completed: Some(_), ..
+            } => withheld = true,
+            _ if withheld => {}
+            _ => h.brain.step(input),
+        }
+    }
+    assert!(
+        optchat_chief::state::folded(&h.chat, "s1")
+            >= h.agents.inner.lock().unwrap().events["s1"]
+                .last()
+                .unwrap()
+                .seq
+    );
+    h = restart_at(h, true);
+    reported(&mut h, "Earlier report.");
+    h.settle_posts();
+    assert_eq!(posted(&h, "Earlier report."), 1);
+}
+
+#[test]
+fn a_racing_report_never_rewinds_the_next_foreground_history() {
+    let mut h = race_harness(true, None);
+    h.say("user_local", "two");
+    h.settle_posts();
+    assert_eq!(posted(&h, "Earlier report."), 1);
+    h.say("user_local", "three");
+    h.settle_posts();
+    assert_eq!(posted(&h, "Earlier report."), 1);
+    let duplicates = h
+        .log()
+        .into_iter()
+        .filter(|(_, text)| text.contains("answer 1") && text.contains("was not posted"))
+        .collect::<Vec<_>>();
+    assert!(
+        duplicates.is_empty(),
+        "mislabelled a posted reply: {duplicates:?}"
+    );
+    assert_eq!(posted(&h, "answer 2"), 1);
+}
+
+#[test]
+fn a_catalog_refusal_does_not_kill_a_live_earlier_build() {
+    let mut h = start_build(true, false);
+    h.agents
+        .append_events("s1", vec![process_from("background", "running")]);
+    h.agents.inner.lock().unwrap().catalog = Some(acpx_catalog());
+    h.say("user_local", "two");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s1"]);
+    h.agents.inner.lock().unwrap().catalog = None;
+    h.say("user_local", "three");
+    h.settle_posts();
+    assert!(
+        !h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .ended
+            .iter()
+            .any(|s| s == "s1"),
+        "catalog refusal killed build"
+    );
+    finish(&mut h);
+}
+
+#[test]
+fn a_queued_reuse_cannot_steer_another_agents_prompt() {
+    let script: Script = Box::new(|turn, blocks| {
+        if turn == 1 {
+            vec![
+                serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"other","turnId":"older"}}),
+            ]
+        } else {
+            default_script()(turn, blocks)
+        }
+    });
+    let mut h = harness(script);
+    h.connect();
+    h.say("user_local", "one");
+    h.settle_posts();
+    h.agents.hold(true);
+    h.agents.inner.lock().unwrap().steering = true;
+    h.say("user_local", "two");
+    let deadline = std::time::Instant::now() + WAIT;
+    while h.agents.inner.lock().unwrap().prompt_sessions.len() < 2
+        || h.brain
+            .state()
+            .turn
+            .as_ref()
+            .is_none_or(|t| t.session_id.is_none())
+    {
+        assert!(std::time::Instant::now() < deadline, "no pending prompt");
+        tick(&mut h);
+    }
+    h.say("user_local", "correction for two");
+    let deadline = std::time::Instant::now() + Duration::from_millis(250);
+    while std::time::Instant::now() < deadline {
+        tick(&mut h);
+    }
+    let before = h.agents.inner.lock().unwrap().steers.clone();
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}})]);
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while h.agents.inner.lock().unwrap().steers.is_empty() && std::time::Instant::now() < deadline {
+        tick(&mut h);
+    }
+    let after = h.agents.inner.lock().unwrap().steers.clone();
+    h.agents
+        .append_events("s1", default_script()(1, &[]).into_iter().skip(1).collect());
+    h.agents.hold(false);
+    h.settle_posts();
+    assert!(before.is_empty(), "steered old agent: {before:?}");
+    assert_eq!(
+        after.len(),
+        1,
+        "the correction must reach the new prompt once"
+    );
 }
