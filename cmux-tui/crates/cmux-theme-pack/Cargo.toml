@@ -11,7 +11,8 @@ description = "cmux-next theme packs: a folder (cmux-pack.json and its assets) r
 workspace = true
 
 [dependencies]
-cmux-config.workspace = true
+# Embedded schema, theme files, and JSONC without `notify`, `chrono-tz`, `plist`, or `url`.
+cmux-config = { path = "../cmux-config", default-features = false, features = ["schema"] }
 cmux-file-lock.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -11,29 +11,48 @@ description = "OS primitives of the cmux-tui daemon: paths, users and peers, the
 workspace = true
 
 [features]
+default = ["full"]
+# Single-pid start sampling (`process_resources::process_start`), needing only `libc` on macOS.
+# Pure-std OS path helpers (`platform::home_dir`, `platform::workspace_state_dir`)
+# are always available with `--no-default-features` and zero external dependencies.
+process-start = ["dep:libc"]
+full = [
+    "process-start",
+    "dep:cmux-link",
+    "dep:cmux-process",
+    "dep:cmux-pty",
+    "dep:cmux-unix-socket",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:url",
+    "dep:getrandom",
+    "dep:cmux-sdk",
+    "dep:uds_windows",
+    "dep:windows-sys",
+]
 # Test seams (the process scope's final-scan gate) and `read_timeout_or_ended`, for dev-dependencies only.
 test-support = []
 
 [dependencies]
-cmux-link = { path = "../cmux-link", default-features = false }
-cmux-process.workspace = true
+cmux-link = { path = "../cmux-link", default-features = false, optional = true }
+cmux-process = { workspace = true, optional = true }
 # Only open_files (Unix RLIMIT_NOFILE restore) and windows_jobs::contains; no portable-pty.
-cmux-pty = { path = "../cmux-pty", default-features = false }
-cmux-unix-socket.workspace = true
-libc.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-url.workspace = true
+cmux-pty = { path = "../cmux-pty", default-features = false, optional = true }
+cmux-unix-socket = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
-getrandom.workspace = true
+getrandom = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # The local socket transport and its same-user checks (cmux::local_socket),
 # shared with the SDK's clients; the SDK's client code is not built.
-cmux-sdk = { path = "../../bindings/rust", default-features = false, features = ["local-socket"] }
-uds_windows.workspace = true
-windows-sys = { workspace = true, features = [
+cmux-sdk = { path = "../../bindings/rust", default-features = false, features = ["local-socket"], optional = true }
+uds_windows = { workspace = true, optional = true }
+windows-sys = { workspace = true, optional = true, features = [
     "Wdk_System_Threading",
     "Win32_Security",
     "Win32_System_Diagnostics_Debug",
