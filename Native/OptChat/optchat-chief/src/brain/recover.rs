@@ -247,13 +247,8 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                     && let Some(seq) = item.seq
                     && item.conversation.is_none()
                 {
-                    if let Some(row) = state.awaiting.iter().find(|a| a.seq == seq) {
-                        identities.push((seq, row.id.clone()));
-                    } else if let [id] = turn.answers.as_slice() {
-                        // A mid-turn send can already have settled the
-                        // ledger. Home still has to match both id and seq.
-                        identities.push((seq, id.clone()));
-                    }
+                    let row = state.awaiting.iter().find(|a| a.seq == seq);
+                    identities.push((seq, row.map(|r| r.id.clone())));
                 }
                 cut.push(text);
             }
@@ -368,7 +363,19 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             && side.is_none()
             && state.resumes.is_empty()
         {
-            state.inbox_owner_check = identities;
+            // A progress send may have settled part or all of the
+            // ledger. Only fall back to a one-to-one batch. Home still
+            // has to verify every (sequence, id) pair before resuming.
+            let exact = turn.answers.len() == identities.len();
+            state.inbox_owner_check = identities
+                .into_iter()
+                .enumerate()
+                .map(|(i, (seq, id))| {
+                    let id = id.or_else(|| turn.answers.get(i).filter(|_| exact).cloned())?;
+                    Some((seq, id))
+                })
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default();
         }
         match state.resumes.iter_mut().find(|r| r.conversation == side) {
             Some(r) => {

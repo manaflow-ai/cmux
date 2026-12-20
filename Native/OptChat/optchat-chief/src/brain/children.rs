@@ -396,12 +396,17 @@ impl Brain {
                 self.state.orphans.push(orphan);
                 continue;
             }
-            // Even if Home is offline, an old full-access session
-            // cannot keep acting until its sender can be checked. Stop
-            // it through recovery but retain the original cut for Home.
-            let mut retirement = orphan.clone();
-            retirement.owner_stopped |= unverified;
-            match crate::turn::adopt_orphan(&*self.agents, &self.chat, &retirement, &*self.log) {
+            // Stop an old full-access session even while Home is offline.
+            // A missing journal page is retried before purging. This is
+            // not an owner Stop, which discards the pending request.
+            let stop = if unverified {
+                self.agents.stop_preserving_history(&orphan.session)
+            } else {
+                Ok(())
+            };
+            match stop.and_then(|()| {
+                crate::turn::adopt_orphan(&*self.agents, &self.chat, &orphan, &*self.log)
+            }) {
                 Ok(()) => (self.log)(&format!("folded orphan turn session {}", orphan.session)),
                 Err(e) if e.contains("no session matches") => {
                     (self.log)(&format!(

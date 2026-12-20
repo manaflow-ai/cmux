@@ -1352,9 +1352,7 @@ impl Brain {
             settings.membership.owner != cmux_chief::rules::USER_LOCAL,
             previous_orphans,
         );
-        let unverified = state.unverified_inbox_session.is_some()
-            || !state.inbox_owner_check.is_empty()
-            || (!state.orphans.is_empty() && state.resumes.iter().any(|r| r.requires_approval));
+        let unverified = state.restricted_recovery();
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
             && let Err(error) = file.save(&state)

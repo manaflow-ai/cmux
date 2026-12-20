@@ -311,6 +311,15 @@ pub struct Wake {
 pub const MESSAGE_ROOTS_KEPT: usize = 512;
 
 impl HostState {
+    /// The old harness may already be gone while a tool accepted by
+    /// that turn still waits for its launch policy. Keep its floor
+    /// until Home proves the sender or the new turn takes over.
+    pub(crate) fn restricted_recovery(&self) -> bool {
+        self.unverified_inbox_session.is_some()
+            || !self.inbox_owner_check.is_empty()
+            || self.resumes.iter().any(|r| r.requires_approval)
+    }
+
     pub(crate) fn set_logged_seq(&mut self, seq: u64) {
         self.logged_seq = seq;
         self.logged_ahead.retain(|at, _| *at > seq);

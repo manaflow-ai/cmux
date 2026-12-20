@@ -2160,155 +2160,204 @@ fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
             false,
         ),
     ] {
-        let mut h = harness(None, false, started());
-        h.agents.hold(true);
-        deliver(&mut h, sender == "cmk_phone", text);
-        h.step_to_prompts(1);
-        wait_session(&mut h);
-        let Harness {
-            dir,
-            owner,
-            chat,
-            agents,
-            brain,
-            ..
-        } = h;
-        let spec = agents.inner.lock().unwrap().specs[0].clone();
-        drop(brain);
-        agents.hold(false);
-        agents.release();
-        let file = optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
-            .attach(chat.clone());
-        let mut state = file.load();
-        state.inbox_origins_migrated = current;
-        {
-            let mut account = owner.lock().unwrap();
-            account.messages[0].client_msg_id = sender.into();
-            if sender != "cmk_phone" {
-                account.messages[0].author = who.into();
-            }
-            if sender == "cmk_timeout" {
-                account.history_error = Some(optchat_chief::daemon::OpError::Transport(
-                    "link down".into(),
-                ));
-            }
-            if sender == "cmk_progress" {
-                state.awaiting.clear();
-                assert_eq!(
-                    state.turn.as_ref().unwrap().answers,
-                    vec![account.messages[0].id.clone()]
-                );
-            }
-            account
-                .summary
-                .as_mut()
-                .unwrap()
-                .participants
-                .iter_mut()
-                .find(|p| p.id == "user_local")
-                .unwrap()
-                .id = who.into();
+        upgrade_live_session(who, text, sender, current, restrict, cancel);
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_live_settled_batch() {
+    upgrade_live_session("user_local", OLD_NOTICE, "cmk_batch", false, false, false);
+}
+
+#[test]
+fn upgrade_rechecks_old_live_dropped_journal() {
+    upgrade_live_session("user_local", OLD_NOTICE, "cmk_journal", false, false, true);
+}
+
+fn upgrade_live_session(
+    who: &str,
+    text: &str,
+    sender: &str,
+    current: bool,
+    restrict: bool,
+    cancel: bool,
+) {
+    let mut h = harness(None, false, started());
+    h.agents.hold(true);
+    deliver(&mut h, sender == "cmk_phone", text);
+    if sender == "cmk_batch" {
+        deliver(&mut h, false, "Please explain that example.");
+    }
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    let Harness {
+        dir,
+        owner,
+        chat,
+        agents,
+        brain,
+        ..
+    } = h;
+    let spec = agents.inner.lock().unwrap().specs[0].clone();
+    drop(brain);
+    agents.hold(false);
+    agents.release();
+    let file =
+        optchat_chief::state::StateFile::new(&dir.path().join("host.json")).attach(chat.clone());
+    let mut state = file.load();
+    state.inbox_origins_migrated = current;
+    {
+        let mut account = owner.lock().unwrap();
+        account.messages[0].client_msg_id = sender.into();
+        if sender != "cmk_phone" {
+            account.messages[0].author = who.into();
         }
-        let turn = state.turn.as_mut().unwrap();
-        if current {
-            turn.items[0].requires_approval = true;
+        if sender == "cmk_timeout" {
+            account.history_error = Some(optchat_chief::daemon::OpError::Transport(
+                "link down".into(),
+            ));
         }
-        turn.session_id = Some("s1".into());
-        let key = turn.key.clone();
-        file.save(&state).unwrap();
-        chat.shutdown();
-        drop(chat);
-        let mut settings = common::settings(dir.path());
-        settings.membership.owner = who.into();
-        let root = dir.path().join("optchat");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(
-            root.join("rights-turn.json"),
-            json!({"turn":key,"people":[if current {"agent-via-owner-cli"} else {who}]})
-                .to_string(),
-        )
-        .unwrap();
-        let mut h = Harness::configured(dir, started(), owner, settings, Arc::new(|_| {}));
-        h.brain.set_rights(optchat_chief::brain::RightsCtx::new(
-            root,
-            None,
-            "test-box".into(),
-            None,
-        ));
-        h.agents.hold(true);
-        {
-            let mut inner = h.agents.inner.lock().unwrap();
-            inner.specs.push(spec);
-            inner.session_status.insert("s1".into(), "running".into());
+        if sender == "cmk_batch" {
+            state.awaiting.clear();
+            assert_eq!(state.turn.as_ref().unwrap().answers.len(), 2);
         }
-        let hook = h.brain.rights_hook(
-            "pre",
-            &json!({"tool_name":"Bash","tool_input":{"command":"ls"}}),
-        );
-        if !cancel && sender.starts_with("cmk_") {
+        if sender == "cmk_progress" {
+            state.awaiting.clear();
+            assert_eq!(
+                state.turn.as_ref().unwrap().answers,
+                vec![account.messages[0].id.clone()]
+            );
+        }
+        account
+            .summary
+            .as_mut()
+            .unwrap()
+            .participants
+            .iter_mut()
+            .find(|p| p.id == "user_local")
+            .unwrap()
+            .id = who.into();
+    }
+    let turn = state.turn.as_mut().unwrap();
+    if current {
+        turn.items[0].requires_approval = true;
+    }
+    turn.session_id = Some("s1".into());
+    let key = turn.key.clone();
+    file.save(&state).unwrap();
+    chat.shutdown();
+    drop(chat);
+    let mut settings = common::settings(dir.path());
+    settings.membership.owner = who.into();
+    let root = dir.path().join("optchat");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("rights-turn.json"),
+        json!({"turn":key,"people":[if current {"agent-via-owner-cli"} else {who}]}).to_string(),
+    )
+    .unwrap();
+    let mut h = Harness::configured(dir, started(), owner, settings, Arc::new(|_| {}));
+    h.brain.set_rights(optchat_chief::brain::RightsCtx::new(
+        root,
+        None,
+        "test-box".into(),
+        None,
+    ));
+    h.agents.hold(true);
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.specs.push(spec);
+        if sender == "cmk_journal" {
+            inner.events_error = Some("journal temporarily offline".into());
+        }
+        inner.session_status.insert("s1".into(), "running".into());
+    }
+    let hook = h.brain.rights_hook(
+        "pre",
+        &json!({"tool_name":"Bash","tool_input":{"command":"ls"}}),
+    );
+    if !cancel && sender.starts_with("cmk_") {
+        h.connect_home();
+        if sender == "cmk_timeout" {
+            assert_eq!(h.owner.lock().unwrap().reconnects, 1);
+            assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
             h.connect_home();
-            if sender == "cmk_timeout" {
-                assert_eq!(h.owner.lock().unwrap().reconnects, 1);
-                assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
-                h.connect_home();
-            }
-            h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
-        } else {
-            h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
-            if cancel {
-                let inner = h.agents.inner.lock().unwrap();
-                assert!(
-                    inner.cancels.iter().any(|s| s == "s1"),
-                    "unverified session remained live while Home was offline: {sender}"
-                );
-                assert!(inner.prompts.is_empty());
-            }
-            h.connect_home();
         }
-        {
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    } else {
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        if cancel {
             let inner = h.agents.inner.lock().unwrap();
-            assert_eq!(
+            assert!(
                 inner.cancels.iter().any(|s| s == "s1"),
-                cancel,
-                "{sender} {text}"
+                "unverified session remained live while Home was offline: {sender}"
             );
-            assert_eq!(
-                inner.ended.iter().any(|s| s == "s1"),
-                cancel,
-                "{sender} {text}"
-            );
-        }
-        if restrict {
-            assert_eq!(
-                hook.pointer("/hookSpecificOutput/permissionDecision")
-                    .and_then(Value::as_str),
-                Some("deny"),
-                "{hook}"
-            );
-            if cancel {
-                h.step_to_prompts(1);
-                assert_eq!(policy(&h, 1), "ask");
-                finish(&mut h);
+            assert!(inner.prompts.is_empty());
+            if sender == "cmk_journal" {
+                assert!(
+                    inner.ended.is_empty(),
+                    "purged before reading last tool results"
+                );
             }
+            drop(inner);
+            if sender == "cmk_journal" {
+                h.agents.inner.lock().unwrap().events_error = None;
+                h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+            }
+            assert_eq!(h.brain.spawn_policy(), Some("ask"), "before Home: {sender}");
         }
-        if cancel && !restrict {
+        h.connect_home();
+        if cancel {
+            assert_eq!(
+                h.brain.spawn_policy() == Some("ask"),
+                restrict,
+                "after Home: {sender}"
+            );
+        }
+    }
+    {
+        let inner = h.agents.inner.lock().unwrap();
+        assert_eq!(
+            inner.cancels.iter().any(|s| s == "s1"),
+            cancel,
+            "{sender} {text}"
+        );
+        assert_eq!(
+            inner.ended.iter().any(|s| s == "s1"),
+            cancel,
+            "{sender} {text}"
+        );
+    }
+    if restrict {
+        assert_eq!(
+            hook.pointer("/hookSpecificOutput/permissionDecision")
+                .and_then(Value::as_str),
+            Some("deny"),
+            "{hook}"
+        );
+        if cancel {
             h.step_to_prompts(1);
-            assert_eq!(policy(&h, 1), "approve-all");
-            let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
-            assert!(prompt.contains("[inbox] New messages"), "{prompt}");
-            assert!(!prompt.contains("Unverified prior delivery"), "{prompt}");
+            assert_eq!(policy(&h, 1), "ask");
             finish(&mut h);
         }
-        if !cancel {
-            assert_eq!(h.brain.spawn_policy() == Some("ask"), restrict, "{sender}");
-            assert_eq!(
-                h.brain
-                    .turn_gate("mcp__optchat__sleep", &json!({"seconds":600}))
-                    .is_err(),
-                restrict,
-                "{sender}"
-            );
-        }
+    }
+    if cancel && !restrict {
+        h.step_to_prompts(1);
+        assert_eq!(policy(&h, 1), "approve-all");
+        let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
+        assert!(prompt.contains("[inbox] New messages"), "{prompt}");
+        assert!(!prompt.contains("Unverified prior delivery"), "{prompt}");
+        finish(&mut h);
+    }
+    if !cancel {
+        assert_eq!(h.brain.spawn_policy() == Some("ask"), restrict, "{sender}");
+        assert_eq!(
+            h.brain
+                .turn_gate("mcp__optchat__sleep", &json!({"seconds":600}))
+                .is_err(),
+            restrict,
+            "{sender}"
+        );
     }
 }
 
