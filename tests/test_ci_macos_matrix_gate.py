@@ -12,9 +12,12 @@ no verdict in time) publishes nothing.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import http.server
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -40,6 +43,17 @@ import nightly_runner_preflight as preflight  # noqa: E402
 from cmux_next_expr import evaluate  # noqa: E402
 import workflow_jobs  # noqa: E402
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+
+def _usable_cpus() -> int:
+    ci_dir = str(ROOT / "scripts" / "ci")
+    if ci_dir not in sys.path:
+        sys.path.insert(0, ci_dir)
+    try:
+        import ci_process_tree  # by name: one module object per file (tests/test_script_module_loads.py)
+        return ci_process_tree.usable_cpus()
+    except (ImportError, AttributeError):
+        return os.cpu_count() or 4
+
 
 TOOL = ROOT / "scripts/ci/macos_matrix_gate.py"
 GATE = ROOT / "scripts/ci/nightly-steps/macos-matrix-gate.sh"
@@ -460,15 +474,13 @@ class PoolDecisionsTest(unittest.TestCase):
         self.assertIn("not in this run", why)
 
 
-class SequentialGateTest(unittest.TestCase):
-    """The gate on the VM host: one macOS at a time, fetch its pinned image, run it, delete it, then the next, and never
-    fetch an image that would take the host under its free-disk floor. Runs the real script with a stand-in Tart, vm.sh,
-    df, hdiutil and ditto; no VM starts."""
+class _GateFixture:
+    """Isolated stand-in Tart/vm.sh/df/hdiutil/ditto environment for one SequentialGateTest case."""
 
-    def setUp(self) -> None:
-        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+    def __init__(self, directory: Path, *, failing_tart: bool = False) -> None:
+        self.dir = directory
         self.bin = self.dir / "bin"
-        self.bin.mkdir()
+        self.bin.mkdir(parents=True)
         self.log = self.dir / "calls.log"
         self.free_kb = self.dir / "free-kb"
         self.free_kb.write_text(str(300 * 1024 * 1024))
@@ -485,7 +497,10 @@ class SequentialGateTest(unittest.TestCase):
             (self.bin / name).chmod(0o755)
         # tart: `pull REF` records a cached digest in this TART_HOME; `list --source oci` prints them.
         self.tart = self.dir / "tart"
-        self.tart.write_text(f"""#!/bin/bash
+        if failing_tart:
+            self.tart.write_text("#!/bin/bash\nexit 1\n")
+        else:
+            self.tart.write_text(f"""#!/bin/bash
 echo "tart $* home=$(basename "$TART_HOME")" >> {self.log}
 case "$1" in
   pull) [ -f {self.dir}/pull-sleep ] && sleep "$(cat {self.dir}/pull-sleep)"; mkdir -p "$TART_HOME"; echo "${{@: -1}}" >> "$TART_HOME/cached" ;;
@@ -501,7 +516,11 @@ major=""; work=""
 while [ $# -gt 0 ]; do case "$1" in --majors) major=$2; shift;; --work) work=$2; shift;; esac; shift; done
 echo "vm $major home=$(basename "$TART_HOME") cached=$(grep -c . "$TART_HOME/cached" 2>/dev/null)" >> {self.log}
 run="$work/run"; mkdir -p "$run/$major"
-v=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], "PASS"))' {self.verdicts} "$major")
+if [ "$(cat {self.verdicts})" = "{{}}" ]; then
+  v="PASS"
+else
+  v=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], "PASS"))' {self.verdicts} "$major")
+fi
 echo "{{\\"$major\\": {{\\"verdict\\": \\"$v\\", \\"os\\": \\"x\\", \\"failed_steps\\": []}}}}" > "$run/matrix.json"
 echo "artifacts: $run"
 """)
@@ -517,6 +536,7 @@ echo "reclaim $*" >> {self.log}
 exit 0
 """)
         self.reclaimer.chmod(0o755)
+        self.output = ""
 
     def run_gate(self, *args: str, **extra: str) -> subprocess.CompletedProcess:
         runner_temp = self.dir / "runner-temp"
@@ -529,246 +549,23 @@ exit 0
                "NIGHTLY_MATRIX_HOST_LABEL": "cmux-macos-vm-test", **extra}
         if output.exists():
             output.unlink()
-        run = subprocess.run(["bash", str(GATE), *args, str(self.dmg)], env=env, capture_output=True, text=True, timeout=120)
+        run = subprocess.run(["bash", str(GATE), *args, str(self.dmg)], env=env, capture_output=True, text=True,
+                             timeout=120, stdin=subprocess.DEVNULL)
         self.output = output.read_text() if output.exists() else ""
         return run
 
     def calls(self) -> list[str]:
         return self.log.read_text().splitlines() if self.log.exists() else []
 
-    def test_each_macos_is_fetched_once_and_its_image_stays_cached_for_the_next_nightly(self) -> None:
-        """Leo, 2026-12-03: keep the pinned images on the VM host and clone them per run, instead of a 34.7 GB, 13.5 min
-        download per version per night."""
-        run = self.run_gate()
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("verdict=pass", self.output)
-        majors = [i["major"] for i in json.loads(IMAGES.read_text())["images"]]
-        # The largest image first (it comes down while the build is still signed), then the rest by size.
-        majors.sort(key=lambda m: -gate.need_gb(IMAGES, m))
-        self.assertEqual(majors[0], "27")
-        events = [c.split()[1] for c in self.calls() if c.startswith("vm ") or c.startswith("tart pull")]
-        # pull, run, pull, run...: each image comes down once, the largest first.
-        self.assertEqual(events, [e for m in majors for e in ("pull", m)])
-        for line in (c for c in self.calls() if c.startswith("vm ")):
-            self.assertIn("cached=1", line, "each run sees only its own image")
-        self.assertEqual(sorted(p.name for p in (self.dir / "root/cache").glob("*")), sorted(majors),
-                         "the pinned images stay cached")
-        # The next nightly fetches nothing: every major runs on its cached image.
-        self.log.unlink()
-        run = self.run_gate()
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("verdict=pass", self.output)
-        self.assertFalse(any(c.startswith("tart pull") for c in self.calls()), self.calls())
-        self.assertEqual(sorted(c.split()[1] for c in self.calls() if c.startswith("vm ")), sorted(majors))
-
-    def test_a_changed_pin_or_a_cut_pull_is_deleted_and_fetched_again(self) -> None:
-        home = self.dir / "root/cache/15"
-        home.mkdir(parents=True)
-        (home / "cached").write_text("ghcr.io/cirruslabs/macos-sequoia-base@sha256:" + "0" * 64 + "\n")
-        stale = self.dir / "root/cache/13"  # a major images.json no longer names
-        stale.mkdir(parents=True)
-        run = self.run_gate()
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertFalse(stale.exists())
-        pinned = next(i for i in json.loads(IMAGES.read_text())["images"] if i["major"] == "15")
-        self.assertEqual((home / "cached").read_text().split(), [f"{pinned['ref']}@{pinned['digest']}"])
-
-    def test_a_fetch_that_would_cross_the_disk_floor_is_refused_and_holds_the_build(self) -> None:
-        self.free_kb.write_text(str(110 * 1024 * 1024))  # 110 GB free: the floor is 100, an image needs more than 10
-        run = self.run_gate()
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertNotIn("tart pull", "\n".join(self.calls()))
-        self.assertIn("floor", run.stdout)
-        self.assertNotIn("verdict=pass", self.output)
-        self.assertTrue(any(c.startswith("reclaim --pressure --apply --need ") for c in self.calls()),
-                        "the host's reclaimer was asked for room before the fetch was refused")
-
-    def test_a_host_short_of_the_floor_makes_room_then_fetches(self) -> None:
-        """Run 47187656696 (2026-12-03): lead-mac-2 had 135 GB free, 8 GB short of macOS 27's 43 GB image plus
-        the 100 GB floor; the gate refused it without asking the host's reclaimer, and the nightly was not published."""
-        self.free_kb.write_text(str(135 * 10**9 // 1024))
-        self.reclaim_to_kb.write_text(str(300 * 1024 * 1024))
-        run = self.run_gate()
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("verdict=pass", self.output)
-        calls = self.calls()
-        first_reclaim = next(i for i, c in enumerate(calls) if c.startswith("reclaim "))
-        first_pull = next(i for i, c in enumerate(calls) if c.startswith("tart pull"))
-        self.assertLess(first_reclaim, first_pull, calls)
-        need = gate.need_gb(IMAGES, "27")
-        self.assertEqual(calls[first_reclaim], f"reclaim --pressure --apply --need {need + 100}")
-
-    def test_the_image_volume_is_counted_by_its_own_room_not_the_data_volumes_floor(self) -> None:
-        """hq mini-ops/ops/vm-image-volume.sh: the VM image cache has its own quota volume. A cache there needs the
-        image's size free on the volume, not the 100 GB floor of the data volume (Leo, 2026-12-04: "ok then")."""
-        volume = self.dir / "vol"
-        (volume / "cmux-macos-matrix").mkdir(parents=True)
-        self.free_kb.write_text(str(60 * 1024 * 1024))  # 60 GB left on the volume: under the 100 GB floor, over any image
-        run = self.run_gate(NIGHTLY_MATRIX_ROOT=str(volume / "cmux-macos-matrix"), NIGHTLY_MATRIX_IMAGE_VOLUME=str(volume))
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("verdict=pass", self.output)
-        self.assertFalse(any(c.startswith("reclaim ") for c in self.calls()), "the data volume's reclaimer is not asked")
-
-    def test_a_full_image_volume_is_refused_naming_the_volume(self) -> None:
-        volume = self.dir / "vol"
-        (volume / "cmux-macos-matrix").mkdir(parents=True)
-        self.free_kb.write_text(str(10 * 1024 * 1024))  # 10 GB left of the quota: no image fits
-        run = self.run_gate(NIGHTLY_MATRIX_ROOT=str(volume / "cmux-macos-matrix"), NIGHTLY_MATRIX_IMAGE_VOLUME=str(volume))
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("VM image volume", run.stdout)
-        self.assertNotIn("tart pull", "\n".join(self.calls()))
-        self.assertFalse(any(c.startswith("reclaim ") for c in self.calls()))
-
-    def test_a_host_with_room_asks_no_reclaimer(self) -> None:
-        run = self.run_gate()
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertFalse(any(c.startswith("reclaim ") for c in self.calls()))
-
-    def test_a_major_that_fails_twice_holds_the_build_and_is_run_again_before_its_image_goes(self) -> None:
-        self.verdicts.write_text(json.dumps({"15": "FAIL"}))
-        run = self.run_gate()
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("::error", run.stdout)
-        calls = self.calls()
-        runs_15 = [i for i, c in enumerate(calls) if c.startswith("vm 15 ")]
-        self.assertEqual(len(runs_15), 2, calls)
-        self.assertFalse(any(c.startswith("tart pull") for c in calls[runs_15[0]:runs_15[1]]), "attempt 2 reuses the image")
-
     def leg(self) -> dict:
         return json.loads((self.dir / "runner-temp/macos-matrix/leg.json").read_text())
 
-    def test_majors_checks_only_the_named_major_and_writes_its_leg(self) -> None:
-        run = self.run_gate("--majors", "15")
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("verdict=pass", self.output)
-        self.assertEqual([c.split()[1] for c in self.calls() if c.startswith("vm ")], ["15"])
-        self.assertEqual([c for c in self.calls() if c.startswith("tart pull")][0].split("@")[0],
-                         "tart pull --concurrency 4 ghcr.io/cirruslabs/macos-sequoia-base")
-        leg = self.leg()
-        self.assertEqual((leg["major"], leg["host"], leg["leg"], leg["verdict"]), ("15", "cmux-macos-vm-test", "primary", "pass"))
-        self.assertEqual(list((self.dir / "root/inuse").iterdir()), [], "its in-use marker goes with it")
-        self.assertEqual(list((self.dir / "root/slots").iterdir()), [], "its slots go with it")
-
-    def test_a_leg_with_no_room_says_noroom_so_another_host_takes_it(self) -> None:
-        """The failover trigger: an image that would cross the floor even after eviction and the reclaimer is the
-        host's problem, not the build's."""
-        self.free_kb.write_text(str(110 * 1024 * 1024))
-        run = self.run_gate("--majors", "26")
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("verdict=noroom", self.output)
-        self.assertNotIn("tart pull", "\n".join(self.calls()))
-        leg = self.leg()
-        self.assertEqual((leg["major"], leg["verdict"]), ("26", "noroom"))
-        self.assertIn("floor", leg["reason"])
-        # The whole matrix on one host (no --majors) has no fallback: it still holds the build.
-        run = self.run_gate()
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("verdict=noroom", self.output)
-
-    def test_a_pull_its_bound_cuts_is_noroom_and_goes_on_to_warm_the_host_for_the_next_run(self) -> None:
-        """2026-12-16 (runs 49652413124, 49685353712): macOS 26's fallback host pulled at 1 to 4 MB/s, each leg cut its
-        26.9 GB pull at 1200 s and deleted it, so every night began at 0% and the leg failed 9 nights of 13. A cut pull
-        is the host's problem (noroom, exit 0) and goes on outside the job, so the next leg there finds it cached."""
-        (self.dir / "pull-sleep").write_text("3")
-        run = self.run_gate("--majors", "26", NIGHTLY_MATRIX_PULL_SECONDS="1", NIGHTLY_MATRIX_LEG="fallback")
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("verdict=noroom", self.output)
-        leg = self.leg()
-        self.assertEqual((leg["major"], leg["leg"], leg["verdict"]), ("26", "fallback", "noroom"))
-        self.assertIn("in the background", leg["reason"])
-        root = self.dir / "root"
-        self.assertTrue((root / "warming/26").exists(), "the warm runs on after the leg ended")
-        self.assertTrue(list((root / "inuse").glob("26@*")), "and marks its major in use, so no gate sweeps it")
-        for _ in range(200):
-            if not (root / "warming/26").exists():
-                break
-            time.sleep(0.1)
-        self.assertFalse((root / "warming/26").exists(), (root / "warm-26.log").read_text())
-        self.assertIn("done", (root / "warm-26.log").read_text())
-        pinned = next(i for i in json.loads(IMAGES.read_text())["images"] if i["major"] == "26")
-        self.assertEqual((root / "cache/26/cached").read_text().split(), [f"{pinned['ref']}@{pinned['digest']}"])
-        # The next leg routed here checks on the warmed image and fetches nothing.
-        (self.dir / "pull-sleep").unlink()
-        self.log.unlink()
-        run = self.run_gate("--majors", "26")
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("verdict=pass", self.output)
-        self.assertFalse(any(c.startswith("tart pull") for c in self.calls()), self.calls())
-        # Off (NIGHTLY_MATRIX_WARM_SECONDS=0): a cut pull is deleted and cannot-run, as before.
-        (self.dir / "pull-sleep").write_text("3")
-        shutil.rmtree(root / "cache/26")
-        run = self.run_gate("--majors", "26", NIGHTLY_MATRIX_PULL_SECONDS="1", NIGHTLY_MATRIX_LEG="fallback",
-                            NIGHTLY_MATRIX_WARM_SECONDS="0")
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("verdict=cannot-run", self.output)
-        self.assertFalse((root / "cache/26").exists())
-
-    def test_no_free_vm_slot_is_noroom_and_a_dead_holders_slot_is_taken_over(self) -> None:
-        slots = self.dir / "root/slots"
-        live = subprocess.Popen(["sleep", "60"])
-        self.addCleanup(live.kill)
-        (slots / "vm1").mkdir(parents=True)
-        (slots / "vm1/pid").write_text(str(live.pid))
-        run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="1")
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("verdict=noroom", self.output)
-        self.assertFalse(any(c.startswith("vm ") for c in self.calls()))
-        self.assertEqual((slots / "vm1/pid").read_text(), str(live.pid), "a live holder's slot is never taken")
-        live.kill()
-        live.wait()
-        # A wait of 0: the dead holder's slot is taken in the pass that frees it, never left for a deadline check
-        # that a tick of SECONDS already crossed (the noroom of cmux-infra run 48358880840).
-        # short knob: 0 skips the slot wait: the dead holder slot is taken in the pass that frees it, no bound on a real call.
-        run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="0")
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("verdict=pass", self.output)
-
-    def test_the_routers_vm_slots_bound_the_vms_on_a_host(self) -> None:
-        slots = self.dir / "root/slots"
-        live = subprocess.Popen(["sleep", "60"])
-        self.addCleanup(live.kill)
-        (slots / "vm1").mkdir(parents=True)
-        (slots / "vm1/pid").write_text(str(live.pid))
-        # Two slots (the label has two online runners): one held, the other free.
-        run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="2", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="1")
-        self.assertIn("verdict=pass", self.output, run.stdout + run.stderr)
-        # One slot, held.
-        run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="1")
-        self.assertIn("verdict=noroom", self.output, run.stdout + run.stderr)
-
-    def test_a_major_a_live_job_uses_is_never_swept_or_evicted(self) -> None:
-        """Two legs share a host: one job's startup sweep and LRU eviction never take the image (or a pull in
-        progress) of a major another live job on the host uses."""
-        live = subprocess.Popen(["sleep", "60"])
-        self.addCleanup(live.kill)
-        pulling = self.dir / "root/cache/14"  # a cut-looking home: no finished pull of its pin yet
-        pulling.mkdir(parents=True)
-        (pulling / "partial").write_text("x")
-        (self.dir / "root/inuse").mkdir(parents=True)
-        (self.dir / "root/inuse" / f"14@{live.pid}").write_text("")
-        dead = self.dir / "root/cache/13"  # no live user: swept
-        dead.mkdir(parents=True)
-        (self.dir / "root/inuse/13@999999").write_text("")
-        # Room for one image only after eviction: 14 is the only other cached major and it is in use.
-        self.free_kb.write_text(str(110 * 1024 * 1024))
-        run = self.run_gate("--majors", "15")
-        self.assertTrue(pulling.exists(), run.stdout + run.stderr)
-        self.assertTrue((pulling / "partial").exists())
-        self.assertFalse(dead.exists())
-        self.assertFalse((self.dir / "root/inuse/13@999999").exists(), "a dead job's marker goes")
-        self.assertIn("verdict=noroom", self.output)
-        self.assertFalse(any("home=14" in c and ("delete" in c or "stop" in c) for c in self.calls()))
-
-    def test_the_gate_is_a_shell_script_that_parses(self) -> None:
-        subprocess.run(["bash", "-n", str(GATE)], check=True, stdin=subprocess.DEVNULL)
-
     def run_against_api(self, waiter_status: str = "in_progress", *args: str) -> tuple[subprocess.CompletedProcess, str, list]:
         """The gate on its --artifact path against a stand-in GitHub API; the waiting signing job in `waiter_status`."""
-        blob = io.BytesIO()
-        with zipfile.ZipFile(blob, "w") as zf:
+        blob_buf = io.BytesIO()
+        with zipfile.ZipFile(blob_buf, "w") as zf:
             zf.writestr("cmux-nightly-next-arm64.dmg", b"dmg")
-        blob = blob.getvalue()
-        import hashlib
+        blob = blob_buf.getvalue()
         digest = "sha256:" + hashlib.sha256(blob).hexdigest()
         seen: list[tuple[str, str]] = []
 
@@ -794,28 +591,382 @@ exit 0
                 self.wfile.write(body)
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
-        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        self.addCleanup(server.shutdown)
-        runner_temp = self.dir / "runner-temp"
-        runner_temp.mkdir(exist_ok=True)
-        output = self.dir / "output"
-        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "RUNNER_TEMP": str(runner_temp), "GITHUB_OUTPUT": str(output),
-               "GITHUB_STEP_SUMMARY": str(self.dir / "summary.md"), "NIGHTLY_MATRIX_TART_BIN": str(self.tart),
-               "NIGHTLY_MATRIX_ROOT": str(self.dir / "root"), "NIGHTLY_MATRIX_VM_SH": str(self.vm),
-               "GH_TOKEN": "t0ken", "GITHUB_API_URL": f"http://127.0.0.1:{server.server_port}",
-               "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
-               "NIGHTLY_MATRIX_WAITER_JOB": "nightly-next-one", "NIGHTLY_MATRIX_FREE_DF": "1",
-               "NIGHTLY_MATRIX_RECLAIM_BIN": str(self.reclaimer)}
-        run = subprocess.run(["bash", str(GATE), *args, "--artifact", "own=macos-matrix-dmg-1,recovered=macos-matrix-dmg-recovered-1",
-                              "--producers", "nightly-next-one"], env=env, capture_output=True, text=True, timeout=120)
-        return run, output.read_text() if output.exists() else "", seen
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        try:
+            runner_temp = self.dir / "runner-temp"
+            runner_temp.mkdir(exist_ok=True)
+            output = self.dir / "output"
+            env = {"PATH": f"{self.bin}:/usr/bin:/bin", "RUNNER_TEMP": str(runner_temp), "GITHUB_OUTPUT": str(output),
+                   "GITHUB_STEP_SUMMARY": str(self.dir / "summary.md"), "NIGHTLY_MATRIX_TART_BIN": str(self.tart),
+                   "NIGHTLY_MATRIX_ROOT": str(self.dir / "root"), "NIGHTLY_MATRIX_VM_SH": str(self.vm),
+                   "GH_TOKEN": "t0ken", "GITHUB_API_URL": f"http://127.0.0.1:{server.server_port}",
+                   "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
+                   "NIGHTLY_MATRIX_WAITER_JOB": "nightly-next-one", "NIGHTLY_MATRIX_FREE_DF": "1",
+                   "NIGHTLY_MATRIX_RECLAIM_BIN": str(self.reclaimer)}
+            run = subprocess.run(
+                ["bash", str(GATE), *args, "--artifact", "own=macos-matrix-dmg-1,recovered=macos-matrix-dmg-recovered-1",
+                 "--producers", "nightly-next-one"],
+                env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+            )
+            return run, output.read_text() if output.exists() else "", seen
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+
+class SequentialGateTest(unittest.TestCase):
+    """The gate on the VM host: one macOS at a time, fetch its pinned image, run it, delete it, then the next, and never
+    fetch an image that would take the host under its free-disk floor. Runs the real script with a stand-in Tart, vm.sh,
+    df, hdiutil and ditto; no VM starts."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        base_dir = Path(tempfile.mkdtemp(prefix="macos-matrix-gate-"))
+        cls.addClassCleanup(shutil.rmtree, base_dir, True)
+        # Pre-create all fixture directories and executable stubs on the main thread before spawning workers
+        # so no worker writes an executable script while another worker forks.
+        names = (
+            "cached_for_next",
+            "pull_warm_background",
+            "changed_pin",
+            "cross_disk_floor",
+            "reclaim_then_fetch",
+            "image_volume_room",
+            "full_image_volume",
+            "host_with_room",
+            "major_fails_twice",
+            "single_major_leg",
+            "leg_noroom",
+            "slot_dead_takeover",
+            "router_vm_slots",
+            "live_job_inuse",
+            "api_handed_over",
+            "api_host_noroom",
+            "api_tart_down",
+            "api_no_waiter",
+        )
+        fixtures = {
+            name: _GateFixture(base_dir / name, failing_tart=(name == "api_tart_down"))
+            for name in names
+        }
+
+        def run_case(name: str):
+            fx = fixtures[name]
+            if name == "cached_for_next":
+                run1 = fx.run_gate()
+                out1, calls1 = fx.output, fx.calls()
+                cached_dirs = sorted(p.name for p in (fx.dir / "root/cache").glob("*"))
+                if fx.log.exists():
+                    fx.log.unlink()
+                run2 = fx.run_gate()
+                return name, (run1, out1, calls1, cached_dirs, run2, fx.output, fx.calls())
+            if name == "pull_warm_background":
+                (fx.dir / "pull-sleep").write_text("3")
+                run1 = fx.run_gate("--majors", "26", NIGHTLY_MATRIX_PULL_SECONDS="1", NIGHTLY_MATRIX_LEG="fallback")
+                out1, leg1 = fx.output, fx.leg()
+                root = fx.dir / "root"
+                warming_now = (root / "warming/26").exists()
+                inuse_now = bool(list((root / "inuse").glob("26@*")))
+                for _ in range(200):
+                    if not (root / "warming/26").exists():
+                        break
+                    time.sleep(0.1)
+                warming_after = (root / "warming/26").exists()
+                warm_log = (root / "warm-26.log").read_text() if (root / "warm-26.log").exists() else ""
+                cached_26 = (root / "cache/26/cached").read_text().split() if (root / "cache/26/cached").exists() else []
+                (fx.dir / "pull-sleep").unlink()
+                if fx.log.exists():
+                    fx.log.unlink()
+                run2 = fx.run_gate("--majors", "26")
+                out2, calls2 = fx.output, fx.calls()
+                (fx.dir / "pull-sleep").write_text("3")
+                shutil.rmtree(root / "cache/26")
+                run3 = fx.run_gate("--majors", "26", NIGHTLY_MATRIX_PULL_SECONDS="1", NIGHTLY_MATRIX_LEG="fallback",
+                                   NIGHTLY_MATRIX_WARM_SECONDS="0")
+                return name, (run1, out1, leg1, warming_now, inuse_now, warming_after, warm_log, cached_26,
+                              run2, out2, calls2, run3, fx.output, (root / "cache/26").exists())
+            if name == "changed_pin":
+                home = fx.dir / "root/cache/15"
+                home.mkdir(parents=True)
+                (home / "cached").write_text("ghcr.io/cirruslabs/macos-sequoia-base@sha256:" + "0" * 64 + "\n")
+                stale = fx.dir / "root/cache/13"  # a major images.json no longer names
+                stale.mkdir(parents=True)
+                run = fx.run_gate()
+                return name, (run, stale.exists(), (home / "cached").read_text().split())
+            if name == "cross_disk_floor":
+                fx.free_kb.write_text(str(110 * 1024 * 1024))
+                run = fx.run_gate()
+                return name, (run, fx.output, fx.calls())
+            if name == "reclaim_then_fetch":
+                fx.free_kb.write_text(str(135 * 10**9 // 1024))
+                fx.reclaim_to_kb.write_text(str(300 * 1024 * 1024))
+                run = fx.run_gate()
+                return name, (run, fx.output, fx.calls())
+            if name == "image_volume_room":
+                volume = fx.dir / "vol"
+                (volume / "cmux-macos-matrix").mkdir(parents=True)
+                fx.free_kb.write_text(str(60 * 1024 * 1024))
+                run = fx.run_gate(NIGHTLY_MATRIX_ROOT=str(volume / "cmux-macos-matrix"), NIGHTLY_MATRIX_IMAGE_VOLUME=str(volume))
+                return name, (run, fx.output, fx.calls())
+            if name == "full_image_volume":
+                volume = fx.dir / "vol"
+                (volume / "cmux-macos-matrix").mkdir(parents=True)
+                fx.free_kb.write_text(str(10 * 1024 * 1024))
+                run = fx.run_gate(NIGHTLY_MATRIX_ROOT=str(volume / "cmux-macos-matrix"), NIGHTLY_MATRIX_IMAGE_VOLUME=str(volume))
+                return name, (run, fx.output, fx.calls())
+            if name == "host_with_room":
+                run = fx.run_gate()
+                return name, (run, fx.calls())
+            if name == "major_fails_twice":
+                fx.verdicts.write_text(json.dumps({"15": "FAIL"}))
+                run = fx.run_gate()
+                return name, (run, fx.calls())
+            if name == "single_major_leg":
+                run = fx.run_gate("--majors", "15")
+                return name, (run, fx.output, fx.calls(), fx.leg(),
+                              list((fx.dir / "root/inuse").iterdir()), list((fx.dir / "root/slots").iterdir()))
+            if name == "leg_noroom":
+                fx.free_kb.write_text(str(110 * 1024 * 1024))
+                run1 = fx.run_gate("--majors", "26")
+                out1, calls1, leg1 = fx.output, fx.calls(), fx.leg()
+                run2 = fx.run_gate()
+                return name, (run1, out1, calls1, leg1, run2, fx.output)
+            if name == "slot_dead_takeover":
+                slots = fx.dir / "root/slots"
+                live = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL)
+                try:
+                    (slots / "vm1").mkdir(parents=True)
+                    (slots / "vm1/pid").write_text(str(live.pid))
+                    run1 = fx.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="1")
+                    out1, calls1, holder_pid = fx.output, fx.calls(), (slots / "vm1/pid").read_text()
+                finally:
+                    if live.poll() is None:
+                        live.kill()
+                    live.wait()
+                # A wait of 0: the dead holder's slot is taken in the pass that frees it, never left for a deadline check
+                # that a tick of SECONDS already crossed (the noroom of cmux-infra run 48358880840).
+                # short knob: 0 skips the slot wait: the dead holder slot is taken in the pass that frees it, no bound on a real call.
+                run2 = fx.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="0")
+                return name, (run1, out1, calls1, holder_pid, str(live.pid), run2, fx.output)
+            if name == "router_vm_slots":
+                slots = fx.dir / "root/slots"
+                live = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL)
+                try:
+                    (slots / "vm1").mkdir(parents=True)
+                    (slots / "vm1/pid").write_text(str(live.pid))
+                    run1 = fx.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="2", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="1")
+                    out1 = fx.output
+                    run2 = fx.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="1")
+                    out2 = fx.output
+                finally:
+                    if live.poll() is None:
+                        live.kill()
+                    live.wait()
+                return name, (run1, out1, run2, out2)
+            if name == "live_job_inuse":
+                live = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL)
+                try:
+                    pulling = fx.dir / "root/cache/14"  # a cut-looking home: no finished pull of its pin yet
+                    pulling.mkdir(parents=True)
+                    (pulling / "partial").write_text("x")
+                    (fx.dir / "root/inuse").mkdir(parents=True)
+                    (fx.dir / "root/inuse" / f"14@{live.pid}").write_text("")
+                    dead = fx.dir / "root/cache/13"  # no live user: swept
+                    dead.mkdir(parents=True)
+                    (fx.dir / "root/inuse/13@999999").write_text("")
+                    fx.free_kb.write_text(str(110 * 1024 * 1024))
+                    run = fx.run_gate("--majors", "15")
+                    return name, (run, pulling.exists(), (pulling / "partial").exists(), dead.exists(),
+                                  (fx.dir / "root/inuse/13@999999").exists(), fx.output, fx.calls())
+                finally:
+                    if live.poll() is None:
+                        live.kill()
+                    live.wait()
+            if name == "api_handed_over":
+                run, out, seen = fx.run_against_api()
+                return name, (run, out, seen, (fx.dir / "runner-temp/macos-matrix/dmg").exists())
+            if name == "api_host_noroom":
+                fx.free_kb.write_text(str(110 * 1024 * 1024))
+                run, out, seen = fx.run_against_api("in_progress", "--majors", "26")
+                return name, (run, out, seen)
+            if name == "api_tart_down":
+                run, out, seen = fx.run_against_api("in_progress", "--majors", "26")
+                return name, (run, out, seen)
+            if name == "api_no_waiter":
+                run, out, _ = fx.run_against_api(waiter_status="completed")
+                return name, (run, out, fx.log.read_text() if fx.log.exists() else "")
+            raise AssertionError(f"unknown case {name}")
+
+        cls._cases = {}
+        workers = min(6, max(2, _usable_cpus()))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for name, outcome in pool.map(run_case, names):
+                cls._cases[name] = outcome
+
+    def test_each_macos_is_fetched_once_and_its_image_stays_cached_for_the_next_nightly(self) -> None:
+        """Leo, 2026-12-03: keep the pinned images on the VM host and clone them per run, instead of a 34.7 GB, 13.5 min
+        download per version per night."""
+        run1, out1, calls1, cached_dirs, run2, out2, calls2 = self._cases["cached_for_next"]
+        self.assertEqual(run1.returncode, 0, run1.stdout + run1.stderr)
+        self.assertIn("verdict=pass", out1)
+        majors = [i["major"] for i in json.loads(IMAGES.read_text())["images"]]
+        # The largest image first (it comes down while the build is still signed), then the rest by size.
+        majors.sort(key=lambda m: -gate.need_gb(IMAGES, m))
+        self.assertEqual(majors[0], "27")
+        events = [c.split()[1] for c in calls1 if c.startswith("vm ") or c.startswith("tart pull")]
+        # pull, run, pull, run...: each image comes down once, the largest first.
+        self.assertEqual(events, [e for m in majors for e in ("pull", m)])
+        for line in (c for c in calls1 if c.startswith("vm ")):
+            self.assertIn("cached=1", line, "each run sees only its own image")
+        self.assertEqual(cached_dirs, sorted(majors), "the pinned images stay cached")
+        # The next nightly fetches nothing: every major runs on its cached image.
+        self.assertEqual(run2.returncode, 0, run2.stdout + run2.stderr)
+        self.assertIn("verdict=pass", out2)
+        self.assertFalse(any(c.startswith("tart pull") for c in calls2), calls2)
+        self.assertEqual(sorted(c.split()[1] for c in calls2 if c.startswith("vm ")), sorted(majors))
+
+    def test_a_changed_pin_or_a_cut_pull_is_deleted_and_fetched_again(self) -> None:
+        run, stale_exists, cached_15 = self._cases["changed_pin"]
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertFalse(stale_exists)
+        pinned = next(i for i in json.loads(IMAGES.read_text())["images"] if i["major"] == "15")
+        self.assertEqual(cached_15, [f"{pinned['ref']}@{pinned['digest']}"])
+
+    def test_a_fetch_that_would_cross_the_disk_floor_is_refused_and_holds_the_build(self) -> None:
+        run, output, calls = self._cases["cross_disk_floor"]
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertNotIn("tart pull", "\n".join(calls))
+        self.assertIn("floor", run.stdout)
+        self.assertNotIn("verdict=pass", output)
+        self.assertTrue(any(c.startswith("reclaim --pressure --apply --need ") for c in calls),
+                        "the host's reclaimer was asked for room before the fetch was refused")
+
+    def test_a_host_short_of_the_floor_makes_room_then_fetches(self) -> None:
+        """Run 47187656696 (2026-12-03): lead-mac-2 had 135 GB free, 8 GB short of macOS 27's 43 GB image plus
+        the 100 GB floor; the gate refused it without asking the host's reclaimer, and the nightly was not published."""
+        run, output, calls = self._cases["reclaim_then_fetch"]
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("verdict=pass", output)
+        first_reclaim = next(i for i, c in enumerate(calls) if c.startswith("reclaim "))
+        first_pull = next(i for i, c in enumerate(calls) if c.startswith("tart pull"))
+        self.assertLess(first_reclaim, first_pull, calls)
+        need = gate.need_gb(IMAGES, "27")
+        self.assertEqual(calls[first_reclaim], f"reclaim --pressure --apply --need {need + 100}")
+
+    def test_the_image_volume_is_counted_by_its_own_room_not_the_data_volumes_floor(self) -> None:
+        """hq mini-ops/ops/vm-image-volume.sh: the VM image cache has its own quota volume. A cache there needs the
+        image's size free on the volume, not the 100 GB floor of the data volume (Leo, 2026-12-04: "ok then")."""
+        run, output, calls = self._cases["image_volume_room"]
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("verdict=pass", output)
+        self.assertFalse(any(c.startswith("reclaim ") for c in calls), "the data volume's reclaimer is not asked")
+
+    def test_a_full_image_volume_is_refused_naming_the_volume(self) -> None:
+        run, output, calls = self._cases["full_image_volume"]
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("VM image volume", run.stdout)
+        self.assertNotIn("tart pull", "\n".join(calls))
+        self.assertFalse(any(c.startswith("reclaim ") for c in calls))
+
+    def test_a_host_with_room_asks_no_reclaimer(self) -> None:
+        run, calls = self._cases["host_with_room"]
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertFalse(any(c.startswith("reclaim ") for c in calls))
+
+    def test_a_major_that_fails_twice_holds_the_build_and_is_run_again_before_its_image_goes(self) -> None:
+        run, calls = self._cases["major_fails_twice"]
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("::error", run.stdout)
+        runs_15 = [i for i, c in enumerate(calls) if c.startswith("vm 15 ")]
+        self.assertEqual(len(runs_15), 2, calls)
+        self.assertFalse(any(c.startswith("tart pull") for c in calls[runs_15[0]:runs_15[1]]), "attempt 2 reuses the image")
+
+    def test_majors_checks_only_the_named_major_and_writes_its_leg(self) -> None:
+        run, output, calls, leg, inuse_items, slot_items = self._cases["single_major_leg"]
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("verdict=pass", output)
+        self.assertEqual([c.split()[1] for c in calls if c.startswith("vm ")], ["15"])
+        self.assertEqual([c for c in calls if c.startswith("tart pull")][0].split("@")[0],
+                         "tart pull --concurrency 4 ghcr.io/cirruslabs/macos-sequoia-base")
+        self.assertEqual((leg["major"], leg["host"], leg["leg"], leg["verdict"]), ("15", "cmux-macos-vm-test", "primary", "pass"))
+        self.assertEqual(inuse_items, [], "its in-use marker goes with it")
+        self.assertEqual(slot_items, [], "its slots go with it")
+
+    def test_a_leg_with_no_room_says_noroom_so_another_host_takes_it(self) -> None:
+        """The failover trigger: an image that would cross the floor even after eviction and the reclaimer is the
+        host's problem, not the build's."""
+        run1, out1, calls1, leg1, run2, out2 = self._cases["leg_noroom"]
+        self.assertEqual(run1.returncode, 0, run1.stdout + run1.stderr)
+        self.assertIn("verdict=noroom", out1)
+        self.assertNotIn("tart pull", "\n".join(calls1))
+        self.assertEqual((leg1["major"], leg1["verdict"]), ("26", "noroom"))
+        self.assertIn("floor", leg1["reason"])
+        # The whole matrix on one host (no --majors) has no fallback: it still holds the build.
+        self.assertEqual(run2.returncode, 1, run2.stdout + run2.stderr)
+        self.assertIn("verdict=noroom", out2)
+
+    def test_a_pull_its_bound_cuts_is_noroom_and_goes_on_to_warm_the_host_for_the_next_run(self) -> None:
+        """2026-12-16 (runs 49652413124, 49685353712): macOS 26's fallback host pulled at 1 to 4 MB/s, each leg cut its
+        26.9 GB pull at 1200 s and deleted it, so every night began at 0% and the leg failed 9 nights of 13. A cut pull
+        is the host's problem (noroom, exit 0) and goes on outside the job, so the next leg there finds it cached."""
+        (run1, out1, leg1, warming_now, inuse_now, warming_after, warm_log, cached_26,
+         run2, out2, calls2, run3, out3, cache_26_after_off) = self._cases["pull_warm_background"]
+        self.assertEqual(run1.returncode, 0, run1.stdout + run1.stderr)
+        self.assertIn("verdict=noroom", out1)
+        self.assertEqual((leg1["major"], leg1["leg"], leg1["verdict"]), ("26", "fallback", "noroom"))
+        self.assertIn("in the background", leg1["reason"])
+        self.assertTrue(warming_now, "the warm runs on after the leg ended")
+        self.assertTrue(inuse_now, "and marks its major in use, so no gate sweeps it")
+        self.assertFalse(warming_after, warm_log)
+        self.assertIn("done", warm_log)
+        pinned = next(i for i in json.loads(IMAGES.read_text())["images"] if i["major"] == "26")
+        self.assertEqual(cached_26, [f"{pinned['ref']}@{pinned['digest']}"])
+        # The next leg routed here checks on the warmed image and fetches nothing.
+        self.assertEqual(run2.returncode, 0, run2.stdout + run2.stderr)
+        self.assertIn("verdict=pass", out2)
+        self.assertFalse(any(c.startswith("tart pull") for c in calls2), calls2)
+        # Off (NIGHTLY_MATRIX_WARM_SECONDS=0): a cut pull is deleted and cannot-run, as before.
+        self.assertEqual(run3.returncode, 1, run3.stdout + run3.stderr)
+        self.assertIn("verdict=cannot-run", out3)
+        self.assertFalse(cache_26_after_off)
+
+    def test_no_free_vm_slot_is_noroom_and_a_dead_holders_slot_is_taken_over(self) -> None:
+        run1, out1, calls1, holder_pid, live_pid, run2, out2 = self._cases["slot_dead_takeover"]
+        self.assertEqual(run1.returncode, 0, run1.stdout + run1.stderr)
+        self.assertIn("verdict=noroom", out1)
+        self.assertFalse(any(c.startswith("vm ") for c in calls1))
+        self.assertEqual(holder_pid, live_pid, "a live holder's slot is never taken")
+        self.assertEqual(run2.returncode, 0, run2.stdout + run2.stderr)
+        self.assertIn("verdict=pass", out2)
+
+    def test_the_routers_vm_slots_bound_the_vms_on_a_host(self) -> None:
+        run1, out1, run2, out2 = self._cases["router_vm_slots"]
+        # Two slots (the label has two online runners): one held, the other free.
+        self.assertIn("verdict=pass", out1, run1.stdout + run1.stderr)
+        # One slot, held.
+        self.assertIn("verdict=noroom", out2, run2.stdout + run2.stderr)
+
+    def test_a_major_a_live_job_uses_is_never_swept_or_evicted(self) -> None:
+        """Two legs share a host: one job's startup sweep and LRU eviction never take the image (or a pull in
+        progress) of a major another live job on the host uses."""
+        run, pulling_exists, partial_exists, dead_exists, dead_marker_exists, output, calls = self._cases["live_job_inuse"]
+        self.assertTrue(pulling_exists, run.stdout + run.stderr)
+        self.assertTrue(partial_exists)
+        self.assertFalse(dead_exists)
+        self.assertFalse(dead_marker_exists, "a dead job's marker goes")
+        self.assertIn("verdict=noroom", output)
+        self.assertFalse(any("home=14" in c and ("delete" in c or "stop" in c) for c in calls))
+
+    def test_the_gate_is_a_shell_script_that_parses(self) -> None:
+        subprocess.run(["bash", "-n", str(GATE)], check=True, stdin=subprocess.DEVNULL, timeout=30)
 
     def test_the_handed_over_dmg_is_fetched_with_the_token_and_checked(self) -> None:
         """The job's path: wait for the artifact, download it (the token goes to the API only, never to the storage
         host), check it, and say which build was checked. The signing guard unsets GH_TOKEN before any app code, so
         the GitHub reads must not depend on the environment after it."""
-        run, out, seen = self.run_against_api()
-        runner_temp = self.dir / "runner-temp"
+        run, out, seen, dmg_dir_exists = self._cases["api_handed_over"]
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("verdict=pass", out)
         self.assertIn("checked=own", out)
@@ -823,21 +974,19 @@ exit 0
         self.assertTrue(api_calls)
         self.assertTrue(all(auth == "Bearer t0ken" for auth in api_calls), seen)
         self.assertEqual([auth for path, auth in seen if path.startswith("/blob/")], [""], "no token to the storage host")
-        self.assertFalse((runner_temp / "macos-matrix/dmg").exists(), "the DMG is not part of the evidence")
+        self.assertFalse(dmg_dir_exists, "the DMG is not part of the evidence")
 
     def test_a_host_without_room_says_noroom_before_the_dmg_wait(self) -> None:
         """Host preflight (2026-12-03, runs 47187656696..47231628853): a host short of disk said so only after the DMG
         came, so every nightly waited out its build to learn it. The leg now ends noroom before it asks for the DMG."""
-        self.free_kb.write_text(str(110 * 1024 * 1024))
-        run, out, seen = self.run_against_api("in_progress", "--majors", "26")
+        run, out, seen = self._cases["api_host_noroom"]
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("verdict=noroom", out)
         self.assertIn("host preflight", run.stdout)
         self.assertFalse([path for path, _ in seen if "/artifacts" in path], "no DMG wait after a failed preflight")
 
     def test_a_host_whose_tart_does_not_answer_cannot_run_before_the_dmg_wait(self) -> None:
-        self.tart.write_text("#!/bin/bash\nexit 1\n")
-        run, out, seen = self.run_against_api("in_progress", "--majors", "26")
+        run, out, seen = self._cases["api_tart_down"]
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("verdict=cannot-run", out)
         self.assertFalse([path for path, _ in seen if "/artifacts" in path], "no DMG wait after a failed preflight")
@@ -845,10 +994,10 @@ exit 0
     def test_a_job_nobody_waits_for_any_more_fetches_nothing(self) -> None:
         """A matrix job that got the host after its signing job stopped waiting (it queued behind another run's)
         downloads no image: nobody would read the verdict."""
-        run, out, _ = self.run_against_api(waiter_status="completed")
+        run, out, log_text = self._cases["api_no_waiter"]
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("verdict=none", out)
-        self.assertNotIn("pull", self.log.read_text() if self.log.exists() else "")
+        self.assertNotIn("pull", log_text)
 
 
 class MatrixJobWiringTest(unittest.TestCase):

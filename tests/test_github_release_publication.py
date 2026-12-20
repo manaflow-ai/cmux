@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Publication must recover ambiguous uploads and never advertise missing files."""
+from __future__ import annotations
+
 import hashlib
 import http.server
 import socket
@@ -418,6 +420,9 @@ class TransportTests(unittest.TestCase):
                 self.answer(200, list(owner.stored.values()))
 
             def do_POST(self):
+                if self.headers.get("Expect", "").lower() == "100-continue":
+                    self.wfile.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+                    self.wfile.flush()
                 name = parse_qs(urlsplit(self.path).query)["name"][0]
                 data = self.rfile.read(int(self.headers["Content-Length"]))
                 owner.uploads.append((name, data, dict(self.headers)))
@@ -454,6 +459,9 @@ class TransportTests(unittest.TestCase):
             thread.join()
             server.server_close()
         self.addCleanup(stop)
+        pause_patch = patch.object(publisher, "_pause", lambda _seconds: None)
+        pause_patch.start()
+        self.addCleanup(pause_patch.stop)
         url = f"http://127.0.0.1:{server.server_port}"
         self.client = publisher.GitHub("owner/repo", "fake-test-token", api_url=url, upload_url=url)
 

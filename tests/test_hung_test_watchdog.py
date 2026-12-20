@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import os
 import pathlib
@@ -244,8 +245,290 @@ def fake_test_command(body: str) -> list[str]:
 def wait_for_exit(pid: int, seconds: float = 5.0) -> bool:
     return process_gone.died(pid, within=seconds)
 
+def _usable_cpus() -> int:
+    ci_dir = str(ROOT / "scripts" / "ci")
+    if ci_dir not in sys.path:
+        sys.path.insert(0, ci_dir)
+    try:
+        import ci_process_tree  # by name: one module object per file (tests/test_script_module_loads.py)
+        return ci_process_tree.usable_cpus()
+    except (ImportError, AttributeError):
+        return os.cpu_count() or 4
+
+
 
 class WatchdogProcessTests(unittest.TestCase):
+    @staticmethod
+    def _write_fake_sample(directory: pathlib.Path) -> pathlib.Path:
+        calls = directory / "sample-calls.txt"
+        fake = directory / "sample"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f"echo \"$@\" >> '{calls}'\n"
+            "while [ $# -gt 0 ]; do\n"
+            "  if [ \"$1\" = -file ]; then shift; echo \"FAKE STACK REPORT\" > \"$1\"; fi\n"
+            "  shift\n"
+            "done\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        return calls
+
+    @classmethod
+    def _prepare_case(
+        cls,
+        base_dir: pathlib.Path,
+        name: str,
+        *args: str,
+        command: list[str],
+        deadline: float = 30.0,
+        with_sample: bool = False,
+        strip_sample_from_path: bool = False,
+        pid_file: pathlib.Path | None = None,
+        outside_runner: pathlib.Path | None = None,
+        log_file: pathlib.Path | None = None,
+    ):
+        temp = base_dir / name
+        temp.mkdir(exist_ok=True)
+        env = os.environ.copy()
+        if strip_sample_from_path:
+            env["PATH"] = os.pathsep.join(
+                entry for entry in env["PATH"].split(os.pathsep)
+                if not (pathlib.Path(entry) / "sample").exists()
+            )
+        else:
+            env["PATH"] = f"{temp}:{env['PATH']}"
+        calls = cls._write_fake_sample(temp) if with_sample else None
+        return name, args, command, deadline, env, calls, pid_file, outside_runner, log_file
+
+    @staticmethod
+    def _exec_case(prepared):
+        name, args, command, deadline, env, calls, pid_file, outside_runner, log_file = prepared
+        outside = None
+        if outside_runner is not None:
+            outside = subprocess.Popen(
+                [str(outside_runner), "600"], start_new_session=True, stdin=subprocess.DEVNULL
+            )
+        try:
+            completed = subprocess.run(
+                [sys.executable, str(SCRIPT), *args, "--", *command],
+                cwd=ROOT,
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=deadline,
+                stdin=subprocess.DEVNULL,
+            )
+            child_exited = None
+            child_pid = None
+            if pid_file is not None and pid_file.exists():
+                child_pid = int(pid_file.read_text())
+                child_exited = wait_for_exit(child_pid)
+            outside_alive = (outside.poll() is None) if outside is not None else None
+            outside_pid = outside.pid if outside is not None else None
+            calls_text = calls.read_text(encoding="utf-8") if calls is not None and calls.exists() else None
+            log_text = log_file.read_text(encoding="utf-8") if log_file is not None and log_file.exists() else None
+            return name, {
+                "completed": completed,
+                "calls_text": calls_text,
+                "child_pid": child_pid,
+                "child_exited": child_exited,
+                "outside_pid": outside_pid,
+                "outside_alive": outside_alive,
+                "log_text": log_text,
+            }
+        finally:
+            if outside is not None:
+                if outside.poll() is None:
+                    outside.kill()
+                outside.wait()
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        base_dir = pathlib.Path(tempfile.mkdtemp(prefix="hung-watchdog-"))
+        cls.addClassCleanup(shutil.rmtree, base_dir, True)
+        # Pre-create directories, symlinks, and executable `sample` stubs on the main thread
+        # before spawning worker threads so no thread writes an executable while another forks.
+        silence_dir = base_dir / "silence"
+        silence_dir.mkdir()
+        silence_pid = silence_dir / "child.pid"
+
+        helper_dir = base_dir / "helper_pg"
+        helper_dir.mkdir()
+        helper_pid = helper_dir / "helper.pid"
+        helper_bin = helper_dir / "swiftpm-testing-helper"
+        os.symlink(shutil.which("sleep"), helper_bin)
+
+        log_dir = base_dir / "exit_log"
+        log_dir.mkdir()
+        log_file = log_dir / "nested" / "tests.log"
+
+        stall_dir = base_dir / "stall_fires"
+        stall_dir.mkdir()
+        stall_pid = stall_dir / "child.pid"
+
+        outside_dir = base_dir / "outside_runner"
+        outside_dir.mkdir()
+        outside_runner = outside_dir / "sim-runner-xctest"
+        os.symlink(shutil.which("sleep"), outside_runner)
+
+        specs = (
+            # Start the two longest sleep-based cases first so they overlap completely with the rest.
+            cls._prepare_case(
+                base_dir, "stall_clock",
+                "--stall-seconds", "1", "--sample-seconds", "0",
+                command=fake_test_command("""
+                    import time
+                    print("[1/3] Compiling CmuxTerminal A.swift")
+                    time.sleep(1.5)
+                    print("[2/3] Linking CmuxTerminalPackageTests")
+                    time.sleep(1.5)
+                    print("Build complete! (3.00s)")
+                    for index in range(4):
+                        print(f"◇ Test t{index}() started.")
+                        time.sleep(0.6)
+                        print(f"✔ Test t{index}() passed after 0.6 seconds.")
+                    print("✔ Test run with 4 tests in 1 suite passed after 2.4 seconds.")
+                """),
+            ),
+            cls._prepare_case(
+                base_dir, "steady_output",
+                "--silence-seconds", "3",
+                command=fake_test_command("""
+                    import time
+                    for index in range(8):
+                        print(f"◇ Test t{index}() started.")
+                        time.sleep(0.5)
+                        print(f"✔ Test t{index}() passed after 0.5 seconds.")
+                """),
+            ),
+            cls._prepare_case(
+                base_dir, "silence",
+                "--silence-seconds", "1", "--label", "CmuxMobileShell",
+                command=fake_test_command(f"""
+                    import os, signal
+                    open({str(silence_pid)!r}, "w").write(str(os.getpid()))
+                    print("◇ Suite MobileShellAltScreenNoticeTests started.")
+                    print("◇ Test passes() started.")
+                    print("✔ Test passes() passed after 0.001 seconds.")
+                    print("◇ Test sameActiveScreenRenderGridDoesNotNotifyAlternateScreenObservers() started.")
+                    signal.pause()
+                """),
+                with_sample=True,
+                pid_file=silence_pid,
+            ),
+            cls._prepare_case(
+                base_dir, "block_buffered",
+                "--silence-seconds", "1", "--sample-seconds", "0",
+                command=[sys.executable, "-c", textwrap.dedent("""
+                    import os, signal
+                    print(f"stdout is a tty: {os.isatty(1)}")
+                    print("◇ Test alreadyPassed() started.")
+                    print("✔ Test alreadyPassed() passed after 0.001 seconds.")
+                    print("◇ Test presenceRoutesForHiddenDuplicateRefreshOnlyTheEmittingRow() started.")
+                    signal.pause()
+                """)],
+            ),
+            cls._prepare_case(
+                base_dir, "helper_pg",
+                "--silence-seconds", "1",
+                command=fake_test_command(f"""
+                    import signal, subprocess
+                    child = subprocess.Popen([{str(helper_bin)!r}, "600"], start_new_session=True)
+                    open({str(helper_pid)!r}, "w").write(str(child.pid))
+                    print("◇ Test stuck() started.")
+                    signal.pause()
+                """),
+                with_sample=True,
+                pid_file=helper_pid,
+            ),
+            cls._prepare_case(
+                base_dir, "exit_log",
+                "--silence-seconds", "5", "--log", str(log_file),
+                command=fake_test_command("""
+                    import sys
+                    print("Test run with 1 test passed after 0.001 seconds.")
+                    print("partial line without newline", end="")
+                    sys.stderr.write("\\nstderr line\\n")
+                    raise SystemExit(3)
+                """),
+                log_file=log_file,
+            ),
+            cls._prepare_case(
+                base_dir, "signal_death",
+                "--silence-seconds", "5",
+                command=fake_test_command("""
+                    import os, signal
+                    # SIGUSR1 terminates without a core dump, which could take
+                    # longer than the silence window on a loaded host.
+                    os.kill(os.getpid(), signal.SIGUSR1)
+                """),
+            ),
+            cls._prepare_case(
+                base_dir, "total_timeout",
+                "--timeout-seconds", "1", "--sample-seconds", "0", "--label", "ExampleSuite",
+                command=fake_test_command("""
+                    import time
+                    print("Test Case '-[Example.Tests testLoops]' started.")
+                    while True:
+                        print("still working")
+                        time.sleep(0.1)
+                """),
+            ),
+            cls._prepare_case(
+                base_dir, "stall_fires",
+                "--stall-seconds", "1", "--timeout-seconds", "20", "--sample-seconds", "0", "--label", "CmuxTerminal",
+                command=fake_test_command(f"""
+                    import os, time
+                    open({str(stall_pid)!r}, "w").write(str(os.getpid()))
+                    print("Build complete! (1.41s)")
+                    print("◇ Test passes() started.")
+                    print("✔ Test passes() passed after 0.001 seconds.")
+                    print("◇ Test selectionWritesRoundTripThroughSelectionPasteboard() started.")
+                    while True:
+                        print("log line from a stuck test")
+                        time.sleep(0.1)
+                """),
+                pid_file=stall_pid,
+            ),
+            cls._prepare_case(
+                base_dir, "outside_runner",
+                "--silence-seconds", "1", "--sample-also", "sim-runner-xctest",
+                command=fake_test_command("""
+                    import signal
+                    print("◇ Test stuck() started.")
+                    signal.pause()
+                """),
+                with_sample=True,
+                outside_runner=outside_runner,
+            ),
+
+            cls._prepare_case(
+                base_dir, "detached_descendant",
+                "--silence-seconds", "20",
+                command=["/bin/sh", "-c", "sleep 30 & echo 'Test run with 1 test passed after 0.1 seconds.'"],
+                deadline=10.0,
+            ),
+        )
+        missing_sampler_spec = cls._prepare_case(
+            base_dir, "missing_sampler",
+            "--silence-seconds", "0.5",
+            command=fake_test_command("""
+                import signal
+                print("◇ Test stuck() started.")
+                signal.pause()
+            """),
+            strip_sample_from_path=True,
+        )
+        cls._cases = {}
+        workers = min(4, max(2, _usable_cpus()))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for name, outcome in pool.map(cls._exec_case, specs):
+                cls._cases[name] = outcome
+        # Run the 0.5 s silence-window case after the pool drains so loaded cgroup-throttled
+        # CI runners never contend with its short cold-start margin.
+        _, cls._cases["missing_sampler"] = cls._exec_case(missing_sampler_spec)
+
     def setUp(self) -> None:
         self._temp = tempfile.TemporaryDirectory()
         self.temp = pathlib.Path(self._temp.name)
@@ -270,36 +553,11 @@ class WatchdogProcessTests(unittest.TestCase):
         )
 
     def install_fake_sample(self) -> pathlib.Path:
-        calls = self.temp / "sample-calls.txt"
-        fake = self.temp / "sample"
-        fake.write_text(
-            "#!/bin/sh\n"
-            f"echo \"$@\" >> '{calls}'\n"
-            "while [ $# -gt 0 ]; do\n"
-            "  if [ \"$1\" = -file ]; then shift; echo \"FAKE STACK REPORT\" > \"$1\"; fi\n"
-            "  shift\n"
-            "done\n",
-            encoding="utf-8",
-        )
-        fake.chmod(0o755)
-        return calls
+        return self._write_fake_sample(self.temp)
 
     def test_silence_names_the_hung_test_kills_it_and_fails(self) -> None:
-        pid_file = self.temp / "child.pid"
-        calls = self.install_fake_sample()
-        completed = self.watchdog(
-            "--silence-seconds", "1",
-            "--label", "CmuxMobileShell",
-            command=fake_test_command(f"""
-                import os, signal
-                open({str(pid_file)!r}, "w").write(str(os.getpid()))
-                print("◇ Suite MobileShellAltScreenNoticeTests started.")
-                print("◇ Test passes() started.")
-                print("✔ Test passes() passed after 0.001 seconds.")
-                print("◇ Test sameActiveScreenRenderGridDoesNotNotifyAlternateScreenObservers() started.")
-                signal.pause()
-            """),
-        )
+        case = self._cases["silence"]
+        completed = case["completed"]
         self.assertEqual(completed.returncode, 124, completed.stdout)
         self.assertIn(
             "::error title=Hung test in CmuxMobileShell::CmuxMobileShell timed out after 1s "
@@ -312,8 +570,8 @@ class WatchdogProcessTests(unittest.TestCase):
         self.assertNotIn("  passes()", completed.stdout)
         # The fake sampler found a process in the command's group.
         self.assertIn("FAKE STACK REPORT", completed.stdout)
-        self.assertRegex(calls.read_text(encoding="utf-8"), r"^\d+ 3 -file ")
-        self.assertTrue(wait_for_exit(int(pid_file.read_text())), "hung child survived")
+        self.assertRegex(case["calls_text"] or "", r"^\d+ 3 -file ")
+        self.assertTrue(case["child_exited"], "hung child survived")
         # "timed out" appears once, so log greps count one per stalled attempt.
         self.assertEqual(completed.stdout.count("timed out"), 1, completed.stdout)
 
@@ -322,18 +580,7 @@ class WatchdogProcessTests(unittest.TestCase):
         # stdout, as the Swift Testing helper does, and the stall would leave
         # the report naming nothing (or a test that already finished). On the
         # watchdog's pseudo-terminal it is line-buffered.
-        completed = self.watchdog(
-            "--silence-seconds", "1",
-            "--sample-seconds", "0",
-            command=[sys.executable, "-c", textwrap.dedent("""
-                import os, signal
-                print(f"stdout is a tty: {os.isatty(1)}")
-                print("◇ Test alreadyPassed() started.")
-                print("✔ Test alreadyPassed() passed after 0.001 seconds.")
-                print("◇ Test presenceRoutesForHiddenDuplicateRefreshOnlyTheEmittingRow() started.")
-                signal.pause()
-            """)],
-        )
+        completed = self._cases["block_buffered"]["completed"]
         self.assertEqual(completed.returncode, 124, completed.stdout)
         self.assertIn("stdout is a tty: True", completed.stdout)
         self.assertIn(
@@ -359,40 +606,17 @@ class WatchdogProcessTests(unittest.TestCase):
     def test_test_helper_in_its_own_process_group_is_sampled_and_killed(self) -> None:
         # SwiftPM starts swiftpm-testing-helper in a new process group, so
         # killpg on the command alone leaves the hung helper running.
-        helper_pid = self.temp / "helper.pid"
-        helper = self.temp / "swiftpm-testing-helper"
-        # A real binary under the helper's name. A shebang script shows up as
-        # its interpreter on macOS, and a copied system binary fails its code
-        # signature there; a symlink keeps the invoked name on both systems.
-        os.symlink(shutil.which("sleep"), helper)
-        calls = self.install_fake_sample()
-        completed = self.watchdog(
-            "--silence-seconds", "1",
-            command=fake_test_command(f"""
-                import signal, subprocess
-                child = subprocess.Popen([{str(helper)!r}, "600"], start_new_session=True)
-                open({str(helper_pid)!r}, "w").write(str(child.pid))
-                print("◇ Test stuck() started.")
-                signal.pause()
-            """),
-        )
+        case = self._cases["helper_pg"]
+        completed = case["completed"]
         self.assertEqual(completed.returncode, 124, completed.stdout)
-        pid = int(helper_pid.read_text())
+        pid = case["child_pid"]
+        self.assertIsNotNone(pid)
         # The helper matched the test-process pattern, so only it was sampled.
-        self.assertEqual(calls.read_text(encoding="utf-8").split()[0], str(pid))
-        self.assertTrue(wait_for_exit(pid), "helper outside the process group survived")
+        self.assertEqual((case["calls_text"] or "").split()[0], str(pid))
+        self.assertTrue(case["child_exited"], "helper outside the process group survived")
 
     def test_steady_output_slower_than_the_window_in_total_passes(self) -> None:
-        completed = self.watchdog(
-            "--silence-seconds", "3",
-            command=fake_test_command("""
-                import time
-                for index in range(8):
-                    print(f"◇ Test t{index}() started.")
-                    time.sleep(0.5)
-                    print(f"✔ Test t{index}() passed after 0.5 seconds.")
-            """),
-        )
+        completed = self._cases["steady_output"]["completed"]
         # Eight 0.5 s tests span more than the 3 s window, yet all finish. The
         # window starts at spawn, so it also absorbs interpreter startup on a
         # loaded host.
@@ -401,51 +625,22 @@ class WatchdogProcessTests(unittest.TestCase):
         self.assertNotIn("::error", completed.stdout)
 
     def test_exit_status_and_output_pass_through_and_log_is_written(self) -> None:
-        log = self.temp / "nested" / "tests.log"
-        completed = self.watchdog(
-            "--silence-seconds", "5",
-            "--log", str(log),
-            command=fake_test_command("""
-                import sys
-                print("Test run with 1 test passed after 0.001 seconds.")
-                print("partial line without newline", end="")
-                sys.stderr.write("\\nstderr line\\n")
-                raise SystemExit(3)
-            """),
-        )
+        case = self._cases["exit_log"]
+        completed = case["completed"]
         self.assertEqual(completed.returncode, 3, completed.stdout)
         expected = (
             "Test run with 1 test passed after 0.001 seconds.\n"
             "partial line without newline\nstderr line\n"
         )
         self.assertEqual(completed.stdout, expected)
-        self.assertEqual(log.read_text(encoding="utf-8"), expected)
+        self.assertEqual(case["log_text"], expected)
 
     def test_signal_death_maps_to_shell_status(self) -> None:
-        completed = self.watchdog(
-            "--silence-seconds", "5",
-            command=fake_test_command("""
-                import os, signal
-                # SIGUSR1 terminates without a core dump, which could take
-                # longer than the silence window on a loaded host.
-                os.kill(os.getpid(), signal.SIGUSR1)
-            """),
-        )
+        completed = self._cases["signal_death"]["completed"]
         self.assertEqual(completed.returncode, 128 + signal.SIGUSR1, completed.stdout)
 
     def test_total_timeout_fires_on_a_chatty_command(self) -> None:
-        completed = self.watchdog(
-            "--timeout-seconds", "1",
-            "--sample-seconds", "0",
-            "--label", "ExampleSuite",
-            command=fake_test_command("""
-                import time
-                print("Test Case '-[Example.Tests testLoops]' started.")
-                while True:
-                    print("still working")
-                    time.sleep(0.1)
-            """),
-        )
+        completed = self._cases["total_timeout"]["completed"]
         self.assertEqual(completed.returncode, 124, completed.stdout[-2000:])
         self.assertEqual(completed.stdout.count("timed out after 1s"), 1)
         self.assertIn(
@@ -454,24 +649,8 @@ class WatchdogProcessTests(unittest.TestCase):
         )
 
     def test_stall_fires_on_output_without_test_progress(self) -> None:
-        pid_file = self.temp / "child.pid"
-        completed = self.watchdog(
-            "--stall-seconds", "1",
-            "--timeout-seconds", "20",
-            "--sample-seconds", "0",
-            "--label", "CmuxTerminal",
-            command=fake_test_command(f"""
-                import os, time
-                open({str(pid_file)!r}, "w").write(str(os.getpid()))
-                print("Build complete! (1.41s)")
-                print("◇ Test passes() started.")
-                print("✔ Test passes() passed after 0.001 seconds.")
-                print("◇ Test selectionWritesRoundTripThroughSelectionPasteboard() started.")
-                while True:
-                    print("log line from a stuck test")
-                    time.sleep(0.1)
-            """),
-        )
+        case = self._cases["stall_fires"]
+        completed = case["completed"]
         self.assertEqual(completed.returncode, 124, completed.stdout[-2000:])
         self.assertIn(
             "::error title=Hung test in CmuxTerminal::CmuxTerminal: "
@@ -479,73 +658,29 @@ class WatchdogProcessTests(unittest.TestCase):
             completed.stdout,
         )
         self.assertNotIn("timed out", completed.stdout)
-        self.assertTrue(wait_for_exit(int(pid_file.read_text())), "stalled child survived")
+        self.assertTrue(case["child_exited"], "stalled child survived")
 
     def test_stall_clock_waits_for_the_build_and_resets_on_each_event(self) -> None:
-        completed = self.watchdog(
-            "--stall-seconds", "1",
-            "--sample-seconds", "0",
-            command=fake_test_command("""
-                import time
-                print("[1/3] Compiling CmuxTerminal A.swift")
-                time.sleep(1.5)
-                print("[2/3] Linking CmuxTerminalPackageTests")
-                time.sleep(1.5)
-                print("Build complete! (3.00s)")
-                for index in range(4):
-                    print(f"◇ Test t{index}() started.")
-                    time.sleep(0.6)
-                    print(f"✔ Test t{index}() passed after 0.6 seconds.")
-                print("✔ Test run with 4 tests in 1 suite passed after 2.4 seconds.")
-            """),
-        )
+        completed = self._cases["stall_clock"]["completed"]
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertNotIn("made no progress", completed.stdout)
 
     def test_a_runner_outside_the_tree_is_sampled_first_and_left_alone(self) -> None:
         # A simulator test runner is launchd_sim's child, not the command's (cmux#59376 run 46185679058).
-        runner = self.temp / "sim-runner-xctest"
-        os.symlink(shutil.which("sleep"), runner)
-        outside = subprocess.Popen([str(runner), "600"], start_new_session=True)
-        self.addCleanup(outside.wait)
-        self.addCleanup(outside.kill)
-        calls = self.install_fake_sample()
-        completed = self.watchdog(
-            "--silence-seconds", "1", "--sample-also", "sim-runner-xctest",
-            command=fake_test_command("""
-                import signal
-                print("◇ Test stuck() started.")
-                signal.pause()
-            """),
-        )
+        case = self._cases["outside_runner"]
+        completed = case["completed"]
         self.assertEqual(completed.returncode, 124, completed.stdout)
-        self.assertEqual(calls.read_text(encoding="utf-8").split()[0], str(outside.pid))
-        self.assertIsNone(outside.poll(), "the watchdog killed a process outside its command")
+        self.assertEqual((case["calls_text"] or "").split()[0], str(case["outside_pid"]))
+        self.assertTrue(case["outside_alive"], "the watchdog killed a process outside its command")
 
     def test_missing_sampler_is_reported_not_fatal(self) -> None:
-        self.env["PATH"] = os.pathsep.join(
-            entry for entry in self.env["PATH"].split(os.pathsep)
-            if not (pathlib.Path(entry) / "sample").exists()
-        )
-        completed = self.watchdog(
-            "--silence-seconds", "0.5",
-            command=fake_test_command("""
-                import signal
-                print("◇ Test stuck() started.")
-                signal.pause()
-            """),
-        )
+        completed = self._cases["missing_sampler"]["completed"]
         self.assertEqual(completed.returncode, 124, completed.stdout)
         self.assertIn("Stack sampling skipped", completed.stdout)
         self.assertIn("while running stuck()", completed.stdout)
 
     def test_detached_descendant_holding_the_pipe_does_not_extend_the_run(self) -> None:
-        completed = self.watchdog(
-            "--silence-seconds", "20",
-            command=["/bin/sh", "-c", "sleep 30 & echo 'Test run with 1 test passed after 0.1 seconds.'"],
-            # The descendant outlives this deadline; returning before it is the point.
-            deadline=10,
-        )
+        completed = self._cases["detached_descendant"]["completed"]
         self.assertEqual(completed.returncode, 0, completed.stdout)
 
     def test_runner_cancellation_names_the_running_test(self) -> None:
