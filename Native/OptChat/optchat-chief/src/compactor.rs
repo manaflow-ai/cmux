@@ -31,6 +31,7 @@
 
 mod morph;
 pub(crate) use morph::DirectModels;
+pub use morph::ReviewAccount;
 pub(crate) use morph::configured_models;
 pub(crate) use morph::opencode_turn_models;
 
@@ -2138,10 +2139,11 @@ impl crate::brain::reaction_wake::ReactionJudge for AcpmuxCompactor {
     fn review_if_current(
         &self,
         ask: &crate::brain::reaction_wake::JudgeAsk,
+        account: &crate::compactor::ReviewAccount,
         current: &dyn Fn() -> bool,
     ) -> Result<(String, Option<f64>), String> {
         let purpose = crate::brain::reaction_wake::JudgePurpose::MemoryReview;
-        self.pi_memory_review(ask, purpose, Some(current))
+        self.pi_memory_review(ask, purpose, Some(current), account)
             .unwrap_or_else(|| Err("A verified Pi memory review account is required.".into()))
     }
 
@@ -2150,7 +2152,7 @@ impl crate::brain::reaction_wake::ReactionJudge for AcpmuxCompactor {
         ask: &crate::brain::reaction_wake::JudgeAsk,
         purpose: crate::brain::reaction_wake::JudgePurpose,
     ) -> Result<(String, Option<f64>), String> {
-        if let Some(result) = self.pi_memory_review(ask, purpose, None) {
+        if let Some(result) = self.pi_memory_review(ask, purpose, None, &ReviewAccount::default()) {
             return result;
         }
         if let Some(h) = ask.harness.as_deref() {

@@ -366,6 +366,7 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
     fn review_if_current(
         &self,
         ask: &crate::brain::reaction_wake::JudgeAsk,
+        account: &crate::compactor::ReviewAccount,
         current: &dyn Fn() -> bool,
     ) -> Result<(String, Option<f64>), String> {
         let active = self.review_route();
@@ -381,7 +382,7 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
         review.model = ask.model.clone();
         review.fast = false;
         self.for_route(&review)
-            .review_if_current(ask, &|| self.review_route() == active && current())
+            .review_if_current(ask, account, &|| self.review_route() == active && current())
     }
 
     fn judge_for(
@@ -391,7 +392,11 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
     ) -> Result<(String, Option<f64>), String> {
         use crate::brain::reaction_wake::JudgePurpose;
         if matches!(purpose, JudgePurpose::MemoryReview) && ask.pi_text_review() {
-            return self.review_if_current(ask, &|| true);
+            return self.review_if_current(
+                ask,
+                &crate::compactor::ReviewAccount::default(),
+                &|| true,
+            );
         }
         let direct = ask
             .model

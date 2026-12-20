@@ -5,6 +5,11 @@
 use super::*;
 use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
 
+/// The destination of one memory piece, including schema retries and
+/// citation verification. Never logged or persisted across reviews.
+#[derive(Default)]
+pub struct ReviewAccount(std::sync::OnceLock<Provider>);
+
 type Review = Result<(String, Option<f64>), String>;
 
 impl AcpmuxCompactor {
@@ -13,6 +18,7 @@ impl AcpmuxCompactor {
         ask: &JudgeAsk,
         purpose: JudgePurpose,
         current: Option<&dyn Fn() -> bool>,
+        account: &ReviewAccount,
     ) -> Option<Review> {
         let name = ask.model.as_deref()?;
         let direct = name.strip_prefix("direct:");
@@ -44,7 +50,7 @@ impl AcpmuxCompactor {
             };
             http
         };
-        Some(http.review(self, &ask.prompt, current))
+        Some(http.review(self, &ask.prompt, current, account))
     }
 }
 
@@ -54,6 +60,7 @@ impl Morph {
         owner: &AcpmuxCompactor,
         prompt: &str,
         selection: Option<&dyn Fn() -> bool>,
+        account: &ReviewAccount,
     ) -> Review {
         let generation = self.generation.load(Ordering::Acquire);
         let static_route = || self.generation.load(Ordering::Acquire) == generation;
@@ -61,15 +68,14 @@ impl Morph {
         // A transient quota boundary should cost this one read-only
         // request, not an hour or a replay of earlier review pieces.
         // The first permit has been dropped and its own trace recorded.
-        let mut account = None;
-        let mut attempt = || {
+        let attempt = || {
             self.review_attempt(
                 owner,
                 prompt,
                 selection.is_some(),
                 &static_route,
                 current,
-                &mut account,
+                account,
             )
         };
         let failure = match attempt() {
@@ -103,7 +109,7 @@ impl Morph {
         following: bool,
         static_route: &dyn Fn() -> bool,
         current: &dyn Fn() -> bool,
-        account: &mut Option<Provider>,
+        account: &ReviewAccount,
     ) -> Result<(String, Option<f64>), ModelError> {
         let start = Instant::now();
         // A nightly backfill queues with imported history. Live
@@ -138,10 +144,14 @@ impl Morph {
             // Re-read Pi's settings on retry, even for a pinned model.
             // A changed endpoint, key or routing header names a different
             // destination. Never repeat the first account's review there.
-            if !current() || account.as_ref().is_some_and(|first| first != &provider) {
+            if !current() {
                 return Err(changed());
             }
-            let provider = account.get_or_insert(provider);
+            let repeated = account.0.set(provider).err();
+            let provider = account.0.get().ok_or_else(changed)?;
+            if repeated.as_ref().is_some_and(|next| next != provider) {
+                return Err(changed());
+            }
             let body = json!({
                 "model": self.model.trim_start_matches("direct:").trim_start_matches("morph-ultra/"),
                 "messages": [{"role": "user", "content": prompt}]

@@ -893,7 +893,12 @@ fn pi_review_on_another_model_keeps_the_summary_session_warm() {
         effort: None,
         prompt: "review".into(),
     };
-    let result = owner.pi_memory_review(&ask, JudgePurpose::MemoryReview, Some(&|| false));
+    let result = owner.pi_memory_review(
+        &ask,
+        JudgePurpose::MemoryReview,
+        Some(&|| false),
+        &ReviewAccount::default(),
+    );
     assert_eq!(owner.slots.take_warm(23).unwrap().id, "warm-summary");
     assert!(result.unwrap().unwrap_err().contains("route changed"));
     assert!(http.join().unwrap().is_empty());
@@ -1004,6 +1009,75 @@ fn pi_review_never_retries_a_private_prompt_on_another_account_of_the_same_model
 }
 
 #[test]
+fn a_malformed_review_never_sends_a_memory_piece_to_another_account() {
+    use crate::brain::ReactionJudge;
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    use crate::dream::{self, JudgeDream};
+    let route = "direct:morph-ultra/morph-kimik31";
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (mut owner, first) = server_for(
+        a.path(),
+        "pi",
+        route,
+        vec![("200 OK", response("no changes"))],
+    );
+    let (other, second) = server_for(
+        b.path(),
+        "pi",
+        route,
+        vec![("200 OK", response(r#"{"ops":[]}"#))],
+    );
+    let next = Arc::clone(&other);
+    let http = Arc::get_mut(&mut owner).unwrap().morph.as_mut().unwrap();
+    let first_route = std::mem::replace(&mut http.resolve, Box::new(|_, _, _| unreachable!()));
+    let tries = AtomicU64::new(0);
+    http.resolve = Box::new(move |owner, model, purpose| {
+        if tries.fetch_add(1, Ordering::Relaxed) == 0 {
+            first_route(owner, model, purpose)
+        } else {
+            (next.morph.as_ref().unwrap().resolve)(&next, model, purpose)
+        }
+    });
+    let model = JudgeDream {
+        judge: owner,
+        pick_route: Arc::new(move || (Some("pi".into()), Some(route.into()))),
+    };
+    let files = crate::memory_files::MemoryFiles::open_in(&a.path().join("optchat")).unwrap();
+    let db = a.path().join("memory.sqlite3");
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T11:00:00-08:00").unwrap();
+    rusqlite::Connection::open(&db).unwrap().execute_batch(
+        "CREATE TABLE messages(id INTEGER PRIMARY KEY, kind TEXT, date TEXT, text TEXT, conv_msg TEXT);
+         INSERT INTO messages VALUES(3,'user','2026-12-19T11:00:00-08:00','private to A',NULL);"
+    ).unwrap();
+    let review = dream::run(&model, route, &files, &db, None, now);
+    assert!(
+        first.join().unwrap()[0]
+            .to_string()
+            .contains("private to A")
+    );
+    if review.is_err() {
+        other
+            .judge_for(
+                &JudgeAsk {
+                    harness: Some("pi".into()),
+                    model: Some(route.into()),
+                    effort: None,
+                    prompt: "control B".into(),
+                },
+                JudgePurpose::MemoryReview,
+            )
+            .unwrap();
+    }
+    let received = second.join().unwrap();
+    assert_eq!(received.len(), 1);
+    assert!(!received[0].to_string().contains("private to A"));
+    assert_eq!(received[0]["messages"][0]["content"], "control B");
+    assert!(review.err().unwrap().contains("route changed"));
+    assert!(files.last_dream().unwrap().is_none());
+}
+
+#[test]
 fn pi_review_does_not_retry_a_short_capacity_refusal_after_the_route_changes() {
     use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
     let dir = tempfile::tempdir().unwrap();
@@ -1025,7 +1099,12 @@ fn pi_review_does_not_retry_a_short_capacity_refusal_after_the_route_changes() {
     std::thread::scope(|scope| {
         let review = scope.spawn(|| {
             owner
-                .pi_memory_review(&ask, JudgePurpose::MemoryReview, Some(&active))
+                .pi_memory_review(
+                    &ask,
+                    JudgePurpose::MemoryReview,
+                    Some(&active),
+                    &ReviewAccount::default(),
+                )
                 .unwrap()
         });
         assert_eq!(http.join().unwrap().len(), 1);

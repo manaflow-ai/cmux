@@ -42,6 +42,11 @@ const LOOP_AGE_DAYS: i64 = 7;
 /// One model answer to one prompt (the host's deny-all compactor session, or
 /// the Messages API in the eval).
 pub trait DreamModel: Send + Sync {
+    /// Bind retries and evidence checks to the same route for this piece.
+    /// A model with a fixed destination can use itself throughout.
+    fn for_piece(&self) -> Option<Box<dyn DreamModel + '_>> {
+        None
+    }
     /// The answer, and its cost in dollars when the route reports it.
     fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String>;
 }
@@ -660,6 +665,8 @@ pub fn run(
             .collect();
         let forgotten = files.forgotten()?;
         let (text, hidden) = prompt(&today, profile, &rows, &forgotten, part, loops_ok);
+        let bound = model.for_piece();
+        let model = bound.as_deref().unwrap_or(model);
         let mut ops = None;
         let mut last_error = String::new();
         for _ in 0..2 {
@@ -830,22 +837,52 @@ pub struct JudgeDream {
     pub pick_route: std::sync::Arc<dyn Fn() -> (Option<String>, Option<String>) + Send + Sync>,
 }
 
+struct PieceJudge<'a> {
+    owner: &'a JudgeDream,
+    route: (Option<String>, Option<String>),
+    account: crate::compactor::ReviewAccount,
+}
+
+impl JudgeDream {
+    fn piece(&self) -> PieceJudge<'_> {
+        PieceJudge {
+            owner: self,
+            route: (self.pick_route)(),
+            account: Default::default(),
+        }
+    }
+}
+
 impl DreamModel for JudgeDream {
+    fn for_piece(&self) -> Option<Box<dyn DreamModel + '_>> {
+        Some(Box::new(self.piece()))
+    }
+
     fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
-        let (harness, model) = (self.pick_route)();
+        self.piece().ask(system, prompt)
+    }
+}
+
+impl DreamModel for PieceJudge<'_> {
+    fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+        let (harness, model) = self.route.clone();
         let ask = crate::brain::reaction_wake::JudgeAsk {
             harness,
             model,
             effort: None,
             prompt: format!("{system}\n\n{prompt}"),
         };
+        let current = || (self.owner.pick_route)() == self.route;
         if ask.pi_text_review() {
-            return self.judge.review_if_current(&ask, &|| {
-                let (harness, model) = (self.pick_route)();
-                harness == ask.harness && model == ask.model
-            });
+            return self
+                .owner
+                .judge
+                .review_if_current(&ask, &self.account, &current);
         }
-        self.judge.judge_for(
+        if !current() {
+            return Err("Memory review route changed before sending".into());
+        }
+        self.owner.judge.judge_for(
             &ask,
             crate::brain::reaction_wake::JudgePurpose::MemoryReview,
         )

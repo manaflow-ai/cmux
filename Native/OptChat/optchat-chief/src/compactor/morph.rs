@@ -6,6 +6,7 @@
 mod budget;
 mod provider;
 mod review;
+pub use review::ReviewAccount;
 #[cfg(test)]
 mod tests;
 

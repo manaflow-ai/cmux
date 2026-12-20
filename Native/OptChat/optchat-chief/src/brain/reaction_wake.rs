@@ -107,6 +107,7 @@ pub trait ReactionJudge: Send + Sync {
     fn review_if_current(
         &self,
         ask: &JudgeAsk,
+        _account: &crate::compactor::ReviewAccount,
         current: &dyn Fn() -> bool,
     ) -> Result<(String, Option<f64>), String> {
         if !current() {
