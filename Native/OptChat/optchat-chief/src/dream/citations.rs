@@ -175,6 +175,28 @@ impl Repairs {
             })
     }
 
+    /// The verifier can replace A with B and B with C in one
+    /// review. Only walk back through accepted, exact proposals.
+    fn predecessors(&self, final_rule: &str, kept: &str) -> String {
+        let mut chain = final_rule.to_owned();
+        loop {
+            let mut changed = false;
+            for (from, to) in &self.replacements {
+                if rules(&chain).any(|l| same_rule(l, to))
+                    && !rules(&chain).any(|l| same_rule(l, from))
+                    && rules(kept).any(|l| same_rule(l, from))
+                {
+                    chain.push('\n');
+                    chain.push_str(from);
+                    changed = true;
+                }
+            }
+            if !changed {
+                return chain;
+            }
+        }
+    }
+
     /// Independent withdrawals remain valid even when an addition would
     /// overflow the file. Remove a superseded rule only when its exact
     /// replacement is retained. Prefer these swaps over unrelated additions.
@@ -187,25 +209,36 @@ impl Repairs {
             .collect();
         let mut additions: Vec<_> = rules(kept)
             .filter(|line| !self.removed(line, kept))
+            .map(|line| (line, self.predecessors(line, kept)))
             .collect();
-        additions.sort_by_key(|line| !self.replacements.iter().any(|(_, to)| same_rule(line, to)));
-        let mut skipped = 0;
-        for line in additions {
-            let mut next: Vec<_> = lines
-                .iter()
-                .copied()
-                .filter(|prior| !self.removed(prior.trim(), line))
-                .collect();
-            if !next.iter().any(|prior| same_rule(prior.trim(), line)) {
-                next.push(line);
-            }
-            let size = next.iter().map(|l| l.len()).sum::<usize>() + next.len().saturating_sub(1);
-            if size <= BODY_MAX {
+        additions
+            .sort_by_key(|(line, _)| !self.replacements.iter().any(|(_, to)| same_rule(line, to)));
+        // A later, shorter swap can make room for an earlier one. Each
+        // successful pass consumes at least one proposal.
+        while !additions.is_empty() {
+            let count = additions.len();
+            additions.retain(|(line, chain)| {
+                let mut next: Vec<_> = lines
+                    .iter()
+                    .copied()
+                    .filter(|prior| !self.removed(prior.trim(), chain))
+                    .collect();
+                if !next.iter().any(|prior| same_rule(prior.trim(), line)) {
+                    next.push(*line);
+                }
+                let size =
+                    next.iter().map(|l| l.len()).sum::<usize>() + next.len().saturating_sub(1);
+                if size > BODY_MAX {
+                    return true;
+                }
                 lines = next;
-            } else {
-                skipped += 1;
+                false
+            });
+            if count == additions.len() {
+                break;
             }
         }
+        let skipped = additions.len();
         let mut result = lines.join("\n");
         if result.trim().is_empty() && !old.trim().is_empty() && !self.revoked.is_empty() {
             result = "# Standing rules".into();
@@ -551,6 +584,45 @@ pub(super) fn citation_repairs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rule(text: &str, id: usize) -> String {
+        format!("- \"{text}\" (msg {id}, 2026-12-18)")
+    }
+
+    #[test]
+    fn chained_supersessions_keep_only_the_accepted_final_successor() {
+        let a = rule("Use teal.", 1);
+        let b = rule("Use orange.", 2);
+        let c = rule("Use mint.", 3);
+        let updates = Repairs {
+            replacements: vec![(a.clone(), b.clone()), (b.clone(), c.clone())],
+            ..Default::default()
+        };
+        assert_eq!(updates.merge(&a, &format!("{b}\n{c}")), (c.clone(), 0));
+        // A missing intermediate citation cannot authorize removing A.
+        assert_eq!(updates.merge(&a, &c), (format!("{a}\n{c}"), 0));
+    }
+
+    #[test]
+    fn a_shorter_second_swap_can_make_room_for_the_first() {
+        use crate::memory_files::BODY_MAX;
+        let a = rule("Use teal.", 1);
+        let b = rule(&"A longer preference. ".repeat(10), 2);
+        let c = rule(&"Choose orange. ".repeat(7), 3);
+        let d = rule("Use UTC.", 4);
+        let old = format!(
+            "{a}\n{b}\n{}",
+            "x".repeat(BODY_MAX - 44 - a.len() - b.len())
+        );
+        let updates = Repairs {
+            replacements: vec![(a.clone(), c.clone()), (b.clone(), d.clone())],
+            ..Default::default()
+        };
+        let (body, skipped) = updates.merge(&old, &format!("{c}\n{d}"));
+        assert_eq!(skipped, 0);
+        assert!(body.contains(&c) && body.contains(&d));
+        assert!(!body.contains(&a) && !body.contains(&b));
+    }
 
     #[test]
     fn omitted_groups_cannot_authorize_a_confirmation_or_a_revocation() {
