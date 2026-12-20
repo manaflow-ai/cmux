@@ -11,7 +11,7 @@
 //! it has them (HTTP Basic, SOCKS5 RFC 1929).
 //!
 //! A proxy that asks for NTLM or Kerberos (Negotiate) sign-in fails with
-//! [`EgressError::ProxyAuthUnsupported`], which says so: the link has no
+//! [`crate::EgressError::ProxyAuthUnsupported`], which says so: the link has no
 //! NTLM or Kerberos client (PROTOCOL.md "Corporate networks" has why).
 
 #[cfg(feature = "net")]
