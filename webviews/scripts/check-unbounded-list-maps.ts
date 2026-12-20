@@ -11,13 +11,9 @@ function getTs(): typeof import("typescript") {
   return tsModule;
 }
 
-const ASCII_CHAR_ESCAPE =
-  /\\(?:u(?:00[0-7][0-9a-fA-F]|\{0*[0-7]?[0-9a-fA-F]\})|x[0-7][0-9a-fA-F]|0?[1-7][0-7]|1[0-7][0-7]|\r?\n)/;
-const MAP_HINT = /\.(?:\s|\/\*[\s\S]*?\*\/)*map\b|\\u/;
-const DATA_LIST_HINT = new RegExp(
-  `(?:reports|entries|items|rows|lines|sessions|chats|workspaces|messages|events|results|logins|passwords|passkeys|files|tasks|requests|threads|members|history|runs|notifications|turns|commits|records|conversations|channels|artifacts|bookmarks|logs|stashes|notes|comments|cookies|sites|downloads|agents|jobs|prs|issues)\\b|${ASCII_CHAR_ESCAPE.source}`,
-  "i",
-);
+const MAP_HINT = /\.(?:\s*map\b|\s*\/[/*])|\\u/;
+const DATA_LIST_HINT =
+  /(?:reports|entries|items|rows|lines|sessions|chats|workspaces|messages|events|results|logins|passwords|passkeys|files|tasks|requests|threads|members|history|runs|notifications|turns|commits|records|conversations|channels|artifacts|bookmarks|logs|stashes|notes|comments|cookies|sites|downloads|agents|jobs|prs|issues)\b|\\/i;
 import { cleanFiles } from "./clean-files.mjs";
 import { shrinkVerdict } from "./ratchet-shrink.mjs";
 

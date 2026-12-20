@@ -13,7 +13,7 @@ function getTs(): typeof import("typescript") {
   return tsModule;
 }
 
-const INLINE_SVG_HINT = /<svg\b|\\u/;
+const INLINE_SVG_HINT = /<(?:\s*svg\b|\s*\/[/*])|\\u/;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TRANSCRIPT = join(HERE, "../src/agent-session/acpmux/conversation");

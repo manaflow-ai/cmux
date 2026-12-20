@@ -11,7 +11,7 @@ function getTs(): typeof import("typescript") {
   return tsModule;
 }
 
-const JSX_BYPASS_HINT = /<button\b|(?:^|[\s"'}/])title(?=\s*=|\s*[/>{]|\s+[A-Za-z_$]|\s*\/[/*])|\\u/;
+const JSX_BYPASS_HINT = /<(?:\s*button\b|\s*\/[/*])|(?:^|[\s"'}/])title(?=\s*(?:=|[/>{]|\/[/*])|\s+[^\s<])|\\u/;
 const CSS_BYPASS_HINT = /(?:--surface-|\.ui-surface|backdrop-filter|box-shadow|\/\*)/i;
 import { shrinkVerdict, splitShrink } from "./ratchet-shrink.mjs";
 

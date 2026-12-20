@@ -14,7 +14,7 @@ function getTs(): typeof import("typescript") {
 const STRONG_LIST_HINT = /\b(?:sessions|allSessions|sessionList|asks|workspaces|panes|allRows|allItems)\b|\\u/;
 const SNAPSHOT_LIST_HINT = /\b(?:rows|items)\b/;
 const SNAPSHOT_OR_STORE_HINT = /\b(?:snapshot|paneSnapshot|appSnapshot|useSyncExternalStore|useContext)\b/;
-const ROW_COMPONENT_HINT = /(?:Row|Item|Card|Cell)\b|\.(?:\s|\/\*[\s\S]*?\*\/)*map\b|\\u/;
+const ROW_COMPONENT_HINT = /(?:Row|Item|Card|Cell)\b|\.(?:\s*map\b|\s*\/[/*])|\\u/;
 import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
