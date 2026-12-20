@@ -80,3 +80,23 @@ pub(super) fn response_result(msg: &Value) -> Result<Value, RpcError> {
         _ => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
     }
 }
+
+/// Adopts Antigravity steer handoff slots for a recovered turn, carrying each
+/// steer's recorded `promptId` and whether its response was already logged.
+pub(super) fn adopt_work_handoffs(
+    session: &Session,
+    turn_id: &str,
+    work: &HostedWork,
+) -> Vec<crate::hub::steer_end::HandoffSlot> {
+    let adopted_steers: Vec<(Option<String>, bool)> = work
+        .steers
+        .iter()
+        .map(|(id, logged)| (work.steer_prompts.get(&id.to_string()).cloned(), logged.is_some()))
+        .collect();
+    crate::hub::steer_end::adopt_handoffs(
+        session,
+        turn_id,
+        work.prompt_response.is_some(),
+        &adopted_steers,
+    )
+}
