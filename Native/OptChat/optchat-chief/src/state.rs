@@ -187,6 +187,10 @@ pub struct HostState {
     /// carried relay's policy. Keep the exact IDs until adoption finishes.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unverified_relay_sessions: std::collections::BTreeSet<String>,
+    /// Candidate from a pre-route handoff and the logged Home messages
+    /// that can identify its opening. Resolve only once acpmux reconnects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_relay_check: Option<(String, Vec<String>)>,
     /// An ambiguous pre-upgrade cut may be an owner's own paste. Hold
     /// the original rows until Home verifies their immutable sender keys.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

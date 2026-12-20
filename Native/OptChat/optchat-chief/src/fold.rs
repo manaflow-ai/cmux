@@ -122,6 +122,8 @@ struct Stream {
 
 #[derive(Debug, Default)]
 pub struct TurnFold {
+    /// Latest opening in a paged legacy handoff lookup.
+    pub(crate) origin_prompt: (usize, Option<String>),
     last_seq: u64,
     pi: Option<pi::Retry>,
     routes: pi::Routes,

@@ -2323,6 +2323,10 @@ fn upgrade_rechecks_the_policy_of_live_relay_replacements() {
         ("cmk_live_owner", false, false),
         ("cmk_live_relay", true, true),
         ("cmk_live_saved", true, true),
+        ("cmk_live_cursor", true, true),
+        ("cmk_live_reused", true, true),
+        ("cmk_live_unrelated", true, false),
+        ("cmk_live_anonymous", true, false),
         ("cmk_restricted_relay", true, false),
     ] {
         upgrade_live_session(
@@ -2360,7 +2364,7 @@ fn upgrade_live_session(
         brain,
         ..
     } = h;
-    let spec = agents.inner.lock().unwrap().specs[0].clone();
+    let mut spec = agents.inner.lock().unwrap().specs[0].clone();
     drop(brain);
     agents.hold(false);
     agents.release();
@@ -2401,10 +2405,16 @@ fn upgrade_live_session(
             .id = who.into();
     }
     let turn = state.turn.as_mut().unwrap();
-    if matches!(
+    let cursor = matches!(
         sender,
-        "cmk_live_relay" | "cmk_restricted_relay" | "cmk_live_saved"
-    ) {
+        "cmk_live_cursor" | "cmk_live_reused" | "cmk_live_unrelated" | "cmk_live_anonymous"
+    );
+    if cursor
+        || matches!(
+            sender,
+            "cmk_live_relay" | "cmk_restricted_relay" | "cmk_live_saved"
+        )
+    {
         turn.answers.push("carried".into());
         state
             .relay_waiters
@@ -2415,7 +2425,15 @@ fn upgrade_live_session(
     }
     turn.session_id = Some("s1".into());
     let key = turn.key.clone();
-    if sender == "cmk_live_saved" {
+    if cursor {
+        let cursor = state.side.entry("finished-side-chat".into()).or_default();
+        cursor.handled(1, "already-answered");
+        cursor.touched_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+    }
+    if cursor || sender == "cmk_live_saved" {
         // This older save predates Resume.from_session and AdoptedReply.
         let turn = state.turn.take().unwrap();
         state.resumes.push(optchat_chief::state::Resume {
@@ -2449,6 +2467,27 @@ fn upgrade_live_session(
         None,
     ));
     h.agents.hold(true);
+    if matches!(
+        sender,
+        "cmk_live_reused" | "cmk_live_unrelated" | "cmk_live_anonymous"
+    ) {
+        let first = spec.name.rsplit_once('-').unwrap().1.to_owned();
+        let (old, current) = if sender == "cmk_live_reused" {
+            spec.name = "old-session-999".into();
+            ("999", first.as_str())
+        } else {
+            (first.as_str(), "999")
+        };
+        let mut events = [old, current].map(|id| {
+            json!({
+                "dir":"mux", "kind":"turn_started", "msg":{"promptId":format!("optchat:{id}")}
+            })
+        });
+        if sender == "cmk_live_anonymous" {
+            events[1]["msg"] = json!({});
+        }
+        h.agents.set_events("s1", events.to_vec());
+    }
     {
         let mut inner = h.agents.inner.lock().unwrap();
         inner.specs.push(spec);

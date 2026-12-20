@@ -41,6 +41,7 @@ impl HostState {
     /// interrupted replacement's answer list. Its opening can name only
     /// the owner. Reconcile both fresh recoveries and persisted resumes.
     pub(crate) fn restore_relay_approval(&mut self, saved_resume: bool) {
+        self.retain_relay_checks();
         let relay = |ids: &[String], chat: Option<&String>| {
             ids.iter().any(|id| {
                 self.relay_waiters.get(id).is_some_and(|origin| {
@@ -50,7 +51,6 @@ impl HostState {
             })
         };
         let sessions = &mut self.unverified_relay_sessions;
-        sessions.retain(|id| self.orphans.iter().any(|o| &o.session == id));
         for resume in &mut self.resumes {
             if relay(&resume.answers, resume.conversation.as_ref()) {
                 // Changing a saved flag cannot lower the permissions of
@@ -80,14 +80,31 @@ impl HostState {
                                 // A side chat may have waited behind a
                                 // newer, unrelated Home turn. A missing
                                 // route cannot identify a side handoff.
-                                None => resume.conversation.is_none() && self.side.is_empty(),
+                                None => resume.conversation.is_none(),
                             })
                         .then_some(id)
                     });
                     if let Some(id) =
                         target.filter(|id| self.orphans.iter().any(|o| &o.session == *id))
                     {
-                        sessions.insert(id.clone());
+                        if resume.from_session.is_none()
+                            && !self.orphan_conversations.contains_key(id)
+                            && !self.side.is_empty()
+                        {
+                            // A side cursor can outlive its work by weeks. It
+                            // neither identifies nor excludes this Home turn.
+                            if let Some(home) = &self.conversation {
+                                let keys = self
+                                    .awaiting
+                                    .iter()
+                                    .filter(|a| resume.answers.contains(&a.id))
+                                    .map(|a| format!("{home}#{}", a.seq))
+                                    .collect();
+                                self.legacy_relay_check = Some((id.clone(), keys));
+                            }
+                        } else {
+                            sessions.insert(id.clone());
+                        }
                     }
                 }
                 resume.requires_approval = true;
@@ -105,6 +122,18 @@ impl HostState {
                     sessions.insert(session.clone());
                 }
             }
+        }
+    }
+
+    pub(crate) fn retain_relay_checks(&mut self) {
+        let sessions = &mut self.unverified_relay_sessions;
+        sessions.retain(|id| self.orphans.iter().any(|o| &o.session == id));
+        if self
+            .legacy_relay_check
+            .as_ref()
+            .is_some_and(|(id, _)| !self.orphans.iter().any(|o| &o.session == id))
+        {
+            self.legacy_relay_check = None;
         }
     }
 

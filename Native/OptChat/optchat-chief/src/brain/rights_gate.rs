@@ -98,7 +98,8 @@ impl Brain {
     /// [`Self::with_rights`] on a brain already made.
     pub fn set_rights(&mut self, ctx: RightsCtx) {
         self.rights = Some(ctx);
-        if !self.state.unverified_relay_sessions.is_empty()
+        if self.state.legacy_relay_check.is_some()
+            || !self.state.unverified_relay_sessions.is_empty()
             || (self.state.unverified_inbox_session.is_some()
                 && self.state.inbox_owner_check.is_empty())
         {

@@ -17,6 +17,8 @@ const SLICE: Duration = Duration::from_millis(500);
 /// for the drain after it, or a tool probe satisfy a retirement check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HistoryPass {
+    /// Identify the latest turn on a retained legacy session.
+    Origin,
     Probe,
     Fold,
     Drain,
