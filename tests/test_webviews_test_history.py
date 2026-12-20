@@ -19,6 +19,7 @@ import textwrap
 import time
 import contextlib
 import functools
+import traceback
 import unittest
 import zipfile
 
@@ -51,6 +52,9 @@ def _run_history_cli(*args: str, check: bool = False) -> subprocess.CompletedPro
                 rc = 0
         except SystemExit as exc:
             rc = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
+        except Exception:
+            err.write(traceback.format_exc())
+            rc = 1
     res = subprocess.CompletedProcess([sys.executable, str(SCRIPT), *args], rc, out.getvalue(), err.getvalue())
     if check and rc != 0:
         raise subprocess.CalledProcessError(rc, res.args, output=res.stdout, stderr=res.stderr)
