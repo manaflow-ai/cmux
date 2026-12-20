@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50580262696",
+  "recorded_at": "2026-12-20T04:29:34Z",
+  "reason": "cmux-tui 95145d645888 changes the image's cmux-tui (pinned e08c115ad3ab)",
+  "dry_run": false,
+  "cmux_tui": "95145d64588879b2e2bd6e2a7bd2ad9f09e4b083",
+  "fixes": [
+    {
+      "sha": "95145d64588879b2e2bd6e2a7bd2ad9f09e4b083",
+      "mergedAt": "2026-12-19T19:46:29-08:00",
+      "subject": "fix(acpmux,webviews): prevent lateSteersLast from jamming steers across replies on restart (#87170)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T04:29:34Z",
+    "snapshot_id": "sh-689c00d4b8d7497c84448835e6fd907c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50580262696): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d2cbb6378fb93c7010fade9f6163968a17a64d8a",
+    "image": "cloud-native-auto-95145d64-50580262696-1",
+    "revision": "ci-50580262696-1",
+    "at": "2026-12-20T04:29:34Z"
+  },
+  "rolled_back": false
+}
