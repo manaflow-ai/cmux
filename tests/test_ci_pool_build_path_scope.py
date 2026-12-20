@@ -6,10 +6,20 @@ import importlib.util
 import unittest
 from pathlib import Path
 
+from functools import lru_cache
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 WORKFLOW = ROOT / ".github" / "workflows" / "pool-build-path.yml"
+
+
+@lru_cache(maxsize=16)
+def _load_yaml(path: Path) -> dict:
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_SAFE_LOADER)
+
+
 FFI_ROOT = "cmux-tui/crates/cmux-app-ffi"
 
 
@@ -25,7 +35,7 @@ def load_rust_workspaces():
 
 class PoolBuildPathScopeTests(unittest.TestCase):
     def test_pull_request_paths_cover_cmux_app_ffi_reach_and_skip_unrelated_crates(self) -> None:
-        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        doc = _load_yaml(WORKFLOW)
         on_block = doc.get("on") or doc.get(True) or {}
         paths = set(on_block["pull_request"]["paths"])
         self.assertNotIn("cmux-tui/crates/**", paths, "keep pool-build-path.yml scoped to cmux-app-ffi's reach")
@@ -41,7 +51,7 @@ class PoolBuildPathScopeTests(unittest.TestCase):
             self.assertNotIn(unrelated, paths)
 
     def test_checkout_uses_sparse_checkout(self) -> None:
-        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        doc = _load_yaml(WORKFLOW)
         steps = doc["jobs"]["app-ffi"]["steps"]
         checkout = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@"))
         with_ = checkout.get("with") or {}
@@ -103,7 +113,7 @@ class PoolBuildPathScopeTests(unittest.TestCase):
                 self.assertFalse(step.pr_scope)
                 self.assertIn(step_name, ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
                 self.assertNotIn(step_name, ci_steps.nightly_gate_steps(table, [miss], ["linux"]))
-                wf = yaml.safe_load((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
+                wf = _load_yaml(ROOT / ".github" / "workflows" / wf_name)
                 on_block = wf.get("on") or wf.get(True) or {}
                 self.assertEqual(on_block["pull_request"].get("branches-ignore"), ["feat-cmux-next", "main"])
 

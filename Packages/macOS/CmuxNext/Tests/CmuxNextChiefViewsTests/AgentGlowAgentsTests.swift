@@ -18,7 +18,7 @@ import Testing
         let lanes = AgentLaneStore()
         lanes.lanes = ["a": Self.lane("a", peer: nil, state: .input), "b": Self.lane("b", peer: "my-vm", state: .working),
                        "c": Self.lane("c", peer: "huge-blue", state: .idle)]
-        let agents = BackdropAgentGlow.Agent.current(workspaces: [], machineName: { _ in nil }, localMachine: "this-mac", lanes: lanes)
+        let agents = BackdropAgentGlow.Agent.current(workspaces: [], localMachine: "this-mac", lanes: lanes)
         #expect(Set(agents) == [.init(machine: "this-mac", level: .needsYou), .init(machine: "my-vm", level: .working)])
     }
 
@@ -29,7 +29,7 @@ import Testing
         lanes.set("a", Self.lane("a", peer: nil, state: .working, step: "Reading"))
         let woke = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking {
-            _ = BackdropAgentGlow.Agent.current(workspaces: [], machineName: { _ in nil }, localMachine: "m", lanes: lanes)
+            _ = BackdropAgentGlow.Agent.current(workspaces: [], localMachine: "m", lanes: lanes)
         } onChange: { woke.withLock { $0 = true } }
         lanes.set("a", Self.lane("a", peer: nil, state: .working, step: "Editing"))
         #expect(!woke.withLock { $0 })

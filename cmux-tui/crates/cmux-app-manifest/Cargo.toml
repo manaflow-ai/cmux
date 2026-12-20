@@ -16,7 +16,7 @@ workspace = true
 cmux-embed.workspace = true
 # contributes.keybindings (src/keybindings.rs): each entry is read by keybindings.json's own
 # parser, and a command is checked against the action catalog.
-cmux-config.workspace = true
+cmux-config = { path = "../cmux-config", default-features = false, features = ["keybindings", "app-manifest-schema"] }
 cmux-action-catalog.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -22,8 +22,6 @@ mod pairing_cli;
 mod pairing_invite;
 #[path = "../pairing_unpair.rs"]
 mod pairing_unpair;
-#[path = "../pause_gate.rs"]
-mod pause_gate;
 #[path = "../remove_unit.rs"]
 mod remove_unit;
 #[path = "../seeded_secret.rs"]

@@ -1,6 +1,5 @@
 public import AppKit
 public import CmuxNextBrowserAutomation
-import CmuxNextDaemonService
 public import CmuxNextDesign
 public import CmuxNextHistory
 public import CmuxNextPages
@@ -30,7 +29,7 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
     public static let prefix = "cmux.history.cookie_backups."
     /// The History page's mutations that need the person's gesture (cmux-tui/spec/page-router.json `history.gesture`).
     public static let gestureOperations: Set<String> = ["cmux.history.entries.remove", "cmux.history.site.remove", "cmux.history.clear"]
-    private let backups: () -> CookieBackups?
+    private let backups: () -> CookieBackups?, personOnlyMessage: () -> String
     /// The daemon relay for the rest of `cmux.history.`; none answers `unknown_op`.
     public var relay: (any PageProvider)?
     /// The app's History owner for the list, remove and clear (HistoryService, as the native page); nil relays them.
@@ -46,8 +45,8 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
         await CmuxDialogCenter.shared.present(spec, in: window.map { .window($0) } ?? .app).button == "confirm"
     }
 
-    public init(backups: @escaping () -> CookieBackups?) {
-        self.backups = backups
+    public init(personOnlyMessage: @escaping () -> String = { "Only you can start this, with a click or key in the page." }, backups: @escaping () -> CookieBackups?) {
+        (self.personOnlyMessage, self.backups) = (personOnlyMessage, backups)
     }
 
     public func call(_ op: String, params: CmuxNextSettings.JSONValue, context: PageCallContext) async throws -> CmuxNextSettings.JSONValue {
@@ -88,7 +87,7 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
     /// A mutation runs only on the person's own key or pointer event, one per event.
     private func spendGesture(_ context: PageCallContext) throws {
         guard context.userGesture, let event = context.gestureEvent, event != spentGesture else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage)
+            throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
         }
         spentGesture = event
     }
