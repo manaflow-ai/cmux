@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import plistlib
 import re
 import sys
@@ -89,6 +90,13 @@ USAGE_APIS: dict[str, str | tuple[str, ...]] = {
 USAGE_SELECTORS: dict[str, str] = {
     "requestRecordPermission": "NSMicrophoneUsageDescription",
 }
+_ALL_USAGE_NAMES = (*USAGE_APIS, *USAGE_SELECTORS)
+_USAGE_API_RE = re.compile(r"\b(?:" + "|".join(re.escape(api) for api in _ALL_USAGE_NAMES) + r")\b")
+_USAGE_API_B_RE = re.compile(
+    rb"\b(?:" + b"|".join(re.escape(api).encode("ascii") for api in _ALL_USAGE_NAMES) + rb")\b"
+)
+_APP_INTENTS_IMPORT_RE = re.compile(r"^\s*(public |internal |@preconcurrency )*import AppIntents\b", re.MULTILINE)
+_PHRASES_RE = re.compile(r"phrases:\s*\[(.*?)\]", re.DOTALL)
 
 BACKGROUND_MODES = {
     "audio", "location", "voip", "fetch", "remote-notification", "processing", "external-accessory",
@@ -331,41 +339,76 @@ def private_framework_lines(text: str) -> list[int]:
     return found
 
 
-def check_private_framework_paths(root: Path, findings: Findings) -> None:
+def _walk_files(root: Path, base: str, suffix: str, skip_dirs: set[str]) -> list[Path]:
+    base_dir = root / base
+    if not base_dir.is_dir():
+        return []
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(base_dir):
+        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+        for filename in filenames:
+            if filename.endswith(suffix):
+                found.append(Path(dirpath, filename))
+    found.sort()
+    return found
+
+
+def check_private_framework_paths(
+    root: Path,
+    findings: Findings,
+    *,
+    _raw_cache: dict[Path, bytes] | None = None,
+) -> None:
     for base in SHIPPED_SWIFT_ROOTS:
-        for path in sorted((root / base).rglob("*.swift")):
+        for path in _walk_files(root, base, ".swift", NOT_SHIPPED_PARTS):
             if NOT_SHIPPED_PARTS & set(path.relative_to(root).parts):
                 continue
-            for number in private_framework_lines(path.read_text(encoding="utf-8", errors="replace")):
+            if _raw_cache is not None and path in _raw_cache:
+                raw = _raw_cache[path]
+            else:
+                raw = path.read_bytes()
+                if _raw_cache is not None:
+                    _raw_cache[path] = raw
+            if b"PrivateFrameworks/" not in raw and b"/*" not in raw:
+                continue
+            for number in private_framework_lines(raw.decode("utf-8", errors="replace")):
                 findings.add(f"{path.relative_to(root).as_posix()}:{number}", "2.5.1-private-framework",
                              "names a /System/Library/PrivateFrameworks/ path outside #if !CMUX_MOBILE_PRODUCTION; "
                              "every cmux INTERNAL and App Store build would fail the built-app check")
 
 
 def check_source(root: Path, findings: Findings) -> None:
-    check_private_framework_paths(root, findings)
+    raw_cache: dict[Path, bytes] = {}
+    check_private_framework_paths(root, findings, _raw_cache=raw_cache)
     app_root = root / "cmux-next-ios"
-    swift_files = sorted(p for p in app_root.rglob("*.swift") if ".build" not in p.parts and "verify" not in p.parts)
+    skip_app_dirs = {".build", "verify"}
+    swift_files = _walk_files(root, "cmux-next-ios", ".swift", skip_app_dirs)
     intent_keys: set[str] = set()
     used_apis: set[str] = set()
     for path in swift_files:
-        text = path.read_text(encoding="utf-8", errors="replace")
-        rel = path.relative_to(root).as_posix()
-        code = shipped_swift(text)
-        used_apis |= {api for api in (*USAGE_APIS, *USAGE_SELECTORS) if re.search(rf"\b{api}\b", code)}
-        if not re.search(r"^\s*(public |internal |@preconcurrency )*import AppIntents\b", text, re.MULTILINE):
+        raw = raw_cache.get(path)
+        if raw is None:
+            raw = path.read_bytes()
+        need_apis = b"/*" in raw or _USAGE_API_B_RE.search(raw) is not None
+        need_intents = b"AppIntents" in raw
+        if not need_apis and not need_intents:
             continue
+        text = raw.decode("utf-8", errors="replace")
+        if need_apis:
+            code = shipped_swift(text)
+            used_apis.update(_USAGE_API_RE.findall(code))
+        if not need_intents or not _APP_INTENTS_IMPORT_RE.search(text):
+            continue
+        rel = path.relative_to(root).as_posix()
         for literal in swift_literals(text):
             # `\(.applicationName)` is how Swift spells the phrase placeholder.
             findings.intent_text(rel, literal.replace("\\(.applicationName)", PHRASE_APP_NAME))
             intent_keys.add(literal)
-        for phrases in re.findall(r"phrases:\s*\[(.*?)\]", SWIFT_COMMENT.sub("", text), re.DOTALL):
+        for phrases in _PHRASES_RE.findall(SWIFT_COMMENT.sub("", text)):
             for phrase in swift_literals(phrases):
                 if "\\(.applicationName)" not in phrase:
                     findings.add(rel, "90626-phrase-app-name", f"phrase \"{phrase}\" lacks the app name")
-    for catalog_path in sorted(app_root.rglob("*.xcstrings")):
-        if ".build" in catalog_path.parts or "verify" in catalog_path.parts:
-            continue
+    for catalog_path in _walk_files(root, "cmux-next-ios", ".xcstrings", skip_app_dirs):
         rel = catalog_path.relative_to(root).as_posix()
         try:
             catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
