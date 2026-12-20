@@ -310,7 +310,7 @@ final class AppServices {
     private(set) lazy var screenshotsPage = ScreenshotsPageService(services: self)
     private(set) lazy var remoteViewPages = RemoteViewPageService()
     /// Mac Screen: paired Macs' screens and Share This Mac.
-    private(set) lazy var macScreenPages = AppServices.makeMacScreenPages(self)
+    private(set) lazy var macScreenPages = MacScreenPageService.makePages(self)
     /// Mac Screen page tabs (`InternalPageID.macScreen`).
     private(set) lazy var macScreenTabs = MacScreenPageService(services: self)
     /// The device hub (built in; `deviceHub.url` overrides it in DEV builds): the user's devices for Mac Screen and Settings > Devices.

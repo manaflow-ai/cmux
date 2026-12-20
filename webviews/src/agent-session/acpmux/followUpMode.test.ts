@@ -11,6 +11,7 @@ import {
   type SendKey,
   steersBeforeSummary,
   commandReturnSteers,
+  hasStreamingReply,
 } from "./followUpMode";
 
 type Situation = { working: boolean; agentSteers: boolean; queueing: boolean };
@@ -161,4 +162,46 @@ test("queuedAhead holds Return FIFO behind an existing queued prompt while keepi
     queuedAhead: true,
   };
   expect(followUpSteers("return", "steer", handover)).toBe(false);
+});
+
+test("hasStreamingReply detects active main-turn streaming text and ignores idle/background/empty rows", () => {
+  expect(hasStreamingReply([])).toBe(false);
+  expect(hasStreamingReply([{ kind: "assistant", streaming: false, text: "Finished." }])).toBe(false);
+  expect(hasStreamingReply([{ kind: "assistant", streaming: true, text: "   " }])).toBe(false);
+  expect(hasStreamingReply([{ kind: "assistant", streaming: true, inBackground: "sub", text: "Subagent reply" }])).toBe(
+    false,
+  );
+  expect(
+    hasStreamingReply([
+      { kind: "user", text: "Check freeze" },
+      { kind: "assistant", streaming: true, text: "Froze immediately on exit with **0 µs guest CPU over" },
+    ]),
+  ).toBe(true);
+});
+
+test("streamingReply holds Return for after the turn so streaming text is never interrupted", () => {
+  const streaming: FollowUpFacts = {
+    returnSteers: true,
+    steersAlways: false,
+    steersUnseen: false,
+    streamingReply: true,
+  };
+  expect(returnQueues("steer", streaming)).toBe(true);
+  expect(followUpSteers("return", "steer", streaming)).toBe(false);
+  expect(followUpSteers("commandReturn", "steer", streaming)).toBe(false);
+  expect(returnQueues("queue", streaming)).toBe(true);
+  expect(followUpSteers("return", "queue", streaming)).toBe(false);
+  expect(followUpSteers("commandReturn", "queue", streaming)).toBe(true);
+  // Queueing off still steers on every key.
+  const off: FollowUpFacts = { ...streaming, steersAlways: true };
+  expect(returnQueues("steer", off)).toBe(false);
+  expect(followUpSteers("return", "steer", off)).toBe(true);
+  // Annotation send with empty composer draft while streaming still queues.
+  const emptyDraftStreaming: FollowUpFacts = {
+    returnSteers: false,
+    steersAlways: false,
+    steersUnseen: false,
+    streamingReply: true,
+  };
+  expect(followUpSteers("return", "steer", emptyDraftStreaming)).toBe(false);
 });

@@ -276,17 +276,17 @@ impl Hub {
         {
             return Err(super::turn_cap::steer_unavailable(capped));
         }
-        let steer_now = steer
-            && !trigger_held
-            && session.steering.load(Ordering::SeqCst)
-            && running.is_some()
-            && !capped
-            && !notice_held
-            && !rate_held
-            && !review_held
-            && !prompt_held
-            && !codex_held
-            && !persons_held;
+        let held_back = trigger_held
+            || capped
+            || notice_held
+            || rate_held
+            || review_held
+            || prompt_held
+            || codex_held
+            || persons_held
+            || Hub::agy_reply_streaming_held(session, opts.send_now, opts.steer_only);
+        let steer_now =
+            steer && running.is_some() && session.steering.load(Ordering::SeqCst) && !held_back;
         if steer && opts.steer_only && !steer_now {
             if review_held && running.is_some() {
                 return Err(super::inbox::review_box_steer_refused());

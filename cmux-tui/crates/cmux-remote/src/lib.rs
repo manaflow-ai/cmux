@@ -17,7 +17,7 @@ pub mod identity;
 pub mod link;
 #[cfg(feature = "workspace")]
 pub mod link_ports;
-#[cfg(all(test, unix))]
+#[cfg(all(test, unix, feature = "ssh-artifacts"))]
 mod lock_keeper_tests;
 pub mod network_watch;
 mod route_source;
@@ -33,6 +33,7 @@ pub mod observability;
 mod owner_lock;
 mod per_lane;
 pub mod phase_timing;
+#[cfg(feature = "direct-ws-server")]
 mod port_holder;
 pub mod provider;
 pub mod resume_hold;
@@ -93,5 +94,23 @@ mod feature_gate_tests {
     fn ssh_artifacts_feature_reexports_capabilities() {
         assert!(!crate::SSH_PAYLOAD_DOWNLOAD_CAPABILITY.is_empty());
         assert!(!crate::SSH_PAYLOAD_MACOS_FROM_CLIENT_CAPABILITY.is_empty());
+    }
+
+    #[test]
+    fn direct_ws_options_available_without_direct_ws_server_feature() {
+        let opts = crate::daemon::DirectWebSocketOptions::new(false, true);
+        assert!(!opts.allow_insecure_non_loopback);
+        assert!(opts.trusted_carrier);
+    }
+
+    #[cfg(feature = "direct-ws-server")]
+    #[test]
+    fn direct_ws_server_feature_exposes_listener_api() {
+        let _fn_ptr: fn(
+            std::sync::Arc<crate::daemon::RemoteDaemon>,
+            std::net::SocketAddr,
+            usize,
+            bool,
+        ) -> _ = crate::daemon::serve_direct_websocket;
     }
 }

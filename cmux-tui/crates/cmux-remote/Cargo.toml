@@ -11,13 +11,17 @@ description = "Authenticated remote daemon, transports, and workspace services f
 workspace = true
 
 [features]
-default = ["wireguard-transport", "workspace", "ssh-artifacts"]
+default = ["wireguard-transport", "direct-ws-server", "workspace", "ssh-artifacts"]
 iroh-transport = ["dep:iroh"]
 # Dial `ws://` routes through an in-process WireGuard tunnel (cmux-wg) when
 # the target sits inside the tunnel's routes.
 wireguard-transport = ["dep:cmux-wg", "dep:cmux-json"]
+# Direct HTTP/WebSocket listener (`serve_direct_websocket*`, `AxumWebSocketLink`) via `axum`.
+# Client-only callers (`acpmux --features hub-carrier`, `cmux-terminal-client`) do not need it.
+direct-ws-server = ["dep:axum"]
 # Remote workspace services (filesystem, git, PTY processes, HTTP server, link port forwards).
 workspace = [
+    "direct-ws-server",
     "dep:cmux-pty",
     "dep:diffy",
     "dep:ghostty-vt",
@@ -39,7 +43,7 @@ cmux-deadline = { workspace = true, features = ["tokio"] }
 cmux-process.workspace = true
 cmux-scope.workspace = true
 async-trait.workspace = true
-axum.workspace = true
+axum = { workspace = true, optional = true }
 base64.workspace = true
 bytes.workspace = true
 cmux-pty = { workspace = true, optional = true }
@@ -55,7 +59,7 @@ cmux-signed-envelope = { workspace = true, optional = true }
 cmux-tailnet-local.workspace = true
 # The terminal host's wire and keepalive, and accept backoff, without cmux-tui-core: a
 # cmux-tui-core edit then rebuilds neither this crate nor acpmux (its hub carrier uses it).
-cmux-terminal-host-protocol.workspace = true
+cmux-terminal-host-protocol = { path = "../cmux-terminal-host-protocol", default-features = false }
 cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
 cmux-unix-socket.workspace = true
 cmux-wg = { workspace = true, optional = true }
