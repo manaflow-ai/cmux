@@ -86,37 +86,6 @@ public struct HomeMirror: Hashable, Sendable {
     public mutating func seed(_ snapshot: HomeCacheSnapshot) {
         guard conversations.isEmpty, windows.isEmpty else { return }
         me = snapshot.me
-        for summary in snapshot.conversations {
-            let stream = HomeStream.conversation(summary.id)
-            next[summary.id] = mergedSummary(summary, fromInbox: true)
-            if windows[summary.id] != nil {
-                // A loaded window moves only with its own events and pages.
-                if summary.rev > revision(of: stream) {
-                    stale.insert(stream)
-                    refetch.append(stream)
-                }
-            } else {
-                revisions[stream] = max(revisions[stream] ?? 0, summary.rev)
-            }
-        }
-        // Assigned only when they differ: each assignment moves `cacheChanges`, and an inbox
-        // refetch that brings the same inbox is no new information for the client cache.
-        if conversations != next { conversations = next }
-        if windows.keys.contains(where: { next[$0] == nil }) { windows = windows.filter { next[$0.key] != nil } }
-        keptOrder.removeAll { next[$0] == nil }
-        if kept.keys.contains(where: { next[$0] == nil }) { kept = kept.filter { next[$0.key] != nil } }
-        revisions[.inbox] = snapshot.rev
-        stale.remove(.inbox)
-        return refetch
-    }
-
-    /// Seeds an empty mirror from the client's cache before the owner
-    /// answers. The inbox and every seeded window are stale with no
-    /// revision: nothing settles against them, the first connection fetches
-    /// them, and the owner's answer replaces them.
-    public mutating func seed(_ snapshot: HomeCacheSnapshot) {
-        guard conversations.isEmpty, windows.isEmpty else { return }
-        me = snapshot.me
         for summary in snapshot.conversations { conversations[summary.id] = summary }
         for (id, messages) in snapshot.windows where conversations[id] != nil && !messages.isEmpty {
             windows[id] = TranscriptWindow(messages: messages)
