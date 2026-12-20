@@ -194,8 +194,10 @@ fn who_filters_the_same_roster_for_text_and_json() -> Result<()> {
 fn who_never_reports_no_failures_when_the_daemon_lacks_turn_status() -> Result<()> {
     let cli = Cli::try_parse_from(["cmux", "who", "--failed"])?;
     let Some(Command::Who(args)) = cli.command else { bail!("expected who") };
-    let mut answer = json!({"sessions": [{"session":"s", "state":"live", "harness":"gemini"}]});
-    assert!(args.filter(&mut answer).is_err());
+    for state in ["live", "idle"] {
+        let mut answer = json!({"sessions": [{"session":"s", "state":state, "harness":"gemini"}]});
+        assert!(args.filter(&mut answer).is_err());
+    }
     let mut healthy = json!({"sessions": [{"session":"s", "state":"live", "lane_state":"done"}]});
     args.filter(&mut healthy)?;
     assert_eq!(healthy["sessions"], json!([]));

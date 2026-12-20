@@ -43,7 +43,7 @@ impl WhoArgs {
             return Ok(());
         };
         if (self.model.is_some() || self.failed)
-            && rows.iter().any(|r| field(r, "state") == Some("live"))
+            && rows.iter().any(|r| matches!(field(r, "state"), Some("live" | "idle")))
             && !rows
                 .iter()
                 .any(|r| field(r, "status").is_some() || field(r, "lane_state").is_some())
