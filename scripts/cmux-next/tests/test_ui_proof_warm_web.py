@@ -3,6 +3,7 @@
 capture assembly, ui_proof_verdict-compatible record generation, and workflow wiring."""
 from __future__ import annotations
 
+import concurrent.futures
 import importlib.util
 import json
 import os
@@ -29,6 +30,15 @@ import proof_record  # noqa: E402
 import ui_proof_suites as ups  # noqa: E402
 import ui_proof_verdict  # noqa: E402
 import ui_proof_warm_web as uww  # noqa: E402
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
 
 
 def _load_hot_verify_ci():
@@ -315,18 +325,54 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.suites = ups.load_suites()
         cls.hv_ci = _load_hot_verify_ci()
+        # Pre-create shared read-only fake executables on the main thread before ThreadPoolExecutor (ETXTBSY-safe).
+        cls._shared_dir = Path(tempfile.mkdtemp(prefix="warm-web-shared-"))
+        cls.addClassCleanup(shutil.rmtree, cls._shared_dir, True)
+        cls._fake_daemon = cls._shared_dir / "fake_daemon.py"
+        cls._fake_daemon.write_text(FAKE_DAEMON_CODE, encoding="utf-8")
+        cls._fake_daemon.chmod(0o755)
+        cls._fake_bin = cls._shared_dir / "fake-bin"
+        cls._fake_bin.mkdir()
+        fake_ffmpeg = cls._fake_bin / "ffmpeg"
+        fake_ffmpeg.write_text(FAKE_FFMPEG_CODE, encoding="utf-8")
+        fake_ffmpeg.chmod(0o755)
+        cls._has_ffmpeg = bool(shutil.which("ffmpeg"))
+        cls._plan_json = json.dumps(
+            ups.plan_suites(
+                cls.suites,
+                ["webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimapRail.tsx"],
+                pr_title="feat(webviews): improve thread minimap rail",
+            )
+        )
+        specs = (
+            ("changed", "changed", False),
+            ("unchanged", "unchanged", False),
+            ("violation", "violation", False),
+            ("slow_frames", "slow_frames", False),
+            ("vite_error", "vite_error", False),
+            ("fake_ffmpeg", "changed", True),
+        )
+        workers = min(_usable_cpus(), len(specs), 6)
+        if workers >= 2:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                cls._captures = dict(pool.map(cls._run_capture_spec, specs))
+        else:
+            cls._captures = dict(cls._run_capture_spec(s) for s in specs)
 
-    def _run_fake_capture(
-        self, root_dir: Path, *, mode: str = "changed", force_fake_ffmpeg: bool = False
+    @classmethod
+    def _run_capture_spec(cls, spec: tuple[str, str, bool]):
+        key, mode, force_fake_ffmpeg = spec
+        root_dir = cls._shared_dir / f"case-{key}"
+        root_dir.mkdir(parents=True, exist_ok=True)
+        return key, (root_dir, *cls._run_fake_capture_in(root_dir, mode=mode, force_fake_ffmpeg=force_fake_ffmpeg))
+
+    @classmethod
+    def _run_fake_capture_in(
+        cls, root_dir: Path, *, mode: str = "changed", force_fake_ffmpeg: bool = False
     ) -> tuple[int, Path, Path, Path, str]:
-        fake_daemon = root_dir / "fake_daemon.py"
-        fake_daemon.write_text(FAKE_DAEMON_CODE, encoding="utf-8")
-        fake_daemon.chmod(0o755)
-
         files = ["webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimapRail.tsx"]
-        plan = ups.plan_suites(self.suites, files, pr_title="feat(webviews): improve thread minimap rail")
         plan_path = root_dir / "plan.json"
-        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        plan_path.write_text(cls._plan_json, encoding="utf-8")
         changed_path = root_dir / "changed.txt"
         changed_path.write_text("\n".join(files) + "\n", encoding="utf-8")
 
@@ -337,13 +383,8 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
         base_sha = "b" * 40
 
         env = {**os.environ, "FAKE_DAEMON_MODE": mode}
-        if force_fake_ffmpeg or not shutil.which("ffmpeg"):
-            fake_bin = root_dir / "fake-bin"
-            fake_bin.mkdir(parents=True, exist_ok=True)
-            fake_ffmpeg = fake_bin / "ffmpeg"
-            fake_ffmpeg.write_text(FAKE_FFMPEG_CODE, encoding="utf-8")
-            fake_ffmpeg.chmod(0o755)
-            env["PATH"] = f"{fake_bin}{os.pathsep}{env.get('PATH', '')}"
+        if force_fake_ffmpeg or not cls._has_ffmpeg:
+            env["PATH"] = f"{cls._fake_bin}{os.pathsep}{env.get('PATH', '')}"
         done = subprocess.run(
             [
                 sys.executable,
@@ -373,7 +414,7 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
                 "--base-vite-url",
                 "http://127.0.0.1:4210",
                 "--daemon-script",
-                str(fake_daemon),
+                str(cls._fake_daemon),
                 "--bun",
                 sys.executable,
                 "--no-codegen",
@@ -383,9 +424,18 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
+            timeout=60,
         )
         diag = f"stdout={done.stdout.strip()!r} stderr={done.stderr.strip()!r}"
         return done.returncode, out_dir, ui_proof_dir, out_tar, diag
+
+    def _run_fake_capture(
+        self, root_dir: Path, *, mode: str = "changed", force_fake_ffmpeg: bool = False
+    ) -> tuple[int, Path, Path, Path, str]:
+        key = "fake_ffmpeg" if (force_fake_ffmpeg and mode == "changed") else mode
+        if key in self._captures and (not force_fake_ffmpeg or key == "fake_ffmpeg"):
+            return self._captures[key][1:]
+        return self._run_fake_capture_in(root_dir, mode=mode, force_fake_ffmpeg=force_fake_ffmpeg)
 
     def test_end_to_end_passing_proof_record_and_comment(self) -> None:
         head_sha = "a" * 40
@@ -528,7 +578,7 @@ class TestHotVerifyWarmWebWorkflow(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.raw = WORKFLOW.read_text(encoding="utf-8")
-        cls.doc = yaml.safe_load(cls.raw)
+        cls.doc = yaml.load(cls.raw, Loader=_YAML_SAFE_LOADER)
         cls.jobs = cls.doc["jobs"]
 
     def test_workflow_inputs_and_routing_contract(self) -> None:
@@ -570,14 +620,27 @@ class TestHotVerifyWarmWebWorkflow(unittest.TestCase):
         if not shutil.which("bash"):
             self.skipTest("bash not installed")
         expr_re = re.compile(r"\$\{\{.*?\}\}", re.S)
+        items = []
         for job_name in ("plan", "target", "capture-web-daemon", "publish"):
             for step in self.jobs[job_name]["steps"]:
                 script = step.get("run")
                 if not isinstance(script, str) or not script.strip():
                     continue
-                sanitized = expr_re.sub("PLACEHOLDER", script)
-                done = subprocess.run(["bash", "-n"], input=sanitized, text=True, capture_output=True, check=False)
-                self.assertEqual(done.returncode, 0, f"{job_name}/{step.get('name')} bash -n failed: {done.stderr}")
+                items.append((f"{job_name}/{step.get('name')}", expr_re.sub("PLACEHOLDER", script)))
+
+        def _check_one(item):
+            label, sanitized = item
+            done = subprocess.run(["bash", "-n"], input=sanitized, text=True, capture_output=True, check=False, timeout=60)
+            return label, done
+
+        workers = min(_usable_cpus(), len(items), 8)
+        if workers >= 2:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(_check_one, items))
+        else:
+            results = [_check_one(item) for item in items]
+        for label, done in results:
+            self.assertEqual(done.returncode, 0, f"{label} bash -n failed: {done.stderr}")
 
 
 if __name__ == "__main__":
