@@ -21,8 +21,8 @@
 //! by git reading the user's and system's config but not the repository's,
 //! and only over the file, git, http, https and ssh transports.
 
+use cmux_process::{Command, Output, Stdio};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 use std::time::Instant;
 
 /// A worktree [`make_worktree`] made.
@@ -84,20 +84,13 @@ impl<'a> From<&'a PathBuf> for Dir<'a> {
 /// Git that runs nothing from the repository at `dir`: no hooks, fsmonitor,
 /// submodule recursion, credential helper, system config, network transport
 /// or lazy fetch of a partial clone.
-fn hardened(dir: Dir<'_>) -> Command {
+fn hardened(dir: Dir<'_>) -> Result<Command, String> {
     let mut cmd = Command::new("git");
     #[cfg(unix)]
     if let Some(held) = dir.held {
-        use std::os::fd::AsRawFd;
-        use std::os::unix::process::CommandExt;
-        let fd = held.as_raw_fd();
-        // SAFETY: runs in the child between fork and exec, after any `current_dir`; fchdir(2)
-        // is async-signal-safe and allocates nothing. `held` outlives the spawn (borrowed).
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::fchdir(fd) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
-            });
-        }
+        use std::os::fd::AsFd;
+        cmd.current_dir_fd(held.as_fd())
+            .map_err(|e| format!("pin git directory {}: {e}", dir.path.display()))?;
     }
     #[cfg(unix)]
     let at = if dir.held.is_some() { Path::new(".") } else { dir.path };
@@ -115,7 +108,7 @@ fn hardened(dir: Dir<'_>) -> Command {
         .env("GIT_SSH_COMMAND", "false")
         .env("GIT_LFS_SKIP_SMUDGE", "1")
         .env("LC_ALL", "C");
-    cmd
+    Ok(cmd)
 }
 
 fn run(cmd: Command, args: &[&str]) -> Result<String, String> {
@@ -134,7 +127,7 @@ fn run_by(mut cmd: Command, args: &[&str], by: Option<Instant>) -> Result<String
 }
 
 fn git<'a>(dir: impl Into<Dir<'a>>, args: &[&str]) -> Result<String, String> {
-    run(hardened(dir.into()), args)
+    run(hardened(dir.into())?, args)
 }
 
 /// [`git`] for a command that changes the repository's shared state: its `.git/config` (a
@@ -207,7 +200,7 @@ fn repo_lock(repository: &Path) -> Lock {
 
 /// Git that runs nothing from the repository at `dir` ([`hardened`]), ended at `by`.
 pub(crate) fn git_by(dir: &Path, args: &[&str], by: Instant) -> Result<String, String> {
-    run_by(hardened(dir.into()), args, Some(by))
+    run_by(hardened(dir.into())?, args, Some(by))
 }
 
 /// [`git_by`] for a command that changes the repository's worktree list (`worktree add`,
@@ -231,7 +224,7 @@ fn output_by(
     }
     #[cfg(unix)]
     if by.is_some() {
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        cmd.process_group(0);
     }
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -264,7 +257,7 @@ fn output_by(
         });
     }
     drop(tx);
-    let stop = |child: &mut std::process::Child| {
+    let stop = |child: &mut cmux_process::Child| {
         #[cfg(unix)]
         unsafe {
             libc::killpg(child.id() as i32, libc::SIGKILL);
@@ -272,10 +265,7 @@ fn output_by(
         let _ = child.kill();
         let _ = child.wait();
     };
-    let status = match wait_timeout::ChildExt::wait_timeout(
-        &mut child,
-        by.saturating_duration_since(Instant::now()),
-    ) {
+    let status = match child.wait_timeout(by.saturating_duration_since(Instant::now())) {
         Ok(Some(status)) => status,
         result => {
             stop(&mut child);
@@ -392,16 +382,16 @@ fn check_out_without_config(
         let work_tree = if root.held.is_some() { Path::new(".") } else { root.path };
         #[cfg(not(unix))]
         let work_tree = root.path;
-        let isolated = || {
-            let mut cmd = hardened(root);
+        let isolated = || -> Result<Command, String> {
+            let mut cmd = hardened(root)?;
             cmd.env("GIT_DIR", &scratch)
                 .env("GIT_WORK_TREE", work_tree)
                 .env("GIT_INDEX_FILE", scratch.join("index"))
                 .env("GIT_CONFIG_GLOBAL", "/dev/null");
-            cmd
+            Ok(cmd)
         };
-        run_by(isolated(), &["read-tree", commit], by)?;
-        run_by(isolated(), &["checkout-index", "--all", "--force"], by)?;
+        run_by(isolated()?, &["read-tree", commit], by)?;
+        run_by(isolated()?, &["checkout-index", "--all", "--force"], by)?;
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&scratch);
@@ -428,7 +418,7 @@ pub(crate) fn numstat_without_config(
     from: &str,
     by: Instant,
 ) -> Result<String, String> {
-    let at = |args: &[&str]| run_by(hardened(root.into()), args, Some(by));
+    let at = |args: &[&str]| run_by(hardened(root.into())?, args, Some(by));
     let absolute = |p: String| {
         let p = PathBuf::from(p);
         if p.is_absolute() { p } else { root.join(p) }
@@ -455,24 +445,29 @@ pub(crate) fn numstat_without_config(
         crate::home_fs::write(info.join("alternates"), format!("{}\n", objects.display()))
             .map_err(|e| e.to_string())?;
         let scratch_index = scratch.join("index");
-        let isolated = || {
-            let mut cmd = hardened(root.into());
+        let isolated = || -> Result<Command, String> {
+            let mut cmd = hardened(root.into())?;
             cmd.env("GIT_DIR", &scratch)
                 .env("GIT_WORK_TREE", root)
                 .env("GIT_INDEX_FILE", &scratch_index)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null");
-            cmd
+            Ok(cmd)
         };
         // The worktree's index spares hashing every file again (its stat data); one this git
         // cannot use alone (a split index) is replaced by `from`'s tree.
         let copied = crate::home_fs::copy(&index, &scratch_index).is_ok();
-        let staged = copied && run_by(isolated(), &["add", "-A"], Some(by)).is_ok();
+        let staged =
+            copied && isolated().and_then(|cmd| run_by(cmd, &["add", "-A"], Some(by))).is_ok();
         if !staged {
             let _ = std::fs::remove_file(&scratch_index);
-            run_by(isolated(), &["read-tree", from], Some(by))?;
-            run_by(isolated(), &["add", "-A"], Some(by))?;
+            run_by(isolated()?, &["read-tree", from], Some(by))?;
+            run_by(isolated()?, &["add", "-A"], Some(by))?;
         }
-        run_by(isolated(), &["diff", "--cached", "--numstat", "--no-renames", from, "--"], Some(by))
+        run_by(
+            isolated()?,
+            &["diff", "--cached", "--numstat", "--no-renames", from, "--"],
+            Some(by),
+        )
     })();
     let _ = std::fs::remove_dir_all(&scratch);
     result
@@ -486,7 +481,7 @@ fn missing_objects(
     commit: &str,
     by: Option<Instant>,
 ) -> Result<Vec<String>, String> {
-    let mut cmd = hardened(root);
+    let mut cmd = hardened(root)?;
     cmd.env("GIT_DIR", scratch).env("GIT_CONFIG_GLOBAL", "/dev/null");
     let tree = format!("{commit}^{{tree}}");
     let listed =
@@ -497,7 +492,7 @@ fn missing_objects(
 /// The URL of the promisor remote of the partial clone whose worktree
 /// `root` is, as its config names it (read, never run).
 fn promisor_url(root: Dir<'_>, by: Option<Instant>) -> Option<String> {
-    let git = |dir: Dir<'_>, args: &[&str]| run_by(hardened(dir), args, by);
+    let git = |dir: Dir<'_>, args: &[&str]| run_by(hardened(dir)?, args, by);
     let listed =
         git(root, &["config", "--get-regexp", r"^remote\..*\.promisor$"]).unwrap_or_default();
     let named = listed.lines().find_map(|l| {

@@ -59,7 +59,7 @@ pub(crate) struct Started {
     control: OwnedFd,
     spool: Spool,
     reader: OwnedFd,
-    child: std::process::Child,
+    child: cmux_process::Child,
     record: Record,
     /// The gate's write end (`Spec::gate`): one byte lets the command run, closing it ends the
     /// task before it ran anything.
@@ -98,7 +98,7 @@ fn set_nonblocking(fd: &impl AsRawFd) -> std::io::Result<()> {
 /// `spec.gate`) and write its record: `bg_run`'s start, step for step. A start that fails leaves
 /// nothing behind but the lock it held.
 pub(crate) fn start(spec: Spec, mark: String) -> anyhow::Result<Started> {
-    use std::os::unix::process::CommandExt;
+    use std::os::fd::AsFd;
     let (dir, id) = (spec.dir.clone(), spec.id.clone());
     let lock = crate::home_fs::create_file(bg_run::lock_path(&dir, &id))?;
     let lock = match FileLock::try_take(lock, Kind::Exclusive) {
@@ -128,14 +128,14 @@ pub(crate) fn start(spec: Spec, mark: String) -> anyhow::Result<Started> {
         let gate = if spec.gate { Some(std::io::pipe()?) } else { None };
         let mut cmd = match &gate {
             None => {
-                let mut cmd = std::process::Command::new(shell);
+                let mut cmd = cmux_process::Command::new(shell);
                 cmd.arg("-c").arg(&spec.command);
                 cmd
             }
             // The gate's shell waits for its byte on fd 3, then becomes the task's shell (same
             // pid, so the record's pid and the group are the task's from the start).
             Some(_) => {
-                let mut cmd = std::process::Command::new("/bin/sh");
+                let mut cmd = cmux_process::Command::new("/bin/sh");
                 cmd.arg("-c")
                     .arg(format!(
                         "IFS= read -r _g <&3; [ $? -le 1 ] && [ -n \"$_g\" ] || exit {GATE_CLOSED}; \
@@ -150,31 +150,16 @@ pub(crate) fn start(spec: Spec, mark: String) -> anyhow::Result<Started> {
         // it, plus the task's mark.
         cmd.current_dir(&spec.cwd).env_clear().envs(&spec.env);
         cmd.env(TASK_MARK, &mark);
-        cmd.stdin(std::process::Stdio::null()).stdout(writer.try_clone()?).stderr(writer);
-        let gate_fd = gate.as_ref().map(|(r, _)| r.as_raw_fd());
-        // SAFETY: setsid, signal, sigprocmask, dup2 and fcntl are async-signal-safe. The task
-        // leads its own session and group, with SIGPIPE and SIGHUP at their defaults and no
-        // signal blocked; a gate's read end lands on fd 3, open across the exec.
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::setsid() < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-                libc::signal(libc::SIGHUP, libc::SIG_DFL);
-                let empty: libc::sigset_t = std::mem::zeroed();
-                libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut());
-                if let Some(fd) = gate_fd {
-                    if fd == 3 {
-                        libc::fcntl(3, libc::F_SETFD, 0);
-                    } else if libc::dup2(fd, 3) < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                }
-                Ok(())
-            });
+        cmd.stdin(cmux_process::Stdio::null())
+            .stdout(cmux_process::Stdio::from(OwnedFd::from(writer.try_clone()?)))
+            .stderr(cmux_process::Stdio::from(OwnedFd::from(writer)))
+            .new_session()
+            .reset_signals();
+        if let Some((ref read, _)) = gate {
+            cmd.inherit_fd(read.as_fd(), 3)?;
         }
-        let child = cmd.spawn()?;
+        let mut child = cmd.spawn()?;
+        child.detach("bg task outlives supervisor handle");
         let gate = gate.map(|(_read, write)| OwnedFd::from(write));
         let pid = child.id();
         let record = Record {
@@ -680,26 +665,18 @@ static LAUNCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Start a supervisor on `socket` and wait for its `ready`.
 async fn launch(runner: &crate::self_command::SelfCommand, socket: &Path) -> anyhow::Result<()> {
     use tokio::io::AsyncBufReadExt;
-    let mut cmd = tokio::process::Command::from(
-        runner.command(&[std::ffi::OsStr::new(SUPERVISE_ARG), socket.as_os_str()]),
-    );
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(false);
-    // SAFETY: setsid is async-signal-safe. The supervisor leads its own session, so it outlives
-    // the daemon and is in no harness's group.
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("start the task supervisor ({})", runner.program().display()))?;
+    let mut cmd =
+        runner.process_command(&[std::ffi::OsStr::new(SUPERVISE_ARG), socket.as_os_str()]);
+    cmd.stdin(cmux_process::Stdio::null())
+        .stdout(cmux_process::Stdio::piped())
+        .stderr(cmux_process::Stdio::null())
+        .new_session();
+    let mut child = crate::async_spawn::AsyncChild::spawn(
+        &mut cmd,
+        false,
+        "bg task supervisor outlives daemon",
+    )
+    .with_context(|| format!("start the task supervisor ({})", runner.program().display()))?;
     if let Some(pid) = child.id() {
         // Its own scope, as each runner had: a stop of the daemon's unit never ends it.
         crate::agent_host::scope::place_in(pid, None, crate::session_budget::TaskClass::Task).await;

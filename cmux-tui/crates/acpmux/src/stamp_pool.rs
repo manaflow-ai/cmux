@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock, mpsc};
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
 /// Threads that serve stamping; each job is a short file or process-table read.
-const THREADS: usize = 4;
+const THREADS: usize = 2;
 
 fn sender() -> &'static mpsc::Sender<Job> {
     // test-hook-allow: holds no hook; the process's one stamping queue, each job its own prompt's

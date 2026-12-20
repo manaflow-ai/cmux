@@ -125,3 +125,76 @@ fn plain_mode_streams_every_line() {
     assert_eq!(f.push("  hello").as_deref(), Some("  hello\n"));
     assert_eq!(f.finish(), None);
 }
+
+/// `--tty` must acquire the PTY slave as the child's controlling terminal even for non-shell
+/// binaries (and with `/dev/null` stdin), so opening `/dev/tty` succeeds rather than `ENXIO`.
+#[cfg(unix)]
+#[tokio::test]
+async fn tty_mode_acquires_controlling_terminal_for_non_shell_binary() {
+    let options = Options {
+        command: vec![
+            "python3".into(),
+            "-c".into(),
+            "import os; fd = os.open('/dev/tty', os.O_RDWR); os.write(fd, b'ctty-ok\\n'); os.close(fd)".into(),
+        ],
+        prompt_arg: true,
+        tty: true,
+        ..Options::default()
+    };
+    let (_cancel_tx, cancel_rx) = oneshot::channel();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let cwd = std::env::temp_dir();
+    let stop = run_prompt(
+        &options,
+        "s-tty",
+        cwd.to_str().unwrap(),
+        &[json!({"type": "text", "text": "ping"})],
+        cancel_rx,
+        &tx,
+    )
+    .await
+    .expect("python3 must open /dev/tty cleanly under --tty");
+    assert_eq!(stop, "end_turn");
+    drop(tx);
+    let mut out = String::new();
+    while let Some(msg) = rx.recv().await {
+        if let Some(text) = msg.pointer("/params/update/content/text").and_then(Value::as_str) {
+            out.push_str(text);
+        }
+    }
+    assert!(out.contains("ctty-ok"), "expected /dev/tty write on PTY master, got {out:?}");
+}
+
+/// Non-TTY mode runs via `cmux_process::Command` (`AsyncChild`) and streams piped stdio.
+#[cfg(unix)]
+#[tokio::test]
+async fn pipe_mode_streams_stdout_via_cmux_process() {
+    let options = Options {
+        command: vec!["/bin/sh".into(), "-c".into(), "read line; echo \"got:$line\"".into()],
+        prompt_arg: false,
+        tty: false,
+        ..Options::default()
+    };
+    let (_cancel_tx, cancel_rx) = oneshot::channel();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let cwd = std::env::temp_dir();
+    let stop = run_prompt(
+        &options,
+        "s-pipe",
+        cwd.to_str().unwrap(),
+        &[json!({"type": "text", "text": "hello"})],
+        cancel_rx,
+        &tx,
+    )
+    .await
+    .expect("pipe mode prompt must succeed");
+    assert_eq!(stop, "end_turn");
+    drop(tx);
+    let mut out = String::new();
+    while let Some(msg) = rx.recv().await {
+        if let Some(text) = msg.pointer("/params/update/content/text").and_then(Value::as_str) {
+            out.push_str(text);
+        }
+    }
+    assert!(out.contains("got:hello"), "expected piped reply, got {out:?}");
+}

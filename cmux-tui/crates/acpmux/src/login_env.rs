@@ -612,53 +612,44 @@ fn refresh(throttled: bool) {
 /// started when `limit` passes: `TIMEOUT`, or a `SETTLE_LIMITS` bound). The parent Claude session's own keys are
 /// not passed in, so what comes back is the person's setup.
 async fn run_shell(shell: &str, marker: &str, limit: Duration) -> Option<String> {
-    let mut cmd = tokio::process::Command::new(shell);
-    // The environment between two markers: output with both is a whole read; anything else (a
-    // startup file that replaced the shell first, a shell cut off mid-print) is a failed one.
-    cmd.args([
-        "-l",
-        "-i",
-        "-c",
-        &format!("printf '\\n{marker}\\n'; command env -0; printf '\\n{marker}{END_SUFFIX}\\n'"),
-    ])
-    .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::piped())
-    .stderr(std::process::Stdio::null())
-    .kill_on_drop(true);
-    // Only the identity a login shell starts from, as a terminal gives it:
-    // nothing of the daemon's own environment (a sandboxed starter's proxy,
-    // PATH or endpoints) can come back as "the login environment".
-    cmd.env_clear();
-    for key in ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG"] {
-        if let Some(v) = std::env::var_os(key) {
-            cmd.env(key, v);
-        }
-    }
-    for (key, v) in std::env::vars_os() {
-        if key.to_str().is_some_and(|k| k.starts_with("LC_")) {
-            cmd.env(key, v);
-        }
-    }
-    cmd.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("SHELL", shell)
-        .env("ACPMUX_LOGIN_ENV", "0");
-    // Its own session: no controlling terminal (an interactive shell cannot
-    // take the terminal a foreground daemon runs in), and its process group
-    // id is its pid (killed as a group on timeout).
+    let script =
+        format!("printf '\\n{marker}\\n'; command env -0; printf '\\n{marker}{END_SUFFIX}\\n'");
     #[cfg(unix)]
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = match cmd.spawn() {
+    let mut child = match crate::async_spawn::spawn_login_shell(shell, &script) {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!("login shell env: {shell}: {e}");
             return None;
+        }
+    };
+    #[cfg(not(unix))]
+    let mut child = {
+        let mut cmd = tokio::process::Command::new(shell);
+        cmd.args(["-l", "-i", "-c", &script])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .env_clear();
+        for key in ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG"] {
+            if let Some(v) = std::env::var_os(key) {
+                cmd.env(key, v);
+            }
+        }
+        for (key, v) in std::env::vars_os() {
+            if key.to_str().is_some_and(|k| k.starts_with("LC_")) {
+                cmd.env(key, v);
+            }
+        }
+        cmd.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("SHELL", shell)
+            .env("ACPMUX_LOGIN_ENV", "0");
+        match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("login shell env: {shell}: {e}");
+                return None;
+            }
         }
     };
     let pid = child.id();
