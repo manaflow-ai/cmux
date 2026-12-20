@@ -205,7 +205,11 @@ import Testing
         #expect(HomeAgentSender(row, me: G.me) == nil)
         row.threadRoot = root // the implicit, display-only root of a reply
         #expect(HomeAgentSender(row, me: G.me) == nil)
+        let cached = row
         row.hasExplicitThreadRoot = true
+        let summary = G.summary([G.me, G.chief])
+        #expect(HomeDiff.plan(old: [cached], new: [row], oldSummary: summary, newSummary: summary,
+                              aliases: [:], me: G.me).rebuild)
         #expect(HomeAgentSender(row, me: G.me)?.label == "acpmux")
         row.parts = [.text("[from " + String(repeating: "q", count: 64) + "] on task")]
         #expect(HomeAgentSender(row, me: G.me)?.label == "acpmux")

@@ -110,8 +110,8 @@ nonisolated extension HomeCoreMapping {
         // Retain whether the sender actually selected a thread.
         func mapped(from wire: ConversationMessage) -> Message {
             var result = message
-            if wire.id == result.id.rawValue, wire.threadRoot != nil {
-                result.hasExplicitThreadRoot = true
+            if wire.id == result.id.rawValue, result.threadRoot != nil {
+                result.hasExplicitThreadRoot = wire.threadRoot != nil
             }
             return result
         }
@@ -145,6 +145,15 @@ nonisolated extension HomeCoreMapping {
     /// A mapped head (its last message as `MessageRow` reads it).
     struct SummaryRow: Decodable {
         var summary: CmuxHomeCore.ConversationSummary
+
+        func mapped(from wire: CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary {
+            var result = summary
+            if let last = wire.lastMessage, result.lastMessage?.id.rawValue == last.id,
+               result.lastMessage?.threadRoot != nil {
+                result.lastMessage?.hasExplicitThreadRoot = last.threadRoot != nil
+            }
+            return result
+        }
 
         private enum Keys: String, CodingKey { case lastMessage }
 
@@ -196,8 +205,9 @@ nonisolated extension HomeCoreMapping {
         let messages: [MessageRow]
         let threads: [ThreadRow]
 
-        func page(from wire: [ConversationMessage]) -> ConversationPage {
-            ConversationPage(conversation: conversation.summary, messages: MessageRow.mapped(messages, from: wire),
+        func page(from wire: ConversationSnapshot) -> ConversationPage {
+            ConversationPage(conversation: conversation.mapped(from: wire.conversation),
+                             messages: MessageRow.mapped(messages, from: wire.messages),
                              threads: threads.map(\.thread))
         }
     }

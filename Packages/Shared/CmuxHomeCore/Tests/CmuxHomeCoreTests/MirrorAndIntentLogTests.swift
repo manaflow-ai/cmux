@@ -17,6 +17,28 @@ import Testing
                 author: author ?? me.id, parts: [.text("t\(seq)")], createdAt: Date(timeIntervalSince1970: Double(seq)))
     }
 
+    @Test func cachedCLIRepliesOutsideTheFirstPageAreFetchedAgainOnlyWithoutEvidence() throws {
+        for evidence in [nil, false, true] as [Bool?] {
+            var rows = (1...200).map { message(Seq($0), key: "id-\($0)") }
+            let key = "cli-1234567890abcdef1234567890abcdef"
+            var reply = message(75, key: key)
+            reply.parts = [.text("[from Basil] on task")]
+            reply.threadRoot = MessageID("m1")
+            reply.replyTo = PartRef(message: MessageID("m1"))
+            reply.hasExplicitThreadRoot = evidence
+            rows[74] = reply
+            var snapshot = HomeCacheSnapshot()
+            snapshot.me = me
+            snapshot.conversations = [summary(lastSeq: 200)]
+            snapshot.windows = [conv: rows]
+            var mirror = HomeMirror()
+            mirror.seed(snapshot)
+            let restored = try #require(mirror.windows[conv])
+            #expect(restored.messages.first?.seq == (evidence == nil ? 76 : 1))
+            #expect(restored.messages.last?.seq == 200)
+        }
+    }
+
     @Test func echoSettlesASendAndKeepsItsID() {
         var mirror = HomeMirror()
         mirror.apply(inbox: InboxSnapshot(me: me, conversations: [summary()], rev: 1))

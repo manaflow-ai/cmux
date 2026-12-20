@@ -98,7 +98,7 @@ struct HomeWireMapping: Sendable {
                               replyTo: replyTo,
                               // A message from before threads marked its thread as a reply to the root.
                               threadRoot: (json["thread_root"].string ?? replyTo?.message.rawValue).map { MessageID($0) })
-        if json["thread_root"].string != nil { message.hasExplicitThreadRoot = true }
+        if message.threadRoot != nil { message.hasExplicitThreadRoot = json["thread_root"].string != nil }
         let thread = json["thread"]
         if thread.object != nil {
             message.thread = ThreadInfo(title: thread["title"].string, owner: thread["owner"].string.map { ParticipantID($0) },

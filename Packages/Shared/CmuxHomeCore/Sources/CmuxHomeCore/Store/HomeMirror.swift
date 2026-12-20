@@ -86,9 +86,30 @@ public struct HomeMirror: Hashable, Sendable {
     public mutating func seed(_ snapshot: HomeCacheSnapshot) {
         guard conversations.isEmpty, windows.isEmpty else { return }
         me = snapshot.me
-        for summary in snapshot.conversations { conversations[summary.id] = summary }
+        // An old disk cache normalized replies before preserving explicit
+        // thread evidence. Keep the contiguous suffix after the newest
+        // ambiguous CLI report so ordinary paging can fetch it again.
+        func needsWireReply(_ row: Message) -> Bool {
+            guard row.hasExplicitThreadRoot == nil, row.replyTo != nil, row.threadRoot != nil,
+                  row.author == snapshot.me?.id else { return false }
+            let key = row.clientMessageID.rawValue
+            guard key.utf8.count == 36, key.hasPrefix("cli-"),
+                  key.dropFirst(4).allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return false }
+            return row.parts.contains { part in
+                if case let .text(text, _) = part {
+                    return text.hasPrefix("[from ") || text.hasPrefix("The user sent a long message (")
+                }
+                return false
+            }
+        }
+        for var summary in snapshot.conversations {
+            if let last = summary.lastMessage, needsWireReply(last) { summary.lastMessage = nil }
+            conversations[summary.id] = summary
+        }
         for (id, messages) in snapshot.windows where conversations[id] != nil && !messages.isEmpty {
-            windows[id] = TranscriptWindow(messages: messages)
+            let tail = messages.lastIndex(where: needsWireReply).map { Array(messages.dropFirst($0 + 1)) } ?? messages
+            if tail.isEmpty { continue }
+            windows[id] = TranscriptWindow(messages: tail)
             stale.insert(.conversation(id))
         }
         stale.insert(.inbox)

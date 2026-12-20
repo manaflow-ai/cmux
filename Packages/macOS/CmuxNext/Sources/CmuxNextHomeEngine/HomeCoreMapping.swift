@@ -65,7 +65,7 @@ public nonisolated enum HomeCoreMapping {
         struct Request: Encodable { let summary: CmuxNextDaemon.ConversationSummary; let chiefName: String }
         struct Reply: Decodable { let summary: HomeCoreMapping.SummaryRow }
         return HomeCoreMapping.mappingRule("summary", Request(summary: summary, chiefName: HomeStrings.chiefName),
-                                            fallback: Reply?.none)?.summary.summary
+                                            fallback: Reply?.none)?.summary.mapped(from: summary)
             ?? HomeCoreMapping.plainSummary(summary, owner: summary.owner == "cloud" ? .cloud : .local)
     }
 

@@ -159,6 +159,10 @@ struct HomeDiff: Equatable {
     /// Actions for one shown message; false when MessagesLab cannot express it.
     private static func changes(from o: TranscriptItem, to n: TranscriptItem, oldSummary: ConversationSummary?,
                                 newSummary: ConversationSummary?, me: ParticipantID, id: ID, into d: inout HomeDiff) -> Bool {
+        // A live page may resolve sender evidence missing from an old
+        // cache without editing the body or changing its display root.
+        if o.hasExplicitThreadRoot != n.hasExplicitThreadRoot,
+           HomeAgentSender(o, me: me) != HomeAgentSender(n, me: me) { return false }
         if !o.isRetracted, n.isRetracted {
             // A Chief chat drops the row (Delete, #36019); elsewhere Messages' unsend note.
             d.actions.append(HomeMapping.hidesRetracted(newSummary, me: me) ? .delete(id) : .unsend(id))

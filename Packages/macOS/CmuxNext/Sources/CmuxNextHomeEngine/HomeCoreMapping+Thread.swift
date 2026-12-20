@@ -37,7 +37,7 @@ nonisolated extension HomeCoreMapping {
     static func conversationPage(_ page: ConversationSnapshot) -> ConversationPage {
         let request = PageRequest(page: .init(conversation: page.conversation, messages: page.messages, threads: page.threads.map(HomeCoreMapping.WireThread.init)),
                                   identity: nil, chiefName: HomeStrings.chiefName)
-        return HomeCoreMapping.mappingRule("conversationPage", request, fallback: HomeCoreMapping.ConversationPageRow?.none)?.page(from: page.messages)
+        return HomeCoreMapping.mappingRule("conversationPage", request, fallback: HomeCoreMapping.ConversationPageRow?.none)?.page(from: page)
             ?? ConversationPage(conversation: summary(page.conversation), messages: page.messages.map { message($0) },
                                 threads: page.threads.map { thread($0) })
     }
