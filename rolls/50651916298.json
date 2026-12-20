@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50651916298",
+  "recorded_at": "2026-12-20T17:00:03Z",
+  "reason": "cmux-tui 12b69d5e6d69 changes the image's cmux-tui (pinned a1a9d2a72b78)",
+  "dry_run": false,
+  "cmux_tui": "12b69d5e6d69d6a74820668e129ba544f6a26be8",
+  "fixes": [
+    {
+      "sha": "53508b39e612897f6732bcd235bec9b5719d2546",
+      "mergedAt": "2026-12-20T16:15:02+00:00",
+      "subject": "Fix plain agent-send default class (#87141)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T17:00:03Z",
+    "snapshot_id": "sh-fe4c93adfb604210bf2ec9f0bd92c469",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50651916298): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f64ac1fe23d9044604f4cb67a44c734a17d9d956",
+    "image": "cloud-native-auto-12b69d5e-50651916298-1",
+    "revision": "ci-50651916298-1",
+    "at": "2026-12-20T17:00:03Z"
+  },
+  "rolled_back": false
+}
