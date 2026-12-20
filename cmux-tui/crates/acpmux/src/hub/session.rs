@@ -681,14 +681,9 @@ pub struct Session {
     pub(super) composers: StdMutex<super::composers::Composers>,
 }
 
-/// A chat's inbound channel ([`Session::inbound`]).
-pub(super) struct InboundChannel {
-    pub(super) tx: mpsc::Sender<Inbound>,
-    pub(super) rx: Mutex<Option<mpsc::Receiver<Inbound>>>,
-}
-
-/// How many items a chat's inbound channel holds before its producers wait.
-const INBOUND_CAPACITY: usize = 1024;
+#[path = "session/inbound_channel.rs"]
+mod inbound_channel;
+pub(super) use inbound_channel::InboundChannel;
 
 /// A chat's state that only a running turn writes, made at its first use. A chat that is only
 /// loaded from the store and listed holds one pointer for it instead of the whole value: at
@@ -766,24 +761,6 @@ impl Session {
         let child = (*slot).clone();
         drop(slot);
         Some(child.and_then(|c| c.host_record().map(|r| r.host_pid).or(c.pid)))
-    }
-
-    /// The chat's inbound channel, made now when this is its first use.
-    pub(super) fn inbound_channel(&self) -> &InboundChannel {
-        self.inbound.get_or_init(|| {
-            let (tx, rx) = mpsc::channel(INBOUND_CAPACITY);
-            InboundChannel { tx, rx: Mutex::new(Some(rx)) }
-        })
-    }
-
-    /// The chat's own sender ([`Session::inbound_channel`]).
-    pub(super) fn inbound_tx(&self) -> &mpsc::Sender<Inbound> {
-        &self.inbound_channel().tx
-    }
-
-    /// The receiver, while no inbound loop holds it ([`Session::inbound_channel`]).
-    pub(super) fn inbound_rx(&self) -> &Mutex<Option<mpsc::Receiver<Inbound>>> {
-        &self.inbound_channel().rx
     }
 
     /// The chat's inbox, restored from its log first when its log is read and nothing has read

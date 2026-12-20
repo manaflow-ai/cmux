@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "tap/start_options.rs"]
+pub(super) mod start_options;
+
 /// Raw Claude `stream_event` lines (text and tool-input deltas) are mostly not logged: the
 /// translated `session/update` records that follow carry their content. They were most of a
 /// Claude chat's log (44,000 of 54,000 records in 24 minutes on huge-blue, 2026-10-21), and each
@@ -190,6 +193,9 @@ impl Hub {
                 return true;
             }
             let muted = tap_number <= tap_session.muted_taps.load(Ordering::SeqCst);
+            if !muted && let Some(start) = tap_session.starting_model() {
+                start.observe(tap_number, dir, msg);
+            }
             // The sign of work is published before a tool call's end can bring the stalled
             // deadline nearer and wake the reaper (`stalled_turn.rs`).
             if !muted && matches!(dir, Direction::In) && from_the_model(msg) {

@@ -225,7 +225,8 @@ async fn delayed_catalog(
     let calls = dir.path().join("calls.jsonl");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {(harness): {"argv":["python3",concat!(env!("CARGO_MANIFEST_DIR"),"/tests/late_model_agent.py"),case,calls,LATE]}},
-        "defaultHarness":harness,"permissionPolicy":"approve-all","pool":{"enabled":false}
+        "defaultHarness":harness,"permissionPolicy":"approve-all","pool":{"enabled":false},
+        "defaults":if case=="soft"{json!({(harness):{"model":LATE}})}else{json!({})}
     })).unwrap();
     cfg.store.mode = StoreMode::Memory;
     let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
@@ -233,13 +234,26 @@ async fn delayed_catalog(
     let req = NewRequest {
         harness: Some(harness.into()),
         cwd: Some(dir.path().into()),
-        model: Some(LATE.into()),
+        model: (case != "soft").then(|| LATE.into()),
         ..NewRequest::default()
     };
     let answer = hub
         .new_session(req)
         .await
-        .map(|s| current_model(&s.meta()).unwrap_or_default())
+        .map(|s| {
+            let m = s.meta();
+            if case == "soft" {
+                assert_ne!(s.applied.lock().unwrap().model.as_deref(), Some(LATE));
+                assert_eq!(m.models.as_ref().unwrap()["currentModelId"], "origin/current");
+            }
+            if case == "richer" {
+                assert!(
+                    advertises(m.config_options.as_deref(), "extra/provider"),
+                    "a stale answer replaced newer options"
+                );
+            }
+            current_model(&m).unwrap_or_default()
+        })
         .map_err(|e| e.message);
     (answer, read_calls(&calls))
 }
@@ -275,4 +289,30 @@ async fn opencode_late_catalog_never_guesses_another_model_or_replays_other_erro
         }
         assert_eq!(calls, vec![("model".to_owned(), LATE.to_owned()); tries], "{case}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_rejects_unconfirmed_first_selections() {
+    for case in ["first-wrong", "first-empty"] {
+        let (answer, calls) = delayed_catalog("opencode", case).await;
+        assert!(answer.is_err(), "{case}: {answer:?}");
+        assert_eq!(calls.len(), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_a_soft_model_rejection_keeps_the_real_default() {
+    let (answer, calls) = delayed_catalog("opencode", "soft").await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(answer, Ok("origin/current".into()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opencode_respects_the_option_update_after_the_answer() {
+    let (answer, calls) = delayed_catalog("opencode", "late-current").await;
+    assert_eq!(calls.len(), 2);
+    assert!(answer.is_err(), "{answer:?}");
+    let (answer, calls) = delayed_catalog("opencode", "richer").await;
+    assert_eq!(calls.len(), 2);
+    assert_eq!(answer, Ok(LATE.into()));
 }

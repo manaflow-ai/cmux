@@ -34,19 +34,34 @@ for line in sys.stdin:
     if method == "initialize":
         send(id=rid, result={"protocolVersion": 1, "agentCapabilities": {}})
     elif method == "session/new":
-        send(id=rid, result={"sessionId": session, "configOptions": options(base, [base])})
+        result = {"sessionId": session, "configOptions": options(base, [base])}
+        if case == "soft":
+            result["models"] = {"currentModelId": base, "availableModels": [{"modelId": base, "name": base}]}
+        send(id=rid, result=result)
     elif method == "session/set_config_option":
         with open(calls, "a") as out:
             out.write(line)
         attempt += 1
         if case == "before":
             advertise()
-        if attempt == 1 or case == "twice":
+        if case in ("first-wrong", "soft"):
+            send(id=rid, result={"configOptions": options(base, [base, model])})
+        elif case == "first-empty":
+            send(id=rid, result={})
+        elif attempt == 1 or case == "twice":
             msg = "account disabled" if case == "denied" else "Invalid params: model not found: " + model
             provider = "foreign" if case == "mismatch" else model.split("/")[0]
             send(id=rid, error={"code": -32602, "message": msg, "data": {"modelId": model, "providerId": provider}})
             if case != "before":
                 advertise()
+        elif case in ("late-current", "richer"):
+            selected = base if case == "late-current" else model
+            # One write puts both lines on the pipe, in this order.
+            ack = {"jsonrpc": "2.0", "id": rid, "result": {"configOptions": options(model, [base, model])}}
+            newer = {"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update": {
+                "sessionUpdate": "config_option_update",
+                "configOptions": options(selected, [base, model, "extra/provider"])}}}
+            print(json.dumps(ack) + "\n" + json.dumps(newer), flush=True)
         elif case == "empty":
             send(id=rid, result={})
         else:

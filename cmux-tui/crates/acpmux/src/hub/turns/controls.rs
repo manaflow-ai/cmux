@@ -156,16 +156,20 @@ impl Hub {
             method::SESSION_SET_CONFIG_OPTION => {
                 let mut writes = Vec::new();
                 if let Some(opts) = res.get("configOptions") {
-                    // OpenCode sends provider discovery updates immediately before
-                    // its model acknowledgement. Apply those in wire order so a
-                    // stale currentValue cannot replace the accepted selection.
-                    if asked_option.as_ref().and_then(|a| a["id"].as_str()) == Some("model")
-                        && session.read_meta(|meta| crate::web_modes::family_of(meta) == "opencode")
-                        && !Self::drain_inbound(session).await
+                    if let Some(start) = session.starting_model()
+                        && asked_option.as_ref().is_some_and(|o| start.asked(o))
                     {
-                        return Err(RpcError::internal("OpenCode model updates did not settle"));
+                        if !Self::drain_inbound(session).await {
+                            return Err(RpcError::internal(
+                                "OpenCode model updates did not settle",
+                            ));
+                        }
+                        start.publish(opts, |v| {
+                            self.write_mode_state(session, vec![ModeWrite::ConfigOptions(v)]);
+                        });
+                    } else {
+                        writes.push(ModeWrite::ConfigOptions(opts.clone()));
                     }
-                    writes.push(ModeWrite::ConfigOptions(opts.clone()));
                 }
                 // A bare answer took the value asked (`record_option_answer`).
                 super::full_access_bound::record_option_answer(session, &res, asked_option);
@@ -343,12 +347,19 @@ impl Hub {
             )
             .await?
         };
+        let starting = session.starting_model().filter(|_| config_id == "model");
+        if let Some(start) = &starting {
+            // A soft default may be skipped. Never journal a rejected
+            // selection as applied or force it into legacy models.
+            start.confirm(&r)?;
+        }
         self.append(session, "mux", "config", json!({"configId": config_id, "value": value}));
         // A harness that reports its model both ways (Codex: a `model` option and ACP `models`)
         // runs the one this option set: the report says so too. Left behind, it stayed on the
         // model the chat started on, and every fork and restart (`replay_config`, where the
         // report wins) ran that one: a Codex chat on gpt-6-luna forked onto gpt-6.2-sol.
         if config_id == "model"
+            && starting.is_none()
             && let Some(model) = value.as_str()
         {
             let changed =
