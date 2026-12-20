@@ -51,6 +51,21 @@ pub(super) fn resume_prompt(cut: &[String]) -> String {
     )
 }
 
+/// An upgrade can find either a pending turn we just recovered or a
+/// previously saved resume. Both predate sender metadata. A watchdog
+/// preview quotes only the first line and can omit the notice body;
+/// restrict old retries until the ledger verifies the original sender.
+pub(super) fn restrict_legacy_inbox(state: &mut HostState) {
+    let unchecked = state.awaiting.iter().any(|a| !a.sender_checked);
+    for resume in &mut state.resumes {
+        resume.requires_approval |= resume.messages.iter().any(|text| {
+            cmux_conversation::agent_sender::logged_inbox_notice(text)
+                || (text.starts_with(super::NO_REPLY_TAG)
+                    && (unchecked || text.contains("\"[inbox] ")))
+        });
+    }
+}
+
 /// Finishes the pending turn's bookkeeping in `state` and clears it.
 /// Returns the names of acpmux turn sessions to remove whose id was never
 /// saved; a session whose id is known becomes an orphan instead, so what it

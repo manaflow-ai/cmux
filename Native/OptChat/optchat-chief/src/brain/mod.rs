@@ -1537,6 +1537,7 @@ impl Brain {
         brain.redeliver_saved_reports();
         // Each cut turn runs again first, on the reference client's note;
         // its messages are in the log already and are not logged again.
+        recover::restrict_legacy_inbox(&mut brain.state);
         let resumes = brain.state.resumes.clone();
         for resume in resumes {
             brain.queue.push_back(Queued {

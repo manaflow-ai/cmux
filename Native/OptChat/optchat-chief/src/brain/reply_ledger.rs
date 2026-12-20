@@ -247,10 +247,9 @@ impl Brain {
             self.save();
             return;
         }
-        self.recheck_saved_senders(now);
+        let mut failed = self.recheck_saved_senders(now);
         let waits = self.reply_waits.clone();
         let mut retry: Vec<Awaiting> = Vec::new();
-        let mut failed: Vec<Awaiting> = Vec::new();
         for a in self.state.awaiting.iter_mut() {
             if a.due_ms.is_none_or(|d| d > now) {
                 continue;
@@ -318,10 +317,10 @@ impl Brain {
         )
     }
 
-    /// Posts the failure note for `a`, out of retries, in its thread.
     /// Older versions registered every CLI message, including silent agent
     /// reports. The preview alone is insufficient to authorize a retry.
-    fn recheck_saved_senders(&mut self, now: u64) {
+    fn recheck_saved_senders(&mut self, now: u64) -> Vec<Awaiting> {
+        let mut unverifiable = Vec::new();
         let mut removed = Vec::new();
         let mut budget = 8;
         for a in &mut self.state.awaiting {
@@ -356,12 +355,26 @@ impl Brain {
                 self.settings.membership.is_owner_message(summary, m)
                     && m.retracted_at.is_none()
                     && m.edited_at.is_none()
-                    && m.origin.is_none()
+                    // Check the original pairing even if the group wake
+                    // setting or the set of participants changed meanwhile.
+                    && crate::wake::chief_wakes(
+                        &cmux_chief::rules::WakeRule {
+                            group: cmux_chief::rules::GroupWake::Every,
+                            ..self.settings.membership.rule(false)
+                        },
+                        summary,
+                        m,
+                        |_| false,
+                    )
             }) {
-                a.tries = MAX_REPLY_TRIES;
+                // Keep the true attempt count. A sender mismatch is a
+                // terminal result, not evidence that more retries ran.
                 a.why = Some(
                     "I couldn’t verify the original sender and message after the update".into(),
                 );
+                a.due_ms = None;
+                unverifiable.push(a.clone());
+                continue;
             }
             a.sender_checked = true;
         }
@@ -369,8 +382,10 @@ impl Brain {
             self.state.awaiting.retain(|a| !removed.contains(&a.id));
             self.state.carry_answers.retain(|id| !removed.contains(id));
         }
+        unverifiable
     }
 
+    /// Posts the failure note in the original thread.
     fn post_reply_failure(&mut self, a: &Awaiting) {
         // Its failure note answers it: no later turn carries it on.
         self.state.carry_answers.retain(|id| id != &a.id);
@@ -378,7 +393,11 @@ impl Brain {
             return;
         };
         let why = a.why.as_deref().unwrap_or(WHY_SILENT);
-        let text = failure_text(&a.preview, why, a.tries);
+        let text = if a.sender_checked {
+            failure_text(&a.preview, why, a.tries)
+        } else {
+            format!("{why}. Please send it again if you still need a reply.")
+        };
         (self.log)(&format!(
             "message {} got no reply after {} retries ({why}); posting the failure note",
             a.id, a.tries

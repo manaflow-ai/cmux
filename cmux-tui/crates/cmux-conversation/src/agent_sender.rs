@@ -217,6 +217,24 @@ pub fn legacy_inbox_parts(id: &str, parts: &[crate::Part]) -> bool {
     }
 }
 
+/// A cut turn's log no longer carries its CLI key or attachment
+/// metadata. This check can restrict a replay, never identify a sender
+/// or grant access to a named session.
+pub fn logged_inbox_notice(text: &str) -> bool {
+    if is_inbox_notice(text) {
+        return true;
+    }
+    let Some(name) = text
+        .lines()
+        .next()
+        .and_then(|header| header.split_once("so it is attached as the file "))
+        .and_then(|(_, tail)| tail.strip_suffix(" instead of written here."))
+    else {
+        return false;
+    };
+    spill_excerpt(text, name).is_some_and(is_inbox_notice)
+}
+
 fn spill_excerpt<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let (header, rest) = text.split_once("\n\n")?;
     if !header.starts_with("The user sent a long message (")
