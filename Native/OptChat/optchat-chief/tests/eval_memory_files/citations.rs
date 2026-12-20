@@ -795,6 +795,23 @@ fn a_quoted_example_cannot_delete_an_earlier_rule_in_a_mixed_rewrite() {
     reconcile("quoted_replacement");
 }
 
+#[test]
+fn an_unquoted_canonical_supersession_survives_a_numeric_repair() {
+    reconcile("bare_replacement");
+}
+#[test]
+fn a_typographic_canonical_supersession_survives_a_numeric_repair() {
+    reconcile("smart_replacement");
+}
+#[test]
+fn a_rule_can_be_explicitly_revoked_by_its_quoted_words() {
+    reconcile("quote_withdrawal");
+}
+#[test]
+fn a_withdrawal_with_extra_spaces_keeps_its_author() {
+    reconcile("space_withdrawal");
+}
+
 fn live_rule(case: &str, source: i32, day: &str) -> String {
     match case {
         "bullet" => format!("* \"Use UTC.\" (msg {source}, {day})"),
@@ -819,7 +836,11 @@ fn reconcile(case: &str) {
             }
             let day = &self.1;
             let path = "notes/standing-rules.md";
-            let replacement = format!("- \"Never CC Leo.\" (msg 3, {day})");
+            let replacement = match self.2 {
+                "bare_replacement" => format!("* Never CC Leo. (msg 3, {day})"),
+                "smart_replacement" => format!("- “Never CC Leo.” (msg 3, {day})"),
+                _ => format!("- \"Never CC Leo.\" (msg 3, {day})"),
+            };
             if prompt.starts_with('[') {
                 if self.2 == "forget" {
                     return Err("forgotten text must not be sent for verification".into());
@@ -828,6 +849,13 @@ fn reconcile(case: &str) {
                     "revoked":[],"superseded":[{"prior":"- \"Always CC Leo.\" (msg 1, 2026-12-16)","by":replacement},
                         {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)", "by":"invented text"}]});
                 let raw = match self.2 {
+                    "quote_withdrawal"|"space_withdrawal" => {
+                        let evidence=if self.2=="quote_withdrawal" {"Revoke my “Use UTC” rule."} else {"Revoke my UTC rule. Use local time."};
+                        assert!(prompt.contains(evidence),"{prompt}");
+                        json!({"confirmed":[format!("- \"Use UTC.\" (msg 3, {day})")],"superseded":[],"revoked":[
+                            {"prior":live_rule(self.2,3,day),"msg":4,"evidence":evidence}
+                        ]}).to_string()
+                    }
                     "plain"|"smart"|"repeat"|"new"|"canonical_then_numeric"|"whole"|"bullet"|"legacy"|"overlap"|"older_withdrawal" => {
                         let (source,withdrawal)=if self.2=="older_withdrawal"{(4,3)}else{(3,4)};
                         let line=format!("- \"Use UTC.\" (msg {source}, {day})");
@@ -870,12 +898,12 @@ fn reconcile(case: &str) {
                     self.0.forget(path, "person").unwrap();
                     format!("- \"Use UTC.\" (4, {day})")
                 }
-                "live_replacement" | "quoted_replacement" | "confirmed" => {
+                "bare_replacement"|"smart_replacement"|"live_replacement" | "quoted_replacement" | "confirmed" => {
                     format!("# Standing rules\n{replacement}\n- \"Use UTC.\" (4, {day})")
                 }
                 "only_invalid"=> "# Standing rules\n- \"Use UTC.\" (4, 2020-05-05)".into(),
                 "canonical_then_numeric"=>format!("# Standing rules\n- \"Use UTC.\" (msg 3, {day})\n- \"Use local dates.\" (5, {day})"),
-                "no_revocations"|"plain"|"smart"|"repeat"|"new"|"whole"|"bullet"|"legacy"|"overlap"=>format!("# Standing rules\n- \"Use UTC.\" (3, {day})"),
+                "quote_withdrawal"|"space_withdrawal"|"no_revocations"|"plain"|"smart"|"repeat"|"new"|"whole"|"bullet"|"legacy"|"overlap"=>format!("# Standing rules\n- \"Use UTC.\" (3, {day})"),
                 "older_withdrawal"|"last"=>format!("# Standing rules\n- \"Use UTC.\" (4, {day})"),
                 "bad_date"=>"# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use UTC.\" (4, 2020-05-05)".into(),
                 "no_replacements" | "copied_full" | "revoked" | "revoked_group" | "forged" => {
@@ -900,6 +928,8 @@ fn reconcile(case: &str) {
             | "forget"
             | "confirmed"
             | "live_replacement"
+            | "bare_replacement"
+            | "smart_replacement"
             | "quoted_replacement"
             | "no_replacements"
             | "copied_full"
@@ -969,6 +999,8 @@ fn reconcile(case: &str) {
         "new"
             | "canonical_then_numeric"
             | "no_revocations"
+            | "quote_withdrawal"
+            | "space_withdrawal"
             | "plain"
             | "smart"
             | "repeat"
@@ -1008,7 +1040,15 @@ fn reconcile(case: &str) {
         )
         .unwrap();
         conn.execute(
-            "UPDATE messages SET text='Revoke my UTC rule.' WHERE id=?1",
+            match case {
+                "quote_withdrawal" => {
+                    "UPDATE messages SET text='Revoke my “Use UTC” rule.' WHERE id=?1"
+                }
+                "space_withdrawal" => {
+                    "UPDATE messages SET text='Revoke my UTC rule.  Use local time.' WHERE id=?1"
+                }
+                _ => "UPDATE messages SET text='Revoke my UTC rule.' WHERE id=?1",
+            },
             [withdrawal],
         )
         .unwrap();
@@ -1053,7 +1093,8 @@ fn reconcile(case: &str) {
         }
         "new" => assert!(rules.is_none_or(|file| !file.body.contains("Use UTC."))),
         "older_withdrawal" => assert!(rules.unwrap().body.contains("Use UTC.")),
-        "plain" | "smart" | "repeat" | "whole" | "bullet" | "legacy" | "overlap" | "last" => {
+        "quote_withdrawal" | "space_withdrawal" | "plain" | "smart" | "repeat" | "whole"
+        | "bullet" | "legacy" | "overlap" | "last" => {
             assert_eq!(rules.unwrap().body.trim(), "# Standing rules")
         }
         "bad_date" => {
@@ -1077,14 +1118,20 @@ fn reconcile(case: &str) {
                 "{body}"
             );
         }
-        "quoted_replacement" | "live_replacement" | "confirmed" | "no_replacements"
-        | "copied_full" => {
+        "bare_replacement" | "smart_replacement" | "quoted_replacement" | "live_replacement"
+        | "confirmed" | "no_replacements" | "copied_full" => {
             let body = rules.unwrap().body;
             assert!(
                 body.contains("short dates")
                     && body.contains("Use UTC.")
                     && body.contains("Never CC Leo.")
-                        == matches!(case, "confirmed" | "live_replacement")
+                        == matches!(
+                            case,
+                            "confirmed"
+                                | "live_replacement"
+                                | "bare_replacement"
+                                | "smart_replacement"
+                        )
                     && body.contains("Always CC Leo.")
                         == matches!(
                             case,
@@ -1215,4 +1262,164 @@ fn confirm_grouped(many: bool) {
         assert_eq!(n, 6, "{rules}");
     }
     assert_eq!(model.2.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn an_early_withdrawal_is_checked_even_when_later_evidence_fills_the_verifier() {
+    large_rules_review(true, false);
+}
+
+#[test]
+fn a_full_rules_file_still_accepts_an_independent_withdrawal() {
+    large_rules_review(false, false);
+}
+
+#[test]
+fn a_full_rules_file_preserves_the_old_rule_when_its_replacement_will_not_fit() {
+    large_rules_review(false, true);
+}
+
+fn large_rules_review(long_window: bool, replace: bool) {
+    use optchat_chief::dream::{self, DreamModel};
+    use optchat_chief::memory_files::{BODY_MAX, RULES};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    const OLD: &str = "- \"Use short dates.\" (msg 2, 2026-12-16)";
+    const REMOVE: &str = "Revoke my short dates rule.";
+    struct Review {
+        new: String,
+        replace: bool,
+        calls: AtomicUsize,
+    }
+    impl DreamModel for Review {
+        fn ask(&self, _: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+            assert!(
+                self.calls.fetch_add(1, Ordering::SeqCst) < 8,
+                "unbounded review"
+            );
+            if prompt.starts_with('[') {
+                assert!(prompt.len() <= 32768);
+                let groups: Vec<serde_json::Value> = serde_json::from_str(prompt).unwrap();
+                let seen = groups
+                    .iter()
+                    .any(|g| g["ownerMessage"] == REMOVE || g["message"] == REMOVE);
+                let confirmed: Vec<_> = groups
+                    .iter()
+                    .filter_map(|g| g["candidate"].as_str())
+                    .collect();
+                let revoked = if !self.replace && seen {
+                    vec![json!({"prior":OLD,"msg":3,"evidence":REMOVE})]
+                } else {
+                    vec![]
+                };
+                let superseded = if self.replace && !confirmed.is_empty() {
+                    vec![json!({"prior":OLD,"by":confirmed[0]})]
+                } else {
+                    vec![]
+                };
+                return Ok((
+                    json!({"revoked":revoked,"confirmed":confirmed,"superseded":superseded})
+                        .to_string(),
+                    None,
+                ));
+            }
+            let mut body = String::from("# Standing rules\n- uncited suggestion");
+            if prompt.contains(&self.new) {
+                let date = chrono::DateTime::parse_from_rfc3339("2026-12-19T11:00:00-08:00")
+                    .unwrap()
+                    .with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d")
+                    .to_string();
+                body.push_str(&format!("\n- \"{}\" (4, {date})", self.new));
+            }
+            Ok((
+                json!({"ops":[{"op":"write","path":RULES,"description":"rules","body":body}]})
+                    .to_string(),
+                None,
+            ))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let files = MemoryFiles::open_in(&dir.path().join("optchat")).unwrap();
+    let mut old =
+        format!("# Standing rules\n{OLD}\n- \"Use the station name.\" (msg 1, 2026-12-16)");
+    if !long_window {
+        while old.len() + 90 < BODY_MAX {
+            old.push_str(&format!(
+                "\n- \"Add station {} to my status reports.\" (msg 1, 2026-12-16)",
+                old.len()
+            ));
+        }
+    }
+    files
+        .write(RULES, "rules", &old, Trust::Person, "live")
+        .unwrap();
+    let db = dir.path().join("memory.sqlite3");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE messages(id INTEGER PRIMARY KEY,kind TEXT,date TEXT,text TEXT,conv_msg TEXT)",
+    )
+    .unwrap();
+    let insert = |n: i64, text: &str| {
+        conn.execute(
+            "INSERT INTO messages VALUES (?1,'user','2026-12-19T11:00:00-08:00',?2,NULL)",
+            rusqlite::params![n, text],
+        )
+        .unwrap();
+    };
+    if !replace {
+        insert(3, REMOVE);
+    }
+    let new = format!(
+        "Use the long date format with these station names in all status reports: {}.",
+        "Cedar Creek, Pine Ridge, ".repeat(7)
+    );
+    insert(4, &format!("My standing preference. {new}"));
+    if long_window {
+        for n in 5..30 {
+            insert(
+                n,
+                &format!("Status {n}. {}", "More project context. ".repeat(63)),
+            );
+        }
+    }
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T11:00:00-08:00").unwrap();
+    let model = Review {
+        new,
+        replace,
+        calls: AtomicUsize::new(0),
+    };
+    let result = dream::run(&model, "fixture", &files, &db, None, now).unwrap();
+    let body = files.get(RULES).unwrap().unwrap().body;
+    assert!(body.contains("Use the station name."));
+    assert_eq!(
+        body.contains("Use short dates."),
+        replace,
+        "{:?}",
+        result.dropped
+    );
+    assert_eq!(
+        body.contains(&model.new),
+        long_window,
+        "{:?}",
+        result.dropped
+    );
+    assert!(result.dropped.iter().all(|line| !line.contains(&model.new)));
+    if !long_window {
+        assert_eq!(
+            body,
+            if replace {
+                old
+            } else {
+                old.replace(&format!("{OLD}\n"), "")
+            }
+        );
+        assert!(
+            result.dropped.iter().any(|d| d.contains("space")),
+            "{:?}",
+            result.dropped
+        );
+    }
+    let record: serde_json::Value =
+        serde_json::from_str(&files.last_dream().unwrap().unwrap().1).unwrap();
+    assert_eq!(record["upTo"], if long_window { 29 } else { 4 });
 }

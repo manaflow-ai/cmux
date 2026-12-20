@@ -83,6 +83,9 @@ pub struct Line {
     pub text: String,
     // Preserve ambiguity which would otherwise be lost when clip flattens text.
     plain: bool,
+    // A complete owner line can disavow a quoted rule, even when it
+    // cannot authorize new rules. Preserve the original line boundary.
+    single_line: bool,
 }
 
 /// Who wrote a logged message, for the review; None: not read (tool calls,
@@ -177,6 +180,7 @@ pub fn read_lines(
             id,
             who,
             date,
+            single_line: !text.contains(['\n', '\r', '\t', '[', ']']) && !text.starts_with("    "),
             plain: clipped == text.trim()
                 && !text.contains(['\n', '\r', '\t', '[', ']'])
                 && !text.starts_with("    "),
@@ -472,37 +476,10 @@ fn apply_part(
                         continue;
                     }
                     if partial && (!old.trim().is_empty() || repairs.has_removals()) {
-                        // Supersession requires both exact old and accepted new
-                        // text. A rejected candidate cannot delete anything.
-                        let mut merged = old
-                            .trim_end()
-                            .lines()
-                            .filter(|line| !repairs.removed(line.trim(), &kept))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        for line in kept.lines().map(str::trim) {
-                            // A live write may have stored a quote from this
-                            // same review window. Confirming its original wording
-                            // cannot override a later, verified withdrawal.
-                            if !line.is_empty()
-                                && !repairs.removed(line, &kept)
-                                && line != "# Standing rules"
-                                && !merged.lines().any(|l| citations::same_rule(l.trim(), line))
-                            {
-                                if !merged.is_empty() {
-                                    merged.push('\n');
-                                }
-                                merged.push_str(line);
-                            }
-                        }
-                        // A file created without a heading can have no lines
-                        // left after a verified withdrawal. Persist the empty
-                        // rules note instead of checkpointing the stale file.
-                        if merged.trim().is_empty()
-                            && !old.trim().is_empty()
-                            && !repairs.revoked.is_empty()
-                        {
-                            merged = "# Standing rules".into();
+                        let (merged, skipped) = repairs.merge(&old, &kept);
+                        if skipped > 0 {
+                            out.dropped
+                                .push(format!("{path}: insufficient space for {skipped} rule(s)"));
                         }
                         if merged == old.trim_end() {
                             continue;
@@ -646,9 +623,9 @@ pub fn run(
     let Some(up_to) = lines.last().map(|l| l.id) else {
         return Ok(Applied::default());
     };
-    let parts = pieces(&lines, PIECE_BYTES);
+    let mut parts = std::collections::VecDeque::from(pieces(&lines, PIECE_BYTES));
     let night = (FROM_HOUR..TO_HOUR).contains(&now.hour());
-    let take = if night { parts.len() } else { DAY_PIECES };
+    let take = if night { usize::MAX } else { DAY_PIECES };
     let mut total = Applied::default();
     // What this day's review cost so far (a backfill spans several checks).
     let mut cost = files
@@ -658,7 +635,20 @@ pub fn run(
         .unwrap_or(0.0);
     let today = now.format("%a %Y-%m-%d").to_string();
     let cutoff = now - chrono::TimeDelta::days(LOOP_AGE_DAYS);
-    for part in parts.iter().take(take) {
+    for processed in 0..take {
+        let Some(mut current) = parts.pop_front() else {
+            break;
+        };
+        let rows = files.list()?;
+        let old = rows
+            .iter()
+            .find(|f| f.path == crate::memory_files::RULES)
+            .map_or("", |f| f.body.as_str());
+        let end = citations::evidence_end(&current, old);
+        if end < current.len() {
+            parts.push_front(current.split_off(end));
+        }
+        let part = current.as_slice();
         let newest = part
             .last()
             .and_then(|l| chrono::DateTime::parse_from_rfc3339(&l.date).ok());
@@ -668,7 +658,6 @@ pub fn run(
             .filter(|l| rule_source(l))
             .map(|l| l.id)
             .collect();
-        let rows = files.list()?;
         let forgotten = files.forgotten()?;
         let (text, hidden) = prompt(&today, profile, &rows, &forgotten, part, loops_ok);
         let mut ops = None;
@@ -687,10 +676,6 @@ pub fn run(
                     {
                         Repairs::default()
                     } else {
-                        let old = rows
-                            .iter()
-                            .find(|f| f.path == crate::memory_files::RULES)
-                            .map_or("", |f| f.body.as_str());
                         citation_repairs(&o, part, verify, &mut cost, old, &person_ids)?
                     };
                     ops = Some((o, repairs));
@@ -722,7 +707,14 @@ pub fn run(
         }
         files.put_dream(
             &day,
-            &record(&day, model_name, last, parts.len(), &total, cost),
+            &record(
+                &day,
+                model_name,
+                last,
+                processed + 1 + parts.len(),
+                &total,
+                cost,
+            ),
         )?;
     }
     Ok(total)
