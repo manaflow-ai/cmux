@@ -30,7 +30,7 @@ import { lookRowInBox } from "./composerLook";
 import { useComposerLookWithV2, useComposerV2 } from "./composerV2";
 import { useRowFit } from "./composerRowFit";
 import { MarkdownField, type MarkdownFieldHandle, type MarkdownFieldProps } from "./MarkdownField";
-import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
+import { ContextMenu, type ContextMenuItem, type ContextMenuOpening } from "../../ui/ContextMenu";
 import { ChromeArea, type HideableChromeItem } from "../../ui/HideableChrome";
 import { ComposerListAnchor } from "./backdropLayer";
 import { remember } from "./composer/pasteMarks";
@@ -112,7 +112,7 @@ export type ComposerBoxProps = {
   onPersonEdit?(): void;
   /// The prompt's own right-click menu (POLISH.md right-click contract); WebKit's never shows.
   fieldMenu: ContextMenuItem[];
-  onFieldMenuOpen?(): void;
+  onFieldMenuOpen?(opening?: ContextMenuOpening): void;
   /// Drawn with the prompt, inside its menu (the chat's shell field over the hidden prompt).
   fieldOverlay?: React.ReactNode;
   /// The vim mode to show (`agentPane.composerVimKeys` on); unset, nothing is drawn.

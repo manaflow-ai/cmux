@@ -8,7 +8,7 @@ publish.workspace = true
 description = "Opt-in usage patterns: bounded local counters of how a person uses cmux (which commands, surfaces, splits, connections), never content. Off until diagnostics.usagePatterns is on; nothing leaves the machine."
 
 [dependencies]
-chrono.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Only `config_path`, `jsonc`, `value`, and `watch::Watcher`: skip plist, chrono-tz, regex, schema.
 cmux-config = { path = "../cmux-config", default-features = false, features = ["watch"] }
 # Only `platform::workspace_state_dir`: skip sockets, PTY, link, and process deps.

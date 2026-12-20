@@ -91,7 +91,7 @@ cmux-server = { path = "../cmux-server" }
 flate2.workspace = true
 ring.workspace = true
 tar = { version = "0.4", default-features = false }
-tokio.workspace = true
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
 tempfile = "3"
 
 [[test]]

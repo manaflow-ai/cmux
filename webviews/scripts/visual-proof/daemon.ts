@@ -129,6 +129,28 @@ function parseGallerySpec(spec: string): { entry: string; variant?: string } {
   return { entry, variant: variant || undefined };
 }
 
+/** Build the gallery stage frame URL using the `gallery/env.ts` query contract (`colorScheme`, `variant`, `background`). */
+export function buildGalleryFrameUrl(
+  viteUrl: string,
+  entry: string,
+  entryPath: string,
+  theme: VisualProofTheme,
+  variant?: string,
+): string {
+  const colorScheme = theme === "light" ? "light" : "dark";
+  const params = new URLSearchParams({
+    entry,
+    entryPath,
+    colorScheme,
+    scheme: colorScheme,
+  });
+  if (theme === "tinted") {
+    params.set("background", "painting");
+  }
+  if (variant) params.set("variant", variant);
+  return `${viteUrl}/gallery/frame.html?${params.toString()}`;
+}
+
 async function resolveGalleryEntryPath(entryId: string, webviewsRoot: string): Promise<string> {
   const srcRoot = path.join(webviewsRoot, "src");
   const escaped = entryId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1169,15 +1191,9 @@ export class VisualProofDaemon {
       }
       const { entry, variant } = parseGallerySpec(request.gallery);
       const entryPath = await resolveGalleryEntryPath(entry, this.options.webviewsRoot);
-      const params = new URLSearchParams({
-        entry,
-        entryPath,
-        scheme: theme === "light" ? "light" : "dark",
-      });
-      if (variant) params.set("variant", variant);
       return {
         targetLabel: `gallery:${request.gallery}`,
-        resolvedUrl: `${this.viteUrl}/gallery/frame.html?${params.toString()}`,
+        resolvedUrl: buildGalleryFrameUrl(this.viteUrl, entry, entryPath, theme, variant),
         isGallery: true,
       };
     }

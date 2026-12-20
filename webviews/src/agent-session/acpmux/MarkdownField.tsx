@@ -101,10 +101,15 @@ import { Fragment, type Node as ProseNode, type NodeType, type ResolvedPos, Slic
 import type { EditorView } from "@milkdown/kit/prose/view";
 import {
   ResizableTableView,
+  runTableAction,
+  selectTableCellForTarget,
   tableClipboard,
   tableDragOutPlugin,
   tableKeyDown,
   tableTextSelectPlugin,
+  type TableAction,
+  type TableEditCapabilities,
+  type TablePointerTarget,
 } from "../../pages/markdown/tables";
 import * as proseView from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
@@ -257,6 +262,11 @@ export type MarkdownFieldHandle = {
   /// Writes `text` over the whole `@word` at the caret, letters after it too, as one undoable edit;
   /// false with no such word or no editor.
   insertMention(text: string): boolean;
+  /// Table edit capabilities at the current selection (or at a right-clicked target, selecting that
+  /// cell unless the selection already covers it). Null outside a table.
+  tableCapabilities(at?: TablePointerTarget): TableEditCapabilities | null;
+  /// Runs a GFM-safe table edit on the active table selection (context menu).
+  runTableAction(action: TableAction): boolean;
 };
 
 export type PlainPrompt = { value: string; selectionStart: number; selectionEnd: number };
@@ -2304,6 +2314,15 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           if (editor.current && view.current) applyFormat(editor.current, view.current, format, href);
         },
         formats: () => (view.current ? activeFormats(view.current.state) : new Set()),
+        tableCapabilities: (at) => (view.current ? selectTableCellForTarget(view.current, at) : null),
+        runTableAction: (action) => {
+          const current = view.current;
+          if (!current) return false;
+          refocus.current = null;
+          const applied = runTableAction(current, action);
+          if (applied) current.dispatch(closeHistory(current.state.tr));
+          return applied;
+        },
       }),
     [],
   );
