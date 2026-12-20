@@ -115,3 +115,10 @@ fn whole_inbox_receipts_can_start_with_the_daemons_attribution_warning() {
     assert!(!legacy_inbox(key, &format!("My note\n\n{whole}")));
     assert!(!legacy_inbox(key, warning));
 }
+
+#[test]
+fn a_person_sending_their_own_xml_metadata_still_gets_an_outgoing_row() {
+    assert!(!super::is_inbox_notice(
+        "<restored_transcript note=\"my notes\">\nuser: project\n</restored_transcript>\n\nWhere is the typo?"
+    ));
+}

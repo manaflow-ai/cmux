@@ -445,3 +445,35 @@ fn chief_script_runs_pages_every_summary_and_reads_a_runs_steps() {
     let stdout = String::from_utf8_lossy(&plain.stdout);
     assert!(stdout.contains("turn:runs:steps") && stdout.contains("steps 2"), "{stdout}");
 }
+
+#[test]
+fn chief_script_threads_keep_the_agent_key_for_home_and_permissions() {
+    let (server, mut home, conversation, token) = chief_daemon("chief-thread-agent");
+    one_turn(&server, &conversation, &token, "plan?");
+    assert_success(&chief_cli(
+        &server,
+        &["send", "on task", "--as", "Basil", "--thread", "#2"],
+        "",
+    ));
+    let snap = home.request("conversation-snapshot", json!({"conversation":conversation,"tail":5}));
+    let reply = &snap["messages"][2];
+    assert_eq!(reply["thread_root"], snap["messages"][1]["id"]);
+    assert_eq!(reply["parts"][0]["text"], "[from Basil] on task");
+    assert!(reply["client_msg_id"].as_str().unwrap().starts_with("agent~Basil~result~"), "{reply}");
+}
+
+#[test]
+fn chief_script_schedules_keep_the_agent_key_until_delivery() {
+    let (server, mut home, conversation, _) = chief_daemon("chief-later-agent");
+    let scheduled = json_of(&chief_cli(
+        &server,
+        &["send", "review", "--as", "Basil", "--at", "+1h", "--json"],
+        "",
+    ));
+    let id = scheduled["id"].as_str().unwrap();
+    assert_success(&chief_cli(&server, &["scheduled", "send-now", id], ""));
+    let snap = home.request("conversation-snapshot", json!({"conversation":conversation,"tail":5}));
+    let reply = &snap["messages"][0];
+    assert!(reply["client_msg_id"].as_str().unwrap().starts_with("agent~Basil~result~"), "{reply}");
+    assert_eq!(reply["parts"][0]["text"], "[from Basil] review");
+}
