@@ -29,17 +29,21 @@ public final class ChiefSidebar {
     public static let openSubagentAction: ActionID = "chief.openSubagent"
     private static let showsIdleKey = "sidebar.chief.showsIdleSubagents"
 
-    /// The Chief item's indicator, badge and unread dot.
+    /// The Chief item's indicator, badge, unread dot and the Chief's name.
     public struct Status: Equatable, Sendable {
         public var activity: StatusIndicatorState = .idle
         public var badge: Int?
         /// The Chief's conversation has messages the person has not read: a dot where no badge counts.
         public var unread = false
+        /// The Chief's one name, as its chat header and tab show it (`HomeService.chiefName(of:)`: its record, or a
+        /// rename being saved); nil before the Chief is listed or when its record names it nothing.
+        public var name: String?
 
-        public init(activity: StatusIndicatorState = .idle, badge: Int? = nil, unread: Bool = false) {
+        public init(activity: StatusIndicatorState = .idle, badge: Int? = nil, unread: Bool = false, name: String? = nil) {
             self.activity = activity
             self.badge = badge
             self.unread = unread
+            self.name = name
         }
     }
 
@@ -50,6 +54,8 @@ public final class ChiefSidebar {
     public struct Host {
         public var conversation: () -> String?
         public var unread: () -> Bool
+        /// The Chief's name now (``Status/name``), read in an observation scope so a rename re-yields.
+        public var name: () -> String?
         public var chiefHost: () -> String?
         public var tab: (_ session: String, _ host: String) -> String?
         public var reveal: (_ tab: String) -> Bool
@@ -70,9 +76,11 @@ public final class ChiefSidebar {
                     openWorkspace: @escaping (String, String) throws -> ActionWork,
                     openRight: ((String, String, String) -> Bool)? = nil,
                     keeps: (@MainActor (String, String) async -> Bool)? = nil,
-                    openSidePanel: (@MainActor () -> Bool)? = nil, unread: @escaping () -> Bool = { false }) {
+                    openSidePanel: (@MainActor () -> Bool)? = nil, unread: @escaping () -> Bool = { false },
+                    name: @escaping () -> String? = { nil }) {
             self.conversation = conversation
             self.unread = unread
+            self.name = name
             self.chiefHost = chiefHost
             self.tab = tab
             self.reveal = reveal
@@ -139,18 +147,25 @@ public final class ChiefSidebar {
     }
 
     /// The Home item's look: it is the Chief (the person, 2026-11-20: "replace home with chief"; David Beyer: the
-    /// Chief is a thread like the others). The name "Chief" beside Home's house, its status
+    /// Chief is a thread like the others). The Chief's name (``homeTitle(chiefName:)``) beside Home's house, its status
     /// (no badge, cmux#65795), and the blue unread dot of a workspace row while any of the person's
     /// `homeUnread` chats is unread, never a count (Lawrence 2026-10-23: "home unread indicator should just be blue dot").
     public func decorateHome(_ info: inout SidebarItemInfo, homeUnread: Int) {
-        // The top row's own name, "Chief", beside Home's house (Lucas 2026-11-23), not the Chief's sparkles or picture:
-        // the Chief Activity item keeps those and its own title (cmux#48416).
+        // The Chief's name beside Home's house (Lucas 2026-11-23), not the Chief's sparkles or picture: the Chief
+        // Activity item keeps those and its own title (cmux#48416).
         let home = SidebarBuiltIn.home.defaultInfo
-        (info.title, info.symbol, info.icon, info.favicon) = (home.title, home.symbol, home.icon, nil)
+        (info.title, info.symbol, info.icon, info.favicon) = (Self.homeTitle(chiefName: status.name), home.symbol, home.icon, nil)
         decorate(&info)
         // The top row dots for any of the person's unread chats (the Chief's own among them), not only the Chief's.
         nonisolated struct Request: Encodable { var homeUnread: Int }
         info.unreadDot = SidebarRules.call("chief_sidebar_home_dot", Request(homeUnread: homeUnread), fallback: homeUnread > 0)
+    }
+
+    /// The top row's title: the Chief's name as its chat header shows it, so a renamed Chief reads the same in the
+    /// sidebar as in its chat; the localized "Chief" (`sidebar.builtin.home`) while it has none. The row is the Chief,
+    /// not a workspace or an app tile, so neither a workspace's name nor a layout item's `extra.label` names it.
+    public static func homeTitle(chiefName: String?) -> String {
+        chiefName.flatMap(HomeChiefNames.trimmed) ?? SidebarBuiltIn.home.title
     }
 
     /// Whether a click on an item with `ref` opens the Chief's chat (``openAction``): the Home item, app or built-in,
@@ -221,9 +236,10 @@ public final class ChiefSidebar {
         guard statusWatch == nil else { return }
         let lanes = lanes
         let unread = host?.unread ?? { false }
+        let name = host?.name ?? { nil }
         // task-owner: this instance (the app-lifetime `shared`); event-driven (Observation)
         statusWatch = Task { [weak self] in
-            for await next in ObservationStream({ Status(SidebarTransientItem.chiefStatus(lanes: lanes.lanes.values), unread: unread()) }) {
+            for await next in ObservationStream({ Status(SidebarTransientItem.chiefStatus(lanes: lanes.lanes.values), unread: unread(), name: name()) }) {
                 guard let self else { return }
                 if status != next { status = next }
             }
@@ -326,8 +342,8 @@ public final class ChiefSidebar {
 }
 
 extension ChiefSidebar.Status {
-    init(_ status: (activity: StatusIndicatorState, badge: Int?), unread: Bool = false) {
-        self.init(activity: status.activity, badge: status.badge, unread: unread)
+    init(_ status: (activity: StatusIndicatorState, badge: Int?), unread: Bool = false, name: String? = nil) {
+        self.init(activity: status.activity, badge: status.badge, unread: unread, name: name)
     }
 }
 
