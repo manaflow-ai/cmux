@@ -40,6 +40,9 @@ pub(crate) struct Details {
     pub lane_state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lane_since: Option<u64>,
+    /// End of the failed chat turn, independent of work in a child session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_turn_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]

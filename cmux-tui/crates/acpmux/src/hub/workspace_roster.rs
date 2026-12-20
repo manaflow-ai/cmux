@@ -5,6 +5,28 @@ use crate::rpc::RpcError;
 use crate::workspace_roster::{self as roster, Details, Session};
 use serde_json::{Value, json};
 
+/// A child session can keep the lane working after the parent hit quota.
+/// Count only a settled failure. A running or scheduled retry supersedes it.
+fn failed_turn_at(row: &Value) -> Option<u64> {
+    let last = &row["lastTurn"];
+    if !matches!(row["status"].as_str(), Some("ready" | "idle"))
+        || !matches!(row.get("turn"), Some(Value::Null))
+        || row["queued"] != 0
+        || row["pendingPermissions"] != 0
+        || !row["retry"].is_null()
+        || row["retryDeciding"] == true
+        || !row["capacityWait"].is_null()
+        || row["starting"] == true
+        || row["bgTasksRunning"].as_u64().unwrap_or(0) > 0
+        || row["subsessionsWaiting"].as_u64().unwrap_or(0) > 0
+        || last["recoveredAt"].is_u64()
+        || super::stalled_turn::shown_last_status(row) != Some("failed")
+    {
+        return None;
+    }
+    last["endedAt"].as_u64()
+}
+
 /// Use the same failure and recovery decisions as `ls`. Keep process
 /// status separate: a ready process can still have a failed turn.
 fn details(row: &Value) -> Details {
@@ -18,11 +40,14 @@ fn details(row: &Value) -> Details {
         status: row["status"].as_str().map(str::to_owned),
         lane_state: lane["state"].as_str().map(str::to_owned),
         lane_since,
+        failed_turn_at: failed_turn_at(row),
         ..Details::default()
     };
-    if lane["state"] == "failed"
-        && let Some(error) = lane["error"].as_str()
-    {
+    let error =
+        if details.failed_turn_at.is_some() { row["lastTurn"]["errorText"].as_str() } else { None };
+    let error =
+        error.or_else(|| if lane["state"] == "failed" { lane["error"].as_str() } else { None });
+    if let Some(error) = error {
         use crate::usage_limit::{AccountLimitKind, account_limit};
         let cause = match account_limit(error).map(|limit| limit.kind) {
             Some(AccountLimitKind::UsageLimit) => "quota",
@@ -31,8 +56,10 @@ fn details(row: &Value) -> Details {
         };
         details.failure = Some(cause);
         if matches!(cause, "quota" | "rate_limit" | "capacity") {
-            details.resets_at =
-                lane_since.and_then(|at| super::auto_resume::reset_hint::reset_at(error, None, at));
+            details.resets_at = details
+                .failed_turn_at
+                .or(lane_since)
+                .and_then(|at| super::auto_resume::reset_hint::reset_at(error, None, at));
         }
     }
     details

@@ -65,7 +65,7 @@ impl WhoArgs {
                     _ => {}
                 }
             }
-            if self.failed {
+            if self.failed && !row["failed_turn_at"].is_u64() {
                 match field(row, "lane_state") {
                     Some("failed") => {}
                     Some(_) => return false,
@@ -303,10 +303,13 @@ pub(crate) fn text(answer: &Value) -> String {
         let host = field(row, "host_name").or_else(|| field(row, "host")).unwrap_or("-");
         let value = |key| field(row, key).unwrap_or("-");
         let mut line = vec![name, value("harness").into()];
-        for (key, label) in [("model", "model"), ("lane_state", "turn"), ("failure", "failure")] {
+        for (key, label) in [("model", "model"), ("lane_state", "lane"), ("failure", "failure")] {
             if let Some(v) = field(row, key) {
                 line.push(format!("{label}={v}"));
             }
+        }
+        if row["failed_turn_at"].is_u64() && field(row, "lane_state") != Some("failed") {
+            line.push("last_turn=failed".into());
         }
         if let Some(reset) = row
             .get("resets_at")
