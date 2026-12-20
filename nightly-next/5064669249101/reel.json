@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "build": "5064669249101",
+  "notes": "notes/5064669249101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87344,
+      "title": "perf(tests): speed up 8 slow repo-owned CI test suites (Wave 33)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87338,
+      "title": "perf(webviews): replace JSON.stringify equality in sessionList, steadyRows, and environmentModel and optimize backgroundGroups",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87342,
+      "title": "perf(webviews): speed up checksModel, runningTray, envQuick, and home-channels model (Wave #41)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87254,
+      "title": "feat(agent-pane): add Follow-Up Mode context menu toggle and Steer Now send choice",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87254/hv-8caf0d3541de-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87222,
+      "title": "fix(tabs): keep GUI chat top-right buttons steady across switches with subtle transitions",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87222/hv-0f97e10b3634-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
