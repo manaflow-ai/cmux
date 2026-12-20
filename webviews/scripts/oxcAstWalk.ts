@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { relative } from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+// oxc-parser is transitively hoisted via vite-plus in webviews/node_modules (same as scripts/check-duplicate-bindings.mjs).
 import { parseSync, visitorKeys } from "oxc-parser";
 import type { Comment, ParseResult } from "oxc-parser";
 
@@ -157,14 +158,18 @@ export function getStaticPropertyKeyName(prop: OxcNode): string | undefined {
   return undefined;
 }
 
-/** Resolve bounded worker count; `CMUX_WEB_AST_WORKERS=1` forces strictly serial execution. */
+/** Resolve bounded worker count; `CMUX_WEB_AST_WORKERS=0` or `1` forces strictly serial execution. */
 export function resolveWorkerCount(itemCount: number, minItemsPerWorker = 48, maxWorkers = 8): number {
   if (itemCount < minItemsPerWorker * 2) return 1;
   const envRaw = process.env.CMUX_WEB_AST_WORKERS;
   let cap = Math.min(availableParallelism(), maxWorkers);
-  if (envRaw !== undefined && envRaw.trim() !== "") {
-    const parsed = Number.parseInt(envRaw, 10);
-    if (Number.isFinite(parsed) && parsed >= 1) cap = Math.min(parsed, maxWorkers);
+  if (envRaw !== undefined) {
+    const trimmed = envRaw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const parsed = Number.parseInt(trimmed, 10);
+      if (parsed <= 1) return 1;
+      cap = Math.min(parsed, maxWorkers);
+    }
   }
   return Math.max(1, Math.min(cap, Math.ceil(itemCount / minItemsPerWorker)));
 }
@@ -190,36 +195,44 @@ export async function runInBoundedWorkers<TItem, TChunkResult, TPayload = undefi
   for (let i = 0; i < items.length; i += chunkSize) {
     chunks.push(items.slice(i, i + chunkSize));
   }
-  return Promise.all(
-    chunks.map(
-      (chunk) =>
-        new Promise<TChunkResult>((resolve, reject) => {
-          const worker = new Worker(workerScriptPath, {
-            workerData: { __wave26Worker: workerKind, items: chunk, payload } satisfies Wave26WorkerData<
-              TItem,
-              TPayload
-            >,
-          });
-          let settled = false;
-          worker.once("message", (result: TChunkResult) => {
-            settled = true;
-            resolve(result);
-          });
-          worker.once("error", (err) => {
-            if (!settled) {
-              settled = true;
-              reject(err);
-            }
-          });
-          worker.once("exit", (code) => {
-            if (!settled && code !== 0) {
-              settled = true;
-              reject(new Error(`oxc worker ${workerScriptPath} exited with code ${code}`));
-            }
-          });
-        }),
-    ),
-  );
+  const workers: Worker[] = [];
+  try {
+    return await Promise.all(
+      chunks.map(
+        (chunk) =>
+          new Promise<TChunkResult>((resolve, reject) => {
+            const worker = new Worker(workerScriptPath, {
+              workerData: { __wave26Worker: workerKind, items: chunk, payload } satisfies Wave26WorkerData<
+                TItem,
+                TPayload
+              >,
+            });
+            workers.push(worker);
+            let settled = false;
+            worker.once("message", (result: TChunkResult) => {
+              if (!settled) {
+                settled = true;
+                resolve(result);
+              }
+            });
+            worker.once("error", (err) => {
+              if (!settled) {
+                settled = true;
+                reject(err);
+              }
+            });
+            worker.once("exit", (code) => {
+              if (!settled) {
+                settled = true;
+                reject(new Error(`oxc worker ${workerScriptPath} exited before posting a result (code ${code})`));
+              }
+            });
+          }),
+      ),
+    );
+  } finally {
+    await Promise.allSettled(workers.map((w) => w.terminate()));
+  }
 }
 
 export interface GalleryVariant {

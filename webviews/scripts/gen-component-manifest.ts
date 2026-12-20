@@ -176,16 +176,25 @@ type BuildContext = { host?: ts.CompilerHost; program?: ts.Program };
 async function build(ctx?: BuildContext): Promise<Component[]> {
   // Overlap bounded-worker gallery AST parsing with main-thread TypeScript program creation.
   const entriesPromise = galleryEntries();
-  const files = [...walk(UI), ...walk(KIT)].filter((f) => isSource(f) || f === join(KIT, "index.ts"));
-  const options = compilerOptions();
-  const host = ctx?.host ?? createCachedCompilerHost(options);
-  const program = ts.createProgram(files, options, host, ctx?.program);
-  if (ctx) {
-    ctx.host = host;
-    ctx.program = program;
+  entriesPromise.catch(() => {});
+  let program: ts.Program;
+  let checker: ts.TypeChecker;
+  let entries: GalleryEntry[];
+  try {
+    const files = [...walk(UI), ...walk(KIT)].filter((f) => isSource(f) || f === join(KIT, "index.ts"));
+    const options = compilerOptions();
+    const host = ctx?.host ?? createCachedCompilerHost(options);
+    program = ts.createProgram(files, options, host, ctx?.program);
+    if (ctx) {
+      ctx.host = host;
+      ctx.program = program;
+    }
+    checker = program.getTypeChecker();
+    entries = await entriesPromise;
+  } catch (err) {
+    await entriesPromise.catch(() => {});
+    throw err;
   }
-  const checker = program.getTypeChecker();
-  const entries = await entriesPromise;
   const entriesByCover = new Map<string, (Entry & { covers: string[] })[]>();
   for (const entry of entries) {
     for (const cover of new Set(entry.covers)) {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import ts from "typescript";
 import { findUnprovedLoops } from "../scripts/check-cursor-loops";
@@ -24,9 +24,14 @@ import {
   scanSources as scanWhole,
   scanSourcesAsync as scanWholeAsync,
 } from "../scripts/check-whole-list-rows";
-import { createLineIndex, parseGalleryFileEntries, resolveWorkerCount } from "../scripts/oxcAstWalk";
+import {
+  createLineIndex,
+  parseGalleryFileEntries,
+  resolveWorkerCount,
+  runInBoundedWorkers,
+} from "../scripts/oxcAstWalk";
 
-describe("oxcAstWalk line index & UTF-16 parity", () => {
+describe("oxcAstWalk line index, worker bounds, & UTF-16 parity", () => {
   test("matches TypeScript getLineAndCharacterOfPosition on LF, CRLF, CR, LS/PS, and astral emoji", () => {
     const text = 'const a = "😀";\r\nconst b = "⌘é";\rconst c = 1;\u2028const d = 2;\u2029const e = "🚀";\n';
     const sf = ts.createSourceFile("sample.ts", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
@@ -41,19 +46,52 @@ describe("oxcAstWalk line index & UTF-16 parity", () => {
     }
   });
 
-  test("resolveWorkerCount respects CMUX_WEB_AST_WORKERS and bounds", () => {
+  test("resolveWorkerCount respects CMUX_WEB_AST_WORKERS, rejects malformed values, and clamps <= 1 to 1", () => {
     expect(resolveWorkerCount(10, 48, 8)).toBe(1);
+    const expectedDefault = Math.max(1, Math.min(availableParallelism(), 8));
     const prev = process.env.CMUX_WEB_AST_WORKERS;
     try {
+      process.env.CMUX_WEB_AST_WORKERS = "0";
+      expect(resolveWorkerCount(1000, 48, 8)).toBe(1);
       process.env.CMUX_WEB_AST_WORKERS = "1";
       expect(resolveWorkerCount(1000, 48, 8)).toBe(1);
       process.env.CMUX_WEB_AST_WORKERS = "3";
       expect(resolveWorkerCount(1000, 48, 8)).toBe(3);
       process.env.CMUX_WEB_AST_WORKERS = "99";
       expect(resolveWorkerCount(1000, 48, 8)).toBe(8);
+      for (const malformed of ["-1", "NaN", "2foo", "  "]) {
+        process.env.CMUX_WEB_AST_WORKERS = malformed;
+        expect(resolveWorkerCount(1000, 48, 8)).toBe(expectedDefault);
+      }
     } finally {
       if (prev === undefined) delete process.env.CMUX_WEB_AST_WORKERS;
       else process.env.CMUX_WEB_AST_WORKERS = prev;
+    }
+  });
+
+  test("runInBoundedWorkers rejects when a worker exits with code 0 without posting a result", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "wave26-silent-exit-"));
+    const prev = process.env.CMUX_WEB_AST_WORKERS;
+    try {
+      const workerFile = join(dir, "silent-exit.mjs");
+      // First worker exits cleanly with code 0 without posting; sibling stays open unless terminated.
+      writeFileSync(
+        workerFile,
+        [
+          'import { workerData } from "node:worker_threads";',
+          "if (workerData.items[0] === 0) process.exit(0);",
+          "setInterval(() => {}, 10000);",
+        ].join("\n"),
+      );
+      process.env.CMUX_WEB_AST_WORKERS = "2";
+      const items = Array.from({ length: 10 }, (_, i) => i);
+      await expect(
+        runInBoundedWorkers("silent-test", workerFile, items, (slice) => slice, { minItemsPerWorker: 4 }),
+      ).rejects.toThrow(/exited before posting a result \(code 0\)/);
+    } finally {
+      if (prev === undefined) delete process.env.CMUX_WEB_AST_WORKERS;
+      else process.env.CMUX_WEB_AST_WORKERS = prev;
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
@@ -94,11 +132,12 @@ describe("Wave 26 oxc-parser ESTree / ChainExpression / Unicode parity", () => {
     expect(performance.now() - t0).toBeLessThan(200);
   });
 
-  test("check-unbounded-list-maps handles ChainExpression, JSXFragment, nested functions, and CRLF/emoji", () => {
-    const file = join(process.cwd(), "src/pages/ChainList.tsx");
+  test("check-unbounded-list-maps handles ChainExpression, typed renderRow, computed keys, JSXFragment, and CRLF/emoji", () => {
+    const file = join(import.meta.dir, "../src/pages/ChainList.tsx");
     const tsx = [
       'const emoji = "😀";',
-      "export function List({ props, sessions }: any) {",
+      "type RowFn = (row: any) => any;",
+      "export function List({ props, sessions, renderRow: keySym }: any) {",
       "  const a = props?.sessions?.map((s: any) => <>{s.id}</>);",
       "  const b = (props?.sessions)?.filter(Boolean).map((s: any) => <div key={s.id} />);",
       "  const c = props?.sessions?.slice(0, 5).map((s: any) => <div key={s.id} />);",
@@ -106,18 +145,22 @@ describe("Wave 26 oxc-parser ESTree / ChainExpression / Unicode parity", () => {
       "  const e = sessions.map((s: any) => () => <div>{s}</div>);",
       "  // visible-only-ok: tiny fixed badges",
       "  const f = sessions.map((s: any) => <span key={s} />);",
-      "  return <div>{a}{b}{c}{d}{e}{f}</div>;",
+      "  const renderRow: RowFn = (row) => row.items.map((x: any) => <span key={x} />);",
+      "  const computed = { [renderRow]: () => sessions.map((s: any) => <i key={s} />) };",
+      "  const literalProp = { renderItem: () => sessions.map((s: any) => <b key={s} />) };",
+      "  return <div>{a}{b}{c}{d}{e}{f}{renderRow}{computed}{literalProp}{keySym}</div>;",
       "}",
     ].join("\r\n");
     expect(findUnboundedListMaps(file, tsx)).toEqual([
-      "src/pages/ChainList.tsx:3",
       "src/pages/ChainList.tsx:4",
-      "src/pages/ChainList.tsx:6",
+      "src/pages/ChainList.tsx:5",
+      "src/pages/ChainList.tsx:7",
+      "src/pages/ChainList.tsx:12",
     ]);
   });
 
   test("check-whole-list-rows handles ChainExpression, AssignmentPattern, RestElement, memo/forwardRef, and emoji", () => {
-    const file = join(process.cwd(), "src/pages/ChainRow.tsx");
+    const file = join(import.meta.dir, "../src/pages/ChainRow.tsx");
     const tsx = [
       'const emoji = "😀";',
       "export const SessionRow = memo(({ sessions = [], snapshot: { asks: a = [] } }: any) => {",
@@ -137,28 +180,42 @@ describe("Wave 26 oxc-parser ESTree / ChainExpression / Unicode parity", () => {
     ]);
   });
 
-  test("check-key-hints handles ChainExpression, LogicalExpression, BinaryExpression (+), TemplateLiteral, and computed keys", () => {
+  test("check-key-hints handles ChainExpression, LogicalExpression, +, TemplateLiteral, multiline JSXText, and ObjectPattern", () => {
     const tsx = [
       'const emoji = "😀";',
-      "export function Demo(el: any, doc: any, cond: boolean, x: string) {",
+      "export function Demo(el: any, doc: any, cond: boolean, x: string, props: any) {",
+      "  const { className: keycapAlias } = props;",
+      "  const destructured = cx(({ myKeycap }: any) => myKeycap);",
       '  doc?.createElement("kbd");',
       '  el?.classList?.add("my-keycap");',
       '  el.textContent = (cond ? "ok" : "Press " + "⌘K") ?? "⌥X";',
       "  const ok = { [keycap]: true };",
       "  const bad = { className: { myKeycap: true } };",
-      "  return <><kbd /><span>{`Go ${x} ⇧P`}</span><span>{/* empty */}</span><div className={`a ${x} foo-kbd`} /></>;",
+      "  const multi = (",
+      "    <span>",
+      "      ⌘K",
+      "    </span>",
+      "  );",
+      "  const allowedMulti = (",
+      "    <span>",
+      "      {/* key-hint-allow: documented example */}",
+      "      ⌥Z",
+      "    </span>",
+      "  );",
+      "  return <><kbd /><span>{`Go ${x} ⇧P`}</span><span>{/* empty */}</span><div className={`a ${x} foo-kbd`} />{keycapAlias}{destructured}{multi}{allowedMulti}</>;",
       "}",
     ].join("\r\n");
     const findings = keyHintFindings("pages/Demo.tsx", tsx);
     expect(findings.map((f) => `${f.line}:${f.what}`)).toEqual([
-      '3:createElement("kbd")',
-      '4:class "my-keycap"',
-      '5:shortcut text "⌘K" assigned to textContent',
-      '5:shortcut text "⌥X" assigned to textContent',
-      '7:class "myKeycap"',
-      "8:<kbd> element",
-      '8:shortcut text "Go  ⇧P" as a JSX child',
-      '8:class "foo-kbd"',
+      '5:createElement("kbd")',
+      '6:class "my-keycap"',
+      '7:shortcut text "⌘K" assigned to textContent',
+      '7:shortcut text "⌥X" assigned to textContent',
+      '9:class "myKeycap"',
+      '12:shortcut text "⌘K" in JSX',
+      "21:<kbd> element",
+      '21:shortcut text "Go  ⇧P" as a JSX child',
+      '21:class "foo-kbd"',
     ]);
   });
 
@@ -246,14 +303,14 @@ describe("Wave 26 oxc-parser ESTree / ChainExpression / Unicode parity", () => {
     ]);
   });
 
-  test("bounded-worker async runners match serial runners identically on multi-file fixture", async () => {
+  test("bounded-worker async runners match serial runners identically across all worker-enabled checks", async () => {
     const dir = mkdtempSync(join(tmpdir(), "wave26-parity-"));
     try {
-      // > 96 files so resolveWorkerCount spawns real bounded workers (minItemsPerWorker=48).
+      // >= 256 files so resolveWorkerCount spawns real bounded workers even for findAllKeyHintsAsync (minItemsPerWorker=128).
       const prevWorkers = process.env.CMUX_WEB_AST_WORKERS;
       process.env.CMUX_WEB_AST_WORKERS = "2";
       try {
-        for (let i = 0; i < 104; i++) {
+        for (let i = 0; i < 260; i++) {
           writeFileSync(
             join(dir, `Item${i}Row.tsx`),
             [

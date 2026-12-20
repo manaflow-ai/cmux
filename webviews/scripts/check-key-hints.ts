@@ -81,7 +81,7 @@ function quasiText(quasi: OxcNode): string {
 /** The literal text pieces (strings, template parts, object keys) anywhere inside a class expression. */
 function classPieces(node: OxcNode): { node: OxcNode; text: string }[] {
   const pieces: { node: OxcNode; text: string }[] = [];
-  const visit = (n: OxcNode) => {
+  const visit = (n: OxcNode, parentType?: string) => {
     const str = getStringLikeText(n);
     if (str !== undefined) {
       pieces.push({ node: n, text: str });
@@ -92,17 +92,17 @@ function classPieces(node: OxcNode): { node: OxcNode; text: string }[] {
       const exprs = n.expressions as OxcNode[];
       pieces.push({ node: n, text: quasiText(quasis[0]!) });
       for (let i = 0; i < exprs.length; i++) {
-        visit(exprs[i]!);
+        visit(exprs[i]!, n.type);
         pieces.push({ node: quasis[i + 1]!, text: quasiText(quasis[i + 1]!) });
       }
       return;
     }
-    if (n.type === "Property" && n.kind === "init" && !n.method && !n.computed) {
+    if (n.type === "Property" && parentType === "ObjectExpression" && n.kind === "init" && !n.method && !n.computed) {
       const key = n.key as OxcNode;
       if (key.type === "Identifier") pieces.push({ node: key, text: key.name as string });
       else if (isStringLiteral(key)) pieces.push({ node: key, text: key.value as string });
     }
-    forEachOxcChild(n, visit);
+    forEachOxcChild(n, (child) => visit(child, n.type));
   };
   visit(node);
   return pieces;
@@ -153,14 +153,15 @@ export function keyHintFindings(file: string, text: string): KeyHintFinding[] {
   let lines: string[] | undefined;
   const findings: KeyHintFinding[] = [];
   const seen = new Set<string>();
-  const report = (node: OxcNode, what: string) => {
+  const reportAt = (offset: number, what: string) => {
     lines ??= text.split("\n");
-    const line = lineIndex.lineOf1(node.start);
+    const line = lineIndex.lineOf1(offset);
     const key = `${line}:${what}`;
     if (seen.has(key) || allowed(lines, line)) return;
     seen.add(key);
     findings.push({ file, line, what });
   };
+  const report = (node: OxcNode, what: string) => reportAt(node.start, what);
   const checkClasses = (node: OxcNode) => {
     for (const piece of classPieces(node))
       for (const token of badClassTokens(piece.text)) report(piece.node, `class "${token}"`);
@@ -171,7 +172,7 @@ export function keyHintFindings(file: string, text: string): KeyHintFinding[] {
         report(value, `shortcut text ${JSON.stringify(literalText(value))} ${where}`);
   };
 
-  const visit = (node: OxcNode, inJsxContainer = false) => {
+  const visit = (node: OxcNode, inJsxContainer = false, parentType?: string) => {
     // a. <kbd>
     if (node.type === "JSXOpeningElement") {
       const tag = node.name as OxcNode;
@@ -207,7 +208,14 @@ export function keyHintFindings(file: string, text: string): KeyHintFinding[] {
         checkClasses(node.value as OxcNode);
     }
     // c. { className: "..." } (props objects, DOM builders)
-    if (node.type === "Property" && node.kind === "init" && !node.method && !node.shorthand && !node.computed) {
+    if (
+      node.type === "Property" &&
+      parentType === "ObjectExpression" &&
+      node.kind === "init" &&
+      !node.method &&
+      !node.shorthand &&
+      !node.computed
+    ) {
       const propName = getStaticPropertyKeyName(node);
       if (propName && ["className", "class"].includes(propName)) checkClasses(node.value as OxcNode);
     }
@@ -221,8 +229,11 @@ export function keyHintFindings(file: string, text: string): KeyHintFinding[] {
     }
 
     // d. <span>⌘K</span>
-    if (node.type === "JSXText" && MODIFIER.test(node.value as string))
-      report(node, `shortcut text ${JSON.stringify((node.value as string).trim())} in JSX`);
+    if (node.type === "JSXText" && MODIFIER.test(node.value as string)) {
+      const raw = (node.raw as string | undefined) ?? text.slice(node.start, node.end);
+      const start = node.start + (raw.length - raw.trimStart().length);
+      reportAt(start, `shortcut text ${JSON.stringify((node.value as string).trim())} in JSX`);
+    }
     // d. <span>{"⌃⌘M"}</span>
     if (
       node.type === "JSXExpressionContainer" &&
@@ -232,7 +243,7 @@ export function keyHintFindings(file: string, text: string): KeyHintFinding[] {
       checkText(node.expression as OxcNode, "as a JSX child");
 
     const childInJsx = node.type === "JSXElement" || node.type === "JSXFragment";
-    forEachOxcChild(node, (child) => visit(child, childInJsx));
+    forEachOxcChild(node, (child) => visit(child, childInJsx, node.type));
   };
   visit(parsed.program as unknown as OxcNode, false);
   return findings;

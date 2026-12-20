@@ -133,19 +133,26 @@ function mapsToJsx(call: OxcNode): boolean {
 }
 
 /** Inside a VirtualList's renderRow, or any function passed as `renderRow`/`renderItem`. */
-function inRenderRow(node: OxcNode, parents: Map<OxcNode, OxcNode>, text: string): boolean {
+function inRenderRow(node: OxcNode, parents: Map<OxcNode, OxcNode>): boolean {
   for (let at = parents.get(node); at; at = parents.get(at)) {
     if (at.type === "JSXAttribute") {
       const attrName = at.name as OxcNode;
-      if (/^render(?:Row|Item)$/.test(text.slice(attrName.start, attrName.end))) return true;
+      if (attrName.type === "JSXIdentifier" && /^render(?:Row|Item)$/.test(attrName.name as string)) return true;
     }
-    if (at.type === "Property" && at.kind === "init" && !at.method && !at.shorthand) {
+    if (
+      at.type === "Property" &&
+      at.kind === "init" &&
+      !at.method &&
+      !at.shorthand &&
+      !at.computed &&
+      parents.get(at)?.type === "ObjectExpression"
+    ) {
       const key = at.key as OxcNode;
-      if (/^render(?:Row|Item)$/.test(text.slice(key.start, key.end))) return true;
+      if (key.type === "Identifier" && /^render(?:Row|Item)$/.test(key.name as string)) return true;
     }
     if (at.type === "VariableDeclarator" || at.type === "FunctionDeclaration") {
       const id = at.id as OxcNode | null;
-      if (id && /^(?:draw|render)(?:Row|Item|Line)?$/.test(text.slice(id.start, id.end))) return true;
+      if (id?.type === "Identifier" && /^(?:draw|render)(?:Row|Item|Line)?$/.test(id.name as string)) return true;
     }
   }
   return false;
@@ -204,7 +211,7 @@ export function findUnboundedListMaps(file: string, text: string): string[] {
           DATA_LIST.test(name) &&
           !WINDOW.test(name) &&
           !bounded(receiver) &&
-          !inRenderRow(node, getParents(), text) &&
+          !inRenderRow(node, getParents()) &&
           !marked(node)
         ) {
           hits.push(line(node.start));
