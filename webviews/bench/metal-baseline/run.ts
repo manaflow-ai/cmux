@@ -392,10 +392,22 @@ const push = (row: Row) => {
 };
 
 function encode(dir: string, mp4: string, fps = 30) {
-  if (!fs.existsSync(dir) || !fs.readdirSync(dir).length) return;
+  if (!fs.existsSync(dir)) return;
+  const files = fs.readdirSync(dir).filter((name) => name.endsWith(".png")).sort();
+  if (!files.length) return;
+  // Each frame is shown for as long as it was on screen (its file's write time to the next one's), so a page
+  // that stops drawing plays as a still for that long instead of being skipped; the output is resampled to
+  // `fps` and capped at 20 s.
+  const at = files.map((name) => fs.statSync(path.join(dir, name)).mtimeMs);
+  const list = files.flatMap((name, i) => [
+    `file '${path.join(dir, name)}'`,
+    `duration ${(Math.max(1, (at[i + 1] ?? at[i]! + 1000 / fps) - at[i]!) / 1000).toFixed(4)}`,
+  ]);
+  list.push(`file '${path.join(dir, files.at(-1)!)}'`);
+  fs.writeFileSync(path.join(dir, "frames.txt"), `${list.join("\n")}\n`);
   const run = Bun.spawnSync(
-    ["ffmpeg", "-loglevel", "error", "-y", "-framerate", String(fps), "-i", path.join(dir, "f%05d.png"), "-t", "20",
-      "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p", mp4],
+    ["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", path.join(dir, "frames.txt"), "-t", "20",
+      "-vf", `fps=${fps},scale=trunc(iw/2)*2:trunc(ih/2)*2`, "-c:v", "libx264", "-pix_fmt", "yuv420p", mp4],
     { stderr: "pipe" },
   );
   if (run.exitCode !== 0) log(`ffmpeg ${mp4}: ${run.stderr.toString().slice(0, 300)}`);
