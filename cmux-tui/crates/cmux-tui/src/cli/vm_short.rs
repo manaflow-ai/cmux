@@ -583,21 +583,6 @@ pub(super) fn pin_owner(global: &mut GlobalArgs) -> Result<bool, i32> {
     }
     *global = super::agent_move_v2::pin_source(global)
         .map_err(|error| super::wire::print_local_error(&error, global.output, 1))?;
-    if global.app_socket.is_none() {
-        global.app_socket = std::env::var_os(super::chief_target::APP_CONTROL_KEY)
-            .filter(|v| !v.is_empty())
-            .map(Into::into);
-    }
-    // The owner publishes a movable symlink. Resolve it once before
-    // discovery, so lists and actions cannot follow different apps.
-    let socket = global
-        .app_socket
-        .as_deref()
-        .ok_or_else(|| usage(global, "the Chief owner app is unavailable"))?;
-    global.app_socket =
-        Some(socket.canonicalize().map_err(|error| {
-            usage(global, &format!("the Chief owner app is unavailable: {error}"))
-        })?);
     Ok(true)
 }
 

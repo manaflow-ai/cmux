@@ -295,6 +295,25 @@ pub(super) fn pin_source(global: &GlobalArgs) -> Result<GlobalArgs, Value> {
         pinned.socket = None;
         pinned.session = None;
     }
+    // The control link in the Chief home follows the active app.
+    // Resolve it before the concurrent token and daemon requests.
+    // Refresh must use that same endpoint even on a shared API origin.
+    let chief = std::env::var_os(super::chief_target::OWNER_KEY).is_some_and(|v| !v.is_empty());
+    if chief && pinned.app_socket.is_none() {
+        pinned.app_socket = std::env::var_os(super::chief_target::APP_CONTROL_KEY)
+            .filter(|v| !v.is_empty())
+            .map(Into::into);
+        if pinned.app_socket.is_none() {
+            return Err(
+                json!({"code":"socket.no_app","message":"The Chief owner app is unavailable.","details":{},"retryable":false}),
+            );
+        }
+    }
+    if let Some(path) = &pinned.app_socket {
+        pinned.app_socket = Some(path.canonicalize().map_err(|error| {
+            json!({"code":"socket.no_app","message":format!("The selected app is unavailable: {error}"),"details":{},"retryable":false})
+        })?);
+    }
     Ok(pinned)
 }
 

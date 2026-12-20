@@ -88,7 +88,8 @@ fn fake_app(socket: &std::path::Path, target: &'static str) {
                             json!({"socket_path":format!("/{target}.sock")})
                         }
                         Some("auth.token") => {
-                            json!({"team":"test","api_origin":format!("https://{target}.invalid"),"access_token":target,"expires_in":3600})
+                            let origin = if target == "switched" { "owner" } else { target };
+                            json!({"team":target,"api_origin":format!("https://{origin}.invalid"),"access_token":target,"expires_in":3600})
                         }
                         _ => Value::Null,
                     };
@@ -158,7 +159,18 @@ fn check_move_with(in_chief: bool, pin: bool, socket: bool, args: &[&str]) {
     check_target(in_chief, pin, socket, args, false);
 }
 
+#[test]
+fn a_pinned_move_stays_with_the_original_app_after_the_control_link_switches() {
+    for chief in [false, true] {
+        with_control(chief, !chief, false, &["move", "adopted-123", "--to", "cloud"], false, true);
+    }
+}
+
 fn check_target(in_chief: bool, pin: bool, socket: bool, args: &[&str], same: bool) {
+    with_control(in_chief, pin, socket, args, same, false);
+}
+
+fn with_control(in_chief: bool, pin: bool, socket: bool, args: &[&str], same: bool, moving: bool) {
     let root = tempfile::tempdir().unwrap();
     let p = root.path();
     fs::create_dir_all(p.join("state")).unwrap();
@@ -166,7 +178,12 @@ fn check_target(in_chief: bool, pin: bool, socket: bool, args: &[&str], same: bo
     fs::write(p.join("tui/build-space"), "dev:owner").unwrap();
     let owner = p.join("state/app.sock");
     let unrelated = p.join("unrelated.sock");
-    fake_app(&owner, "owner");
+    if moving {
+        fake_app(&p.join("original.sock"), "owner");
+        fake_app(&p.join("switched.sock"), "switched");
+    } else {
+        fake_app(&owner, "owner");
+    }
     fake_app(&unrelated, "unrelated");
     let exe = p.join("cmux");
     fs::copy(bin(), &exe).unwrap();
@@ -179,6 +196,11 @@ env=os.environ
 seed=json.loads(env["CMUX_CLOUD_V2_TOKEN_SEED"])
 command=json.loads(env["CMUX_CLOUD_V2_TOKEN_COMMAND"])
 assert command[-1]=="--expect-api-origin=https://owner.invalid", "missing issuer guard"
+root=os.path.dirname(__file__)
+control=os.path.join(root,"state","app.sock")
+if os.path.islink(control):
+    os.unlink(control)
+    os.symlink(os.path.join(root,"switched.sock"),control)
 refresh=json.loads(subprocess.check_output(command))
 refresh=refresh.get("result",refresh)
 assert seed["access_token"]=="owner", "wrong app for initial credential"
@@ -241,8 +263,17 @@ print('{"status":"moved","place":"cloud"}')
     for require in
         [false, true].into_iter().filter(|require| !*require || (!socket && (!in_chief || pin)))
     {
+        if moving {
+            if owner.is_symlink() {
+                fs::remove_file(&owner).unwrap();
+            }
+            std::os::unix::fs::symlink(p.join("original.sock"), &owner).unwrap();
+        }
         let out = run(&owner, require);
         assert!(out.status.success(), "{out:?}");
+        if moving {
+            assert_eq!(fs::read_link(&owner).unwrap(), p.join("switched.sock"));
+        }
     }
     if in_chief {
         fs::remove_file(&owner).unwrap();
