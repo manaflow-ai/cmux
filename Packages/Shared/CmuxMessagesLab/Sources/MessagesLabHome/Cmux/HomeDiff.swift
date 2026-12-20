@@ -161,7 +161,7 @@ struct HomeDiff: Equatable {
                                 newSummary: ConversationSummary?, me: ParticipantID, id: ID, into d: inout HomeDiff) -> Bool {
         // A live page may resolve sender evidence missing from an old
         // cache without editing the body or changing its display root.
-        if o.hasExplicitThreadRoot != n.hasExplicitThreadRoot,
+        if o.hasExplicitThreadRoot != n.hasExplicitThreadRoot || o.committedInCloud != n.committedInCloud,
            HomeAgentSender(o, me: me) != HomeAgentSender(n, me: me) { return false }
         if !o.isRetracted, n.isRetracted {
             // A Chief chat drops the row (Delete, #36019); elsewhere Messages' unsend note.

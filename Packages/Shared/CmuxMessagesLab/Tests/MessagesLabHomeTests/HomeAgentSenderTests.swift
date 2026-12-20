@@ -196,6 +196,24 @@ import Testing
         #expect(HomeAgentSender(item, me: G.me) == nil)
     }
 
+    @Test func anUnthreadedCloudAgentCannotBorrowTheMappedLocalIdentity() {
+        let key = "cli-1234567890abcdef1234567890abcdef"
+        let notice = "[inbox] New messages from other agents in 1 thread.\n- 1 new in Build from Basil: finished (thread topic:Build)"
+        let labelled = "[from Basil] " + notice
+        let local = Self.item(1, key: key, text: labelled)
+        #expect(HomeAgentSender(local, me: G.me)?.label == "acpmux")
+        for text in [labelled, "[from Basil] on task"] {
+            var cloud = Self.item(2, key: key, text: text)
+            cloud.committedInCloud = true
+            let sender = HomeAgentSender(cloud, me: G.me)
+            #expect(sender?.label == "CLI")
+            #expect(sender?.unlabelled(cloud).parts == cloud.parts)
+            var paste = Self.item(3, key: "cli-person-1234567890abcdef1234567890abcdef", text: text)
+            paste.committedInCloud = true
+            #expect(HomeAgentSender(paste, me: G.me) == nil)
+        }
+    }
+
     @Test func aLegacyThreadReplyRequiresTheOldKeyTheLabelAndBothReferences() {
         let root = MessageID("msg_1")
         let key = "cli-1234567890abcdef1234567890abcdef"

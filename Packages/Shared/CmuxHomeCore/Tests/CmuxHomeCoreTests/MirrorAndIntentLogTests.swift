@@ -17,6 +17,17 @@ import Testing
                 author: author ?? me.id, parts: [.text("t\(seq)")], createdAt: Date(timeIntervalSince1970: Double(seq)))
     }
 
+    @Test func aCloudCommitKeepsItsTransportAfterMappingTheLocalParticipant() throws {
+        let row = message(1, key: "cli-1234567890abcdef1234567890abcdef")
+        let window = TranscriptWindow(messages: [row])
+        for cloud in [false, true] {
+            let item = try #require(window.items(pending: [], me: me.id, cloud: cloud).first)
+            #expect(item.committedInCloud == cloud)
+            #expect(item.author == me.id)
+            #expect(item.key == row.clientMessageID)
+        }
+    }
+
     @Test func cachedCLIRepliesOutsideTheFirstPageAreFetchedAgainOnlyWithoutEvidence() throws {
         for evidence in [nil, false, true] as [Bool?] {
             var rows = (1...200).map { message(Seq($0), key: "id-\($0)") }

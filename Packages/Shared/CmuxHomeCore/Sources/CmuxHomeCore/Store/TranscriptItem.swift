@@ -23,6 +23,9 @@ public struct TranscriptItem: Hashable, Sendable, Identifiable {
     public var replyTo: PartRef?
     public var threadRoot: MessageID?
     public var hasExplicitThreadRoot: Bool? = false
+    /// Cloud identity mapping rewrites the person's ID to the local ID.
+    /// Preserve which owner accepted the message independently of that ID.
+    public var committedInCloud = false
     /// A thread root's object (Message.thread).
     public var thread: ThreadInfo?
     /// The owner's message id of a committed message (nil for a pending
@@ -91,7 +94,7 @@ public struct TranscriptItem: Hashable, Sendable, Identifiable {
 
 extension TranscriptWindow {
     /// This window + pending sends for its conversation, in display order.
-    public func items(pending: [PendingIntent], me: ParticipantID) -> [TranscriptItem] {
+    public func items(pending: [PendingIntent], me: ParticipantID, cloud: Bool = false) -> [TranscriptItem] {
         var items: [TranscriptItem] = messages.map { message in
             TranscriptItem(
                 key: message.clientMessageID,
@@ -106,7 +109,7 @@ extension TranscriptWindow {
                 replyTo: message.replyTo,
                 threadRoot: message.threadRoot,
                 messageID: message.id
-            ).withThread(message.thread, explicitRoot: message.hasExplicitThreadRoot)
+            ).withThread(message.thread, explicitRoot: message.hasExplicitThreadRoot, cloud: cloud)
         }
         let committedKeys = Set(items.map(\.key))
         for entry in pending where !committedKeys.contains(entry.intent.key) {
@@ -138,9 +141,10 @@ extension TranscriptWindow {
 
 extension TranscriptItem {
     /// The item with a thread root's object (Message.thread).
-    func withThread(_ thread: ThreadInfo?, explicitRoot: Bool?) -> TranscriptItem {
+    func withThread(_ thread: ThreadInfo?, explicitRoot: Bool?, cloud: Bool) -> TranscriptItem {
         var item = self
         item.hasExplicitThreadRoot = explicitRoot
+        item.committedInCloud = cloud
         item.thread = thread
         return item
     }

@@ -71,7 +71,7 @@ public final class HomeStore {
     public internal(set) var runShapes: [ConversationID: HomeRunShape] = [:]
     /// `transcript(for:)` of each conversation at a `transcriptVersion` (a streamed chunk does
     /// not map the window again).
-    @ObservationIgnored var transcriptCache: [ConversationID: (version: Int, me: ParticipantID, items: [TranscriptItem])] = [:]
+    @ObservationIgnored var transcriptCache: [ConversationID: (version: Int, me: ParticipantID, cloud: Bool, items: [TranscriptItem])] = [:]
     @ObservationIgnored var agentMessages: [ConversationID: HomeAgentMessages] = [:]
     @ObservationIgnored var agentMessageReads: [ConversationID: Task<Void, Never>] = [:]
     @ObservationIgnored var agentMessageRefreshes: Set<ConversationID> = []
@@ -330,8 +330,11 @@ public final class HomeStore {
     public func transcript(for id: ConversationID) -> [TranscriptItem] {
         guard let me = me?.id else { return [] }
         let version = transcriptVersion[id, default: 0]
-        if let cached = transcriptCache[id], cached.version == version, cached.me == me { return cached.items }
-        var items = (mirror.windows[id] ?? TranscriptWindow()).items(pending: log.sends(in: id), me: me)
+        let cloud = summary(id)?.owner == .cloud
+        if let cached = transcriptCache[id], cached.version == version, cached.me == me, cached.cloud == cloud {
+            return cached.items
+        }
+        var items = (mirror.windows[id] ?? TranscriptWindow()).items(pending: log.sends(in: id), me: me, cloud: cloud)
         if !localFiles.isEmpty { items = items.map(decorated) }
         items = agentMessages[id]?.inserting(into: items, summary: summary(id),
                                              expanded: expandedAgentMessages[id] ?? [], seen: agentSeen[id] ?? [:],
@@ -342,7 +345,7 @@ public final class HomeStore {
             let since = mirror.windows[id]?.reachedStart == false ? items.first(where: { $0.delivery == .committed })?.createdAt : nil
             items = HomeFeedRow.inserting(feed.rows, into: items, since: since)
         }
-        transcriptCache[id] = (version, me, items)
+        transcriptCache[id] = (version, me, cloud, items)
         return items
     }
 

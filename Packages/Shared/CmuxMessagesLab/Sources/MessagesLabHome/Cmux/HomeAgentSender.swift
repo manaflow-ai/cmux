@@ -37,9 +37,9 @@ struct HomeAgentSender: Hashable {
         if item.key.rawValue.hasPrefix(Self.mark) {
             guard let label = Self.label(of: item) ?? Self.routingName(item.key.rawValue) else { return nil }
             self.init(label: label)
-        } else if Self.isLegacyThread(item) {
-            // Older CLI thread sends could equally be a labelled bot or
-            // the person quoting one. Only their transport is known.
+        } else if Self.hasAmbiguousCLILabel(item) {
+            // The old Cloud and local thread paths dropped the agent ID.
+            // Keep the quoted label, but identify only the transport.
             self.init(label: "CLI")
         } else if Self.isLegacyInbox(item) {
             self.init(label: "acpmux")
@@ -83,7 +83,15 @@ struct HomeAgentSender: Hashable {
     /// body, mention offsets or history. A typed header is insufficient.
     private static func isLegacyInbox(_ item: TranscriptItem) -> Bool {
         guard legacyKey(item), let original = legacyText(item) else { return false }
-        let text = strippingAttribution(original)
+        // A Cloud relay may have wrapped the generated envelope in
+        // a single display label before it lost its routing key.
+        let body: String
+        if isThreadLabel(original), let split = original.range(of: "] ") {
+            body = String(original.suffix(from: split.upperBound))
+        } else {
+            body = original
+        }
+        let text = strippingAttribution(body)
         guard let breakAt = text.firstIndex(of: "\n") else { return false }
         let first = text.prefix(upTo: breakAt)
         let rest = text.suffix(from: text.index(after: breakAt))
@@ -214,9 +222,10 @@ struct HomeAgentSender: Hashable {
             key.dropFirst(4).allSatisfy { $0.isASCII && $0.isHexDigit }
     }
 
-    static func isLegacyThread(_ item: TranscriptItem) -> Bool {
-        guard item.hasExplicitThreadRoot != false, item.threadRoot != nil, item.replyTo != nil,
-              legacyKey(item), let body = legacyText(item) ?? firstText(item) else { return false }
+    private static func hasAmbiguousCLILabel(_ item: TranscriptItem) -> Bool {
+        let thread = item.hasExplicitThreadRoot != false && item.threadRoot != nil && item.replyTo != nil
+        guard item.committedInCloud || thread, legacyKey(item),
+              let body = legacyText(item) ?? firstText(item) else { return false }
         return isThreadLabel(body)
     }
 
