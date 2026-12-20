@@ -174,6 +174,21 @@ import Testing
         #expect(quoted.partIndex == 0)
     }
 
+    @Test func editingAnOldRelayEnvelopeRebuildsWhenTheSenderChanges() {
+        let summary = G.summary([G.me, G.chief])
+        let notice = Self.item(1, key: "cli-1234567890abcdef1234567890abcdef",
+            text: "[inbox] New messages from other agents in 1 thread.\n- 1 new in release from Basil: done (thread topic:release)")
+        var edit = notice
+        edit.parts = [.text("My corrected note")]
+        edit.editedAt = G.date(12)
+        #expect(HomeAgentSender(notice, me: G.me) != nil)
+        #expect(HomeAgentSender(edit, me: G.me) == nil)
+        #expect(HomeDiff.plan(old: [notice], new: [edit], oldSummary: summary, newSummary: summary,
+                             aliases: [:], me: G.me).rebuild)
+        #expect(HomeDiff.plan(old: [edit], new: [notice], oldSummary: summary, newSummary: summary,
+                             aliases: [:], me: G.me).rebuild)
+    }
+
     @Test func theReadCursorSkipsIncomingInboxReports() {
         let mine = Self.item(1, key: "composer", text: "My question")
         let old = "[inbox] New messages from other agents in 1 thread. They need no turn of your own: read a thread whole with the inbox_read tool (its thread id), answer in it with inbox_reply, or leave it for later.\n- 1 new in Build from Lane: done (thread topic:Build)"

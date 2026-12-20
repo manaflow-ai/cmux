@@ -169,7 +169,11 @@ struct HomeDiff: Equatable {
         // Mapped only for an edit: mapping both sides of every shown row on each store change
         // stalled NIGHTLY's main thread for up to 418 ms (HomeDiffCostTests).
         func split() -> Bool { owners(o, oldSummary, me: me).count != o.parts.count || owners(n, newSummary, me: me).count != n.parts.count }
-        if o.editedAt != n.editedAt, !n.isRetracted, HomeAgentSender(n, me: me) == nil, !split(), let text = n.parts.compactMap({ if case .text(let t, _) = $0 { t } else { nil } }).first {
+        // A text-only edit retains the old sender and format. Rebuild for
+        // both directions across the legacy envelope boundary.
+        if o.editedAt != n.editedAt, !n.isRetracted,
+           HomeAgentSender(o, me: me) == nil, HomeAgentSender(n, me: me) == nil,
+           !split(), let text = n.parts.compactMap({ if case .text(let t, _) = $0 { t } else { nil } }).first {
             d.actions.append(.edit(id, text))
         } else if o.parts != n.parts {
             return false
