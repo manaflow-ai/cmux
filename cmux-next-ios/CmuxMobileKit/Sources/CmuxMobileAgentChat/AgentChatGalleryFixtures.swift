@@ -393,6 +393,9 @@ enum AgentChatGalleryFixtures {
             one("answer-short", "Short finished answer (with the action row)", "Is the relay still on?", "Yes. The relay is on and is the last resort after WebRTC and WireGuard."),
             one("answer-long", "Long answer: headings, paragraphs, a table", "Why does the reconnect take so long?", longAnswer),
             one("answer-code", "Code blocks: Swift, bash, diff, a long block", "Show me the change.", codeAnswer),
+            .init(id: "answer-two-turns", group: g, title: "Two turns, the second with code (text selection across messages)",
+                  events: turn("t1", "Why does the reconnect take so long?", [say("The phone waits for ICE to time out before it redials: eight seconds on every Wi-Fi handoff. Redialing on a path change fixes it.", "t1-m")])
+                      + turn("t2", "Show me the change.", at: 2, [say(codeAnswer, "t2-m")])),
             one("answer-table", "Tables: a narrow one and a wide one", "Compare the transports.", tableAnswer),
             one("answer-lists", "Lists, task list, quote, rule, inline styles, math", "Make me a release checklist.", listsAnswer),
             one("answer-links-images", "Links, file paths and markdown images", "Where did you get that?", linksAnswer),
