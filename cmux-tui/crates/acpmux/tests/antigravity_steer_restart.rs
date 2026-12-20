@@ -316,7 +316,7 @@ async fn antigravity_restart_after_steer_handoff_keeps_turn_open() {
     let mut base = daemon.rpc().await;
     base.send(
         "session/prompt",
-        json!({"sessionId": session, "prompt": [{"type": "text", "text": "go"}]}),
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": "go"}],"_meta":{"acpmux":{"promptId":"p-opening"}}}),
     )
     .await;
     daemon.wait_event(&session, "base prompt working", |e| work_tool(e, "work-1"));
@@ -354,6 +354,23 @@ async fn antigravity_restart_after_steer_handoff_keeps_turn_open() {
     assert!(
         early_ends.is_empty(),
         "adoption ended the Antigravity turn early while steer-one was still in flight: {early_ends:#?}"
+    );
+
+    // The restored opening turn is visible, but the host is already
+    // working on steer-one. A delayed Stop for "go" must not touch it.
+    let mut control = daemon.rpc().await;
+    let stop = control
+        .reply(
+            "session/cancel",
+            json!({"sessionId":session,"_meta":{"acpmux":{"ifRunningPromptId":"p-opening"}}}),
+        )
+        .await;
+    assert_eq!(stop["error"]["code"], -32030, "{stop}");
+    assert!(
+        !daemon
+            .events(&session)
+            .iter()
+            .any(|e| e["kind"] == "prompt_stop_requested" || e["kind"] == "stopping")
     );
 
     // Wait for steer-one's work tool so the turn is in its steerable tool phase before steer-two.

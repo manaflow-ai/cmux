@@ -168,6 +168,14 @@ impl Hub {
             (None, Some(now)) => now,
             _ => return,
         };
+        if turn_id.as_deref().is_some_and(|turn| session.recovered_stop(turn)) {
+            // A request that arrived after a prompt-scoped Stop cannot
+            // mutate a file or display a new approval for that prompt.
+            let _ = child
+                .respond(id, Err(RpcError::new(-32000, "the requesting prompt was stopped")))
+                .await;
+            return;
+        }
         // Grok's x.ai extension requests: a question or a plan approval,
         // asked through the same permission path (xai.rs).
         let again = (m.clone(), params.clone(), epoch, turn_id.clone(), host_incarnation.clone());

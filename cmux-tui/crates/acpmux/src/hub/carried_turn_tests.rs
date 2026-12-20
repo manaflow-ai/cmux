@@ -442,3 +442,40 @@ async fn a_recovered_stop_is_retryable_while_a_steer_can_carry() {
     hub.conditional_cancel(&s, &params).await.unwrap();
     assert_eq!(s.cancels.load(std::sync::atomic::Ordering::SeqCst), epoch + 1);
 }
+
+#[tokio::test]
+async fn a_recovered_stop_fences_a_prompt_between_its_last_epoch_check_and_the_writer() {
+    let (hub, s) = chat().await;
+    let (shown, showing) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    *hub.family_write_seam.lock().unwrap() = Some((shown, released));
+    let pending = tokio::spawn({
+        let (hub, s) = (hub.clone(), s.clone());
+        async move {
+            hub.prompt(
+                &s,
+                vec![json!({"type":"text","text":"never send this prompt"})],
+                "test",
+                false,
+            )
+            .await
+        }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), showing).await.unwrap().unwrap();
+    let turn = s.turn().unwrap();
+    assert_eq!(s.unwritten_prompt.lock().unwrap().as_ref(), Some(&(turn.turn_id.clone(), false)));
+    let params = json!({"_meta":{"acpmux":{"ifRunningPromptId":turn.prompt_id}}});
+    hub.conditional_cancel(&s, &params).await.unwrap();
+    release.send(()).unwrap();
+    let result = pending.await.unwrap();
+    let sent: Vec<_> = hub
+        .events(&s.id, 0, 200)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.dir == "out" && (e.kind == "session/prompt" || e.kind == "session/cancel"))
+        .map(|e| e.kind)
+        .collect();
+    assert!(sent.is_empty(), "{sent:?} {result:?}");
+    assert!(result.is_err() || result.unwrap()["stopReason"] == "cancelled");
+    hub.shutdown_all().await;
+}

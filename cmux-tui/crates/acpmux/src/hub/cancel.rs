@@ -169,6 +169,8 @@ pub(super) fn forced_answer(restarted: bool) -> Value {
 #[derive(Default)]
 pub(super) struct CancelScopes {
     epochs: std::sync::Mutex<std::collections::VecDeque<(u64, Option<String>)>>,
+    /// Keep the most recent exact Stop through turn end. Requests
+    /// already read may still be waiting for the child slot.
     pub(super) recovered: std::sync::Mutex<Option<String>>,
 }
 

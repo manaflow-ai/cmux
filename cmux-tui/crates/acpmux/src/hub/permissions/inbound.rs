@@ -183,6 +183,9 @@ impl Hub {
                 Inbound::Request { id, method: m, params, host_incarnation, .. } => {
                     let hub = self.clone();
                     let s = session.clone();
+                    // Count before taking the turn snapshot. A conditional
+                    // Stop either observes this request or fences its turn.
+                    let busy = super::idle::AgentRequest::new(&session);
                     let epoch = session.permission_epoch.load(Ordering::SeqCst);
                     let turn_id = session.turn().map(|t| t.turn_id);
                     // Counted here, in the agent's order, as this loop
@@ -198,9 +201,6 @@ impl Hub {
                         hub.register_agent_request(&s, &id, host_incarnation.as_deref());
                     }
                     let request_id = id.clone();
-                    // Counted until its task ends: the idle exit never ends an agent that
-                    // waits on an answer to one of its own requests (`idle.rs`).
-                    let busy = super::idle::AgentRequest::new(&session);
                     tokio::spawn(async move {
                         let finish_hub = hub.clone();
                         hub.on_agent_request(

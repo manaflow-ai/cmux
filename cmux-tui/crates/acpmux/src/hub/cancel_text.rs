@@ -111,48 +111,91 @@ impl Hub {
         {
             return Err(busy());
         }
-        {
-            // Every steer registers here before its transport handoff.
-            // A successor can already be named before take_turn installs
-            // it. Leave both prompts alone while ownership is ambiguous.
-            let now = session.steer_now.try_lock().map_err(|_| busy())?;
-            if session.marked_stopping(&turn.turn_id) {
-                return Ok(());
-            }
-            if !now.waiting.is_empty()
-                || !now.sent.is_empty()
-                || now.successors.iter().any(|(from, _)| from == &turn.turn_id)
-            {
-                return Err(busy());
-            }
+        // Do not drain the whole session: it can include background
+        // work. A pending card or an unscoped write needs to finish first.
+        if session.status() == SessionStatus::Waiting || session.has_pending_permissions() {
+            return Err(busy());
         }
-        self.stop_prompt_retry(session, prompt)?;
         {
+            // Live steers register before the handoff. Restored wire
+            // steers may already own the host while the opening prompt
+            // still names the mux turn. Never cancel through either.
             let now = session.steer_now.try_lock().map_err(|_| busy())?;
             let current = session.turn.try_lock().map_err(|_| busy())?;
             if current.as_ref().is_none_or(|t| t.turn_id != turn.turn_id || t.prompt_id != prompt) {
                 return Ok(());
             }
+            if session.marked_stopping(&turn.turn_id) {
+                return Ok(());
+            }
+            let mut recovered = session.cancel_scopes.recovered.try_lock().map_err(|_| busy())?;
             if !now.waiting.is_empty()
                 || !now.sent.is_empty()
+                || now.adopted_steer.as_ref() == Some(&turn.turn_id)
                 || now.successors.iter().any(|(from, _)| from == &turn.turn_id)
+                || session.agent_requests.load(std::sync::atomic::Ordering::SeqCst) > 0
+                || session.asks_in_flight.load(std::sync::atomic::Ordering::SeqCst) > 0
+                || session.compacting.load(std::sync::atomic::Ordering::SeqCst)
             {
                 return Err(busy());
             }
-            session.record_cancel(Some(&turn.turn_id));
-            *session.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(turn.turn_id.clone());
+            // Reserve under the turn lock. New writers cannot pass
+            // input_handoff. No retryable refusal after this point.
+            *recovered = Some(turn.turn_id.clone());
         }
+        if let Err(error) = self.stop_prompt_retry(session, prompt) {
+            let mut recovered =
+                session.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner());
+            if recovered.as_ref() == Some(&turn.turn_id) {
+                *recovered = None;
+            }
+            return Err(error);
+        }
+        let unwritten = {
+            let current = session.turn.lock().unwrap_or_else(|e| e.into_inner());
+            if current.as_ref().is_none_or(|t| t.turn_id != turn.turn_id || t.prompt_id != prompt) {
+                return Ok(());
+            }
+            session.record_cancel(Some(&turn.turn_id));
+            let mut pending = session.unwritten_prompt.lock().unwrap_or_else(|e| e.into_inner());
+            pending.as_mut().is_some_and(|(id, fenced)| {
+                if *id != turn.turn_id {
+                    return false;
+                }
+                *fenced = true;
+                true
+            })
+        };
+        use crate::hub::stop_cause::{self, StopCause};
+        stop_cause::note_interrupt(session, &turn.turn_id, StopCause::Requested);
         session.start_retry_wake.notify_waiters();
         self.append(session, "mux", "stopping", json!({"turnId":turn.turn_id,"promptId":prompt}));
-        // The transport is reserved. No later session-wide permission
-        // drain, queue hold, or generic escalation may follow a carry.
+        if unwritten {
+            // A cancel delivered to an idle harness could be retained
+            // and applied to the next prompt.
+            return Ok(());
+        }
+        // Main-only is bounded. Keep its acknowledgement both for a
+        // repeated ordinary Stop and for our own escalation timer.
+        let main_only = self.cancel_main_only(session, &child, &sid).await;
+        if main_only {
+            let current = session.turn.lock().unwrap_or_else(|e| e.into_inner());
+            if current.as_ref().is_some_and(|t| t.turn_id == turn.turn_id) {
+                *session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(CancelDelivered {
+                        turn_id: turn.turn_id.clone(),
+                        kind: CancelKind::MainOnly,
+                        at: tokio::time::Instant::now(),
+                    });
+            }
+        }
         tokio::spawn(self.clone().escalate_recovered_stop(
             session.clone(),
             child.clone(),
             turn.clone(),
+            main_only,
         ));
-        if !self.cancel_main_only(session, &child, &sid).await {
+        if !main_only && session.turn().is_some_and(|t| t.turn_id == turn.turn_id) {
             // timeout: fallback owns the same prompt even on a stalled writer.
             let _ = tokio::time::timeout(
                 CANCEL_GRACE,
@@ -170,6 +213,7 @@ impl Hub {
         session: Arc<Session>,
         child: Arc<ChildAgent>,
         turn: TurnInfo,
+        main_only: bool,
     ) {
         let current = || {
             session
@@ -195,6 +239,16 @@ impl Hub {
             let Ok(Some(slot)) = slot_agent(&session).await else { return end_exact() };
             if !current() || !Arc::ptr_eq(&slot, &child) {
                 return;
+            }
+            if main_only
+                || session
+                    .cancel_delivered
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|d| d.turn_id == turn.turn_id && d.kind == CancelKind::MainOnly)
+            {
+                return end_exact();
             }
             if retry {
                 if let Some(sid) = session.meta().agent_session_id {

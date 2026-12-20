@@ -969,11 +969,8 @@ impl Hub {
                     let trust_gate = work.turn_trust_gate;
                     // Before anything can force its end (`turn_answer`).
                     let ended = session.steer_end.subscribe();
-                    let slots = if handoff {
-                        self::turn_answer::adopt_work_handoffs(session, &turn_id, &work)
-                    } else {
-                        Vec::new()
-                    };
+                    let slots =
+                        self::turn_answer::restore_steers(session, &turn_id, &work, handoff);
                     // Its start as logged: a restart does not make it new.
                     let started_at = if work.turn_at > 0 { work.turn_at } else { now_ms() };
                     // Its line on the summary as the turn showed it (`prompt_line.rs`); an older

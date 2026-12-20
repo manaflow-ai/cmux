@@ -677,11 +677,28 @@ async fn a_recovered_stop_only_hits_its_exact_running_prompt() {
             .iter()
             .any(|e| e["kind"] == "stopping" || e["kind"] == "turn_result")
     );
-    let reply = client.reply("session/cancel", stop(prompt)).await;
+    let reply = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let reply = client.reply("session/cancel", stop(prompt)).await;
+            if reply["error"]["code"] != -32030 {
+                break reply;
+            }
+            assert!(
+                !daemon
+                    .events(&session)
+                    .iter()
+                    .any(|e| e["kind"] == "prompt_stop_requested" || e["kind"] == "stopping")
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("settled opening prompt");
     assert_eq!(reply["result"]["accepted"], true, "{reply}");
     let result =
         daemon.wait_event(&session, "matched prompt was stopped", |e| e["kind"] == "turn_result");
     assert!(result.to_string().contains("cancelled"), "{result}");
+    assert_eq!(result["msg"]["stopCause"], "requested", "{result}");
     client.call("_acpmux/kill", json!({"sessionId":session})).await;
 }
 
@@ -704,9 +721,46 @@ async fn a_recovered_stop_during_adoption_requires_a_retry() {
     assert_eq!(early["error"]["code"], -32030, "{early}");
     daemon.wait_event(&session, "reconnected", |e| e["kind"] == "host_adopted");
     until_turn_restored(&daemon, &session).await;
-    let accepted = rpc.reply("session/cancel", request).await;
+    // A restored turn may be visible briefly before adoption relinquishes its lease.
+    let accepted = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let reply = rpc.reply("session/cancel", request.clone()).await;
+            if reply["error"]["code"] != -32030 {
+                break reply;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("adoption finished");
+
     assert_eq!(accepted["result"]["accepted"], true, "{accepted}");
     let result = daemon.wait_event(&session, "cancelled", |e| e["kind"] == "turn_result");
     assert!(result.to_string().contains("cancelled"), "{result}");
     rpc.call("_acpmux/kill", json!({"sessionId":session})).await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_cannot_accept_an_outstanding_file_write() {
+    let daemon = Daemon::new("exact-ask", "ask");
+    let session = new_session(&daemon).await;
+    let mut rpc = daemon.rpc().await;
+    rpc.send("session/prompt",json!({"sessionId":session,"prompt":[{"type":"text","text":"fswrite: held.txt"}],"_meta":{"acpmux":{"promptId":"p-write"}}})).await;
+    daemon.wait_event(&session, "file permission", |e| e["kind"] == "permission_request");
+    let mut control = daemon.rpc().await;
+    let stop = control
+        .reply(
+            "session/cancel",
+            json!({"sessionId":session,"_meta":{"acpmux":{"ifRunningPromptId":"p-write"}}}),
+        )
+        .await;
+    assert_eq!(stop["error"]["code"], -32030, "{stop}");
+    assert!(
+        !daemon
+            .events(&session)
+            .iter()
+            .any(|e| e["kind"] == "prompt_stop_requested" || e["kind"] == "stopping")
+    );
+    assert!(!daemon.home.join("held.txt").exists());
+    control.call("_acpmux/kill", json!({"sessionId":session})).await;
 }

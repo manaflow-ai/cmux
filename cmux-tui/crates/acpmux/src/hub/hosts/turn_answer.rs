@@ -81,6 +81,17 @@ pub(super) fn response_result(msg: &Value) -> Result<Value, RpcError> {
     }
 }
 
+pub(super) fn restore_steers(
+    session: &Session,
+    turn_id: &str,
+    work: &OpenWork,
+    handoff: bool,
+) -> Vec<crate::hub::steer_end::HandoffSlot> {
+    session.steer_now.lock().unwrap_or_else(|e| e.into_inner()).adopted_steer =
+        (!work.steers.is_empty()).then(|| turn_id.to_owned());
+    if handoff { adopt_work_handoffs(session, turn_id, work) } else { Vec::new() }
+}
+
 /// Adopts Antigravity steer handoff slots for a recovered turn, carrying each
 /// steer's recorded `promptId` and whether its response was already logged.
 pub(super) fn adopt_work_handoffs(
