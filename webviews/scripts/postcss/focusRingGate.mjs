@@ -306,6 +306,10 @@ function splitTopLevelCssBlocks(css) {
       if (ch === quote) quote = 0;
       continue;
     }
+    if (ch === 92) {
+      i += 1;
+      continue;
+    }
     if (ch === 47 && css.charCodeAt(i + 1) === 42) {
       const end = css.indexOf("*/", i + 2);
       if (end < 0) return null;
@@ -321,6 +325,12 @@ function splitTopLevelCssBlocks(css) {
       let urlQuote = 0;
       while (i < len) {
         const u = css.charCodeAt(i);
+        if (!urlQuote && u === 47 && css.charCodeAt(i + 1) === 42) {
+          const end = css.indexOf("*/", i + 2);
+          if (end < 0) return null;
+          i = end + 2;
+          continue;
+        }
         if (u === 92) {
           i += 2;
           continue;

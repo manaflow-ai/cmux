@@ -39,7 +39,12 @@ describe("gateCssFocusVisible selective PostCSS parity (wave 32)", () => {
       ].join("\n"),
       // Comment right before a split rule after another rule
       ".first{color:red}/* c */.second:focus-visible{opacity:1;outline:1px solid red}",
-      // Unclosed brace/comment falls back cleanly to PostCSS
+      // Tailwind v4 top-level backslash escapes in arbitrary-value selectors (\{, \}, \;, \', \")
+      ".foo\\{bar\\}:focus-visible{opacity:1;outline:2px solid red}",
+      ".a\\;b:focus-visible{opacity:1;outline:2px solid red}",
+      ".before\\:content-\\[\\'x\\'\\]{color:red}.btn:focus-visible{opacity:1;outline:2px solid red}",
+      '.bg{background:url("x.png" /* ) }{ */)}.btn:focus-visible{opacity:1;outline:2px solid red}',
+      // Valid CSS trailing rule after plain rule
       ".ok{color:blue}.btn:focus-visible{outline:1px solid red}",
     ];
 
@@ -54,6 +59,12 @@ describe("gateCssFocusVisible selective PostCSS parity (wave 32)", () => {
       expect(actualCached2).toBe(expected);
     }
     expect(sharedCache.size).toBeGreaterThan(0);
+
+    // Malformed unclosed comment/brace forces chunks === null fallback to full PostCSS
+    const unclosedComment = ".a{color:red}/* unclosed comment .btn:focus-visible{outline:1px solid red}";
+    await expect(gateCssFocusVisible(unclosedComment, { from: "bad.css" })).rejects.toThrow(/Unclosed comment/);
+    const unclosedBrace = ".a{color:red}.btn:focus-visible{outline:1px solid red";
+    await expect(gateCssFocusVisible(unclosedBrace, { from: "bad.css" })).rejects.toThrow(/Unclosed block/);
   });
 });
 

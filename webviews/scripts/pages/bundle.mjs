@@ -1,6 +1,7 @@
 // Compile all first-party pages in one graph: React, the compiler runtime and shared UI ship
 // once. Each page keeps its own document, CSS, origin and bridge; chunks are immutable assets.
 import { build } from "esbuild";
+import { realpathSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -97,10 +98,22 @@ for (const file of strayCss) delete result.metafile.outputs[file];
 // and bundle only its stylesheets, letting esbuild resolve CSS `@import` rules natively without
 // re-parsing JS/TS/node_modules 35 times.
 const metaInputs = result.metafile.inputs;
-const inputKeyByAbs = new Map(Object.keys(metaInputs).map((key) => [path.resolve(key), key]));
+const inputKeyByAbs = new Map();
+for (const key of Object.keys(metaInputs)) {
+  const abs = path.resolve(key);
+  inputKeyByAbs.set(abs, key);
+  try {
+    inputKeyByAbs.set(realpathSync(abs), key);
+  } catch {}
+}
 
 function pageCssEntries(entryAbs) {
-  const root = inputKeyByAbs.get(entryAbs);
+  let root = inputKeyByAbs.get(entryAbs);
+  if (!root) {
+    try {
+      root = inputKeyByAbs.get(realpathSync(entryAbs));
+    } catch {}
+  }
   if (!root) return null;
   const sheets = [];
   const seen = new Set();
@@ -124,19 +137,15 @@ const focusRingBlockCache = new Map();
 const rawStyleValues = await mapConcurrent(pages, resolveCssConcurrency(pages.length), async (page) => {
   const entryAbs = path.join(srcRoot, "pages", page, "main.tsx");
   const sheets = pageCssEntries(entryAbs);
-  if (sheets && sheets.length === 0) return "";
-  const buildInput = sheets
-    ? {
-        stdin: {
-          contents: sheets.map((sheet) => `import ${JSON.stringify(sheet)};`).join("\n"),
-          resolveDir: srcRoot,
-          loader: "js",
-          sourcefile: path.join(srcRoot, "pages", page, "styles-entry.js"),
-        },
-      }
-    : { entryPoints: [entryAbs] };
+  if (!sheets) throw new Error(`pages/bundle.mjs: entry ${entryAbs} missing from metafile inputs`);
+  if (sheets.length === 0) return "";
   const styles = await build({
-    ...buildInput,
+    stdin: {
+      contents: sheets.map((sheet) => `import ${JSON.stringify(sheet)};`).join("\n"),
+      resolveDir: srcRoot,
+      loader: "js",
+      sourcefile: path.join(srcRoot, "pages", page, "styles-entry.js"),
+    },
     outfile: path.join(outdir, page, "styles.js"),
     bundle: true,
     write: false,
