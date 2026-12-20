@@ -212,11 +212,6 @@ fn alive(pid: i64) -> bool {
     !stat.is_empty() && !stat.starts_with('Z') && !stat.starts_with('X') && !stat.starts_with('E')
 }
 
-fn chunk(e: &Value, text: &str) -> bool {
-    e["kind"] == "agent_message_chunk"
-        && e["msg"].pointer("/params/update/content/text").and_then(Value::as_str) == Some(text)
-}
-
 async fn new_session(daemon: &Daemon) -> String {
     let mut rpc = daemon.rpc().await;
     let r = rpc.call("session/new", json!({"cwd": "/tmp", "mcpServers": []})).await;
