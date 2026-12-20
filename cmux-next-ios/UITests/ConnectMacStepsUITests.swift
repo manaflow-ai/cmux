@@ -70,4 +70,45 @@ final class ConnectMacStepsUITests: UIStateCaptureCase {
         XCTAssertTrue(welcome.exists)
         attachShot(group: "Pairing", id: "signed-out", look: .light, miss: nil)
     }
+
+    @MainActor
+    func testVersionRequirementScrollsIntoViewAtAccessibilitySize() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO",
+                                "-cmuxMobile.settings.appearance", "dark",
+                                "-cmux-mobile-setup-step", "pairMac", "-cmux-mobile-setup-no-mac",
+                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 30))
+        let requirement = app.staticTexts["connect-mac.requirement"]
+        for _ in 0..<5 {
+            if requirement.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(requirement.isHittable)
+        attachShot(group: "Pairing", id: "large-text", look: .dark, miss: nil)
+    }
+
+    @MainActor
+    func testClassicLinkDoesNotRetryARefusedRequest() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO",
+                                "-cmuxMobile.settings.appearance", "dark",
+                                "-cmux-mobile-setup-step", "pairMac", "-cmux-mobile-setup-approval", "refused"]
+        app.launch()
+        defer { app.terminate() }
+        let askAgain = app.buttons["connect-mac.ask-again"]
+        XCTAssertTrue(askAgain.waitForExistence(timeout: 30))
+        app.open(classicLink)
+        let help = app.alerts.firstMatch
+        guard help.waitForExistence(timeout: 10) else { return XCTFail("Missing classic pairing help") }
+        help.buttons.firstMatch.tap()
+        XCTAssertTrue(help.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(askAgain.isHittable)
+        XCTAssertEqual(app.buttons["setup.pair-mac.cta"].label, "Not now")
+        attachShot(group: "Pairing", id: "still-refused", look: .dark, miss: nil)
+    }
 }

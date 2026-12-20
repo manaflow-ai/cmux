@@ -80,7 +80,7 @@ public struct ConnectMacSteps: View {
     )
     public static let legacyLinkTitle = String(
         localized: "mobile.pairing.legacyLinkTitle",
-        defaultValue: "This pairing link is out of date",
+        defaultValue: "This pairing link is outdated",
         bundle: .module
     )
     public static let legacyLinkHelp = String(
