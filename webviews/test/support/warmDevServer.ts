@@ -95,16 +95,22 @@ export async function warmViteServer(
   } catch {
     // Fall through to warming normally if the control endpoint cannot be reached.
   }
-  const count = await warmDevServer(base, page, { ...options, timeoutMs: Math.max(1, deadline - Date.now()) });
-  try {
-    await fetch(`${control}/warm-page`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ page, count, limit, reloadsBefore }),
-      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
-    });
-  } catch {
-    // Recording is best-effort; warming itself already succeeded.
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    throw new Error(`warmDevServer: ${page} still cold after ${timeoutMs} ms (0 modules)`);
+  }
+  const count = await warmDevServer(base, page, { ...options, timeoutMs: remaining });
+  if (Date.now() < deadline) {
+    try {
+      await fetch(`${control}/warm-page`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ page, count, limit, reloadsBefore }),
+        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+      });
+    } catch {
+      // Recording is best-effort; warming itself already succeeded.
+    }
   }
   return count;
 }

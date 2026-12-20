@@ -120,9 +120,9 @@ export function sharedBrowserEndpoint(
   return ask<{ wsEndpoint: string; lease: string }>(url, `/${engine}`, {});
 }
 
-/** Gives a lease back to its pool; the broker also takes it back once this process exits. */
-export function release(url: string, lease: string): Promise<void> {
-  return ask(url, "/release", { lease }).then(
+/** Gives a lease back to its pool; with `broken: true`, stops and evicts it instead of returning it to the idle pool. */
+export function release(url: string, lease: string, options?: { broken?: boolean }): Promise<void> {
+  return ask(url, "/release", { lease, ...(options?.broken ? { broken: true } : {}) }).then(
     () => {},
     () => {},
   );
@@ -234,8 +234,9 @@ export function shareBrowserLaunches(
         on: (event: "disconnected", listener: () => void) => void;
       };
     } catch (error) {
-      await release(url, lent.lease);
-      throw error;
+      await release(url, lent.lease, { broken: true });
+      log(`shared ${engine} connect failed, launching this file's own: ${String(error)}`);
+      return launch(options);
     }
     // Disconnecting (browser.close(), or the connection dropping) closes this file's contexts on the server;
     // the browser then goes back to the pool for the next file.

@@ -189,6 +189,38 @@ async function withinDeadline<T>(work: Promise<T>, left: () => number, what: str
  * reload sent: a reload that came after would land on the test's page once the test had set it up
  * (new-tab-list-motion lost its rows that way, 2026-10-21).
  */
+let claimPerfHits: ((page: Page) => Promise<unknown>) | null | undefined;
+
+/**
+ * Excludes a warm-up page from perfBudgetGate so its hits do not shift a test file's baseline when
+ * a later run skips warming via the shared warm cache. Safe when perfBudgetGate is inactive, outside
+ * `bun test`, or when called with a unit test stand-in page.
+ */
+async function claimWarmPagePerfHits(page: Page): Promise<void> {
+  if (process.env.NODE_ENV !== "test") return;
+  if (typeof page.isClosed !== "function" || typeof page.frames !== "function") return;
+  if (claimPerfHits === undefined) {
+    try {
+      const mod = await import("./perfBudgetGate");
+      claimPerfHits = mod.claimPerfBudgetHits;
+    } catch {
+      claimPerfHits = null;
+    }
+  }
+  if (!claimPerfHits) return;
+  await claimPerfHits(page).catch(() => {});
+}
+
+async function closeWarmPage(page: Page): Promise<void> {
+  await claimWarmPagePerfHits(page);
+  try {
+    await page.close();
+  } finally {
+    // Page.prototype.close flushes the page once more in perfBudgetGate.ts; claim any hit recorded during close.
+    await claimWarmPagePerfHits(page);
+  }
+}
+
 function canonicalGalleryKey(frameUrl: string): string {
   const parsed = new URL(frameUrl, "http://127.0.0.1");
   parsed.searchParams.sort();
@@ -234,6 +266,8 @@ export async function warmGalleryFrame(
         } catch {
           // Fall through to warming normally if the control endpoint cannot be reached.
         }
+        if (Date.now() >= deadline)
+          throw new Error(`warmGalleryFrame: ${entry}: shared warm cache check exceeded the ${timeoutMs} ms deadline`);
       }
       if (!browser && !own) own = await chromium.launch({ headless: true });
       const target = browser ?? own!;
@@ -267,6 +301,10 @@ export async function warmGalleryFrame(
               .then((response) => (response.ok ? (response.json() as Promise<{ reloads?: number }>) : null))
               .then((reply) => (typeof reply?.reloads === "number" ? reply.reloads : undefined))
               .catch(() => undefined);
+            if (Date.now() >= deadline)
+              throw new Error(
+                `warmGalleryFrame: ${entry}: shared warm cache check exceeded the ${timeoutMs} ms deadline`,
+              );
           }
           const sent = reloadsSent(server);
           let raced = false;
@@ -298,11 +336,11 @@ export async function warmGalleryFrame(
             throw new Error(
               `warmGalleryFrame: ${entry}: ${raced ? message : "the dependency optimizer was still reloading the page"} at the ${timeoutMs} ms deadline`,
             );
-          await page.close();
+          await closeWarmPage(page);
           page = await open();
         }
         if (ready === "error") throw new Error(`warmGalleryFrame: ${entry}: ${mountFailure(message ?? "", failed)}`);
-        if (control && key) {
+        if (control && key && Date.now() < deadline) {
           try {
             await fetch(`${control}/warm-gallery`, {
               method: "POST",
@@ -315,7 +353,7 @@ export async function warmGalleryFrame(
           }
         }
       } finally {
-        await page.close();
+        await closeWarmPage(page);
       }
     }
   } finally {
