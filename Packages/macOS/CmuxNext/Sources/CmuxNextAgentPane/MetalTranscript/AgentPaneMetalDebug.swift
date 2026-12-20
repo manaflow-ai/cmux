@@ -1,0 +1,236 @@
+#if DEBUG || CMUX_BENCH_HOOKS
+import AppKit
+import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
+import CmuxNextWakeups
+public import CmuxNextSettings
+
+/// `debug.metal_transcript` (DEBUG builds) and the launch hook: the Metal transcript prototype's debug window and the
+/// switch beside the React pane. Windows open with `orderFrontRegardless` (never activating the app).
+///
+/// Every window takes `detail` (`normal`, the pane's default, or `verbose`: every tool and edit opened).
+/// `action`: `open` (`fixture`, default `mixed-10k`; `size` for the huge sets; `appearance` `light`|`dark`; `screen`, a
+/// screen's name; `width`, `height`; `stream`: append the `stream` fixture to the newest item at 30 chunks a second),
+/// `bench` (`fixtures`, comma separated; `out`, the JSON path), `close`, `live` (`enabled`: the Metal transcript beside
+/// every agent chat pane), `inject` (`fixture`, default `mixed-40`; `kinds`, `count`: only those; `session`: a fixture's items as acpmux records into
+/// a live pane's chat, so the page and the Metal side draw the same records), `scroll` (`kind`, `nth` or `offset`),
+/// `select` (`from`, `to`: [block, index] on every Metal view; omitted clears), `state`.
+@MainActor
+public struct AgentPaneMetalDebug {
+    private static var stream: (bytes: [UInt8], at: Int)?
+
+    /// Opens the debug window on `CMUX_METAL_TRANSCRIPT_FIXTURE` or runs `CMUX_METAL_TRANSCRIPT_BENCH`, if set, in the
+    /// React pane's look (``MacAgentPanePresenter``): Normal detail on a fixture, Verbose for the bench (so the huge
+    /// fixtures' tool output and diffs draw), or `CMUX_METAL_TRANSCRIPT_DETAIL=normal|verbose`; `_SCREEN`,
+    /// `_APPEARANCE`, `_FIXTURE_SIZE`, `_BENCH_OUT` as the `open` and `bench` actions take them.
+    public static func openFromEnvironment() {
+        let environment = MetalTranscriptDebug.environment
+        var params: [String: JSONValue] = [:]
+        for (key, name) in [("CMUX_METAL_TRANSCRIPT_SCREEN", "screen"), ("CMUX_METAL_TRANSCRIPT_APPEARANCE", "appearance"),
+                            ("CMUX_METAL_TRANSCRIPT_DETAIL", "detail"), ("CMUX_METAL_TRANSCRIPT_BENCH_OUT", "out")] {
+            if let value = environment[key] { params[name] = .string(value) }
+        }
+        if let size = environment["CMUX_METAL_TRANSCRIPT_FIXTURE_SIZE"].flatMap(Int.init) { params["size"] = .number(Double(size)) }
+        if let bench = environment["CMUX_METAL_TRANSCRIPT_BENCH"] {
+            params["action"] = .string("bench")
+            params["fixtures"] = .string(bench)
+        } else if let fixture = environment["CMUX_METAL_TRANSCRIPT_FIXTURE"] {
+            params["action"] = .string("open")
+            params["fixture"] = .string(fixture)
+        } else {
+            return
+        }
+        // After the launch window's frame commit, through the socket's `open` path (a launch-time open did not show).
+        AfterFrameCommit().run { _ = handle(params) }
+    }
+
+    private static func presenter(_ detail: String) -> MacAgentPanePresenter {
+        MacAgentPanePresenter(detail: detail == "verbose" ? .verbose : .normal)
+    }
+
+    public static func handle(_ params: [String: JSONValue]) -> JSONValue {
+        switch params["action"]?.stringValue ?? "state" {
+        case "open":
+            guard let screen = open(params) else { return .object(["error": .string("no Metal device")]) }
+            let fixture = params["fixture"]?.stringValue ?? "mixed-10k"
+            let size = params["size"]?.intValue
+            screen.view.setItems(TranscriptFixtures.Set(name: fixture, size: size).map { TranscriptFixtures.items($0) } ?? [])
+            if params["stream"]?.boolValue == true { startStream(screen.view) }
+            return state()
+        case "bench":
+            guard let screen = open(params) else { return .object(["error": .string("no Metal device")]) }
+            let fixtures = (params["fixtures"]?.stringValue ?? "mixed-1k").split(separator: ",").map(String.init)
+            runBench(screen, fixtures: fixtures, size: params["size"]?.intValue, out: params["out"]?.stringValue)
+            return state()
+        case "close":
+            MetalTranscriptDebugWindow.shared?.window.close()
+            return state()
+        case "inject":
+            let fixture = params["fixture"]?.stringValue ?? "mixed-40"
+            var items = TranscriptFixtures.Set(name: fixture, size: params["size"]?.intValue).map { TranscriptFixtures.items($0) } ?? []
+            if let kinds = params["kinds"]?.stringValue {
+                items = pick(items, kinds: Swift.Set(kinds.split(separator: ",").map(String.init)), count: params["count"]?.intValue ?? 1)
+            }
+            guard let sent = AgentPaneMetalSide.inject(items, session: params["session"]?.stringValue) else {
+                return .object(["error": .string("no agent chat pane with the Metal side (turn on `live` and open a chat)")])
+            }
+            return .object(["session": .string(sent.session), "frames": .number(Double(sent.frames)),
+                            "items": .number(Double(items.count))])
+        case "scroll":
+            guard let screen = MetalTranscriptDebugWindow.shared else { return .object(["error": .string("no debug window")]) }
+            scroll(screen.view, to: params["kind"]?.stringValue, nth: params["nth"]?.intValue ?? 0,
+                   offset: params["offset"]?.doubleValue)
+            return state()
+        case "live":
+            AgentPaneMetalSide.setEnabled(params["enabled"]?.boolValue ?? !AgentPaneMetalSide.enabled)
+            return state()
+        case "select":
+            // `from`, `to`: [block, UTF-16 index] (omitted: clears), on every live side and the debug window.
+            let ends = [params["from"], params["to"]].map { $0?.arrayValue?.compactMap(\.intValue) ?? [] }
+            let selection = ends.allSatisfy({ $0.count == 2 })
+                ? TranscriptSelection(anchor: TranscriptPosition(block: ends[0][0], index: ends[0][1]),
+                                      focus: TranscriptPosition(block: ends[1][0], index: ends[1][1]))
+                : nil
+            let views = AgentPaneMetalSide.views + [MetalTranscriptDebugWindow.shared?.view].compactMap { $0 }
+            for view in views { view.surface.selection = selection }
+            return .object(["views": .number(Double(views.count)),
+                            "text": .array(views.map { .string($0.surface.selectedText ?? "") })])
+        default:
+            return state()
+        }
+    }
+
+    private static func open(_ params: [String: JSONValue]) -> MetalTranscriptDebugWindow? {
+        MetalTranscriptDebugWindow.shared?.window.close()
+        let detail = params["detail"]?.stringValue ?? (params["action"]?.stringValue == "bench" ? "verbose" : "normal")
+        let size = CGSize(width: params["width"]?.doubleValue ?? 1440, height: params["height"]?.doubleValue ?? 900)
+        guard let screen = MetalTranscriptDebugWindow(size: size, presenter: presenter(detail)) else { return nil }
+        MetalTranscriptDebugWindow.shared = screen
+        if let appearance = params["appearance"]?.stringValue {
+            screen.window.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
+        }
+        if let name = params["screen"]?.stringValue,
+           let target = NSScreen.screens.first(where: { $0.localizedName.localizedCaseInsensitiveContains(name) }) {
+            let visible = target.visibleFrame
+            screen.window.setFrameOrigin(NSPoint(x: visible.minX + 40, y: visible.maxY - screen.window.frame.height - 40))
+        }
+        screen.show()
+        return screen
+    }
+
+    /// Scrolls the debug window to `offset`, or to the `nth` block of a kind (`user`, `text`, `code`, `thought`,
+    /// `tool`, `diff`, `image`, `table`, `list`, `quote`, `heading`), 48 points below the window's top: a still of one
+    /// content type with no wheel event (a capture never activates the app).
+    private static func scroll(_ view: MetalTranscriptNSView, to kind: String?, nth: Int, offset: Double?) {
+        let document = view.surface.document
+        if let offset { return view.benchSetOffset(offset) }
+        guard let kind else { return }
+        var seen = 0
+        for (index, block) in document.blocks.enumerated() where block.flags.contains(.firstInItem) || block.kind == .codeLine
+            || block.kind == .table || block.kind == .listItem || block.kind == .quote || block.kind == .heading {
+            let item = document.items[Int(block.item)]
+            let matches = switch kind {
+            case "user": item.role == .user && block.flags.contains(.firstInItem)
+            case "text": item.role == .assistant && item.kind == .text && block.flags.contains(.firstInItem)
+            case "code": block.kind == .codeLine && (index == 0 || document.blocks[index - 1].kind != .codeLine)
+            case "thought": item.kind == .thought && block.flags.contains(.firstInItem)
+            case "tool": item.kind == .tool && block.flags.contains(.firstInItem)
+            case "diff": item.kind == .diff && block.flags.contains(.firstInItem)
+            case "image": item.kind == .image && block.flags.contains(.firstInItem)
+            case "table": block.kind == .table && (index == 0 || document.blocks[index - 1].kind != .table)
+            case "list": block.kind == .listItem && (index == 0 || document.blocks[index - 1].kind != .listItem)
+            case "quote": block.kind == .quote && (index == 0 || document.blocks[index - 1].kind != .quote)
+            case "heading": block.kind == .heading
+            default: false
+            }
+            guard matches else { continue }
+            if seen == nth { return view.benchSetOffset(max(0, document.top(of: index) - 48)) }
+            seen += 1
+        }
+    }
+
+    /// `count` assistant items of `kinds` (`text`: prose with no code fence, `code`: with one, `thought`, `tool`,
+    /// `diff`, `image`), each after the prompt it answered: one content type at the chat's bottom for a parity still.
+    private static func pick(_ items: [TranscriptItem], kinds: Swift.Set<String>, count: Int) -> [TranscriptItem] {
+        var out: [TranscriptItem] = []
+        var prompt: TranscriptItem?
+        var taken = 0
+        for item in items where taken < count {
+            if item.role == .user { prompt = item; continue }
+            let fenced = item.text.withUnsafeBufferPointer { bytes in
+                bytes.indices.dropLast(2).contains { bytes[$0] == 96 && bytes[$0 + 1] == 96 && bytes[$0 + 2] == 96 }
+            }
+            let kind = switch item.kind {
+            case .text: fenced ? "code" : "text"
+            case .thought: "thought"
+            case .tool: "tool"
+            case .diff: "diff"
+            case .image: "image"
+            }
+            guard kinds.contains(kind) else { continue }
+            if let prompt { out.append(prompt) }
+            prompt = nil
+            out.append(item)
+            taken += 1
+        }
+        return out
+    }
+
+    /// The bench on `fixtures`, markdown-huge at `size` bytes (default 100 MB), its results written to `out`. The
+    /// window's title follows it (`state`'s `window.title`): the newest phase, then `bench done`.
+    private static func runBench(_ screen: MetalTranscriptDebugWindow, fixtures: [String], size: Int?, out: String?) {
+        var options = MetalTranscriptBench.Options()
+        if let size { options.markdownHugeBytes = size }
+        let run = MetalTranscriptBench(host: screen.view, options: options)
+        let window = screen.window
+        run.log = { [weak window] line in
+            print(line)
+            if let data = line.dropFirst("METALBENCH ".count).data(using: .utf8),
+               let result = try? JSONDecoder().decode(MetalTranscriptBench.Result.self, from: data) {
+                window?.title = "Metal transcript bench: \(result.fixture) \(result.phase)"
+            }
+        }
+        let url = URL(fileURLWithPath: out ?? NSTemporaryDirectory() + "metal-bench.json")
+        Task {
+            let results = await run.run(fixtures: fixtures)
+            MetalTranscriptBench.write(results, to: url)
+            window.title = "Metal transcript bench done: \(results.count) results"
+            run.log("METALBENCH wrote \(url.path)")
+        }
+    }
+
+    private static func startStream(_ view: MetalTranscriptNSView) {
+        let text = TranscriptFixtures.items(.stream(bytes: 200_000)).first?.text ?? []
+        stream = (text, 0)
+        var last: CFTimeInterval = 0
+        view.onTick = { [weak view] link in
+            guard let view, var feed = stream, feed.at < feed.bytes.count, link.timestamp - last >= 1.0 / 30 else { return }
+            last = link.timestamp
+            let end = min(feed.bytes.count, feed.at + 48)
+            view.appendText(Array(feed.bytes[feed.at..<end]))
+            feed.at = end
+            stream = feed
+        }
+    }
+
+    private static func state() -> JSONValue {
+        var out: [String: JSONValue] = ["live": .bool(AgentPaneMetalSide.enabled),
+                                        "live_panes": .number(Double(AgentPaneMetalSide.paneCount))]
+        if let screen = MetalTranscriptDebugWindow.shared, screen.window.isVisible {
+            let frame = screen.window.frame
+            out["window"] = .object([
+                "number": .number(Double(screen.window.windowNumber)),
+                "frame": .array([frame.minX, frame.minY, frame.width, frame.height].map { .number(Double($0)) }),
+                "screen": .string(screen.window.screen?.localizedName ?? ""),
+                "title": .string(screen.window.title),
+                "max_fps": .number(Double(screen.window.screen?.maximumFramesPerSecond ?? 0)),
+                "blocks": .number(Double(screen.view.surface.document.blockCount)),
+            ])
+        }
+        out["screens"] = .array(NSScreen.screens.map {
+            .object(["name": .string($0.localizedName), "max_fps": .number(Double($0.maximumFramesPerSecond))])
+        })
+        return .object(out)
+    }
+}
+#endif

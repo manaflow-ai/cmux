@@ -71,6 +71,9 @@
          location = "group:CmuxMessagesLab">
       </FileRef>
       <FileRef
+         location = "group:CmuxMetalTranscript">
+      </FileRef>
+      <FileRef
          location = "group:CMUXMobileCore">
       </FileRef>
       <FileRef

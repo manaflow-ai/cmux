@@ -149,6 +149,7 @@ extension AgentPaneView {
         }
         model.transport.deliver = { [weak self] event, done in
             guard let self else { return done() }
+            self.metalFeed(event) // DEBUG: the Metal transcript beside the page reads the same records
             if let pageEvents = self.pageEvents {
                 if event.connection == self.model.transport.current {
                     pageEvents.transportDidOpen(event.connection)

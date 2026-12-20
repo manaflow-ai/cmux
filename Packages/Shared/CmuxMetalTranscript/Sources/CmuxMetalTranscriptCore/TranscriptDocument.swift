@@ -58,8 +58,9 @@ public final class TranscriptDocument {
     /// Appends items (a new turn): O(their size).
     public func append(_ newItems: [TranscriptItem]) {
         for item in newItems {
+            // The previous item's last block stays its item's last (a prompt bubble's or a card's bottom edge);
+            // it is laid out again only for what now follows it.
             if let last = blocks.indices.last {
-                blocks[last].flags.remove(.lastInItem)
                 markStale(last)
                 heights.set(last, estimate(last))
             }
@@ -206,7 +207,7 @@ public final class TranscriptDocument {
         if let laid = cache[index] { return (laid, 0) }
         let started = CFAbsoluteTimeGetCurrent()
         let (block, item) = snapshot(index)
-        let laid = presenter.layout(block, item: item, context: context)
+        let laid = presenter.layout(block, item: item, context: context(for: block))
         stats.syncLayouts += 1
         stats.syncLayoutMs += (CFAbsoluteTimeGetCurrent() - started) * 1000
         cache[index] = laid
@@ -229,11 +230,10 @@ public final class TranscriptDocument {
         let token = prefetchToken
         tokenLock.unlock()
         let epoch = epoch
-        let context = context
         let presenter = presenter
-        let jobs = wanted.map { index -> (Int, Block, TranscriptItem) in
+        let jobs = wanted.map { index -> (Int, Block, TranscriptItem, BlockLayoutContext) in
             let (block, item) = snapshot(index)
-            return (index, block, item)
+            return (index, block, item, context(for: blocks[index]))
         }
         let originals = wanted.map { blocks[$0] }
         queue.async { [weak self] in
@@ -242,7 +242,7 @@ public final class TranscriptDocument {
             for (offset, job) in jobs.enumerated() {
                 // A newer prefetch makes the rest of this one moot (the reader moved on).
                 if offset % 16 == 15, let self, self.prefetchTokenSnapshot() != token { break }
-                results.append((job.0, presenter.layout(job.1, item: job.2, context: context)))
+                results.append((job.0, presenter.layout(job.1, item: job.2, context: job.3)))
             }
             DispatchQueue.main.async {
                 guard let self, self.epoch == epoch else { return }
@@ -281,6 +281,16 @@ public final class TranscriptDocument {
         cache = cache.filter { $0.key >= low && $0.key < high }
     }
 
+    /// The layout context of one block: the shared one plus the item before its item, which a presenter's spacing reads
+    /// (the gap above a row depends on the row before it), and a short user message's whole text (a bubble spans its blocks).
+    private func context(for block: Block) -> BlockLayoutContext {
+        var context = context
+        let index = Int(block.item)
+        if index > 0 { context.previous = (items[index - 1].role, items[index - 1].kind) }
+        if items[index].role == .user, items[index].text.count <= 65_536 { context.itemText = items[index].text }
+        return context
+    }
+
     /// The block as layout takes it: its bytes copied out (so a background layout never holds a growing item).
     private func snapshot(_ index: Int) -> (Block, TranscriptItem) {
         var block = blocks[index]
@@ -303,7 +313,7 @@ public final class TranscriptDocument {
     /// A block's height before layout (the presenter's estimate).
     public func estimate(_ index: Int) -> Double {
         let (block, item) = (blocks[index], items[Int(blocks[index].item)])
-        return presenter.estimate(block, item: item, context: context)
+        return presenter.estimate(block, item: item, context: context(for: block))
     }
 
     // MARK: Queries
@@ -337,6 +347,6 @@ public final class TranscriptDocument {
     public func displayText(_ index: Int) -> String {
         if let laid = cache[index] { return laid.text }
         let (block, item) = snapshot(index)
-        return presenter.layout(block, item: item, context: context).text
+        return presenter.layout(block, item: item, context: context(for: blocks[index])).text
     }
 }

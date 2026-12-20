@@ -28,11 +28,11 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
     private var accessibilityCache: [UIAccessibilityElement]?
 
     public init?(metrics: TranscriptMetrics = .phone, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
-        GlyphAtlas.iconSource = GlyphAtlas.iconSource ?? symbolImage
         guard let surface = TranscriptSurface(metrics: metrics, scale: UIScreen.main.scale, presenter: presenter) else {
             return nil
         }
         self.surface = surface
+        surface.renderer.atlas.iconSource = symbolImage
         super.init(frame: .zero)
         addSubview(metalView)
         addSubview(scrollView)

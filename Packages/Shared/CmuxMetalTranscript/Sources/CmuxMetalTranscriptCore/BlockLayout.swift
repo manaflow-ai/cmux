@@ -152,6 +152,10 @@ public struct BlockLayoutContext: @unchecked Sendable {
     public var width: CGFloat
     public var metrics: TranscriptMetrics
     public var fonts: TranscriptFonts
+    /// The item before the block's item (per block; nil for the first). An item appended later never changes it.
+    public var previous: (role: TranscriptItem.Role, kind: TranscriptItem.Kind)?
+    /// A user item's whole text when it is short (a bubble's width spans its blocks); nil otherwise.
+    public var itemText: [UInt8]?
 
     public init(width: CGFloat, metrics: TranscriptMetrics, fonts: TranscriptFonts) {
         self.width = width; self.metrics = metrics; self.fonts = fonts

@@ -22,12 +22,12 @@ public final class MetalTranscriptNSView: NSView {
     private var accessibilityCache: [NSAccessibilityElement] = []
 
     public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
-        GlyphAtlas.iconSource = GlyphAtlas.iconSource ?? symbolImage
         guard let surface = TranscriptSurface(metrics: metrics, scale: NSScreen.main?.backingScaleFactor ?? 2,
                                               presenter: presenter) else {
             return nil
         }
         self.surface = surface
+        surface.renderer.atlas.iconSource = symbolImage
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
