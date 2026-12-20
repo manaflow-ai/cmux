@@ -2,6 +2,7 @@
 import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
+public import CmuxNextControl
 import CmuxNextWakeups
 public import CmuxNextSettings
 
@@ -17,8 +18,6 @@ public import CmuxNextSettings
 /// `select` (`from`, `to`: [block, index] on every Metal view; omitted clears), `state`.
 @MainActor
 public struct AgentPaneMetalDebug {
-    private static var stream: (bytes: [UInt8], at: Int)?
-
     /// Opens the debug window on `CMUX_METAL_TRANSCRIPT_FIXTURE` or runs `CMUX_METAL_TRANSCRIPT_BENCH`, if set, in the
     /// React pane's look (``MacAgentPanePresenter``): Normal detail on a fixture, Verbose for the bench (so the huge
     /// fixtures' tool output and diffs draw), or `CMUX_METAL_TRANSCRIPT_DETAIL=normal|verbose`; `_SCREEN`,
@@ -46,6 +45,13 @@ public struct AgentPaneMetalDebug {
 
     private static func presenter(_ detail: String) -> MacAgentPanePresenter {
         MacAgentPanePresenter(detail: detail == "verbose" ? .verbose : .normal)
+    }
+
+    /// The `debug.metal_transcript` control method. AppControl builds its table once at launch, so building this
+    /// also schedules the launch hook (``openFromEnvironment()``): the app's own files keep no wiring for it.
+    public static func method() -> ControlMethod {
+        openFromEnvironment()
+        return .mainActor("debug.metal_transcript") { call in .value(handle(call.params)) }
     }
 
     public static func handle(_ params: [String: JSONValue]) -> JSONValue {
@@ -82,7 +88,7 @@ public struct AgentPaneMetalDebug {
                    offset: params["offset"]?.doubleValue)
             return state()
         case "live":
-            AgentPaneMetalSide.setEnabled(params["enabled"]?.boolValue ?? !AgentPaneMetalSide.enabled)
+            AgentPaneMetalSide.setEnabled(params["enabled"]?.boolValue ?? (AgentPaneMetalSide.paneCount == 0))
             return state()
         case "select":
             // `from`, `to`: [block, UTF-16 index] (omitted: clears), on every live side and the debug window.
@@ -200,21 +206,20 @@ public struct AgentPaneMetalDebug {
     }
 
     private static func startStream(_ view: MetalTranscriptNSView) {
-        let text = TranscriptFixtures.items(.stream(bytes: 200_000)).first?.text ?? []
-        stream = (text, 0)
+        let bytes = TranscriptFixtures.items(.stream(bytes: 200_000)).first?.text ?? []
+        var at = 0
         var last: CFTimeInterval = 0
         view.onTick = { [weak view] link in
-            guard let view, var feed = stream, feed.at < feed.bytes.count, link.timestamp - last >= 1.0 / 30 else { return }
+            guard let view, at < bytes.count, link.timestamp - last >= 1.0 / 30 else { return }
             last = link.timestamp
-            let end = min(feed.bytes.count, feed.at + 48)
-            view.appendText(Array(feed.bytes[feed.at..<end]))
-            feed.at = end
-            stream = feed
+            let end = min(bytes.count, at + 48)
+            view.appendText(Array(bytes[at..<end]))
+            at = end
         }
     }
 
     private static func state() -> JSONValue {
-        var out: [String: JSONValue] = ["live": .bool(AgentPaneMetalSide.enabled),
+        var out: [String: JSONValue] = ["live": .bool(MetalTranscriptDebug.isEnabled || AgentPaneMetalSide.paneCount > 0),
                                         "live_panes": .number(Double(AgentPaneMetalSide.paneCount))]
         if let screen = MetalTranscriptDebugWindow.shared, screen.window.isVisible {
             let frame = screen.window.frame

@@ -1,23 +1,23 @@
 import CmuxMetalTranscriptCore
-import CmuxNextCompat
 import Foundation
 
 /// Reads the frames the transport hands the React page (DEBUG prototype, `CMUX_METAL_TRANSCRIPT=1`) for one chat's
-/// records, on its own queue, and turns them into Metal transcript changes for the main actor. The page asks acpmux
-/// for what it shows (`_acpmux/attach`, `_acpmux/events` pages, then live `_acpmux/event`, `_acpmux/chunk` and
-/// `session/update`), so the Metal view draws the same records with no connection of its own.
+/// records, off the main thread and in the order they came, and turns them into Metal transcript changes for the main
+/// actor. The page asks acpmux for what it shows (`_acpmux/attach`, `_acpmux/events` pages, then live `_acpmux/event`,
+/// `_acpmux/chunk` and `session/update`), so the Metal view draws the same records with no connection of its own.
 ///
 /// A record older than the newest one held (a history page read after live records, or scroll-back) rebuilds the
 /// items from every record held, in seq order.
-nonisolated final class AgentPaneMetalFeed: @unchecked Sendable {
+actor AgentPaneMetalFeed {
     enum Change: Sendable {
         case ops([AgentPaneMetalRecords.Op])
         case reset([TranscriptItem], images: [(String, String)])
     }
 
-    private let queue = DispatchQueue(label: "com.cmuxterm.app.next.agent-pane.metal-feed", qos: .userInitiated)
-    private let apply: @Sendable (Change) -> Void
-    // Queue-confined state.
+    /// The frames in arrival order: one reader drains them, so batches never overtake each other.
+    private let batches: AsyncStream<(frames: [String], session: String?)>.Continuation
+    /// A change, and the newest seq taken once it applies (an injected record goes after it, ``AgentPaneMetalInject``).
+    private let apply: @Sendable (Change, Int) -> Void
     private var session: String?
     private var records: [Int: [String: Any]] = [:]
     private var newest = 0
@@ -25,41 +25,47 @@ nonisolated final class AgentPaneMetalFeed: @unchecked Sendable {
     /// `_acpmux/chunk` refs (acpmux chunk_deltas.rs): the whole chunk record each one repeats, and its seq and time.
     private var templates: [Int: [String: Any]] = [:]
 
-    init(apply: @escaping @Sendable (Change) -> Void) { self.apply = apply }
+    init(apply: @escaping @Sendable (Change, Int) -> Void) {
+        self.apply = apply
+        let (stream, batches) = AsyncStream.makeStream(of: (frames: [String], session: String?).self)
+        self.batches = batches
+        Task { [weak self] in
+            for await batch in stream { await self?.process(batch.frames, session: batch.session) }
+        }
+    }
 
-    /// The newest seq taken (an injected record goes after it, ``AgentPaneMetalInject``).
-    var newestSeq: Int { queue.blockingSync { newest } }
+    deinit { batches.finish() }
 
-    func take(_ frames: [String], session: String?) {
-        queue.async { [self] in
-            if session != self.session { reset(session) }
-            var ops: [AgentPaneMetalRecords.Op] = []
-            var rebuild = false
-            for frame in frames {
-                for record in frameRecords(frame) where (record["sessionId"] as? String).map({ $0 == session }) ?? true {
-                    guard let seq = record["seq"] as? Int, records[seq] == nil else { continue }
-                    records[seq] = record
-                    if seq > newest, !rebuild {
-                        newest = seq
-                        let taken = model.take(record)
-                        if taken.contains(where: { if case .rebuild = $0 { true } else { false } }) { rebuild = true }
-                        ops += taken
-                    } else {
-                        newest = max(newest, seq)
-                        rebuild = true
-                    }
+    nonisolated func take(_ frames: [String], session: String?) { batches.yield((frames: frames, session: session)) }
+
+    private func process(_ frames: [String], session: String?) {
+        if session != self.session { reset(session) }
+        var ops: [AgentPaneMetalRecords.Op] = []
+        var rebuild = false
+        for frame in frames {
+            for record in frameRecords(frame) where (record["sessionId"] as? String).map({ $0 == session }) ?? true {
+                guard let seq = record["seq"] as? Int, records[seq] == nil else { continue }
+                records[seq] = record
+                if seq > newest, !rebuild {
+                    newest = seq
+                    let taken = model.take(record)
+                    if taken.contains(where: { if case .rebuild = $0 { true } else { false } }) { rebuild = true }
+                    ops += taken
+                } else {
+                    newest = max(newest, seq)
+                    rebuild = true
                 }
             }
-            if rebuild {
-                model = AgentPaneMetalRecords()
-                var images: [(String, String)] = []
-                for seq in records.keys.sorted() {
-                    for case .image(let id, let data) in model.take(records[seq]!) { images.append((id, data)) }
-                }
-                apply(.reset(model.items, images: images))
-            } else if !ops.isEmpty {
-                apply(.ops(ops))
+        }
+        if rebuild {
+            model = AgentPaneMetalRecords()
+            var images: [(String, String)] = []
+            for (_, record) in records.sorted(by: { $0.key < $1.key }) {
+                for case .image(let id, let data) in model.take(record) { images.append((id, data)) }
             }
+            apply(.reset(model.items, images: images), newest)
+        } else if !ops.isEmpty {
+            apply(.ops(ops), newest)
         }
     }
 
@@ -69,7 +75,7 @@ nonisolated final class AgentPaneMetalFeed: @unchecked Sendable {
         templates = [:]
         newest = 0
         model = AgentPaneMetalRecords()
-        apply(.reset([], images: []))
+        apply(.reset([], images: []), 0)
     }
 
     /// The session records one page frame carries.

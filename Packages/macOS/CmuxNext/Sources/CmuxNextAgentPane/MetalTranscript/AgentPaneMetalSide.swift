@@ -1,30 +1,36 @@
-#if DEBUG || CMUX_BENCH_HOOKS
 import AppKit
+#if DEBUG || CMUX_BENCH_HOOKS
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
+import CmuxNextWakeups
 import ObjectiveC
 
 /// The debug switch beside the React pane (`CMUX_METAL_TRANSCRIPT=1`, or `debug.metal_transcript` `live`): an agent
 /// chat pane keeps the React page, composer included, on its left half and draws the same chat's records in a
 /// ``MetalTranscriptNSView`` on its right half, fed by the frames the page gets (``AgentPaneMetalFeed``).
+///
+/// Each pane holds its own side (an associated object): on from the launch switch, or as `live` set it on the panes
+/// in the app's windows then.
 @MainActor
 final class AgentPaneMetalSide {
-    static var enabled = MetalTranscriptDebug.isEnabled
-    private static let panes = NSHashTable<AgentPaneView>.weakObjects()
     private static var key: UInt8 = 0
 
     let view: MetalTranscriptNSView
+    /// This pane's switch: its view shows and its feed reads frames while it is on.
+    private(set) var on = MetalTranscriptDebug.isEnabled
     private var feed: AgentPaneMetalFeed?
+    /// The newest seq the view has drawn (an injected record goes after it).
+    private var newestSeq = 0
 
     private init?() {
         guard let view = MetalTranscriptNSView(presenter: MacAgentPanePresenter()) else { return nil }
         self.view = view
-        feed = AgentPaneMetalFeed { [weak self] change in
-            guard let self else { return }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.apply(change) } }
+        feed = AgentPaneMetalFeed { [weak self] change, newest in
+            MainDelivery().run { self?.apply(change, newest: newest) }
         }
     }
 
+    /// `pane`'s side; made when `create` (on with the launch switch).
     private static func side(of pane: AgentPaneView, create: Bool) -> AgentPaneMetalSide? {
         if let side = objc_getAssociatedObject(pane, &key) as? AgentPaneMetalSide { return side }
         guard create, let side = AgentPaneMetalSide() else { return nil }
@@ -33,14 +39,18 @@ final class AgentPaneMetalSide {
         return side
     }
 
-    /// The page's frame in `frame`: its left half while the switch is on, the Metal transcript placed on the right.
+    /// The agent panes in the app's windows (`live`, `inject` and `select` reach these).
+    private static var panes: [AgentPaneView] {
+        func panes(in view: NSView) -> [AgentPaneView] {
+            (view as? AgentPaneView).map { [$0] } ?? view.subviews.flatMap { panes(in: $0) }
+        }
+        return NSApp.windows.compactMap(\.contentView).flatMap { panes(in: $0) }
+    }
+
+    /// The page's frame in `frame`: its left half while the pane's switch is on, the Metal transcript on the right.
     static func split(_ pane: AgentPaneView, _ frame: NSRect) -> NSRect {
-        panes.add(pane)
-        guard enabled, let side = side(of: pane, create: true) else {
-            if let side = side(of: pane, create: false) {
-                side.view.removeFromSuperview()
-                objc_setAssociatedObject(pane, &key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            }
+        guard let side = side(of: pane, create: MetalTranscriptDebug.isEnabled), side.on else {
+            side(of: pane, create: false)?.view.removeFromSuperview()
             return frame
         }
         if side.view.superview !== pane { pane.addSubview(side.view) }
@@ -50,16 +60,16 @@ final class AgentPaneMetalSide {
     }
 
     static func feed(_ pane: AgentPaneView, _ frames: [String]) {
-        guard enabled, !frames.isEmpty, let side = side(of: pane, create: true) else { return }
+        guard !frames.isEmpty, let side = side(of: pane, create: MetalTranscriptDebug.isEnabled), side.on else { return }
         side.feed?.take(frames, session: pane.model.sessionId)
     }
 
-    /// Turns the switch on or off in every pane. On, each pane's page loads again (keeping its draft) so its whole
-    /// chat flows past the Metal side, not only what arrives from now on.
+    /// Turns the switch on or off in every pane on screen. On, each pane's page loads again (keeping its draft) so
+    /// its whole chat flows past the Metal side, not only what arrives from now on.
     static func setEnabled(_ on: Bool) {
-        guard on != enabled else { return }
-        enabled = on
-        for pane in panes.allObjects {
+        for pane in panes {
+            guard let side = side(of: pane, create: on), side.on != on else { continue }
+            side.on = on
             pane.needsLayout = true
             if on { pane.reloadForPerson() }
         }
@@ -69,11 +79,11 @@ final class AgentPaneMetalSide {
     /// `session` (or the first pane with a Metal side), so the page and the Metal side draw the same records.
     /// Returns the pane's session and how many frames went in.
     static func inject(_ items: [TranscriptItem], session: String?) -> (session: String, frames: Int)? {
-        guard let pane = panes.allObjects.first(where: {
-            side(of: $0, create: false) != nil && (session == nil || $0.model.sessionId == session)
+        guard let pane = panes.first(where: {
+            side(of: $0, create: false)?.on == true && (session == nil || $0.model.sessionId == session)
         }), let id = pane.model.sessionId, let socket = pane.model.transport.socket,
             let side = side(of: pane, create: false) else { return nil }
-        var records = AgentPaneMetalInject(session: id, after: side.feed?.newestSeq ?? 0)
+        var records = AgentPaneMetalInject(session: id, after: side.newestSeq)
         records.add(items)
         records.finishTurn()
         for frame in records.frames { socket.receiveLocalReply(frame) }
@@ -81,10 +91,11 @@ final class AgentPaneMetalSide {
     }
 
     /// Every live side's view (DEBUG automation: `debug.metal_transcript` `select`).
-    static var views: [MetalTranscriptNSView] { panes.allObjects.compactMap { side(of: $0, create: false)?.view } }
-    static var paneCount: Int { panes.allObjects.filter { side(of: $0, create: false) != nil }.count }
+    static var views: [MetalTranscriptNSView] { panes.compactMap { side(of: $0, create: false) }.filter(\.on).map(\.view) }
+    static var paneCount: Int { views.count }
 
-    private func apply(_ change: AgentPaneMetalFeed.Change) {
+    private func apply(_ change: AgentPaneMetalFeed.Change, newest: Int) {
+        newestSeq = newest
         switch change {
         case .reset(let items, let images):
             view.setItems(items)
@@ -110,8 +121,6 @@ final class AgentPaneMetalSide {
     }
 }
 #endif
-
-import AppKit
 
 extension AgentPaneView {
     /// The page's frame: `frame`, or its left half beside the Metal transcript (DEBUG, ``AgentPaneMetalSide``).
