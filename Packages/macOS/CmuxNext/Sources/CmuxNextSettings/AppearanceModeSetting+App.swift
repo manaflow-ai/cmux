@@ -84,12 +84,13 @@ extension AppIconMode {
                             setIcon(dark ? "AppIconDark" : "AppIconLight")
                         }
                     }
-                case .light: setIcon("AppIconLight")
+                // Stable ships the same plain artwork as Light. The badges use image sets
+                // because only the build's own app icon is guaranteed to be packaged.
+                case .light, .stable: setIcon("AppIconLight")
                 case .dark: setIcon("AppIconDark")
-                case .stable: setIcon("AppIcon")
-                case .debug: setIcon("AppIcon-Debug")
-                case .nightly: setIcon("AppIcon-Nightly")
-                case .rc: setIcon("AppIcon-RC")
+                case .debug: setIcon("AppIconDebug")
+                case .nightly: setIcon("AppIconNightly")
+                case .rc: setIcon("AppIconRC")
                 }
             }
         }

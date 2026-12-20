@@ -34,7 +34,7 @@ import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../co
 import { WebKitSitesEditor, WEBKIT_SITES_KEY } from "./WebKitSitesEditor";
 import { AppIconEditor, InterfaceThemeEditor, ThemeFileButtonEditor, TransparencyThumbsEditor } from "./Phase1Editors";
 import type { EditorProps } from "./types";
-import { ACCENT_KEY, LIQUID_GLASS_KEY, MODE_KEY } from "./editorFaceKind";
+import { ACCENT_KEY, APP_ICON_KEY, LIQUID_GLASS_KEY, MODE_KEY } from "./editorFaceKind";
 
 const THEME_FILE_KEY = "appearance.themeFile";
 
@@ -51,7 +51,7 @@ export function Editor(props: EditorProps): ReactNode {
       // The accent is a swatch popup like the Theme section's, wherever it shows.
       if (row.key === ACCENT_KEY) return <AccentRowEditor {...props} />;
       if (row.key === MODE_KEY) return <InterfaceThemeEditor {...props} />;
-      if (row.key === "app.appIcon") return <AppIconEditor {...props} />;
+      if (row.key === APP_ICON_KEY) return <AppIconEditor {...props} />;
       if (row.key === DEFAULT_MACHINE_SIZE_KEY) return <DefaultMachineSizeEditor {...props} />;
       if (row.key === CLOUD_GITHUB_AUTH_MODE_KEY) return <CloudGitHubAuthModeEditor {...props} />;
       // Choices without a custom editor use the standard menu.

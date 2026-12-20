@@ -1506,38 +1506,6 @@
   color: var(--look-ink-12);
 }
 
-/* App icon picker artwork inside the trigger and its popup options. */
-:root[data-settings-look="refined"] .app-icon-opt {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--look-px-7);
-}
-
-:root[data-settings-look="refined"] .app-icon-opt-image,
-:root[data-settings-look="refined"] .app-icon-opt-pair {
-  width: var(--look-px-20);
-  height: var(--look-px-20);
-  flex: none;
-  border-radius: 5px;
-  overflow: hidden;
-  box-shadow: var(--look-shadow-10);
-}
-
-:root[data-settings-look="refined"] .app-icon-opt-image {
-  display: block;
-}
-
-:root[data-settings-look="refined"] .app-icon-opt-pair {
-  display: inline-flex;
-}
-
-:root[data-settings-look="refined"] .app-icon-opt-pair img {
-  display: block;
-  width: 50%;
-  height: 100%;
-  object-fit: cover;
-}
-
 /* Inline Accent Color Swatches (Lab parity) — scoped to .swatches so ColorEditor's <input type="color" class="swatch"> keeps its square well. */
 :root[data-settings-look="refined"] .settings .swatches {
   display: inline-flex;
@@ -1644,11 +1612,11 @@
   box-shadow: var(--look-shadow-24);
 }
 
-:root[data-settings-look="refined"] .settings [data-work-style-picker] .thumb-opt {
+:root[data-settings-look="refined"] .settings :is([data-work-style-picker], [data-app-icon-picker]) .thumb-opt {
   position: relative;
 }
 
-:root[data-settings-look="refined"] .settings [data-work-style-picker] .thumb-opt:has(:disabled) {
+:root[data-settings-look="refined"] .settings :is([data-work-style-picker], [data-app-icon-picker]) .thumb-opt:has(:disabled) {
   cursor: default;
   opacity: var(--ds-disabled-opacity);
 }
@@ -1682,6 +1650,76 @@
 
 :root[data-settings-look="refined"] .settings .thumb-opt:focus-visible .thumb-box,
 :root[data-settings-look="refined"] .settings .thumb-opt input[type="radio"]:focus-visible + .thumb-box {
+  outline: 2px solid var(--polish-focus);
+  outline-offset: 2px;
+}
+
+/* The icon choices live below their label. Keep the three appearance options together
+   and start a second line with the four channel icons in narrow panes. */
+.settings .row[data-row-key="app.appIcon"] .row-control {
+  flex-basis: 100%;
+  container-type: inline-size;
+}
+
+.settings [data-app-icon-picker] {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: var(--ds-space-3);
+}
+
+@container (width < 500px) {
+  .settings [data-app-icon-picker] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .settings [data-app-icon-picker] .thumb-opt:has(input[value="stable"]) {
+    grid-column-start: 1;
+  }
+}
+
+:root[data-settings-look="refined"] .settings [data-app-icon-picker] .thumb-opt {
+  gap: var(--ds-space-1);
+  text-align: center;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+/* The Mac PNGs include a transparent inset. Leave a small gap around the artwork. */
+.settings .app-icon-preview {
+  display: grid;
+  width: min(64px, 100%);
+  aspect-ratio: 1;
+  position: relative;
+}
+
+.settings .app-icon-preview img {
+  grid-area: 1 / 1;
+  display: block;
+  width: 100%;
+}
+
+.settings .app-icon-preview img + img {
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+.settings .app-icon-preview::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 2px solid transparent;
+  border-radius: 26%;
+}
+
+.settings [data-app-icon-picker] .thumb-opt:hover:not([data-on], :has(:disabled)) .app-icon-preview::after {
+  border-color: var(--look-control-line);
+}
+
+.settings [data-app-icon-picker] .thumb-opt input:checked + .app-icon-preview::after {
+  border-color: var(--accent);
+}
+
+.settings [data-app-icon-picker] input:focus-visible + .app-icon-preview::after {
   outline: 2px solid var(--polish-focus);
   outline-offset: 2px;
 }

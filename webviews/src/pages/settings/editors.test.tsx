@@ -40,6 +40,8 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
     case "choice": {
       if (row.key === "tabs.newTabTemplate")
         return has('[data-work-style-picker] input[type="radio"]', 2) ? null : "no work style picker";
+      if (row.key === "app.appIcon")
+        return has('[data-app-icon-picker] input[type="radio"]', choices) ? null : "no icon picker";
       if (row.key === "appearance.accent") return has("[data-accent-swatches]") ? null : "no accent swatches";
       if (row.key === "appearance.mode") return has("[data-mode-select] select") ? null : "no mode menu";
       const unsetOption = row.default === null && row.key !== "appearance.backgroundBlur" ? 1 : 0;
@@ -221,20 +223,22 @@ describe("editors", () => {
     page = await renderPage({ path: "/settings/appearance", mock: { values: { "appearance.mode": "light" } } });
     const row = rowElement(page.container, "app.appIcon");
     expect(row.closest("[data-group]")?.getAttribute("data-group")).toBe("appearance.theme");
-    const menu = row.querySelector("select")!;
-    expect(menu.value).toBe("automatic");
-    expect([...menu.options].map((option) => option.value)).toEqual(["automatic", "light", "dark", "stable", "debug", "nightly", "rc"]);
-    expect(row.querySelector("[data-app-icon-select]")).not.toBeNull();
-
-    await changeValue(menu, "dark");
-    expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: "app.appIcon", value: "dark" }]);
-    expect(menu.value).toBe("dark");
-    await changeValue(menu, "rc");
-    expect(ops(page.provider, "cmux.settings.set")).toEqual([
-      { key: "app.appIcon", value: "dark" },
-      { key: "app.appIcon", value: "rc" },
-    ]);
-    expect(menu.value).toBe("rc");
+    const picker = row.querySelector('[data-app-icon-picker][role="radiogroup"]')!;
+    expect(row.querySelector("select")).toBeNull();
+    const icons = [...picker.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(icons.map((icon) => icon.value)).toEqual(["automatic", "light", "dark", "stable", "debug", "nightly", "rc"]);
+    const artwork = icons.map((icon) => [...icon.closest("label")!.querySelectorAll("img")].map((img) => img.src));
+    expect(artwork.map((images) => images.length)).toEqual([2, 1, 1, 1, 1, 1, 1]);
+    expect(artwork[0]).toEqual([artwork[1]![0], artwork[2]![0]]);
+    const selected = () => icons.filter((icon) => icon.checked).map((icon) => icon.value);
+    expect(selected()).toEqual(["automatic"]);
+    const changes = [];
+    for (const value of ["dark", "light", "stable", "debug", "nightly", "rc", "automatic"]) {
+      await click(icons.find((icon) => icon.value === value)!);
+      changes.push({ key: "app.appIcon", value });
+      expect(ops(page.provider, "cmux.settings.set")).toEqual(changes);
+      expect(selected()).toEqual([value]);
+    }
     expect(rowElement(page.container, "appearance.mode").querySelector("select")?.value).toBe("light");
   });
 

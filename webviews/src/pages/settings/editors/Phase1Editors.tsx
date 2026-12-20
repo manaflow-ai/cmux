@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Select as UiSelect, type SelectOption } from "../../../ui/Select";
 import { useStore } from "../context";
+import { menuChoices, pickMenuChoice } from "./menuChoices";
 import type { EditorProps } from "./types";
 import iconDebug from "../assets/app-icon-debug.png";
 import iconNightly from "../assets/app-icon-nightly.png";
@@ -144,80 +145,40 @@ export function InterfaceThemeEditor({ row, value, disabled, labelId }: EditorPr
   );
 }
 
-type AppIconChoice = {
-  value: "automatic" | "light" | "dark" | "stable" | "debug" | "nightly" | "rc";
-  label: string;
-  image?: string;
-  automatic?: boolean;
+const iconArtwork: Record<string, string> = {
+  automatic: iconStableLight,
+  light: iconStableLight,
+  dark: iconStableDark,
+  stable: iconStableLight,
+  debug: iconDebug,
+  nightly: iconNightly,
+  rc: iconRC,
 };
 
-const APP_ICON_CHOICES: readonly AppIconChoice[] = [
-  { value: "automatic", label: "Automatic", automatic: true },
-  { value: "light", label: "Light", image: iconStableLight },
-  { value: "dark", label: "Dark", image: iconStableDark },
-  { value: "stable", label: "Stable", image: iconStableLight },
-  { value: "debug", label: "Dev", image: iconDebug },
-  { value: "nightly", label: "Nightly", image: iconNightly },
-  { value: "rc", label: "RC", image: iconRC },
-];
-
-function AppIconChoiceLabel({ choice }: { choice: AppIconChoice }) {
-  return (
-    <span className="app-icon-opt">
-      {choice.automatic ? (
-        <span className="app-icon-opt-pair" aria-hidden="true">
-          <img src={iconStableLight} alt="" />
-          <img src={iconStableDark} alt="" />
-        </span>
-      ) : (
-        <img className="app-icon-opt-image" src={choice.image} alt="" />
-      )}
-      <span>{choice.label}</span>
-    </span>
-  );
-}
-
-/** App icon picker with the actual light, dark, and channel artwork in its menu. */
+/** Like the iPhone picker, show every icon and split Automatic diagonally between its two looks. */
 export function AppIconEditor({ row, value, disabled, labelId }: EditorProps) {
   const store = useStore();
-  const current = typeof value === "string" && value ? value : String(row.default ?? "automatic");
-  const options: SelectOption[] = APP_ICON_CHOICES.map((choice) => ({
-    value: choice.value,
-    label: <AppIconChoiceLabel choice={choice} />,
-  }));
-  const onChange = (next: string) => {
-    void (next === "" ? store.reset(row.key) : store.set(row.key, next));
-  };
-
+  const { selected, options } = menuChoices(row, value ?? row.default);
   return (
-    <span className="select" data-app-icon-select="">
-      <select
-        className="field ui-select-native"
-        value={current}
-        disabled={disabled}
-        aria-labelledby={labelId}
-        aria-hidden="true"
-        tabIndex={-1}
-        onChange={(event) => onChange(event.currentTarget.value)}
-      >
-        {APP_ICON_CHOICES.map((choice) => (
-          <option key={choice.value} value={choice.value}>
-            {choice.label}
-          </option>
-        ))}
-      </select>
-      <UiSelect
-        value={current}
-        options={options}
-        disabled={disabled}
-        label=""
-        labelledBy={labelId}
-        onChange={onChange}
-        closeOnPick
-        itemAligned
-        className="ui-select-shared"
-        buttonClassName="field"
-      />
-    </span>
+    <div role="radiogroup" aria-labelledby={labelId} data-app-icon-picker="">
+      {options.map((option) => (
+        <label key={option.value} className="thumb-opt" data-on={selected === option.value ? "" : undefined}>
+          <input
+            className="crafted-sr-radio"
+            type="radio"
+            name={labelId}
+            value={option.value}
+            checked={selected === option.value}
+            disabled={disabled}
+            onChange={() => pickMenuChoice(store, row, option.value)}
+          />
+          <span className="app-icon-preview" aria-hidden="true">
+            <img src={iconArtwork[option.value]} alt="" draggable={false} />
+            {option.value === "automatic" && <img src={iconStableDark} alt="" draggable={false} />}
+          </span>
+          <span>{option.label}</span>
+        </label>
+      ))}
+    </div>
   );
 }

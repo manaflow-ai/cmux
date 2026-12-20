@@ -13,124 +13,125 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Kandidat"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Candidat"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "مرشح"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Candidato"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "候選"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "候选"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "후보"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "候補"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Candidato"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Кандидат"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Candidato"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Кандидат"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Kandidat"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Kandydat"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Aday"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Ứng viên"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "ผู้สมัคร"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Kandidat"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "បេក្ខជន"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "RC"
+            "value": "Kandidat"
           }
         }
-      }
+      },
+      "comment": "App icon choice using the release-candidate artwork."
     }
   },
   "version": "1.0"
