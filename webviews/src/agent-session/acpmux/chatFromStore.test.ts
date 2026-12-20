@@ -988,7 +988,7 @@ test("step-boundary usage_update arriving on hold before the first store window 
       },
       1797725005000,
     );
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await settle(() => (client as any).pendingStoreUsageAt === 1797725005000);
 
     // First store window arrives with an open row created before the usage_update.
     feed([
