@@ -121,7 +121,7 @@ import Testing
     @Test func requiresAnAffirmativeReceipt() async throws {
         let response = try #require(HTTPURLResponse(url: FeedbackClient.defaultEndpoint, statusCode: 200,
                                                     httpVersion: nil, headerFields: nil))
-        for payload in [#"{"ok":false}"#, #"{"ok":1}"#, ""] {
+        for payload in [#"{"ok":false}"#, #"{"ok":1}"#, #"{"ok":"true"}"#, #"{"ok":null}"#, "{}", ""] {
             let client = FeedbackClient(transport: { _ in (Data(payload.utf8), response) })
             await #expect(throws: FeedbackSubmissionError.invalidResponse) {
                 try await client.submit(email: "you@example.com", message: "Hello", metadata: metadata)

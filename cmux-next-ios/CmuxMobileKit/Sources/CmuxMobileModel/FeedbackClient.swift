@@ -260,8 +260,9 @@ public struct FeedbackClient: Sendable {
         guard (200..<300).contains(http.statusCode) else {
             throw FeedbackSubmissionError.rejected(statusCode: http.statusCode)
         }
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object["ok"] as? Bool == true else {
+        // NSNumber can bridge a JSON 1 to true. Require a Boolean receipt before clearing a draft.
+        struct Receipt: Decodable { let ok: Bool }
+        guard let receipt = try? JSONDecoder().decode(Receipt.self, from: data), receipt.ok else {
             throw FeedbackSubmissionError.invalidResponse
         }
     }
