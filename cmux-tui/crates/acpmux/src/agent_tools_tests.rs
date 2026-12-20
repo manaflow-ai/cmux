@@ -398,11 +398,10 @@ mod chief;
 fn materialize_leaves_out_a_filtered_skill() {
     let state = tempfile::tempdir().unwrap();
     let on = super::materialize(state.path(), |_| true).unwrap();
-    let off = super::materialize(state.path(), |skill| skill != "cmux-quota").unwrap();
+    let off = super::materialize(state.path(), |skill| skill != "cmux-chat").unwrap();
     assert_ne!(on, off, "each set of skills gets its own folder");
-    assert!(on.join("skills/cmux-quota/SKILL.md").is_file());
-    assert!(!on.join("skills/cmux-chat").exists(), "cmux-chat behavioral skill removed");
-    assert!(!off.join("skills/cmux-quota").exists());
+    assert!(on.join("skills/cmux-chat/SKILL.md").is_file());
+    assert!(!off.join("skills/cmux-chat").exists());
     assert!(off.join("skills/cmux-browser/SKILL.md").is_file(), "other skills stay");
 }
 
@@ -437,21 +436,25 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     for gone in ["cmux-computer-use", "cmux-sudo"] {
         assert!(!fit.join("skills").join(gone).exists(), "{gone} is listed");
     }
-    for kept in ["cmux-browser", "agents", "cmux-live"] {
+    for kept in ["cmux-browser", "cmux-chat", "agents", "cmux-live"] {
         assert!(fit.join("skills").join(kept).join("SKILL.md").is_file(), "{kept} is gone");
     }
-    assert!(!fit.join("skills/cmux-chat").exists());
     assert!(!fit.join("hooks/hooks.json").exists());
     let rows: Vec<_> = without.tool_rows(true, true).into_iter().map(|r| r.id).collect();
     assert!(rows.contains(&"skill:cmux:cmux-browser".to_owned()), "{rows:?}");
     assert!(
-        !rows.iter().any(|r| {
-            r.ends_with("cmux-computer-use") || r.ends_with("cmux-sudo") || r.ends_with("cmux-chat")
-        }),
+        !rows.iter().any(|r| r.ends_with("cmux-computer-use") || r.ends_with("cmux-sudo")),
         "{rows:?}"
     );
     let parts: Vec<_> = without.context_parts(true).into_iter().map(|p| p.id).collect();
     assert!(!parts.iter().any(|p| p == "cmux-source-skill-cmux-cmux-computer-use"), "{parts:?}");
+    // A plugin without the chat skill (`agents.guidance.claude` off) stays without it.
+    let no_chat = super::materialize(state.path(), |skill| skill != "cmux-chat").unwrap();
+    let fit = super::AgentTools { plugin_dir: Some(no_chat), ..without }.fit_skills();
+    let fit = fit.plugin_dir.unwrap();
+    assert!(
+        !fit.join("skills/cmux-chat").exists() && !fit.join("skills/cmux-computer-use").exists()
+    );
 }
 
 /// The composer's Cloud options choose a chat's hosted MCP servers (`hosted_mcp_select.rs`):

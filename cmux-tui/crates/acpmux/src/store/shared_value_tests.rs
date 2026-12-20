@@ -27,9 +27,9 @@ fn chat(id: &str) -> super::super::SessionMeta {
     .unwrap_or_else(|e| panic!("a test meta: {e}"));
     let cfg = crate::config::Config::default();
     let mut parts = crate::context_inventory::snapshot(&cfg, &meta.cwd);
-    // A `String` made anew for each chat, as `agent_guidance::for_session` makes it for user skills.
+    // A `String` made anew for each chat, as `agent_guidance::for_session` makes it.
     parts.push(crate::context_inventory::guidance_part(
-        "The person's own skills (cmux user skills): deploy".to_owned(),
+        crate::agent_guidance::AGENT_GUIDANCE.to_owned(),
     ));
     meta.cmux_context = Some(parts);
     meta

@@ -437,6 +437,8 @@ static SKILL_FILES: &[(&str, &str)] = &[
     ("cmux-rich-output/SKILL.md", include_str!("../skills/cmux-rich-output/SKILL.md")),
     ("cmux-rich-output/templates/deck.html", RICH_OUTPUT_DECK_HTML),
     ("agents/SKILL.md", include_str!("../skills/agents/SKILL.md")),
+    // How the chat draws a plan, sub-sessions, links and a recap (`agent_guidance.rs`).
+    ("cmux-chat/SKILL.md", include_str!("../skills/cmux-chat/SKILL.md")),
     // Waiting and cleaning up without wasting the person's GitHub quota, CPU or disk: one shared
     // CI waiter (`acpmux pr-wait`, `cli/pr_wait.rs`), rate limits by their reset, deadlines,
     // own processes and regenerable caches only.
@@ -1435,6 +1437,10 @@ fn resolve_servers(inputs: &Inputs) -> AgentTools {
             env: vec![],
         });
     }
+    // Every cmux skill stays in the plugin, `cmux-chat` too: Claude Code lists a skill's
+    // description and loads its body only when the model picks it, so a skill is a capability,
+    // not steering. Tying it to `agents.guidance.claude` dropped it from every chat once that
+    // switch went off by default (#85422).
     let plugin_dir = match materialize(&inputs.state_dir, |_| true) {
         Ok(dir) => Some(dir),
         Err(e) => {
@@ -1620,7 +1626,10 @@ impl AgentTools {
             return self;
         }
         let Some(state_dir) = dir.parent() else { return self };
-        let fit = materialize(state_dir, |skill| self.lists_skill(skill));
+        let chat = dir.join("skills/cmux-chat").exists();
+        let fit = materialize(state_dir, |skill| {
+            (chat || skill != "cmux-chat") && self.lists_skill(skill)
+        });
         match fit {
             Ok(fit) => self.plugin_dir = Some(fit),
             Err(e) => {

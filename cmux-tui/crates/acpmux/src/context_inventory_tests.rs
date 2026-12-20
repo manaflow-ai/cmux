@@ -141,12 +141,12 @@ fn chat_guidance_is_its_own_first_turn_block_beside_a_persons_override() {
     let mut cfg = Config::default();
     cfg.context_overrides.user = Some("my rule".into());
     let mut parts = snapshot(&cfg, Path::new("/repo"));
-    parts.push(guidance_part(TEST_GUIDANCE.into()));
+    parts.push(guidance_part(crate::agent_guidance::AGENT_GUIDANCE.into()));
     let mut blocks = Vec::new();
     append_snapshot(Some(&parts), &mut blocks);
     assert_eq!(blocks.len(), 2, "{blocks:?}");
     let text = blocks[1]["text"].as_str().unwrap();
-    assert!(text.starts_with("<cmux-guidance-context>") && text.contains(TEST_GUIDANCE), "{text}");
+    assert!(text.starts_with("<cmux-guidance-context>") && text.contains("HOST/NAME"), "{text}");
     assert_eq!(blocks[1]["_meta"]["acpmux"]["contextSource"], "cmux-guidance");
     assert!(blocks[0]["text"].as_str().unwrap().contains("my rule"));
 }
@@ -209,13 +209,12 @@ fn profile(json: Value) -> crate::config::HarnessProfile {
 }
 
 const TEST_USER_RULE: &str = "explicit user rule";
-const TEST_GUIDANCE: &str = "user skill index: deploy (/skills/deploy/SKILL.md)";
 
 fn rules_on(channel: &str) -> Vec<ContextPart> {
     let mut cfg = Config::default();
     cfg.context_overrides.user = Some(TEST_USER_RULE.into());
     let mut parts = snapshot_on(&cfg, Path::new("/repo"), channel);
-    parts.push(guidance_part_on(TEST_GUIDANCE.into(), channel));
+    parts.push(guidance_part_on(crate::agent_guidance::CLAUDE_GUIDANCE.into(), channel));
     parts
 }
 
@@ -230,7 +229,7 @@ fn claude_gets_the_rules_in_its_system_prompt_and_none_after_the_prompt() {
     let mut blocks = vec![json!({"type":"text","text":"my words"})];
     append_snapshot(Some(&parts), &mut blocks);
     assert_eq!(blocks, vec![json!({"type":"text","text":"my words"})]);
-    let want = format!("{}\n\n{}", TEST_USER_RULE, TEST_GUIDANCE);
+    let want = format!("{}\n\n{}", TEST_USER_RULE, crate::agent_guidance::CLAUDE_GUIDANCE);
     assert_eq!(
         launch_args(Some(&parts), &claude, Path::new("/repo")),
         vec!["--append-system-prompt".to_owned(), want]
@@ -264,7 +263,7 @@ fn codex_gets_the_rules_as_developer_instructions_unless_it_has_its_own() {
     let table: toml::Table = args[1].parse().unwrap();
     let text = table["developer_instructions"].as_str().unwrap();
     assert!(text.starts_with(TEST_USER_RULE), "{text}");
-    assert!(text.ends_with(TEST_GUIDANCE), "{text}");
+    assert!(text.ends_with(crate::agent_guidance::CLAUDE_GUIDANCE), "{text}");
     let mut argv = codex.argv.clone();
     argv.extend(args);
     assert!(crate::codex_app_server::is_profile_launch(&argv), "{argv:?}");
@@ -324,7 +323,7 @@ fn antigravity_gets_the_rules_with_its_new_session_and_none_in_a_message() {
     // The new session takes them as its system prompt addition, as one text.
     let rules = session_rules(Some(&parts), "antigravity", &agy).unwrap();
     assert!(rules.starts_with(TEST_USER_RULE), "{rules}");
-    assert!(rules.ends_with(TEST_GUIDANCE), "{rules}");
+    assert!(rules.ends_with(crate::agent_guidance::CLAUDE_GUIDANCE), "{rules}");
     let mut params = json!({"cwd": "/repo", "mcpServers": []});
     assert!(!sends_session_rules(&params));
     send_session_rules(&mut params, rules.clone());
