@@ -9,6 +9,10 @@ import struct
 import subprocess
 import sys
 import tempfile
+import functools
+import multiprocessing
+import os
+import threading
 import unittest
 import zlib
 from pathlib import Path
@@ -59,7 +63,100 @@ def _png(
     )
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_RESULTS = {}
+_FORK_CLASSES = {}
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    if res.failures:
+        return item, ("fail", res.failures[0][1])
+    if res.errors:
+        return item, ("fail", res.errors[0][1])
+    return item, None
+
+
+def _run_cases_in_fork_pool(classes, max_workers: int = 8):
+    items = []
+    cls_map = {}
+    for cls in classes:
+        cls_map[cls.__name__] = cls
+        for name, val in sorted(cls.__dict__.items()):
+            if getattr(val, "_is_fork_case", False):
+                items.append((cls.__name__, name))
+    if not items:
+        return {}
+    prev_classes = dict(_FORK_CLASSES)
+    _FORK_CLASSES.update(cls_map)
+    try:
+        workers = min(_usable_cpus(), len(items), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    out = pool.map(_run_fork_case, items)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(out)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(item) for item in items)
+    finally:
+        _FORK_CLASSES.clear()
+        _FORK_CLASSES.update(prev_classes)
+
+
+def setUpModule() -> None:
+    _FORK_RESULTS.update(_run_cases_in_fork_pool(
+        [GalleryDiscoveryTests, FlowSpecificityAndSpeedTests, ProofRelevanceAnalysisTests, IntegrationTests],
+        max_workers=8,
+    ))
+
+
 class GalleryDiscoveryTests(unittest.TestCase):
+    @_fork_case
     def test_synthetic_direct_transitive_page_and_stem_galleries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -103,6 +200,7 @@ class GalleryDiscoveryTests(unittest.TestCase):
             self.assertEqual(md_hits[0]["path"], "webviews/src/pages/markdown/markdown.gallery.ts")
             self.assertEqual(md_hits[0]["tier"], 2)
 
+    @_fork_case
     def test_real_repo_components_map_to_dedicated_galleries(self) -> None:
         cases = [
             (
@@ -123,6 +221,7 @@ class GalleryDiscoveryTests(unittest.TestCase):
                 hits = proof_relevance.discover_galleries([changed_file], repo_root=ROOT)
                 self.assertIn(expected_gallery, [h["path"] for h in hits], hits)
 
+    @_fork_case
     def test_sparse_checkout_without_webviews_returns_empty(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(
@@ -134,6 +233,7 @@ class GalleryDiscoveryTests(unittest.TestCase):
 
 
 class FlowSpecificityAndSpeedTests(unittest.TestCase):
+    @_fork_case
     def test_exact_path_beats_broad_recursive_glob_regardless_of_name(self) -> None:
         flows = [
             {"name": "aa-broad", "paths": ["webviews/src/chat/**"]},
@@ -143,6 +243,7 @@ class FlowSpecificityAndSpeedTests(unittest.TestCase):
         self.assertEqual(picked["name"], "zz-exact")
         self.assertEqual(matched, ["webviews/src/chat/NextStepCard.tsx"])
 
+    @_fork_case
     def test_deeper_recursive_glob_beats_shallower_on_equal_match_count(self) -> None:
         flows = [
             {"name": "aa-shallow", "paths": ["webviews/**"]},
@@ -151,6 +252,7 @@ class FlowSpecificityAndSpeedTests(unittest.TestCase):
         picked, _ = look_flow.select(flows, ["webviews/src/chat/composer/Box.tsx"])
         self.assertEqual(picked["name"], "zz-deep")
 
+    @_fork_case
     def test_unrelated_components_not_hijacked_by_transcript_streaming(self) -> None:
         flows = look_flow.load_flows()
         for path in (
@@ -166,6 +268,7 @@ class FlowSpecificityAndSpeedTests(unittest.TestCase):
                 self.assertEqual(plan["recommended_mode"], "gallery", plan)
                 self.assertTrue(plan["galleries"], plan)
 
+    @_fork_case
     def test_transcript_streaming_still_selected_for_streaming_files_and_is_bounded(self) -> None:
         flows = look_flow.load_flows()
         for path in (
@@ -184,6 +287,7 @@ class FlowSpecificityAndSpeedTests(unittest.TestCase):
 
 
 class ProofRelevanceAnalysisTests(unittest.TestCase):
+    @_fork_case
     def test_targeted_flow_with_changed_captures(self) -> None:
         receipt = {
             "plan": {"changed": ["webviews/src/agent-session/acpmux/conversation/PendingSteer.tsx"]},
@@ -208,6 +312,7 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
         self.assertIn("`targeted`", md)
         self.assertIn("stop-and-send", md)
 
+    @_fork_case
     def test_unchanged_generic_smoke_on_generic_walk_with_dedicated_gallery(self) -> None:
         receipt = {
             "plan": {"changed": ["webviews/src/pages/markdown/MarkdownPage.tsx"]},
@@ -227,6 +332,7 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
         self.assertIn("**unchanged-generic-smoke**", md)
         self.assertIn("markdown.gallery.ts", md)
 
+    @_fork_case
     def test_unchanged_generic_smoke_when_unrelated_flow_ran_on_next_step_card(self) -> None:
         receipt = {
             "plan": {"changed": ["webviews/src/agent-session/acpmux/conversation/NextStepCard.tsx"]},
@@ -247,6 +353,7 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
         self.assertEqual(cov["uncovered_files"], ["webviews/src/agent-session/acpmux/conversation/NextStepCard.tsx"])
         self.assertIn("webviews/src/agent-session/acpmux/conversation/NextStepCard.gallery.tsx", cov["suggested_galleries"])
 
+    @_fork_case
     def test_coarse_route_unchanged_with_dedicated_gallery_flags_smoke(self) -> None:
         receipt = {
             "plan": {"changed": ["webviews/src/agent-session/acpmux/transcript/RowFrame.tsx"]},
@@ -265,6 +372,7 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
         self.assertEqual(cov["status"], "unchanged-generic-smoke")
         self.assertIn("coarse-route-unchanged", cov["flags"])
 
+    @_fork_case
     def test_specific_route_arrived_unchanged_is_targeted_not_generic_smoke(self) -> None:
         receipt = {
             "plan": {"changed": ["webviews/src/pages/settings/AppearanceSection.tsx"]},
@@ -284,6 +392,7 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
         self.assertIn("captures-unchanged", cov["flags"])
         self.assertNotIn("unchanged-generic-smoke", cov["flags"])
 
+    @_fork_case
     def test_partial_coverage_lists_uncovered_and_suggested_galleries(self) -> None:
         receipt = {
             "plan": {
@@ -306,6 +415,7 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
         self.assertEqual(cov["uncovered_files"], ["webviews/src/pages/markdown/MarkdownPage.tsx"])
         self.assertIn("webviews/src/pages/markdown/markdown.gallery.ts", cov["suggested_galleries"])
 
+    @_fork_case
     def test_sparse_checkout_reads_preplanned_galleries_from_receipt(self) -> None:
         receipt = {
             "plan": {
@@ -321,6 +431,7 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
         self.assertEqual(cov["status"], "unchanged-generic-smoke")
         self.assertEqual(cov["suggested_galleries"], ["webviews/src/pages/markdown/markdown.gallery.ts"])
 
+    @_fork_case
     def test_non_visual_and_legacy_receipts_return_clean_neutral_statuses(self) -> None:
         non_visual = proof_relevance.analyze_proof(
             ["docs/README.md", "webviews/src/pages/markdown/MarkdownPage.disconnected.test.tsx"],
@@ -335,6 +446,7 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
         self.assertEqual(unknown["status"], "unknown")
         self.assertEqual(proof_relevance.format_coverage_markdown(unknown), "")
 
+    @_fork_case
     def test_state_without_declared_targets_reports_unknown_not_full_coverage(self) -> None:
         receipt = {
             "plan": {"changed": ["webviews/src/agent-session/acpmux/conversation/NextStepCard.tsx"]},
@@ -361,6 +473,7 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
         self.assertEqual(cov_declared["status"], "targeted")
         self.assertEqual(cov_declared["matched_surfaces"], ["state:--state"])
 
+    @_fork_case
     def test_failed_flow_does_not_claim_coverage(self) -> None:
         base_receipt = {
             "plan": {"changed": ["webviews/src/agent-session/acpmux/conversation/PendingSteer.tsx"]},
@@ -402,6 +515,7 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
         self.assertIn("flow-failed", cov_step["flags"])
         self.assertEqual(cov_step["status"], "unchanged-generic-smoke")
 
+    @_fork_case
     def test_captures_from_out_compares_pixels_not_raw_png_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -422,6 +536,7 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
 
 
 class IntegrationTests(unittest.TestCase):
+    @_fork_case
     def test_build_record_attaches_coverage_without_breaking_pass_verdict(self) -> None:
         head = "a" * 40
         with tempfile.TemporaryDirectory() as tmp:
@@ -459,6 +574,7 @@ class IntegrationTests(unittest.TestCase):
             parsed = proof_record.parse(rendered)
             self.assertEqual(parsed["coverage"]["status"], "generic-fallback")
 
+    @_fork_case
     def test_unchanged_generic_smoke_coverage_and_proof_record_roundtrip(self) -> None:
         head = "a" * 40
         with tempfile.TemporaryDirectory() as tmp:
@@ -494,6 +610,7 @@ class IntegrationTests(unittest.TestCase):
             parsed = proof_record.parse(rendered)
             self.assertEqual(parsed["coverage"]["status"], "unchanged-generic-smoke")
 
+    @_fork_case
     def test_legacy_receipt_without_changed_keeps_record_and_summary_unchanged(self) -> None:
         head = "a" * 40
         with tempfile.TemporaryDirectory() as tmp:
@@ -509,6 +626,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertNotIn("coverage", rec)
             self.assertNotIn("Proof coverage:", ui_proof_verdict.summary(rec))
 
+    @_fork_case
     def test_hot_verify_planned_galleries_and_cli(self) -> None:
         hv = _load("hot_verify", ROOT / "scripts/cmux-next/hot-verify.py")
         galleries = hv.planned_galleries(ROOT, ["webviews/src/agent-session/acpmux/conversation/NextStepCard.tsx"])
@@ -531,6 +649,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(payload["recommended_mode"], "gallery")
         self.assertEqual(payload["galleries"][0]["path"], "webviews/src/pages/markdown/markdown.gallery.ts")
 
+    @_fork_case
     def test_hot_verify_ci_render_includes_proof_coverage_when_changed_recorded(self) -> None:
         hv_ci = _load("hot_verify_ci", ROOT / "scripts/cmux-next/hot-verify-ci.py")
         head = "a" * 40

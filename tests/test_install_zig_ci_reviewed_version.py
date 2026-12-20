@@ -15,6 +15,10 @@ import re
 import subprocess
 import tempfile
 import threading
+import functools
+import multiprocessing
+import sys
+import traceback
 import unittest
 from unittest import mock
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
@@ -73,7 +77,102 @@ def run(version: str, fake: str | None = None, fleet_tree: str | None = None) ->
         return result
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_RESULTS = {}
+_FORK_CLASSES = {}
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    try:
+        try:
+            inst.setUp()
+            try:
+                getattr(inst, method_name)()
+            finally:
+                inst.tearDown()
+        finally:
+            inst.doCleanups()
+        return item, None
+    except unittest.SkipTest as exc:
+        return item, ("skip", str(exc))
+    except BaseException:
+        return item, ("fail", traceback.format_exc())
+
+
+def _run_cases_in_fork_pool(classes, max_workers: int = 8):
+    items = []
+    cls_map = {}
+    for cls in classes:
+        cls_map[cls.__name__] = cls
+        for name, val in sorted(cls.__dict__.items()):
+            if getattr(val, "_is_fork_case", False):
+                items.append((cls.__name__, name))
+    if not items:
+        return {}
+    prev_classes = dict(_FORK_CLASSES)
+    _FORK_CLASSES.update(cls_map)
+    try:
+        workers = min(_usable_cpus(), len(items), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    out = pool.map(_run_fork_case, items)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(out)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(item) for item in items)
+    finally:
+        _FORK_CLASSES.clear()
+        _FORK_CLASSES.update(prev_classes)
+
+
+def setUpModule() -> None:
+    _FORK_RESULTS.update(_run_cases_in_fork_pool([ReviewedZigVersionTest, FleetPrebakedZigTest], max_workers=8))
+
+
 class ReviewedZigVersionTest(unittest.TestCase):
+    @_fork_case
     def test_runner_tarball_bucket_cannot_answer_for_the_fixture(self) -> None:
         requests = []
 
@@ -88,7 +187,7 @@ class ReviewedZigVersionTest(unittest.TestCase):
                 pass
 
         with ThreadingHTTPServer(("127.0.0.1", 0), Bucket) as server:
-            worker = threading.Thread(target=server.serve_forever)
+            worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
             worker.start()
             try:
                 url = f"http://127.0.0.1:{server.server_port}"
@@ -100,6 +199,7 @@ class ReviewedZigVersionTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(requests, [], "the fixture read the runner's tarball bucket")
 
+    @_fork_case
     def test_runner_installer_options_cannot_change_the_fixture(self) -> None:
         with mock.patch.dict(os.environ, {"ZIG_PRINT_TREE_KEY": "1", "ZIG_PUBLISH_ENV": "RUNNER_ZIG"}):
             result = run("0.17.0")
@@ -107,6 +207,7 @@ class ReviewedZigVersionTest(unittest.TestCase):
         self.assertIn("lacks the reviewed std/Io/Threaded.zig", result.stderr)
         self.assertIn(UNREACHABLE, result.stderr)
 
+    @_fork_case
     def test_the_reviewed_ci_versions_are_accepted(self) -> None:
         versions = [zig["ci_version"] for zig in json.loads(TOOLCHAINS.read_text())["zig"]]
         self.assertIn("0.17.0", versions)
@@ -123,12 +224,14 @@ class ReviewedZigVersionTest(unittest.TestCase):
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
 
+    @_fork_case
     def test_the_sdk_conformance_version_is_accepted(self) -> None:
         zon = (ROOT / "cmux-tui/bindings/zig/build.zig.zon").read_text()
         version = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"', zon).group(1)
         result = run(version)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    @_fork_case
     def test_another_version_stops_before_download(self) -> None:
         result = run("0.16.1")
         self.assertNotEqual(result.returncode, 0)
@@ -140,6 +243,7 @@ class FleetPrebakedZigTest(unittest.TestCase):
     """The build-fleet worker keeps <fleet>/tools/zig-<version> on every owned Mac; the installer takes it
     instead of downloading, and downloads (saying so) only when it is missing."""
 
+    @_fork_case
     def test_a_fleet_tree_whose_std_needs_no_fix_is_used_without_download(self) -> None:
         version = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"',
                             (ROOT / "cmux-tui/bindings/zig/build.zig.zon").read_text()).group(1)
@@ -150,6 +254,7 @@ class FleetPrebakedZigTest(unittest.TestCase):
         self.assertIn("using the fleet-prebaked tree", result.stdout)
         self.assertNotIn(UNREACHABLE, result.stderr)
 
+    @_fork_case
     def test_a_fleet_tree_that_needs_the_std_fix_is_cloned_not_downloaded(self) -> None:
         # The fixture tree has no Threaded.zig to fix, so the fix stops the run, on the clone, before any download.
         result = run("0.17.0", fake="0.0.1", fleet_tree="0.17.0")
@@ -157,6 +262,7 @@ class FleetPrebakedZigTest(unittest.TestCase):
         self.assertNotIn(UNREACHABLE, result.stderr)
         self.assertNotIn("Installing verified zig", result.stdout)
 
+    @_fork_case
     def test_no_fleet_tree_downloads_and_says_so(self) -> None:
         version = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"',
                             (ROOT / "cmux-tui/bindings/zig/build.zig.zon").read_text()).group(1)
@@ -165,6 +271,7 @@ class FleetPrebakedZigTest(unittest.TestCase):
         self.assertIn(f"no fleet-prebaked zig {version}", result.stderr)
         self.assertIn(UNREACHABLE, result.stderr)
 
+    @_fork_case
     def test_a_fleet_tree_of_another_version_is_not_used(self) -> None:
         version = re.search(r'\.minimum_zig_version\s*=\s*"([^"]+)"',
                             (ROOT / "cmux-tui/bindings/zig/build.zig.zon").read_text()).group(1)

@@ -15,6 +15,9 @@ import tarfile
 import tempfile
 import threading
 import time
+import functools
+import multiprocessing
+import sys
 import unittest
 from unittest.mock import patch
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
@@ -36,8 +39,101 @@ def _readable(fds, timeout=None):
     return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_RESULTS = {}
+_FORK_CLASSES = {}
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    if res.failures:
+        return item, ("fail", res.failures[0][1])
+    if res.errors:
+        return item, ("fail", res.errors[0][1])
+    return item, None
+
+
+def _run_cases_in_fork_pool(classes, max_workers: int = 8):
+    items = []
+    cls_map = {}
+    for cls in classes:
+        cls_map[cls.__name__] = cls
+        for name, val in sorted(cls.__dict__.items()):
+            if getattr(val, "_is_fork_case", False):
+                items.append((cls.__name__, name))
+    if not items:
+        return {}
+    prev_classes = dict(_FORK_CLASSES)
+    _FORK_CLASSES.update(cls_map)
+    try:
+        workers = min(_usable_cpus(), len(items), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    out = pool.map(_run_fork_case, items)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(out)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(item) for item in items)
+    finally:
+        _FORK_CLASSES.clear()
+        _FORK_CLASSES.update(prev_classes)
+
+
 class PreflightTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        _FORK_RESULTS.update(_run_cases_in_fork_pool([cls], max_workers=8))
+
     def setUp(self):
+        if not getattr(self, "_running_in_pool", False):
+            if (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+                self.temporary = None
+                return
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         self.repo = self.root / "repo"
@@ -59,8 +155,9 @@ class PreflightTests(unittest.TestCase):
         self.urls = []
 
     def tearDown(self):
-        preflight.writable_tree(self.root, True)
-        self.temporary.cleanup()
+        if self.temporary is not None:
+            preflight.writable_tree(self.root, True)
+            self.temporary.cleanup()
 
     def fetch_exact(self, url, output, deadline, limit=preflight.MAX_ARCHIVE):
         self.urls.append(url)
@@ -73,9 +170,11 @@ class PreflightTests(unittest.TestCase):
         return preflight.seed_spm(self.repo, destination or self.destination, self.cache,
                                   "https://example.invalid", "macOS-ARM64", self.deadline, allow_network=True)
 
+    @_fork_case
     def test_actions_two_file_hash_vector(self):
         self.assertEqual(self.key, "spm-501477d966301ff37b61f4d9f3cc0240f71f7c4e9bec278bbbbddf9c8d71653f")
 
+    @_fork_case
     def test_exact_seed_and_isolated_reuse(self):
         with patch.object(preflight, "fetch", side_effect=self.fetch_exact):
             first = self.seed()
@@ -91,6 +190,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(seed.stat().st_mode & 0o222, 0)
         self.assertEqual(list(self.cache.rglob("archive.*")), [])
 
+    @_fork_case
     def test_nonempty_destination_is_untouched(self):
         self.destination.mkdir()
         (self.destination / "workspace-state.json").write_text("native warm state")
@@ -99,6 +199,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(result["status"], "existing")
         self.assertEqual((self.destination / "workspace-state.json").read_text(), "native warm state")
 
+    @_fork_case
     def test_symlink_destination_is_untouched(self):
         target = self.root / "target"
         target.mkdir()
@@ -107,6 +208,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(self.seed()["status"], "existing")
         self.assertEqual(list(target.iterdir()), [])
 
+    @_fork_case
     def test_prefix_seed_records_actual_key_and_sanitizes(self):
         fallback = "spm-" + "0" * 64
         def fetch(url, output, deadline, limit=preflight.MAX_ARCHIVE):
@@ -124,6 +226,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(result["matched_key"], fallback)
         self.assertFalse((self.destination / "workspace-state.json").exists())
 
+    @_fork_case
     def test_invalid_pointer_cannot_escape_namespace(self):
         def fetch(url, output, deadline, limit=preflight.MAX_ARCHIVE):
             self.urls.append(url)
@@ -136,6 +239,7 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse(any(".." in url for url in self.urls))
         self.assertFalse(self.destination.exists())
 
+    @_fork_case
     def test_escaping_tar_member_is_rejected_without_install(self):
         with tarfile.open(self.archive, "w:gz") as bundle:
             info = tarfile.TarInfo("../../escape")
@@ -148,6 +252,7 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse((self.root / "escape").exists())
         self.assertEqual(list(self.cache.rglob("receipt.json")), [])
 
+    @_fork_case
     def test_archive_cannot_write_through_escaping_symlink(self):
         with tarfile.open(self.archive, "w:gz") as bundle:
             link = tarfile.TarInfo("outside")
@@ -161,6 +266,7 @@ class PreflightTests(unittest.TestCase):
                 self.seed()
         self.assertFalse((self.root / "escape").exists())
 
+    @_fork_case
     def test_expansion_budget_rejects_archive(self):
         limited = self.root / "limited-worker.py"
         limited.write_text(Path(preflight.__file__).read_text().replace("MAX_EXPANDED = 16 * 1024**3", "MAX_EXPANDED = 1"))
@@ -170,6 +276,7 @@ class PreflightTests(unittest.TestCase):
                 self.seed()
         self.assertFalse(self.destination.exists())
 
+    @_fork_case
     def test_concurrent_callers_share_one_seed_with_private_copies(self):
         with patch.object(preflight, "fetch", side_effect=self.fetch_exact), ThreadPoolExecutor(2) as pool:
             results = list(pool.map(self.seed, (self.root / "a", self.root / "b")))
@@ -178,6 +285,7 @@ class PreflightTests(unittest.TestCase):
         (self.root / "a/checkouts/package/file.swift").write_text("a")
         self.assertEqual((self.root / "b/checkouts/package/file.swift").read_text(), "source")
 
+    @_fork_case
     def test_existing_ghostty_is_preserved_without_verification_claim(self):
         (self.repo / "GhosttyKit.xcframework").mkdir()
         (self.repo / "GhosttyKit.xcframework/Info.plist").write_text("native")
@@ -186,6 +294,7 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse(result["verified_install"])
         self.assertEqual(result["status"], "existing")
 
+    @_fork_case
     def test_ghostty_reuses_only_its_verified_immutable_link(self):
         revision, checksum = "a" * 40, "b" * 64
         (self.repo / "scripts").mkdir(exist_ok=True)
@@ -231,12 +340,14 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse(changed["verified_install"])
         self.assertIn(checksum, str((self.repo / "GhosttyKit.xcframework").resolve()))
 
+    @_fork_case
     def test_no_disk_headroom_does_not_start_download(self):
         with patch.object(preflight.shutil, "disk_usage", return_value=shutil._ntuple_diskusage(10, 9, 1)), \
                 patch.object(preflight, "run", side_effect=AssertionError("no download when disk is full")):
             self.assertFalse(preflight.fetch("https://example.invalid", self.root / "output", self.deadline))
         self.assertFalse((self.root / "output").exists())
 
+    @_fork_case
     def test_small_real_http_restore_and_second_local_hit(self):
         public = self.root / "public"
         objects = public / "v1/macOS-ARM64/objects"
@@ -246,7 +357,7 @@ class PreflightTests(unittest.TestCase):
             def log_message(self, *_args):
                 pass
         server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(public)))
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
         try:
             url = "http://127.0.0.1:" + str(server.server_port)
@@ -263,6 +374,7 @@ class PreflightTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    @_fork_case
     def test_https_fetch_forbids_protocol_downgrade(self):
         output = self.root / "download"
         def fake_run(command, *_args, **_kwargs):
@@ -272,6 +384,7 @@ class PreflightTests(unittest.TestCase):
         with patch.object(preflight, "run", side_effect=fake_run):
             self.assertTrue(preflight.fetch("https://cache.example/object.tar.gz", output, self.deadline))
 
+    @_fork_case
     def test_busy_lock_uses_deadline_worker_without_polling(self):
         from types import SimpleNamespace
         lock = self.root / "busy.lock"
@@ -286,8 +399,8 @@ class PreflightTests(unittest.TestCase):
         with preflight.locked(lock, self.deadline):
             pass
 
+    @_fork_case
     def test_timeout_kills_downloader_descendants(self):
-        import select
         ready_read, ready_write = os.pipe()
         gate_read, gate_write = os.pipe()
         real_popen = subprocess.Popen
@@ -325,6 +438,7 @@ class PreflightTests(unittest.TestCase):
                 except OSError:
                     pass
 
+    @_fork_case
     def test_slow_copy_fallback_cannot_finish_after_deadline(self):
         source = self.root / "source"
         source.mkdir()
@@ -351,6 +465,7 @@ class PreflightTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, .8)
         self.assertFalse((self.destination / "file").exists())
 
+    @_fork_case
     def test_slow_single_tar_member_cannot_finish_after_deadline(self):
         with tarfile.open(self.archive, "w:gz") as bundle:
             member = tarfile.TarInfo("only")
@@ -373,11 +488,13 @@ class PreflightTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, .8)
         self.assertFalse((self.destination / "only").exists())
 
+    @_fork_case
     def test_curl_transfer_timeout_retains_actionable_reason(self):
         with patch.object(preflight, "run", side_effect=preflight.CommandFailed("curl", 28)):
             with self.assertRaisesRegex(TimeoutError, "transfer timeout"):
                 preflight.fetch("https://example.invalid", self.root / "archive", self.deadline)
 
+    @_fork_case
     def test_deadline_miss_writes_receipt_and_never_compiles(self):
         receipt = self.root / "receipt.json"
         with patch.object(preflight, "seed_spm", side_effect=TimeoutError("budget exhausted")), \
@@ -388,6 +505,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(result["swiftpm"]["status"], "miss")
         self.assertEqual(result["compiler_cache"], "not_restored")
 
+    @_fork_case
     def test_reload_hook_uses_effective_profile_destination(self):
         text = (ROOT / "scripts/reload.sh").read_text()
         start = text.index('# Managed profiles already supply their own SourcePackages path.')
@@ -400,13 +518,13 @@ class PreflightTests(unittest.TestCase):
         env = dict(os.environ, PATH=str(self.root)+os.pathsep+os.environ['PATH'], TRACE=str(trace),
                    CMUX_SOURCE_PACKAGES_DIR=str(self.root/'glaeda-managed'), RELOAD_LOG=str(self.root/'reload.log'),
                    GITHUB_ACTIONS="false", CMUX_LOCAL_CACHE_PREFLIGHT="1")
-        subprocess.run(["bash", "-c", "set -euo pipefail\n"+hook], env=env, cwd=self.repo, check=True)
+        subprocess.run(["bash", "-c", "set -euo pipefail\n"+hook], env=env, cwd=self.repo, check=True, timeout=60)
         self.assertIn(str(self.root/'glaeda-managed'), trace.read_text().splitlines())
         self.assertIn("--local-only", trace.read_text().splitlines())
         self.assertNotIn("--warm", trace.read_text().splitlines())
         trace.unlink()
         env['GITHUB_ACTIONS']='true'
-        subprocess.run(["bash", "-c", "set -euo pipefail\n"+hook], env=env, cwd=self.repo, check=True)
+        subprocess.run(["bash", "-c", "set -euo pipefail\n"+hook], env=env, cwd=self.repo, check=True, timeout=60)
         self.assertFalse(trace.exists())
 
 
