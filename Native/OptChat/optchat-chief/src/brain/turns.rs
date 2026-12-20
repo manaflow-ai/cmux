@@ -787,6 +787,9 @@ impl Brain {
             .state
             .kept_session
             .take()
+            // A state file written before the atomic reader handoff can
+            // name this session twice. Never retire a live follower.
+            .filter(|s| !self.state.moved_reports.contains_key(s))
             .filter(|s| kept.as_ref().is_none_or(|k| &k.kept.session != s));
         let reuse = match (&kept, sig) {
             (Some(k), Some(sig))

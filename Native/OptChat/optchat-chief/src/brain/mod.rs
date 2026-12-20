@@ -2257,6 +2257,13 @@ impl Brain {
                 if let Some(events) = completed {
                     self.finish_background(&session, after, conversation, &events, false);
                 } else {
+                    // This reader now owns the old session, even if a
+                    // replacement never starts or is stopped before its
+                    // first progress receipt. Persist only one owner.
+                    if self.state.kept_session.as_deref() == Some(&session) {
+                        self.state.kept_session = None;
+                        self.state.kept_turn = None;
+                    }
                     let mut reports = MovedReports::new(after, conversation);
                     reports.drain_idle = true;
                     self.state.moved_reports.insert(session.clone(), reports);

@@ -1,7 +1,7 @@
 //! Read the gap between prompts on the turn thread. A missed wake must
 //! neither hide an earlier report nor make it the answer to the new prompt.
 
-use super::{Reuse, append_folded, between_turn_entries};
+use super::{Entry, Kind, Reuse, TurnFold, append_folded, between_turn_entries};
 use crate::acpmux::AgentPort;
 use crate::brain::Input;
 use cmux_chief::acp::{AcpmuxEvent, SessionStatus};
@@ -101,4 +101,78 @@ fn closed_reports(events: &[AcpmuxEvent], after: u64) -> Option<bool> {
         }
     }
     (!open && !ordinary).then_some(closed)
+}
+
+/// A second fold for an earlier turn on the same session. Its tools
+/// and notes belong in history, never in this prompt's answer or costs.
+pub(super) struct Between(TurnFold);
+
+impl Between {
+    pub(super) fn new(after: u64) -> Self {
+        Self(TurnFold::after(after))
+    }
+
+    fn notes(out: &mut Vec<Entry>, entries: Vec<Entry>) {
+        for e in entries {
+            out.push(match e.kind {
+                Kind::Talk => Entry {
+                    kind: Kind::Note,
+                    text: format!(
+                        "[between turns] The turn session answered this outside a turn; it was not posted: {}",
+                        e.text
+                    ),
+                },
+                _ => e,
+            });
+        }
+    }
+
+    pub(super) fn record(&mut self, event: &AcpmuxEvent, out: &mut Vec<Entry>) {
+        if event.dir == "mux" && event.kind == "user_message" {
+            self.finish(out);
+            self.0 = TurnFold::after(event.seq);
+            let text = crate::agent_chat::prompt_text(&event.msg);
+            if !text.is_empty() {
+                out.push(Entry {
+                    kind: Kind::Note,
+                    text: format!(
+                        "[between turns] The turn session got this outside a turn: {text}"
+                    ),
+                });
+            }
+            return;
+        }
+        Self::notes(out, self.0.apply(event));
+    }
+
+    pub(super) fn finish(&mut self, out: &mut Vec<Entry>) {
+        Self::notes(out, self.0.finish(None));
+    }
+}
+
+/// A user_message can precede an earlier turn's end. Wait for the
+/// matching turn_started even across page boundaries. Unkeyed inbox
+/// and background turns cannot claim this host's explicit prompt ID.
+pub(super) fn before_start(
+    waiting: &mut Option<Between>,
+    prompt: &str,
+    fold: &mut TurnFold,
+    event: &AcpmuxEvent,
+    out: &mut Vec<Entry>,
+) -> bool {
+    let Some(gap) = waiting else { return false };
+    if !event.valid || event.seq <= fold.seq() {
+        return true;
+    }
+    let ours = event.msg.get("promptId").and_then(|v| v.as_str()) == Some(prompt);
+    if event.dir == "mux" && event.kind == "turn_started" && ours {
+        gap.finish(out);
+        *waiting = None;
+        return false;
+    }
+    if event.dir != "mux" || event.kind != "user_message" || !ours {
+        gap.record(event, out);
+    }
+    fold.observe_before_start(event);
+    true
 }

@@ -432,3 +432,133 @@ fn a_partial_ordinary_turn_must_not_become_the_next_persons_answer() {
         assert_eq!(posted(&h, "answer 1"), 1);
     }
 }
+
+#[test]
+fn a_failed_replacement_does_not_retire_the_independent_reader() {
+    missed_start_before_replacement(false);
+}
+
+#[test]
+fn stopping_a_replacement_does_not_retire_the_independent_reader() {
+    missed_start_before_replacement(true);
+}
+
+fn missed_start_before_replacement(stop: bool) {
+    let mut h = start_build(true, false);
+    h.agents
+        .append_events("s1", vec![process_from("background", "running")]);
+    if stop {
+        h.agents.inner.lock().unwrap().hold_starts = true;
+    } else {
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .session_errors_once
+            .push_back("session/new: a permanent configuration error".into());
+    }
+    h.say("user_local", "Separate question");
+    if stop {
+        let limit = std::time::Instant::now() + Duration::from_secs(4);
+        while !h.brain.state().moved_reports.contains_key("s1") {
+            assert!(std::time::Instant::now() < limit, "no independent reader");
+            tick(&mut h);
+        }
+        let (reply, _) = std::sync::mpsc::channel();
+        h.brain.step(Input::Stop { reply });
+        h.settle();
+        h.agents.inner.lock().unwrap().hold_starts = false;
+    } else {
+        h.settle_posts();
+    }
+    assert!(h.brain.state().moved_reports.contains_key("s1"));
+    assert!(h.brain.state().kept_session.is_none());
+    assert!(h.brain.state().kept_turn.is_none());
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s1"]);
+    h.say("user_local", "Third question");
+    h.settle_posts();
+    assert!(
+        !h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .ended
+            .iter()
+            .any(|s| s == "s1"),
+        "the abandoned prompt killed the live reader"
+    );
+    assert_eq!(posted(&h, "answer 1"), 1);
+    finish(&mut h);
+}
+
+#[test]
+fn a_racing_background_turn_before_the_prompt_id_posts_separately() {
+    race_before_prompt(true, Some("other"));
+}
+
+#[test]
+fn a_racing_agent_turn_before_the_prompt_id_cannot_answer_the_owner() {
+    race_before_prompt(false, Some("other"));
+}
+
+#[test]
+fn a_racing_unkeyed_agent_before_the_prompt_id_cannot_answer_the_owner() {
+    race_before_prompt(false, None);
+}
+
+fn race_before_prompt(background: bool, other: Option<&'static str>) {
+    let agents = Arc::new(std::sync::OnceLock::<std::sync::Weak<FakeAgents>>::new());
+    let ids = agents.clone();
+    let script: Script = Box::new(move |turn, blocks| {
+        let mut answer = default_script()(turn, blocks);
+        if turn != 1 {
+            return answer;
+        }
+        let key = ids
+            .get()
+            .unwrap()
+            .upgrade()
+            .unwrap()
+            .inner
+            .lock()
+            .unwrap()
+            .prompt_ids[1]
+            .clone();
+        answer[0]["msg"] = serde_json::json!({"promptId":key,"turnId":"new"});
+        let text = update(
+            "agent_message_chunk",
+            serde_json::json!({"content":{"type":"text","text":"Earlier report."}}),
+        );
+        let mut earlier = if background {
+            vec![
+                serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"late","trigger":"task_notification"}}),
+                text,
+                serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"late","trigger":"task_notification","quiet":false,"reason":"result"}}),
+            ]
+        } else {
+            vec![
+                serde_json::json!({"dir":"mux","kind":"user_message","msg":{"promptId":other,"turnId":"earlier","text":"Other agent"}}),
+                serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":other,"turnId":"earlier"}}),
+                text,
+                serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"earlier"}}),
+            ]
+        };
+        earlier.extend(answer);
+        earlier
+    });
+    let mut h = harness(script);
+    assert!(agents.set(Arc::downgrade(&h.agents)).is_ok());
+    h.connect();
+    h.say("user_local", "one");
+    h.settle_posts();
+    h.say("user_local", "two");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s1", "s1"]);
+    assert_eq!(posted(&h, "answer 1"), 1, "lost the current answer");
+    assert_eq!(
+        posted(&h, "Earlier report."),
+        usize::from(background),
+        "misattributed an earlier turn"
+    );
+    assert_eq!(posted(&h, "answer 0"), 1);
+}

@@ -1055,7 +1055,16 @@ impl AgentPort for FakeAgents {
             inner.prompts.len() - 1
         };
         self.changed.notify_all();
-        self.append_events(session, (self.script)(turn, &blocks));
+        let mut events = (self.script)(turn, &blocks);
+        // Like acpmux, echo the submitted promptId on the scripted
+        // foreground start. Preserve explicit IDs (including null)
+        // for other turns that race the submitted one.
+        if let Some(start) = events.iter_mut().find(|e| {
+            e["dir"] == "mux" && e["kind"] == "turn_started" && e["msg"].get("promptId").is_none()
+        }) {
+            start["msg"]["promptId"] = Value::String(prompt_id.to_owned());
+        }
+        self.append_events(session, events);
         let me = self.me.upgrade().expect("alive");
         let session = session.to_owned();
         std::thread::spawn(move || {

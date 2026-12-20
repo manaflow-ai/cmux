@@ -1110,6 +1110,9 @@ pub fn run_with_drafts(
     const LIVE_READ: Duration = Duration::from_secs(2);
     let delivered = std::cell::Cell::new(false);
     let hard_cancel = || agents.cancel(&session).map(|()| delivered.set(true));
+    // The ready snapshot predates admission, and a queued prompt can
+    // wait behind another agent. Only our journal start owns the reply.
+    let awaiting = std::cell::RefCell::new(reused.map(|_| reuse::Between::new(after)));
     let fetch_before = |fold: &mut TurnFold, by: Instant| -> Result<(), String> {
         let was_hard = interrupt.is_hard();
         let keep_reading = || was_hard || !interrupt.is_hard();
@@ -1138,6 +1141,15 @@ pub fn run_with_drafts(
                     // about new work. A replay or a steer echo is not progress.
                     if event.valid && event.dir == "in" && event.seq > fold.seq() {
                         last_event.set(Instant::now());
+                    }
+                    if reuse::before_start(
+                        &mut awaiting.borrow_mut(),
+                        &start.prompt_id,
+                        fold,
+                        &event,
+                        &mut entries,
+                    ) {
+                        continue;
                     }
                     entries.extend(fold.apply(&event));
                 }
@@ -2178,43 +2190,12 @@ pub fn usage_line(
 /// prompted: each prompt as a note naming where it came from, each answer
 /// as a note saying it was not posted, tool calls and results as they are.
 pub fn between_turn_entries(events: &[AcpmuxEvent], after: u64) -> Vec<Entry> {
+    let mut gap = reuse::Between::new(after);
     let mut out = Vec::new();
-    let mut fold = TurnFold::after(after);
-    let push = |out: &mut Vec<Entry>, entries: Vec<Entry>| {
-        for e in entries {
-            out.push(match e.kind {
-                Kind::Talk => Entry {
-                    kind: Kind::Note,
-                    text: format!(
-                        "[between turns] The turn session answered this outside a turn; it was not posted: {}",
-                        e.text
-                    ),
-                },
-                _ => e,
-            });
-        }
-    };
-    for event in events.iter().filter(|e| e.seq > after) {
-        if event.dir == "mux" && event.kind == "user_message" {
-            let entries = fold.finish(None);
-            push(&mut out, entries);
-            fold = TurnFold::after(event.seq);
-            let text = crate::agent_chat::prompt_text(&event.msg);
-            if !text.is_empty() {
-                out.push(Entry {
-                    kind: Kind::Note,
-                    text: format!(
-                        "[between turns] The turn session got this outside a turn: {text}"
-                    ),
-                });
-            }
-            continue;
-        }
-        let entries = fold.apply(event);
-        push(&mut out, entries);
+    for event in events.iter().filter(|e| e.valid && e.seq > after) {
+        gap.record(event, &mut out);
     }
-    let entries = fold.finish(None);
-    push(&mut out, entries);
+    gap.finish(&mut out);
     out
 }
 

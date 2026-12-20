@@ -492,6 +492,25 @@ impl TurnFold {
         };
     }
 
+    /// A pre-admission report still needs the ordinary report reader.
+    /// Advance the session cursor without giving another agent's tools,
+    /// text or terminal state to the foreground answer.
+    pub(crate) fn observe_before_start(&mut self, event: &AcpmuxEvent) {
+        if event.dir == "mux" && event.kind == "process_update" {
+            self.apply(event);
+            return;
+        }
+        if event.dir == "mux"
+            && event.kind == "background_turn"
+            && event.msg.get("state").and_then(Value::as_str) == Some("started")
+        {
+            self.background_after
+                .get_or_insert(event.seq.saturating_sub(1));
+        }
+        self.observe_ask(event);
+        self.last_seq = event.seq;
+    }
+
     /// Record session-level permission state without replaying tool effects.
     /// The caller supplies valid journal records in sequence.
     pub(crate) fn observe_ask(&mut self, event: &AcpmuxEvent) {
