@@ -546,7 +546,8 @@ async function media(engine: Engine, fixture: string, url: string, server: Retur
       await engine.shot(path.join(dir, `mac-old-${tag}-text-${look}.png`));
       const kinds: [string, Record<string, unknown>][] = [
         ["code", { want: ".acpmux-row pre" }],
-        ["tool", { want: ".acpmux-row", text: "cargo test -p", unfold: true }],
+        // A finished turn's commands sit under "Ran N commands" inside its "Worked for" fold: open both.
+        ["tool", { want: ".acpmux-row", text: "Ran ", unfold: true, click: '[aria-expanded="false"]' }],
         ["diff", { want: '.acpmux-edited-toggle[aria-expanded="false"]', click: ".acpmux-edited-toggle" }],
         ["image", { want: ".acpmux-row img", unfold: true }],
       ];
