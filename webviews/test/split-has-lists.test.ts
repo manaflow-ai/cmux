@@ -81,7 +81,7 @@ describe("split-has-lists", () => {
     for (const file of new Glob("src/**/*.css").scanSync({ cwd: webviews })) {
       const from = path.join(webviews, file);
       const raw = readFileSync(from, "utf8");
-      if (!raw.includes(":has(")) continue;
+      if (!/:has\(/i.test(raw)) continue;
       for (const selector of wrappedRules(minified(raw, from))) found.push(`${file}: ${selector.slice(0, 160)}`);
     }
     expect(found).toEqual([]);
