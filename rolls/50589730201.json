@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50589730201",
+  "recorded_at": "2026-12-20T06:26:19Z",
+  "reason": "cmux-tui c825567ea825 changes the image's cmux-tui (pinned 36d214db17ef)",
+  "dry_run": false,
+  "cmux_tui": "c825567ea82504f7ff1310b100e683f3ed455cca",
+  "fixes": [
+    {
+      "sha": "7cd423d4468085d2a4acb01d79736801a24d581b",
+      "mergedAt": "2026-12-19T21:42:46-08:00",
+      "subject": "build(cmux-agent-customize,cmux-tui-hooks): gate full editors behind full feature for acpmux (#87198)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T06:26:19Z",
+    "snapshot_id": "sh-1bec7d6f41964f5e8583cda9ddac8e09",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50589730201): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0d0058aea96a7345d0795f9ae214f583ab9ca5f3",
+    "image": "cloud-native-auto-c825567e-50589730201-1",
+    "revision": "ci-50589730201-1",
+    "at": "2026-12-20T06:26:19Z"
+  },
+  "rolled_back": false
+}
