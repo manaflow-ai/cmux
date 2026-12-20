@@ -3,6 +3,7 @@ import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 import CmuxNextDesign
+import CmuxNextDesignTokens
 import CmuxNextIcons
 import CmuxNextWakeups
 import ObjectiveC
@@ -19,6 +20,7 @@ final class AgentPaneMetalSide {
     private static var key: UInt8 = 0
 
     let view: MetalTranscriptNSView
+    private let presenter: MacAgentPanePresenter
     /// This pane's switch: its view shows and its feed reads frames while it is on.
     private(set) var on = MetalTranscriptDebug.isEnabled
     private(set) var feed: AgentPaneMetalFeed?
@@ -54,9 +56,10 @@ final class AgentPaneMetalSide {
 
     private init?() {
         Self.registerIcons()
-        guard let view = MetalTranscriptNSView(presenter: MacAgentPanePresenter(selectionBase: Self.selectionBase))
-        else { return nil }
+        let presenter = MacAgentPanePresenter()
+        guard let view = MetalTranscriptNSView(presenter: presenter) else { return nil }
         self.view = view
+        self.presenter = presenter
         feed = AgentPaneMetalFeed { [weak self] change, newest in
             MainDelivery().run { self?.apply(change, newest: newest) }
         }
@@ -82,17 +85,14 @@ final class AgentPaneMetalSide {
         }
     }
 
-    /// The theme's selection colour (`Palette.textSelection`, the page's `--cmux-text-selection`) in light and dark.
-    private static var selectionBase: (light: RGBA, dark: RGBA)? {
-        func resolved(_ name: NSAppearance.Name) -> RGBA? {
-            guard let appearance = NSAppearance(named: name) else { return nil }
-            var color: NSColor?
-            appearance.performAsCurrentDrawingAppearance { color = Palette.textSelection.usingColorSpace(.sRGB) }
-            guard let color else { return nil }
-            return RGBA(Float(color.redComponent), Float(color.greenComponent), Float(color.blueComponent), Float(color.alphaComponent))
-        }
-        guard let light = resolved(.aqua), let dark = resolved(.darkAqua) else { return nil }
-        return (light, dark)
+    /// The selection colour the pane's page gets (`--cmux-text-selection`: its theme scope's `textSelection`), not
+    /// the app theme's: a pane in its own scope (verifier on 7ca739a: Metal fit the app's dark selection colour on a
+    /// light pane, (83,119,161) where React drew #99C5EB). True when it changed.
+    @discardableResult
+    private func matchSelection(_ pane: AgentPaneView) -> Bool {
+        let color = pane.performWithTheme { pane.themeTokens.textSelection }
+        let rgba = RGBA(Float(color.red), Float(color.green), Float(color.blue), Float(color.alpha))
+        return presenter.setSelectionBase((rgba, rgba))
     }
 
     /// `pane`'s side; made when `create` (on with the launch switch).
@@ -100,6 +100,7 @@ final class AgentPaneMetalSide {
         if let side = objc_getAssociatedObject(pane, &key) as? AgentPaneMetalSide { return side }
         guard create, let side = AgentPaneMetalSide() else { return nil }
         side.view.onOpenLink = { [weak pane] url in pane?.openURL(url, []) }
+        side.view.willUpdatePalette = { [weak pane, weak side] in if let pane { side?.matchSelection(pane) } }
         side.view.onControl = { [weak pane, weak side] item, action in
             guard let pane, let side else { return }
             AgentPaneMetalControls(pane: pane, view: side.view, feed: side.feed).run(action, item: item)
@@ -128,6 +129,7 @@ final class AgentPaneMetalSide {
         if side.cover.superview !== pane { pane.addSubview(side.cover, positioned: .above, relativeTo: side.view) }
         if side.windowShown == nil, pane.window?.isVisible == true { side.windowShown = Date() }
         side.seed(pane)
+        if side.matchSelection(pane) { side.view.refreshPalette() }
         let half = (frame.width / 2).rounded(.down)
         side.view.frame = NSRect(x: frame.minX + half, y: frame.minY, width: frame.width - half, height: frame.height)
         side.cover.frame = side.view.frame

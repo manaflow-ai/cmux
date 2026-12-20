@@ -37,5 +37,44 @@ struct SelectionHighlightTests {
         let overLabel = highlights.filter { $0.origin.y < labelBottom && $0.origin.y + $0.size.y > labelTop }
         #expect(overLabel.isEmpty, "highlight over the Worked for label: \(overLabel.map(\.origin))")
     }
+
+    /// The Mac pane's fill: the host's theme colour, fit to what the selection's ends sit on, as the page's adaptive
+    /// `::selection` (verifier on 7ca739a: from a prompt bubble into a reply React drew #99C5EB, Metal a dark blue from
+    /// the app theme rather than the pane's).
+    @Test func theFillIsThePanesColourFitToABubble() throws {
+        let presenter = MacAgentPanePresenter()
+        let view = try #require(MetalTranscriptNSView(presenter: presenter))
+        view.appearance = NSAppearance(named: .aqua)
+        view.setFrameSize(NSSize(width: 800, height: 600))
+        view.setItems([
+            TranscriptItem(id: "u", role: .user, kind: .text, text: Array("Can pane index scroll metal render.\n".utf8)),
+            TranscriptItem(id: "a", role: .assistant, kind: .text, text: Array("offset tests step retries row.\n".utf8)),
+        ])
+        let surface = view.surface
+        let visible = surface.viewport.frame().blocks
+        let last = try #require(visible.last)
+        func fills(from first: Int) -> [SIMD4<Float>] {
+            let end = TranscriptPosition(block: last.index, index: (last.block.text as NSString).length)
+            let selection = TranscriptSelection(anchor: TranscriptPosition(block: first, index: 0), focus: end)
+            surface.renderer.build(visible, document: surface.document, overlay: .init(selection: selection), scale: 1,
+                                   width: 800)
+            return surface.renderer.instances.filter { $0.kind == 2 }.map(\.color)
+        }
+        func near(_ fill: SIMD4<Float>, _ hex: UInt32) -> Bool {
+            let want = RGBA(hex: hex)
+            return abs(fill.x - want.r) < 1.5 / 255 && abs(fill.y - want.g) < 1.5 / 255 && abs(fill.z - want.b) < 1.5 / 255
+        }
+        // The default theme: #ACD9FF on the page alone, #99C5EB once an end sits in the bubble (React's measured fills).
+        let bubble = try #require(visible.first { surface.document.items[Int(surface.document.blocks[$0.index].item)].role == .user })
+        let fromBubble = fills(from: bubble.index)
+        #expect(!fromBubble.isEmpty && fromBubble.allSatisfy { near($0, 0x99C5EB) }, "\(fromBubble)")
+        let pageOnly = fills(from: last.index)
+        #expect(!pageOnly.isEmpty && pageOnly.allSatisfy { near($0, 0xACD9FF) }, "\(pageOnly)")
+        // The host's theme colour reaches the fill.
+        #expect(presenter.setSelectionBase((RGBA(hex: 0xA8E6A1), RGBA(hex: 0xA8E6A1))))
+        view.refreshPalette()
+        let themed = fills(from: last.index)
+        #expect(!themed.isEmpty && themed.allSatisfy { near($0, 0xA8E6A1) }, "\(themed)")
+    }
 }
 #endif

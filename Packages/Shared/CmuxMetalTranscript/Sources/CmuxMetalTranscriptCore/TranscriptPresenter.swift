@@ -28,6 +28,9 @@ public protocol TranscriptPresenter: AnyObject {
     /// A line page copy writes before `block`'s text: what the pane draws above it as text the page copies (a
     /// code card's language header).
     func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String?
+    /// The selection's fill when its ends sit in these items and blocks (a page fits its `::selection` to the
+    /// surfaces under it); `ColorRole.selection` for the default.
+    func selectionColor(ends: [(item: TranscriptItem, block: BlockKind)]) -> ColorIndex
 }
 
 public extension TranscriptPresenter {
@@ -35,6 +38,7 @@ public extension TranscriptPresenter {
     func isChrome(_ item: TranscriptItem) -> Bool { false }
     func accessibilityKind(_ item: TranscriptItem) -> String? { nil }
     func pageCopyPrefix(_ block: Block, item: TranscriptItem) -> String? { nil }
+    func selectionColor(ends: [(item: TranscriptItem, block: BlockKind)]) -> ColorIndex { ColorRole.selection.rawValue }
 }
 
 /// CSS-style line height: a multiple of the font's ascent plus descent, or a fixed height in points. Half the
