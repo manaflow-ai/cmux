@@ -532,12 +532,14 @@ struct ChatComposer: View {
     /// on iOS), the model in force under its name, and its models inside, that one checked.
     private var ownProviderMenu: some View {
         let family = AgentSenderIcon.family(store.newChatHarness ?? store.summary.harness) ?? (store.newChatHarness ?? store.summary.harness)
+        // Named as the row it is when another chat's agent ("Claude Code", not "Claude").
+        let title = AgentPickerList.title(family: family) ?? harnessName
         return Menu {
             modelRows
             ownOlderModels
         } label: {
             Label {
-                Text(harnessName)
+                Text(title)
                 if let name = store.currentModelName ?? store.currentModelID { Text(name) }
             } icon: {
                 if let mark = AgentPickerList.mark(family, dark: appearance == .dark, checked: true) {
@@ -548,7 +550,7 @@ struct ChatComposer: View {
             }
         }
         .menuOrder(.fixed)
-        .accessibilityLabel(Text("\(harnessName), selected"))
+        .accessibilityLabel(Text("\(title), selected"))
         .accessibilityIdentifier("agentChat.composer.provider.own")
     }
 

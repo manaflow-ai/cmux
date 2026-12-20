@@ -64,10 +64,10 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         picker().tap()
         // One row per provider, each opening its models (Aziz, 2026-12-19): Claude, the chat's own,
         // first with its model under its name; Codex opens its models.
-        XCTAssertTrue(provider(app, "Claude").waitForExistence(timeout: 5), "the chat's own provider\n\(app.debugDescription)")
+        XCTAssertTrue(provider(app, "Claude Code").waitForExistence(timeout: 5), "the chat's own provider\n\(app.debugDescription)")
         pause(0.6)
         attach(app, "empty-\(look)-2-providers")
-        XCTAssertEqual(providers(app, "Claude").count, 1, "the chat's own harness is listed once")
+        XCTAssertEqual(providers(app, "Claude Code").count, 1, "the chat's own harness is listed once")
         let cursor = provider(app, "Cursor")
         XCTAssertTrue(cursor.exists, "Cursor is listed too")
         XCTAssertTrue(cursor.isEnabled, "T45: a harness an older acpmux called not startable is offered")
@@ -107,7 +107,7 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         picker().tap()
         XCTAssertTrue(provider(app, "Codex").waitForExistence(timeout: 5), "Codex, the chat's own now\n\(app.debugDescription)")
         XCTAssertEqual(providers(app, "Codex").count, 1, "Codex once")
-        XCTAssertTrue(provider(app, "Claude").exists, "Claude Code is listed now")
+        XCTAssertTrue(provider(app, "Claude Code").exists, "Claude Code is listed now")
         attach(app, "empty-\(look)-5-menu-after")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
         pause(0.6)
@@ -139,14 +139,14 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         XCTAssertEqual(activeChip(app), "t-claude", "the Claude chat is the page")
         openPicker(app)
         let current = (onScreen(app, "agentChat.composer.model")().value as? String)?.components(separatedBy: ", ").first ?? ""
-        let own = provider(app, "Claude")
+        let own = provider(app, "Claude Code")
         XCTAssertTrue(own.waitForExistence(timeout: 5), "the chat's provider\n\(app.debugDescription)")
         pause(0.6)
         attach(app, "started-\(look)-1-providers")
         XCTAssertTrue(provider(app, "Codex").exists, "Codex is a provider row too\n\(app.debugDescription)")
         XCTAssertTrue(provider(app, "Cursor").exists, "and Cursor")
         XCTAssertFalse(forkRow(app).exists, "no Fork Conversation… in the picker")
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mode'")).firstMatch.exists, "no Mode in the picker")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == 'Mode' OR label BEGINSWITH 'Mode,'")).firstMatch.exists, "no Mode in the picker")
         XCTAssertFalse(app.staticTexts["New Chat With"].firstMatch.exists, "no New Chat With section")
         own.tap()
         let row = app.buttons.matching(NSPredicate(format: "label == %@", current)).firstMatch

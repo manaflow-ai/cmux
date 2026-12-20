@@ -22,6 +22,11 @@ struct AgentPickerList: Equatable {
     /// The Mac's other launchers, in its order.
     let more: [Row]
 
+    /// A known agent's plain name ("Claude Code", "Codex"), as its row is titled; nil for another.
+    static func title(family: String) -> String? {
+        AgentBrandCatalog.agents.first { $0.id == family.lowercased() }?.name
+    }
+
     /// No agent but the chat's own: the picker lists the chat's models with no provider rows.
     var isEmpty: Bool { main.isEmpty && more.isEmpty }
 
