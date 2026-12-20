@@ -157,9 +157,15 @@ impl Hub {
             p.env.insert(k.clone(), v.clone());
         }
         #[cfg(unix)]
-        requirements::restore_chief(meta, &mut p, profile, discovered, |path| {
-            expand_env_value(path, &meta.cwd, &home, &model)
-        })?;
+        if preparing_launch {
+            requirements::restore_chief(meta, &mut p, profile, discovered, |path| {
+                expand_env_value(path, &meta.cwd, &home, &model)
+            })?;
+        } else {
+            p.env.remove(crate::config::chief_builtins::APP_ROUTE);
+            p.env.remove(crate::config::chief_builtins::COMPACTOR);
+            p.env.remove(crate::config::chief_builtins::cloud::OWNER_MODEL);
+        }
         #[cfg(not(unix))]
         p.env.remove(crate::config::chief_builtins::APP_ROUTE);
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
@@ -896,7 +902,14 @@ impl Hub {
         }
         #[cfg(unix)]
         if preparing_launch {
-            requirements::prepare_chief_route(meta, &mut p, &trusted, discovered).await?;
+            requirements::prepare_chief_route(
+                meta,
+                &mut p,
+                &trusted,
+                discovered,
+                &self.vm_marker_root(),
+            )
+            .await?;
         }
         #[cfg(not(unix))]
         let _ = preparing_launch;

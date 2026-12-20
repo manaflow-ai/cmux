@@ -1106,15 +1106,28 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
     // A configured copy of the built-in endpoint needs the same
     // protection, while a genuinely different issuer is left alone.
     let mut configured = launch.clone();
-    requirements::prepare_chief_route(&meta, &mut configured, profile, false).await.unwrap();
+    requirements::prepare_chief_route(&meta, &mut configured, profile, false, root.path())
+        .await
+        .unwrap();
     assert_ne!(configured.argv, profile.argv);
     let mut alternate = profile.clone();
     *alternate.argv.last_mut().unwrap() = json!({"apiKeyHelper":"my-account-helper"}).to_string();
     let mut custom = launch.clone();
     custom.argv.clone_from(&alternate.argv);
-    requirements::prepare_chief_route(&meta, &mut custom, &alternate, false).await.unwrap();
+    requirements::prepare_chief_route(&meta, &mut custom, &alternate, false, root.path())
+        .await
+        .unwrap();
     assert_eq!(custom.argv, alternate.argv);
-    requirements::prepare_chief_route(&meta, &mut launch, profile, true).await.unwrap();
+    let mut cmd = tokio::process::Command::new("unused");
+    let token = zeroize::Zeroizing::new(String::from("custom-only"));
+    let id = "test-chief-custom-helper";
+    crate::chat_secrets::set(id, vec![("ANTHROPIC_API_KEY".to_owned(), token)], None).unwrap();
+    let applied = crate::chat_secrets::apply_checked(&mut cmd, Some(id), Some(&custom));
+    crate::chat_secrets::clear(id);
+    applied.expect("a custom account helper is not the app's issuer");
+    requirements::prepare_chief_route(&meta, &mut launch, profile, true, root.path())
+        .await
+        .unwrap();
     assert_eq!(
         launch.env.get("ANTHROPIC_BASE_URL"),
         Some(&crate::byo_endpoint::cmux_models_base(Backend::Production.platform()))
@@ -1130,7 +1143,11 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
     assert!(helper.contains("--app-socket") && helper.contains(&control.display().to_string()));
     std::fs::remove_file(owner).unwrap();
     let mut absent = custom;
-    assert!(requirements::prepare_chief_route(&meta, &mut absent, profile, true).await.is_err());
+    assert!(
+        requirements::prepare_chief_route(&meta, &mut absent, profile, true, root.path())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1249,6 +1266,26 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
     let store = crate::store::open(&config.store, &home).unwrap();
     let hub = Hub::new(config, store);
     let meta:SessionMeta=serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"chief-model","name":"model","harness":harness,"cwd":home,"status":"idle","createdAt":1,"updatedAt":1,"preset":name})).unwrap();
+    hub.set_vm_marker_root(home.clone());
+    let mut unsafe_routes = vec![];
+    for path in [
+        "Library/Application Support/ClaudeCode/managed-settings.json",
+        "etc/claude-code/managed-settings.json",
+        "etc/claude-code/managed-settings.d/90-provider.json",
+        "Library/Application Support/ClaudeCode/managed-settings.d/provider.json",
+    ] {
+        let file = home.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        for key in ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"] {
+            std::fs::write(&file, json!({"env":{(key):"fixture-override"}}).to_string()).unwrap();
+            let result = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await;
+            if !result.is_err_and(|e| e.message.contains("managed")) {
+                unsafe_routes.push((path, key));
+            }
+        }
+        std::fs::remove_file(file).unwrap();
+    }
+    assert!(unsafe_routes.is_empty(), "accepted managed provider settings: {unsafe_routes:?}");
     let launch = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await.unwrap();
     assert!(launch.argv.iter().any(|s| s == "--system-prompt-file"));
     assert!(launch.argv.windows(2).any(|w| w[0] == "--tools" && w[1].is_empty()));
@@ -1340,7 +1377,15 @@ async fn a_discovered_cmux_model_does_not_rewrite_a_custom_acp_adapter_named_cmu
         serde_json::from_value(json!({"argv":["my-acp","--settings","custom"]})).unwrap();
     let mut launch = profile.clone();
     launch.env.insert(crate::config::chief_builtins::APP_ROUTE.into(), "1".into());
-    requirements::prepare_chief_route(&meta, &mut launch, &profile, true).await.unwrap();
+    requirements::prepare_chief_route(
+        &meta,
+        &mut launch,
+        &profile,
+        true,
+        std::path::Path::new("/unused"),
+    )
+    .await
+    .unwrap();
     assert_eq!(launch.argv, profile.argv);
 }
 

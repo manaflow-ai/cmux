@@ -114,7 +114,7 @@ async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_plat
             crate::test_exec::write_executable(&root.join("claude"), "#!/bin/sh\nexit 0\n");
             std::fs::create_dir_all(root.join("state")).unwrap();
             let links = cmux_home_rules::chief_home::acpmux::links(root.to_str().unwrap());
-            for mode in ["early", "late", "foreign", "sleeping"] {
+            for mode in ["early", "late", "foreign", "sleeping", "direct"] {
                 let _ = std::fs::remove_file(&links.control_link);
                 let result = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["a_cold_chief_daemon_rediscovers_the_owner_model", "--nocapture"])
@@ -149,12 +149,32 @@ async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_plat
     let mut cfg = load();
     assert!(!cfg.harnesses.contains_key(CMUX_MODELS_PROFILE));
     let late = std::env::var("TEST_OWNER_LATE").unwrap() != "early";
+    let mut control = links.control_link;
+    if std::env::var("TEST_OWNER_LATE").unwrap() == "direct" {
+        std::fs::create_dir_all(root.join("tui")).unwrap();
+        std::fs::write(root.join("tui/build-space"), "").unwrap();
+        control = root.join("own.sock").display().to_string();
+        let pins = Pins::from([
+            ("CMUX_SOCKET_PATH".into(), control.clone()),
+            ("CMUX_CHIEF_OWNER_SOCKET".into(), root.join("owner.sock").display().to_string()),
+        ]);
+        assert!(
+            RESTORED
+                .set(Restored {
+                    root: root.clone(),
+                    standalone: Some((direct_marker(&pins), pins)),
+                    legacy: false,
+                    published: OnceLock::new()
+                })
+                .is_ok()
+        );
+    }
     if late {
         cfg.store.mode = crate::config::StoreMode::Memory;
         restore(&home, &home.join("acpmux.sock"), &mut cfg).await;
         assert!(!cfg.harnesses.contains_key(CMUX_MODELS_PROFILE));
     }
-    let server = tokio::net::UnixListener::bind(&links.control_link).unwrap();
+    let server = tokio::net::UnixListener::bind(&control).unwrap();
     let status = tokio::spawn(async move {
         let (stream, _) = server.accept().await.unwrap();
         let (r, mut w) = stream.into_split();
@@ -193,7 +213,9 @@ async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_plat
         );
         let settings = model.argv.last().unwrap();
         assert!(
-            settings.contains("--app-socket") && settings.contains(Backend::Staging.owner_api()),
+            settings.contains("--app-socket")
+                && settings.contains(&control)
+                && settings.contains(Backend::Staging.owner_api()),
             "{settings}"
         );
     }

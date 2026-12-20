@@ -307,6 +307,7 @@ fn build_harness_command(
         env.remove(crate::config::chief_builtins::COMPACTOR).is_some() && !remote_environment;
     let chief_route =
         env.remove(crate::config::chief_builtins::APP_ROUTE).is_some() && !remote_environment;
+    env.remove(crate::config::chief_builtins::cloud::OWNER_MODEL);
     // The Codex bridge runs the configured codex binary: `CODEX_PATH` of the
     // profile or its family (`defaults.codex.env`), as the ACP adapter does.
     // Decided on the profile's own program: a `CODEX_PATH` binary may be named anything (a fork,
@@ -730,6 +731,7 @@ fn build_harness_command(
     // And its own chat secrets, never another chat's (`chat_secrets.rs`). They stay in the
     // launch's env, not the thread's: a chat with secrets keys a shared server of its own, so
     // its MCP servers get them too and no other chat's process holds them (`codex_pool.rs`).
+    cmd.env_remove(crate::config::chief_builtins::cloud::OWNER_MODEL);
     let chief = (chief_route || compactor).then_some(profile);
     crate::chat_secrets::apply_checked(&mut cmd, session_id, chief)?;
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);

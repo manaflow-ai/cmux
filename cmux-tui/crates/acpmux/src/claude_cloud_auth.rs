@@ -436,6 +436,31 @@ const MANAGED_SETTINGS: &str = "etc/claude-code/managed-settings.json";
 /// helper. Claude applies them over every other source, `--settings` included, so team mode
 /// could not clear one. A file that exists but does not read counts (fail safe: own mode).
 fn managed_credential(path: &Path) -> bool {
+    provider_settings_at(path, false)
+}
+
+/// An app-issued model token may only reach that same app's endpoint.
+/// Managed settings outrank launch flags, including an injected auth
+/// header. Check both the main file and the managed JSON fragments.
+pub(crate) fn managed_model_override(root: &Path) -> bool {
+    ["etc/claude-code", "Library/Application Support/ClaudeCode"].into_iter().any(|base| {
+        let dir = root.join(base);
+        if provider_settings_at(&dir.join("managed-settings.json"), true) {
+            return true;
+        }
+        let entries = match std::fs::read_dir(dir.join("managed-settings.d")) {
+            Ok(entries) => entries,
+            Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
+        };
+        entries.into_iter().any(|entry| {
+            let Ok(entry) = entry else { return true };
+            let path = entry.path();
+            path.extension().is_some_and(|ext| ext == "json") && provider_settings_at(&path, true)
+        })
+    })
+}
+
+fn provider_settings_at(path: &Path, include_headers: bool) -> bool {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
@@ -454,7 +479,7 @@ fn managed_credential(path: &Path) -> bool {
     };
     let mut keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"]
         .into_iter()
-        .chain(TEAM_CLEARS.into_iter().filter(|k| *k != HEADERS));
+        .chain(TEAM_CLEARS.into_iter().filter(|k| include_headers || *k != HEADERS));
     let env = settings.get("env").and_then(Value::as_object);
     keys.any(|k| env.and_then(|e| e.get(k)).is_some_and(on))
         || HELPERS.iter().any(|h| settings.get(*h).is_some_and(on))

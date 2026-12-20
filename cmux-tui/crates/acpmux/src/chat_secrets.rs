@@ -280,8 +280,7 @@ pub(crate) fn apply_checked(
     let Some(session) = session else { return Ok(()) };
     let secrets = values(session);
     if let Some(profile) = chief
-        && profile.env.contains_key(crate::byo_endpoint::CMUX_HELPER_TTL_ENV)
-        && profile.env.contains_key(crate::byo_endpoint::OWN_ENDPOINT_KEY)
+        && profile.env.contains_key(crate::config::chief_builtins::cloud::OWNER_MODEL)
         && secrets.iter().any(|(k, _)| crate::config::chief_builtins::cloud::reserved_model_key(k))
     {
         anyhow::bail!(

@@ -98,8 +98,10 @@ pub(super) async fn prepare_chief_route(
     p: &mut HarnessProfile,
     profile: &HarnessProfile,
     discovered: bool,
+    root: &std::path::Path,
 ) -> Result<(), RpcError> {
     use crate::config::chief_builtins::{APP_ROUTE, COMPACTOR, cloud, compactor_route};
+    p.env.remove(cloud::OWNER_MODEL);
     let model = cloud::account_model(profile)
         || (discovered
             && meta.harness == crate::config::CMUX_MODELS_PROFILE
@@ -108,6 +110,12 @@ pub(super) async fn prepare_chief_route(
             && profile.env.contains_key(crate::byo_endpoint::OWN_ENDPOINT_KEY));
     if model && (p.env.contains_key(COMPACTOR) || p.env.contains_key(APP_ROUTE)) {
         cloud::check_model_route(&p.env).map_err(RpcError::invalid_params)?;
+        if crate::claude_cloud_auth::managed_model_override(root) {
+            return Err(RpcError::invalid_params(
+                "Chief cannot use the app's model credentials with managed Claude provider settings",
+            ));
+        }
+        p.env.insert(cloud::OWNER_MODEL.into(), "1".into());
     }
     if model && p.env.contains_key(COMPACTOR) {
         let mut launch = p.clone();

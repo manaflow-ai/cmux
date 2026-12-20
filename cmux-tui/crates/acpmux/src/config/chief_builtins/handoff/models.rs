@@ -17,7 +17,7 @@ static OWNER: OnceLock<Owner> = OnceLock::new();
 static BINDING: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
 
 pub(super) async fn discover(cfg: &mut Config, home: &Path, user: &Path) {
-    if crate::harness_fixture::active().is_some() || super::standalone().is_some() {
+    if crate::harness_fixture::active().is_some() {
         return;
     }
     if super::candidate(home, user).is_none() {
@@ -47,14 +47,29 @@ async fn identify() {
     if super::candidate(home, user).as_ref() != Some(&root) {
         return;
     }
-    let Some(path) = root.to_str() else { return };
-    let links = cmux_home_rules::chief_home::acpmux::links(path);
-    if super::restored().is_none()
-        && !super::super::app_launch(&root, &super::super::Context::current().pinned, &links)
-    {
-        return;
-    }
-    let control = links.control_link;
+    let control = if let Some(pins) = super::standalone() {
+        // check_owner verified these exact saved pins against the
+        // handoff. Never probe the ambient terminal or guess a socket.
+        let Some(control) = pins.get("CMUX_SOCKET_PATH").filter(|s| Path::new(s).is_absolute())
+        else {
+            return;
+        };
+        if !pins.contains_key("CMUX_CHIEF_OWNER_SOCKET")
+            || super::super::cloud::recorded_space(&root).is_err()
+        {
+            return;
+        }
+        control.clone()
+    } else {
+        let Some(path) = root.to_str() else { return };
+        let links = cmux_home_rules::chief_home::acpmux::links(path);
+        if super::restored().is_none()
+            && !super::super::app_launch(&root, &super::super::Context::current().pinned, &links)
+        {
+            return;
+        }
+        links.control_link
+    };
     let Ok(Some(backend)) =
         tokio::time::timeout(std::time::Duration::from_millis(350), backend_at(&control)).await
     else {

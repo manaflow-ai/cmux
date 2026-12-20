@@ -229,6 +229,11 @@ pub(crate) fn account_model(profile: &crate::config::HarnessProfile) -> bool {
         })
 }
 
+/// Internal launch marker, set only after the owner's issuer has
+/// replaced the generated helper. A custom endpoint may use the same
+/// Claude adapter and timeout without authorizing app credentials.
+pub(crate) const OWNER_MODEL: &str = "ACPMUX_CHIEF_OWNER_MODEL";
+
 fn competing_credential(key: &str) -> bool {
     matches!(key, crate::routes::NAME_KEY | "ANTHROPIC_API_KEY")
         || crate::claude_cloud_auth::TEAM_CLEARS.contains(&key)
@@ -276,12 +281,13 @@ pub(crate) async fn prepare_models(
     // Match Claude's team settings isolation while retaining the
     // app's credential helper. Project settings can contain an env
     // overlay as well as tool and sandbox restrictions.
-    let mut settings = serde_json::Value::Object(crate::claude_cloud_auth::team_settings_map(
+    let mut settings = crate::claude_cloud_auth::team_settings_map(
         settings.as_object(),
         &[("ANTHROPIC_BASE_URL".into(), base.clone()), ("ANTHROPIC_API_KEY".into(), String::new())],
         "",
-    ));
-    settings["apiKeyHelper"] = helper.into();
+    );
+    settings.insert("apiKeyHelper".into(), helper.into());
+    let settings = serde_json::Value::Object(settings);
     *launch.argv.get_mut(index).ok_or("missing cmux model settings")? =
         format!("{prefix}{settings}");
     let exclude = launch
