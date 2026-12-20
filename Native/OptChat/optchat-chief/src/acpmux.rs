@@ -16,6 +16,7 @@ use crate::rpc::{Notification, RpcClient, RpcError};
 
 mod models;
 mod profiles;
+pub use profiles::ProfileWatch;
 mod recovery;
 pub use models::ModelCatalog;
 pub use recovery::HistoryPass;
@@ -505,8 +506,8 @@ pub trait AgentPort: Send + Sync {
     }
     /// The profile already seen on this link, including watch updates
     /// waiting for the brain to return from a probe.
-    fn recovery_profile(&self, _id: &str) -> Result<Option<String>, String> {
-        Ok(None)
+    fn recovery_profile(&self, _id: &str) -> Result<ProfileWatch, String> {
+        Ok(ProfileWatch::default())
     }
     /// Like recovery_session, this is called on the brain thread.
     fn recovery_catalog(&self, _session: &str, _harness: &str) -> Result<Value, String> {
@@ -2314,7 +2315,7 @@ impl AgentPort for Acpmux {
         }
     }
 
-    fn recovery_profile(&self, id: &str) -> Result<Option<String>, String> {
+    fn recovery_profile(&self, id: &str) -> Result<ProfileWatch, String> {
         let guard = self
             .client
             .lock()
@@ -2323,7 +2324,7 @@ impl AgentPort for Acpmux {
             .as_ref()
             .filter(|l| !l.rpc.is_closed())
             .ok_or(READING)?;
-        Ok(link.profiles.get(id))
+        Ok(link.profiles.watch(id))
     }
 
     fn rearm_recovery_stop(&self, session: &str) {

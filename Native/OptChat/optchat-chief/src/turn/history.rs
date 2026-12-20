@@ -347,14 +347,14 @@ fn verify_saved_answer(
     missing: bool,
     revisions: &mut HashMap<String, (u64, String)>,
     log: &dyn Fn(&str),
-) -> Result<(), String> {
+) -> Result<Option<CheckedProfile>, String> {
     let key = crate::state::pi_failed_key(session);
     if !chat
         .state(&key)
         .map_err(|e| e.to_string())?
         .is_some_and(|body| body.starts_with("answer:"))
     {
-        return Ok(());
+        return Ok(None);
     }
     if !missing && let Some(summary) = agents.recovery_session(session)? {
         // A direct probe may already be on the replacement link while
@@ -367,23 +367,21 @@ fn verify_saved_answer(
     // Losing a journal or an info row does not admit an observed profile.
     let key = crate::state::pending_profile_key(session);
     let disk = chat.state(&key).map_err(|e| e.to_string())?;
-    let live = agents.recovery_profile(session)?;
+    let watch = agents.recovery_profile(session)?;
+    let live = watch.harness();
+    let checked = CheckedProfile {
+        watch,
+        admitted: live.clone(),
+    };
     if live.is_some() && disk != live {
         chat.put_state(&[(key.clone(), live.clone())])
             .map_err(|e| e.to_string())?;
     }
     let Some(profile) = live.as_ref().or(disk.as_ref()) else {
-        return Ok(());
+        return Ok(Some(checked));
     };
     let result = agents.recovery_catalog(session, profile);
-    let latest = agents.recovery_profile(session)?;
-    if latest != live {
-        if latest.is_some() {
-            chat.put_state(&[(key, latest)])
-                .map_err(|e| e.to_string())?;
-        }
-        return Err(crate::acpmux::READING.into());
-    }
+    checked.validate(chat, session)?;
     let catalog = result?;
     // Keep the observation until forget_fold commits delivery. A
     // partial retirement may require another pass before then.
@@ -394,9 +392,31 @@ fn verify_saved_answer(
         writes.push((crate::state::pi_failed_key(session), Some(notice)));
     }
     if writes.is_empty() {
-        return Ok(());
+        return Ok(Some(checked));
     }
-    chat.put_state(&writes).map_err(|e| e.to_string())
+    chat.put_state(&writes).map_err(|e| e.to_string())?;
+    Ok(None)
+}
+
+/// Hold the same watch until the last RPC needed for retirement has
+/// returned. A purge can remove the session row before the brain sees
+/// the notification that preceded the response.
+struct CheckedProfile {
+    watch: crate::acpmux::ProfileWatch,
+    admitted: Option<String>,
+}
+impl CheckedProfile {
+    fn validate(&self, chat: &OptChat, session: &str) -> Result<(), String> {
+        let latest = self.watch.harness();
+        if latest == self.admitted {
+            return Ok(());
+        }
+        if latest.is_some() {
+            chat.put_state(&[(crate::state::pending_profile_key(session), latest)])
+                .map_err(|e| e.to_string())?;
+        }
+        Err(crate::acpmux::READING.into())
+    }
 }
 
 fn recover(
@@ -420,7 +440,13 @@ fn recover(
         return Ok(Adoption::Running);
     }
     if !orphan.owner_stopped {
-        verify_saved_answer(agents, chat, &orphan.session, false, revisions, log)?;
+        let checked = verify_saved_answer(agents, chat, &orphan.session, false, revisions, log)?;
+        let recheck = || {
+            if let Some(profile) = &checked {
+                profile.validate(chat, &orphan.session)?;
+            }
+            Ok::<_, String>(())
+        };
         let moved = chat
             .state(&crate::state::moved_key(&orphan.session))
             .map_err(|e| e.to_string())?
@@ -443,6 +469,7 @@ fn recover(
                 return Ok(Adoption::Running);
             }
             if let Some(after) = check.background_after() {
+                recheck()?;
                 if observed == Some(SessionStatus::Closed) {
                     publish_saved(chat, &orphan.session, Some(revision))?;
                 }
@@ -458,6 +485,7 @@ fn recover(
             // is no foreground left to wait for. Keep the report cursor
             // until its own reader has consumed the durable brackets.
             if observed == Some(SessionStatus::Closed) {
+                recheck()?;
                 publish_saved(chat, &orphan.session, Some(revision))?;
                 return Ok(Adoption::Done(Some(Follow {
                     after,
@@ -483,6 +511,7 @@ fn recover(
             }
             // The brain saves the follower and removes the foreground
             // cursor together, before starting the first history read.
+            recheck()?;
             return Ok(Adoption::Done(Some(Follow {
                 after,
                 ordinary: false,
@@ -499,6 +528,7 @@ fn recover(
         // live host has been adopted and all events have arrived.
         let retained = match agents.retire_session(&orphan.session, revision) {
             Ok(Retirement::Closed) => {
+                recheck()?;
                 return finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None));
             }
             Ok(Retirement::Busy) => return Ok(Adoption::Running),
@@ -511,6 +541,7 @@ fn recover(
         if observed == Some(SessionStatus::Closed) {
             // The legacy daemon can still serve this journal after a
             // crash. Remove the cursor together with the orphan record.
+            recheck()?;
             publish_saved(chat, &orphan.session, Some(revision))?;
             return Ok(Adoption::Done(None));
         }
@@ -530,6 +561,7 @@ fn recover(
             }
             check
         };
+        recheck()?;
         if check.ended().is_some() {
             // The foreground is over. Retain the cursor with the
             // preview so cleanup on a later link cannot replay it.

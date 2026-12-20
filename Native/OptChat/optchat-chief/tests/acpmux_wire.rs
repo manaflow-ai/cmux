@@ -357,6 +357,33 @@ fn serve_with_history(
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32030,"message":"revision moved"}}),
                             );
                         }
+                        "_acpmux/info"
+                            if unknown.contains(&"changed-at-kill")
+                                || unknown.contains(&"changed-at-purge") =>
+                        {
+                            send(reply(
+                                json!({"sessionId":"s-1","name":"old","harness":"claude","status":"idle","stateSeq":1}),
+                            ));
+                        }
+                        "_acpmux/kill"
+                            if unknown.contains(&"changed-at-kill")
+                                || unknown.contains(&"changed-at-purge") =>
+                        {
+                            refused_catalog = true;
+                            send(
+                                json!({"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{
+                                    "sessionId":"s-1","session":{"sessionId":"s-1","name":"old","harness":"unknown-harness",
+                                    "status":"idle","stateSeq":6}
+                                }}),
+                            );
+                            if unknown.contains(&"changed-at-kill") {
+                                send(
+                                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32002,"message":"no session matches s-1"}}),
+                                );
+                            } else {
+                                send(reply(json!({})));
+                            }
+                        }
                         "initialize" if unknown.contains(&"guarded-close") => {
                             send(reply(
                                 json!({"_meta":{"acpmux":{"features":["stopIfIdle"]}}}),
@@ -3946,6 +3973,16 @@ fn a_pi_result_cannot_ignore_a_change_that_precedes_a_missing_probe() {
 #[test]
 fn a_pi_result_cannot_ignore_a_change_that_precedes_the_catalog_reply() {
     pending_on_wire(&["changed-during-lookup", "guarded-close"]);
+}
+
+#[test]
+fn a_pi_result_rechecks_the_profile_through_a_missing_session_at_retirement() {
+    pending_on_wire(&["changed-at-kill", "guarded-close"]);
+}
+
+#[test]
+fn a_pi_result_rechecks_the_profile_through_a_successful_retirement() {
+    pending_on_wire(&["changed-at-purge", "guarded-close"]);
 }
 
 fn pending_on_wire(scenario: &'static [&'static str]) {
