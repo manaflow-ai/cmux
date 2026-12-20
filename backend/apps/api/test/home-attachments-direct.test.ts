@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest"
 import type { Env } from "../src/env.ts"
-import { group, runInDurableObject, sha, signIn, testEnv, urlFor, worker, type Who } from "./home-attachments-support.ts"
+import { group, patternBytes, runInDurableObject, sha, signIn, testEnv, urlFor, worker, type Who } from "./home-attachments-support.ts"
 
 const MiB = 1024 * 1024
 /** A zone whose request limit (1 MB) is below the 32 MiB part: every part goes direct. */

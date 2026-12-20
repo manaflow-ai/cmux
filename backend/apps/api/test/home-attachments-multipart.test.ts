@@ -1,7 +1,7 @@
 /** Home attachments: multipart completion retries, part claims and conversation deletion. Helpers: home-attachments-support.ts, home-attachments-multipart-support.ts. */
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { group, runInDurableObject, sha, signIn, testEnv, type Who } from "./home-attachments-support.ts"
+import { group, patternBytes, runInDurableObject, sha, signIn, testEnv, type Who } from "./home-attachments-support.ts"
 import { completingWith, downloaded, gatedBody, multipart, ownerWith, type TestEnv } from "./home-attachments-multipart-support.ts"
 
 describe("Home attachments: multipart completion keeps a valid upload through transient failures", { timeout: 120_000 }, () => {
