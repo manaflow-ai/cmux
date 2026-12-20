@@ -116,6 +116,24 @@ public struct HomeLiveRunSnapshot: Hashable, Sendable {
 }
 
 public struct HomeLiveRunChange: Hashable, Sendable {
+    /// A short final step can close before the owner sends its first
+    /// delta. Its saved row still tells us if a post can follow.
+    public struct TalkRow: Hashable, Sendable {
+        public var id: String
+        public var place: UInt64?
+        public var revision: UInt64?
+        public var silent: Bool
+
+        public init(id: String, place: UInt64?, revision: UInt64?, text: String?) {
+            self.id = id
+            self.place = place
+            self.revision = revision
+            self.silent = text?.trimmingCharacters(in: .whitespacesAndNewlines) == "NO_REPLY"
+        }
+    }
+
+    public var talkRows: [TalkRow] = []
+
     public var conversation: ConversationID
     public var author: ParticipantID
     public var run: String

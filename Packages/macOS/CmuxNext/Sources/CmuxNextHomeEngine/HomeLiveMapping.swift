@@ -37,10 +37,16 @@ nonisolated struct HomeLiveMapping {
     }
 
     func event(_ changed: ConversationRunChanged) -> HomeLiveEvent {
-        .run(HomeLiveRunChange(conversation: ConversationID(changed.conversation), author: author(changed.run.author),
-                               run: changed.run.id, turn: changed.run.turn.map { IdempotencyKey($0) }, status: changed.run.status,
-                               agentRun: HomeAgentRunMapping.run(changed.summary, conversation: changed.conversation,
-                                                               steps: changed.steps ?? [], author: author)))
+        var change = HomeLiveRunChange(conversation: ConversationID(changed.conversation), author: author(changed.run.author),
+                                       run: changed.run.id, turn: changed.run.turn.map { IdempotencyKey($0) },
+                                       status: changed.run.status,
+                                       agentRun: HomeAgentRunMapping.run(changed.summary, conversation: changed.conversation,
+                                                                       steps: changed.steps ?? [], author: author))
+        change.talkRows = (changed.steps ?? []).compactMap { step in
+            guard step.kind == "talk" else { return nil }
+            return .init(id: step.id, place: step.seq, revision: step.rev, text: step.truncated == true ? nil : step.text)
+        }
+        return .run(change)
     }
 
     private static func date(_ ms: Double) -> Date { Date(timeIntervalSince1970: ms / 1000) }

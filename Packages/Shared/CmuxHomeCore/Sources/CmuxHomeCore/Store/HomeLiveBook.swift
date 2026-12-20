@@ -60,6 +60,22 @@ struct HomeLiveBook {
         var begun = 0
         /// The run ended `done`: its text waits for the reply.
         var awaitingReply = false
+        /// The terminal summary can have no steps. Remember only the
+        /// latest persisted talk's identity and silence marker, without
+        /// introducing a stream for a row that was never displayed.
+        var lastTalkRow: HomeLiveRunChange.TalkRow?
+        var newerTalkFrame = false
+
+        mutating func observe(_ row: HomeLiveRunChange.TalkRow) {
+            if let previous = lastTalkRow {
+                if let before = previous.place, let next = row.place, next < before { return }
+                if previous.id == row.id, let before = previous.revision, let next = row.revision,
+                   next <= before { return }
+            }
+            lastTalkRow = row
+            newerTalkFrame = false
+        }
+
         /// The newest thought's text, kept after its step ended (a thought's final frame drops the step):
         /// the run's progress narration until the next thought.
         var lastThought: String?
@@ -104,6 +120,8 @@ struct HomeLiveBook {
                 var run = Run(activity: entry.activity, touched: touch())
                 run.begun = old?.begun ?? begin()
                 run.done = old?.done ?? []
+                run.lastTalkRow = old?.lastTalkRow
+                run.newerTalkFrame = old?.newerTalkFrame ?? false
                 run.lastThought = entry.steps.last { !$0.isTalk }?.text ?? old?.lastThought
                 // Ended steps the owner freed, and steps seeded from rows, keep the text this client holds.
                 let listed = Set(entry.steps.map(\.step))
@@ -152,11 +170,17 @@ struct HomeLiveBook {
         case .run(let change):
             let key = Key(conversation: change.conversation, author: change.author, run: change.run)
             if let turn = change.turn { turns[key] = turn }
-            if change.status == "done", runs[key]?.awaitingReply == true { return .ignored }
+            guard !ended.contains(key) else { return .ignored }
+            if !change.talkRows.isEmpty {
+                var run = runs[key] ?? newRun()
+                for row in change.talkRows { run.observe(row) }
+                runs[key] = run
+            }
             if change.status == "done", var run = runs[key], run.hasTalk {
                 // Chief consumes this exact final reply without posting a message
                 // (optchat-chief, membership::is_no_reply). No hand-off will arrive.
-                if talk(in: run).last?.trimmingCharacters(in: .whitespacesAndNewlines) == "NO_REPLY" {
+                let saved = run.newerTalkFrame ? nil : run.lastTalkRow?.silent
+                if saved ?? (talk(in: run).last?.trimmingCharacters(in: .whitespacesAndNewlines) == "NO_REPLY") {
                     return end(key) ? .changed : .ignored
                 }
                 // The line keeps its row until the reply took the bubble's place (the view closes it after).
@@ -201,6 +225,10 @@ struct HomeLiveBook {
         } else {
             // Joined mid-step: the snapshot has the text before this frame.
             return .resync
+        }
+        if delta.isTalk, let row = run.lastTalkRow,
+           (run.steps[delta.step]?.place ?? .max) >= (row.place ?? 0) {
+            run.newerTalkFrame = true
         }
         if !delta.isTalk, let text = run.steps[delta.step]?.text { run.lastThought = text }
         if delta.isFinal {

@@ -66,6 +66,51 @@ import Testing
         #expect(store.liveRun(in: conv)?.text == text)
     }
 
+    @Test func aRowOnlyFinalAnswerControlsWhetherAPostIsExpected() {
+        for ordinary in [false, true] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            activity(store, "Writing the reply")
+            let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "progress",
+                                      isTalk: true, seq: 0, text: "Checking the result.", isFinal: true)
+            store.handle(.live(.delta(delta)))
+            var update = HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "running")
+            update.talkRows = [.init(id: "final", place: 4, revision: 7, text: "NO_REPLY")]
+            store.handle(.live(.run(update)))
+            if ordinary {
+                update.talkRows = [.init(id: "final", place: 4, revision: 8, text: "NO_REPLY is the token.")]
+                store.handle(.live(.run(update)))
+                update.talkRows = [.init(id: "final", place: 4, revision: 7, text: "NO_REPLY")]
+                store.handle(.live(.run(update)))
+            }
+            update.talkRows = [.init(id: "progress", place: 1, revision: 1, text: "Checking the result.")]
+            store.handle(.live(.run(update)))
+            #expect(store.liveRun(in: conv)?.text == "Checking the result.")
+            update.talkRows = []
+            update.status = "done"
+            store.handle(.live(.run(update)))
+            #expect((store.liveRun(in: conv) != nil) == ordinary)
+        }
+    }
+
+    @Test func aLaterStreamCanReplaceASavedTalkInEitherDirection() {
+        for silent in [false, true] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            activity(store, "Writing the reply")
+            var update = HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "running")
+            update.talkRows = [.init(id: "old", place: 1, revision: 1, text: silent ? "Progress" : "NO_REPLY")]
+            store.handle(.live(.run(update)))
+            let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "answer",
+                                      isTalk: true, seq: 0, text: silent ? "NO_REPLY" : "The result.", isFinal: true)
+            store.handle(.live(.delta(delta)))
+            update.status = "done"
+            update.talkRows = []
+            store.handle(.live(.run(update)))
+            #expect((store.liveRun(in: conv) == nil) == silent)
+        }
+    }
+
     @Test func modelLinesAreNotTools() {
         for line in HomeLiveActivity.modelLines {
             #expect(!HomeLiveActivity(line: line, since: .distantPast).isTool)
