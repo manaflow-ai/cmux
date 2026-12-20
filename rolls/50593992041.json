@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50593992041",
+  "recorded_at": "2026-12-20T07:08:53Z",
+  "reason": "cmux-tui 083a3b92eaaf changes the image's cmux-tui (pinned 4c6c8901b792)",
+  "dry_run": false,
+  "cmux_tui": "083a3b92eaafc1b641f87a926ee72f37443c4e92",
+  "fixes": [
+    {
+      "sha": "083a3b92eaafc1b641f87a926ee72f37443c4e92",
+      "mergedAt": "2026-12-19T22:45:38-08:00",
+      "subject": "Keep agent inbox reports out of the Chief owner channel (#87189)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T07:08:53Z",
+    "snapshot_id": "sh-b21ccd3b164942c9836e73f1b0a0c243",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50593992041): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3df4ee77eeb75ca4e68512d03bb8cccc4b6e5efa",
+    "image": "cloud-native-auto-083a3b92-50593992041-1",
+    "revision": "ci-50593992041-1",
+    "at": "2026-12-20T07:08:53Z"
+  },
+  "rolled_back": false
+}
