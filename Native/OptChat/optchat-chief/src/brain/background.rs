@@ -64,6 +64,10 @@ pub struct Reports {
     /// dequeue. After another start even a report needs a named origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     queued_through: Option<u64>,
+    /// A queue removal can race the final read. Stop learning at
+    /// withdrawal, a second caller, or the end of this catch-up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) queued_scan: Option<String>,
     #[serde(default)]
     agent_tasks: crate::fold::AgentTasks,
     pub(super) after: u64,
@@ -170,6 +174,33 @@ impl Reports {
         self.queued_through = Some(through);
     }
 
+    fn observe_foreground(&mut self, event: &AcpmuxEvent) {
+        let had_start = self.scope.root.is_some();
+        let changed = self.scope.observe(event);
+        let Some(prompt) = self.queued_scan.as_deref() else {
+            return;
+        };
+        if (changed && had_start)
+            || (event.dir == "mux"
+                && matches!(
+                    event.kind.as_str(),
+                    "queue_removed"
+                        | "prompt_refused"
+                        | "queue_declined"
+                        | "turn_started"
+                        | "turn_result"
+                )
+                && event.msg.get("promptId").and_then(Value::as_str) == Some(prompt))
+        {
+            self.queued_scan = None;
+            return;
+        }
+        if let Some(id) = TurnFold::predecessor_tool(event) {
+            self.owned_tools.insert(id.to_owned());
+            self.queued_through = Some(event.seq);
+        }
+    }
+
     fn queued_recipient(&self) -> Option<u64> {
         self.queued_through
             .filter(|at| self.scope.root.is_none_or(|seq| seq <= *at))
@@ -193,7 +224,7 @@ impl Reports {
 
     fn agent(&mut self, event: &AcpmuxEvent) {
         if let Some((tool, seq)) = self.agent_tasks.moved(event) {
-            if self.foreign_turn() && !self.known_tool(&tool, seq) {
+            if self.foreign_at(seq) && !self.known_tool(&tool, seq) {
                 return;
             }
             if let Some(task) = event
@@ -221,7 +252,7 @@ impl Reports {
         let Some(tool) = p["toolCallId"].as_str().filter(|v| !v.is_empty()) else {
             return;
         };
-        if self.foreign_turn() && !self.known_tool(tool, event.seq) {
+        if self.foreign_at(event.seq) && !self.known_tool(tool, event.seq) {
             return;
         }
         if let Some(task) = p["taskId"].as_str().filter(|v| !v.is_empty()) {
@@ -332,6 +363,16 @@ impl Reports {
         })
     }
 
+    /// When a rewind begins at a moved tool its foreground start can
+    /// be outside the page. The two persisted boundaries still exclude
+    /// that entire interval from the original caller's authority.
+    fn foreign_at(&self, seq: u64) -> bool {
+        self.foreign_turn()
+            || self.earlier.as_ref().is_some_and(|old| {
+                seq < old.admitted_at && seq > old.predecessor_through.unwrap_or_default()
+            })
+    }
+
     fn known_tool(&self, id: &str, seq: u64) -> bool {
         self.earlier
             .as_ref()
@@ -354,7 +395,7 @@ impl Reports {
             ReportSource::Tool(tool) => !self.known_tool(tool, seq),
             ReportSource::Unbound => true,
             ReportSource::Unspecified => {
-                self.foreign_turn()
+                self.foreign_at(seq)
                     && ((notified.is_empty() && self.queued_recipient().is_none())
                         || notified.iter().any(|id| !self.known_tool(id, seq)))
             }
@@ -595,7 +636,7 @@ impl Brain {
                     }
                     old.tools.contains(tool)
                 } else if old.tools.is_empty()
-                    && !r.foreign_turn()
+                    && !r.foreign_at(start)
                     && (r.live_contiguous == Some(start)
                         || (start == r.after.saturating_add(1) && !r.unbound_notification))
                 {
@@ -1064,7 +1105,7 @@ impl Brain {
                     .as_ref()
                     .is_some_and(|o| event.seq > o.predecessor_through.unwrap_or_default())
             {
-                r.scope.observe(event);
+                r.observe_foreground(event);
             }
             if event.dir == "mux"
                 && matches!(
@@ -1073,7 +1114,7 @@ impl Brain {
                 )
                 && let Some(r) = current.as_ref()
                 && started.as_ref().map_or_else(
-                    || r.foreign_turn(),
+                    || r.foreign_at(event.seq),
                     |report| r.foreign_report(report.seq, &report.source, &report.notified),
                 )
             {
@@ -1096,7 +1137,7 @@ impl Brain {
                     .as_ref()
                     .is_none_or(|old| event.seq > old.predecessor_through.unwrap_or_default())
                 {
-                    r.scope.observe(event);
+                    r.observe_foreground(event);
                 }
                 r.agent(event);
                 match (event.dir.as_str(), event.kind.as_str()) {
@@ -1264,6 +1305,9 @@ impl Brain {
         let Some(mut current) = current else { return };
         // A reply to an approval and the journaled decision are two
         // different receipts. Wait for the latter before retirement.
+        if caught_up && started.is_none() {
+            current.queued_scan = None;
+        }
         if caught_up && started.is_none() && fold.asks_after().is_some() {
             current.retry();
         }
@@ -1559,6 +1603,7 @@ fn a_pair_of_pending_finals_keep_both_turn_keys() {
     let mut b = super::reply_entry("home".into(), "turn:optchat:second", "Second result");
     for post in [&mut a, &mut b] {
         post.coverage = Some(crate::state::PostCoverage {
+            recovered_turn: None,
             progress_turn: None,
             final_session: None,
             seen: Vec::new(),

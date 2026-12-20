@@ -1349,6 +1349,10 @@ pub struct PostCoverage {
     /// completions when a queued tool post finally succeeds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_session: Option<String>,
+    /// Sealed Pi answers have their own retry key. Match only the
+    /// exact turn that issued the pending tool, never a later session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovered_turn: Option<String>,
     pub seen: Vec<String>,
 }
 

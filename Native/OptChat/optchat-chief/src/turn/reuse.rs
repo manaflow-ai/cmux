@@ -18,7 +18,7 @@ impl Reuse {
         &self,
         after: u64,
         completed: Option<Vec<AcpmuxEvent>>,
-        queued: Option<(u64, std::collections::BTreeSet<String>)>,
+        queued: Option<(u64, std::collections::BTreeSet<String>, String)>,
     ) {
         let _ = self.reports.send(Input::BetweenPrompts {
             queued,
@@ -242,43 +242,4 @@ pub(super) fn before_start(
         gap.observe(event);
     }
     true
-}
-
-/// A successful withdrawal may race the last process update (or a
-/// hard Stop may have skipped the foreground scan entirely). Capture
-/// only the predecessor before transferring to the report reader.
-/// Keep single-page delays within the ordinary control budget.
-pub(super) fn predecessor_tools(
-    agents: &dyn AgentPort,
-    session: &str,
-    after: u64,
-    prompt: &str,
-    fold: &TurnFold,
-) -> Option<(u64, std::collections::BTreeSet<String>)> {
-    let mut past = fold.predecessor_tail();
-    let after = after.max(past.earlier_through);
-    if !fold.earlier_caller_changed() {
-        let _ = agents.visit_event_pages(
-            session,
-            after,
-            Some(std::time::Instant::now() + std::time::Duration::from_secs(1)),
-            &|| true,
-            &mut |page| {
-                for e in page.iter().filter(|e| e.valid && e.seq > after) {
-                    if past.admitted_at.is_some() {
-                        break;
-                    }
-                    if e.dir == "mux"
-                        && e.kind == "turn_started"
-                        && e.msg.get("promptId").and_then(|v| v.as_str()) == Some(prompt)
-                    {
-                        past.admitted_at = Some(e.seq);
-                        break;
-                    }
-                    past.observe_earlier_process(e);
-                }
-            },
-        );
-    }
-    (!past.earlier_tools.is_empty()).then_some((past.earlier_through, past.earlier_tools))
 }

@@ -814,7 +814,19 @@ fn a_gap_process_stop_before_restart_keeps_the_running_build() {
 }
 
 fn stop_queued_with_build(restarting: bool, build: bool) {
+    stop_queued_history(restarting, build, false);
+}
+
+#[test]
+fn a_gap_process_stop_before_replay_survives_unavailable_tail() {
+    stop_queued_history(false, true, true);
+}
+
+fn stop_queued_history(restarting: bool, build: bool, fail_read: bool) {
     let mut h = queued_reuse();
+    if fail_read {
+        h.agents.inner.lock().unwrap().events_error = Some("journal link dropped".into());
+    }
     if build {
         h.agents
             .append_events("s1", vec![process_from("background", "running")]);
@@ -828,6 +840,23 @@ fn stop_queued_with_build(restarting: bool, build: bool) {
     if restarting {
         h.agents.hold(false);
         h = restart(h);
+    }
+    if fail_read {
+        loop {
+            let input = h.rx.recv_timeout(WAIT).unwrap();
+            if matches!(
+                &input,
+                Input::BetweenPrompts {
+                    completed: None,
+                    ..
+                }
+            ) {
+                h.agents.inner.lock().unwrap().events_error = None;
+                h.brain.step(input);
+                break;
+            }
+            h.brain.step(input);
+        }
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     while std::time::Instant::now() < deadline {
@@ -1171,7 +1200,7 @@ fn earlier_tasks(restart: bool, extra: Option<Value>) -> Harness {
 }
 
 fn earlier_tasks_and_report(restart: bool, extra: Option<Value>, report: Option<Value>) -> Harness {
-    gap_tasks(restart, extra, report, Vec::new())
+    gap_tasks(restart, extra, report, Vec::new(), true)
 }
 
 fn gap_tasks(
@@ -1179,6 +1208,7 @@ fn gap_tasks(
     extra: Option<Value>,
     report: Option<Value>,
     between: Vec<Value>,
+    build: bool,
 ) -> Harness {
     let mut h = queued_reuse();
     let mut new_process = process_from("background", "running");
@@ -1191,7 +1221,7 @@ fn gap_tasks(
     let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
     h.agents.append_events("s1",vec![
         update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Other progress 267."}})),
-        process_from("background","running"),
+        if build {process_from("background","running")}else{serde_json::json!({"dir":"mux","kind":"notice","msg":{}})},
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
     ]);
     if !between.is_empty() {
@@ -2767,6 +2797,15 @@ fn a_gap_process_foreign_report_during_admission_is_never_ours_after_restart() {
     foreign_report_at_admission(true);
 }
 fn foreign_report_at_admission(restart: bool) {
+    foreign_report_gap(restart, true);
+}
+
+#[test]
+fn a_gap_process_foreign_report_during_admission_when_the_cursor_missed_its_start() {
+    foreign_report_gap(false, false);
+}
+
+fn foreign_report_gap(restart: bool, build: bool) {
     use serde_json::json;
     let mut other = process_from("background", "running");
     other["msg"]["process"]["toolCallId"] = json!("third");
@@ -2780,13 +2819,18 @@ fn foreign_report_at_admission(restart: bool) {
             json!({"dir":"mux","kind":"turn_started","msg":{"turnId":"later","promptId":"unrelated"}}),
             other,
             json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"later","stopReason":"end_turn"}}),
-            json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"third"}}}),
+            if build {
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"third"}}})
+            } else {
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"scheduled"}})
+            },
             update(
                 "agent_message_chunk",
                 json!({"content":{"type":"text","text":"Third party report 307."}}),
             ),
             json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","reason":"result","quiet":false}}),
         ],
+        build,
     );
     h.settle_posts();
     assert_eq!(
@@ -2829,5 +2873,9 @@ fn foreign_report_at_admission(restart: bool) {
     } else {
         assert_eq!(posted(&h, "New answer 267."), 1);
     }
-    check_report_cause(&mut h, "one", "two", Some("build"));
+    if build {
+        check_report_cause(&mut h, "one", "two", Some("build"));
+    } else {
+        check_report_cause(&mut h, "two", "one", Some("fresh"));
+    }
 }

@@ -282,7 +282,12 @@ impl Brain {
         // key that may already be at the owner.
         let Some(entry) = self.state.outbox.iter_mut().find(|e| {
             !e.attempted
-                && e.idempotency_key == source
+                && (e.idempotency_key == source
+                    || (crate::pacing::pi_result(&e.idempotency_key)
+                        && e.coverage
+                            .as_ref()
+                            .and_then(|c| c.recovered_turn.as_deref())
+                            == Some(source)))
                 && e.conversation == conversation
                 && e.reopened.is_empty()
                 && e.pending_media.is_empty()
@@ -308,9 +313,19 @@ impl Brain {
         if *answers == post.seen
             && matches!(parts.as_slice(),[Part::Text{text:body,..}] if text==body)
         {
+            // A refused receipt must retry as Done too. Preserve the
+            // source key and the exact message and session identities.
+            for row in &mut self.state.awaiting {
+                if answers.contains(&row.id)
+                    && row.notice_key.as_ref() == Some(&entry.idempotency_key)
+                    && row.final_notice.as_ref() == Some(text)
+                {
+                    row.notice_done_session = Some(session.clone());
+                }
+            }
             let mut receipt = super::turns::done_entry(
                 conversation.to_owned(),
-                source,
+                &entry.idempotency_key,
                 answers.clone(),
                 answers_pending.clone(),
                 session.clone(),
@@ -361,6 +376,7 @@ impl Brain {
             _ => Vec::new(),
         };
         entry.coverage = Some(crate::state::PostCoverage {
+            recovered_turn: None,
             progress_turn: Some(turn.key.clone()),
             final_session: None,
             seen,
@@ -406,6 +422,7 @@ impl Brain {
             .map(|a| a.id.clone())
             .collect();
         entry.coverage = Some(crate::state::PostCoverage {
+            recovered_turn: None,
             progress_turn: None,
             final_session,
             seen,

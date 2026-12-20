@@ -201,7 +201,7 @@ pub enum Input {
     /// A kept session ran on its own before the new prompt. Only a
     /// closed bracket may be delivered without an independent follower.
     BetweenPrompts {
-        queued: Option<(u64, std::collections::BTreeSet<String>)>,
+        queued: Option<(u64, std::collections::BTreeSet<String>, String)>,
         session: String,
         after: u64,
         conversation: Option<String>,
@@ -2347,8 +2347,9 @@ impl Brain {
                         .map(MovedReports::from_saved)
                         .unwrap_or_else(|| MovedReports::new(after, conversation));
                     reports.drain_idle = true;
-                    if let Some((through, tools)) = queued {
+                    if let Some((through, tools, prompt)) = queued {
                         reports.pre_admission(through, tools);
+                        reports.queued_scan = Some(prompt);
                     }
                     let cursor = reports.after;
                     self.state.moved_reports.insert(session.clone(), reports);

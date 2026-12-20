@@ -520,18 +520,6 @@ impl TurnFold {
         self.earlier_scope.root != self.earlier_start
     }
 
-    /// Continue an interrupted queue read without refetching all of
-    /// the preceding prompt or borrowing its partial reply.
-    pub(crate) fn predecessor_tail(&self) -> Self {
-        Self {
-            earlier_scope: self.earlier_scope.clone(),
-            earlier_start: self.earlier_start,
-            earlier_tools: self.earlier_tools.clone(),
-            earlier_through: self.earlier_through,
-            ..Self::after(self.earlier_through)
-        }
-    }
-
     pub(crate) fn observe_earlier_process(&mut self, event: &AcpmuxEvent) {
         // A prompt can wait through more than one other caller.
         // Only its original predecessor keeps the old recipient.
@@ -543,6 +531,12 @@ impl TurnFold {
             return;
         }
         self.earlier_through = event.seq;
+        if let Some(id) = Self::predecessor_tool(event) {
+            self.earlier_tools.insert(id.to_owned());
+        }
+    }
+
+    pub(crate) fn predecessor_tool(event: &AcpmuxEvent) -> Option<&str> {
         let tool = match (event.dir.as_str(), event.kind.as_str()) {
             ("mux", "process_update") => event
                 .msg
@@ -558,9 +552,7 @@ impl TurnFold {
             }
             _ => None,
         };
-        if let Some(id) = tool.and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            self.earlier_tools.insert(id.to_owned());
-        }
+        tool.and_then(Value::as_str).filter(|s| !s.is_empty())
     }
 
     pub(crate) fn observe_before_start(&mut self, event: &AcpmuxEvent) {

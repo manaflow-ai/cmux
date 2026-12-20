@@ -195,7 +195,17 @@ impl Brain {
                 session.to_owned(),
             )
         } else {
-            super::answer_entry(conversation, &result_key, notice, answers, pending)
+            let mut entry =
+                super::answer_entry(conversation, &result_key, notice, answers, pending);
+            if sealed && !source.is_empty() {
+                entry.coverage = Some(crate::state::PostCoverage {
+                    recovered_turn: Some(source),
+                    progress_turn: None,
+                    final_session: Some(session.to_owned()),
+                    seen: Vec::new(),
+                });
+            }
+            entry
         };
         self.state.outbox.push(entry);
         true

@@ -982,8 +982,14 @@ pub fn run_with_drafts(
     };
     let hand_off_queued = |fold: &TurnFold| {
         if let Some(reader) = reused {
-            let known = reuse::predecessor_tools(agents, &session, after, &start.prompt_id, fold);
-            reader.transfer(after, None, known);
+            // The follower already reads the tail. Let its durable
+            // cursor finish discovery, even across an outage at Stop.
+            let known = (
+                fold.earlier_through,
+                fold.earlier_tools.clone(),
+                start.prompt_id.clone(),
+            );
+            reader.transfer(after, None, Some(known));
         } else {
             abandon_unstarted();
         }

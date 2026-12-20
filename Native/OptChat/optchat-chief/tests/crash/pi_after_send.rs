@@ -224,9 +224,15 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
                 op["reply_to"] = json!({"message_id":"msg_1","part_index":0});
                 op["thread_root"] = json!("msg_1");
             }
+            let coverage = if route == "threaded_echo" {
+                op["parts"][0]["text"] = json!("Published ticket 216");
+                json!({"seen":["msg_1"],"progress_turn":state.turn.as_ref().unwrap().key})
+            } else {
+                serde_json::Value::Null
+            };
             state.outbox.push(
                 serde_json::from_value(json!({
-                    "conversation":state.conversation, "idempotency_key":id,"op":op,"reopened":reopened
+                    "conversation":state.conversation, "idempotency_key":id,"op":op,"reopened":reopened,"coverage":coverage
                 }))
                 .unwrap(),
             );
@@ -678,4 +684,14 @@ fn a_tool_echo_after_recovering_a_completed_pi_tool_stays_single() {
     let h = pi_post_send(true, "tool_echo");
     let owner = h.owner.lock().unwrap();
     assert!(owner.sends().is_empty(), "{:?}", owner.sends());
+}
+
+#[test]
+fn a_tool_echo_after_recovering_a_queued_pi_tool_stays_single() {
+    let h = pi_post_send(true, "threaded_echo");
+    let owner = h.owner.lock().unwrap();
+    let sends = owner.sends();
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    assert!(sends[0].0.starts_with("send-"));
+    assert_eq!(sends[0].1, "Published ticket 216");
 }
