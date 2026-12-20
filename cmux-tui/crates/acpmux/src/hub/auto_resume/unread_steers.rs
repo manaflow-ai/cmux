@@ -37,6 +37,7 @@ impl Hub {
     pub(super) fn unread_steers(&self, session: &Session, turn_id: &str) -> Vec<String> {
         let mut settled = std::collections::HashSet::<String>::new();
         let mut stopped = std::collections::HashSet::new();
+        let mut settled_seqs = std::collections::HashSet::new();
         let mut unread: Vec<(String, String)> = Vec::new();
         let _ = self.store.scan_back(
             &session.id,
@@ -55,14 +56,24 @@ impl Hub {
                     }
                     // A returned steer is now a separate prompt. The
                     // queue owns its delivery and any later withdrawal.
-                    "queued" | "queue_removed" | "prompt_refused" if e.dir == "mux" => {
+                    "queued" | "queue_removed" | "steer_returned" if e.dir == "mux" => {
                         settled.extend(prompt_id);
                     }
-                    "steer_read" | "steer_withdrawn" | "steer_returned" => {
-                        settled.extend(prompt_id);
+                    // A queue wrapper can fail after admitting its steer.
+                    // Its refusal names the same prompt but a different turn.
+                    "steer_read" | "steer_withdrawn" | "prompt_refused" if e.dir == "mux" => {
+                        let target = field("steerTurnId").or_else(|| field("turnId"));
+                        if let Some(seq) = e.msg.get("steerSeq").and_then(Value::as_u64) {
+                            settled_seqs.insert(seq);
+                        } else if target == Some(turn_id)
+                            || (target.is_none() && e.kind != "prompt_refused")
+                        {
+                            settled.extend(prompt_id);
+                        }
                     }
                     "user_message"
                         if e.msg.get("steer").and_then(Value::as_bool) == Some(true)
+                            && !settled_seqs.contains(&e.seq)
                             && e.msg.get("hiddenContext").is_none()
                             && field("turnId") == Some(turn_id) =>
                     {

@@ -490,6 +490,7 @@ impl Hub {
         // (`phone_sender.rs`), else the Mac app, as an adopted turn is; and when that was logged.
         let (mut phone, mut phone_at) = (Value::Null, 0);
         let mut pending_input = Vec::new();
+        let mut receipts = crate::hub::transcript::SteerHistory::default();
         let mut settled_at = std::collections::HashMap::new();
         let mut retracted = std::collections::HashSet::new();
         let mut returned = std::collections::HashSet::new();
@@ -504,8 +505,7 @@ impl Hub {
         let mut trigger = false;
         // A carried turn's input is the steers it carried (`carried_turn.rs`), logged in the
         // turns before it: the steers since the last turn that was not carried, by prompt id.
-        let mut steered: std::collections::HashMap<String, (Option<String>, Vec<Value>)> =
-            Default::default();
+        let mut steered = std::collections::HashMap::new();
         let mut carried_ids: Vec<String> = Vec::new();
         let mut control_ended = false;
         let mut floor_cancelled = false;
@@ -537,15 +537,16 @@ impl Hub {
                     | "turn_stop_requested"
                     | "prompt_stop_requested"
                     | "steer_withdrawn"
+                    | "prompt_refused"
                     | "steer_returned"
                     | "auto_resume_scheduled"
-            ) || (started
-                && matches!(kind, "queued" | "queue_removed" | "prompt_refused"))
+            ) || (started && matches!(kind, "queued" | "queue_removed"))
                 || (head.dir == "out" && crate::hub::stop_cause::is_session_cancel(kind));
             if !needs_record {
                 return true;
             }
             let Some(e) = head.record() else { return true };
+            receipts.record(&e, false);
             let is_turn = e.msg.get("turnId").and_then(Value::as_str) == Some(turn_id);
             let field = |k: &str| e.msg.get(k).and_then(Value::as_str).map(str::to_owned);
             // Missing inputs cannot be reconstructed from the visible
@@ -595,19 +596,17 @@ impl Hub {
                     if let Some(id) = field("promptId") {
                         let named = e.msg.get("images").and_then(Value::as_array);
                         let text = field("text").filter(|t| !t.trim().is_empty());
-                        steered.insert(id, (text, named.cloned().unwrap_or_default()));
+                        steered.insert(id, (e.seq, text, named.cloned().unwrap_or_default()));
                     }
                 }
-                "prompt_stop_requested" | "steer_withdrawn" if e.dir == "mux" => {
+                "prompt_stop_requested" if e.dir == "mux" => {
                     if let Some(id) = field("promptId") {
                         retracted.insert(split_attempt(&id).0.to_owned());
                     }
                 }
                 // A correction that went back into the queue must not
                 // also run in the continuation, even if removed later.
-                "queued" | "queue_removed" | "steer_returned" | "prompt_refused"
-                    if started && e.dir == "mux" =>
-                {
+                "queued" | "queue_removed" | "steer_returned" if started && e.dir == "mux" => {
                     if let Some(id) = field("promptId")
                         && prompt_id.as_ref() != Some(&id)
                     {
@@ -678,13 +677,20 @@ impl Hub {
         if prompt_id.as_deref().is_some_and(withdrawn) {
             return None;
         }
-        carried_ids.retain(|id| !withdrawn(id) && !returned.contains(id));
+        let was_carried = !carried_ids.is_empty();
+        carried_ids.retain(|id| {
+            !withdrawn(id)
+                && !returned.contains(id)
+                && steered.get(id).is_none_or(|(seq, _, _)| !receipts.discarded(*seq))
+        });
         for (seq, id, text, named) in pending_input {
-            if id.as_deref().is_some_and(|id| {
-                settled_at.get(id).is_some_and(|last| *last > seq)
-                    || withdrawn(id)
-                    || (prompt_id.as_deref() != Some(id) && returned.contains(id))
-            }) {
+            if receipts.discarded(seq)
+                || id.as_deref().is_some_and(|id| {
+                    settled_at.get(id).is_some_and(|last| *last > seq)
+                        || withdrawn(id)
+                        || (prompt_id.as_deref() != Some(id) && returned.contains(id))
+                })
+            {
                 continue;
             }
             let shown = named.len();
@@ -705,7 +711,7 @@ impl Hub {
         let mut carried_prompts = Vec::new();
         let mut carried_images = Vec::new();
         for id in &carried_ids {
-            if let Some((text, named)) = steered.remove(id) {
+            if let Some((_, text, named)) = steered.remove(id) {
                 let shown = named.len();
                 carried_images.extend(named);
                 carried_prompts.extend(text.or_else(|| {
@@ -717,7 +723,7 @@ impl Hub {
         let prompts = carried_prompts;
         carried_images.append(&mut images);
         let images = carried_images;
-        if stopped {
+        if stopped || (was_carried && prompts.is_empty() && images.is_empty()) {
             return None;
         }
         let prompt_id = prompt_id.filter(|p| !p.is_empty())?;

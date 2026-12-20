@@ -768,7 +768,7 @@ impl Hub {
                             )
                         })
                     {
-                        let msg = json!({"promptId": prompt_id, "turnId": turn_id});
+                        let msg = json!({"promptId": prompt_id, "turnId": turn_id, "steerSeq": steer_seq});
                         self.append(session, "mux", "steer_withdrawn", msg);
                     }
                     if waits {
@@ -812,7 +812,7 @@ impl Hub {
             }
             // Taken back before the agent read it: the log says so, and the steer ends there.
             Err(e) if e.message.starts_with(crate::claude_stdio::STEER_WITHDRAWN) => {
-                let msg = json!({"promptId": prompt_id, "turnId": turn_id});
+                let msg = json!({"promptId": prompt_id, "turnId": turn_id, "steerSeq": steer_seq});
                 self.append(session, "mux", "steer_withdrawn", msg);
                 json!({"stopReason": "withdrawn"})
             }
@@ -824,7 +824,7 @@ impl Hub {
         // with nothing to show why (Leo, 2026-11-06: "I can't ... cancel and edit these
         // messages").
         if r.get("stopReason").and_then(Value::as_str) == Some("steered") {
-            let msg = json!({"promptId": prompt_id, "turnId": turn_id});
+            let msg = json!({"promptId": prompt_id, "turnId": turn_id, "steerSeq": steer_seq});
             self.append(session, "mux", "steer_read", msg);
         }
         merge_mux_meta(&mut r, json!({"promptId": prompt_id, "turnId": turn_id, "steer": true}));

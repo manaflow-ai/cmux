@@ -12,6 +12,50 @@ const KINDS: &[&str] = &["user_message", "agent_message_chunk", "compaction_summ
 /// holds only in part (#50094).
 pub(super) const REPLAY_CHARS: usize = 200_000;
 
+/// A receipt settles the echo that preceded it, never a later
+/// admission of the same prompt. Old logs only name the prompt and turn.
+#[derive(Default)]
+pub(super) struct SteerHistory {
+    latest: std::collections::HashMap<String, (u64, Option<String>)>,
+    discarded: std::collections::HashSet<u64>,
+}
+
+impl SteerHistory {
+    pub(super) fn record(&mut self, e: &EventRecord, stopped: bool) {
+        if e.dir != "mux" {
+            return;
+        }
+        let field = |key: &str| e.msg.get(key).and_then(Value::as_str);
+        let Some(id) = field("promptId") else { return };
+        let turn = field("steerTurnId").or_else(|| field("turnId"));
+        if e.kind == "user_message" && e.msg.get("steer") == Some(&Value::Bool(true)) {
+            self.latest.insert(id.to_owned(), (e.seq, turn.map(str::to_owned)));
+            if stopped {
+                self.discarded.insert(e.seq);
+            }
+        } else if matches!(e.kind.as_str(), "steer_read" | "steer_withdrawn" | "prompt_refused") {
+            let seq = e.msg.get("steerSeq").and_then(Value::as_u64).or_else(|| {
+                let (seq, prior_turn) = self.latest.get(id)?;
+                (turn.is_some() && turn == prior_turn.as_deref()
+                    || turn.is_none() && e.kind != "prompt_refused")
+                    .then_some(*seq)
+            });
+            if let Some(seq) = seq.filter(|seq| *seq < e.seq) {
+                if e.kind == "steer_read" {
+                    // A Stop cannot take back words already read.
+                    self.discarded.remove(&seq);
+                } else {
+                    self.discarded.insert(seq);
+                }
+            }
+        }
+    }
+
+    pub(super) fn discarded(&self, seq: u64) -> bool {
+        self.discarded.contains(&seq)
+    }
+}
+
 impl Hub {
     // Refusals are indexed, including in old logs. Collect just the
     // rejected echo sequences before reducing text: the id can be used
@@ -22,23 +66,49 @@ impl Hub {
         id: &str,
         after: u64,
     ) -> anyhow::Result<std::collections::HashSet<u64>> {
-        let mut skipped = std::collections::HashSet::new();
+        let mut history = SteerHistory::default();
+        let mut legacy = std::collections::HashSet::new();
+        let mut stopped = std::collections::HashSet::new();
         self.store.scan_kinds_after_strict(
             id,
             after,
-            &["prompt_refused", "steer_withdrawn"],
-            &mut |event| {
-                if event.dir == "mux"
-                    && let Some(seq) = event.msg.get("steerSeq").and_then(Value::as_u64)
-                    && seq > after
-                    && seq < event.seq
-                {
-                    skipped.insert(seq);
+            &["prompt_refused", "steer_withdrawn", "prompt_stop_requested"],
+            &mut |e| {
+                if e.dir == "mux" {
+                    if let Some(seq) = e.msg.get("steerSeq").and_then(Value::as_u64) {
+                        if seq > after && seq < e.seq {
+                            history.discarded.insert(seq);
+                        }
+                    } else if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
+                        if e.kind == "prompt_stop_requested" {
+                            stopped.insert(super::auto_resume::split_attempt(prompt).0.to_owned());
+                        } else {
+                            legacy.insert(prompt.to_owned());
+                        }
+                    }
                 }
                 true
             },
         )?;
-        Ok(skipped)
+        // Only legacy receipts and targeted stops need to find the
+        // original echo. Keep the ordinary case on the indexed path.
+        if !stopped.is_empty() || !legacy.is_empty() {
+            self.store.scan_kinds_after_strict(
+                id,
+                after,
+                &["user_message", "steer_read", "steer_withdrawn", "prompt_refused"],
+                &mut |e| {
+                    if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
+                        let stopped = stopped.contains(super::auto_resume::split_attempt(prompt).0);
+                        if stopped || legacy.contains(prompt) {
+                            history.record(&e, stopped);
+                        }
+                    }
+                    true
+                },
+            )?;
+        }
+        Ok(history.discarded)
     }
 
     /// Build a plain-text transcript from the log for rehydration: the chat's first prompt, and

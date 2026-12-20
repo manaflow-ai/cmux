@@ -1017,3 +1017,65 @@ async fn dead_host_recovers_only_the_refused_steer_after_a_yield() {
         }
     }
 }
+
+#[tokio::test]
+async fn restart_keeps_the_steer_after_a_queue_wrapper_transport_failure() {
+    let (root, hub, session) = cut_turn(Some(vec![10_000]), 0);
+    hub.append(&session,"mux","user_message",json!({"turnId":"t1","promptId":"edit","steer":true,"text":"hold publication","images":[{"id":"edit-img"}]}));
+    hub.append(
+        &session,
+        "mux",
+        "prompt_refused",
+        json!({"turnId":"queue","promptId":"edit","error":"agent process closed"}),
+    );
+    assert!(hub.log_restart_continuation(&session, "t1").is_some());
+    let events = hub.events("c1", 0, 1000).unwrap();
+    let retry = events.iter().find(|e| e.kind == "queued").unwrap().msg.to_string();
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(retry.contains("hold publication") && retry.contains("edit-img"), "{retry}");
+}
+
+#[tokio::test]
+async fn a_prior_withdrawal_does_not_cancel_a_new_turn_or_its_carried_input() {
+    for carried in [false, true] {
+        let (root, hub, session) = cut_turn(Some(vec![10_000]), 0);
+        let old = hub.append(
+            &session,
+            "mux",
+            "user_message",
+            json!({"turnId":"t1","promptId":"reused","steer":true,"text":"old words"}),
+        );
+        hub.append(
+            &session,
+            "mux",
+            "steer_withdrawn",
+            json!({"turnId":"t1","promptId":"reused","steerSeq":old.seq}),
+        );
+        let mut next = json!({"turnId":"t2","promptId":"reused","trustGate":true});
+        if carried {
+            hub.append(
+                &session,
+                "mux",
+                "user_message",
+                json!({"turnId":"t1","promptId":"reused","steer":true,"text":"new words"}),
+            );
+            next["carried"] = json!({"fromTurnId":"t1","promptIds":["reused"]});
+        } else {
+            hub.append(
+                &session,
+                "mux",
+                "user_message",
+                json!({"turnId":"t2","promptId":"reused","text":"new words"}),
+            );
+        }
+        hub.append(&session, "mux", "turn_started", next);
+        let retry = hub.log_restart_continuation(&session, "t2");
+        let events = hub.events("c1", 0, 1000).unwrap();
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(retry.is_some(), "carried={carried}");
+        let queued = events.iter().find(|e| e.kind == "queued").unwrap().msg.to_string();
+        assert!(!queued.contains("old words") && queued.contains("new words"), "{queued}");
+    }
+}

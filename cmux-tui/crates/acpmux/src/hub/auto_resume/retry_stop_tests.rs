@@ -149,5 +149,64 @@ async fn an_exited_agent_retry_drops_a_correction_stopped_during_admission() {
     let text = retries[0].msg["text"].as_str().unwrap();
     assert!(text.contains("correction-two"), "{text}");
     assert!(!text.contains("correction-one"), "{text}");
+    let hydrated = hub.transcript(&session, 65_536, "original~resume-1").unwrap();
+    assert!(
+        !hydrated.contains("correction-one") && hydrated.contains("correction-two"),
+        "{hydrated}"
+    );
+    session.meta.lock().unwrap().agent_behind_seq = Some(0);
+    let missed = hub.missed_turns(&session, 65_536).unwrap().to_string();
+    assert!(!missed.contains("correction-one") && missed.contains("correction-two"), "{missed}");
     hub.shutdown_all().await;
+}
+
+#[test]
+fn a_queue_wrapper_transport_failure_leaves_the_unread_correction_for_retry() {
+    let (hub, session) = retry_chat();
+    hub.append(&session, "mux", "turn_started", json!({"turnId":"parent","promptId":"root"}));
+    hub.append(
+        &session,
+        "mux",
+        "user_message",
+        json!({"turnId":"parent","promptId":"edit","steer":true,"text":"hold publication"}),
+    );
+    hub.append(
+        &session,
+        "mux",
+        "prompt_refused",
+        json!({"turnId":"queue","promptId":"edit","error":"agent process closed"}),
+    );
+    assert_eq!(hub.unread_steers(&session, "parent"), ["hold publication"]);
+}
+
+#[test]
+fn hydration_retains_read_steers_and_excludes_legacy_withdrawals() {
+    let (hub, session) = retry_chat();
+    hub.append(&session, "mux", "turn_started", json!({"turnId":"cut","promptId":"parent"}));
+    for id in ["already-read", "withdrawn", "cancelled"] {
+        hub.append(
+            &session,
+            "mux",
+            "user_message",
+            json!({"turnId":"cut","promptId":id,"steer":true,"text":id}),
+        );
+    }
+    hub.append(&session, "mux", "steer_read", json!({"turnId":"cut","promptId":"already-read"}));
+    hub.append(&session, "mux", "steer_withdrawn", json!({"turnId":"cut","promptId":"withdrawn"}));
+    for id in ["already-read", "cancelled"] {
+        hub.append(&session, "mux", "prompt_stop_requested", json!({"promptId":id}));
+    }
+    hub.append(
+        &session,
+        "mux",
+        "user_message",
+        json!({"turnId":"new","promptId":"withdrawn","steer":true,"text":"fresh correction"}),
+    );
+    let text = hub.transcript(&session, 65_536, "other").unwrap();
+    assert!(text.contains("already-read") && text.contains("fresh correction"), "{text}");
+    assert!(!text.contains("withdrawn") && !text.contains("cancelled"), "{text}");
+    session.meta.lock().unwrap().agent_behind_seq = Some(0);
+    let missed = hub.missed_turns(&session, 65_536).unwrap().to_string();
+    assert!(missed.contains("already-read") && missed.contains("fresh correction"), "{missed}");
+    assert!(!missed.contains("withdrawn") && !missed.contains("cancelled"), "{missed}");
 }
