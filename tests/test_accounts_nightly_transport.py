@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import multiprocessing
 import plistlib
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 from types import SimpleNamespace
@@ -22,7 +24,91 @@ PROBE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PROBE)
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class TransportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if cls is TransportTests:
+            _ensure_fork_pool()
+
     def fake_cmux(self, source):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -61,6 +147,7 @@ class TransportTests(unittest.TestCase):
         self.addCleanup(patch.stop)
         return log
 
+    @_fork_case("TransportTests")
     def test_nightly_uses_verified_host_for_doctor_and_mcp_without_fallback(self):
         log = self.host_cmux()
         with mock.patch.dict(os.environ, {"CMUX_TUI_SOCKET": "/tmp/probe.sock",
@@ -84,12 +171,14 @@ class TransportTests(unittest.TestCase):
         self.assertEqual([call["socket"] for call in calls[1:]], ["/tmp/verified-nightly.sock"] * 2)
         self.assertEqual(client.host_receipt["pid"], 123)
 
+    @_fork_case("TransportTests")
     def test_failed_doctor_never_starts_mcp(self):
         log = self.host_cmux(doctor=3)
         with self.assertRaisesRegex(PROBE.ProbeError, "doctor failed.*exit=3"):
             PROBE.ComputerUse(host="nightly")
         self.assertEqual(len(log.read_text().splitlines()), 2)
 
+    @_fork_case("TransportTests")
     def test_wrong_session_never_runs_doctor(self):
         log = self.host_cmux(status={"status": "running", "session": "probe", "pid": 1,
                                      "socket": "/tmp/probe.sock"})
@@ -97,6 +186,7 @@ class TransportTests(unittest.TestCase):
             PROBE.ComputerUse(host="nightly")
         self.assertEqual(len(log.read_text().splitlines()), 1)
 
+    @_fork_case("TransportTests")
     def test_failed_doctor_prevents_accounts_action(self):
         log = self.host_cmux(doctor=3)
         with tempfile.TemporaryDirectory() as folder:
@@ -110,6 +200,7 @@ class TransportTests(unittest.TestCase):
             action.assert_not_called()
         self.assertEqual(len(log.read_text().splitlines()), 2)
 
+    @_fork_case("TransportTests")
     def test_failed_doctor_prevents_agent_prompts_install_or_workspace(self):
         self.host_cmux(doctor=3)
         spec = importlib.util.spec_from_file_location(
@@ -126,6 +217,7 @@ class TransportTests(unittest.TestCase):
             ctx.rpc.assert_not_called()
             core.install_customize.assert_not_called()
 
+    @_fork_case("TransportTests")
     def test_nightly_download_resumes_partial_file_until_done(self):
         root = Path(__file__).resolve().parents[1]
         spec = importlib.util.spec_from_file_location("accounts_nightly_launch_dl", root / "scripts/measure/accounts-nightly-launch.py")
@@ -153,6 +245,7 @@ class TransportTests(unittest.TestCase):
             launch.download("https://example.invalid/n.dmg", Path(tmp) / "n.dmg", attempt=never)
         self.assertEqual(len(calls), launch.DOWNLOAD_TRIES)
 
+    @_fork_case("TransportTests")
     def test_accounts_launcher_arguments_are_accepted_by_probe(self):
         spec = importlib.util.spec_from_file_location(
             "accounts_launch", ROOT / "scripts/measure/accounts-nightly-launch.py")
@@ -165,6 +258,7 @@ class TransportTests(unittest.TestCase):
                     self.assertEqual(PROBE.main(command[2:]), 0)
                 self.assertEqual("--cu-host" in command, host is not None)
 
+    @_fork_case("TransportTests")
     def test_shell_launcher_preserves_optional_host_arguments(self):
         # Run the real shell launcher in a disposable tree, replacing only its
         # external app/download commands. CMUX_TEST_BASH selects macOS Bash 3.2.
@@ -179,21 +273,28 @@ class TransportTests(unittest.TestCase):
                 bin_dir = root / "bin"
                 bin_dir.mkdir()
                 log = root / "probe-argv.json"
-                for name in ("curl", "hdiutil", "ditto", "sw_vers", "python3"):
+                for name in ("curl", "hdiutil", "ditto", "sw_vers"):
                     stub = bin_dir / name
-                    stub.write_text(f"#!{sys.executable}\n" +
-                        "import json, os, sys\nfrom pathlib import Path\n" +
-                        "if Path(sys.argv[0]).name == 'python3':\n" +
-                        f" Path({str(log)!r}).write_text(json.dumps(sys.argv[1:]))\n")
+                    stub.write_text("#!/bin/sh\nexit 0\n")
                     stub.chmod(0o700)
+                py_stub = bin_dir / "python3"
+                py_stub.write_text(
+                    f"#!{sys.executable}\n"
+                    "import json, sys\nfrom pathlib import Path\n"
+                    f"Path({str(log)!r}).write_text(json.dumps(sys.argv[1:]))\n"
+                )
+                py_stub.chmod(0o700)
                 side = root / "scripts/cmux-next/side-instance.sh"
                 side.parent.mkdir()
-                side.write_text(f"#!{sys.executable}\n" +
-                    "import os, sys\nfrom pathlib import Path\n" +
-                    "root = Path(os.environ['CMUX_SIDE_ROOT']) / 'extrows'\n" +
-                    "if sys.argv[1] == 'make': (root / 'config').mkdir(parents=True)\n" +
-                    "if sys.argv[1] == 'path': print(root / 'app with spaces.app')\n" +
-                    "if sys.argv[1] == 'socket': print(root / 'control.sock')\n")
+                side.write_text(
+                    "#!/bin/sh\n"
+                    'root="$CMUX_SIDE_ROOT/extrows"\n'
+                    'case "$1" in\n'
+                    '  make) mkdir -p "$root/config" ;;\n'
+                    "  path) printf '%s\\n' \"$root/app with spaces.app\" ;;\n"
+                    "  socket) printf '%s\\n' \"$root/control.sock\" ;;\n"
+                    "esac\n"
+                )
                 side.chmod(0o700)
                 env = {**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
                        "TMPDIR": str(root)}
@@ -209,6 +310,7 @@ class TransportTests(unittest.TestCase):
                     self.assertEqual(args[args.index("--cu-host") + 1], "nightly")
                 self.assertTrue(args[args.index("--app") + 1].endswith("app with spaces.app"))
 
+    @_fork_case("TransportTests")
     def test_startup_failure_names_executable_exit_and_redacts_secret(self):
         path = self.fake_cmux(
             "import os, sys\n"
@@ -231,6 +333,7 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn("private-seed", message)
         self.assertNotIn("private-login", message)
 
+    @_fork_case("TransportTests")
     def test_large_stderr_does_not_deadlock_and_retention_is_bounded(self):
         self.fake_cmux("import sys\nsys.stdin.readline()\n"
                        "sys.stderr.write('x' * 262144 + '\\nstartup-tail\\n')\n"
@@ -240,6 +343,7 @@ class TransportTests(unittest.TestCase):
         self.assertIn("startup-tail", str(caught.exception))
         self.assertLess(len(str(caught.exception)), 4600)
 
+    @_fork_case("TransportTests")
     def test_overlapping_credentials_are_redacted_longest_first(self):
         self.fake_cmux("import os, sys\nsys.stdin.readline()\n"
                        "sys.stderr.write(os.environ['CMUX_GITHUB_TEST_PASSWORD'] + '\\n')\n"
@@ -251,6 +355,7 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn("alice", str(caught.exception))
         self.assertNotIn("private-suffix", str(caught.exception))
 
+    @_fork_case("TransportTests")
     def test_truncation_drops_partial_secret_and_redacts_multiline_remainder(self):
         self.fake_cmux("import os, sys\nsys.stdin.readline()\n"
                        "sys.stderr.write(os.environ['TEST_PASSWORD'] + '\\nworker unavailable\\n')\n"
@@ -262,6 +367,7 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn("second-secret", str(caught.exception))
         self.assertIn("worker unavailable", str(caught.exception))
 
+    @_fork_case("TransportTests")
     def test_after_initialize_stderr_is_discarded_and_refusal_is_terminal(self):
         self.fake_cmux(
             "import json, sys\n"
@@ -282,6 +388,9 @@ class TransportTests(unittest.TestCase):
             client.call("click", window_id="fixture", element_id="fixture")
         self.assertEqual(client.startup_stderr, b"")
         self.assertEqual(client.sequence, 2, "a refusal must not trigger a retry")
+
+
+_FORK_CLASSES["TransportTests"] = TransportTests
 
 
 if __name__ == "__main__":
