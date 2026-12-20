@@ -41,8 +41,24 @@ export const NEEDS_YOU_LIMIT = 3;
 
 const DEFAULT_SURFACE: Record<FeedRouteView, FeedSurface> = { inbox: "page", list: "sidebar", "needs-you": "page" };
 
-function oneOf<T extends string>(value: string | null | undefined, allowed: readonly T[], fallback: T): T {
-  return value && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
+function parseView(value: string): FeedRouteView {
+  return value === "list" || value === "needs-you" ? value : "inbox";
+}
+
+function parseSurface(value: string | null | undefined, fallback: FeedSurface): FeedSurface {
+  return value === "page" || value === "sidebar" ? value : fallback;
+}
+
+function parseStyle(value: string | null | undefined): NeedsYouStyle {
+  return value === "cards" || value === "bar" ? value : "rows";
+}
+
+function parseDensity(value: string | null | undefined): InboxDensity {
+  return value === "compact" || value === "stacked" ? value : "split";
+}
+
+function stripLeadingChar(text: string, code: number): string {
+  return text.length > 0 && text.charCodeAt(0) === code ? text.slice(1) : text;
 }
 
 /**
@@ -51,17 +67,29 @@ function oneOf<T extends string>(value: string | null | undefined, allowed: read
  * which the host sets before the page runs; the route query wins.
  */
 export function parseRoute(hash: string, attributes: { surface?: string; style?: string } = {}): FeedRoute {
-  const raw = hash.replace(/^#/, "");
-  const [path = "", query = ""] = raw.split("?", 2);
-  const params = new URLSearchParams(query);
-  const view = oneOf(path.replace(/^\//, ""), ["inbox", "list", "needs-you"] as const, "inbox");
-  const limit = Number(params.get("limit"));
+  const raw = stripLeadingChar(hash, 35 /* # */);
+  const q = raw.indexOf("?");
+  const path = q < 0 ? raw : raw.slice(0, q);
+  const view = parseView(stripLeadingChar(path, 47 /* / */));
+  if (q < 0) {
+    return {
+      view,
+      surface: parseSurface(attributes.surface, DEFAULT_SURFACE[view]),
+      style: parseStyle(attributes.style),
+      limit: NEEDS_YOU_LIMIT,
+      density: "split",
+    };
+  }
+  const q2 = raw.indexOf("?", q + 1);
+  const params = new URLSearchParams(q2 < 0 ? raw.slice(q + 1) : raw.slice(q + 1, q2));
+  const limitRaw = params.get("limit");
+  const limit = limitRaw !== null ? Number(limitRaw) : Number.NaN;
   return {
     view,
-    surface: oneOf(params.get("surface") ?? attributes.surface, ["page", "sidebar"] as const, DEFAULT_SURFACE[view]),
-    style: oneOf(params.get("style") ?? attributes.style, ["rows", "cards", "bar"] as const, "rows"),
+    surface: parseSurface(params.get("surface") ?? attributes.surface, DEFAULT_SURFACE[view]),
+    style: parseStyle(params.get("style") ?? attributes.style),
     limit: Number.isInteger(limit) && limit > 0 ? limit : NEEDS_YOU_LIMIT,
-    density: oneOf(params.get("density"), ["split", "compact", "stacked"] as const, "split"),
+    density: parseDensity(params.get("density")),
   };
 }
 
@@ -70,16 +98,25 @@ export function parseRoute(hash: string, attributes: { surface?: string; style?:
  * whose own tab is gone opens the Inbox on it. It is a one-time request, not part of the route.
  */
 export function routeItem(hash: string): string | undefined {
-  const [path = "", query = ""] = hash.replace(/^#/, "").split("?", 2);
-  if (path.replace(/^\//, "") !== "inbox") return undefined;
+  const raw = stripLeadingChar(hash, 35 /* # */);
+  const q = raw.indexOf("?");
+  if (q < 0) return undefined;
+  const path = raw.slice(0, q);
+  if (stripLeadingChar(path, 47 /* / */) !== "inbox") return undefined;
+  const q2 = raw.indexOf("?", q + 1);
+  const query = q2 < 0 ? raw.slice(q + 1) : raw.slice(q + 1, q2);
+  if (!query.includes("item") && !query.includes("%")) return undefined;
   return new URLSearchParams(query).get("item") || undefined;
 }
 
 /** `hash` without its `item` request, so the same request sent again changes the fragment. */
 export function withoutRouteItem(hash: string): string {
-  const [path = "", query] = hash.replace(/^#/, "").split("?", 2);
-  if (query === undefined) return `#${path}`;
-  const params = new URLSearchParams(query);
+  const raw = stripLeadingChar(hash, 35 /* # */);
+  const q = raw.indexOf("?");
+  if (q < 0) return `#${raw}`;
+  const path = raw.slice(0, q);
+  const q2 = raw.indexOf("?", q + 1);
+  const params = new URLSearchParams(q2 < 0 ? raw.slice(q + 1) : raw.slice(q + 1, q2));
   params.delete("item");
   const rest = params.toString();
   return rest ? `#${path}?${rest}` : `#${path}`;
@@ -133,11 +170,20 @@ export function posterLabel(item: ViewItem): string {
 
 /** The edit's diff: the one the approve action names, else the first diff attachment. */
 export function diffAttachment(item: ViewItem): FeedAttachment | undefined {
-  const attachments = item.attachments ?? [];
+  const attachments = item.attachments;
+  if (!attachments || attachments.length === 0) return undefined;
   const named = item.prompt?.action?.diff;
-  const isDiff = (a: FeedAttachment) =>
-    a.mime === "text/x-diff" || a.mime === "text/x-patch" || a.name.endsWith(".diff") || a.name.endsWith(".patch");
-  return (named ? attachments.find((a) => a.id === named) : undefined) ?? attachments.find(isDiff);
+  if (named) {
+    for (let i = 0; i < attachments.length; i += 1) {
+      if (attachments[i]!.id === named) return attachments[i]!;
+    }
+  }
+  for (let i = 0; i < attachments.length; i += 1) {
+    const a = attachments[i]!;
+    if (a.mime === "text/x-diff" || a.mime === "text/x-patch" || a.name.endsWith(".diff") || a.name.endsWith(".patch"))
+      return a;
+  }
+  return undefined;
 }
 
 /** The closed state of a request, for its row and the late-answer notice (FeedStrings.closed). */
@@ -160,9 +206,13 @@ export function closedStatus(item: ViewItem, strings: Pick<Strings, "t" | "forma
 
 /** "Claude Code · api-server › Fix login · Expired · ×2 · 3 items" (FeedRowCell's meta line). */
 export function metaLine(item: ViewItem, threadCount: number, strings: Pick<Strings, "t" | "format">): string {
-  const parts = [item.row.who, item.row.where, closedStatus(item, strings)].filter(
-    (part): part is string => !!part && part.trim() !== "",
-  );
+  const parts: string[] = [];
+  const who = item.row.who;
+  if (who && who.trim() !== "") parts.push(who);
+  const where = item.row.where;
+  if (where && where.trim() !== "") parts.push(where);
+  const closed = closedStatus(item, strings);
+  if (closed && closed.trim() !== "") parts.push(closed);
   if ((item.count ?? 1) > 1) parts.push(`×${item.count}`);
   if (threadCount > 1) parts.push(strings.format("item.threadCount", String(threadCount)));
   return parts.join(" · ");
@@ -170,18 +220,26 @@ export function metaLine(item: ViewItem, threadCount: number, strings: Pick<Stri
 
 // MARK: - Times (they advance only on events and actions: nothing ticks while the page is idle)
 
-const UNITS: ReadonlyArray<[limit: number, unit: Intl.NumberFormatOptions["unit"], seconds: number]> = [
-  [60, "second", 1],
-  [3_600, "minute", 60],
-  [86_400, "hour", 3_600],
-  [Infinity, "day", 86_400],
-];
 const relativeFormats = new Map<string, Intl.NumberFormat>();
 
 /** "40s", "3m", "2h", "1d": one unit, rounded down, localized (FeedRelativeTime). */
 export function relativeTime(at: number, now: number, language: string): string {
   const seconds = Math.max(0, (now - at) / 1000);
-  const [, unit, size] = UNITS.find(([limit]) => seconds < limit)!;
+  let unit: Intl.NumberFormatOptions["unit"];
+  let size: number;
+  if (seconds < 60) {
+    unit = "second";
+    size = 1;
+  } else if (seconds < 3_600) {
+    unit = "minute";
+    size = 60;
+  } else if (seconds < 86_400) {
+    unit = "hour";
+    size = 3_600;
+  } else {
+    unit = "day";
+    size = 86_400;
+  }
   const key = `${language}:${unit}`;
   let format = relativeFormats.get(key);
   if (!format) {
@@ -226,6 +284,24 @@ const GROUP_TITLE: Partial<Record<FeedGroup["id"], string>> = {
   earlier: "group.earlier",
 };
 
+function entryIsPending(entry: FeedEntry, pending: (item: ViewItem) => boolean): boolean {
+  if (pending(entry.item)) return true;
+  const members = entry.members;
+  for (let i = 0; i < members.length; i += 1) {
+    if (pending(members[i]!)) return true;
+  }
+  return false;
+}
+
+function entryIsSelected(entry: FeedEntry, shown: string): boolean {
+  if (entry.item.id === shown) return true;
+  const members = entry.members;
+  for (let i = 0; i < members.length; i += 1) {
+    if (members[i]!.id === shown) return true;
+  }
+  return false;
+}
+
 /** The Inbox column: each group's title and count, then one row per item or collapsed thread. */
 export function inboxLines(
   groups: readonly FeedGroup[],
@@ -234,19 +310,21 @@ export function inboxLines(
   t: (key: string) => string,
 ): FeedLine[] {
   const lines: FeedLine[] = [];
-  for (const group of groups) {
+  for (let g = 0; g < groups.length; g += 1) {
+    const group = groups[g]!;
     const title = GROUP_TITLE[group.id];
-    if (!title || group.entries.length === 0) continue;
-    lines.push({ type: "header", id: `header:${group.id}`, title: t(title), count: group.entries.length });
-    for (const entry of group.entries) {
-      const all = [entry.item, ...entry.members];
+    const entries = group.entries;
+    if (!title || entries.length === 0) continue;
+    lines.push({ type: "header", id: `header:${group.id}`, title: t(title), count: entries.length });
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
       lines.push({
         type: "row",
         id: entry.id,
         entry,
-        threadCount: all.length,
-        pending: all.some(pending),
-        selected: shown !== undefined && all.some((item) => item.id === shown),
+        threadCount: 1 + entry.members.length,
+        pending: entryIsPending(entry, pending),
+        selected: shown !== undefined && entryIsSelected(entry, shown),
       });
     }
   }
@@ -259,15 +337,27 @@ export function restLines(
   selection: string | undefined,
   pending: (item: ViewItem) => boolean,
 ): FeedLine[] {
-  const rest = groups.find((group) => group.id === "rest")?.entries ?? [];
-  return rest.map((entry) => ({
-    type: "row",
-    id: entry.id,
-    entry,
-    threadCount: 1,
-    pending: pending(entry.item),
-    selected: entry.item.id === selection,
-  }));
+  let entries: FeedEntry[] | undefined;
+  for (let g = 0; g < groups.length; g += 1) {
+    if (groups[g]!.id === "rest") {
+      entries = groups[g]!.entries;
+      break;
+    }
+  }
+  if (!entries || entries.length === 0) return [];
+  const out: FeedLine[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    out.push({
+      type: "row",
+      id: entry.id,
+      entry,
+      threadCount: 1,
+      pending: pending(entry.item),
+      selected: entry.item.id === selection,
+    });
+  }
+  return out;
 }
 
 /** The view is hydrated, so an empty one means nothing waits: the cloud owner's snapshot came for this
@@ -280,23 +370,58 @@ export function isHydrated(view: FeedView | undefined): view is FeedView {
 }
 
 export function groupEntries(view: FeedView | undefined, id: FeedGroup["id"]): FeedEntry[] {
-  return view?.groups.find((group) => group.id === id)?.entries ?? [];
+  if (!view) return [];
+  const groups = view.groups;
+  for (let i = 0; i < groups.length; i += 1) {
+    if (groups[i]!.id === id) return groups[i]!.entries;
+  }
+  return [];
 }
 
 export function allItems(groups: readonly FeedGroup[]): ViewItem[] {
-  return groups.flatMap((group) => group.entries.flatMap((entry) => [entry.item, ...entry.members]));
+  const out: ViewItem[] = [];
+  for (let g = 0; g < groups.length; g += 1) {
+    const entries = groups[g]!.entries;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      out.push(entry.item);
+      const members = entry.members;
+      for (let m = 0; m < members.length; m += 1) out.push(members[m]!);
+    }
+  }
+  return out;
 }
 
 /** The selected item when the filtered groups still hold it (FeedInboxFilter.selectedItem). */
 export function shownItem(groups: readonly FeedGroup[], selection: string | undefined): ViewItem | undefined {
   if (!selection) return undefined;
-  return allItems(groups).find((item) => item.id === selection);
+  for (let g = 0; g < groups.length; g += 1) {
+    const entries = groups[g]!.entries;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (entry.item.id === selection) return entry.item;
+      const members = entry.members;
+      for (let m = 0; m < members.length; m += 1) {
+        if (members[m]!.id === selection) return members[m]!;
+      }
+    }
+  }
+  return undefined;
 }
 
 /** The entry (item or collapsed thread) an item belongs to. */
 export function entryOf(groups: readonly FeedGroup[], id: string): FeedEntry | undefined {
-  for (const group of groups)
-    for (const entry of group.entries) if (entry.item.id === id || entry.members.some((m) => m.id === id)) return entry;
+  for (let g = 0; g < groups.length; g += 1) {
+    const entries = groups[g]!.entries;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (entry.item.id === id) return entry;
+      const members = entry.members;
+      for (let m = 0; m < members.length; m += 1) {
+        if (members[m]!.id === id) return entry;
+      }
+    }
+  }
   return undefined;
 }
 
@@ -306,9 +431,15 @@ export function moveSelection(
   current: string | undefined,
   delta: 1 | -1,
 ): string | undefined {
-  const rows = lines.filter((line): line is Extract<FeedLine, { type: "row" }> => line.type === "row");
+  const rows: Extract<FeedLine, { type: "row" }>[] = [];
+  let index = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (line.type !== "row") continue;
+    if (index < 0 && (line.selected || line.entry.item.id === current)) index = rows.length;
+    rows.push(line);
+  }
   if (rows.length === 0) return current;
-  const index = rows.findIndex((line) => line.selected || line.entry.item.id === current);
   const next = index < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, index + delta));
   return rows[next]!.entry.item.id;
 }
@@ -384,17 +515,41 @@ export function choiceIssues(
   questions: readonly FeedChoiceQuestion[],
 ): ChoiceIssue[] {
   const issues: ChoiceIssue[] = [];
-  const known = new Set(questions.map((q) => q.id));
-  for (const id of Object.keys(answers).sort())
-    if (!known.has(id)) issues.push({ kind: "unknownQuestion", question: id });
-  for (const question of questions) {
-    const selection = answers[question.id] ?? { selected: [] };
-    const other = selection.other?.trim() ?? "";
-    const options = new Set(question.options.map((o) => o.id));
-    for (const option of selection.selected)
-      if (!options.has(option)) issues.push({ kind: "unknownOption", question: question.id, option });
+  const known = new Set<string>();
+  for (let i = 0; i < questions.length; i += 1) known.add(questions[i]!.id);
+  const answerIds = Object.keys(answers);
+  if (answerIds.length > 0) {
+    let hasUnknown = false;
+    for (let i = 0; i < answerIds.length; i += 1) {
+      if (!known.has(answerIds[i]!)) {
+        hasUnknown = true;
+        break;
+      }
+    }
+    if (hasUnknown) {
+      answerIds.sort();
+      for (let i = 0; i < answerIds.length; i += 1) {
+        const id = answerIds[i]!;
+        if (!known.has(id)) issues.push({ kind: "unknownQuestion", question: id });
+      }
+    }
+  }
+  for (let i = 0; i < questions.length; i += 1) {
+    const question = questions[i]!;
+    const selection = answers[question.id];
+    const selected = selection?.selected;
+    const other = selection?.other?.trim() ?? "";
+    if (selected && selected.length > 0) {
+      const options = new Set<string>();
+      for (let o = 0; o < question.options.length; o += 1) options.add(question.options[o]!.id);
+      for (let s = 0; s < selected.length; s += 1) {
+        const option = selected[s]!;
+        if (!options.has(option)) issues.push({ kind: "unknownOption", question: question.id, option });
+      }
+    }
     if (other && !question.allow_other) issues.push({ kind: "otherNotAllowed", question: question.id });
-    const count = new Set(selection.selected).size + (other ? 1 : 0);
+    const uniqueSelected = !selected || selected.length <= 1 ? (selected?.length ?? 0) : new Set(selected).size;
+    const count = uniqueSelected + (other ? 1 : 0);
     if (count === 0) issues.push({ kind: "unanswered", question: question.id });
     else if (count > 1 && !question.multi) issues.push({ kind: "tooMany", question: question.id });
   }
@@ -408,7 +563,8 @@ export function normalizedChoice(
 ): Record<string, ChoiceSelection> | undefined {
   if (choiceIssues(answers, questions).length) return undefined;
   const out: Record<string, ChoiceSelection> = {};
-  for (const question of questions) {
+  for (let i = 0; i < questions.length; i += 1) {
+    const question = questions[i]!;
     const selection = answers[question.id] ?? { selected: [] };
     const other = selection.other?.trim() ?? "";
     out[question.id] = other ? { selected: selection.selected, other } : { selected: selection.selected };
@@ -418,7 +574,7 @@ export function normalizedChoice(
 
 /** One single-select question: a tap on an option answers. */
 export function isOneTap(questions: readonly FeedChoiceQuestion[]): boolean {
-  return questions.length === 1 && questions.every((q) => !q.multi && !q.allow_other);
+  return questions.length === 1 && !questions[0]!.multi && !questions[0]!.allow_other;
 }
 
 // MARK: - Answer values (feed.md 3.4 "Answer value"; FeedWireEncode.answer)
@@ -485,7 +641,11 @@ export function reportReply(
 }
 
 export function reconcileReportSelection(reports: readonly FeedReport[], selection: string | undefined) {
-  if (selection && reports.some((report) => report.id === selection)) return selection;
+  if (selection) {
+    for (let i = 0; i < reports.length; i += 1) {
+      if (reports[i]!.id === selection) return selection;
+    }
+  }
   return reports[0]?.id;
 }
 

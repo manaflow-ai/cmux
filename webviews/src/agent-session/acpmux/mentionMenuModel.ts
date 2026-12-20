@@ -5,6 +5,19 @@ import { readFileSearch, type FileMatch, type FileSearchSource } from "./fileSea
 // motion-allow: a typing debounce
 const MENTION_DEBOUNCE_MS = 80;
 
+const MENTION_QUERY_RE = /(^|\s|&#x20;|&#32;|&nbsp;)@((?:\\.|(?!&#x20;|&#32;|&nbsp;)[^\s\\@])*)$/i;
+const BACKTICK_RE = /`/g;
+const UNESCAPE_RE = /\\(.)/g;
+const WHITESPACE_RE = /\s/;
+const MENTION_ESCAPE_RE = /[\\`*_[\]~<&]/g;
+
+function hasOddBackticksBefore(text: string, limit: number): boolean {
+  if (limit <= 0) return false;
+  const first = text.indexOf("`");
+  if (first < 0 || first >= limit) return false;
+  return (text.slice(first, limit).match(BACKTICK_RE)?.length ?? 0) % 2 === 1;
+}
+
 /// The `@` picker (cx-ncc.68): typing `@` at a word start in the prompt lists other chats, then the
 /// folders and files of the chat's folder that match what follows, under the caret, the way the
 /// Claude and Codex apps do. Picking one writes it in place of what was typed (mentionItems.ts).
@@ -14,15 +27,19 @@ const MENTION_DEBOUNCE_MS = 80;
 /// email address) or inside an inline code span is not a mention. The prompt's markdown writes a
 /// space after an escaped character as an entity (`\_\_init\_\_.py&#x20;`), which ends the word too.
 export function mentionQuery(markdown: string, at: number): { start: number; query: string } | undefined {
+  if (at <= 0) return undefined;
   // A mention never spans a line, so only the caret's line is read: per key, not per draft.
   const line = markdown.lastIndexOf("\n", at - 1) + 1;
   const before = markdown.slice(line, at);
-  const found = /(^|\s|&#x20;|&#32;|&nbsp;)@((?:\\.|(?!&#x20;|&#32;|&nbsp;)[^\s\\@])*)$/i.exec(before);
+  // Only scan the caret's line (never the whole draft): skip regex when the line has no `@`.
+  if (!before.includes("@")) return undefined;
+  const found = MENTION_QUERY_RE.exec(before);
   if (!found) return undefined;
-  const start = line + before.length - found[2]!.length - 1;
+  const rawQuery = found[2]!;
+  const start = line + before.length - rawQuery.length - 1;
   // An odd number of backticks before it: inside a code span.
-  if ((markdown.slice(0, start).match(/`/g)?.length ?? 0) % 2 === 1) return undefined;
-  return { start, query: found[2]!.replace(/\\(.)/g, "$1") };
+  if (hasOddBackticksBefore(markdown, start)) return undefined;
+  return { start, query: rawQuery.includes("\\") ? rawQuery.replace(UNESCAPE_RE, "$1") : rawQuery };
 }
 
 /// Where the caret, counted in the characters the prompt shows, falls in its markdown: a
@@ -59,8 +76,8 @@ export function markdownOffset(markdown: string, shown: number): number {
 /// mention up to the first one), with markdown's specials escaped so `__init__.py` is not bold.
 /// `shown` is what the person sees, for the caret.
 export function mentionText(path: string): { markdown: string; shown: string } {
-  const shown = `@${/\s/.test(path) ? `"${path}"` : path} `;
-  return { markdown: shown.replace(/[\\`*_[\]~<&]/g, "\\$&"), shown };
+  const shown = `@${WHITESPACE_RE.test(path) ? `"${path}"` : path} `;
+  return { markdown: shown.replace(MENTION_ESCAPE_RE, "\\$&"), shown };
 }
 
 export type MentionState =
