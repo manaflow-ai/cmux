@@ -227,7 +227,7 @@ mod sqlite_reader {
     /// A new directory of our own under the temporary directory: created, not
     /// found (a path someone else made first, maybe holding a symlink, is never
     /// used), mode 0700.
-    fn fresh_private_dir() -> io::Result<PathBuf> {
+    pub(super) fn fresh_private_dir() -> io::Result<PathBuf> {
         let base = std::env::temp_dir();
         let mut last = io::Error::from(io::ErrorKind::AlreadyExists);
         for _ in 0..16 {
@@ -247,13 +247,13 @@ mod sqlite_reader {
     }
 
     #[cfg(unix)]
-    fn create_new_private_dir(path: &Path) -> io::Result<()> {
+    pub(super) fn create_new_private_dir(path: &Path) -> io::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().mode(0o700).create(path)
     }
 
     #[cfg(not(unix))]
-    fn create_new_private_dir(path: &Path) -> io::Result<()> {
+    pub(super) fn create_new_private_dir(path: &Path) -> io::Result<()> {
         std::fs::create_dir(path)
     }
 
@@ -264,6 +264,8 @@ mod sqlite_reader {
 
 #[cfg(feature = "full")]
 pub(crate) use sqlite_reader::{Snapshot, columns, sqlite};
+#[cfg(all(test, feature = "full"))]
+use sqlite_reader::{create_new_private_dir, fresh_private_dir};
 #[cfg(feature = "full")]
 pub use sqlite_reader::{fingerprint, read};
 
