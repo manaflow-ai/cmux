@@ -281,7 +281,8 @@ impl Brain {
             return;
         };
         // The loop guard: the nags to tell wait for the person (budget_hold.rs).
-        if key.starts_with("scheduled-") && self.state.conversation.as_deref() == Some(conversation)
+        if key.starts_with(crate::pacing::SCHEDULED_NOTICE)
+            && self.state.conversation.as_deref() == Some(conversation)
         {
             // No warning reached the person. Let the next tick try.
             self.state.automation_routing_failures = 0;

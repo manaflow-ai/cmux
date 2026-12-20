@@ -2063,7 +2063,8 @@ impl Brain {
                 if retain_result || setup_final {
                     self.retain_notice(&answers, terminal_notice.as_deref().unwrap_or(&text), key);
                 }
-                let scheduled_key = scheduled_notice.then(|| format!("scheduled-{key}"));
+                let scheduled_key =
+                    scheduled_notice.then(|| format!("{}{key}", crate::pacing::SCHEDULED_NOTICE));
                 let mut entry = answer_entry(
                     conversation,
                     scheduled_key.as_deref().unwrap_or(key),

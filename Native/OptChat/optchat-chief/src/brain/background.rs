@@ -893,3 +893,16 @@ fn a_late_background_report_always_keeps_its_owner_key() {
         assert_eq!(posts.len(), 2);
     }
 }
+
+#[test]
+fn a_scheduled_warning_keeps_its_key_before_or_after_an_unsent_reply() {
+    let foreground = super::reply_entry("home".into(), "turn:optchat:new", "Answer.");
+    let report = super::reply_entry("home".into(), "scheduled-turn:optchat:s1:7", "Report.");
+    for mut posts in [
+        vec![foreground.clone(), report.clone()],
+        vec![report, foreground],
+    ] {
+        assert!(crate::pacing::coalesce(&mut posts).is_empty());
+        assert_eq!(posts.len(), 2);
+    }
+}

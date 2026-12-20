@@ -16,6 +16,14 @@ use crate::state::OutboxEntry;
 /// replay (including across host upgrades) by this exact key.
 pub(crate) const BACKGROUND_REPLY: &str = "turn:optchat:background:";
 
+/// The host handles a refused scheduled notice separately from a reply.
+pub(crate) const SCHEDULED_NOTICE: &str = "scheduled-";
+
+fn needs_own_delivery(entry: &OutboxEntry) -> bool {
+    let key = &entry.idempotency_key;
+    key.starts_with(BACKGROUND_REPLY) || key.starts_with(SCHEDULED_NOTICE)
+}
+
 /// The longest wait between two tries of one refused message.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
@@ -30,8 +38,8 @@ pub fn coalesce(entries: &mut Vec<OutboxEntry>) -> Vec<(String, String)> {
     while i + 1 < entries.len() {
         let mergeable = !entries[i].attempted
             && !entries[i + 1].attempted
-            && !entries[i].idempotency_key.starts_with(BACKGROUND_REPLY)
-            && !entries[i + 1].idempotency_key.starts_with(BACKGROUND_REPLY)
+            && !needs_own_delivery(&entries[i])
+            && !needs_own_delivery(&entries[i + 1])
             && entries[i].pending_media.is_empty()
             && entries[i + 1].pending_media.is_empty()
             && entries[i].conversation == entries[i + 1].conversation

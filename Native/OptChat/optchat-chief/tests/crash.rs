@@ -1026,6 +1026,19 @@ fn a_refused_group_uses_one_identical_retry_with_staggered_deadlines() {
 
 #[test]
 fn a_scheduled_pi_answer_recovered_after_a_handoff_is_delivered_once() {
+    let h = scheduled_pi_handoff("scheduled result");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].1, "scheduled result");
+}
+
+#[test]
+fn a_scheduled_pi_silent_end_after_a_tool_has_no_new_prompt_or_post() {
+    let h = scheduled_pi_handoff("NO_REPLY");
+    assert!(h.owner.lock().unwrap().sends().is_empty());
+}
+
+fn scheduled_pi_handoff(text: &str) -> Harness {
     let work = tempfile::tempdir().unwrap();
     std::fs::write(work.path().join("scheduled-test"), "").unwrap();
     let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
@@ -1041,17 +1054,15 @@ fn a_scheduled_pi_answer_recovered_after_a_handoff_is_delivered_once() {
         events.len() - 1,
         update(
             "agent_message_chunk",
-            json!({"content":{"type":"text","text":"scheduled result"}}),
+            json!({"content":{"type":"text","text":text}}),
         ),
     );
     h.agents.set_events("s1", events);
     h.connect();
     h.settle_posts();
-    let posts = h.owner.lock().unwrap().sends();
-    assert_eq!(posts.len(), 1, "{posts:?}");
-    assert_eq!(posts[0].1, "scheduled result");
     assert!(h.agents.inner.lock().unwrap().prompt_sessions.is_empty());
     assert!(h.brain.state().resumes.is_empty());
+    h
 }
 
 #[test]

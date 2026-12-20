@@ -80,8 +80,16 @@ impl Pending {
                 Some("1".into())
             } else {
                 fold.final_text()
-                    .filter(|text| !text.trim().is_empty() && !crate::membership::is_no_reply(text))
-                    .map(|text| format!("answer:{text}"))
+                    .filter(|text| !text.trim().is_empty())
+                    .map(|text| {
+                        if crate::membership::is_no_reply(&text) {
+                            // Silence also settles the execution. Replaying a
+                            // scheduled check could repeat its completed tools.
+                            "silent".to_owned()
+                        } else {
+                            format!("answer:{text}")
+                        }
+                    })
             };
             if result.is_some() {
                 writes.push((crate::state::pi_failed_key(session), result));

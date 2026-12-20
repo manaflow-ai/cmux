@@ -814,6 +814,11 @@ impl Brain {
             });
         }
         let failed = self.state.orphan_replies.remove(session);
+        // A deliberate NO_REPLY ends the original execution. The normal
+        // person-only reply ledger still applies, including its deadline.
+        if diagnostic == "silent" {
+            return false;
+        }
         // A note-only automation has no person ids. Only deliver it while
         // its own resume is outstanding. Already answered people stay closed.
         let note_only = resume
