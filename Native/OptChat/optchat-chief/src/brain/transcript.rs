@@ -390,12 +390,63 @@ impl Brain {
         Ok(out)
     }
 
+    /// A kept session can finish a background task after its foreground
+    /// turn was logged. Remember the result the person actually got. The
+    /// owner's acknowledgment and its replayed echo share one durable key.
+    /// A note supplies context without answering any newer question.
+    pub(super) fn note_background_delivery(
+        &mut self,
+        conversation: &str,
+        key: &str,
+        parts: &[Part],
+    ) {
+        if !key.starts_with(crate::pacing::BACKGROUND_REPLY)
+            || self.state.conversation.as_deref() != Some(conversation)
+        {
+            return;
+        }
+        let body = parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Text { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if body.is_empty() {
+            return;
+        }
+        let text = format!("You already sent this background result to the person:\n{body}");
+        let entry = optchat_host::NewMessage {
+            key: Some(format!("{conversation}#delivered:{key}")),
+            ..optchat_host::NewMessage::new(optchat_core::Kind::Note, &text)
+        };
+        if let Err(e) = self.chat.append_with(&[entry], |_| Vec::new()) {
+            (self.log)(&format!(
+                "logging the delivered background result failed: {e}"
+            ));
+        }
+    }
+
     /// The self-check: a message posted as the Chief that no Chief tool
     /// wrote and the person can see is logged as a note, which the next
     /// turn's delta carries. Its key names the message, so a replay logs it
     /// once.
     pub(super) fn note_host_post(&mut self, message: &Message) {
         let me = &self.settings.membership.participant;
+        if message.author == *me
+            && message
+                .client_msg_id
+                .starts_with(crate::pacing::BACKGROUND_REPLY)
+            && visible(message)
+        {
+            self.note_background_delivery(
+                &message.conversation,
+                &message.client_msg_id,
+                &message.parts,
+            );
+            return;
+        }
         let Origin::Host(what) = origin(message, me) else {
             return;
         };

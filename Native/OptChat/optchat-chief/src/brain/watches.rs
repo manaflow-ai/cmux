@@ -193,6 +193,11 @@ impl Brain {
             watch.note.trim().to_owned()
         };
         let mut text = format!("[watch {}] {note}: {what}", watch.id);
+        if matches!(fired.ending, Ending::TimedOut) {
+            text.push_str(
+                "\nOnly this watch timed out. Check delivered results before drawing conclusions about the underlying task. If the person already has the result and nothing changed, reply NO_REPLY.",
+            );
+        }
         if !fired.tail.is_empty() {
             text.push_str("\nLast output:");
             for line in &fired.tail {

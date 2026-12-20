@@ -2200,6 +2200,99 @@ fn overlapping_reports_only_the_identified_caller_stops() {
 }
 
 #[test]
+fn rejected_background_text_is_never_remembered_as_delivered() {
+    let mut h = two_open_reports();
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("access_denied".into()));
+    observed_bracket(&mut h, "s2", "ended", "Your second report.");
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while !h.owner.lock().unwrap().rejects.is_empty() {
+        assert!(std::time::Instant::now() < deadline);
+        tick(&mut h);
+    }
+    assert!(!h.log().iter().any(|(k, t)| k == "note"
+        && t.contains("already sent")
+        && t.contains("Your second report.")));
+    // The owner saw the attempt but rejected the write.
+    assert_eq!(posted(&h, "Your second report."), 1);
+    assert!(
+        !h.owner
+            .lock()
+            .unwrap()
+            .messages
+            .iter()
+            .any(|m| cmux_chief::rules::message_text(m).contains("Your second report."))
+    );
+}
+
+#[test]
+fn an_already_delivered_background_report_is_in_the_next_prompt() {
+    let mut h = two_open_reports();
+    observed_bracket(&mut h, "s2", "ended", "Your second report.");
+    reported(&mut h, "Your second report.");
+    let m = h.owner.lock().unwrap().messages.last().unwrap().clone();
+    assert!(m.client_msg_id.starts_with("turn:optchat:background:"));
+    h.brain
+        .step(Input::from(optchat_chief::daemon::DaemonEvent::Changed {
+            conversation: CONV.into(),
+            change: cmux_conversation::Change::Message { message: m },
+        }));
+    assert_eq!(
+        h.log()
+            .iter()
+            .filter(|(k, t)| k == "note" && t.contains("Your second report."))
+            .count(),
+        1
+    );
+    h.say("user_local", "What finished?");
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    let prompt = texts(inner.prompts.last().unwrap()).join("\n");
+    assert!(prompt.contains("Your second report."), "{prompt}");
+}
+
+// The long-tool fixture ends its first turn with a tool call, no text.
+// Its two original requests still need replies. Neither s2's report nor
+// s3's answer may clear those requests. Drive their actual watchdog before
+// checking the whole ledger is empty.
+fn check_silent_first_turn_retries(h: &mut Harness) {
+    let remaining = h.brain.awaiting_replies();
+    let pending: Vec<_> = remaining.iter().map(|a| a.preview.as_str()).collect();
+    assert_eq!(
+        pending,
+        ["run the long build", "while that runs: what is 5 plus 6?"]
+    );
+    let ids: Vec<_> = remaining.iter().map(|a| a.id.clone()).collect();
+    let before = h.owner.lock().unwrap().ops.len();
+    let current = h.brain.state().last_answers.clone();
+    assert_eq!(current.len(), 1);
+    assert!(!ids.contains(&current[0]));
+    assert!(
+        h.owner
+            .lock()
+            .unwrap()
+            .ops
+            .iter()
+            .any(|(_, op)| matches!(op,
+                Op::MessageSend { answers, parts, .. } if answers == &current
+                    && parts.iter().any(|p| matches!(p, Part::Text { .. }))
+            ))
+    );
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    let owner = h.owner.lock().unwrap();
+    for id in &ids {
+        assert!(owner.ops[before..].iter().any(|(_, op)| matches!(op,
+            Op::MessageSend { answers, parts, .. } if answers.contains(id)
+                && !answers.contains(&current[0]) && parts.iter().any(|p| matches!(p, Part::Text { .. }))
+        )), "missing the separate retry of {id}");
+    }
+}
+
+#[test]
 fn a_late_background_report_does_not_answer_the_new_question() {
     let mut h = two_open_reports();
     h.agents.hold(true);
@@ -2234,6 +2327,7 @@ fn a_late_background_report_does_not_answer_the_new_question() {
         after.iter().any(|a| a.preview.contains("unrelated")),
         "a background report was counted as the foreground answer"
     );
+    check_silent_first_turn_retries(&mut h);
     assert!(
         h.brain.awaiting_replies().is_empty(),
         "unfinished at the end: {:?}, last answers {:?}",
@@ -2379,6 +2473,7 @@ fn overlapping_reports_cannot_send_into_another_turn_or_end_it() {
     h.agents.release();
     h.settle_posts();
     assert_eq!(posted(&h, "Your second report."), 1);
+    check_silent_first_turn_retries(&mut h);
     assert!(
         h.brain.awaiting_replies().is_empty(),
         "unfinished at the end: {:?}, last answers {:?}",

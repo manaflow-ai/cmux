@@ -115,6 +115,9 @@ impl Brain {
             let (wire, overflow) = bounded_answers(&conversation, &key, &op);
             match daemon.op(&conversation, &key, &wire) {
                 Ok(change) => {
+                    if let Op::MessageSend { parts, .. } = &op {
+                        self.note_background_delivery(&conversation, &key, parts);
+                    }
                     // An accepted answer and outstanding child work are
                     // independent. Save this receipt before dropping the
                     // outbox entry, even after progress closed the watchdog.
