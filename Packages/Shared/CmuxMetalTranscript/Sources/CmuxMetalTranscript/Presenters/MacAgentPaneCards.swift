@@ -9,6 +9,14 @@ import Foundation
 /// Geometry measured off the React pane (verify ff8019c6, 1x): the card 19 under its fold, 12 in, a 16 px mark, the
 /// sentence on an 18 px line, the actions 8 under it (28 tall, 8 apart, 12 px text padded 4/8), Details 8 under them.
 extension MacAgentPanePresenter {
+    /// A turn's footer (Copy, Fork, Read aloud, More) is the pane's buttons, not the conversation: React's copy
+    /// never takes it, and VoiceOver reads its buttons, not a row (the verifier on cfda91f: a copy across two
+    /// replies fell back to page copy and dropped their links, and the row's label read out its control ids).
+    public func isChrome(_ item: TranscriptItem) -> Bool {
+        guard item.kind == .tool, MacAgentPaneMarks.plainTitle(item.title).hasPrefix(MacAgentPaneMarks.card) else { return false }
+        return MacAgentPaneMarks.fields(item).first?.hasPrefix("footer") ?? false
+    }
+
     func cardBlock(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         let fields = MacAgentPaneMarks.fields(item)
         switch fields.first {

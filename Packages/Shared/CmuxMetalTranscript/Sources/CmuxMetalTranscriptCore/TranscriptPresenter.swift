@@ -19,10 +19,14 @@ public protocol TranscriptPresenter: AnyObject {
     var toolFoldLines: Int { get }
     /// The colors `ColorIndex` values name, per appearance.
     func palette(dark: Bool) -> TranscriptPalette
+    /// Whether `item` is the transcript's chrome (a reply's action row) rather than content: copy leaves it out
+    /// and never treats it as a tool call, and accessibility shows only its controls (each a button).
+    func isChrome(_ item: TranscriptItem) -> Bool
 }
 
 public extension TranscriptPresenter {
     var toolFoldLines: Int { 12 }
+    func isChrome(_ item: TranscriptItem) -> Bool { false }
 }
 
 /// CSS-style line height: a multiple of the font's ascent plus descent, or a fixed height in points. Half the

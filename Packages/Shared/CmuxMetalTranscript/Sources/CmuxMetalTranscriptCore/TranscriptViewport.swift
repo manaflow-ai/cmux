@@ -215,7 +215,8 @@ public struct TranscriptAccessibilityItem {
         }
         for visible in blocks where visible.index < document.blockCount {
             let item = Int(document.blocks[visible.index].item)
-            guard item < document.items.count else { continue }
+            // Chrome (an action row) is read as its buttons, not as an item.
+            guard item < document.items.count, !document.presenter.isChrome(document.items[item]) else { continue }
             if current?.item != item {
                 flush()
                 current = (item, visible.y, visible.y, [], [])
