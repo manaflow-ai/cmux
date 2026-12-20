@@ -891,9 +891,9 @@ fn a_phone_archives_and_unarchives_one_workspace_and_nothing_else() {
     }
     // A mutation without its idempotency key, or another machine or session.
     let ops = json!([{"op": "archive", "items": [ITEM]}]);
-    assert_eq!(refused(&resource("sidebar.apply", json!({"ops": ops.clone()}), None))["ok"], false);
+    assert_eq!(refused(&resource("sidebar.apply", json!({"ops": ops}), None))["ok"], false);
     assert_eq!(
-        refused(&resource("sidebar.apply", json!({"machine": "other", "ops": ops.clone()}), Some("k")))["ok"],
+        refused(&resource("sidebar.apply", json!({"machine": "other", "ops": ops}), Some("k")))["ok"],
         false
     );
     assert_eq!(refused(&resource("sidebar.apply", json!({"ops": ops, "base": 3}), Some("k")))["ok"], false);

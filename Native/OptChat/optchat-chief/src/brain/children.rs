@@ -378,7 +378,10 @@ impl Brain {
         let mut gone = Vec::new();
         let mut running = false;
         for orphan in orphans {
-            let still_runs = !orphan.owner_stopped
+            let unverified =
+                self.state.unverified_inbox_session.as_deref() == Some(&orphan.session);
+            let still_runs = !unverified
+                && !orphan.owner_stopped
                 && !force
                 && matches!(
                     self.agents.session(&orphan.session),
@@ -393,7 +396,17 @@ impl Brain {
                 self.state.orphans.push(orphan);
                 continue;
             }
-            match crate::turn::adopt_orphan(&*self.agents, &self.chat, &orphan, &*self.log) {
+            // Stop an old full-access session even while Home is offline.
+            // A missing journal page is retried before purging. This is
+            // not an owner Stop, which discards the pending request.
+            let stop = if unverified {
+                self.agents.stop_preserving_history(&orphan.session)
+            } else {
+                Ok(())
+            };
+            match stop.and_then(|()| {
+                crate::turn::adopt_orphan(&*self.agents, &self.chat, &orphan, &*self.log)
+            }) {
                 Ok(()) => (self.log)(&format!("folded orphan turn session {}", orphan.session)),
                 Err(e) if e.contains("no session matches") => {
                     (self.log)(&format!(
@@ -412,6 +425,20 @@ impl Brain {
                     self.state.orphans.push(orphan);
                 }
             }
+        }
+        if self
+            .state
+            .unverified_inbox_session
+            .as_ref()
+            .is_some_and(|session| {
+                !self
+                    .state
+                    .orphans
+                    .iter()
+                    .any(|orphan| &orphan.session == session)
+            })
+        {
+            self.state.unverified_inbox_session = None;
         }
         self.orphan_wait = match (running, self.orphan_wait) {
             (false, _) => None,
@@ -540,6 +567,7 @@ impl Brain {
         match queued {
             Some(k) => {
                 self.queue[k] = super::Queued {
+                    arrival: self.queue[k].arrival,
                     text,
                     source,
                     images: Vec::new(),

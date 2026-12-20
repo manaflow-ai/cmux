@@ -5,16 +5,20 @@
 //! must revalidate after asynchronous work and abort work if identity changes.
 //! In particular, this does not stop an inherited acpmux after a memory clone.
 
+#[cfg(feature = "daemon")]
 use cmux_server_core::install_key::{InstallKey, SystemRandom};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "daemon")]
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "daemon")]
 use crate::cloud::client::Store;
+#[cfg(feature = "daemon")]
 use crate::cloud::wire::INSTALL_KEY_FILE;
 // Used only by `scoped`, which is compiled on Linux and in tests (#31721).
-#[cfg(any(target_os = "linux", test))]
+#[cfg(all(feature = "daemon", any(target_os = "linux", test)))]
 use crate::cloud::wire::BIND_FILE;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(all(feature = "daemon", any(target_os = "linux", test)))]
 use crate::config::Paths;
 
 pub const SOCKET: &str = "/run/cmux-host/identity.sock";
@@ -23,9 +27,9 @@ pub const RECEIPT: &str = "/var/lib/cmux/install/identity.json";
 /// Platform-scope enrollment is deliberately kept separate from legacy bind state.  A
 /// late scoped read must never rotate the key or receipt owned by normal enrollment.
 /// Like `scoped`, they exist on Linux and in tests only.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(all(feature = "daemon", any(target_os = "linux", test)))]
 const SCOPED_INSTALL_KEY_FILE: &str = "/var/lib/cmux/install/platform-scope-key.json";
-#[cfg(any(target_os = "linux", test))]
+#[cfg(all(feature = "daemon", any(target_os = "linux", test)))]
 const SCOPED_RECEIPT: &str = "/var/lib/cmux/install/platform-scope-identity.json";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +40,7 @@ pub struct HostIdentity {
     pub guest_key: String,
 }
 
+#[cfg(feature = "daemon")]
 impl HostIdentity {
     pub fn from_key(machine: &str, instance_id: &str, key: &InstallKey) -> Self {
         Self {
@@ -46,6 +51,7 @@ impl HostIdentity {
     }
 }
 
+#[cfg(feature = "daemon")]
 #[derive(Deserialize)]
 struct SavedKey {
     instance_id: String,
@@ -53,6 +59,7 @@ struct SavedKey {
 }
 
 /// Called after enrollment succeeds. The private key is never in the receipt.
+#[cfg(feature = "daemon")]
 pub(crate) fn record(store: &mut dyn Store, machine: &str, key: &InstallKey) -> Result<(), String> {
     let saved: SavedKey =
         serde_json::from_str(&store.read(INSTALL_KEY_FILE).ok_or("no install key")?)
@@ -71,7 +78,7 @@ pub(crate) fn record(store: &mut dyn Store, machine: &str, key: &InstallKey) -> 
 
 /// The caller supplies a NEW metadata observation, never the cached status id.
 /// Its only caller is the Linux host loop (`linux/mod.rs`), so it is compiled there and in tests.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(all(feature = "daemon", any(target_os = "linux", test)))]
 pub(crate) fn enrolled(store: &dyn Store, fresh_instance: &str) -> Result<HostIdentity, String> {
     use crate::cloud::wire::{BIND_FILE, BOUND_FILE, Bound};
 
@@ -107,7 +114,7 @@ pub(crate) fn enrolled(store: &dyn Store, fresh_instance: &str) -> Result<HostId
 /// in progress or an already enrolled legacy receipt keeps this path fenced, while a
 /// bound machine with no receipt can bootstrap the separate scoped enrollment.
 // `turn_scope` is unix-only, so a Windows test build has no scoped path.
-#[cfg(any(target_os = "linux", all(test, unix)))]
+#[cfg(all(feature = "daemon", any(target_os = "linux", all(test, unix))))]
 pub(crate) fn scoped(store: &mut dyn Store, paths: &Paths) -> Result<HostIdentity, String> {
     if store.present(BIND_FILE)? || store.present(RECEIPT)? {
         return Err("identity enrollment is pending".to_owned());
@@ -143,10 +150,10 @@ pub(crate) fn scoped(store: &mut dyn Store, paths: &Paths) -> Result<HostIdentit
 
 #[cfg(target_os = "linux")]
 mod ipc;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "daemon"))]
 pub(crate) use ipc::Listener;
 #[cfg(target_os = "linux")]
 pub use ipc::query;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "daemon"))]
 mod tests;

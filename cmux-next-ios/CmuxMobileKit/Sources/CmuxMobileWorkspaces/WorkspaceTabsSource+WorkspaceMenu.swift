@@ -15,15 +15,17 @@ extension WorkspaceTabsSource {
         return WorkspaceGridMenu.Facts(
             title: workspace.title, canManage: creator.canManage(workspace), canArrange: creator.canArrange(workspace), canGroup: creator.canGroup(workspace),
             canDuplicate: creator.canDuplicate(workspace), isPinned: workspace.isPinnedAnywhere, isGrouped: workspace.group != nil,
-            groupChoices: creator.groupChoices(for: workspace).map { .init(id: $0.id, name: $0.displayName) },
-            newTabOptions: newTabOptions.map { .init(id: $0.id, title: $0.title, systemImage: $0.systemImage) },
+            groupChoices: creator.groupChoices(for: workspace).map(WorkspaceGridMenu.Facts.Group.init),
             tabCount: workspace.tabs.count, color: WorkspaceColor(stored: workspace.colorHex), hasColor: workspace.colorHex != nil,
             hasUnread: store.showsUnread(workspace), hasLink: workspace.copyLinkText != nil,
             canArchive: creator.canArchive(workspace), isArchived: workspace.isArchived)
     }
 
-    public func overviewMenu() -> [TabsKitMenuSection] {
-        guard let facts = gridMenuFacts else { return [] }
+    public func overviewMenu() -> [TabsKitMenuSection] { overviewMenu(gridMenuFacts) }
+
+    /// The grid's More from `facts` read before (the host bar's snapshot, `WorkspaceHostBarModel`).
+    func overviewMenu(_ facts: WorkspaceGridMenu.Facts?) -> [TabsKitMenuSection] {
+        guard let facts else { return [] }
         return WorkspaceGridMenu(facts).sections.map { TabsKitMenuSection(title: $0.title, $0.rows.map(menuItem)) }
     }
 
@@ -42,15 +44,10 @@ extension WorkspaceTabsSource {
         return item
     }
 
-    /// A row of the menu was chosen: the kit's step (New Tab, Select Tabs, Close All Tabs) asked
-    /// of the grid, or the workspace's done at once as from its row, or asked first.
+    /// A row of the menu was chosen: the kit's step (Select Tabs, Close All Tabs) asked of the
+    /// grid, or the workspace's done at once as from its row, or asked first.
     func runWorkspaceAction(_ action: WorkspaceGridMenu.Action) {
         switch action {
-        case let .newTab(id):
-            // The grid's (+) with this option, through the kit's own path.
-            guard let option = newTabOptions.first(where: { $0.id == id }) else { return }
-            overviewRequest = .newTab(option)
-            return
         case .selectTabs:
             overviewRequest = .selectTabs
             return
@@ -77,13 +74,8 @@ extension WorkspaceTabsSource {
             withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setArchived(workspace, archived) }
         case let .setUnread(unread):
             creator.setUnread(workspace, unread)
-        case let .moveToGroup(id):
-            guard let group = creator.groupChoices(for: workspace).first(where: { $0.id == id }) else { return }
-            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(workspace, in: group) }
-        case .moveToNewGroup:
-            groupingWorkspace = workspace
-        case .removeFromGroup:
-            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(workspace, in: nil) }
+        case .moveToGroup, .moveToNewGroup, .removeFromGroup:
+            creator.runGroupRow(action, on: workspace) { groupingWorkspace = workspace }
         case .duplicate:
             creator.duplicate(workspace)
         case .copyLink:
@@ -91,7 +83,7 @@ extension WorkspaceTabsSource {
             copyText(link)
         case .close:
             closingWorkspace = workspace
-        case .newTab, .selectTabs, .closeAllTabs:
+        case .selectTabs, .closeAllTabs:
             break
         }
     }
@@ -118,6 +110,26 @@ extension WorkspaceTabsSource {
         exitOnce()
         let theme = CmuxMobileTheme.standard
         withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.close(workspace) }
+    }
+}
+
+extension WorkspaceCreator {
+    /// A row of `WorkspaceGridMenu.groupRows` was chosen, from the tab grid's More or the
+    /// workspace's row menu in Workspaces: into one of the Mac's groups or out of its own at once
+    /// (undone if the Mac refuses), or `askNewGroupName` for Move Workspace to New Group.
+    func runGroupRow(_ action: WorkspaceGridMenu.Action, on workspace: Workspace, askNewGroupName: () -> Void) {
+        let theme = CmuxMobileTheme.standard
+        switch action {
+        case let .moveToGroup(id):
+            guard let group = groupChoices(for: workspace).first(where: { $0.id == id }) else { return }
+            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { place(workspace, in: group) }
+        case .moveToNewGroup:
+            askNewGroupName()
+        case .removeFromGroup:
+            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { place(workspace, in: nil) }
+        default:
+            break
+        }
     }
 }
 #endif

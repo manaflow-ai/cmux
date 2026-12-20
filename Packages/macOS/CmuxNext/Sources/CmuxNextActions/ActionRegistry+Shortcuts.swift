@@ -134,6 +134,7 @@ extension ActionRegistry {
     /// or a chord), then its alternates. Nil when cmux.json does not set it.
     public func configuredShortcuts(for id: ActionID) -> [[Shortcut]]? {
         let id = canonicalID(for: id)
+        let alternates = alternateShortcuts[id] ?? []
         let primary: [Shortcut]
         if let chord = chordOverrides[id] {
             primary = [chord.first, chord.second]
@@ -141,9 +142,9 @@ extension ActionRegistry {
             guard let override else { return [] }
             primary = [override]
         } else {
-            return nil
+            return alternates.isEmpty ? nil : alternates
         }
-        return [primary] + (alternateShortcuts[id] ?? [])
+        return [primary] + alternates
     }
 
     /// Sets `keys` as `id`'s override and alternates, in order (a repeated

@@ -87,7 +87,6 @@ class RunCheckPiecesClassificationTests(unittest.TestCase):
                 "bun run check:closed-kit",
                 "bun run check:effect-cleanup",
                 "vp lint",
-                "vp check --no-fmt --no-lint",
             },
         )
         self.assertEqual(self.mod.piece_priority("vp check --no-fmt --no-lint", scripts), self.mod.PRIORITY_VP_HEAVY)

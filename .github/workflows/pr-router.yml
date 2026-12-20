@@ -170,7 +170,6 @@ jobs:
             scripts/ci/risk_tier.py
             scripts/ci/ci_steps.py
             scripts/ci/check_reusable_workflow_permissions.py
-            scripts/ci/deadline_http.py
             scripts/ci/cmux-machine-channel-pr-plan.sh
             scripts/ci/cmux_machine_channel_head_built.py
             scripts/ci/gh_http.py
@@ -212,14 +211,6 @@ jobs:
             scripts/ci/install-actionlint.sh
             .gitmodules
             scripts/ci/github_refusal.py
-            scripts/ci/app_ffi_pin.py
-            scripts/ci/cargo_affected.py
-            scripts/ci/cmux_next_route.py
-            scripts/ci/cmux_next_rust_inputs.py
-            scripts/ci/run_python_test_lane.py
-            scripts/ci/select_package_tests.py
-            scripts/ci/test_execution_registry.py
-            scripts/ci/ui_shot_check.py
             scripts/cmux-next/ui_routes.py
             cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
           sparse-checkout-cone-mode: false
@@ -241,7 +232,13 @@ jobs:
       - name: Every reusable-workflow call stays within its caller's permissions
         id: workflow-permissions-lint
         working-directory: .ci-sparse/pr-router-route
-        run: python3 -I scripts/ci/check_reusable_workflow_permissions.py --workflows-dir .github/workflows
+        run: |
+          set -euo pipefail
+          if git rev-parse --verify -q HEAD^1 >/dev/null && changed_gh="$(git diff --name-only HEAD^1 HEAD -- .github)" && [ -z "$changed_gh" ]; then
+            echo "no .github/ file changed: reusable-workflow permissions unchanged"
+            exit 0
+          fi
+          python3 -I scripts/ci/check_reusable_workflow_permissions.py --workflows-dir .github/workflows
       # A workflow GitHub cannot parse starts 0 jobs, so no check of its own can catch it: cmux#75631 put timeout-minutes
       # on a job that calls a reusable workflow (invalid, actionlint syntax-check) and merged at 10:42Z 2026-12-06; every
       # push run of cmux-tui-artifacts.yml then failed instantly. The lint (scripts/ci/workflow_start_lint.py) lived only

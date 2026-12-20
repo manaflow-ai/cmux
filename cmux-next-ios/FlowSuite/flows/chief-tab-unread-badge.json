@@ -1,0 +1,22 @@
+{
+  "id": "chief-tab-unread-badge",
+  "title": "A Chief reply that arrives while the person is on another tab puts the Workspaces tab's red count on the Chief tab; opening Chief clears it, and a relaunch does not count it again",
+  "source": [
+    "aziz:chief-tab-unread-indicator"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefTabBadgeTests",
+    "CmuxMobileShellTests/TabBadgesTests"
+  ],
+  "ui": [
+    "ChiefTabUnreadBadgeUITests"
+  ],
+  "swift": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/TabBadges.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSources.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSession.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationStore.swift"
+  ]
+}
