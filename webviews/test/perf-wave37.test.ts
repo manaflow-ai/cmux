@@ -17,6 +17,7 @@ import {
 } from "../src/pages/keybindings/model";
 import type { Binding } from "../src/pages/keybindings/types";
 import { mergeQueue } from "../src/agent-session/acpmux/direct/queue";
+import { sameJsonValue } from "../src/ui/sameJsonValue";
 import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
 import { SubsessionStore } from "../src/agent-session/acpmux/subagents/subsessions";
 import type { RawEmojiTable } from "../src/icon-picker/emojiData";
@@ -409,5 +410,24 @@ describe("perf-wave37: subagents/subsessions.ts SubsessionStore batched & JSON-f
     expect(nameEvents).toBe(2);
     expect(store.has("s-0")).toBe(false);
     expect(store.chatsOn("cloud-0")[0]?.name).toBe("aaa-first");
+  });
+});
+
+describe("perf-wave37: ui/sameJsonValue top-level vs array nullish semantics", () => {
+  test("distinguishes top-level undefined/toJSON=>undefined from null while coercing inside arrays", () => {
+    expect(sameJsonValue(undefined, null)).toBe(false);
+    expect(sameJsonValue(null, undefined)).toBe(false);
+    expect(sameJsonValue(undefined, Number.NaN)).toBe(false);
+    expect(sameJsonValue(() => 1, null)).toBe(false);
+    expect(sameJsonValue(Symbol("s"), null)).toBe(false);
+    expect(sameJsonValue({ toJSON: () => undefined }, null)).toBe(false);
+    expect(sameJsonValue({ toJSON: () => undefined }, undefined)).toBe(true);
+    expect(sameJsonValue(Number.NaN, null)).toBe(true);
+    expect(sameJsonValue(Number.POSITIVE_INFINITY, null)).toBe(true);
+    expect(sameJsonValue([undefined, () => 1, Symbol("s"), Number.NaN], [null, null, null, null])).toBe(true);
+    expect(sameJsonValue({ a: undefined }, { a: null })).toBe(false);
+    expect(sameJsonValue({ a: { toJSON: () => undefined } }, {})).toBe(true);
+    expect(sameJsonValue({ a: { toJSON: () => undefined } }, { a: null })).toBe(false);
+    expect(() => sameJsonValue(1n, 1n)).toThrow(TypeError);
   });
 });

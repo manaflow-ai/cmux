@@ -411,11 +411,9 @@ function formerLabels(entry: AcpmuxSessionEntry): string[] {
   return labels;
 }
 
-const MACHINE_NAME_COLLATOR = intl.Collator();
-
 /// A machine menu's order: by name, then id.
-const byMachineName = (a: MachineChat, b: MachineChat) =>
-  MACHINE_NAME_COLLATOR.compare(a.name, b.name) || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0);
+const compareMachineName = (collator: Intl.Collator, a: MachineChat, b: MachineChat) =>
+  collator.compare(a.name, b.name) || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0);
 
 function nameRow(entry: AcpmuxSessionEntry, before: NameRow | undefined): NameRow {
   const id = entry.sessionId;
@@ -625,7 +623,8 @@ export class SubsessionStore {
           for (let i = 0; i < addList.length; i += 1) nextChats.push(addList[i]!);
         }
         if (nextChats.length > 0) {
-          nextChats.sort(byMachineName);
+          const collator = intl.Collator();
+          nextChats.sort((a, b) => compareMachineName(collator, a, b));
           this.machines.set(host, nextChats);
         } else {
           this.machines.delete(host);
@@ -711,11 +710,12 @@ export class SubsessionStore {
       if (at >= 0) chats.splice(at, 1);
     }
     if (to) {
+      const collator = intl.Collator();
       let low = 0;
       let high = chats.length;
       while (low < high) {
         const mid = (low + high) >>> 1;
-        if (byMachineName(chats[mid]!, to) < 0) low = mid + 1;
+        if (compareMachineName(collator, chats[mid]!, to) < 0) low = mid + 1;
         else high = mid;
       }
       chats.splice(low, 0, to);
