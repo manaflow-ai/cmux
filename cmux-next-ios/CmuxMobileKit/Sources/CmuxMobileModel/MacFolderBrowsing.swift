@@ -221,10 +221,13 @@ public struct MacFolderError: Error, Equatable, Sendable {
     /// other refusal shows as the Mac words it.
     public var code: String
     public var message: String
+    /// For a `privacy` refusal whose folder is known: the setting that opens it.
+    public var access: MacPrivacyAccess?
 
-    public init(code: String, message: String) {
+    public init(code: String, message: String, access: MacPrivacyAccess? = nil) {
         self.code = code
         self.message = message
+        self.access = access
     }
 
     /// The person's sentence for a close code from Mac `macName`. `path` is the folder the phone
@@ -233,7 +236,7 @@ public struct MacFolderError: Error, Equatable, Sendable {
     public static func from(code: String, reason: String, macName: String, path: String? = nil) -> MacFolderError {
         if code == "privacy", let kind = path.flatMap(MacPrivacyAccess.folderKind(ofPath:)) {
             let access = MacPrivacyAccess.access(kind: kind)
-            return MacFolderError(code: code, message: access.title(macName: macName) + ". " + access.settingsPath)
+            return MacFolderError(code: code, message: access.title(macName: macName) + ". " + access.settingsPath, access: access)
         }
         let message: String = switch code {
         case "off": String(localized: "Let iPhones Browse Folders is off on \(macName). Turn it on in cmux Settings > Mobile on that Mac.")

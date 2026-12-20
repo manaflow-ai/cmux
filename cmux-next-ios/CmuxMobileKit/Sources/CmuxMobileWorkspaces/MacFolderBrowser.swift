@@ -368,6 +368,7 @@ struct MacFolderPage: View {
         switch error.code {
         case "off": String(localized: "Folder Browsing Is Off")
         case "unknown_service": String(localized: "Update cmux on Your Mac")
+        case "privacy" where error.access != .fullDisk && error.access != nil: MacPrivacyAccess.needsFilesAndFolders
         case "privacy": String(localized: "Needs Full Disk Access")
         case "not_found": String(localized: "Folder Not Found")
         case "offline", "timeout": String(localized: "Can't Reach Your Mac")

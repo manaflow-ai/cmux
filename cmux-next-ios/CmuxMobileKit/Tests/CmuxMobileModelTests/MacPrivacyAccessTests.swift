@@ -75,5 +75,10 @@ import Testing
         let unnamed = MacFolderError.from(code: "privacy", reason: "", macName: "Studio", path: "/opt/x")
         #expect(unnamed.message.contains("Full Disk Access"), "a folder the path doesn't name keeps today's copy")
         #expect(MacFolderError.from(code: "privacy", reason: "", macName: "Studio").code == "privacy")
+        // The page's heading follows the same grant: "Needs Full Disk Access" over a Files & Folders
+        // sentence told the person two different things.
+        #expect(documents.access == .filesAndFolders(kind: "documents"))
+        #expect(mail.access == .fullDisk)
+        #expect(unnamed.access == nil)
     }
 }
