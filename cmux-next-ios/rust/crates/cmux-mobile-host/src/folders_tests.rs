@@ -486,6 +486,6 @@ fn the_accounts_own_folders_stay_guarded_when_home_points_elsewhere() {
     assert_eq!(documents.closed(&account.join("Documents/taxes")), None);
     assert_eq!(documents.closed(&account.join("Desktop")), Some(Closed::Privacy("desktop")));
     // The same folder twice is one home.
-    let same = Scope::probe(scope.home.clone(), false, |_| false).with_account_home(Some(scope.home.clone()));
+    let same = Scope::probe(scope.home.clone(), false, |_| false).with_account_home(Some(scope.home));
     assert_eq!(same.account_home, None);
 }
