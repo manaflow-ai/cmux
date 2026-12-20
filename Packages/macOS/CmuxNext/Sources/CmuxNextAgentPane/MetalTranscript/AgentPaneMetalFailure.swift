@@ -5,15 +5,53 @@ import Foundation
 /// A failed turn's card and action row as the React pane draws them (TurnRows.tsx `TurnFailure`, `TurnFooter`;
 /// `failureCopy.ts`), as Mac presenter cards (``MacAgentPaneMarks``): DEBUG prototype, `CMUX_METAL_TRANSCRIPT=1`.
 ///
-/// The sentence and the way out follow `failureKind` and `failureRecovery` for the kinds a local chat meets most:
-/// a refused credential (401/403, unauthorized, forbidden, authentication, OAuth: Switch model, Use an API key; the
-/// page's Sign in again and Retry come with a login command the records do not name), rate limits and capacity (Retry, Switch model), an unreachable server and a full context
-/// (Compact, Retry); anything else is the generic sentence with Retry. The rest of the classifier (Cloud sign-in,
-/// proxies, credits, trust, team caps, typed error codes) is not ported: those draw the generic card.
+/// The sentence follows `failureKind` for the kinds a local chat meets most: a refused credential (401/403,
+/// unauthorized, forbidden, authentication, OAuth: `auth`), rate limits and capacity, an unreachable server and a full
+/// context; anything else is the generic sentence. The rest of the classifier (Cloud sign-in, proxies, credits, trust,
+/// team caps, typed error codes) is not ported: those draw the generic card.
+///
+/// The way out is TurnFailure's rule, from the same inputs React reads: the kind's `failureRecovery`, whether the
+/// kind offers Switch model, whether the chat has a login to run (the harness catalog's or health row's login
+/// command, `chatLoginCommand`: ``AgentPaneMetalRecords/logins``), and whether its agent is a built-in one whose
+/// CLI reads an API key (`apiKeySignIn`). In order: Switch model when it leads, Compact, Sign in again, Use an API
+/// key, Retry, then Switch model when it follows; one of them filled.
 nonisolated enum AgentPaneMetalFailure {
+    enum Kind: Equatable { case contextFull, rateLimited, unreachable, auth, other }
+    enum Recovery: Equatable { case retry, switchModel, compact, signIn }
+
+    /// failureCopy.ts `failureRecovery` for the ported kinds.
+    static func recovery(_ kind: Kind) -> Recovery {
+        switch kind {
+        case .contextFull: .compact
+        case .auth: .signIn
+        case .rateLimited, .unreachable, .other: .retry
+        }
+    }
+
+    /// TurnFailure's buttons for a failed turn the reader can retry: (id, label, filled), in React's order.
+    static func actions(_ kind: Kind, canLogin: Bool, apiKey: Bool) -> [(id: String, label: String, primary: Bool)] {
+        let recovery = recovery(kind)
+        let offersSwitch = [.rateLimited, .unreachable, .auth].contains(kind)
+        let signInFirst = recovery == .signIn && canLogin
+        let localKey = recovery == .signIn && apiKey
+        let offersRetry = recovery != .signIn || signInFirst
+        let compactFirst = recovery == .compact
+        let switchFirst = offersSwitch && kind != .unreachable && !signInFirst && (recovery == .switchModel || !offersRetry)
+        var out: [(id: String, label: String, primary: Bool)] = []
+        if switchFirst { out.append(("switch-model", "Switch model", true)) }
+        if compactFirst { out.append(("compact", "Compact", true)) }
+        if signInFirst { out.append(("sign-in", "Sign in again", true)) }
+        if localKey { out.append(("api-key", "Use an API key", false)) }
+        if offersRetry { out.append(("retry", "Retry", !(switchFirst || compactFirst || signInFirst))) }
+        if offersSwitch, !switchFirst { out.append(("switch-model", "Switch model", false)) }
+        return out
+    }
+
     /// The card and the row under it for a failed `turn_result` (`result`: its `msg`). `prompt` is the failed
-    /// prompt's seq (Retry resends it), `turn` the result's seq (Fork forks through it).
-    static func items(_ result: [String: Any], prompt: Int?, turn: String, harness id: String?) -> [TranscriptItem] {
+    /// prompt's seq (Retry resends it), `turn` the result's seq (Fork forks through it); `canLogin` whether the
+    /// chat's harness has a login command.
+    static func items(_ result: [String: Any], prompt: Int?, turn: String, harness id: String?, canLogin: Bool = false)
+        -> [TranscriptItem] {
         let harness = harnessName(id)
         let builtIn = id.map { $0.lowercased().hasPrefix("claude") || $0.lowercased().hasPrefix("codex") } ?? false
         let text = result["errorText"] as? String ?? ""
@@ -22,29 +60,28 @@ nonisolated enum AgentPaneMetalFailure {
         let status = text.range(of: #"\b40[13]\b"#, options: .regularExpression).map { String(text[$0]) }
         let auth = status != nil || lower.range(of: #"unauthori[sz]ed|forbidden|authenticat|\boauth\b"#,
                                                 options: .regularExpression) != nil
+        let kind: Kind
         let sentence: String
-        var actions: [(id: String, label: String, primary: Bool)]
         if code.range(of: "context|too_long", options: .regularExpression) != nil || lower.contains("context window") {
+            kind = .contextFull
             sentence = "This chat is too long for \(harness)’s context window. Compact it, then retry."
-            actions = [("compact", "Compact", true), ("retry", "Retry", false)]
         } else if code.range(of: "rate|quota|capacity", options: .regularExpression) != nil
                     || lower.range(of: "rate limit|overloaded|capacity", options: .regularExpression) != nil {
+            kind = .rateLimited
             sentence = "\(harness) is rate limited or out of capacity. Try again in a moment, or switch model."
-            actions = [("retry", "Retry", true), ("switch-model", "Switch model", false)]
         } else if code.range(of: "peer|unreachable|connect|network", options: .regularExpression) != nil {
+            kind = .unreachable
             sentence = "\(harness) could not reach its server."
-            actions = [("retry", "Retry", true), ("switch-model", "Switch model", false)]
         } else if auth {
+            kind = .auth
             sentence = "The provider refused \(harness)’s credentials (\(status ?? "401"))."
-            // TurnRows.tsx: with no login to run (`reauthenticate`, from the harness catalog's login command, which
-            // no record carries) Switch model leads, Use an API key beside it, and no Retry (it would fail the same).
-            // Use an API key only for the built-in agents whose CLIs read one (`apiKeySignIn`: the parity harness
-            // gets Switch model alone).
-            actions = [("switch-model", "Switch model", true)] + (builtIn ? [("api-key", "Use an API key", false)] : [])
         } else {
+            kind = .other
             sentence = text.isEmpty ? "The turn failed" : "\(harness) ran into a problem and stopped."
-            actions = [("retry", "Retry", true)]
         }
+        // cloudAgentLogin.ts `localApiKeyLogin`: only the built-in `claude` and `codex` (a route signs in its own way).
+        let apiKey = ["claude", "codex"].contains(id.map { ($0 as NSString).lastPathComponent } ?? "")
+        let actions = Self.actions(kind, canLogin: canLogin, apiKey: apiKey)
         let retry = prompt.map { "retry:user-\($0)" } ?? "retry"
         let spec = actions.map { action in
             let id = action.id == "retry" ? retry : action.id

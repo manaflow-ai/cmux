@@ -35,6 +35,8 @@ actor AgentPaneMetalFeed {
     /// until a page of its records says it has none (a new chat).
     private var switching = false
     private var answered = false
+    /// A reply in this batch named a harness's login command the mapping did not know.
+    private var loginsChanged = false
 
     init(apply: @escaping @Sendable (Change, Int) -> Void) {
         self.apply = apply
@@ -77,6 +79,7 @@ actor AgentPaneMetalFeed {
             switching = true
             answered = false
         }
+        loginsChanged = false
         var rebuild = switching
         // The chat's harness as the page names it (`summary.harness`), for a failure card's words.
         if let harness { model.harness = harness }
@@ -96,8 +99,11 @@ actor AgentPaneMetalFeed {
                 }
             }
         }
+        if loginsChanged, !records.isEmpty { rebuild = true }
         if rebuild {
+            let logins = model.logins
             model = AgentPaneMetalRecords(opened: model.opened, harness: model.harness, dayWords: model.dayWords)
+            model.logins = logins
             var images: [(String, String)] = []
             for (_, record) in records.sorted(by: { $0.key < $1.key }) {
                 for case .image(let id, let data) in model.take(record) { images.append((id, data)) }
@@ -118,7 +124,9 @@ actor AgentPaneMetalFeed {
         records = [:]
         templates = [:]
         newest = 0
+        let logins = model.logins
         model = AgentPaneMetalRecords(harness: model.harness, dayWords: model.dayWords)
+        model.logins = logins
     }
 
     /// A kept tail's packed run of text chunks (webviews `tailCache.ts` `packStreamed`: one record at the run's last
@@ -187,6 +195,17 @@ actor AgentPaneMetalFeed {
             let result = object["result"] as? [String: Any]
             if let agent = result?["agent"] as? String { model.harness = agent }
             if result?["events"] != nil { answered = true }
+            // `_acpmux/harnesses` and `_acpmux/harness/health` replies: which harnesses have a login to run. A
+            // change rebuilds, so a failure card already drawn gets its Sign in again.
+            if let harnesses = result?["harnesses"] as? [[String: Any]] {
+                var logins = model.logins
+                for entry in harnesses {
+                    guard let id = entry["id"] as? String else { continue }
+                    let login = entry["login"] as? String ?? (entry["auth"] as? [String: Any])?["login"] as? String
+                    if login?.trimmingCharacters(in: .whitespaces).isEmpty == false { logins.insert(id) }
+                }
+                if logins != model.logins { model.logins = logins; loginsChanged = true }
+            }
             return (result?["events"] as? [[String: Any]] ?? []).flatMap(Self.unpacked)
         default:
             return []

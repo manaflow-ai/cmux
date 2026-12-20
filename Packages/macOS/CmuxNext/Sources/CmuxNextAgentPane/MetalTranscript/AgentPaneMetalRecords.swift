@@ -52,6 +52,9 @@ nonisolated struct AgentPaneMetalRecords {
     /// The newest prompt's seq (a failed turn's Retry resends it) and the chat's harness id, when a record names it.
     private var promptSeq: Int?
     var harness: String?
+    /// Harnesses with a login command (the catalog's `auth.login` or the health row's `login`, as the page's
+    /// `chatLoginCommand` reads them): a refused credential's card leads with Sign in again for these.
+    var logins: Set<String> = []
     /// For the timestamp lines (``AgentPaneMetalDates``): whether the chat's records start at its creation, whether a
     /// prompt came yet, the running turn's newest reply's time, and the last finished turn's answer's (ms).
     private var fromStart = false, prompted = false
@@ -134,7 +137,8 @@ nonisolated struct AgentPaneMetalRecords {
         replyAt = nil
         let folded = reply == nil ? work : Array(work.dropLast())
         let duration = (result["durationMs"] as? Double).map { $0 / 1000 } ?? (end - running.at) / 1000
-        let seconds = max(0, Int(duration.rounded()))
+        // formatDuration (turns.ts): whole seconds, floored.
+        let seconds = max(0, Int(duration.rounded(.down)))
         let label = seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m \(seconds % 60)s"
         let status = result["status"] as? String
         let verb = switch status {
@@ -198,8 +202,9 @@ nonisolated struct AgentPaneMetalRecords {
                                         text: []))
         }
         if status == "failed" {
-            items += AgentPaneMetalFailure.items(result, prompt: promptSeq, turn: seq,
-                                                 harness: harness ?? result["agent"] as? String)
+            let agent = harness ?? result["agent"] as? String
+            items += AgentPaneMetalFailure.items(result, prompt: promptSeq, turn: seq, harness: agent,
+                                                 canLogin: agent.map(logins.contains) ?? false)
                 .map { opened.contains("dismissed:" + $0.id) ? Self.stub($0) : mark($0) }
         }
         // The chat's last footer carries the room the pane keeps under its last turn (its bottom inset).
