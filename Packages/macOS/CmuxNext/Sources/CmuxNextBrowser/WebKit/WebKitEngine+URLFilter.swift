@@ -1,9 +1,9 @@
 public import Foundation
 
-extension WebKitTab {
+extension BrowserURLFilter {
     /// A preview hosted inside this tab must honor the same managed URL rules.
-    public func blocksNavigation(to url: URL) -> Bool {
-        engine?.urlFilter.blocks(url) ?? true
+    @MainActor public static func blocks(_ url: URL, in tab: WebKitTab) -> Bool {
+        tab.engine?.urlFilter.blocks(url) ?? true
     }
 }
 

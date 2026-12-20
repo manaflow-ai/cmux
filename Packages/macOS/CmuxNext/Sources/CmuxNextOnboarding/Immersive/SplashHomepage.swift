@@ -70,8 +70,8 @@ final class SplashHomepage: NSView, WKNavigationDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private func allows(_ url: URL?) -> Bool {
-        guard let url, url.scheme == "https", url.host() == "cmux.com", url.port == nil || url.port == 443 else { return false }
-        return tab?.blocksNavigation(to: url) == false
+        guard let tab, let url, url.scheme == "https", url.host() == "cmux.com", url.port == nil || url.port == 443 else { return false }
+        return !BrowserURLFilter.blocks(url, in: tab)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
