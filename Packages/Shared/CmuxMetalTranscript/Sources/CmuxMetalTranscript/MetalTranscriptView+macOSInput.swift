@@ -18,6 +18,21 @@ import CmuxMetalTranscriptCore
 extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServicesMenuRequestor {
     private func point(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
+    // MARK: Scrolling
+
+    /// Wheel and trackpad, momentum included (the system sends the momentum phase as more events). A line-based
+    /// wheel moves 16 pt a line. Content moves under a still pointer, so the hovered control follows it.
+    override public func scrollWheel(with event: NSEvent) {
+        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 16
+        surface.scroll(by: -Double(delta))
+        if pressedControl == nil {
+            let control = surface.viewport.control(at: point(event))
+            if control != surface.hoveredControl { surface.hoveredControl = control }
+        }
+        if let dragging = dragPointer { surface.extendSelection(to: dragging) }
+        setNeedsRedraw()
+    }
+
     // MARK: Press, drag, release
 
     override public func mouseDown(with event: NSEvent) {
