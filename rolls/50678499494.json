@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50678499494",
+  "recorded_at": "2026-12-20T21:12:04Z",
+  "reason": "cmux-tui c366a6d7f122 changes the image's cmux-tui (pinned d3b0ac4134dd)",
+  "dry_run": false,
+  "cmux_tui": "c366a6d7f1221347d0d3d32ec25541ec471af345",
+  "fixes": [
+    {
+      "sha": "c366a6d7f1221347d0d3d32ec25541ec471af345",
+      "mergedAt": "2026-12-20T20:37:13Z",
+      "subject": "perf(rust): wave 31 — layer cmux-tailnet & cmux-server-core, lean acpmux->cmux-pool-pod, trim tokio features (#87379)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T21:12:04Z",
+    "snapshot_id": "sh-46c4c1286e84491b979be836baecda68",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50678499494): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "132acdf8e8f6c6c0cf1fb2bc1834d0d5847938ab",
+    "image": "cloud-native-auto-c366a6d7-50678499494-1",
+    "revision": "ci-50678499494-1",
+    "at": "2026-12-20T21:12:04Z"
+  },
+  "rolled_back": false
+}
