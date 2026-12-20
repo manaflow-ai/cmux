@@ -353,20 +353,43 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 /// `text` without the contents of its closed fenced code blocks, so a snippet a Markdown document
 /// quotes (a fenced `const` or `import`) is not read as the result being source. An unclosed fence
 /// keeps its lines: a file that merely starts with backticks is still checked as code.
+const LEADING_WS_RE = /^\s/;
+const ONLY_WS_RE = /^\s*$/;
+
+function closesToolFence(line: string, target: number, minLen: number): boolean {
+  const len = line.length;
+  if (len < minLen) return false;
+  let i = 0;
+  while (i < 3 && i < len && line.charCodeAt(i) === 32) i += 1;
+  const start = i;
+  while (i < len && line.charCodeAt(i) === target) i += 1;
+  if (i - start < minLen) return false;
+  while (i < len) {
+    const c = line.charCodeAt(i);
+    if (c >= 160) return ONLY_WS_RE.test(line.slice(i));
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13 && c !== 11 && c !== 12) return false;
+    i += 1;
+  }
+  return true;
+}
+
 function outsideFences(text: string): string {
+  if (text.indexOf("```") < 0 && text.indexOf("~~~") < 0) return text;
   const lines = text.split("\n");
   const kept: string[] = [];
   for (let index = 0; index < lines.length; index += 1) {
-    const open = FENCE.exec(lines[index]!)?.[1];
+    const line = lines[index]!;
+    const open = line.indexOf("```") >= 0 || line.indexOf("~~~") >= 0 ? FENCE.exec(line)?.[1] : undefined;
     if (!open) {
-      kept.push(lines[index]!);
+      kept.push(line);
       continue;
     }
-    const close = new RegExp(`^ {0,3}${open[0] === "`" ? "`" : "~"}{${open.length},}\\s*$`);
+    const target = open.charCodeAt(0);
+    const minLen = open.length;
     let end = index + 1;
-    while (end < lines.length && !close.test(lines[end]!)) end += 1;
+    while (end < lines.length && !closesToolFence(lines[end]!, target, minLen)) end += 1;
     if (end === lines.length) {
-      kept.push(lines[index]!);
+      kept.push(line);
       continue;
     }
     index = end;
@@ -377,23 +400,49 @@ function outsideFences(text: string): string {
 /// A stack frame or cause under a log line, indented or not.
 const LOG_FRAME = /^\s*(?:at\s|Caused by:|\.\.\.)/;
 
+function isLogLine(line: string): boolean {
+  for (let i = 0; i < LOG_LINE.length; i += 1) {
+    if (LOG_LINE[i]!.test(line)) return true;
+  }
+  return false;
+}
+
 /// Log output: the first line is a log line, every other line is one, a frame, or indented detail,
 /// and at least half are log lines or frames, so Markdown with indented code is not read as a log.
-function isLog(lines: string[]): boolean {
-  const isLine = (line: string) => LOG_LINE.some((pattern) => pattern.test(line));
-  if (!isLine(lines[0]!)) return false;
-  let logged = 0;
-  for (const line of lines) {
-    if (isLine(line) || LOG_FRAME.test(line)) logged += 1;
-    else if (!/^\s/.test(line)) return false;
+function isLog(text: string): boolean {
+  const len = text.length;
+  let pos = 0;
+  let firstLine: string | undefined;
+  while (pos <= len) {
+    const nl = text.indexOf("\n", pos);
+    const end = nl < 0 ? len : nl;
+    const line = text.slice(pos, end);
+    pos = nl < 0 ? len + 1 : nl + 1;
+    if (line.trim()) {
+      firstLine = line;
+      break;
+    }
   }
-  return logged * 2 >= lines.length;
+  if (firstLine === undefined) return false;
+  if (!isLogLine(firstLine)) return false;
+  let total = 1;
+  let logged = 1;
+  while (pos <= len) {
+    const nl = text.indexOf("\n", pos);
+    const end = nl < 0 ? len : nl;
+    const line = text.slice(pos, end);
+    pos = nl < 0 ? len + 1 : nl + 1;
+    if (!line.trim()) continue;
+    total += 1;
+    if (isLogLine(line) || LOG_FRAME.test(line)) logged += 1;
+    else if (!LEADING_WS_RE.test(line)) return false;
+  }
+  return logged * 2 >= total;
 }
 
 function isMarkdownText(text: string, web = false): boolean {
-  if (text.length > MAX_MARKDOWN_CHARS) return false;
-  const lines = text.split("\n").filter((line) => line.trim());
-  if (!lines.length || isLog(lines)) return false;
+  if (text.length > MAX_MARKDOWN_CHARS || !text.trim()) return false;
+  if (isLog(text)) return false;
   const prose = outsideFences(text);
   if (CODE_DECLARATION.test(prose) || CODE_ASSIGNMENT.test(prose) || DUNDER.test(prose)) return false;
   return web || MARKDOWN.test(text);

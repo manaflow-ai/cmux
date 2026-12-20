@@ -102,8 +102,17 @@ export function createHelperLinkIndex(
   if (targets.length === 0 && !extraConversationResolver) return NO_HELPER_LINKS;
 
   const exactMap = new Map<string, HelperLinkTarget | null>();
-  const entries: IndexedEntry[] = [];
+  const prefixBuckets = new Map<string, IndexedEntry[]>();
   const seenEntries = new Set<string>();
+
+  const addBucket = (prefix: string, entry: IndexedEntry) => {
+    let bucket = prefixBuckets.get(prefix);
+    if (!bucket) {
+      bucket = [];
+      prefixBuckets.set(prefix, bucket);
+    }
+    bucket.push(entry);
+  };
 
   for (const target of targets) {
     const targetKey = targetIdentityKey(target);
@@ -118,12 +127,14 @@ export function createHelperLinkIndex(
       if (existing === undefined) exactMap.set(raw, target);
       else if (existing !== null && targetIdentityKey(existing) !== targetKey) exactMap.set(raw, null);
 
-      entries.push({
-        raw,
-        compact: raw.includes("-") ? raw.replaceAll("-", "") : undefined,
-        targetKey,
-        target,
-      });
+      const compact = raw.includes("-") ? raw.replaceAll("-", "") : undefined;
+      const entry: IndexedEntry = { raw, compact, targetKey, target };
+      const rawPrefix = raw.length >= MIN_HELPER_PREFIX ? raw.slice(0, MIN_HELPER_PREFIX) : undefined;
+      if (rawPrefix !== undefined) addBucket(rawPrefix, entry);
+      if (compact !== undefined && compact.length >= MIN_HELPER_PREFIX) {
+        const compactPrefix = compact.slice(0, MIN_HELPER_PREFIX);
+        if (compactPrefix !== rawPrefix) addBucket(compactPrefix, entry);
+      }
     }
   }
 
@@ -138,10 +149,13 @@ export function createHelperLinkIndex(
     }
 
     if (query.length < MIN_HELPER_PREFIX) return undefined;
+    const bucket = prefixBuckets.get(query.slice(0, MIN_HELPER_PREFIX));
+    if (!bucket) return undefined;
     const isHex = HEX_ONLY_RE.test(query);
     let matchedKey: string | undefined;
     let matchedTarget: HelperLinkTarget | undefined;
-    for (const entry of entries) {
+    for (let i = 0; i < bucket.length; i++) {
+      const entry = bucket[i]!;
       if (entry.raw.startsWith(query) || (isHex && entry.compact !== undefined && entry.compact.startsWith(query))) {
         if (matchedKey === undefined) {
           matchedKey = entry.targetKey;
@@ -170,25 +184,28 @@ export function descendantSessions(
 ): AcpmuxSessionEntry[] {
   if (!chatId || sessions.length === 0) return [];
   const byParent = new Map<string, AcpmuxSessionEntry[]>();
-  for (const entry of sessionIndex(sessions).of("started")) {
-    const parents = [entry.startedBy, entry.spawnedBy];
-    for (const parent of parents) {
-      if (!parent) continue;
-      let list = byParent.get(parent);
-      if (!list) {
-        list = [];
-        byParent.set(parent, list);
-      }
-      if (!list.includes(entry)) list.push(entry);
+  const addChild = (parent: string | undefined, entry: AcpmuxSessionEntry) => {
+    if (!parent) return;
+    let list = byParent.get(parent);
+    if (!list) {
+      list = [];
+      byParent.set(parent, list);
     }
+    list.push(entry);
+  };
+  for (const entry of sessionIndex(sessions).of("started")) {
+    addChild(entry.startedBy, entry);
+    if (entry.spawnedBy && entry.spawnedBy !== entry.startedBy) addChild(entry.spawnedBy, entry);
   }
 
   const out: AcpmuxSessionEntry[] = [];
   const seen = new Set<string>([chatId]);
   const queue: string[] = [chatId];
-  while (queue.length > 0) {
-    const parent = queue.shift()!;
-    for (const child of byParent.get(parent) ?? []) {
+  for (let head = 0; head < queue.length; head++) {
+    const children = byParent.get(queue[head]!);
+    if (!children) continue;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i]!;
       if (seen.has(child.sessionId)) continue;
       seen.add(child.sessionId);
       out.push(child);
@@ -426,7 +443,7 @@ function nonHexIdPattern(helpers: HelperLinkIndex): RegExp | null {
 
 /** Finds all bare helper id tokens (UUIDs, 7-40 char hex prefixes, or exact ID-shaped helper ids) in prose. */
 export function helperReferences(text: string, helpers: HelperLinkIndex): HelperReference[] {
-  if (!text || helpers.targets.length === 0) return [];
+  if (text.length < MIN_HELPER_PREFIX || helpers.targets.length === 0) return [];
   const found: HelperReference[] = [];
 
   for (const match of text.matchAll(HELPER_TOKEN_RE)) {
