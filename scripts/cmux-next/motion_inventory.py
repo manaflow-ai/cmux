@@ -323,6 +323,8 @@ MOTION_CONST = re.compile(r"(?:^|_)(?:FADE|FOLD|SHIFT|GLIDE|SLIDE|SWIPE|MOTION|A
 INTENT_NAME = re.compile(r"hover-reveal|dwell|intent", re.I)
 CAMEL = {"transitionDuration": "transition-duration", "animationDuration": "animation-duration",
          "WebkitTransition": "transition"}
+
+
 def _line_index(text: str):
     starts = [0]
     for m in re.finditer("\n", text):
@@ -524,16 +526,35 @@ _WEB_SCRIPT_ANY_B = (b"transition", b"animation", b"Transition", b"duration-", b
 _WEB_CSS_ANY_B = (b"transition", b"animation", b"duration-")
 
 
-def scan_web(root: Path, scale: dict) -> list[Site]:
+def _read_bytes_cached(root_str: str, rel: str, raw_cache: dict[str, bytes] | None) -> bytes | None:
+    if raw_cache is not None:
+        cached = raw_cache.get(rel)
+        if cached is not None:
+            return cached
+    try:
+        with open(os.path.join(root_str, rel), "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return None
+    if raw_cache is not None:
+        raw_cache[rel] = raw
+    return raw
+
+
+def scan_web(
+    root: Path,
+    scale: dict,
+    *,
+    _raw_cache: dict[str, bytes] | None = None,
+    _body_cache: dict[str, str] | None = None,
+) -> list[Site]:
     defs = WebDefs(scale)
     texts: dict[str, tuple[str, str, str]] = {}
     root_str = str(root)
     for surface, trees in WEB_TREES.items():
         for rel in web_files(root, trees):
-            try:
-                with open(os.path.join(root_str, rel), "rb") as handle:
-                    raw = handle.read()
-            except OSError:
+            raw = _read_bytes_cached(root_str, rel, _raw_cache)
+            if raw is None:
                 continue
             script = rel.endswith((".ts", ".tsx"))
             needles = _WEB_SCRIPT_ANY_B if script else _WEB_CSS_ANY_B
@@ -548,6 +569,8 @@ def scan_web(root: Path, scale: dict) -> list[Site]:
             if "\r" in text:
                 text = text.replace("\r\n", "\n").replace("\r", "\n")
             body = blank_comments(text, script)
+            if _body_cache is not None:
+                _body_cache[rel] = body
             texts[rel] = (surface, text, body)
             if has_var and "--" in body:
                 for m in _WEB_VAR_DEF.finditer(body):
@@ -591,7 +614,7 @@ def swift_code(line: str) -> str:
     return line
 
 
-def scan_native(root: Path) -> list[Site]:
+def scan_native(root: Path, *, _raw_cache: dict[str, bytes] | None = None) -> list[Site]:
     base = root / NATIVE_SOURCES
     sites: list[Site] = []
     if not base.exists():
@@ -606,9 +629,8 @@ def scan_native(root: Path) -> list[Site]:
             rel = full[prefix_len:].replace(os.sep, "/")
             if rel.startswith(NATIVE_TOKEN_DIRS):
                 continue
-            with open(full, "rb") as handle:
-                raw = handle.read()
-            if NATIVE_PREFILTER_B.search(raw) is None:
+            raw = _read_bytes_cached(root_str, rel, _raw_cache)
+            if raw is None or NATIVE_PREFILTER_B.search(raw) is None:
                 continue
             lines = raw.decode("utf-8").splitlines()
             for index, line in enumerate(lines):
@@ -737,6 +759,7 @@ def rust_tokens(root: Path, scale: dict) -> list[Site]:
 
 # --- The inventory -----------------------------------------------------------------------------------------------
 
+
 @dataclass
 class Inventory:
     sites: list[Site] = field(default_factory=list)
@@ -748,9 +771,19 @@ class Inventory:
         return out
 
 
-def inventory(root: Path = REPO) -> Inventory:
+def inventory(
+    root: Path = REPO,
+    *,
+    _raw_cache: dict[str, bytes] | None = None,
+    _body_cache: dict[str, str] | None = None,
+) -> Inventory:
     scale = load_scale(root)
-    sites = scan_native(root) + native_tokens(root, scale) + scan_web(root, scale) + rust_tokens(root, scale)
+    sites = (
+        scan_native(root, _raw_cache=_raw_cache)
+        + native_tokens(root, scale)
+        + scan_web(root, scale, _raw_cache=_raw_cache, _body_cache=_body_cache)
+        + rust_tokens(root, scale)
+    )
     return Inventory(sites)
 
 
@@ -815,6 +848,8 @@ def colour_allowed(lines: list[str], index: int) -> bool:
     here = lines[index] if index < len(lines) else ""
     above = lines[index - 1] if 0 < index <= len(lines) else ""
     return bool(COLOUR_ALLOW.search(here) or (COLOUR_ALLOW.search(above) and COMMENT_LINE.match(above)))
+
+
 HEX = re.compile(r"(?<![\w&#-])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])")
 FUNC_COLOUR = re.compile(r"(?<![\w-])(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch)\(\s*(?!var\(|from\b)[\d.+-]")
 SWIFT_COLOUR = re.compile(
@@ -855,12 +890,18 @@ def colour_files(root: Path) -> list[str]:
 _WEB_COLOUR_NEEDLES_RE = re.compile("|".join(re.escape(t) for t in _WEB_COLOUR_NEEDLES))
 
 
-def raw_colours(root: Path = REPO) -> dict[str, list[tuple[int, str]]]:
+def raw_colours(
+    root: Path = REPO,
+    *,
+    _raw_cache: dict[str, bytes] | None = None,
+    _body_cache: dict[str, str] | None = None,
+) -> dict[str, list[tuple[int, str]]]:
     out: dict[str, list[tuple[int, str]]] = {}
     root_str = str(root)
     for rel in colour_files(root):
-        with open(os.path.join(root_str, rel), "rb") as handle:
-            raw = handle.read()
+        raw = _read_bytes_cached(root_str, rel, _raw_cache)
+        if raw is None:
+            continue
         swift = rel.endswith(".swift")
         if swift:
             if b"Color" not in raw and not (b".init(" in raw and (b"red:" in raw or b"Red:" in raw)):
@@ -875,8 +916,12 @@ def raw_colours(root: Path = REPO) -> dict[str, list[tuple[int, str]]]:
         if "\r" in text:
             text = text.replace("\r\n", "\n").replace("\r", "\n")
         is_css = rel.endswith(".css")
-        body = blank_comments(text, not is_css) if not swift else "\n".join(
-            "" if l.strip().startswith(("//", "*")) else swift_code(l) for l in text.splitlines())
+        if not swift:
+            cached_body = _body_cache.get(rel) if _body_cache is not None else None
+            body = cached_body if cached_body is not None else blank_comments(text, not is_css)
+        else:
+            body = "\n".join(
+                "" if l.strip().startswith(("//", "*")) else swift_code(l) for l in text.splitlines())
         hits = []
         text_lines = text.splitlines()
         for index, line in enumerate(body.split("\n")):
