@@ -19,11 +19,15 @@ from __future__ import annotations
 import concurrent.futures
 import contextlib
 import functools
+import multiprocessing
 import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
+import threading
+import traceback
 import unittest
 from pathlib import Path
 
@@ -194,12 +198,101 @@ def new_case(prefix: str):
         yield Case(Path(td))
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        outcome = self._case_results[fn.__name__]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+_FORK_CLS = None
+
+
+def _run_fork_case(name: str):
+    assert _FORK_CLS is not None
+    inst = _FORK_CLS(methodName=name)
+    inst._running_in_pool = True
+    try:
+        try:
+            inst.setUp()
+            try:
+                getattr(inst, name)()
+            finally:
+                inst.tearDown()
+        finally:
+            inst.doCleanups()
+        return name, None
+    except unittest.SkipTest as exc:
+        return name, ("skip", str(exc))
+    except BaseException:
+        return name, ("fail", traceback.format_exc())
+
+
+def _run_cases_in_fork_pool(cls, case_names, max_workers: int):
+    global _FORK_CLS
+    prev = _FORK_CLS
+    _FORK_CLS = cls
+    try:
+        workers = min(_usable_cpus(), len(case_names), max_workers)
+        if (
+            workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_run_fork_case", None) is _run_fork_case
+        ):
+            try:
+                ctx = multiprocessing.get_context("fork")
+                pool = ctx.Pool(processes=workers)
+                try:
+                    items = pool.map(_run_fork_case, case_names)
+                    pool.close()
+                    pool.join()
+                except BaseException:
+                    pool.terminate()
+                    pool.join()
+                    raise
+                return dict(items)
+            except (OSError, ValueError):
+                pass
+        return dict(_run_fork_case(name) for name in case_names)
+    finally:
+        _FORK_CLS = prev
+
+
 class CliShimPrivateDirectory(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        shells()
+        case_names = sorted(
+            name for name, val in cls.__dict__.items()
+            if getattr(val, "_is_fork_case", False)
+        )
+        cls._case_results = _run_cases_in_fork_pool(cls, case_names, max_workers=8)
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False):
+            self.previous_umask = None
+            return
         self.previous_umask = os.umask(0o022)
 
     def tearDown(self) -> None:
-        os.umask(self.previous_umask)
+        if self.previous_umask is not None:
+            os.umask(self.previous_umask)
 
     def _run_shell_scenarios(self, jobs: list[tuple[dict[str, str], tuple[str, list[str], Path, str], object]]) -> None:
         def _worker(job: tuple[dict[str, str], tuple[str, list[str], Path, str], object]) -> BaseException | None:
@@ -244,6 +337,7 @@ class CliShimPrivateDirectory(unittest.TestCase):
         case.inherit_root(inherited)
         return inherited, planted.read_text(encoding="utf-8")
 
+    @_fork_case
     def test_fresh_root_is_created_private(self) -> None:
         def scenario(shell, case: Case) -> None:
             out = case.run(shell)
@@ -258,6 +352,7 @@ class CliShimPrivateDirectory(unittest.TestCase):
 
         self.for_each_shell(scenario)
 
+    @_fork_case
     def test_shared_shim_parent_is_not_used(self) -> None:
         def scenario(shell, case: Case) -> None:
             case.parent.mkdir()
@@ -271,6 +366,7 @@ class CliShimPrivateDirectory(unittest.TestCase):
 
         self.for_each_shell(scenario)
 
+    @_fork_case
     def test_symlinked_shim_parent_is_not_used(self) -> None:
         def scenario(shell, case: Case) -> None:
             elsewhere = case.base / "elsewhere"
@@ -282,6 +378,7 @@ class CliShimPrivateDirectory(unittest.TestCase):
 
         self.for_each_shell(scenario)
 
+    @_fork_case
     def test_symlinked_shim_root_is_not_used(self) -> None:
         def scenario(shell, case: Case) -> None:
             elsewhere = case.base / "elsewhere"
@@ -294,6 +391,7 @@ class CliShimPrivateDirectory(unittest.TestCase):
 
         self.for_each_shell(scenario)
 
+    @_fork_case
     def test_writable_inherited_root_falls_back_to_private_root(self) -> None:
         shell_items = list(shells().items())
         jobs = []
@@ -315,6 +413,7 @@ class CliShimPrivateDirectory(unittest.TestCase):
                 jobs.append(({"shell": name, "parent_mode": oct(parent_mode), "root_mode": oct(root_mode)}, shell, sc))
         self._run_shell_scenarios(jobs)
 
+    @_fork_case
     def test_rejected_inherited_root_without_private_fallback_disables_shim(self) -> None:
         def scenario(shell, case: Case) -> None:
             inherited, planted = self.plant_inherited_root(case, 0o700, 0o777)
@@ -328,6 +427,7 @@ class CliShimPrivateDirectory(unittest.TestCase):
 
         self.for_each_shell(scenario)
 
+    @_fork_case
     def test_private_inherited_root_is_reused(self) -> None:
         def scenario(shell, case: Case) -> None:
             inherited, _ = self.plant_inherited_root(case, 0o700, 0o700)
@@ -339,6 +439,7 @@ class CliShimPrivateDirectory(unittest.TestCase):
 
         self.for_each_shell(scenario)
 
+    @_fork_case
     def test_nonsticky_tmpdir_ancestor_replacement_never_runs_planted_shim(self) -> None:
         def scenario(shell, case: Case) -> None:
             # A shared non-sticky ancestor lets another local account rename a
@@ -356,11 +457,24 @@ class CliShimPrivateDirectory(unittest.TestCase):
 
 
 class BashStateFilePrivateDirectory(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        shells()
+        case_names = sorted(
+            name for name, val in cls.__dict__.items()
+            if getattr(val, "_is_fork_case", False)
+        )
+        cls._case_results = _run_cases_in_fork_pool(cls, case_names, max_workers=3)
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False):
+            self.previous_umask = None
+            return
         self.previous_umask = os.umask(0o022)
 
     def tearDown(self) -> None:
-        os.umask(self.previous_umask)
+        if self.previous_umask is not None:
+            os.umask(self.previous_umask)
 
     def for_each_bash(self, scenario) -> None:
         bash_items = [(name, shell) for name, shell in shells().items() if "bash" in Path(name).name]
@@ -386,6 +500,7 @@ class BashStateFilePrivateDirectory(unittest.TestCase):
                 if exc is not None:
                     raise exc
 
+    @_fork_case
     def test_state_files_live_in_private_directory(self) -> None:
         def scenario(shell, case: Case, state: Path) -> None:
             out = case.run(shell, BASH_STATE_DRIVER)
@@ -398,6 +513,7 @@ class BashStateFilePrivateDirectory(unittest.TestCase):
 
         self.for_each_bash(scenario)
 
+    @_fork_case
     def test_shared_state_directory_is_not_used(self) -> None:
         def scenario(shell, case: Case, state: Path) -> None:
             state.mkdir()
@@ -412,6 +528,7 @@ class BashStateFilePrivateDirectory(unittest.TestCase):
 
         self.for_each_bash(scenario)
 
+    @_fork_case
     def test_symlinked_state_directory_is_not_used(self) -> None:
         def scenario(shell, case: Case, state: Path) -> None:
             elsewhere = case.base / "elsewhere"
