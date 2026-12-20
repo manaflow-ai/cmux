@@ -68,6 +68,10 @@ pub struct Reports {
     /// withdrawal, a second caller, or the end of this catch-up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) queued_scan: Option<String>,
+    /// A completed report can have advanced the delivery cursor past
+    /// the predecessor's start. Rebuild only its scope from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) queued_from: Option<u64>,
     #[serde(default)]
     agent_tasks: crate::fold::AgentTasks,
     pub(super) after: u64,
@@ -193,11 +197,12 @@ impl Reports {
                 && event.msg.get("promptId").and_then(Value::as_str) == Some(prompt))
         {
             self.queued_scan = None;
+            self.queued_from = None;
             return;
         }
         if let Some(id) = TurnFold::predecessor_tool(event) {
             self.owned_tools.insert(id.to_owned());
-            self.queued_through = Some(event.seq);
+            self.queued_through = Some(event.seq.max(self.queued_through.unwrap_or_default()));
         }
     }
 
@@ -935,6 +940,11 @@ impl Brain {
         {
             read_after = read_after.min(old.admitted_at.saturating_sub(1));
         }
+        if reports.scope.root.is_none()
+            && let Some(from) = reports.queued_from
+        {
+            read_after = read_after.min(from);
+        }
         reports.retry_at = None;
         let agents = self.agents.clone();
         let tx = self.tx.clone();
@@ -1101,9 +1111,11 @@ impl Brain {
             if event.seq <= after
                 && seed_scope
                 && let Some(r) = current.as_mut()
-                && r.earlier
+                && (r
+                    .earlier
                     .as_ref()
                     .is_some_and(|o| event.seq > o.predecessor_through.unwrap_or_default())
+                    || r.queued_from.is_some_and(|from| event.seq > from))
             {
                 r.observe_foreground(event);
             }
@@ -1307,6 +1319,7 @@ impl Brain {
         // different receipts. Wait for the latter before retirement.
         if caught_up && started.is_none() {
             current.queued_scan = None;
+            current.queued_from = None;
         }
         if caught_up && started.is_none() && fold.asks_after().is_some() {
             current.retry();

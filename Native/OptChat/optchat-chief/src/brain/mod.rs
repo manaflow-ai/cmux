@@ -2350,6 +2350,7 @@ impl Brain {
                     if let Some((through, tools, prompt)) = queued {
                         reports.pre_admission(through, tools);
                         reports.queued_scan = Some(prompt);
+                        reports.queued_from = Some(after);
                     }
                     let cursor = reports.after;
                     self.state.moved_reports.insert(session.clone(), reports);

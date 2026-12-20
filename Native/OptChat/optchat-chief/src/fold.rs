@@ -157,6 +157,9 @@ pub struct TurnFold {
     pub(crate) agents: AgentTasks,
     /// Current queue state while recovering an unacknowledged prompt.
     pub(crate) queued_stop: Option<QueuedStop>,
+    /// An observed withdrawal ends predecessor discovery even if a
+    /// later page starts another prompt before recovery finishes.
+    pub(crate) queued_withdrawn: bool,
     last_seq: u64,
     pi: Option<pi::Retry>,
     routes: pi::Routes,

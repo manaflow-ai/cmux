@@ -687,8 +687,15 @@ fn queued_reuse() -> Harness {
 }
 
 fn queued_with_limit(limit: Option<Duration>) -> Harness {
-    let script: Script = Box::new(|turn, blocks| {
+    queued_with_predecessor(limit, true)
+}
+
+fn queued_with_predecessor(limit: Option<Duration>, with_older: bool) -> Harness {
+    let script: Script = Box::new(move |turn, blocks| {
         if turn == 1 {
+            if !with_older {
+                return Vec::new();
+            }
             vec![
                 serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"other","turnId":"older"}}),
             ]
@@ -2740,15 +2747,34 @@ fn a_gap_process_a_long_kept_journal_still_accepts_its_real_report() {
 
 #[test]
 fn a_gap_process_dequeue_cannot_borrow_a_new_callers_tools() {
+    dequeue_with_report(false);
+}
+#[test]
+fn a_gap_process_dequeue_after_a_report_cannot_borrow_a_new_callers_tools() {
+    dequeue_with_report(true);
+}
+fn dequeue_with_report(report: bool) {
     let mut h = queued_with_limit(Some(Duration::from_millis(750)));
     h.agents.inner.lock().unwrap().conditional_busy = true;
     let mut other = process_from("background", "running");
     other["msg"]["process"]["toolCallId"] = serde_json::json!("third");
     other["msg"]["process"]["id"] = serde_json::json!("s1/b3");
     other["msg"]["process"]["taskId"] = serde_json::json!("b3");
+    h.agents.append_events(
+        "s1",
+        vec![
+            process_from("background", "running"),
+            serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
+        ],
+    );
+    if report {
+        h.agents.append_events("s1",vec![
+            serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"late","trigger":"task_notification","cause":{"kind":"shell","origin":"build","status":"completed"}}}),
+            update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"First report 341."}})),
+            serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"late","trigger":"task_notification","quiet":false,"reason":"result"}}),
+        ]);
+    }
     h.agents.append_events("s1",vec![
-        process_from("background","running"),
-        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
         serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"turnId":"later","promptId":"unrelated"}}),
         other
     ]);
@@ -2760,6 +2786,9 @@ fn a_gap_process_dequeue_cannot_borrow_a_new_callers_tools() {
     }
     h.agents.hold(false);
     h.settle();
+    if report {
+        assert_eq!(posted(&h, "First report 341."), 1);
+    }
     assert!(!h.agents.inner.lock().unwrap().removed_queued.is_empty());
     h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"third"}}})]);
     let seq = h.agents.inner.lock().unwrap().events["s1"]
@@ -2878,4 +2907,30 @@ fn foreign_report_gap(restart: bool, build: bool) {
     } else {
         check_report_cause(&mut h, "two", "one", Some("fresh"));
     }
+}
+
+#[test]
+fn a_gap_process_dequeue_after_a_crash_respects_the_withdrawal_receipt() {
+    use serde_json::json;
+    let mut h = queued_with_predecessor(None, false);
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    let mut third = process_from("background", "running");
+    third["msg"]["process"]["toolCallId"] = json!("third");
+    h.agents.append_events("s1",vec![
+        json!({"dir":"mux","kind":"queued","msg":{"promptId":key}}),
+        json!({"dir":"mux","kind":"queue_removed","msg":{"promptId":key}}),
+        json!({"dir":"mux","kind":"turn_started","msg":{"turnId":"later","promptId":"unrelated"}}),
+        third,
+        json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"later","stopReason":"end_turn"}}),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"third"}}}),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"After removal 341."}})),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","reason":"result","quiet":false}})
+    ]);
+    let (reply, _) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    h.agents.hold(false);
+    let mut h = restart_at(h, true);
+    h.settle_posts();
+    assert_eq!(posted(&h, "After removal 341."), 0);
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
 }
