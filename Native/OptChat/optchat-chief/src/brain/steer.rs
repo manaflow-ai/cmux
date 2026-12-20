@@ -43,8 +43,6 @@ pub(super) struct Steering {
     pub(super) id: u64,
     pub(super) key: String,
     pub(super) items: Vec<Queued>,
-    /// The correction left one or more reports in the queue.
-    passed_reports: bool,
     /// Delivery callbacks can arrive in a different order from the writes.
     receipt: Option<Result<(), String>>,
     /// Revisions that were never part of the serialized request.
@@ -234,7 +232,6 @@ impl Brain {
             id,
             key,
             items,
-            passed_reports: skip > 0,
             receipt: None,
             edited: Default::default(),
         });
@@ -299,13 +296,12 @@ impl Brain {
             }
             return;
         }
-        let mut requeued = 0;
         let mut refused = false;
         while !self.steering.is_empty() {
             let mut steer = self.steering.remove(0);
             if let Some(result) = steer.receipt.take() {
                 refused |= result.as_ref().is_err_and(|e| !uncertain(e)) && !steer.items.is_empty();
-                self.apply_receipt(steer, result, &mut requeued);
+                self.apply_receipt(steer, result);
             }
         }
         if !refused && self.phase == Phase::Running {
@@ -314,29 +310,21 @@ impl Brain {
         self.maybe_start_turn();
     }
 
-    /// Refusal, edit and withdrawal preserve the original position even
-    /// when the same peer reported again or an earlier item was removed.
-    fn restore_position(&self, steer: &Steering) -> usize {
-        if !steer.passed_reports {
-            return 0;
-        }
-        let Some(first) = steer.items.first() else {
-            return 0;
-        };
-        self.queue
+    /// Restore each input by its own arrival. When a skipped relay is
+    /// retracted, one later write can contain both an older child report
+    /// and a newer correction. Neither write order nor batch order is
+    /// then the original queue order. Urgent notes retain priority (0).
+    fn restore_input(&mut self, item: Queued) {
+        let at = self
+            .queue
             .iter()
-            .rposition(|q| q.arrival < first.arrival)
-            .map_or(0, |i| i + 1)
+            .rposition(|q| q.arrival <= item.arrival)
+            .map_or(0, |i| i + 1);
+        self.queue.insert(at, item);
     }
 
-    fn apply_receipt(
-        &mut self,
-        mut steer: Steering,
-        result: Result<(), String>,
-        requeued: &mut usize,
-    ) {
+    fn apply_receipt(&mut self, mut steer: Steering, result: Result<(), String>) {
         let id = steer.id;
-        let position = self.restore_position(&steer);
         if let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == steer.key) {
             let answered = human_messages(&steer.items);
             for (seq, _) in &answered {
@@ -397,12 +385,8 @@ impl Brain {
                         false
                     } else { true }
                 });
-                if !revisions.is_empty() {
-                    *requeued = (*requeued).max(position);
-                }
                 for revision in revisions {
-                    self.queue.insert(*requeued, revision);
-                    *requeued += 1;
+                    self.restore_input(revision);
                 }
                 if current {
                     // Read: a later message may move the next long call too.
@@ -440,10 +424,8 @@ impl Brain {
                 if e.contains("stopped before the agent read it") {
                     self.steer_left = Some(steer.key.clone());
                 }
-                *requeued = (*requeued).max(position);
                 for item in steer.items {
-                    self.queue.insert(*requeued, item);
-                    *requeued += 1;
+                    self.restore_input(item);
                 }
                 self.save();
                 if person {
@@ -632,12 +614,9 @@ impl Brain {
             .iter()
             .map(|s| format!("optchat-steer:{}:{}", s.key, s.id))
             .collect();
-        let mut at = 0;
         for steer in unread {
-            at = at.max(self.restore_position(&steer));
             for item in steer.items {
-                self.queue.insert(at, item);
-                at += 1;
+                self.restore_input(item);
             }
         }
         // Written to the harness and unread: the session may still hold them

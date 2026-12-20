@@ -161,3 +161,40 @@ fn replacement(withdraw: bool) {
     assert_eq!(inner.specs.last().unwrap().policy, "ask");
     assert_eq!(inner.steers.len(), 1);
 }
+
+#[test]
+fn refused_writes_restore_a_child_before_corrections_after_relay_retraction() {
+    use optchat_chief::acpmux::AgentEvent;
+    let mut h = family_harness("opencode", "opencode");
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner.steering = true;
+        inner.steer_at_end = true;
+        inner.steer_refused = true;
+    }
+    running(&mut h, "original");
+    for status in ["running", "idle"] {
+        let session = serde_json::from_value(serde_json::json!({
+            "sessionId": "kid", "name": "Child-A", "status": status, "harness":"claude",
+            "tags":{"mux.parent": optchat_chief::brain::PARENT},
+        }))
+        .unwrap();
+        h.brain.step(optchat_chief::brain::Input::from(
+            AgentEvent::SessionChanged(session),
+        ));
+    }
+    relay_update(&mut h, "retract-me");
+    let relay = h.owner.lock().unwrap().messages.last().unwrap().clone();
+    h.say("user_local", "first amendment");
+    h.agents.wait_steers(1);
+    update_correction(&mut h, relay, true);
+    h.say("user_local", "second amendment");
+    h.agents.wait_steers(2);
+    h.agents.hold(false);
+    h.settle_posts();
+    let next = prompt_text(&h, 1);
+    assert!(!next.contains("retract-me"), "{next}");
+    let order = ["Child-A", "first amendment", "second amendment"]
+        .map(|s| next.find(s).unwrap_or_else(|| panic!("{s}: {next}")));
+    assert!(order[0] < order[1] && order[1] < order[2], "{order:?}");
+}
