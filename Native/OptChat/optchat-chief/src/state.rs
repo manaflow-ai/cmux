@@ -670,6 +670,11 @@ pub struct SubRecord {
     pub next_receipt: u64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub previous_results: BTreeMap<u64, UnreadResult>,
+    /// A real result can arrive while a continuation is queued. Its
+    /// progress receipt may already have been read when the follow-up
+    /// ends without a result of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation_result: Option<String>,
     /// The waiting report is of a run the user stopped: it starts no turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
@@ -901,6 +906,7 @@ impl SubRecord {
             self.replace_report(None);
         }
         self.stopped = false;
+        self.continuation_result = None;
         self.answers = assignment.answers;
         self.report_run = Some(assignment.run);
     }
@@ -1223,6 +1229,7 @@ impl HostState {
                     }
                     if !sub.continuing() {
                         sub.report_run = None;
+                        sub.continuation_result = None;
                         sub.stopped = false;
                     }
                 }

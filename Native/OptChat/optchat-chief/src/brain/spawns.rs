@@ -1537,6 +1537,7 @@ impl Brain {
         if let Some(sub) = self.state.sub_mut(id) {
             sub.status = SubStatus::Reported;
             sub.replace_report(None);
+            sub.continuation_result = None;
             sub.stopped = true;
             sub.waiting_ms = 0;
             sub.waiting_checked_ms = 0;
@@ -1638,6 +1639,29 @@ impl Brain {
                 }
             }
         }
+        let watch = events.map(|events| {
+            let mut watch = crate::sub_watch::Watch::after(0);
+            for e in events {
+                watch.apply(e);
+            }
+            watch
+        });
+        // A quiet continuation can follow a substantive result. Keep
+        // the latter even if its progress receipt was already consumed.
+        let ack =
+            watch.as_ref().is_some_and(|w| w.told_by_chief()) && crate::sub_watch::is_ack(&report);
+        let fallback = if !held
+            && !stopped
+            && let Some(sub) = self.state.sub_mut(id)
+        {
+            sub.continuation_result
+                .take()
+                .filter(|_| ack || report.trim().is_empty() || report.trim() == NO_REPLY_TEXT)
+        } else {
+            None
+        };
+        let quiet_ack = ack && fallback.is_none();
+        let report = fallback.unwrap_or(report);
         if report.trim().is_empty() || report.trim() == NO_REPLY_TEXT {
             self.settle_without_report(id, floor, "an empty report");
             return;
@@ -1696,18 +1720,14 @@ impl Brain {
             Some((note, quiet)) => (note, quiet),
             None => (report, stopped),
         };
-        if let Some(events) = events {
-            let mut watch = crate::sub_watch::Watch::after(0);
-            for e in events {
-                watch.apply(e);
-            }
+        if let Some(watch) = watch {
             // #13: a stopped run says where it stopped.
             if report.starts_with("(stopped by the user)") {
                 let state = watch.summary(self.now()).join("\n");
                 report = format!("{report}\n{state}");
             }
             // #20: a short acknowledgement of a Chief message starts no turn.
-            if !resuming && !stopped && watch.told_by_chief() && crate::sub_watch::is_ack(&report) {
+            if !resuming && !stopped && quiet_ack {
                 stopped = true;
                 self.trace.emit("subagent.ack_quiet", json!({"id": id}));
             }
@@ -1762,7 +1782,10 @@ impl Brain {
         let run_ms = if let Some(sub) = self.state.sub_mut(id) {
             // A normal wake can beat a pending resume, too. This
             // report is progress until the last continuation finishes.
-            stopped |= sub.inbox.iter().any(|m| m.continuation);
+            if !stopped && sub.inbox.iter().any(|m| m.continuation) {
+                sub.continuation_result = Some(report.clone());
+                stopped = true;
+            }
             sub.reported_ms = reported_at;
             sub.last_report = report.chars().take(300).collect();
             sub.fleet_wait = fleet_wait;

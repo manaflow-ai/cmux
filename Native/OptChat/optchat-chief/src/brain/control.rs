@@ -948,6 +948,7 @@ impl Brain {
         }
         if let Some(s) = self.state.sub_mut(id) {
             s.cancelled = true;
+            s.continuation_result = None;
             s.inbox.clear();
             s.after_stop = None;
             s.told_ms = now_ms();
@@ -1336,6 +1337,9 @@ impl Brain {
         // a result. Keep the end of the wait an interim update until
         // the child has actually completed that request.
         sub.stopped = ended && sub.inbox.iter().any(|m| m.continuation);
+        if sub.stopped && sub.continuation_result.is_none() {
+            sub.continuation_result = sub.report.clone();
+        }
         sub.status = SubStatus::Done;
         if ended {
             sub.waiting_ms = 0;

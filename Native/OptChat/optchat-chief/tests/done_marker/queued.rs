@@ -637,7 +637,44 @@ fn waiting_release(long: bool, custom: bool, reload: bool) {
 
 #[test]
 fn a_natural_wake_keeps_the_resumed_result_in_the_side_conversation() {
-    let mut h = paused_with(false, extra_run(true));
+    natural_wake("substantive");
+}
+#[test]
+fn a_natural_wake_then_an_empty_continuation_still_completes_the_side_result() {
+    natural_wake("empty");
+}
+#[test]
+fn a_natural_wake_then_a_quiet_ack_still_completes_the_side_result() {
+    natural_wake("ack");
+}
+#[test]
+fn a_natural_wake_then_a_host_restart_before_the_quiet_reply_retains_the_result() {
+    natural_wake("reload");
+}
+fn natural_wake(followup: &'static str) {
+    let script: Script = Box::new(move |turn, blocks| {
+        if serde_json::to_string(blocks)
+            .unwrap()
+            .contains("CEDAR followup for Elm")
+        {
+            if matches!(followup, "empty" | "reload") {
+                return silent()(turn, blocks);
+            }
+            if followup == "ack" {
+                return vec![
+                    json!({"dir":"mux","kind":"user_message","msg":{"promptId":"optchat-fyi:a1:12"}}),
+                    json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"optchat-fyi:a1:12"}}),
+                    update(
+                        "agent_message_chunk",
+                        json!({"content":{"type":"text","text":"Got it."}}),
+                    ),
+                    json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+                ];
+            }
+        }
+        extra_run(true)(turn, blocks)
+    });
+    let mut h = paused_with(false, script);
     h.agents.inner.lock().unwrap().steering = true;
     h.agents.hold(true);
     h.connect();
@@ -680,7 +717,32 @@ fn a_natural_wake_keeps_the_resumed_result_in_the_side_conversation() {
     let sub = h.brain.state().sub("a1").unwrap().1;
     assert_eq!(sub.report_run.as_ref().map(|r| r.0.as_str()), Some(SIDE));
     assert_eq!(sub.answers, vec![other.id.clone()]);
-    complete(&mut h, "end_turn");
+    if followup == "substantive" {
+        complete(&mut h, "end_turn");
+    } else if followup == "reload" {
+        let history = h
+            .agents
+            .inner
+            .lock()
+            .unwrap()
+            .events
+            .get("child")
+            .unwrap()
+            .clone();
+        h = restart_child_harness(h);
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .events
+            .insert("child".into(), history);
+        h.brain
+            .step(Input::from(AgentEvent::Up(vec![session("idle")])));
+        h.connect_home();
+    } else {
+        h.brain
+            .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    }
     assert!(prompts(&h).last().unwrap().contains("BASALT"));
     assert_eq!(
         h.brain.state().sub("a1").unwrap().1.answers,
@@ -696,6 +758,14 @@ fn a_natural_wake_keeps_the_resumed_result_in_the_side_conversation() {
                 .unwrap()
                 .contains("only the side")
     }));
+    assert!(
+        owner.run_steps.iter().any(|(chat, _, step)| chat == SIDE
+            && serde_json::to_string(step)
+                .unwrap()
+                .contains("only the side")),
+        "{:?}",
+        owner.run_steps
+    );
     for (id, ops) in [(&other.id, &owner.stores[SIDE].ops), (&home, &owner.ops)] {
         assert_eq!(ops.iter().filter(|(_,op)|matches!(op,Op::MessageSend{answers,answers_pending,..} if answers.contains(id)&&answers_pending.is_empty())).count(),1,"{id}");
     }
