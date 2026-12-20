@@ -43,10 +43,13 @@ fn details(row: &Value) -> Details {
         failed_turn_at: failed_turn_at(row),
         ..Details::default()
     };
-    let error =
-        if details.failed_turn_at.is_some() { row["lastTurn"]["errorText"].as_str() } else { None };
-    let error =
-        error.or_else(|| if lane["state"] == "failed" { lane["error"].as_str() } else { None });
+    let error = details
+        .failed_turn_at
+        .and_then(|_| row.pointer("/lastTurn/errorText")?.as_str())
+        .or_else(|| match details.lane_state.as_deref() {
+            Some("failed") => lane.get("error")?.as_str(),
+            _ => None,
+        });
     if let Some(error) = error {
         use crate::usage_limit::{AccountLimitKind, account_limit};
         let cause = match account_limit(error).map(|limit| limit.kind) {

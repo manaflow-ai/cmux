@@ -186,3 +186,19 @@ fn working_lane_does_not_hide_a_settled_quota_failure_or_shift_its_reset() {
         assert!(fields.get("failure").is_none(), "{key}");
     }
 }
+
+#[test]
+fn workspace_roster_uses_lane_error_when_turn_error_is_unavailable() {
+    let mut row = json!({
+        "status": "ready", "turn": null, "queued": 0, "pendingPermissions": 0,
+        "lane": {"state":"failed", "since":90000,
+            "error":"Individual quota reached. Resets in 1h2m3s."},
+        "lastTurn": {"status":"failed", "endedAt":1000}
+    });
+    for text in [Value::Null, json!({"detail":"private"})] {
+        row["lastTurn"] = json!({"status":"failed", "endedAt":1000, "errorText":text});
+        let fields = details(&row);
+        assert_eq!(fields.failure, Some("quota"));
+        assert_eq!(fields.resets_at, Some(3_724_000));
+    }
+}
