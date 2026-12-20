@@ -491,51 +491,6 @@ impl Brain {
         }
     }
 
-    /// Legacy state has no session-to-conversation mapping. Match a
-    /// retained session by its most recent opening, not its first name.
-    fn legacy_relay_matches(
-        &self,
-        session: &SessionSummary,
-        keys: &[String],
-    ) -> Result<bool, String> {
-        if !self.is_own_turn_session(session) || keys.is_empty() {
-            return Ok(false);
-        }
-        let mut history = crate::fold::TurnFold::default();
-        self.agents.recovery_pages(
-            &session.session_id,
-            0,
-            crate::acpmux::HistoryPass::Origin,
-            &mut history,
-            &mut |fold, page| {
-                for event in page {
-                    if event.valid && event.dir == "mux" && event.kind == "turn_started" {
-                        fold.origin_prompt.0 += 1;
-                        fold.origin_prompt.1 = event
-                            .msg
-                            .get("promptId")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                    }
-                }
-            },
-        )?;
-        // An older name is no fallback for a second anonymous turn.
-        let (starts, prompt) = history.origin_prompt;
-        let first = match prompt.as_deref() {
-            Some(prompt) => prompt.strip_prefix("optchat:"),
-            None if starts <= 1 && session.turn_count.is_none_or(|count| count <= 1) => session
-                .name
-                .strip_prefix(&self.settings.turn_prefix)
-                .and_then(|s| s.strip_prefix('-')),
-            None => None,
-        };
-        Ok(first
-            .and_then(|id| id.parse().ok())
-            .and_then(|id| self.chat.logged_key(id))
-            .is_some_and(|key| keys.contains(&key)))
-    }
-
     /// Turn sessions whose connection was lost: fold what they did since into
     /// the log, then remove them. One that cannot be read stays for the next
     /// connect, unless acpmux no longer knows it (a daemon restart purged it):
@@ -612,10 +567,10 @@ impl Brain {
                     let Some(s) = s else {
                         return Ok(None);
                     };
-                    if let Some((id, keys)) = &self.state.legacy_relay_check
-                        && id == &orphan.session
+                    if let Some(check) = self.state.legacy_relay_check.as_ref()
+                        && check.session == orphan.session
                     {
-                        unverified = self.legacy_relay_matches(&s, keys)?;
+                        unverified = self.legacy_relay_matches(&s, &check.clone())?;
                         self.state.legacy_relay_check = None;
                         if unverified {
                             self.state
@@ -1425,6 +1380,7 @@ fn background_state(event: &AcpmuxEvent) -> Option<&str> {
 }
 
 mod assignment;
+mod relay_origin;
 pub(super) use assignment::assignment_events;
 
 /// The seq and final words of the last background turn that ended in

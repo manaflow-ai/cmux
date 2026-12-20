@@ -10,6 +10,7 @@
 //! once (see `StateFile::attach`).
 
 mod carry;
+pub use carry::LegacyRelayCheck;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -190,7 +191,7 @@ pub struct HostState {
     /// Candidate from a pre-route handoff and the logged Home messages
     /// that can identify its opening. Resolve only once acpmux reconnects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub legacy_relay_check: Option<(String, Vec<String>)>,
+    pub legacy_relay_check: Option<LegacyRelayCheck>,
     /// An ambiguous pre-upgrade cut may be an owner's own paste. Hold
     /// the original rows until Home verifies their immutable sender keys.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

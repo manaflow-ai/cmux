@@ -2,6 +2,14 @@
 //! Retire each ID together with its route and approval requirement.
 use super::HostState;
 
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LegacyRelayCheck {
+    pub(crate) session: String,
+    pub(crate) home: String,
+    pub(crate) sequences: Vec<u64>,
+    pub(crate) answers: Vec<String>,
+}
+
 impl HostState {
     pub(crate) fn carried_in(&self, conversation: Option<&str>) -> Vec<String> {
         self.carry_answers
@@ -94,13 +102,18 @@ impl HostState {
                             // A side cursor can outlive its work by weeks. It
                             // neither identifies nor excludes this Home turn.
                             if let Some(home) = &self.conversation {
-                                let keys = self
+                                let sequences = self
                                     .awaiting
                                     .iter()
                                     .filter(|a| resume.answers.contains(&a.id))
-                                    .map(|a| format!("{home}#{}", a.seq))
+                                    .map(|a| a.seq)
                                     .collect();
-                                self.legacy_relay_check = Some((id.clone(), keys));
+                                self.legacy_relay_check = Some(LegacyRelayCheck {
+                                    session: id.clone(),
+                                    home: home.clone(),
+                                    sequences,
+                                    answers: resume.answers.clone(),
+                                });
                             }
                         } else {
                             sessions.insert(id.clone());
@@ -131,7 +144,7 @@ impl HostState {
         if self
             .legacy_relay_check
             .as_ref()
-            .is_some_and(|(id, _)| !self.orphans.iter().any(|o| &o.session == id))
+            .is_some_and(|check| !self.orphans.iter().any(|o| o.session == check.session))
         {
             self.legacy_relay_check = None;
         }

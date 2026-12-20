@@ -2340,6 +2340,30 @@ fn upgrade_rechecks_the_policy_of_live_relay_replacements() {
     }
 }
 
+#[test]
+fn upgrade_keeps_relay_scope_after_a_settled_opening_and_a_side_cursor() {
+    upgrade_live_session(
+        "user_local",
+        "Owner correction",
+        "cmk_live_settled",
+        true,
+        true,
+        true,
+    );
+}
+
+#[test]
+fn upgrade_identifies_retry_openings_on_a_reused_home_session() {
+    upgrade_live_session(
+        "user_local",
+        "Owner correction",
+        "cmk_live_capacity",
+        true,
+        true,
+        true,
+    );
+}
+
 fn upgrade_live_session(
     who: &str,
     text: &str,
@@ -2387,7 +2411,7 @@ fn upgrade_live_session(
             state.awaiting.clear();
             assert_eq!(state.turn.as_ref().unwrap().answers.len(), 2);
         }
-        if sender == "cmk_progress" {
+        if matches!(sender, "cmk_progress" | "cmk_live_settled") {
             state.awaiting.clear();
             assert_eq!(
                 state.turn.as_ref().unwrap().answers,
@@ -2407,7 +2431,12 @@ fn upgrade_live_session(
     let turn = state.turn.as_mut().unwrap();
     let cursor = matches!(
         sender,
-        "cmk_live_cursor" | "cmk_live_reused" | "cmk_live_unrelated" | "cmk_live_anonymous"
+        "cmk_live_cursor"
+            | "cmk_live_settled"
+            | "cmk_live_capacity"
+            | "cmk_live_reused"
+            | "cmk_live_unrelated"
+            | "cmk_live_anonymous"
     );
     if cursor
         || matches!(
@@ -2469,10 +2498,10 @@ fn upgrade_live_session(
     h.agents.hold(true);
     if matches!(
         sender,
-        "cmk_live_reused" | "cmk_live_unrelated" | "cmk_live_anonymous"
+        "cmk_live_capacity" | "cmk_live_reused" | "cmk_live_unrelated" | "cmk_live_anonymous"
     ) {
         let first = spec.name.rsplit_once('-').unwrap().1.to_owned();
-        let (old, current) = if sender == "cmk_live_reused" {
+        let (old, current) = if matches!(sender, "cmk_live_reused" | "cmk_live_capacity") {
             spec.name = "old-session-999".into();
             ("999", first.as_str())
         } else {
@@ -2483,6 +2512,9 @@ fn upgrade_live_session(
                 "dir":"mux", "kind":"turn_started", "msg":{"promptId":format!("optchat:{id}")}
             })
         });
+        if sender == "cmk_live_capacity" {
+            events[1]["msg"]["promptId"] = json!(format!("optchat:{current}:capacity1"));
+        }
         if sender == "cmk_live_anonymous" {
             events[1]["msg"] = json!({});
         }
@@ -2500,7 +2532,11 @@ fn upgrade_live_session(
         "pre",
         &json!({"tool_name":"Bash","tool_input":{"command":"ls"}}),
     );
-    if !cancel && sender.starts_with("cmk_") {
+    if sender == "cmk_live_settled" {
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+        h.connect_home();
+    } else if !cancel && sender.starts_with("cmk_") {
         h.connect_home();
         if sender == "cmk_timeout" {
             assert_eq!(h.owner.lock().unwrap().reconnects, 1);

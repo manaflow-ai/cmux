@@ -69,6 +69,15 @@ impl Brain {
                 }
                 self.summary = Some(conversation);
                 self.resolve_inbox_owner(same_conversation);
+                if self.agents_up
+                    && self.state.legacy_relay_check.is_some()
+                    && self.daemon.is_some()
+                {
+                    self.adopt_orphans(false);
+                    // Adoption may have been the only thing blocking
+                    // the saved resume. Catch-up can have no new rows.
+                    self.maybe_start_turn();
+                }
                 if self.daemon.is_none() {
                     return;
                 }
