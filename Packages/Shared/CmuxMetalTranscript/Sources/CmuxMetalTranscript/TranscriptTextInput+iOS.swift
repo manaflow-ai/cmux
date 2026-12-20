@@ -24,7 +24,11 @@ final class TranscriptSelectionRect: UITextSelectionRect {
     private let frame: CGRect
     private let start: Bool
     private let end: Bool
-    init(_ frame: CGRect, start: Bool, end: Bool) { self.frame = frame; self.start = start; self.end = end }
+    /// The range these rectangles were made for (a handle's live drag shows them before it sets the selection).
+    let range: TranscriptSelection
+    init(_ frame: CGRect, start: Bool, end: Bool, range: TranscriptSelection) {
+        self.frame = frame; self.start = start; self.end = end; self.range = range
+    }
     override var rect: CGRect { frame }
     override var writingDirection: NSWritingDirection { .natural }
     override var containsStart: Bool { start }
@@ -120,7 +124,9 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     /// tint the glyphs and trail the frame by one.
     private func hideSystemHighlight() {
         for case let display as UITextSelectionDisplayInteraction in interactions where !(display.highlightView is ClearHighlight) {
-            display.highlightView = ClearHighlight()
+            let highlight = ClearHighlight()
+            highlight.owner = self
+            display.highlightView = highlight
         }
     }
 
@@ -316,6 +322,19 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         surface.selection = TranscriptSelection(anchor: fixed, focus: moving)
     }
 
+    /// The system shows a range: while a handle is dragged it shows the live range here before it sets
+    /// `selectedTextRange` (on lift), so Metal draws the highlight from it, and the drag holds the reader still.
+    fileprivate func systemShows(_ rects: [UITextSelectionRect]) {
+        guard let range = rects.lazy.compactMap({ ($0 as? TranscriptSelectionRect)?.range }).first, !range.isEmpty else { return }
+        let current = selection
+        guard current?.lower != range.lower || current?.upper != range.upper else { return }
+        let shown = TranscriptTextRange(range.lower, range.upper)
+        surface.selection = range
+        systemMoved(to: shown, from: current)
+        host.setNeedsRedraw()
+        touchChanged()
+    }
+
     // MARK: Geometry helpers
 
     private func length(_ block: Int) -> Int { (document.displayText(block) as NSString).length }
@@ -392,7 +411,8 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
             for (offset, rect) in lineRects.enumerated() {
                 out.append(TranscriptSelectionRect(rect.offsetBy(dx: 0, dy: top),
                                                    start: block == lower.block && offset == 0,
-                                                   end: block == upper.block && offset == lineRects.count - 1))
+                                                   end: block == upper.block && offset == lineRects.count - 1,
+                                                   range: TranscriptSelection(anchor: lower, focus: upper)))
             }
         }
         return out
@@ -574,6 +594,9 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
 #if os(iOS)
 /// The system's selection highlight, emptied: Metal draws the highlight (see `TranscriptTextView`).
 final class ClearHighlight: UIView, UITextSelectionHighlightView {
-    var selectionRects: [UITextSelectionRect] = []
+    weak var owner: TranscriptTextView?
+    var selectionRects: [UITextSelectionRect] = [] {
+        didSet { owner?.systemShows(selectionRects) }
+    }
 }
 #endif
