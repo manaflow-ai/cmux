@@ -120,6 +120,10 @@ describe("TS/Web Wave #51 parity & regressions", () => {
     expect(plainText("    indented code")).toBe("indented code");
     expect(plainText("1. First item\n2. Second item")).toBe("1. First item\n2. Second item");
     expect(plainText("A **bold** and `code` reply")).toBe("A bold and code reply");
+    expect(plainText("1)")).toBe("1.");
+    expect(plainText("01.")).toBe("1.");
+    expect(webLinks("[x](https:\\/\\/example.com)")).toEqual(["https://example.com"]);
+    expect(webLinks("[x](https\\://example.com)")).toEqual(["https://example.com"]);
 
     expect(inlinePlainText("27.93x")).toBe("27.93x");
     expect(inlinePlainText("  spaces kept  ")).toBe("  spaces kept  ");

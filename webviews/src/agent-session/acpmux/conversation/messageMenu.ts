@@ -252,12 +252,12 @@ function childMenuTarget(snapshot: AcpmuxSnapshot, row: AcpmuxRow): MessageMenuT
 
 /// The http(s) links and images in a message's Markdown (bare URLs too), each once, in reading order.
 /// Other schemes and relative paths are not offered.
-const MAY_HAVE_WEB_LINK = /https?:\/\/|www\.|&/i;
+const MAY_HAVE_WEB_LINK = /https?\\?:\\?\/\\?\/|www\.|&/i;
 const HTTP_HREF = /^https?:\/\//i;
 const HTML_TAG_RE = /<[^>]*>/g;
 const HTML_BR_RE = /^<br\s*\/?>$/i;
 const INLINE_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@\r\n]|https?:\/\/|www\./i;
-const BLOCK_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@#+=|\-\r\n]|^\s*\d+[.)]\s|https?:\/\/|www\./i;
+const BLOCK_PLAIN_SPECIAL = /[`*_[\]<>~\\&!"'@#+=|\-\r\n]|^\s*\d+[.)](?:\s|$)|https?:\/\/|www\./i;
 
 export function webLinks(markdown: string): string[] {
   if (!MAY_HAVE_WEB_LINK.test(markdown)) return [];
