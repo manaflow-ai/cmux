@@ -39,6 +39,7 @@ const STOP_READ_EVERY: Duration = Duration::from_millis(50);
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Reports {
+    pub(super) report_route: crate::state::ReportRecipient,
     pub(super) after: u64,
     /// An unanswered permission may precede a published report. On a
     /// restart reread just its receipts, without posting the report twice.
@@ -86,6 +87,7 @@ impl Reports {
     pub(super) fn retiring(k: &super::turns::KeptTurn) -> Self {
         let mut reports = Self::new(k.kept.after, k.conversation.clone());
         reports.drain_idle = true;
+        reports.report_route.clone_from(&k.report_route);
         reports.asks_after = k.asks_after;
         reports.stopped.clone_from(&k.stopped);
         reports
@@ -244,13 +246,18 @@ impl Input {
 impl Brain {
     /// A report may have different readers and different permissions
     /// from the next question. Its final text has a durable destination.
-    pub(super) fn refuse_report_tool(&self, session: &str, input: Input) {
+    pub(super) fn report_tool(&mut self, session: &str, input: Input) {
         const WHY: &str = "This call has no matching foreground turn. Return the report as final text for the original conversation or NO_REPLY to stay silent.";
         match input {
-            Input::TurnGate { tool, reply, .. } => {
+            Input::TurnGate { tool, input, reply } => {
+                let report = self.report_send_gate(session, &tool, &input);
                 let stop =
                     tool == "mcp__optchat__stop" && self.background_live.contains_key(session);
-                let _ = reply.send(if stop { Ok(()) } else { Err(WHY.into()) });
+                let _ = reply.send(if stop || report {
+                    Ok(())
+                } else {
+                    Err(WHY.into())
+                });
             }
             Input::RightsHook {
                 phase,
@@ -259,6 +266,7 @@ impl Brain {
             } => {
                 let tool = payload["tool_name"].as_str().unwrap_or_default();
                 let allowed = crate::approval::MEMORY_TOOLS.contains(&tool)
+                    || self.report_send_gate(session, tool, &payload["tool_input"])
                     || (tool == "mcp__optchat__stop" && self.background_live.contains_key(session));
                 // A completed command may have been moved to the background
                 // by a correction. Its result belongs to this report, even
@@ -291,8 +299,10 @@ impl Brain {
             Input::SpawnRegister { reply, .. } => {
                 let _ = reply.send(Err(WHY.into()));
             }
-            Input::Send { reply, .. }
-            | Input::Reply { reply, .. }
+            Input::Send { call, reply } => {
+                let _ = reply.send(self.send_report(session, call, WHY));
+            }
+            Input::Reply { reply, .. }
             | Input::React { reply, .. }
             | Input::Sleep { reply, .. }
             | Input::Watch { reply, .. }
@@ -304,6 +314,109 @@ impl Brain {
             }
             _ => {}
         }
+    }
+
+    /// Only the narrow, text-only shape can reach the report sender.
+    /// Its authoritative destination check runs again at actual send.
+    fn report_send_gate(&self, session: &str, tool: &str, args: &Value) -> bool {
+        tool == "mcp__optchat__send"
+            && self.follows(session)
+            && self.background_live.contains_key(session)
+            && args
+                .get("attachments")
+                .is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty))
+            && args.get("delay_seconds").is_none_or(Value::is_null)
+            && args["reply_to"].is_u64()
+            && args["text"].is_string()
+    }
+
+    /// A delayed result can arrive while a different foreground request
+    /// is in flight. Keep the recipient and idempotency key on the old
+    /// bracket, without changing the foreground's reply ledger or rights.
+    fn send_report(
+        &mut self,
+        session: &str,
+        call: crate::tools::SendCall,
+        why: &str,
+    ) -> Result<String, String> {
+        use cmux_conversation::{Op, PartRef};
+        let denied = || why.to_owned();
+        let start = self
+            .background_live
+            .get(session)
+            .copied()
+            .filter(|seq| *seq != 0)
+            .ok_or_else(denied)?;
+        let text = call
+            .text
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && t.len() <= super::REPLY_BYTES && *t != "NO_REPLY")
+            .ok_or_else(denied)?;
+        if !call.attachments.is_empty() || call.delay_seconds.is_some() {
+            return Err(denied());
+        }
+        let line = call.reply_to.ok_or_else(denied)?;
+        let (conversation, route) = if let Some(r) = self.state.moved_reports.get(session) {
+            (r.conversation.clone(), r.report_route.clone())
+        } else if let Some(k) = self.kept.as_ref().filter(|k| k.kept.session == session) {
+            (k.conversation.clone(), k.report_route.clone())
+        } else {
+            return Err(denied());
+        };
+        let conversation = conversation.ok_or_else(denied)?;
+        if route.answers.is_empty() {
+            return Err(denied());
+        }
+        let message = self.message_of_line("send", line).map_err(|_| denied())?;
+        if message.conversation != conversation || !route.answers.contains(&message.id) {
+            return Err(denied());
+        }
+        let hash = super::replies::fnv(format!("{line}:{text}").as_bytes());
+        if let Some((seq, prior)) = route.posted
+            && seq == start
+        {
+            return if prior == hash {
+                Ok("outcome: already queued this report".to_owned())
+            } else {
+                Err(denied())
+            };
+        }
+        let key = format!(
+            "{}{session}:report:{start}",
+            crate::pacing::BACKGROUND_REPLY
+        );
+        let mut entry = super::reply_entry(conversation, &key, text);
+        let Op::MessageSend {
+            reply_to,
+            thread_root,
+            ..
+        } = &mut entry.op
+        else {
+            return Err(denied());
+        };
+        *thread_root = Some(message.thread_root.unwrap_or_else(|| message.id.clone()));
+        *reply_to = Some(PartRef {
+            message_id: message.id,
+            part_index: 0,
+        });
+        let set = |brain: &mut Self, posted| {
+            if let Some(r) = brain.state.moved_reports.get_mut(session) {
+                r.report_route.posted = posted;
+            } else if let Some(k) = brain.kept.as_mut().filter(|k| k.kept.session == session) {
+                k.report_route.posted = posted;
+                brain.state.kept_turn = Some(k.to_state());
+            }
+        };
+        set(self, Some((start, hash)));
+        self.state.outbox.push(entry);
+        if let Err(e) = self.file.save_with(&self.state, Vec::new()) {
+            self.state.outbox.pop();
+            set(self, route.posted);
+            return Err(format!("Could not save report: {e}"));
+        }
+        self.flush_outbox();
+        Ok("outcome: queued the report for the original message".to_owned())
     }
 
     /// Never open a model-supplied path or allow the Read. Return only
@@ -655,6 +768,7 @@ impl Brain {
                 r.result(start, notified);
                 r.after = after;
                 r.asks_after = fold.asks_after();
+                stopped |= r.report_route.posted.is_some_and(|(start, _)| start == seq);
                 stopped |= r.stopped.remove(&seq);
                 stopped |= r.stopped.remove(&0);
                 // A reply and its cursor go to disk in the same outbox
@@ -666,11 +780,29 @@ impl Brain {
             // post_background can flush immediately. The saved cursor
             // must cover this bracket even if the host dies mid-flush.
             if let Some(k) = self.kept.as_mut().filter(|k| k.kept.session == session) {
+                stopped |= k.report_route.posted.is_some_and(|(start, _)| start == seq);
                 stopped |= k.stopped.remove(&seq);
                 stopped |= k.stopped.remove(&0);
                 k.kept.after = after;
                 k.asks_after = fold.asks_after();
                 self.state.kept_turn = Some(k.to_state());
+            } else if let Some(saved) = self
+                .state
+                .kept_turn
+                .as_mut()
+                .filter(|k| k.session == session && k.after < after)
+            {
+                // Reuse moved the live reader to the turn thread. Until
+                // admission, recovery still starts from its saved cursor.
+                // Advance it in the same transaction as the report.
+                stopped |= saved
+                    .report_route
+                    .posted
+                    .is_some_and(|(start, _)| start == seq);
+                stopped |= saved.stopped.remove(&seq);
+                stopped |= saved.stopped.remove(&0);
+                saved.after = after;
+                saved.asks_after = fold.asks_after();
             }
             if !stopped {
                 self.post_background(session, reply_key_after, conversation.clone(), &fold);

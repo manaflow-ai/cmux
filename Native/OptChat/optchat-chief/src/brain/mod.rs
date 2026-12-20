@@ -1469,6 +1469,9 @@ impl Brain {
         let previous_orphans = state.orphans.len();
         let saved_resume = state.turn.is_none() && state.resumes.len() == 1;
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
+        state
+            .pending_reuse
+            .retain(|s, _| state.orphans.iter().any(|o| &o.session == s));
         // The new turn is logged before the host chooses whether to
         // reuse the previous one. An update in that gap leaves both
         // records. The turn thread can also commit the gap's fold before
@@ -2162,7 +2165,7 @@ impl Brain {
                     || self.state.kept_session.as_ref() == Some(&session)
                     || self.background_live.contains_key(&session)
                 {
-                    self.refuse_report_tool(&session, *call);
+                    self.report_tool(&session, *call);
                     return;
                 }
                 *call
@@ -2173,11 +2176,11 @@ impl Brain {
             Input::TurnGate { ref tool, .. }
                 if !self.background_live.is_empty() && tool != "mcp__optchat__stop" =>
             {
-                self.refuse_report_tool("", input);
+                self.report_tool("", input);
                 return;
             }
             Input::RightsHook { .. } if !self.background_live.is_empty() => {
-                self.refuse_report_tool("", input);
+                self.report_tool("", input);
                 return;
             }
             input => input,

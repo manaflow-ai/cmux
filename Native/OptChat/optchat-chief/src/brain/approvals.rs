@@ -79,11 +79,13 @@ pub(super) struct Unanswered {
 impl Brain {
     /// Whether `session_id` is the running turn's session.
     pub(super) fn is_turn_session(&self, session_id: &str) -> bool {
-        self.state
-            .turn
-            .as_ref()
-            .and_then(|t| t.session_id.as_deref())
-            == Some(session_id)
+        self.state.kept_session.as_deref() != Some(session_id)
+            && self
+                .state
+                .turn
+                .as_ref()
+                .and_then(|t| t.session_id.as_deref())
+                == Some(session_id)
     }
 
     // A watch notification and a completed catch-up read can report

@@ -212,6 +212,9 @@ impl Brain {
         };
         // The reused session can be finishing another agent's turn.
         if turn.session_id.is_some() && self.state.kept_session == turn.session_id {
+            // A correction can be the first wake after a missed start,
+            // even if the other task ran beyond the short startup checks.
+            self.interrupt.wake_reader();
             return false;
         }
         // A pending update lets this turn finish. Leave new input unread

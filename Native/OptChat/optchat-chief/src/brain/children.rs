@@ -688,8 +688,18 @@ impl Brain {
             } else {
                 Ok(())
             };
-            let adoption = match stop {
-                Err(e) if !e.contains("no session matches") => Err((e, None)),
+            let withdrawal = if !unverified
+                && orphan.owner_stopped
+                && let Some((prompt, after)) = self.state.pending_reuse.get(&orphan.session)
+            {
+                crate::turn::withdraw_pending(&*self.agents, &orphan.session, prompt, *after)
+            } else {
+                Ok(None)
+            };
+            let adoption = match (stop, withdrawal) {
+                (Err(e), _) if !e.contains("no session matches") => Err((e, None)),
+                (_, Err(e)) => Ok(crate::turn::Adoption::Stopping(e)),
+                (_, Ok(Some(result))) => Ok(result),
                 _ => crate::turn::adopt_with_reports(
                     &*self.agents,
                     &self.chat,
@@ -758,6 +768,7 @@ impl Brain {
                     self.state.orphans.push(orphan);
                 }
                 Ok(crate::turn::Adoption::Done(cursor)) => {
+                    self.state.pending_reuse.remove(&orphan.session);
                     self.stopped_busy.remove(&orphan.session);
                     self.state.orphan_replies.remove(&orphan.session);
                     let conversation = self.state.orphan_conversations.remove(&orphan.session);

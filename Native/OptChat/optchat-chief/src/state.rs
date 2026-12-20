@@ -145,9 +145,21 @@ pub fn folded(chat: &OptChat, session: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// The original message ids this session answered. A later report can
+/// reply to exactly those messages. Never consult the current turn.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportRecipient {
+    pub answers: Vec<String>,
+    /// (background start, text fingerprint) recorded with the outbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posted: Option<(u64, u64)>,
+}
+
 /// [`HostState::kept_turn`]: the brain's kept turn (`brain::turns::KeptTurn`) on disk.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptTurnState {
+    #[serde(default)]
+    pub report_route: ReportRecipient,
     /// The acpmux session id; the same as [`HostState::kept_session`].
     pub session: String,
     /// The last event seq the kept turn folded.
@@ -306,6 +318,11 @@ pub struct HostState {
     /// during adoption, after an interrupted foreground turn.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub orphan_conversations: BTreeMap<String, String>,
+    /// Kept sessions submitted to acpmux but not yet seen starting
+    /// this prompt. A Stop can withdraw only this id until the journal
+    /// after the saved cursor shows our turn in control.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_reuse: BTreeMap<String, (String, u64)>,
     /// Main reply obligations carried by a specific adopted turn.
     /// Stop must never dismiss messages queued after that turn.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

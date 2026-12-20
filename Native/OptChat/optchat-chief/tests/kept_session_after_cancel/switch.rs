@@ -661,8 +661,7 @@ fn a_catalog_refusal_does_not_kill_a_live_earlier_build() {
     finish(&mut h);
 }
 
-#[test]
-fn a_queued_reuse_cannot_steer_another_agents_prompt() {
+fn queued_reuse() -> Harness {
     let script: Script = Box::new(|turn, blocks| {
         if turn == 1 {
             vec![
@@ -690,7 +689,29 @@ fn a_queued_reuse_cannot_steer_another_agents_prompt() {
         assert!(std::time::Instant::now() < deadline, "no pending prompt");
         tick(&mut h);
     }
-    h.say("user_local", "correction for two");
+    h
+}
+
+#[test]
+fn a_queued_reuse_cannot_steer_another_agents_prompt() {
+    steer_queued_reuse(false);
+}
+
+#[test]
+fn a_queued_reuse_rechecks_a_late_start_without_a_notification() {
+    steer_queued_reuse(true);
+}
+
+fn steer_queued_reuse(late: bool) {
+    let mut h = queued_reuse();
+    if late {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            tick(&mut h);
+        }
+    } else {
+        h.say("user_local", "correction for two");
+    }
     let deadline = std::time::Instant::now() + Duration::from_millis(250);
     while std::time::Instant::now() < deadline {
         tick(&mut h);
@@ -701,6 +722,9 @@ fn a_queued_reuse_cannot_steer_another_agents_prompt() {
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
         serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}})]);
     let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    if late {
+        h.say("user_local", "correction for two");
+    }
     while h.agents.inner.lock().unwrap().steers.is_empty() && std::time::Instant::now() < deadline {
         tick(&mut h);
     }
@@ -715,4 +739,144 @@ fn a_queued_reuse_cannot_steer_another_agents_prompt() {
         1,
         "the correction must reach the new prompt once"
     );
+}
+
+#[test]
+fn a_queued_reuse_stop_withdraws_only_our_prompt() {
+    stop_queued(false);
+}
+
+#[test]
+fn a_queued_reuse_stop_across_restart_withdraws_only_our_prompt() {
+    stop_queued(true);
+}
+
+fn stop_queued(restarting: bool) {
+    let mut h = queued_reuse();
+    // The older task is still active. Atomic close-if-idle must
+    // reject during this interval and succeed once it finishes.
+    h.agents.inner.lock().unwrap().conditional_busy = true;
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    let (reply, _) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    if restarting {
+        h.agents.hold(false);
+        h = restart(h);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < deadline {
+        tick(&mut h);
+        let agent = h.agents.inner.lock().unwrap();
+        if !agent.cancels.is_empty() || !agent.removed_queued.is_empty() {
+            break;
+        }
+    }
+    h.agents.hold(false);
+    h.settle();
+    let deadline = std::time::Instant::now() + Duration::from_millis(300);
+    while std::time::Instant::now() < deadline {
+        tick(&mut h);
+    }
+    {
+        let agent = h.agents.inner.lock().unwrap();
+        assert!(
+            agent.cancels.is_empty(),
+            "canceled another agent: {:?}",
+            agent.cancels
+        );
+        assert!(
+            !agent.ended.iter().any(|id| id == "s1"),
+            "killed the shared session"
+        );
+        assert_eq!(agent.removed_queued, [("s1".to_owned(), key)]);
+    }
+    h.agents.append_events(
+        "s1",
+        vec![serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}})],
+    );
+    h.agents.inner.lock().unwrap().conditional_busy = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(6);
+    while !h
+        .agents
+        .inner
+        .lock()
+        .unwrap()
+        .ended
+        .iter()
+        .any(|id| id == "s1")
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the old session never retired"
+        );
+        tick(&mut h);
+    }
+}
+
+#[test]
+fn a_queued_reuse_does_not_charge_other_permission_denials_to_the_owner() {
+    use optchat_chief::acpmux::AgentEvent;
+    use serde_json::json;
+    let mut h = queued_reuse();
+    for id in 1..=4 {
+        h.brain.step(Input::from(AgentEvent::Permission {
+            seq: 0,
+            session_id: "s1".into(),
+            permission_id: format!("other-{id}"),
+            request: json!({"toolCall":{"title":"Bash","toolCallId":format!("t-{id}"),
+             "_meta":{"claude":{"tool":"Bash"}},"rawInput":{"command":"echo other"}},
+              "options":[{"optionId":"reject","name":"Reject","kind":"reject_once"}]}),
+        }));
+    }
+    let deadline = std::time::Instant::now() + Duration::from_millis(400);
+    while std::time::Instant::now() < deadline {
+        tick(&mut h);
+    }
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.append_events(
+        "s1",
+        vec![
+            json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
+            json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
+        ],
+    );
+    h.agents
+        .append_events("s1", default_script()(1, &[]).into_iter().skip(1).collect());
+    h.agents.hold(false);
+    h.settle_posts();
+    let agent = h.agents.inner.lock().unwrap();
+    assert!(agent.cancels.is_empty() && agent.removed_queued.is_empty());
+    drop(agent);
+    assert_eq!(posted(&h, "answer 1"), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s1", "s1"]);
+}
+
+#[test]
+fn a_racing_report_posted_before_admission_is_not_reposted_after_restart() {
+    let mut h = race_harness(true, None);
+    h.agents.append_events(
+        "s1",
+        vec![serde_json::json!({"dir":"mux","kind":"notice","msg":{}})],
+    );
+    h.say("user_local", "two");
+    let mut posted_gap = false;
+    loop {
+        let input = h.rx.recv_timeout(WAIT).unwrap();
+        match input {
+            Input::TurnEnded { .. } => break,
+            gap @ Input::BetweenPrompts {
+                completed: Some(_), ..
+            } => {
+                h.brain.step(gap);
+                posted_gap = true;
+            }
+            _ if posted_gap => {}
+            _ => h.brain.step(input),
+        }
+    }
+    assert!(posted_gap);
+    reported(&mut h, "Earlier report.");
+    h = restart_at(h, true);
+    h.settle_posts();
+    assert_eq!(posted(&h, "Earlier report."), 1);
 }

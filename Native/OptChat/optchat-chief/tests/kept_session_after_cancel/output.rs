@@ -49,3 +49,109 @@ fn a_background_read_only_gets_its_own_completed_output_without_opening_paths() 
     h.settle_posts();
     assert_eq!(posted(&h, "BLUE-810"), 0);
 }
+
+fn line_of(h: &Harness, text: &str) -> u64 {
+    h.log()
+        .iter()
+        .enumerate()
+        .find(|(i, (_, t))| t.contains(text) && h.chat.logged_key(*i as u64).is_some())
+        .unwrap()
+        .0 as u64
+}
+
+#[test]
+fn a_finished_report_can_send_one_plain_reply_only_to_its_own_message() {
+    let mut h = report_during_question();
+    let target = line_of(&h, "send me the other report tomorrow");
+    let later = line_of(&h, "Do not let the earlier report answer this");
+    let sp = spawner(&h);
+    let body = "The original build returned REDWOOD-880.";
+    for (session, line, attachment, delay) in [
+        ("old", target, false, None),
+        ("s1", target, false, None),
+        ("s2", later, false, None),
+        ("s2", target, true, None),
+        ("s2", target, false, Some(10)),
+    ] {
+        let caller = sp.for_turn_session(session).unwrap();
+        let send = run(&mut h, move || {
+            caller.send(SendCall {
+                text: Some("Wrong destination.".into()),
+                reply_to: Some(line),
+                attachments: if attachment {
+                    vec!["~/never-read-this".into()]
+                } else {
+                    Vec::new()
+                },
+                delay_seconds: delay,
+                ..Default::default()
+            })
+        });
+        assert!(send.is_err(), "{session} {line} {attachment} {delay:?}");
+    }
+    let args = serde_json::json!({"reply_to":target,"text":body});
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::TurnTool {
+        session: "s2".into(),
+        call: Box::new(Input::RightsHook {
+            phase: "pre".into(),
+            payload: serde_json::json!({"tool_name":"mcp__optchat__send","tool_input":args}),
+            reply,
+        }),
+    });
+    let decision = answer.try_recv().unwrap();
+    assert_ne!(
+        decision["hookSpecificOutput"]["permissionDecision"], "deny",
+        "{decision}"
+    );
+    let caller = sp.for_turn_session("s2").unwrap();
+    run(&mut h, move || {
+        caller.turn_gate("mcp__optchat__send", &args)
+    })
+    .unwrap();
+    for _ in 0..2 {
+        let caller = sp.for_turn_session("s2").unwrap();
+        run(&mut h, move || {
+            caller.send(SendCall {
+                text: Some(body.into()),
+                reply_to: Some(target),
+                ..Default::default()
+            })
+        })
+        .unwrap();
+    }
+    assert!(
+        h.brain
+            .awaiting_replies()
+            .iter()
+            .any(|a| a.preview.contains("earlier report"))
+    );
+    observed_bracket(&mut h, "s2", "ended", body);
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    assert_eq!(posted(&h, body), 1);
+    assert_eq!(posted(&h, "Wrong destination."), 0);
+    let owner = h.owner.lock().unwrap();
+    let original = owner
+        .messages
+        .iter()
+        .find(|m| h.chat.logged_key(target).unwrap() == format!("{}#{}", m.conversation, m.seq))
+        .unwrap();
+    let ids: Vec<_> = owner
+        .ops
+        .iter()
+        .filter_map(|(_, op)| match op {
+            Op::MessageSend {
+                parts, reply_to, ..
+            } if parts
+                .iter()
+                .any(|p| matches!(p,Part::Text{text,..} if text.contains(body))) =>
+            {
+                reply_to.as_ref().map(|p| p.message_id.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, [original.id.clone()]);
+}

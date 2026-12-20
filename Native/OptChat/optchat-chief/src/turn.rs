@@ -286,7 +286,9 @@ mod history;
 mod receipt;
 mod reuse;
 pub use history::adopt_orphan;
-pub(crate) use history::{Adoption, adopt_with_reports, busy_tool, finish_orphan, observe_profile};
+pub(crate) use history::{
+    Adoption, adopt_with_reports, busy_tool, finish_orphan, observe_profile, withdraw_pending,
+};
 use history::{Pending, append_folded};
 use receipt::{acpmux_forced_end, carried};
 
@@ -1122,10 +1124,17 @@ pub fn run_with_drafts(
     // the socket stays open and one history response never arrives.
     const LIVE_READ: Duration = Duration::from_secs(2);
     let delivered = std::cell::Cell::new(false);
-    let hard_cancel = || agents.cancel(&session).map(|()| delivered.set(true));
     // The ready snapshot predates admission, and a queued prompt can
     // wait behind another agent. Only our journal start owns the reply.
     let awaiting = std::cell::RefCell::new(reused.map(|r| reuse::Admission::new(r, after)));
+    let hard_cancel = || {
+        if awaiting.borrow().is_some() {
+            // The next read may contain our start. Never cancel the
+            // older task merely because a prompt receipt arrived.
+            return Ok(());
+        }
+        agents.cancel(&session).map(|()| delivered.set(true))
+    };
     let fetch_before = |fold: &mut TurnFold, by: Instant| -> Result<(), String> {
         let was_hard = interrupt.is_hard();
         let keep_reading = || was_hard || !interrupt.is_hard();
@@ -1369,6 +1378,31 @@ pub fn run_with_drafts(
         {
             break;
         }
+        if requested && due && awaiting.borrow().is_some() {
+            // A session-wide cancel here belongs to a different prompt.
+            // If dequeue raced us, establish ownership from its journal
+            // before attempting the ordinary cancellation.
+            if matches!(agents.remove_queued(&session, &start.prompt_id), Ok(true)) {
+                interrupt.wake_with(None);
+                abandon_unstarted();
+                send_run(
+                    crate::run::ended(None, true, None, None, None),
+                    Vec::new(),
+                    Vec::new(),
+                );
+                return TurnOutcome {
+                    cancelled: true,
+                    error: crate::fold::stop_error("cancelled"),
+                    ..TurnOutcome::default()
+                };
+            }
+            if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
+                break;
+            }
+            if awaiting.borrow().is_some() {
+                last_cancel = Some(Instant::now());
+            }
+        }
         let stopping = requested
             && (fold.ended().is_none() || missing_page.get().is_some())
             && (interrupt.is_hard() || (missing_page.get().is_none() && !fold.tool_running()));
@@ -1391,7 +1425,7 @@ pub fn run_with_drafts(
         } else {
             None
         };
-        if stopping && due && queued.is_none() {
+        if stopping && due && queued.is_none() && awaiting.borrow().is_none() {
             if last_cancel.is_none() {
                 log(&format!(
                     "turn {}: a new message arrived; interrupting session {session}",
@@ -1450,7 +1484,11 @@ pub fn run_with_drafts(
             && idle_at.is_some_and(|at| Instant::now() >= at)
             && deadline.is_none_or(|by| Instant::now() < by)
         {
-            let cancelled = agents.cancel_text(&session, fold.seq(), handoff_until.is_none());
+            let cancelled = if awaiting.borrow().is_some() {
+                agents.remove_queued(&session, &start.prompt_id)
+            } else {
+                agents.cancel_text(&session, fold.seq(), handoff_until.is_none())
+            };
             if matches!(cancelled, Ok(false)) {
                 // Another tool or an approval can win after the final
                 // read. Keep the receiver, re-read, and give it a full
@@ -1883,6 +1921,7 @@ pub fn run_with_drafts(
         // adopted correction. Never cancel an unseen command to make
         // the recovery queue progress.
         if !owner_stopped
+            && awaiting.borrow().is_none()
             && timed_out
             && !fold.saw_tool()
             && missing_page.get().is_none()
@@ -1920,7 +1959,7 @@ pub fn run_with_drafts(
     // its transaction. The next host can continue from the last commit.
     if failed_write.get() {
         let owner_stopped = interrupt.ends_session();
-        if owner_stopped && !acknowledged_cancel {
+        if owner_stopped && !acknowledged_cancel && awaiting.borrow().is_none() {
             // Stop execution now. Purging the only copy of the log
             // has to wait for a host with a working writer.
             if let Err(e) = agents.cancel(&session) {
@@ -2055,7 +2094,11 @@ pub fn run_with_drafts(
             .last()
             .map(|r| r.usage.input + r.usage.cache_read + r.usage.cache_write + r.usage.output),
     });
-    if orphan.is_none() && kept.is_none() {
+    if orphan.is_none() && kept.is_none() && awaiting.borrow().is_some() {
+        // The foreground never acquired this session. Preserve the
+        // previous reader even when the queued prompt was refused.
+        abandon_unstarted();
+    } else if orphan.is_none() && kept.is_none() {
         let closed = match agents.end_session(&session) {
             Ok(()) => true,
             Err(e) if e.contains("no session matches") => true,

@@ -240,6 +240,73 @@ pub(crate) enum Adoption {
     Running,
 }
 
+/// A queued correction can be behind somebody else's prompt at
+/// restart. A successful withdrawal leaves that prompt and the old
+/// report reader alone. On a dequeue race only an explicit, still
+/// current start permits a session-wide Stop.
+pub(crate) fn withdraw_pending(
+    agents: &dyn AgentPort,
+    session: &str,
+    prompt: &str,
+    after: u64,
+) -> Result<Option<Adoption>, String> {
+    let retired = || {
+        Some(Adoption::Done(Some(Follow {
+            after,
+            ordinary: true,
+        })))
+    };
+    let removed = agents.remove_queued(session, prompt);
+    if matches!(removed, Ok(true)) {
+        return Ok(retired());
+    }
+    let mut active = false;
+    let mut pending = false;
+    let mut events = TurnFold::after(after);
+    let read = agents.recovery_pages(
+        session,
+        after,
+        HistoryPass::Probe,
+        &mut events,
+        &mut |_, page| {
+            for event in page
+                .iter()
+                .filter(|e| e.valid && e.seq > after && e.dir == "mux")
+            {
+                let ours = event.msg["promptId"].as_str() == Some(prompt);
+                match event.kind.as_str() {
+                    "turn_started" => {
+                        active = ours;
+                        if ours {
+                            pending = false;
+                        }
+                    }
+                    "turn_end" | "turn_error" => active = false,
+                    "user_message" | "queued" | "dequeued" if ours => pending = true,
+                    "queue_removed" | "prompt_refused" | "queue_declined" | "turn_result"
+                        if ours =>
+                    {
+                        pending = false;
+                        active = false;
+                    }
+                    _ => {}
+                }
+            }
+        },
+    );
+    match read {
+        Err(e) if e.contains("no session matches") || e.contains("unknown session") => {
+            Ok(Some(Adoption::Done(None)))
+        }
+        Err(e) => Err(e),
+        Ok(()) if active => Ok(None),
+        Ok(()) if pending => Err(removed
+            .err()
+            .unwrap_or_else(|| "the queued prompt is changing hands".into())),
+        Ok(()) => Ok(retired()),
+    }
+}
+
 /// Return the background cursor instead of killing a session that
 /// still owes a report. It may come from the move RPC, the durable
 /// checkpoint, or a page read for the first time during adoption.

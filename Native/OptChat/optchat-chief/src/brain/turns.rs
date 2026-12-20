@@ -848,6 +848,11 @@ impl Brain {
         {
             self.state.kept_session = Some(k.kept.session.clone());
             self.state.kept_turn = Some(k.to_state());
+            self.state.pending_reuse.insert(
+                k.kept.session.clone(),
+                (format!("optchat:{first}"), k.kept.after),
+            );
+            self.save();
         }
         let retire = match (&kept, &reuse) {
             (Some(k), None) => {
@@ -1290,6 +1295,7 @@ impl Brain {
         let first = turn.session_id.as_ref() != Some(&session_id);
         let admitted = if first { !pending } else { pending };
         if admitted {
+            self.state.pending_reuse.remove(&session_id);
             self.state.kept_session = None;
             self.state.kept_turn = None;
         }
@@ -1841,6 +1847,11 @@ impl Brain {
         }
         self.steer_due.take_if(|(_, turn)| turn == key);
         let outcome_done = outcome.done_draft.take();
+        if outcome.orphan.is_none() {
+            if let Some(session) = self.state.turn.as_ref().and_then(|t| t.session_id.as_ref()) {
+                self.state.pending_reuse.remove(session);
+            }
+        }
         self.keep_turn_session(key, &mut outcome);
         if self.state.turn.as_ref().is_some_and(|t| t.key == key) {
             self.turn_view = None;
@@ -3212,6 +3223,7 @@ mod first_words_tests {
 /// needs to prompt it again.
 #[derive(Clone, Debug)]
 pub(super) struct KeptTurn {
+    pub(super) report_route: crate::state::ReportRecipient,
     pub kept: turn::Kept,
     pub(super) asks_after: Option<u64>,
     pub(super) stopped: std::collections::BTreeSet<u64>,
@@ -3237,6 +3249,7 @@ impl KeptTurn {
     /// The kept turn as [`crate::state::HostState::kept_turn`] stores it.
     pub(super) fn to_state(&self) -> crate::state::KeptTurnState {
         crate::state::KeptTurnState {
+            report_route: self.report_route.clone(),
             session: self.kept.session.clone(),
             after: self.kept.after,
             asks_after: self.asks_after,
@@ -3263,6 +3276,7 @@ impl KeptTurn {
             return None;
         }
         Some(KeptTurn {
+            report_route: saved.report_route.clone(),
             asks_after: saved.asks_after,
             stopped: saved.stopped.clone(),
             retry_read: None,
@@ -3513,6 +3527,16 @@ impl Brain {
             .as_ref()
             .filter(|t| t.key == key)
             .and_then(|t| t.conversation.clone());
+        let report_route = crate::state::ReportRecipient {
+            answers: self
+                .state
+                .turn
+                .as_ref()
+                .filter(|t| t.key == key)
+                .map(|t| t.answers.clone())
+                .unwrap_or_default(),
+            posted: None,
+        };
         // The turn moved its running work to the background (`steer.rs`):
         // ending the session would kill that work and its promised report.
         // The runner read the move's answer before it finished; the brain's
@@ -3533,6 +3557,7 @@ impl Brain {
                 .moved_reports
                 .entry(kept.session.clone())
                 .or_insert_with(|| super::MovedReports::new(kept.after, conversation));
+            reports.report_route = report_route;
             reports.drain_idle |= !moved && (outcome.ordinary_report || !outcome.drain_only);
             if let Some(cursor) = outcome.follow_after {
                 reports.asks_after = Some(reports.asks_after.map_or(cursor, |was| was.min(cursor)));
@@ -3547,6 +3572,7 @@ impl Brain {
         if let Some(pending) = pending {
             self.state.kept_session = Some(kept.session.clone());
             let turn = KeptTurn {
+                report_route,
                 asks_after: outcome.follow_after,
                 stopped: Default::default(),
                 retry_read: None,
