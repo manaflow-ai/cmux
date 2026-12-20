@@ -634,3 +634,69 @@ fn waiting_release(long: bool, custom: bool, reload: bool) {
         assert_eq!(ops.iter().filter(|(_,op)|matches!(op,Op::MessageSend{answers,answers_pending,..} if answers.contains(id)&&answers_pending.is_empty())).count(),1,"{id}");
     }
 }
+
+#[test]
+fn a_natural_wake_keeps_the_resumed_result_in_the_side_conversation() {
+    let mut h = paused_with(false, extra_run(true));
+    h.agents.inner.lock().unwrap().steering = true;
+    h.agents.hold(true);
+    h.connect();
+    let other = h.post_side(SIDE, "user_local", "[inbox] Elm wants a status");
+    h.owner
+        .lock()
+        .unwrap()
+        .stores
+        .get_mut(SIDE)
+        .unwrap()
+        .messages
+        .last_mut()
+        .unwrap()
+        .client_msg_id = "agent~Elm~question~~start".into();
+    h.wake(&[(SIDE, other.seq)]);
+    h.step_to_prompts(1);
+    wait_for_registration(&mut h);
+    deliver(&mut h, "check for Elm");
+    release(&mut h);
+    h.agents.hold(true);
+    let home = report(&mut h, "agent~Basil~fyi~~second");
+    h.step_to_prompts(2);
+    wait_for_registration(&mut h);
+    deliver(&mut h, "BASALT for Home");
+    release(&mut h);
+    resume(&mut h);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert!(sub.waiting(), "{sub:?}");
+    assert_eq!(sub.report_run.as_ref().unwrap().0, SIDE);
+    control_with_message(&mut h, "restart", Some("CEDAR followup for Elm".into()));
+    h.agents.append_events("child", vec![process("exited")]);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("running"))));
+    complete(&mut h, "end_turn");
+    let tasks = prompts(&h);
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    assert!(tasks[1].contains("CEDAR") && !tasks[1].contains("BASALT"));
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert_eq!(sub.report_run.as_ref().map(|r| r.0.as_str()), Some(SIDE));
+    assert_eq!(sub.answers, vec![other.id.clone()]);
+    complete(&mut h, "end_turn");
+    assert!(prompts(&h).last().unwrap().contains("BASALT"));
+    assert_eq!(
+        h.brain.state().sub("a1").unwrap().1.answers,
+        vec![home.clone()]
+    );
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    release(&mut h);
+    let owner = h.owner.lock().unwrap();
+    assert!(!owner.run_steps.iter().any(|(chat, _, step)| {
+        chat == CONV
+            && serde_json::to_string(step)
+                .unwrap()
+                .contains("only the side")
+    }));
+    for (id, ops) in [(&other.id, &owner.stores[SIDE].ops), (&home, &owner.ops)] {
+        assert_eq!(ops.iter().filter(|(_,op)|matches!(op,Op::MessageSend{answers,answers_pending,..} if answers.contains(id)&&answers_pending.is_empty())).count(),1,"{id}");
+    }
+}

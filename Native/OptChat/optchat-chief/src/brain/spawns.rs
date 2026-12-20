@@ -1760,6 +1760,9 @@ impl Brain {
         }
         let reported_at = self.now();
         let run_ms = if let Some(sub) = self.state.sub_mut(id) {
+            // A normal wake can beat a pending resume, too. This
+            // report is progress until the last continuation finishes.
+            stopped |= sub.inbox.iter().any(|m| m.continuation);
             sub.reported_ms = reported_at;
             sub.last_report = report.chars().take(300).collect();
             sub.fleet_wait = fleet_wait;
