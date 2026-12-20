@@ -351,9 +351,9 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 cut.push(text.clone());
                 if item.report {
                     super::turns::add_answers(&mut state.relay_waiters, vec![id.clone()]);
-                } else {
-                    super::turns::add_answers(&mut state.carry_answers, vec![id.clone()]);
                 }
+                // Resume.answers preserves the whole confirmed sequence.
+                // Prepending a subset in carry_answers would change the reply target.
             } else {
                 ids.push(id.clone());
             }
