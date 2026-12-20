@@ -39,7 +39,7 @@ nonisolated enum RustSidebarRules {
     struct Request: Encodable {
         var rule: String, held: [String: JoinEntry]?, nodes: [JoinNode]?, catching_up: Bool?, id: String?, statuses: [String?]?, quiet_resume: Bool?
         var state: SeedState?, live: [SeedSection]?, launching: Bool?, failed: [String]?, unloaded: [String]?
-        var folds: Folds?, group: String?, collapsed: Bool?, until_shown: Bool?, serial: Int?, shown: [String: Bool]?, last: [GroupFold]?
+        var folds: Folds?, group: String?, collapsed: Bool?, until_shown: Bool?, serial: Int?, shown: [String: Bool]?, last: [GroupFold]?, out: [String]?
         init(_ rule: String) { self.rule = rule }
     }
     struct Reply: Decodable {
