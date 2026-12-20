@@ -106,6 +106,12 @@ if before_arg:
 violations = []
 p95_ms = 6.2
 fsl = 0
+if mode == "crash":
+    if out_png.exists():
+        out_png.unlink()
+    sys.stderr.write("visual-proof shot failed (500): waitForFunction: Timeout 60000ms exceeded.\n")
+    raise SystemExit(1)
+
 if not is_base and mode == "violation":
     violations.append({"kind": "clipped-text", "message": "Text clipped in minimap card"})
 elif not is_base and mode == "slow_frames":
@@ -522,6 +528,79 @@ class TestWarmWebProofRecordPipeline(unittest.TestCase):
             )
             self.assertEqual(record["verdict"], "pass")
             self.assertTrue(record["visual"]["video"])
+
+    def test_zero_captured_shots_skips_out_tar_for_display_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root_dir = Path(td)
+            rc, out_dir, _ui_dir, out_tar, diag = self._run_fake_capture(root_dir, mode="crash")
+            self.assertEqual(rc, 2, diag)
+            self.assertFalse(out_tar.exists(), "0-shot infra failure must skip out.tar so publish falls back to display")
+            receipt = json.loads((out_dir / "receipt.json").read_text(encoding="utf-8"))
+            self.assertTrue(receipt.get("infra_fallback"))
+            self.assertTrue(any("0 screenshots" in e for e in receipt.get("errors") or []))
+
+    def test_headless_60hz_vsync_passes_smooth_120hz_suite_but_catches_jank_and_heavy_work(self) -> None:
+        import ui_proof_exec
+
+        budgets = {"p95_frame_ms": 8.33}
+        assertions = ["zero_forced_sync_layout", "frame_budget_within_target"]
+
+        # 1. Smooth 60 Hz headless virtual vsync with low per-frame CPU work -> PASS.
+        smooth = ui_proof_exec._evaluate_shot_frame_budget(
+            "minimap-light",
+            {
+                "frameCount": 23,
+                "frameDeltaP95Ms": 16.7,
+                "vsyncPeriodMs": 16.67,
+                "displayRefreshHz": 60,
+                "mainThreadWorkPerFrameMs": 2.14,
+                "forcedSyncLayouts": 0,
+            },
+            budgets,
+            assertions,
+        )
+        self.assertEqual(smooth, [])
+
+        # 2. Dropped frame on 60 Hz headless (33.3ms > 18.17ms) -> FAIL frame-budget-p95.
+        janky = ui_proof_exec._evaluate_shot_frame_budget(
+            "minimap-light",
+            {
+                "frameCount": 23,
+                "frameDeltaP95Ms": 33.3,
+                "vsyncPeriodMs": 16.67,
+                "displayRefreshHz": 60,
+                "mainThreadWorkPerFrameMs": 3.0,
+                "forcedSyncLayouts": 0,
+            },
+            budgets,
+            assertions,
+        )
+        self.assertEqual([v["kind"] for v in janky], ["frame-budget-p95"])
+
+        # 3. Smooth 60 Hz rAF but heavy main-thread work (> 8.33ms/frame) -> FAIL frame-budget-120hz-work.
+        heavy = ui_proof_exec._evaluate_shot_frame_budget(
+            "minimap-light",
+            {
+                "frameCount": 23,
+                "frameDeltaP95Ms": 16.7,
+                "vsyncPeriodMs": 16.67,
+                "displayRefreshHz": 60,
+                "mainThreadWorkPerFrameMs": 11.2,
+                "forcedSyncLayouts": 0,
+            },
+            budgets,
+            assertions,
+        )
+        self.assertEqual([v["kind"] for v in heavy], ["frame-budget-120hz-work"])
+
+        # 4. Telemetry without vsyncPeriodMs -> strict raw budget check (backward compatible).
+        legacy = ui_proof_exec._evaluate_shot_frame_budget(
+            "minimap-light",
+            {"frameCount": 23, "frameDeltaP95Ms": 14.8, "forcedSyncLayouts": 0},
+            budgets,
+            assertions,
+        )
+        self.assertEqual([v["kind"] for v in legacy], ["frame-budget-p95"])
 
 
 class TestHotVerifyWarmWebWorkflow(unittest.TestCase):

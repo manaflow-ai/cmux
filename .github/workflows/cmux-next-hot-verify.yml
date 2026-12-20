@@ -1243,6 +1243,10 @@ jobs:
             --base-webviews "$RUNNER_TEMP/base/webviews" \
             --daemon-script "$GITHUB_WORKSPACE/webviews/scripts/visual-proof-daemon.ts" || rc=$?
           if [[ ! -s "$RUNNER_TEMP/warm-web-artifact/out.tar" ]]; then
+            if [[ "$rc" == 2 ]]; then
+              echo "::warning title=warm-web-daemon::capture produced 0 screenshots (infra/startup failure); skipping out.tar so publish dispatches force_display=true macOS fallback"
+              exit 0
+            fi
             echo "::error title=warm-web-daemon::capture exited $rc without producing out.tar"
             exit "${rc:-1}"
           fi

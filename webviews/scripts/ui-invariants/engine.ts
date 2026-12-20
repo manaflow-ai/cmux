@@ -103,11 +103,15 @@ export function evaluateLayoutShifts(
   }
 
   if (clsScore > maxCls) {
+    const sources = Array.from(new Set(entries.filter((e) => !e.hadRecentInput).flatMap((e) => e.sources ?? []))).slice(
+      0,
+      6,
+    );
     violations.push({
       kind: "layout-shift",
       scenario,
       message: `Unexpected Cumulative Layout Shift (${clsScore.toFixed(4)}) exceeded budget (${maxCls}).`,
-      details: { clsScore, maxCls, entryCount: entries.length },
+      details: { clsScore, maxCls, entryCount: entries.length, ...(sources.length > 0 ? { sources } : {}) },
     });
   }
 
@@ -322,18 +326,48 @@ export function buildBrowserInvariantInitScript(): string {
   globalThis.__cmuxLayoutShifts = [];
   globalThis.__cmuxScrollFslEvents = [];
   globalThis.__cmuxTrackScrollFsl = false;
+  globalThis.__cmuxResetLayoutShifts = () => {
+    globalThis.__cmuxLayoutShifts = [];
+  };
 
   try {
+    const describeShiftSource = (src) => {
+      const node = src && src.node;
+      let label = "#unknown";
+      if (node && typeof node.tagName === "string") {
+        const tag = node.tagName.toLowerCase();
+        const id = node.id ? "#" + node.id : "";
+        const cls = typeof node.className === "string" && node.className.trim()
+          ? "." + node.className.trim().split(/\s+/).slice(0, 2).join(".")
+          : "";
+        label = tag + id + cls;
+      }
+      const p = src && src.previousRect;
+      const c = src && src.currentRect;
+      if (p && c) {
+        return label + " (" + Math.round(p.x) + "," + Math.round(p.y) + " " + Math.round(p.width) + "x" + Math.round(p.height) + " -> " + Math.round(c.x) + "," + Math.round(c.y) + " " + Math.round(c.width) + "x" + Math.round(c.height) + ")";
+      }
+      return label;
+    };
     const obs = new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
         globalThis.__cmuxLayoutShifts.push({
           value: entry.value || 0,
           hadRecentInput: Boolean(entry.hadRecentInput),
           startTime: entry.startTime || 0,
+          sources: Array.isArray(entry.sources) ? entry.sources.slice(0, 4).map(describeShiftSource) : [],
         });
       }
     });
     obs.observe({ type: "layout-shift", buffered: true });
+    globalThis.__cmuxResetLayoutShifts = () => {
+      try {
+        obs.takeRecords();
+      } catch {
+        // Ignore engines without takeRecords support.
+      }
+      globalThis.__cmuxLayoutShifts = [];
+    };
   } catch {
     // PerformanceObserver layout-shift unsupported in this engine.
   }
