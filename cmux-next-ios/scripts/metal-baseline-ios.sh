@@ -54,6 +54,7 @@ for run in ${runs[@]+"${runs[@]}"}; do
   fixture="${run%%:*}"; passes=fixfling; [[ "$run" != *:* ]] || passes="${run#*:}"
   base="$fixture"; [[ "$fixture" != stream-on-* ]] || base="${fixture#stream-on-}"
   echo "metal-baseline-ios: $fixture ($passes, $appearance) on $host/$slot" >&2
+  load_before="$(on_host 'sysctl -n vm.loadavg' 2>/dev/null | tr -d '{}' | xargs || true)"
   before="$(ls -t "$top/artifacts/chat-bench/"*.log 2>/dev/null | head -n 1 || true)"
   "$here/chat-scroll-bench.sh" --no-swap --history 2 --timeout "${METAL_BASELINE_TIMEOUT:-1500}" ${video[@]+"${video[@]}"} \
     --env "CMUX_MOBILE_STRESS_FIXTURE=$home/metal-fixtures/$base.jsonl" \
@@ -61,8 +62,12 @@ for run in ${runs[@]+"${runs[@]}"}; do
     --env "CMUX_MOBILE_CHAT_BENCH_PASSES=$passes" --env "CMUX_MOBILE_CHAT_BENCH_EDGE_S=${METAL_BASELINE_EDGE_S:-45}" \
     --env "CMUX_MOBILE_CHAT_BENCH_LOAD_S=${METAL_BASELINE_LOAD_S:-900}" >/dev/null || echo "metal-baseline-ios: $fixture ended with an error" >&2
   after="$(ls -t "$top/artifacts/chat-bench/"*.log 2>/dev/null | head -n 1 || true)"
+  load_after="$(on_host 'sysctl -n vm.loadavg' 2>/dev/null | tr -d '{}' | xargs || true)"
   [[ -n "$after" && "$after" != "$before" ]] || { echo "metal-baseline-ios: $fixture left no result" >&2; continue; }
   stamp="${after%.log}"
   for ext in log json png mp4; do [[ ! -e "$stamp.$ext" ]] || cp "$stamp.$ext" "$out/$fixture-$appearance.$ext"; done
+  # The host's load around the run: a fleet Mac is shared, and its frame times follow its load.
+  printf '{"host": "%s", "slot": "%s", "loadBefore": "%s", "loadAfter": "%s"}\n' "$host" "$slot" "$load_before" "$load_after" \
+    >"$out/$fixture-$appearance.host.json"
   echo "metal-baseline-ios: $fixture -> $out/$fixture-$appearance.*" >&2
 done
