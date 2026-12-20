@@ -387,18 +387,15 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                      PlacedRect(rect: outer.insetBy(dx: 1, dy: 1), color: MacColor.editCard.index, radius: 9)]
         let box = CGRect(x: col.left + 11.5, y: top + 12, width: 40, height: 40)
         rects.append(PlacedRect(rect: box, color: MacColor.editBox.index, radius: 8))
-        var added = 0, removed = 0
-        for line in item.text.split(separator: 10) {
-            if line.starts(with: [43, 43, 43]) || line.starts(with: [45, 45, 45]) { continue }
-            if line.first == 43 { added += 1 } else if line.first == 45 { removed += 1 }
-        }
+        // The mapping's title: `Edited <file>`, then the added and removed counts, unit-separated.
+        let parts = item.title.split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)
         var title = DisplayBuilder()
-        title.append(item.title, font: body, color: MacColor.text.index)
+        title.append(parts[0], font: body, color: MacColor.text.index)
         var text = TextLayoutEngine.layout(title, fonts: context.fonts, left: box.maxX + 12.5, top: top + 11.5,
                                            width: col.right - box.maxX - 120, lineHeight: .fixed(20), wrap: false)
         var counts = DisplayBuilder()
-        counts.append("+\(added)", font: body, color: MacColor.editAdd.index)
-        counts.append(" -\(removed)", font: body, color: MacColor.editDelete.index)
+        counts.append(parts.count > 1 ? parts[1] : "", font: body, color: MacColor.editAdd.index)
+        counts.append(parts.count > 2 ? " " + parts[2] : "", font: body, color: MacColor.editDelete.index)
         let countLine = TextLayoutEngine.layout(counts, fonts: context.fonts, left: box.maxX + 12.5, top: top + 33,
                                                 width: 200, lineHeight: .fixed(20), wrap: false)
         var undo = DisplayBuilder()

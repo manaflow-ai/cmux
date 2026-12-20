@@ -92,9 +92,12 @@ nonisolated struct AgentPaneMetalRecords {
         for edit in folded where edit.kind == .diff && edit.status == .completed {
             let path = String(decoding: edit.text, as: UTF8.self).split(separator: "\n").dropFirst().first
                 .map { String($0.dropFirst(6)) } ?? edit.title
+            // A header block is laid out without its item's text: the card's counts ride in its title (unit separators).
+            let lines = String(decoding: edit.text, as: UTF8.self).split(separator: "\n").dropFirst(2)
+            let added = lines.filter { $0.hasPrefix("+") }.count, removed = lines.filter { $0.hasPrefix("-") }.count
             var card = edit
             card.id = "edit-\(edit.id)"
-            card.title = "Edited \((path as NSString).lastPathComponent)"
+            card.title = "Edited \((path as NSString).lastPathComponent)\u{1F}+\(added)\u{1F}-\(removed)"
             items.append(card)
         }
         tools = [:]
