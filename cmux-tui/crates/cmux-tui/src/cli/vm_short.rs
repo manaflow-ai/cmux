@@ -555,8 +555,7 @@ pub(super) fn pin_cleanup(global: &mut GlobalArgs) -> Result<bool, i32> {
         let (named, _) = super::wire::resolve_socket_or_report(&source)?;
         let same = super::agents::chat::same_socket;
         // A single --socket may itself name the control socket.
-        let control = source.app_socket.is_none()
-            && source.session.is_none()
+        let control = source.socket.is_some()
             && source.paired_daemon_socket.is_none()
             && global.app_socket.as_deref().is_some_and(|app| same(&named, app));
         if !control && !same(&named, &daemon) {
@@ -568,7 +567,7 @@ pub(super) fn pin_cleanup(global: &mut GlobalArgs) -> Result<bool, i32> {
         .map_err(|error| usage(global, &error.to_string()))?;
     // The runner's children receive socket flags, not the session
     // selector or the parent's internal paired_daemon_socket.
-    global.socket = Some(daemon);
+    global.socket = Some(super::agent_move_v2::connection_path(daemon));
     global.session = None;
     Ok(true)
 }

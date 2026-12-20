@@ -274,3 +274,39 @@ fn a_daemon_probe_cannot_redirect_a_pinned_move_or_vm_to_an_unrelated_app() {
         }
     }
 }
+
+#[test]
+fn an_explicit_app_control_socket_wins_over_a_session_default() {
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let dir = tempfile::tempdir().unwrap();
+    let control = dir.path().canonicalize().unwrap().join("control");
+    let listener = UnixListener::bind(&control).unwrap();
+    let args = GlobalArgs {
+        session: Some("session-default".into()),
+        socket: Some(control.clone()),
+        ..Default::default()
+    };
+    let selected = move_source_using(&args, |pinned| {
+        assert_eq!(pinned.socket.as_ref(), Some(&control));
+        let stream = UnixStream::connect(&control).unwrap();
+        drop(listener);
+        Ok(stream)
+    })
+    .unwrap();
+    assert_eq!(selected.args.app_socket, Some(control));
+    assert!(selected.args.session.is_none());
+    assert!(selected.args.socket.is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_selected_socket_under_tmp_stays_connectable_after_verification() {
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let dir = tempfile::Builder::new().prefix("chief").tempdir_in("/tmp").unwrap();
+    let path = dir.path().join("a".repeat(99 - dir.path().as_os_str().len()));
+    let _listener = UnixListener::bind(&path).unwrap();
+    assert_eq!(path.as_os_str().len(), 100);
+    let canonical = path.canonicalize().unwrap();
+    assert!(canonical.as_os_str().len() >= 104);
+    let _socket = UnixStream::connect(connection_path(canonical)).unwrap();
+}

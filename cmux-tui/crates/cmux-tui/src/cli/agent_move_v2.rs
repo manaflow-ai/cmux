@@ -294,7 +294,7 @@ impl Source {
 
 /// Darwin can prepend /private to an already long, valid sun_path.
 /// Only use the system alias when it still names this exact endpoint.
-fn connection_path(path: PathBuf) -> PathBuf {
+pub(super) fn connection_path(path: PathBuf) -> PathBuf {
     #[cfg(target_os = "macos")]
     if path.as_os_str().len() >= 104
         && (path.starts_with("/private/var") || path.starts_with("/private/tmp"))
@@ -380,7 +380,7 @@ fn move_source_using(
     let original = pinned.app_socket.clone();
     pinned.app_socket = original.as_ref().map(resolve).transpose()?;
     if let Some(selected) = named.as_ref()
-        && (global.session.is_some() || Some(selected) != pinned.app_socket.as_ref())
+        && (global.socket.is_none() || Some(selected) != pinned.app_socket.as_ref())
     {
         let answer = super::mcp::agent_app(
             &pinned,
