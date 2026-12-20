@@ -151,7 +151,7 @@ public final class AgentCLIUpdateActions {
                                                 terminalMayAppear: !intent.jobs.isEmpty) }
             })
         }
-        registry.bind("agent.harness.updateAll", invoke: { [weak registry] invocation in
+        registry.bind("agent.harness.updateAll", invoke: { [weak registry, describeError] invocation in
             do { try run(invocation) } catch { registry?.refuse(describeError(error)) }
         })
     }
