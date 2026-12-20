@@ -1765,14 +1765,24 @@ impl Brain {
         if self.phase == Phase::Running
             && matches!(self.settings.engine, Engine::Acpmux)
             && let Some(turn) = &self.state.turn
-            && let Some(session) = &turn.session_id
+            && let Some(session) = self
+                .interrupt
+                .recorded_session()
+                .or_else(|| turn.session_id.clone())
         {
             let key = turn.key.clone();
+            // A profile retry can use another session. Its cursor
+            // belongs only to that session, never to the earlier one.
+            let after = if turn.session_id.as_ref() == Some(&session) {
+                turn.after
+            } else {
+                0
+            };
             // The waiter may never send its outcome. Close the prompt
             // ledger but preserve its receipt for the replacement host.
             let orphan = turn::Orphan {
-                session: session.clone(),
-                after: turn.after.max(crate::state::folded(&self.chat, session)),
+                after: after.max(crate::state::folded(&self.chat, &session)),
+                session,
                 owner_stopped: turn.owner_stopped
                     || self.owner_stopped
                     || self.interrupt.ends_session(),

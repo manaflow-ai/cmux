@@ -499,6 +499,9 @@ fn legacy_channel_report(
             ..
         } = h;
         drop(brain);
+        // Release the writer lock as the real host does. The worker
+        // can still hold an Arc briefly after sending TurnEnded.
+        chat.shutdown();
         drop(chat);
         let mut h = Harness::in_dir(dir, default_script(), owner);
         // The subagent is still running across the upgrade. Connect the owner

@@ -276,11 +276,34 @@ fn ending_the_service_does_not_leave_actions_for_the_next_chief() {
 
 #[test]
 fn ending_the_service_recovers_only_the_unfinished_receipt() {
+    recover_unfinished_receipt(false);
+}
+
+#[test]
+fn ending_the_service_before_progress_still_recovers_the_receipt() {
+    recover_unfinished_receipt(true);
+}
+
+fn recover_unfinished_receipt(hold_progress: bool) {
     let mut h = Harness::new(open_turn());
     h.agents.hold(true);
     h.connect();
     h.say("user_local", "run the command one time");
-    h.step_to_prompts(1);
+    if hold_progress {
+        // A daemon event and a worker's progress use separate senders.
+        // The worker may have recorded the session before the brain
+        // processes any of its progress.
+        loop {
+            let input = h.rx.recv_timeout(WAIT).unwrap();
+            if matches!(input, Input::TurnProgress { .. }) {
+                break;
+            }
+            h.brain.step(input);
+        }
+        h.agents.wait_prompts(1);
+    } else {
+        h.step_to_prompts(1);
+    }
     h.agents.push_events("s1",vec![
         update("tool_call",json!({"toolCallId":"one","title":"Bash","status":"in_progress","rawInput":{"command":"deploy"}})),
         update("tool_call_update",json!({"toolCallId":"one","status":"in_progress","_meta":{"terminal_output":{"terminal_id":"one","data":"receipt 832"}}})),
@@ -288,7 +311,14 @@ fn ending_the_service_recovers_only_the_unfinished_receipt() {
     let deadline = Instant::now() + WAIT;
     while h.chat.state("fold-terminal/s1").unwrap().is_none() {
         assert!(Instant::now() < deadline);
-        h.poll_step();
+        if hold_progress {
+            let _ = h.rx.recv_timeout(std::time::Duration::from_millis(10));
+        } else {
+            h.poll_step();
+        }
+    }
+    if hold_progress {
+        assert!(h.brain.state().turn.as_ref().unwrap().session_id.is_none());
     }
     // The daemon link expires before the waiter answers. The session
     // lives on another host and its final event arrives after handoff.

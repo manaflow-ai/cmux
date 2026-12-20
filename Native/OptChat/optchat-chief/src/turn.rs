@@ -77,6 +77,10 @@ pub struct Interrupt {
     // Only a matching turn_started, or a contiguous Claude carry
     // naming this turn's steer, can move the live correction target.
     admitted_prompt: Mutex<Option<String>>,
+    // The last session registered before sending the prompt. A daemon
+    // shutdown can beat TurnProgress to the brain's mailbox. This
+    // recovery pointer never admits a tool, a steer or a prompt.
+    recorded_session: Mutex<Option<String>>,
     /// A new connection does not replay permission notifications. The
     /// original worker already has a cursor and the open calls.
     review_asks: Mutex<Option<(ReviewAsks, bool)>>,
@@ -89,6 +93,13 @@ pub struct Interrupt {
 }
 
 impl Interrupt {
+    pub(crate) fn recorded_session(&self) -> Option<String> {
+        self.recorded_session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     pub(crate) fn admitted_prompt(&self) -> Option<String> {
         self.admitted_prompt
             .lock()
@@ -1111,6 +1122,10 @@ pub fn run_with_drafts(
             ..TurnOutcome::default()
         };
     }
+    *interrupt
+        .recorded_session
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.clone());
     // The run is on the conversation before the harness acts.
     send_run(
         crate::run::started(
