@@ -61,13 +61,12 @@ def _usable_cpus() -> int:
 
 
 class AppRunningTest(unittest.TestCase):
-    UDID = "02AC0F61-B666-4029-BB22-1B7A26570598"
-
     @classmethod
     def setUpClass(cls):
         # The fakes once for the class: macOS checks every new executable at its first run (about a second each),
         # and pre-creating them on the main thread avoids ETXTBSY under ThreadPoolExecutor.
         cls.fakes = Path(tempfile.mkdtemp(prefix="app-running-fakes-"))
+        cls.addClassCleanup(shutil.rmtree, cls.fakes, True)
         for name, body in (("xcrun", FAKE_XCRUN), ("self.sh", FAKE_SELF)):
             (cls.fakes / name).write_text(body)
             (cls.fakes / name).chmod(0o755)
@@ -102,9 +101,6 @@ class AppRunningTest(unittest.TestCase):
         else:
             cls._results = dict(cls._run_scenario(name) for name in scenarios)
 
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.fakes, True)
 
     @classmethod
     def _run_bash(cls, tmp: Path, sims: Path, calls_log: Path, udid: str, body: str, listing: str = "none",

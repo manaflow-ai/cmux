@@ -33,6 +33,7 @@ class CheckAgainstBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._base_tmp = Path(tempfile.mkdtemp(prefix="acpmux-layers-base-"))
+        cls.addClassCleanup(shutil.rmtree, cls._base_tmp, True)
         tmpl = cls._base_tmp / "tmpl"
         (tmpl / CRATE / "scripts").mkdir(parents=True)
         shutil.copy(SCRIPT, tmpl / CRATE / "scripts" / SCRIPT.name)
@@ -75,9 +76,6 @@ class CheckAgainstBase(unittest.TestCase):
         else:
             cls._results = dict(cls._run_scenario(name) for name in scenarios)
 
-    @classmethod
-    def tearDownClass(cls) -> None:
-        shutil.rmtree(cls._base_tmp, ignore_errors=True)
 
     @staticmethod
     def _write_in(root: Path, rel: str, text: str) -> None:

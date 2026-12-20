@@ -165,6 +165,7 @@ class BaseBuildIsThisTagsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._shared_dir = Path(tempfile.mkdtemp(prefix="review-mac-base-"))
+        cls.addClassCleanup(shutil.rmtree, cls._shared_dir, True)
         cls._shared_tools = _make_shared_tools(cls._shared_dir)
         scenarios = ("base_build", "saved_other_tag", "always_other", "head_build")
         workers = min(_usable_cpus(), len(scenarios), 8)
@@ -174,9 +175,6 @@ class BaseBuildIsThisTagsTests(unittest.TestCase):
         else:
             cls._results = dict(cls._run_scenario(name) for name in scenarios)
 
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls._shared_dir, ignore_errors=True)
 
     @classmethod
     def _run_scenario(cls, name):
@@ -274,6 +272,7 @@ class InstallRecordJobTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._shared_dir = Path(tempfile.mkdtemp(prefix="review-mac-install-"))
+        cls.addClassCleanup(shutil.rmtree, cls._shared_dir, True)
         cls._shared_tools = _make_shared_tools(cls._shared_dir)
         scenarios = ("another_job", "no_job", "same_head_job", "other_tag_app", "not_installed_by_tool")
         workers = min(_usable_cpus(), len(scenarios), 8)
@@ -283,9 +282,6 @@ class InstallRecordJobTests(unittest.TestCase):
         else:
             cls._results = dict(cls._run_scenario(name) for name in scenarios)
 
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls._shared_dir, ignore_errors=True)
 
     @classmethod
     def _run_install(cls, record, job="own-job"):

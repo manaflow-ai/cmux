@@ -52,6 +52,7 @@ class BackendScriptContractTests(unittest.TestCase):
         # Pre-create all static executable stubs and copied scripts on the main thread before
         # ThreadPoolExecutor so worker threads never open executables for writing (ETXTBSY-safe).
         cls._base_tmp = Path(tempfile.mkdtemp(prefix="e2e-backend-scripts-"))
+        cls.addClassCleanup(shutil.rmtree, cls._base_tmp, True)
         cls._shared_bins = cls._base_tmp / "bins"
         cls._bin_curl = cls._shared_bins / "curl"
         cls._bin_sudo = cls._shared_bins / "sudo"
@@ -138,9 +139,6 @@ class BackendScriptContractTests(unittest.TestCase):
         else:
             cls._results = dict(cls._run_scenario(name) for name in scenarios)
 
-    @classmethod
-    def tearDownClass(cls) -> None:
-        shutil.rmtree(cls._base_tmp, ignore_errors=True)
 
     @classmethod
     def _run_script(cls, script: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:

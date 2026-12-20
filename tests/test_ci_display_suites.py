@@ -27,25 +27,32 @@ class DerivedNeverCommittedTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # Overlap the read-only CLI subprocess run with the in-process derivation.
-        cls._cli_proc = subprocess.Popen(
+        proc = subprocess.Popen(
             [sys.executable, str(ROOT / "scripts/ci/display_suites.py")],
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
         )
-        cls._cli_result = None
-        try:
-            cls.derived_rows = display_suites.display_suites(ROOT)
-        except Exception:
-            cls._cli_proc.terminate()
-            cls._cli_proc.wait(timeout=10)
-            raise
 
-    @classmethod
-    def tearDownClass(cls):
-        if cls._cli_proc is not None and cls._cli_proc.poll() is None:
-            cls._cli_proc.terminate()
-            cls._cli_proc.wait(timeout=10)
+        def _cleanup_cli():
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=10)
+            finally:
+                for stream in (proc.stdout, proc.stderr):
+                    if stream is not None:
+                        stream.close()
+
+        cls.addClassCleanup(_cleanup_cli)
+        cls._cli_proc = proc
+        cls._cli_result = None
+        cls.derived_rows = display_suites.display_suites(ROOT)
 
     def test_no_committed_list(self):
         self.assertFalse((ROOT / "scripts/ci/display-suites.txt").exists(),

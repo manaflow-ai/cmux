@@ -138,6 +138,7 @@ class Fixture(unittest.TestCase):
     @classmethod
     def _init_shared_bin(cls):
         cls._bin_tmp = Path(tempfile.mkdtemp(prefix="ios-live-pair-bin-"))
+        cls.addClassCleanup(shutil.rmtree, cls._bin_tmp, True)
         cls._shared_bin = cls._bin_tmp / "bin"
         cls._shared_bin.mkdir()
         (cls._shared_bin / "xcrun").write_text(FAKE_XCRUN)
@@ -431,6 +432,7 @@ class AxeDeviceSet(Fixture):
     def setUpClass(cls):
         cls._init_shared_bin()
         cls._axe_base = Path(tempfile.mkdtemp(prefix="ios-live-axe-"))
+        cls.addClassCleanup(shutil.rmtree, cls._axe_base, True)
         source = re.search(r"^axe_devset_m\(\) \{\n.*?^DEVSET_M\n\}\n", HOST_TEXT, re.S | re.M).group(0)
         key = subprocess.run(["bash", "-c", source + "axe_devset_m | shasum -a 256 | cut -c1-12"],
                              capture_output=True, text=True, check=True, timeout=60).stdout.strip()
@@ -533,6 +535,7 @@ class KeepPairRuntimes(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._base_tmp = Path(tempfile.mkdtemp(prefix="keep-pair-rt-"))
+        cls.addClassCleanup(shutil.rmtree, cls._base_tmp, True)
         scenarios = ("rule_goes_off", "mode_kept", "already_off", "glaeda_no_policy", "no_glaeda", "not_json")
         # Pre-create homes and any dummy executable tools on the main thread before ThreadPoolExecutor (ETXTBSY-safe).
         cls._homes: dict[str, Path] = {}
