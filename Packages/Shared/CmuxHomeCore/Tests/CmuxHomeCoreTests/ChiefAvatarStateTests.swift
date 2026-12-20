@@ -311,18 +311,18 @@ import Testing
 
     @Test func aConfirmedProgressFrameDoesNotHideALaterSilentOrDeliveredRow() {
         for final in ["NO_REPLY", "Workspace closed."] {
-            for order in ["early", "late", "freed", "reversed", "stale", "longer"] {
+            for order in ["early", "late", "freed", "reversed", "stale", "longer", "staleEarly", "longerEarly"] {
                 let store = HomeStore(source: MockHomeSource(options: .immediate))
                 store.handle(.connection(.online))
                 activity(store, "Writing the reply")
                 let progress = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "p",
                                              isTalk: true, seq: 0, text: "Checking.", isFinal: true)
                 store.handle(.live(.delta(progress)))
-                if ["freed", "stale", "longer"].contains(order) {
+                if order == "freed" || order.hasPrefix("stale") || order.hasPrefix("longer") {
                     var update = HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "running")
                     update.talkRows = [.init(id: "p", place: 1, revision: 1, text: "Checking.")]
                     store.handle(.live(.run(update)))
-                    let text = order == "stale" ? final + " More" : (order == "longer" ? final : String(final.dropLast(2)))
+                    let text = order.hasPrefix("stale") ? final + " More" : (order.hasPrefix("longer") ? final : String(final.dropLast(2)))
                     let partial = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 1, text: text)
                     let snap = HomeLiveRunSnapshot(author: chief, run: "run_1", steps: [partial], activity: nil)
                     store.handle(.live(.snapshot(conversation: conv, runs: [snap])))
@@ -330,13 +330,14 @@ import Testing
                 activity(store, "Writing the reply")
                 if final != "NO_REPLY" { store.handle(.message(directReply(), rev: 1)) }
                 let earlier = HomeLiveRunSnapshot.Step(step: "p", isTalk: true, seq: 0, text: "Checking.", place: 1, rowRevision: 1)
-                let answer = order == "longer" ? final + " More details." : final
+                let answer = order.hasPrefix("longer") ? final + " More details." : final
                 let later = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: answer, place: 8, rowRevision: 4)
                 let rows = order == "reversed" ? [later, earlier] : [earlier, later]
-                if order == "early" { store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: rows))) }
+                let beforeDone = order == "early" || order.hasSuffix("Early")
+                if beforeDone { store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: rows))) }
                 store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
-                if order != "early" { store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: rows))) }
-                #expect((store.liveRun(in: conv) == nil) == !["stale", "longer"].contains(order))
+                if !beforeDone { store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: rows))) }
+                #expect((store.liveRun(in: conv) == nil) == !(order.hasPrefix("stale") || order.hasPrefix("longer")))
             }
         }
     }
@@ -355,6 +356,23 @@ import Testing
             store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
             #expect(store.liveRun(in: conv) == nil)
         }
+    }
+
+    @Test func aLateProgressDeltaCannotClaimTheFreedUnplacedAnswer() {
+        let store = HomeStore(source: MockHomeSource(options: .immediate))
+        store.handle(.connection(.online))
+        let progress = HomeLiveRunSnapshot.Step(step: "p", isTalk: true, seq: 0, text: "Workspace closed")
+        let answer = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: "The actual answer")
+        for steps in [[progress, answer], [progress]] {
+            let snapshot = HomeLiveRunSnapshot(author: chief, run: "run_1", steps: steps, activity: nil)
+            store.handle(.live(.snapshot(conversation: conv, runs: [snapshot])))
+        }
+        store.handle(.message(directReply(), rev: 1))
+        let tail = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "p",
+                                 isTalk: true, seq: 1, text: ".", isFinal: true)
+        store.handle(.live(.delta(tail)))
+        store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+        #expect(store.liveRun(in: conv) != nil)
     }
 
     @Test func anOldSendThatIsAPrefixCannotDismissTheFullReply() {
