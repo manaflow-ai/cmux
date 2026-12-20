@@ -292,6 +292,12 @@ fn relay_response(name: &str, sender: Value, parts: Value, shared: bool) -> Stri
         );
     }
     typing(&mut brain, &conversation, true);
+    if name == "relay-late" {
+        // The tool post reaches Home first. The final reply can wait
+        // for the conversation's pacing window past typing-off.
+        reply(&mut brain, &conversation, "turn:optchat:8", text_parts("home only"), &[], &[]);
+        typing(&mut brain, &conversation, false);
+    }
     if name == "relay-foreign" {
         reply(&mut brain, &conversation, "turn:optchat:8", text_parts("private note"), &[], &[]);
         reply(
@@ -359,6 +365,14 @@ fn chief_acp_verified_questions_receive_only_their_own_answer() {
 fn chief_acp_question_waits_past_unscoped_and_unrelated_turns() {
     assert_eq!(
         relay_response("relay-foreign", verified("question"), text_parts("for Basil"), false),
+        "for Basil"
+    );
+}
+
+#[test]
+fn chief_acp_question_waits_for_the_paced_answer_after_a_tool_post() {
+    assert_eq!(
+        relay_response("relay-late", verified("block"), text_parts("for Basil"), false),
         "for Basil"
     );
 }

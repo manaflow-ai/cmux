@@ -62,6 +62,7 @@ pub(super) fn run(mut session: Session, text: &str, args: &Args, output: OutputM
         seq,
         id: &id,
         wait_agents: !args.no_wait_agents,
+        exact_reply: false,
         stream,
         timeout_secs: args.timeout_secs,
     };
@@ -104,6 +105,8 @@ pub(super) struct Follow<'a> {
     pub wait_agents: bool,
     /// Stream the live drafts, not only the posted messages.
     pub stream: bool,
+    /// A verified question needs its own final post, which can be paced.
+    pub exact_reply: bool,
     pub timeout_secs: Option<u64>,
 }
 
@@ -133,6 +136,7 @@ pub(super) fn follow(
 ) -> Ending {
     let mut turn =
         TurnWatch::new(watch.seq).of_chief(&session.chief).answering(watch.id, watch.wait_agents);
+    turn.exact_reply = watch.exact_reply;
     let mut drafts = Drafts::default();
     let started = Instant::now();
     let deadline = watch.timeout_secs.map(|s| started + Duration::from_secs(s));

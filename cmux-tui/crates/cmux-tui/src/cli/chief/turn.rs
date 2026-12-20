@@ -43,6 +43,8 @@ pub(super) struct TurnWatch {
     /// The id of the message sent (E22): set, replies that name what they
     /// answer count only when they answer it.
     id: Option<String>,
+    /// Ignore untargeted tool posts while waiting for a verified question.
+    pub exact_reply: bool,
     /// Wait for the subagents the message started (`--no-wait-agents`
     /// clears it).
     wait_agents: bool,
@@ -176,6 +178,12 @@ impl TurnWatch {
                 .collect()
         };
         let answers = ids("answers");
+        if self.exact_reply && answers.is_empty() {
+            // The tool post does not answer this question or prove that
+            // the turn belongs to somebody else. Keep the normal grace
+            // interval for an exact reply delivered after typing-off.
+            return None;
+        }
         if let Some(id) = self.id.as_deref()
             && !answers.is_empty()
         {

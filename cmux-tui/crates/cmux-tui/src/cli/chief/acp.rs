@@ -521,6 +521,7 @@ fn chief_thread(
             wait_agents: options.wait_agents,
             // Drafts do not name a recipient. A report can arrive mid-answer.
             stream: audience == Audience::Person,
+            exact_reply: matches!(audience, Audience::Agent(_)),
             timeout_secs: options.timeout_secs,
         };
         let mut sink = Updates::new(out.clone(), session_id, audience);
