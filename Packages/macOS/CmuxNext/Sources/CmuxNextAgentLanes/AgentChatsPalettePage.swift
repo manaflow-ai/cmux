@@ -56,10 +56,12 @@ public struct AgentChatsPalettePage {
         spec.moreRow = { [self, counts] notShown, query in
             Self.moreInSearch(hidden: notShown + counts.pastPage(query), page: self.page(initialQuery: query))
         }
-        // acpmux connected, or its index came ready: the shown query is asked again.
+        // acpmux connected, its index came ready, or a busy refusal's retry filled the window: the shown query
+        // is asked again.
         spec.onSourceChange = { [windows] changed in
             let token = FollowToken()
             windows?.followAvailability(token) { changed() }
+            windows?.followRefills(token) { changed() }
             return token
         }
         return spec
