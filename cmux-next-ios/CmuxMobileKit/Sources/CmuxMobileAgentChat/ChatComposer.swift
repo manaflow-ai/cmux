@@ -522,7 +522,7 @@ struct ChatComposer: View {
         }
         .padding(.horizontal, ChatComposerMetrics.sideMargin(keyboardUp: focus.wrappedValue) + 4)
         .sheet(isPresented: $browsingFolders) {
-            if let browser = AgentSessionDirectory.shared.folderChoices?(macID, macName)?.browser {
+            if let browser = AgentSessionDirectory.shared.folderChoices?(macID, macName).browser {
                 browser { path in
                     browsingFolders = false
                     store.chooseFolder(path)
