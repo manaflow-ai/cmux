@@ -184,21 +184,21 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
 
     // MARK: Content
 
-    // A selection stays on its text through every change (rows replaced, a reply streaming in): it is kept by item
-    // and put back after.
-    public func setItems(_ items: [TranscriptItem]) { changeContent { surface.setItems(items) } }
-    public func append(_ items: [TranscriptItem]) { changeContent { surface.append(items) } }
-    public func appendText(_ text: [UInt8]) { changeContent { surface.appendText(text) } }
-    public func replaceItem(at index: Int, with item: TranscriptItem) {
-        changeContent { surface.replaceItem(at: index, with: item) }
-    }
-
-    private func changeContent(_ change: () -> Void) {
+    // A selection stays on its text through every change: the surface keeps it through `append`, `appendText` and
+    // `replaceItem`; across `setItems` (which clears it) it is kept by item id here.
+    public func setItems(_ items: [TranscriptItem]) {
         let saved = textView.save()
-        change()
+        surface.setItems(items)
+        contentChanged()
+        textView.restore(saved)
+    }
+    public func append(_ items: [TranscriptItem]) { surface.append(items); contentChanged() }
+    public func appendText(_ text: [UInt8]) { surface.appendText(text); contentChanged() }
+    public func replaceItem(at index: Int, with item: TranscriptItem) { surface.replaceItem(at: index, with: item); contentChanged() }
+
+    private func contentChanged() {
         syncScrollView()
         textView.documentChanged()
-        textView.restore(saved)
         setNeedsRedraw()
     }
     public func scrollToBottom() { surface.viewport.scrollToBottom(); syncScrollView(); setNeedsRedraw() }
@@ -233,11 +233,6 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                   shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
-    /// The selection, as copy writes it (rendered text: no markdown markers, code as shown).
-    public var selectedText: String? {
-        guard let selection = textView.selection, !selection.isEmpty else { return nil }
-        return selection.text(in: surface.document)
-    }
 
     // MARK: Accessibility
 

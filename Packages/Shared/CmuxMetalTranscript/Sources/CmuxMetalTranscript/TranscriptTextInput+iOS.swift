@@ -69,13 +69,16 @@ final class TranscriptTouchTracker: UIGestureRecognizer {
 /// The transcript's text as UIKit's text system sees it: a non-editable `UITextInput` over the document's
 /// positions (a block and a UTF-16 index into its display text), with `UITextInteraction(for: .nonEditable)` on
 /// it. That gives the system's selection as in Safari and Notes: a hold selects the word with the loupe, grab
-/// handles, and the edit menu (Copy, Select All, Look Up, Translate, Share); the system draws the highlight and the
-/// handles in the app's tint, as the UIKit chat's text views do.
+/// handles extend it, and the edit menu offers Copy, Select All, Look Up, Translate and Share.
 ///
-/// It is the scroll view's content view, as tall as the document, so the highlight and the handles scroll with the
-/// text in the same transaction (as a `UITextView`'s do). Geometry is in document coordinates (a block's top is
-/// `document.top(of:)`). Only blocks near the viewport (and laid out) report rectangles, so a selection of a whole
-/// 100 MB transcript costs what the screen shows.
+/// The selection is the surface's (`TranscriptSurface.selection`, which keeps it on its text while items change and
+/// a reply streams in), and Metal draws its highlight under the glyphs in the frame that draws them; the system's own
+/// highlight view is emptied. The handles, loupe and menu are the system's.
+///
+/// It is the scroll view's content view, as tall as the document, so the handles scroll with the text (as a
+/// `UITextView`'s do). Geometry is in document coordinates (a block's top is `document.top(of:)`). Only blocks near
+/// the viewport (and laid out) report rectangles, so a selection of a whole 100 MB transcript costs what the screen
+/// shows.
 ///
 /// The text between blocks counts as one newline (offsets, the tokenizer); Copy writes `TranscriptSelection.text(in:)`
 /// (a blank line between items), the same as the Mac.
@@ -85,8 +88,6 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     private var document: TranscriptDocument { surface.document }
     let interaction = UITextInteraction(for: .nonEditable)
     private let tracker = TranscriptTouchTracker()
-    /// The selection, ordered (anchor is the lower end).
-    private(set) var selection: TranscriptSelection?
     /// When a tap last ended a selection (the host's tap must not then open a link under it).
     private(set) var clearedAt: CFTimeInterval = 0
     weak var inputDelegate: UITextInputDelegate?
@@ -107,18 +108,32 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         tracker.delegate = self
         tracker.onChange = { [weak self] in self?.touchChanged() }
         addGestureRecognizer(tracker)
+        hideSystemHighlight()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Metal draws the highlight under the text, in step with scrolling; the system's (a view over the text) would
+    /// tint the glyphs and trail the frame by one.
+    private func hideSystemHighlight() {
+        for case let display as UITextSelectionDisplayInteraction in interactions where !(display.highlightView is ClearHighlight) {
+            display.highlightView = ClearHighlight()
+        }
+    }
+
     // MARK: Host hooks
 
-    var hasSelection: Bool { selection.map { !$0.isEmpty } ?? false }
+    /// The selection, ordered.
+    var selection: TranscriptSelection? {
+        surface.selection.flatMap { $0.isEmpty ? nil : TranscriptSelection(anchor: clamp($0.lower), focus: clamp($0.upper)) }
+    }
 
-    /// Ends the selection (a tap elsewhere, new content without the selected text).
+    var hasSelection: Bool { selection != nil }
+
+    /// Ends the selection (a tap elsewhere).
     func clearSelection() {
-        guard selection != nil else { return }
+        guard surface.selection != nil else { return }
         setSelection(nil)
         clearedAt = CACurrentMediaTime()
         if isFirstResponder { _ = resignFirstResponder() }
@@ -126,85 +141,58 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
 
     private var lastGeometry: (lower: Double, upper: Double) = (-1, -1)
 
-    /// After a frame: the view stays as tall as the document, and a selection whose text moved in the document (an
-    /// estimate above it replaced by its layout, the viewport anchoring) is drawn again where the text now is.
+    /// After a frame or a change: the view stays as tall as the document, and when the selection's text moved in the
+    /// document (an estimate above it replaced by its layout, the item it is in edited), the handles move with it.
     func documentChanged() {
         let height = max(CGFloat(document.totalHeight), host.bounds.height)
         let frame = CGRect(x: 0, y: 0, width: host.bounds.width, height: height)
         if self.frame != frame { self.frame = frame }
-        guard let selection, selection.upper.block < document.blockCount else { return }
+        guard let selection else { return }
         let geometry = (document.top(of: selection.lower.block), document.top(of: selection.upper.block))
         if geometry != lastGeometry {
             lastGeometry = geometry
-            refreshDisplay(notify: true)
+            notifyChange()
         }
     }
 
-    /// Where the selection's ends are, by item, so it survives the host replacing items (`setItems` after a row
-    /// came or went, `replaceItem`): block numbers move, item ids and the place in the item do not.
+    /// `setItems` clears the surface's selection; the host keeps it across one by item id and the place in the item
+    /// (block numbers move, item ids do not).
     struct Saved {
-        var ends: [(id: String, item: Int, block: Int, index: Int)]
+        var ends: [(id: String, block: Int, index: Int)]
     }
 
     func save() -> Saved? {
-        guard let selection, document.blockCount > 0 else { return nil }
-        let ends = [selection.lower, selection.upper].compactMap { position -> (id: String, item: Int, block: Int, index: Int)? in
-            guard position.block < document.blockCount else { return nil }
+        guard let selection else { return nil }
+        let ends = [selection.lower, selection.upper].map { position -> (id: String, block: Int, index: Int) in
             let item = Int(document.blocks[position.block].item)
-            return (document.items[item].id, item, position.block - document.firstBlock(ofItem: item), position.index)
+            return (document.items[item].id, position.block - document.firstBlock(ofItem: item), position.index)
         }
-        return ends.count == 2 ? Saved(ends: ends) : nil
+        return Saved(ends: ends)
     }
 
     func restore(_ saved: Saved?) {
         guard let saved else { return }
         let items = document.items
         let positions = saved.ends.compactMap { end -> TranscriptPosition? in
-            let item: Int
-            if end.item < items.count, items[end.item].id == end.id {
-                item = end.item
-            } else if let found = items.firstIndex(where: { $0.id == end.id }) {
-                item = found
-            } else {
-                return nil
-            }
-            let blocks = document.itemRange(ofBlock: document.firstBlock(ofItem: item))
-            let block = min(blocks.upperBound - 1, blocks.lowerBound + end.block)
-            let length = (document.displayText(block) as NSString).length
-            return TranscriptPosition(block: block, index: min(end.index, length))
+            guard let item = items.firstIndex(where: { $0.id == end.id }) else { return nil }
+            let blocks = document.itemRange(ofItem: item)
+            guard !blocks.isEmpty else { return nil }
+            return TranscriptPosition(block: min(blocks.upperBound - 1, blocks.lowerBound + end.block), index: end.index)
         }
-        guard positions.count == 2 else {
-            clearSelection()
-            return
-        }
-        let restored = TranscriptSelection(anchor: positions[0], focus: positions[1])
-        if restored.lower != selection?.lower || restored.upper != selection?.upper {
-            setSelection(restored)
-        } else {
-            refreshDisplay()
-        }
+        setSelection(positions.count == 2 ? TranscriptSelection(anchor: positions[0], focus: positions[1]) : nil)
     }
 
-    /// A selection this view changed itself (not the system's gestures): the system is told, and redraws it.
+    /// A selection this view changed itself (not the system's gestures): the system is told, so the handles move.
     private func setSelection(_ new: TranscriptSelection?) {
-        inputDelegate?.selectionWillChange(self)
-        selection = new
-        inputDelegate?.selectionDidChange(self)
-        refreshDisplay()
+        surface.selection = new
+        host.setNeedsRedraw()
+        notifyChange()
     }
 
-    /// The system's highlight and handles are placed again (the text under them moved). `notify`: no display
-    /// interaction to ask, so the input delegate hears of a change (which also places them again).
-    private func refreshDisplay(notify: Bool = false) {
-        var asked = false
-        for case let display as UITextSelectionDisplayInteraction in interactions {
-            display.setNeedsSelectionUpdate()
-            asked = true
-        }
-        if !asked, notify {
-            inputDelegate?.selectionWillChange(self)
-            inputDelegate?.selectionDidChange(self)
-        }
+    private func notifyChange() {
+        inputDelegate?.selectionWillChange(self)
+        inputDelegate?.selectionDidChange(self)
+        for case let display as UITextSelectionDisplayInteraction in interactions { display.setNeedsSelectionUpdate() }
     }
 
     // MARK: Responder, menu, copy
@@ -217,7 +205,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned, selection != nil {
+        if resigned, surface.selection != nil {
             setSelection(nil)
             clearedAt = CACurrentMediaTime()
         }
@@ -234,15 +222,14 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     }
 
     override func copy(_ sender: Any?) {
-        guard let selection, !selection.isEmpty else { return }
-        UIPasteboard.general.string = selection.text(in: document)
+        guard let text = surface.selectedText else { return }
+        UIPasteboard.general.string = text
     }
 
     override func selectAll(_ sender: Any?) {
-        guard document.blockCount > 0 else { return }
-        let last = document.blockCount - 1
-        setSelection(TranscriptSelection(anchor: TranscriptPosition(block: 0, index: 0),
-                                         focus: TranscriptPosition(block: last, index: length(last))))
+        surface.selectAll()
+        host.setNeedsRedraw()
+        notifyChange()
     }
 
     // MARK: UITextInteractionDelegate
@@ -252,13 +239,13 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     }
 
     func interactionWillBegin(_ interaction: UITextInteraction) {
+        hideSystemHighlight()
         if !isFirstResponder { _ = becomeFirstResponder() }
     }
 
-    // MARK: Autoscroll (a handle or the loupe dragged past the top or bottom edge)
+    // MARK: A handle (or the loupe) held: the reader stays still, and past an edge the transcript scrolls
 
     private var autoscroll: CADisplayLink?
-    private var selectionMovedThisTouch = false
     /// Which end follows the finger (the system moves one end per drag).
     private var fingerMovesUpper = true
 
@@ -266,12 +253,16 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     private func touchChanged() {
-        guard tracker.touch != nil else {
-            selectionMovedThisTouch = false
+        guard let touch = tracker.touch else {
             stopAutoscroll()
+            if surface.isSelecting {
+                surface.endSelection()
+                host.contentMoved()
+            }
             return
         }
-        if autoscrollSpeed() != 0, selectionMovedThisTouch, hasSelection {
+        let y = touch.location(in: host).y
+        if surface.isSelecting, y < 0 || y > host.bounds.height {
             if autoscroll == nil {
                 let link = CADisplayLink(target: self, selector: #selector(autoscrollTick(_:)))
                 link.add(to: .main, forMode: .common)
@@ -287,34 +278,47 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         autoscroll = nil
     }
 
-    /// Points per second, negative up: faster the closer the finger is to (or the further past) the edge.
-    private func autoscrollSpeed() -> CGFloat {
-        guard let touch = tracker.touch else { return 0 }
-        let y = touch.location(in: host).y
-        let band: CGFloat = 44
-        let bounds = host.bounds
-        if y < bounds.minY + band { return -min(1, (bounds.minY + band - y) / band) * 1400 }
-        if y > bounds.maxY - band { return min(1, (y - (bounds.maxY - band)) / band) * 1400 }
-        return 0
-    }
-
     @objc private func autoscrollTick(_ link: CADisplayLink) {
-        let speed = autoscrollSpeed()
-        guard speed != 0, let touch = tracker.touch, let selection else {
+        guard let touch = tracker.touch, surface.isSelecting else {
             stopAutoscroll()
             return
         }
-        host.autoscroll(by: speed * CGFloat(link.targetTimestamp - link.timestamp))
-        guard let position = closestPosition(to: touch.location(in: self)) as? TranscriptTextPosition else { return }
-        let fixed = fingerMovesUpper ? selection.lower : selection.upper
-        let moved = TranscriptSelection(anchor: min(fixed, position.value), focus: max(fixed, position.value))
-        guard moved.lower != selection.lower || moved.upper != selection.upper else { return }
-        setSelection(moved)
+        let seconds = max(1.0 / 120, link.targetTimestamp - link.timestamp)
+        guard surface.autoscroll(pointer: touch.location(in: host), frameSeconds: seconds) else { return }
+        host.contentMoved()
+        notifyChange()
+    }
+
+    /// The system moved the selection while a finger is down (the loupe after a hold, a handle's drag): from then
+    /// until the finger lifts the surface holds the reader still (a streaming reply does not move the text), and
+    /// knows which end is fixed for autoscroll.
+    private func systemMoved(to range: TranscriptTextRange, from old: TranscriptSelection?) {
+        guard let touch = tracker.touch else { return }
+        if let old {
+            if range.lower != old.lower, range.upper == old.upper { fingerMovesUpper = false }
+            if range.upper != old.upper, range.lower == old.lower { fingerMovesUpper = true }
+        }
+        let fixed = fingerMovesUpper ? range.lower : range.upper
+        let moving = fingerMovesUpper ? range.upper : range.lower
+        if !surface.isSelecting {
+            surface.selection = TranscriptSelection(anchor: fixed, focus: moving)
+            surface.beginSelection(at: touch.location(in: host), granularity: .character, extending: true)
+        }
+        surface.selection = TranscriptSelection(anchor: fixed, focus: moving)
     }
 
     // MARK: Geometry helpers
 
     private func length(_ block: Int) -> Int { (document.displayText(block) as NSString).length }
+
+    /// A position inside the document (`selectAll` and a clamped stream tail hold `Int.max` as the index).
+    private func clamp(_ position: TranscriptPosition) -> TranscriptPosition {
+        let count = document.blockCount
+        guard count > 0 else { return TranscriptPosition(block: 0, index: 0) }
+        let block = min(max(0, position.block), count - 1)
+        let index = position.index == .max || block != position.block ? length(block) : max(0, position.index)
+        return TranscriptPosition(block: block, index: index)
+    }
 
     /// A block's layout; laying it out now keeps the reading position (the viewport's anchoring).
     private func laid(_ block: Int) -> LaidBlock {
@@ -407,19 +411,16 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     var selectedTextRange: UITextRange? {
         get { selection.map { TranscriptTextRange($0.lower, $0.upper) } }
         set {
-            guard let range = newValue as? TranscriptTextRange else {
-                selection = nil
+            let old = selection
+            guard let range = newValue as? TranscriptTextRange, !range.isEmpty else {
+                surface.selection = nil
+                host.setNeedsRedraw()
                 return
             }
-            if let old = selection, tracker.touch != nil {
-                if range.lower != old.lower, range.upper == old.upper { fingerMovesUpper = false }
-                if range.upper != old.upper, range.lower == old.lower { fingerMovesUpper = true }
-                selectionMovedThisTouch = true
-            }
-            selection = TranscriptSelection(anchor: range.lower, focus: range.upper)
-            if range.upper.block < document.blockCount {
-                lastGeometry = (document.top(of: range.lower.block), document.top(of: range.upper.block))
-            }
+            surface.selection = TranscriptSelection(anchor: range.lower, focus: range.upper)
+            systemMoved(to: range, from: old)
+            lastGeometry = (document.top(of: range.lower.block), document.top(of: range.upper.block))
+            host.setNeedsRedraw()
         }
     }
 
@@ -558,5 +559,12 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         guard let position = closestPosition(to: point) else { return nil }
         return characterRange(byExtending: position, in: .right)
     }
+}
+#endif
+
+#if os(iOS)
+/// The system's selection highlight, emptied: Metal draws the highlight (see `TranscriptTextView`).
+final class ClearHighlight: UIView, UITextSelectionHighlightView {
+    var selectionRects: [UITextSelectionRect] = []
 }
 #endif
