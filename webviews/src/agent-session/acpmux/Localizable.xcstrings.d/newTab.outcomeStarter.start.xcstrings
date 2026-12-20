@@ -1,0 +1,33 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "newTab.outcomeStarter.start" : {
+      "comment" : "Agent pane: New Tab action that fills the composer with the outcome-first work starter",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "needs_review", "value" : "ابدأ من نتيجة" } },
+        "bs" : { "stringUnit" : { "state" : "needs_review", "value" : "Započni od cilja" } },
+        "da" : { "stringUnit" : { "state" : "needs_review", "value" : "Start fra et resultat" } },
+        "de" : { "stringUnit" : { "state" : "needs_review", "value" : "Mit einem Ergebnis beginnen" } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Start from an outcome" } },
+        "es" : { "stringUnit" : { "state" : "needs_review", "value" : "Empezar con un resultado" } },
+        "fr" : { "stringUnit" : { "state" : "needs_review", "value" : "Commencer par un résultat" } },
+        "it" : { "stringUnit" : { "state" : "needs_review", "value" : "Inizia da un risultato" } },
+        "ja" : { "stringUnit" : { "state" : "needs_review", "value" : "成果から始める" } },
+        "km" : { "stringUnit" : { "state" : "needs_review", "value" : "ចាប់ផ្តើមពីលទ្ធផល" } },
+        "ko" : { "stringUnit" : { "state" : "needs_review", "value" : "결과에서 시작" } },
+        "nb" : { "stringUnit" : { "state" : "needs_review", "value" : "Start med et resultat" } },
+        "pl" : { "stringUnit" : { "state" : "needs_review", "value" : "Zacznij od rezultatu" } },
+        "pt-BR" : { "stringUnit" : { "state" : "needs_review", "value" : "Começar por um resultado" } },
+        "ru" : { "stringUnit" : { "state" : "needs_review", "value" : "Начать с результата" } },
+        "th" : { "stringUnit" : { "state" : "needs_review", "value" : "เริ่มจากผลลัพธ์" } },
+        "tr" : { "stringUnit" : { "state" : "needs_review", "value" : "Bir sonuçla başla" } },
+        "uk" : { "stringUnit" : { "state" : "needs_review", "value" : "Почати з результату" } },
+        "vi" : { "stringUnit" : { "state" : "needs_review", "value" : "Bắt đầu từ kết quả" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "needs_review", "value" : "从结果开始" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "needs_review", "value" : "從結果開始" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}

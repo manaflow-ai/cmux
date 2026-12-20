@@ -6,6 +6,7 @@ import { noChat, session } from "../../../gallery/fixtures/acpmux";
 import { translateNewTab } from "./strings";
 import { ClosedList } from "./ClosedList";
 import { NewTabScreen } from "./NewTabScreen";
+import { OUTCOME_STARTER_TEMPLATE } from "./outcomeStarter";
 import { pickedFolderPath } from "./launchRows";
 import { newProjectPrompt, takeProjectPreview } from "./newProject";
 import { CloudStartView } from "../CloudStartView";
@@ -342,6 +343,40 @@ test("New Tab exposes the chat composer attachment menu", async () => {
   expect(add).toBeTruthy();
   await act(async () => add!.click());
   expect(document.querySelector('[data-value="add.files"]')).toBeTruthy();
+});
+
+test("New Tab fills the outcome starter without submitting or replacing a draft", async () => {
+  const asks: string[] = [];
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        snapshot={noChat()}
+        onAsk={(_, text) => asks.push(text)}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+      />,
+    );
+  });
+
+  const starter = container.querySelector<HTMLButtonElement>('[data-action="outcome-starter"]');
+  expect(starter).toBeTruthy();
+  await act(async () => starter!.click());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  const field = await promptField();
+  const editor = field.acpmuxMarkdownField!;
+  expect(editor.agentText(editor.value())).toBe(OUTCOME_STARTER_TEMPLATE);
+
+  const draft = "Keep my in-progress prompt";
+  await typePrompt(draft);
+  expect(starter!.disabled).toBe(true);
+  await act(async () => starter!.click());
+  expect(editor.agentText(editor.value())).toBe(draft);
+  expect(asks).toEqual([]);
 });
 
 test("New Tab + offers Search chats and Search pages as app actions, and no Search files", async () => {

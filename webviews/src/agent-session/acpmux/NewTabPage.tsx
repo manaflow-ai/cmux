@@ -26,6 +26,8 @@ import { browseFailureMessage } from "./browseFailureModel";
 import { defaultRow, stepSelection, EMPTY_OMNIBAR, omnibarRows, type OmnibarContext, type OmnibarRow } from "./omnibar";
 import { firstProject, FolderRecency, homePath, projectLabel, isTemporaryFolder } from "./sessionList";
 import { useT } from "./i18n";
+import { useNt } from "./newtab/strings";
+import { OUTCOME_STARTER_TEMPLATE } from "./newtab/outcomeStarter";
 import { ShortcutKeycaps } from "./ButtonKeycaps";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
 import { isStartableProject, rememberStartedProject, startedProjectChoices } from "./newtab/startedProject";
@@ -171,6 +173,7 @@ export function NewTabPage({
   above,
 }: Props) {
   const t = useT();
+  const nt = useNt();
   const allChatsKey = useShortcut(SHORTCUT_ACTIONS.searchChats);
   const { plainFooter, spellChecking } = useComposerSettings();
   // The classic template is a New Tab page too: what it opens (the project chooser, its menus)
@@ -651,6 +654,14 @@ export function NewTabPage({
     }
     setText(next);
   };
+  const startFromOutcome = () => {
+    if (kind !== "agent" || text.length > 0) return;
+    edit(OUTCOME_STARTER_TEMPLATE);
+    requestAnimationFrame(() => {
+      field.current?.focus();
+      field.current?.setCaret(OUTCOME_STARTER_TEMPLATE.length);
+    });
+  };
   const foot = useRef<HTMLDivElement>(null);
   useRowFit(foot, `${kind}:${plainFooter}`);
 
@@ -744,6 +755,17 @@ export function NewTabPage({
                 </button>
               ))}
             </fieldset>
+            {kind === "agent" && (
+              <button
+                type="button"
+                className="acpmux-newtab-outcome"
+                data-action="outcome-starter"
+                disabled={text.length > 0}
+                onClick={startFromOutcome}
+              >
+                {nt("outcomeStarter.start")}
+              </button>
+            )}
           </div>
           {command.input}
           {/* Attachments sit inside the top of the card (Leo 2026-11-23, ask-525a5e502a: within the top
