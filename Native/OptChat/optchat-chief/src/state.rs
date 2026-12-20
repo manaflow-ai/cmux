@@ -856,20 +856,32 @@ pub struct QueuedAssignment {
 }
 
 impl SubRecord {
-    /// A paused run may still be delivering its cancellation. Do not
-    /// reassign its report. Only combine adjacent messages for one run.
+    /// A waiting child may have reopened before the quiet update
+    /// reached the log. The wait belongs to that same assignment.
     pub(crate) fn continuing(&self) -> bool {
-        self.waiting()
-            || (!self.cancelled
-                && (self.moving.is_some()
-                    || self.resume_attempts > 0
-                    || !self.fleet_wait.is_empty()
-                    || self.inbox.iter().any(|m| m.continuation)))
+        !self.cancelled
+            && (self.waiting_ms != 0
+                || self.moving.is_some()
+                || self.resume_attempts > 0
+                || !self.fleet_wait.is_empty()
+                || self.inbox.iter().any(|m| m.continuation))
     }
 
+    /// A paused run may still be delivering its cancellation. Do not
+    /// reassign its report. A resume instruction before a required
+    /// continuation belongs with it, never with the next assignment.
     pub(crate) fn inbox_batch(&self) -> usize {
-        if self.inbox.first().is_some_and(|m| m.continuation) {
-            return usize::from(!self.at_work() && !self.waiting());
+        if let Some(end) = self
+            .inbox
+            .iter()
+            .take_while(|m| m.assignment.is_none())
+            .position(|m| m.continuation)
+        {
+            return if self.at_work() || self.waiting() {
+                0
+            } else {
+                end + 1
+            };
         }
         let Some(assignment) = self.inbox.iter().find_map(|m| m.assignment.as_ref()) else {
             return self.inbox.len();

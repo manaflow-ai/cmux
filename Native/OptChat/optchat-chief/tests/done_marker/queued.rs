@@ -453,3 +453,71 @@ fn a_background_wait_cannot_release_its_assignment_to_the_next_chat() {
     assert_eq!(prompts(&h).len(), 2);
     assert_eq!(h.brain.state().sub("a1").unwrap().1.answers, vec![second]);
 }
+
+#[test]
+fn failed_continuation_survives_explicit_restart_before_a_second_chat() {
+    let (mut h, first, second) = queued_pair(extra_run(false));
+    resume(&mut h);
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .prompt_errors_once
+        .push_back("offline before sending".into());
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    assert_eq!(prompts(&h).len(), 1);
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert!(sub.inbox.first().unwrap().continuation);
+    run_control(&mut h, "restart");
+    let tasks = prompts(&h);
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks[1].contains("[follow-up]") && !tasks[1].contains("BASALT"));
+    assert_eq!(
+        h.brain.state().sub("a1").unwrap().1.answers,
+        vec![first.clone()]
+    );
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    let tasks = prompts(&h);
+    assert_eq!(tasks.len(), 3);
+    assert!(tasks[2].contains("BASALT") && !tasks[2].contains("[follow-up]"));
+    assert_eq!(
+        h.brain.state().sub("a1").unwrap().1.answers,
+        vec![second.clone()]
+    );
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    release(&mut h);
+    let owner = h.owner.lock().unwrap();
+    for (id, ops) in [(&first, &owner.ops), (&second, &owner.stores[SIDE].ops)] {
+        assert_eq!(ops.iter().filter(|(_,op)|matches!(op,Op::MessageSend{answers,answers_pending,..} if answers.contains(id)&&answers_pending.is_empty())).count(),1,"{id}");
+    }
+}
+#[test]
+fn logging_a_quiet_wait_after_reopening_keeps_the_assignment() {
+    let (mut h, first, second) = queued_pair(extra_run(true));
+    resume(&mut h);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("running"))));
+    let mut state = h.brain.state().clone();
+    let sub = state.sub("a1").unwrap().1;
+    assert!(sub.reopened && sub.waiting_ms != 0 && sub.report.is_some());
+    let floor = sub.report_floor.unwrap_or(sub.floor.max(sub.next_receipt));
+    state.spawn_logged(&optchat_chief::state::SpawnRef {
+        spawn: "batch".into(),
+        subs: vec![("a1".into(), floor)],
+        quiet: true,
+        requires_approval: true,
+    });
+    let sub = state.sub("a1").unwrap().1;
+    assert!(sub.report.is_none());
+    assert_eq!(
+        sub.report_run.as_ref().map(|run| run.0.as_str()),
+        Some(CONV)
+    );
+    assert!(state.spawns["batch"].working_for(&first));
+    assert!(state.spawns["batch"].working_for(&second));
+}
