@@ -2451,6 +2451,15 @@ fn report_during_question() -> Harness {
 
 #[test]
 fn a_mid_turn_delivery_reaches_the_reused_foreground_session_on_its_next_prompt() {
+    overlapping_delivery(0);
+}
+
+#[test]
+fn a_mid_turn_delivery_survives_a_rebuilt_view_on_the_reused_session() {
+    overlapping_delivery(500);
+}
+
+fn overlapping_delivery(extra: usize) {
     let mut h = report_during_question();
     observed_bracket(&mut h, "s2", "ended", "Your second report.");
     reported(&mut h, "Your second report.");
@@ -2460,13 +2469,21 @@ fn a_mid_turn_delivery_reaches_the_reused_foreground_session_on_its_next_prompt(
     h.agents.release();
     h.settle_posts();
     assert_eq!(h.brain.state().kept_session.as_deref(), Some("s3"));
+    if extra != 0 {
+        fill(&h.chat, extra);
+    }
     h.say("user_local", "What finished?");
     h.settle_posts();
     assert_eq!(h.brain.state().kept_session.as_deref(), Some("s3"));
     let next = texts(h.agents.inner.lock().unwrap().prompts.last().unwrap()).join("\n");
     assert_eq!(next.matches("Your second report.").count(), 1, "{next}");
+    if extra != 0 {
+        assert!(!next.contains("project 0 lives"), "{next}");
+        assert!(next.len() < 16_000, "sent the whole gap again");
+    }
     h.say("user_local", "And a new question.");
     h.settle_posts();
+    assert_eq!(h.brain.state().kept_session.as_deref(), Some("s3"));
     let later = texts(h.agents.inner.lock().unwrap().prompts.last().unwrap()).join("\n");
     assert!(!later.contains("Your second report."), "{later}");
 }

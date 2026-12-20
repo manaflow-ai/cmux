@@ -767,7 +767,7 @@ impl Brain {
         let view_prefix = kept.as_ref().map_or(view_identity.as_slice(), |k| {
             common_view_prefix(&k.view_identity, &view_identity)
         });
-        let sig = keep.then(|| {
+        let signature = |view_prefix: &[ViewPart]| {
             let base = keep_sig(
                 &engine,
                 &preset,
@@ -777,7 +777,8 @@ impl Brain {
                 &policy,
             );
             preview_signature(base, &input.frozen.previews, &input.view)
-        });
+        };
+        let sig = keep.then(|| signature(view_prefix));
         self.state.kept_turn = None;
         let stale = self
             .state
@@ -788,7 +789,21 @@ impl Brain {
             (Some(k), Some(sig))
                 if k.sig == sig && first_new >= k.seen_end && k.tokens < KEEP_MAX_TOKENS =>
             {
-                crate::prompt::delta_from(&input.delta, k.seen_end).map(|text| {
+                crate::prompt::delta_from(&input.delta, k.seen_end).and_then(|text| {
+                    // A new frozen view can absorb an unseen delivery. The
+                    // kept session receives only the delta, never that view.
+                    let text = if k.seen_end < input.frozen.front {
+                        let prefix =
+                            format!("{main}#delivered:{}", crate::pacing::BACKGROUND_REPLY);
+                        let mut lines = self
+                            .chat
+                            .keyed_delta(k.seen_end..input.frozen.front, &prefix)
+                            .ok()?;
+                        lines.push_str(&text);
+                        lines
+                    } else {
+                        text
+                    };
                     let mut blocks = vec![serde_json::json!({"type": "text", "text": text})];
                     blocks.extend(image_blocks.iter().cloned());
                     // The kept session read this memory block last turn:
@@ -802,7 +817,7 @@ impl Brain {
                     if !tail.is_empty() {
                         blocks.push(serde_json::json!({"type": "text", "text": tail}));
                     }
-                    turn::Reuse::new(k.kept.clone(), blocks)
+                    Some(turn::Reuse::new(k.kept.clone(), blocks))
                 })
             }
             _ => None,
@@ -812,7 +827,17 @@ impl Brain {
             _ => None,
         }
         .or(stale);
-        self.keep_pending = sig.map(|sig| super::KeepPending {
+        // Compare with the old prefix above, but persist a matching
+        // signature and identity for the next comparison. After growth a
+        // shorter signature would retire this session one turn too early.
+        let next_sig = sig.map(|old| {
+            if view_prefix.len() == view_identity.len() {
+                old
+            } else {
+                signature(&view_identity)
+            }
+        });
+        self.keep_pending = next_sig.map(|sig| super::KeepPending {
             key: key.clone(),
             sig,
             view_identity,
