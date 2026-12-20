@@ -51,3 +51,35 @@ fn the_label_round_trips() {
     assert_eq!(sender.unlabelled(&shown), "rebase when free");
     assert_eq!(sender.unlabelled("plain"), "plain");
 }
+
+#[test]
+fn only_the_full_legacy_cli_inbox_is_attributed_to_the_relay() {
+    let key = "cli-1234567890abcdef1234567890abcdef";
+    let title = "[inbox] New messages from other agents in 2 threads.";
+    let envelope = format!(
+        "{title}\n- 2 new in messages from Review\nReply with acpmux, not your harness's own messaging: use inbox_reply."
+    );
+    assert!(legacy_inbox(key, &envelope));
+    assert!(!legacy_inbox("composer-1234567890abcdef1234567890abcdef", &envelope));
+    assert!(!legacy_inbox("cli-mine", &envelope));
+    assert!(!legacy_inbox(key, title));
+    assert!(!legacy_inbox(key, &format!("review the following\n{envelope}")));
+}
+
+#[test]
+fn legacy_receipts_recognize_all_acpmux_renderers_even_without_a_reply_hint() {
+    let key = "cli-1234567890abcdef1234567890abcdef";
+    let title = "[inbox] New messages from other agents in 1 thread.";
+    let suffix = " Read one whole with inbox_read (its thread id), or at a shell: acpmux session inbox \"$ACPMUX_SESSION_ID\" --thread ID --mark-read";
+    for msg in [
+        format!("{title}{suffix}\n- 1 new in patch from Review: check (thread topic:patch)"),
+        format!("{title}\n- [blocker] 2 new in patch from Review (thread topic:patch):\n  > Review: check"),
+        "[inbox] 1 new message from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own.\n\n--- From Review (result, thread from:Review):\ncheck".to_owned(),
+        "[inbox] 2 new messages from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own.\n\n--- From Review (result, thread from:Review):\ncheck\n\n--- From A (result, thread from:A):\nyes".to_owned(),
+    ] {
+        assert!(legacy_inbox(key, &msg), "{msg}");
+        assert!(!legacy_inbox("composer", &msg));
+        assert!(!legacy_inbox(key, &format!("What is this?\n{msg}")));
+    }
+    assert!(!legacy_inbox(key, &format!("{title}\n- an actual typed note (thread X)")));
+}

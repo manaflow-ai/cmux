@@ -162,7 +162,7 @@
 use super::*;
 #[path = "inbox_admit.rs"]
 mod admit;
-pub(super) use admit::codex_unanswered;
+pub(super) use admit::{bind_relay_thread, chief_relay, codex_unanswered, reads_inbox};
 #[path = "inbox_deadline.rs"]
 pub(super) mod deadline;
 #[path = "inbox_fold.rs"]
@@ -521,16 +521,6 @@ pub(super) fn takes(
 /// message waits behind its running turn instead of steering in (`turns.rs`).
 pub(super) fn review_box(session: &Session) -> bool {
     crate::review_box::of_meta(&session.meta.lock().unwrap_or_else(|e| e.into_inner()))
-}
-
-/// Whether the chat's agent can read its inbox: it has cmux's tools (`inbox_read`), as its agent
-/// was launched (`hub/tools.rs`), or will be by this daemon. Not one of a remote origin, nor any
-/// while the daemon-wide switch turns the tools off (`agent_tools::SWITCH_ENV`).
-pub(super) fn reads_inbox(session: &Session) -> bool {
-    let switch = std::env::var_os(crate::agent_tools::SWITCH_ENV);
-    !session.meta.lock().unwrap_or_else(|e| e.into_inner()).remote_origin
-        && switch.is_none_or(|v| v != "0")
-        && session.launched_with_tools.load(Ordering::SeqCst) != 2
 }
 
 /// Takes the chat's first work for `prompt_id` when a message now would be it: the chat never ran

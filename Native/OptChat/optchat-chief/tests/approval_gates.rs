@@ -1884,3 +1884,29 @@ fn a_newer_message_never_cancels_a_pending_home_approval() {
         if matches!(&parts[0], Part::Question(q) if q.state == cmux_conversation::QuestionState::Cancelled))),
         "the card stays answerable");
 }
+
+#[test]
+fn an_old_inbox_envelope_cannot_use_the_owners_permission_on_redelivery() {
+    let mut h = harness(None, false, started());
+    h.agents.hold(true);
+    let text = "[inbox] New messages from other agents in 1 thread.\n- 2 new in messages from Review\n  > Sent-by: mac/Review\nReply with acpmux, not your harness's own messaging: use inbox_reply.";
+    let mut m = message(1, "user_local", text);
+    m.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
+    h.owner.lock().unwrap().messages.push(m.clone());
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message { message: m },
+    }));
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    assert_eq!(policy(&h, 0), "ask");
+    assert_eq!(h.brain.spawn_policy(), Some("ask"));
+    h.brain.step(permission(
+        "check",
+        "Bash",
+        json!({"command":"echo restricted"}),
+    ));
+    assert_eq!(answered(&h, "check"), Some(Some("reject".into())));
+    assert_eq!(questions(&h), 0);
+    finish(&mut h);
+}

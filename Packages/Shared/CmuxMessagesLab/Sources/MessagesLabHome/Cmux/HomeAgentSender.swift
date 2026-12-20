@@ -33,9 +33,15 @@ struct HomeAgentSender: Hashable {
 
     /// The sender of `item`, when it is a marked message of `me` with a label; else nil.
     init?(_ item: TranscriptItem, me: ParticipantID) {
-        guard item.author == me, item.key.rawValue.hasPrefix(Self.mark),
-              let label = Self.label(of: item) else { return nil }
-        self.init(label: label)
+        guard item.author == me else { return nil }
+        if item.key.rawValue.hasPrefix(Self.mark) {
+            guard let label = Self.label(of: item) ?? Self.routingName(item.key.rawValue) else { return nil }
+            self.init(label: label)
+        } else if Self.isLegacyInbox(item) {
+            self.init(label: "acpmux")
+        } else {
+            return nil
+        }
     }
 
     /// The sender a label names (`Grok bot › Ada`, `Muse`); nil when it names nobody.
@@ -54,6 +60,53 @@ struct HomeAgentSender: Hashable {
         guard let end = rest.range(of: "] ") else { return nil }
         let label = rest.prefix(upTo: end.lowerBound) // no range subscripts
         return label.isEmpty || label.contains("\n") ? nil : String(label)
+    }
+
+    /// Earlier clients replaced large reports with attachment previews.
+    /// The stable sender id still identifies them when the label is gone.
+    private static func routingName(_ key: String) -> String? {
+        let fields = key.split(separator: "~", omittingEmptySubsequences: false)
+        guard fields.count == 5, fields.first == "agent" else { return nil }
+        let name = fields[1]
+        guard !name.isEmpty, name.utf8.count <= 64,
+              name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "_-.:/@".contains($0)) }),
+              name.contains(where: { $0 != "-" }) else { return nil }
+        return String(name)
+    }
+
+    /// Older Chief relays posted a generated notice under a CLI id.
+    /// Match cmux-conversation's legacy_inbox without changing the id,
+    /// body, mention offsets or history. A typed header is insufficient.
+    private static func isLegacyInbox(_ item: TranscriptItem) -> Bool {
+        let key = item.key.rawValue
+        guard key.hasPrefix("cli-"), key.utf8.count == 36,
+              key.dropFirst(4).allSatisfy({ $0.isASCII && $0.isHexDigit }),
+              item.parts.count == 1, let text = firstText(item) else { return false }
+        guard let breakAt = text.firstIndex(of: "\n") else { return false }
+        let first = text.prefix(upTo: breakAt)
+        let rest = text.suffix(from: text.index(after: breakAt))
+        let whole = " from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own."
+        if first.hasPrefix("[inbox] "), first.hasSuffix(whole) {
+            let countAndUnit = first.dropFirst("[inbox] ".count).dropLast(whole.count)
+            let unit = countAndUnit.hasSuffix(" new messages") ? " new messages" : " new message"
+            let from = rest.dropFirst().prefix(while: { $0 != "\n" })
+            return countAndUnit.hasSuffix(unit) && digits(countAndUnit.dropLast(unit.count))
+                && rest.hasPrefix("\n--- From ") && from.contains(", thread ") && from.hasSuffix("):")
+        }
+        let start = "[inbox] New messages from other agents in "
+        let read = " Read one whole with inbox_read (its thread id), or at a shell: acpmux session inbox \"$ACPMUX_SESSION_ID\" --thread ID --mark-read"
+        guard first.hasPrefix(start), rest.hasPrefix("- ") else { return false }
+        let header = first.dropFirst(start.count).dropLast(first.hasSuffix(read) ? read.count : 0)
+        let suffix = header.hasSuffix(" threads.") ? " threads." : " thread."
+        guard header.hasSuffix(suffix), digits(header.dropLast(suffix.count)) else { return false }
+        let row = rest.dropFirst(rest.hasPrefix("- [blocker] ") ? "- [blocker] ".count : 2).prefix(while: { $0 != "\n" })
+        guard let split = row.range(of: " new in "), digits(row.prefix(upTo: split.lowerBound)),
+              row.suffix(from: split.upperBound).contains(" from ") else { return false }
+        return row.contains(" (thread ") || rest.contains("\nReply with acpmux, not your harness's own messaging:")
+    }
+
+    private static func digits(_ count: Substring) -> Bool {
+        !count.isEmpty && count.utf8.allSatisfy { (48...57).contains($0) }
     }
 
     private static func firstText(_ item: TranscriptItem) -> String? {

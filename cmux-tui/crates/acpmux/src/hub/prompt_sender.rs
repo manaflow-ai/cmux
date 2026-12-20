@@ -127,9 +127,27 @@ fn sender_meta(
     // learns who first sent it, beside its `editedBy`.
     let edited = provenance.is_some_and(|p| p.get(crate::prompt_provenance::EDITED_BY).is_some());
     let named = edited.then(|| super::digest::named_sender(provenance)).flatten();
-    let name = agent.filter(|n| !n.is_empty()).or(named.as_deref());
-    let unverified = provenance.and_then(|p| p.get("kind")).and_then(Value::as_str)
-        == Some(crate::prompt_provenance::UNVERIFIED_KIND);
+    // Already queued notices may outlive the daemon that batched
+    // them. Neither an internal prompt nor a digest authorizes acting
+    // as the person. Keep that property at the ACP boundary, including
+    // steers, even when there is no single originating agent.
+    use super::queue_origin::{self, QueueOrigin};
+    let unverified = crate::prompt_provenance::is_unverified(provenance);
+    let internal = !unverified
+        && (!super::inbox::persons_prompt(None, provenance)
+            || crate::prompt_provenance::is_trigger(provenance)
+            || queue_origin::of(provenance, None) != QueueOrigin::Person);
+    // The sender flag is a display preference. A proven session's own
+    // name, never an alias supplied with --from, is its relay identity.
+    let bound = provenance
+        .filter(|p| p["kind"] == "session_message" && p["verified"] == true)
+        .and_then(|p| p.get("fromName"))
+        .and_then(Value::as_str);
+    let name = bound
+        .or(agent)
+        .filter(|n| !n.is_empty())
+        .or(named.as_deref())
+        .or(internal.then_some("acpmux"));
     if name.is_none() && !unverified {
         return;
     }

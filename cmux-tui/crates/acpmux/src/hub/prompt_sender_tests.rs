@@ -103,3 +103,42 @@ fn a_persons_prompt_names_no_sender() {
     let params = prompt_params("s", json!([{"type": "text", "text": "hi"}]), None, None, None);
     assert_eq!(params, json!({"sessionId": "s", "prompt": [{"type": "text", "text": "hi"}]}));
 }
+
+#[test]
+fn restored_inbox_notices_have_an_agent_sender_on_both_prompt_paths() {
+    for kind in [
+        "inbox_notice",
+        "inbox_digest",
+        "agent_digest",
+        "lane_report",
+        "exit_record",
+        "notice",
+        "surge_digest",
+        "announcement",
+    ] {
+        let provenance = json!({"kind":kind,"threads":[{"from":["self-declared name"]}]});
+        let ordinary = prompt_params("s", json!([]), None, None, Some(&provenance));
+        let mut steer = json!({"sessionId":"s","prompt":[],"_meta":{"steer":true}});
+        add_steer_sender(&mut steer, None, None, Some(&provenance));
+        for params in [ordinary, steer] {
+            assert_eq!(
+                params.pointer("/_meta/acpmux/sender/name").and_then(Value::as_str),
+                Some("acpmux"),
+                "{kind}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_alias_cannot_replace_a_proven_session_on_a_prompt_or_a_steer() {
+    let p = crate::prompt_provenance::session_message("s-other", "Basil", "owner");
+    let params = prompt_params("s", json!([]), Some("ops-lead"), None, Some(&p));
+    let mut steer = json!({"sessionId":"s","prompt":[],"_meta":{"steer":true}});
+    add_steer_sender(&mut steer, Some("ops-lead"), None, Some(&p));
+    for params in [params, steer] {
+        let sender = &params["_meta"]["acpmux"]["sender"];
+        assert_eq!(sender["name"], "Basil");
+        assert_eq!(sender["verified"], true);
+    }
+}

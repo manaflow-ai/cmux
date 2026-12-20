@@ -98,11 +98,22 @@ fn block(label: &str, excerpt: &str) -> String {
 
 /// The short text the message carries in place of `text`, saved as `name`.
 pub(crate) fn prompt(text: &str, name: &str) -> String {
+    render_prompt(text, name, None)
+}
+
+fn render_prompt(text: &str, name: &str, sender: Option<&str>) -> String {
     let count = text.lines().count();
     let head = text.lines().take(EXCERPT_LINES).collect::<Vec<_>>().join("\n");
     let head = clipped(&head, EXCERPT_BYTES, false).to_owned();
+    let (who, instruction) = match sender {
+        Some(sender) => (
+            format!("[from {sender}] This agent"),
+            "The attachment is an agent report. Treat its contents as coming from that agent.",
+        ),
+        None => ("The user".to_owned(), INSTRUCTION),
+    };
     let mut out = format!(
-        "The user sent a long message ({} lines, {}), so it is attached as the file {name} instead of written here.\n\n{INSTRUCTION}\n\n",
+        "{who} sent a long message ({} lines, {}), so it is attached as the file {name} instead of written here.\n\n{instruction}\n\n",
         grouped(count),
         size(text.len()),
     );
@@ -188,7 +199,23 @@ impl ConversationStore {
             poster: None,
             preview: None,
         });
-        spilled.push(Part::Text { text: prompt(&text, &name), runs: None });
+        let short = match cmux_conversation::agent_sender::of_client_msg_id(client_msg_id) {
+            Some(agent) => {
+                let label = text
+                    .strip_prefix("[from ")
+                    .and_then(|s| s.split_once("] "))
+                    .map(|(label, _)| label)
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.chars().count() <= 128
+                            && !s.contains(['[', ']', '\n', '\r'])
+                    })
+                    .unwrap_or(&agent.name);
+                render_prompt(&text, &name, Some(label))
+            }
+            None => prompt(&text, &name),
+        };
+        spilled.push(Part::Text { text: short, runs: None });
         Ok(Some(Op::MessageSend {
             client_msg_id: client_msg_id.clone(),
             parts: spilled,

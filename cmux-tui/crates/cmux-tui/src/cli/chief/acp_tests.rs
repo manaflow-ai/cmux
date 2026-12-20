@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn an_acpmux_agents_prompt_names_its_sender_and_a_persons_none() {
     let params = json!({"sessionId": "s", "prompt": [],
-        "_meta": {"acpmux": {"sender": {"name": "lane-a", "class": "question", "threadId": "t1"}}}});
+        "_meta": {"acpmux": {"sender": {"name": "lane-a", "verified": true, "class": "question", "threadId": "t1"}}}});
     let sender = prompt_sender(&params).expect("sender");
     assert_eq!(sender, AgentSender::new("lane-a", Some("question"), Some("t1")).unwrap());
     assert_eq!(prompt_sender(&json!({"sessionId": "s", "prompt": []})), None);
@@ -32,8 +32,8 @@ fn a_forwarded_prompt_keeps_its_sender_and_names_the_peer_beside_it() {
         "_meta": {"acpmux": {"sender": {"name": "lane-a", "verified": false,
             "transport": "peer", "forwardedBy": {"actor": "peer"}}}}});
     let sender = prompt_sender(&params).expect("sender");
-    assert_eq!(sender.name, "lane-a");
-    assert_eq!(sender.shown(), "lane-a › via peer");
+    assert_eq!(sender.name, UNVERIFIED_SENDER);
+    assert_eq!(sender.shown(), format!("lane-a ({}) › via peer", messages().unverified_sender));
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn another_chiefs_prompt_is_labelled_chief_and_its_reply_goes_back_to_it() {
     // Chief-to-Chief on this Mac: Codex Chief's turn `acpmux_send`s to
     // this Chief's stable session; acpmux names the sending Chief.
     let params = json!({"sessionId": "s", "prompt": [],
-        "_meta": {"acpmux": {"sender": {"name": "Codex Chief", "class": "question",
+        "_meta": {"acpmux": {"sender": {"name": "Codex Chief", "verified": true, "class": "question",
                                         "threadId": "t2", "chief": "agent_codex"}}}});
     let sender = prompt_sender(&params).expect("sender");
     assert_eq!(sender.name, "chief:codex-chief");
@@ -61,7 +61,7 @@ fn another_chiefs_prompt_is_labelled_chief_and_its_reply_goes_back_to_it() {
     assert_eq!(reply_route(&lane, None, "agent_mux", "Chief"), None);
     // A lane's name is kept as acpmux gave it.
     let lane_params = json!({"sessionId": "s", "prompt": [],
-        "_meta": {"acpmux": {"sender": {"name": "lane-a"}}}});
+        "_meta": {"acpmux": {"sender": {"name": "lane-a", "verified": true}}}});
     assert_eq!(prompt_sender(&lane_params).unwrap().name, "lane-a");
     assert_eq!(sender_chief(&lane_params), None);
 }
@@ -118,4 +118,44 @@ fn options_take_a_home_a_timeout_and_wait_agents() {
     assert!(parsed.wait_agents);
     assert_eq!(parse(&[]).unwrap().timeout_secs, Some(DEFAULT_TIMEOUT_SECS));
     assert!(parse(&words(&["--bogus"])).is_err());
+}
+
+#[test]
+fn an_old_inbox_envelope_is_agent_mail_even_without_a_sender_on_the_wire() {
+    let text = "[inbox] New messages from other agents in 1 thread.\n- 2 new in messages from Review\n  > Sent-by: mac/Review\nReply with acpmux, not your harness's own messaging: use inbox_reply.";
+    let params = json!({"sessionId":"s","prompt":[{"type":"text","text":text}]});
+    assert_eq!(prompt_sender(&params).as_ref().map(|s| s.name.as_str()), Some("acpmux"));
+    let example = json!({"sessionId":"s","prompt":[{"type":"text","text":"[inbox] New messages from other agents in 1 thread."}]});
+    assert!(prompt_sender(&example).is_none());
+}
+
+#[test]
+fn a_malformed_sender_cannot_be_promoted_to_the_owner() {
+    for name in ["", "  ", "\n"] {
+        let params = json!({"_meta":{"acpmux":{"sender":{"name":name}}}});
+        assert_eq!(
+            prompt_sender(&params).as_ref().map(|s| s.name.as_str()),
+            Some(UNVERIFIED_SENDER)
+        );
+    }
+}
+
+#[test]
+fn a_display_alias_cannot_claim_a_contacts_grants() {
+    for name in ["ops-lead", "ops lead", "acpmux"] {
+        let params = json!({"_meta":{"acpmux":{"sender":{"verified": false, "name": name, "threadId":"topic:release","class":"question","chief":"agent_wrong"}}}});
+        let sender = prompt_sender(&params).unwrap();
+        assert_eq!(sender.name, UNVERIFIED_SENDER);
+        assert_eq!(sender.thread.as_deref(), Some("topic:release"));
+        assert!(sender.shown().contains(name));
+        assert_eq!(sender_chief(&params), None);
+    }
+}
+
+#[test]
+fn neither_an_unproven_legacy_alias_nor_a_normalized_collision_gets_relay_grants() {
+    for sender in [json!({"name":"ops-lead"}), json!({"name":"ops lead","verified":true})] {
+        let params = json!({"_meta":{"acpmux":{"sender":sender}}});
+        assert_eq!(prompt_sender(&params).unwrap().name, UNVERIFIED_SENDER);
+    }
 }

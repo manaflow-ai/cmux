@@ -138,3 +138,24 @@ fn an_agents_oversized_send_is_still_refused() {
         Some(Reject::InvalidParts)
     );
 }
+
+#[test]
+fn a_large_agent_report_keeps_its_sender_and_never_becomes_a_user_instruction() {
+    let (mut store, conversation) = setup();
+    let key = "agent~basil~result~topic:orchard~n123";
+    let text = format!("[from Basil] {}", paste());
+    store.apply_op(&conversation, key, LOCAL_USER, &send(&text, key)).unwrap();
+    let message = last(&mut store, &conversation);
+    assert_eq!(message.client_msg_id, key);
+    let body = message
+        .parts
+        .iter()
+        .find_map(|p| match p {
+            Part::Text { text, .. } => Some(text),
+            _ => None,
+        })
+        .unwrap();
+    assert!(body.starts_with("[from Basil] "));
+    assert!(!body.contains("The user sent a long message"));
+    assert!(!body.contains("carry out the user's instructions"));
+}

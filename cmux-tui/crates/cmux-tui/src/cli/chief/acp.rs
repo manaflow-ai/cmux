@@ -251,7 +251,15 @@ const UNVERIFIED_SENDER: &str = "unverified";
 /// peer that passed it on is named beside the sender, not in its place. None
 /// for the person's prompt (no `sender`).
 fn prompt_sender(params: &Value) -> Option<AgentSender> {
-    let sender = params.pointer("/_meta/acpmux/sender")?;
+    let Some(sender) = params.pointer("/_meta/acpmux/sender") else {
+        // Older daemons omitted the sender on generated inbox notices.
+        // Keep direct user prompts compatible without promoting a
+        // delivery from the relay's inbox to the local owner.
+        if cmux_conversation::agent_sender::is_inbox_notice(&prompt_text(params.get("prompt"))) {
+            return AgentSender::new("acpmux", None, None);
+        }
+        return None;
+    };
     let field = |key: &str| sender.get(key).and_then(Value::as_str);
     let Some(name) = field("name") else {
         let unverified = AgentSender::new(UNVERIFIED_SENDER, field("class"), field("threadId"))?;
@@ -265,13 +273,27 @@ fn prompt_sender(params: &Value) -> Option<AgentSender> {
         };
         return Some(unverified.with_display(&shown, forwarder(sender)));
     };
+    // A label alone is not the authenticated session. Keep it on screen,
+    // but never route replies or delegated grants through an alias.
+    if sender.get("verified").and_then(Value::as_bool) != Some(true) {
+        let unverified = AgentSender::new(UNVERIFIED_SENDER, field("class"), field("threadId"))?;
+        let shown = format!("{} ({})", name.trim(), messages().unverified_sender);
+        return Some(unverified.with_display(&shown, forwarder(sender)));
+    }
     // Another Chief's turn: shown as that Chief (`[from chief:codex-chief]`),
     // the way local Chiefs name each other.
     let name = match sender_chief(params) {
         Some(_) => format!("chief:{}", handle(name)),
         None => name.to_owned(),
     };
-    let named = AgentSender::new(&name, field("class"), field("threadId"))?;
+    let named = AgentSender::new(&name, field("class"), field("threadId"))
+        .or_else(|| AgentSender::new(UNVERIFIED_SENDER, None, None))?;
+    // Normalizing or clipping a display name may turn it into the
+    // name of an unrelated trusted contact. Do not grant that identity.
+    if named.name != name {
+        let unverified = AgentSender::new(UNVERIFIED_SENDER, field("class"), field("threadId"))?;
+        return Some(unverified.with_display(&name, forwarder(sender)));
+    }
     Some(match forwarder(sender) {
         Some(by) => {
             let shown = named.name.clone();
@@ -334,6 +356,9 @@ const CHIEF_ENV: &str = "CMUX_CHIEF_PARTICIPANT";
 
 /// The Chief whose turn sent the prompt (acpmux `prompt_provenance::stamp_chief`).
 fn sender_chief(params: &Value) -> Option<String> {
+    if params.pointer("/_meta/acpmux/sender/verified").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
     let chief = params.pointer("/_meta/acpmux/sender/chief")?.as_str()?.trim();
     chief.starts_with("agent_").then(|| chief.to_owned())
 }

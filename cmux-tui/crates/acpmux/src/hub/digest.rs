@@ -333,7 +333,11 @@ impl Hub {
             let taken = std::mem::take(&mut *made.taken.lock().unwrap_or_else(|e| e.into_inner()));
             *digest.taken.lock().unwrap_or_else(|e| e.into_inner()) = taken;
         }
-        if inbox_digest::is_digest(head.provenance.as_ref()) {
+        // A relay posts the head's identity to another conversation.
+        // Never let the other senders inherit its name or authority.
+        if inbox_digest::is_digest(head.provenance.as_ref())
+            || session.read_meta(super::inbox::chief_relay)
+        {
             return Vec::new();
         }
         // A review box runs each agent message as its own prompt behind the review (`inbox.rs`).

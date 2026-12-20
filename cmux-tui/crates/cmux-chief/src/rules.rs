@@ -111,7 +111,16 @@ pub fn agent_sender_as(
     message: &Message,
     owner: &str,
 ) -> Option<cmux_conversation::agent_sender::AgentSender> {
-    let sender = cmux_conversation::agent_sender::of_client_msg_id(&message.client_msg_id)?;
+    use cmux_conversation::agent_sender::{self, AgentSender};
+    let sender = agent_sender::of_client_msg_id(&message.client_msg_id).or_else(|| {
+        let [Part::Text { text, .. }] = message.parts.as_slice() else {
+            return None;
+        };
+        if !agent_sender::legacy_inbox(&message.client_msg_id, text) {
+            return None;
+        }
+        AgentSender::new("acpmux", None, None)
+    })?;
     is_owner_author_as(summary, message, owner).then_some(sender)
 }
 

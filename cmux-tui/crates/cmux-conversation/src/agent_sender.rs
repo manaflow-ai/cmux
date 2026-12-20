@@ -137,6 +137,53 @@ impl AgentSender {
     }
 }
 
+/// The legacy ACP relay received this generated envelope without
+/// sender metadata. Match the complete framing, never a quoted header
+/// or the untrusted names in the body. This can only lower authority.
+pub fn is_inbox_notice(text: &str) -> bool {
+    const READ: &str = " Read one whole with inbox_read (its thread id), or at a shell: acpmux session inbox \"$ACPMUX_SESSION_ID\" --thread ID --mark-read";
+    const WHOLE: &str = " from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own.";
+    let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let Some((header, rest)) = text.split_once('\n') else {
+        return false;
+    };
+    if let Some(count) = header
+        .strip_prefix("[inbox] ")
+        .and_then(|s| s.strip_suffix(WHOLE))
+        .and_then(|s| s.strip_suffix(" new message").or_else(|| s.strip_suffix(" new messages")))
+    {
+        return digits(count)
+            && rest
+                .strip_prefix("\n--- From ")
+                .and_then(|s| s.lines().next())
+                .is_some_and(|line| line.contains(", thread ") && line.ends_with("):"));
+    }
+    let Some(count) = header
+        .strip_suffix(READ)
+        .unwrap_or(header)
+        .strip_prefix("[inbox] New messages from other agents in ")
+        .and_then(|s| s.strip_suffix(" thread.").or_else(|| s.strip_suffix(" threads.")))
+    else {
+        return false;
+    };
+    let Some(row) = rest.strip_prefix("- ").and_then(|s| s.lines().next()) else {
+        return false;
+    };
+    let row = row.strip_prefix("[blocker] ").unwrap_or(row);
+    digits(count)
+        && row.split_once(" new in ").is_some_and(|(n, what)| digits(n) && what.contains(" from "))
+        && (row.contains(" (thread ")
+            || rest.contains("\nReply with acpmux, not your harness's own messaging:"))
+}
+
+/// Older Home history already carries owner CLI ids for these
+/// envelopes. Keep their stable keys, but never restore owner rights.
+pub fn legacy_inbox(id: &str, text: &str) -> bool {
+    id.strip_prefix("cli-")
+        .is_some_and(|n| n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+        && is_inbox_notice(text)
+}
+
 /// The sender a message's `client_msg_id` names; None for an unmarked one
 /// (the owner's own words, read as before).
 pub fn of_client_msg_id(id: &str) -> Option<AgentSender> {

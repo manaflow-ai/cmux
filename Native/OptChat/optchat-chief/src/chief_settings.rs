@@ -243,7 +243,9 @@ impl ChiefSettings {
         }
         let name = name.trim();
         let short = name.rsplit('/').next().unwrap_or(name);
-        if short.is_empty() {
+        // These names are placeholders for unsigned or internal deliveries,
+        // including old CLI inbox rows. They identify no contact.
+        if matches!(short, "" | "acpmux" | "unverified") {
             return false;
         }
         let contact = self
@@ -454,6 +456,18 @@ mod trusted_agent_tests {
         assert!(!s.trusts_agent("lane-a"));
         assert!(!s.trusts_agent("coord-lane"));
         assert!(!s.trusts_agent(""));
+    }
+
+    #[test]
+    fn neither_relay_nor_fallback_can_be_a_trusted_contact() {
+        for who in ["acpmux", "unverified"] {
+            let s = ChiefSettings {
+                contact: Some(format!("mac/{who}")),
+                trusted_agents: vec![who.to_owned()],
+                ..ChiefSettings::default()
+            };
+            assert!(!s.trusts_agent(who));
+        }
     }
 
     #[test]
