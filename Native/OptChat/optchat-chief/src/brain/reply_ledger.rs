@@ -334,6 +334,18 @@ impl Brain {
             if a.due_ms.is_none_or(|d| d > now) {
                 continue;
             }
+            // The tapback is still in flight. Wait only for the
+            // affected message, without spending a retry on a lost ACK.
+            if !a.pending_reactions.is_empty()
+                && self.state.outbox.iter().any(|entry| {
+                    Some(&entry.conversation) == main.as_ref()
+                        && a.pending_reactions.contains(&entry.idempotency_key)
+                        && matches!(&entry.op, Op::ReactionAdd{message_id,..} if message_id==&a.id)
+                })
+            {
+                a.due_ms = Some(now + first.as_millis() as u64);
+                continue;
+            }
             if a.tries >= MAX_REPLY_TRIES {
                 failed.push(a.clone());
                 continue;

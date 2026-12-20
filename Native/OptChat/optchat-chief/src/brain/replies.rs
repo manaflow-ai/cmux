@@ -507,9 +507,8 @@ impl Brain {
                 .iter()
                 .any(|r| r.author == self.settings.membership.participant && r.kind == kind)
         {
-            if self.state.conversation.as_ref() == Some(&message.conversation) {
-                self.acknowledged(std::slice::from_ref(&message.id));
-            }
+            // A reaction from a previous turn cannot answer an edited
+            // question reopened with Retry Reply.
             return Ok(format!(
                 "outcome: noop. message {view_id} already has your {name}"
             ));
@@ -518,6 +517,11 @@ impl Brain {
             || format!("outcome: queued. waiting for confirmation of {name} on message {view_id}");
         if self.state.outbox.iter().any(|e| e.idempotency_key == key) {
             return Ok(queued());
+        }
+        if self.state.conversation.as_ref() == Some(&message.conversation)
+            && let Some(a) = self.state.awaiting.iter_mut().find(|a| a.id == message.id)
+        {
+            a.pending_reactions.push(key.clone());
         }
         self.state.outbox.push(op_entry(
             message.conversation.clone(),

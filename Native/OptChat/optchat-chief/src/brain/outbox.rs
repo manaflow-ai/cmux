@@ -102,7 +102,13 @@ impl Brain {
                     // once the owner accepts it (including on reconnect).
                     if let Op::ReactionAdd { message_id, .. } = &op {
                         self.reacted.insert(key.clone());
-                        if self.state.conversation.as_ref() == Some(&conversation) {
+                        if self.state.conversation.as_ref() == Some(&conversation)
+                            && self
+                                .state
+                                .awaiting
+                                .iter()
+                                .any(|a| a.id == *message_id && a.pending_reactions.contains(&key))
+                        {
                             self.acknowledged(std::slice::from_ref(message_id));
                         }
                     }
@@ -267,6 +273,13 @@ impl Brain {
                     self.drop_daemon();
                     return;
                 }
+            }
+            // A permanent refusal releases its watchdog. A retryable
+            // error returns above and keeps both the key and the entry.
+            if let Op::ReactionAdd { message_id, .. } = &op
+                && let Some(a) = self.state.awaiting.iter_mut().find(|a| a.id == *message_id)
+            {
+                a.pending_reactions.retain(|k| k != &key);
             }
             self.state.outbox.remove(at);
             self.save();

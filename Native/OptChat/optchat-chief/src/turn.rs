@@ -1301,6 +1301,7 @@ pub fn run_with_drafts(
     // as nearly every Chief turn ends with its own `stop` or `sleep`, almost
     // no session was kept (8 of ~1,400 turns, Nov 12-19): each turn started
     // a new Claude Code and wrote its whole input to the cache again.
+    forced_end |= fold.forced_end;
     let resumable = cancelled && interrupt.keeps_session() && !forced_end;
     // The owner's Stop (or a denial, an engine change) ends the session even
     // when the harness answered it `end_turn` (a turn that finished as the

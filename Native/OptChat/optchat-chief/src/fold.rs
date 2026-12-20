@@ -149,6 +149,9 @@ pub struct TurnFold {
     /// The `turn_result` that follows the last `turn_end` was read: it says
     /// whether another carried turn follows.
     result_after_end: bool,
+    /// The journal can retain a forced termination even when a
+    /// recovered prompt answer has lost its live metadata.
+    pub(crate) forced_end: bool,
     /// Inside a turn Claude Code ran on its own (acpmux `background_turn`
     /// started .. ended: a task notification, a scheduled wakeup, a hook)
     /// between two Chief turns of a kept session: its lines are not this
@@ -305,6 +308,8 @@ impl TurnFold {
             match event.kind.as_str() {
                 "turn_result" => {
                     self.result_after_end = true;
+                    self.forced_end |=
+                        event.msg.get("cancelForced").and_then(Value::as_bool) == Some(true);
                     if event.msg.get("carriedTo").is_some_and(|c| !c.is_null()) {
                         self.expect_carry = true;
                     }

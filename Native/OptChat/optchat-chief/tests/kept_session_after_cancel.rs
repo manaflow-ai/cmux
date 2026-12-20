@@ -298,6 +298,58 @@ fn a_disconnected_like_completes_only_after_the_same_op_is_accepted() {
 }
 
 #[test]
+fn a_tool_stop_already_reported_to_the_brain_still_yields_to_the_owners_stop() {
+    let mut h = harness(endless_first_turn());
+    running(&mut h, "thanks");
+    let line = logged(&h, "user", "thanks")[0];
+    let sp = spawner(&h);
+    run(&mut h, move || sp.react(line, "like")).unwrap();
+    let sp = spawner(&h);
+    run(&mut h, move || sp.stop_turn()).unwrap();
+    release_after_cancel(&mut h);
+    // Let the runner decide the run ended. The owner's Stop was ahead
+    // of this terminal update in the brain's serialized input queue.
+    loop {
+        let input = h.rx.recv_timeout(WAIT).unwrap();
+        if matches!(&input,Input::Run(u) if u.run.get("status").and_then(Value::as_str).is_some_and(|s|matches!(s,"done"|"cancelled")))
+        {
+            let (reply, answer) = std::sync::mpsc::channel();
+            h.brain.step(Input::Stop { reply });
+            assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+            h.brain.step(input);
+            break;
+        }
+        h.brain.step(input);
+    }
+    h.settle_posts();
+    assert_run_end(&h, "cancelled");
+}
+
+#[test]
+fn a_tool_stop_forced_in_the_journal_cannot_complete_a_recovered_run() {
+    let mut h = harness(endless_first_turn());
+    running(&mut h, "thanks");
+    let line = logged(&h, "user", "thanks")[0];
+    let sp = spawner(&h);
+    run(&mut h, move || sp.react(line, "like")).unwrap();
+    h.agents.inner.lock().unwrap().ignore_cancels = 1;
+    let sp = spawner(&h);
+    run(&mut h, move || sp.stop_turn()).unwrap();
+    h.agents.wait_cancels(1);
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"cancelled"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"status":"cancelled","stopReason":"cancelled","cancelForced":true}}),
+    ]);
+    h.agents.inner.lock().unwrap().answer = Some(
+        serde_json::json!({"stopReason":"cancelled","_meta":{"acpmux":{"duplicate":true,"status":"cancelled"}}}),
+    );
+    h.agents.hold(false);
+    h.settle_posts();
+    assert_run_end(&h, "cancelled");
+    assert!(h.brain.state().kept_session.is_none());
+}
+
+#[test]
 fn a_turn_the_chief_stops_itself_keeps_its_session_for_the_next_turn() {
     let mut h = harness(endless_first_turn());
     running(&mut h, "one");

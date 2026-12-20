@@ -2063,6 +2063,10 @@ pub struct Untold {
 /// (brain/reply_ledger.rs).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Awaiting {
+    /// Reactions offered for this particular obligation. Retry Reply
+    /// can open a new obligation for the same (possibly edited) row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_reactions: Vec<String>,
     /// This host registered the row after excluding relay and inbox traffic.
     /// Rows written before that distinction need a history lookup on upgrade.
     #[serde(default)]
