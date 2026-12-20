@@ -22,6 +22,52 @@ pub struct WhoArgs {
     /// Find the agent in a single tab by its id or cmux link.
     #[arg(long)]
     pub tab: Option<String>,
+    /// Only chats running this harness (exact name, case insensitive).
+    #[arg(long)]
+    pub harness: Option<String>,
+    /// Only chats whose model starts with this text (case insensitive).
+    #[arg(long)]
+    pub model: Option<String>,
+    /// Only chats with a failed turn, even if the agent is ready again.
+    #[arg(long)]
+    pub failed: bool,
+}
+
+impl WhoArgs {
+    /// Filter after matching tabs to sessions so that text and JSON use the same identities.
+    fn filter(&self, answer: &mut Value) -> Result<()> {
+        if self.harness.is_none() && self.model.is_none() && !self.failed {
+            return Ok(());
+        }
+        let Some(rows) = answer.get_mut("sessions").and_then(Value::as_array_mut) else {
+            return Ok(());
+        };
+        if (self.model.is_some() || self.failed)
+            && rows.iter().any(|r| field(r, "state") == Some("live"))
+            && !rows
+                .iter()
+                .any(|r| field(r, "status").is_some() || field(r, "lane_state").is_some())
+        {
+            bail!(
+                "The workspace roster has no turn details. Check the daemon version or use `cmux acp ls --json`."
+            );
+        }
+        let prefix = self.model.as_deref().map(str::to_ascii_lowercase);
+        rows.retain(|row| {
+            field(row, "session").is_some()
+                && self.harness.as_ref().is_none_or(|h| {
+                    field(row, "harness").is_some_and(|v| v.eq_ignore_ascii_case(h))
+                })
+                && prefix.as_deref().is_none_or(|p| {
+                    field(row, "model").is_some_and(|v| v.to_ascii_lowercase().starts_with(p))
+                })
+                && (!self.failed || field(row, "lane_state") == Some("failed"))
+        });
+        if rows.is_empty() && answer.get("message").is_none() {
+            answer["message"] = json!("No agents match these filters.");
+        }
+        Ok(())
+    }
 }
 
 const NO_WORKSPACE: &str =
@@ -237,16 +283,33 @@ pub(crate) fn text(answer: &Value) -> String {
         };
         let host = field(row, "host_name").or_else(|| field(row, "host")).unwrap_or("-");
         let value = |key| field(row, key).unwrap_or("-");
-        let line = [
-            name.as_str(),
-            value("harness"),
-            host,
-            value("state"),
-            value("title"),
-            value("agent_link"),
-            value("tab_link"),
-        ];
-        out.push_str(&line.map(|s| s.replace(char::is_control, " ")).join("  "));
+        let mut line = vec![name, value("harness").into()];
+        for (key, label) in [("model", "model"), ("lane_state", "turn"), ("failure", "failure")] {
+            if let Some(v) = field(row, key) {
+                line.push(format!("{label}={v}"));
+            }
+        }
+        if let Some(reset) = row
+            .get("resets_at")
+            .and_then(Value::as_i64)
+            .and_then(chrono::DateTime::from_timestamp_millis)
+        {
+            line.push(format!(
+                "resets_at={}",
+                reset.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            ));
+        }
+        if let Some(status) = field(row, "status") {
+            line.push(format!("agent={status}"));
+        }
+        line.extend(
+            [host, value("state"), value("title"), value("agent_link"), value("tab_link")]
+                .map(str::to_owned),
+        );
+        if let Some(session) = field(row, "session").filter(|_| field(row, "name").is_some()) {
+            line.push(format!("session={session}"));
+        }
+        out.push_str(&line.join("  ").replace(char::is_control, " "));
         out.push('\n');
     }
     if out.is_empty() {
@@ -259,7 +322,8 @@ pub(crate) fn text(answer: &Value) -> String {
 pub async fn run(args: WhoArgs, json_out: bool) -> Result<()> {
     let params = params_for_session(args.workspace.as_deref(), args.tab.as_deref(), "").await?;
     let client = crate::daemon::connect(true).await?;
-    let answer = client.request(method::MUX_WORKSPACE_ROSTER, params).await?;
+    let mut answer = client.request(method::MUX_WORKSPACE_ROSTER, params).await?;
+    args.filter(&mut answer)?;
     if json_out {
         crate::output::print_json(&answer);
     } else {
