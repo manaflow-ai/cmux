@@ -24,6 +24,13 @@ from unittest import mock
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
@@ -155,7 +162,7 @@ def workflow_inventory(directory: Path) -> dict[str, dict]:
     All consumers in this suite read these jobs; synthetic mutation cases
     construct their own dictionaries. A different checkout gets a fresh scan.
     """
-    return {path.name: yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
+    return {path.name: _safe_load_yaml(path.read_text(encoding="utf-8")).get("jobs") or {}
             for path in sorted(directory.glob("*.yml"))}
 
 
@@ -204,7 +211,7 @@ class WorkflowInventory(unittest.TestCase):
                 "reader": {"steps": [{"name": "judge", "run": "echo needs.test.result"}]},
             }}), encoding="utf-8")
             with mock.patch(__name__ + ".WORKFLOWS", root), \
-                    mock.patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+                    mock.patch(__name__ + "._safe_load_yaml", wraps=_safe_load_yaml) as parse:
                 self.assertEqual([(w, j) for w, j, _ in summary_jobs()],
                                  [("a.yml", "reader"), ("a.yml", "reusable"), ("b.yml", "reader")])
                 self.assertEqual([(w, j, s["name"]) for w, j, s in summary_steps()],

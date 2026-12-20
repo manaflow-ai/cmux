@@ -318,7 +318,6 @@
         "CmuxNextActions",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextPages",
         "CmuxNextSettings"
       ],
@@ -489,7 +488,6 @@
         "CmuxNextCompat",
         "CmuxNextControl",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextPages",
         "CmuxNextServer",
@@ -629,7 +627,6 @@
         "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/",
-        "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/",
         "Packages/macOS/CmuxNext/Tests/Fixtures/default-render/native.txt",
         "Packages/macOS/CmuxNext/app-ffi-pin.json",
         "Resources/bin/",
@@ -638,7 +635,6 @@
         "Resources/markdown-viewer/ondine.min.js",
         "Resources/sidebar-looks/",
         "Resources/theme-files/",
-        "cmux-tui/crates/cmux-layout-reducer/tests/data/shown_resize_corpus.txt",
         "cmux-tui/crates/cmux-signed-envelope/tests/fixtures/openssl_ml_dsa_87.json",
         "cmux-tui/crates/cmux-tui/src/cli/app.rs",
         "cmux-tui/spec/",
@@ -648,7 +644,6 @@
         "schemas/agent-pane/wake-state.json",
         "schemas/keybindings/keybinding-vectors.json",
         "schemas/layout-motion/vectors.json",
-        "schemas/pane-focus-neighbor/vectors.json",
         "schemas/sidebar-region-layout/vectors.json",
         "schemas/theme/chrome-layer-colors.json",
         "scripts/cmux-next/bundle-ghostty-resources.sh",
@@ -739,7 +734,6 @@
         "CmuxNextDaemon",
         "CmuxNextIcons",
         "CmuxNextLayout",
-        "CmuxNextRemote",
         "CmuxNextSettings",
         "CmuxNextSidebar",
         "CmuxNextTabs"
@@ -930,7 +924,6 @@
         "CmuxNextBridge",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextHomeModel",
         "CmuxNextPages",
@@ -948,12 +941,10 @@
         "CmuxNextChiefViews",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextPages",
         "CmuxNextSettings",
-        "CmuxNextTestSupport",
-        "CmuxNextWakeups"
+        "CmuxNextTestSupport"
       ],
       "packages": [],
       "reads": []
@@ -1082,7 +1073,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextCodeRouter",
       "targets": [
-        "CmuxNextCloud",
         "CmuxNextCompat"
       ],
       "packages": [
@@ -1223,7 +1213,6 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextWakeups"
       ],
@@ -1641,7 +1630,6 @@
       "targets": [
         "CmuxNextBrowserAutomation",
         "CmuxNextCompat",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextHistory",
         "CmuxNextPages",
@@ -1903,6 +1891,23 @@
         "CmuxNextWakeups"
       ],
       "packages": []
+    },
+    "CmuxNextLayoutTests": {
+      "kind": "test",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextLayoutTests",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextDesign",
+        "CmuxNextDesignTokens",
+        "CmuxNextLayout",
+        "CmuxNextTestSupport",
+        "CmuxNextWakeups"
+      ],
+      "packages": [],
+      "reads": [
+        "cmux-tui/crates/cmux-layout-reducer/tests/data/shown_resize_corpus.txt",
+        "schemas/pane-focus-neighbor/vectors.json"
+      ]
     },
     "CmuxNextLinkOrder": {
       "kind": "regular",
@@ -2196,8 +2201,7 @@
         "CCmuxAppFFI",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextMobile",
-        "CmuxNextSettings"
+        "CmuxNextMobile"
       ],
       "packages": []
     },
@@ -2303,7 +2307,6 @@
         "CmuxNextRemoteLayer",
         "CmuxNextScreenshots",
         "CmuxNextSettings",
-        "CmuxNextTabs",
         "CmuxNextWakeups"
       ],
       "packages": [
@@ -2345,7 +2348,6 @@
         "CmuxNextBrowser",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextRemoteLocalhost",
         "CmuxNextSettings",
         "CmuxNextWakeups"
@@ -2544,7 +2546,6 @@
         "CmuxNextDesign",
         "CmuxNextIcons",
         "CmuxNextPages",
-        "CmuxNextPalette",
         "CmuxNextResources",
         "CmuxNextSettings",
         "CmuxNextSignposts",
@@ -2564,6 +2565,7 @@
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
         "CmuxNextPages",
+        "CmuxNextPalette",
         "CmuxNextSettings",
         "CmuxNextSettingsWindow",
         "CmuxNextSidebar"
@@ -2578,7 +2580,6 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
-        "CmuxNextPalette",
         "CmuxNextSidebar",
         "CmuxNextWakeups"
       ],
@@ -2630,6 +2631,21 @@
       "packages": [
         "CmuxAgentBrands"
       ]
+    },
+    "CmuxNextTabsTests": {
+      "kind": "test",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextTabsTests",
+      "targets": [
+        "CmuxNextDesign",
+        "CmuxNextDesignTokens",
+        "CmuxNextIcons",
+        "CmuxNextResources",
+        "CmuxNextTabs",
+        "CmuxNextTestSupport",
+        "CmuxNextWakeupsTestSupport"
+      ],
+      "packages": [],
+      "reads": []
     },
     "CmuxNextTaskManagerPage": {
       "kind": "regular",
@@ -2793,6 +2809,27 @@
       "packages": [
         "CmuxEgress",
         "CmuxUpdater"
+      ]
+    },
+    "CmuxNextUpdaterTests": {
+      "kind": "test",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextUpdaterTests",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextDesign",
+        "CmuxNextPages",
+        "CmuxNextSettings",
+        "CmuxNextTestSupport",
+        "CmuxNextUpdater",
+        "CmuxNextWakeups",
+        "CmuxNextWakeupsTestSupport",
+        "CmuxNextWebUpdates"
+      ],
+      "packages": [
+        "CmuxUpdater"
+      ],
+      "reads": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/"
       ]
     },
     "CmuxNextVSCodeServer": {

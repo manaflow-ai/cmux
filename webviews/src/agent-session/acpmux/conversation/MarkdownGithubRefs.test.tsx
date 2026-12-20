@@ -1,7 +1,8 @@
 // A GitHub reference in a reply's prose is the pull request chip, whatever form names it (Leo
 // 2026-11-07, on "Relay deploy (subrouter-internal#54):": "should we auto-render this as a link?").
 // A code span, a code block, a link's label and a URL keep theirs as written.
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { observeText, resetGithubRefs } from "../../../githubRefsStore";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Markdown } from "./Markdown";
 import { createHelperLinkIndex, HelperLinksContext } from "./helperLinks";
@@ -61,4 +62,43 @@ test("known child helper hex prefixes take priority over GitHub commit auto-link
   expect(html).toContain('aria-label="Codebase Researcher"');
   expect(html).not.toContain("https://github.com/manaflow-ai/cmux/commit/af37618c");
   expect(html).toContain('href="https://github.com/manaflow-ai/cmux/commit/9a8b7c6d"');
+});
+
+afterEach(() => {
+  globalThis.localStorage?.clear();
+  resetGithubRefs();
+});
+
+test("bare #1/#2 stay plain text when there is no relevant GitHub target", () => {
+  // No repository at all.
+  expect(hrefs("Option #1 and #2")).toEqual([]);
+  // Same sentence after a PR ref: prose and huge magnitude drops do not carry over.
+  expect(hrefs("PR cmux#87149: Fix #1 and #2")).toEqual(["https://github.com/manaflow-ai/cmux/pull/87149"]);
+  expect(hrefs("cmux#87149, #1, #2")).toEqual(["https://github.com/manaflow-ai/cmux/pull/87149"]);
+  // Standalone Markdown with a folder repo: same-text larger PR blocks bare #1/#2 even on a cold store.
+  const sameText = [
+    ...renderToStaticMarkup(
+      <Markdown githubRepository="manaflow-ai/cmux">
+        {"Landed manaflow-ai/cmux#87149. Steps: #1 verify, #2 merge."}
+      </Markdown>,
+    ).matchAll(/<a\b[^>]*href="([^"]+)"/g),
+  ].map((match) => match[1]!);
+  expect(sameText).toEqual(["https://github.com/manaflow-ai/cmux/pull/87149"]);
+  // Standalone Markdown with allowBareFallback={false} (guessed mentionedRepository) never links bare #1/#2.
+  const guessed = [
+    ...renderToStaticMarkup(
+      <Markdown githubRepository="manaflow-ai/cmux" allowBareFallback={false}>
+        {"Plan: #1 refactor, #2 test at abc1234."}
+      </Markdown>,
+    ).matchAll(/<a\b[^>]*href="([^"]+)"/g),
+  ].map((match) => match[1]!);
+  expect(guessed).toEqual(["https://github.com/manaflow-ai/cmux/commit/abc1234"]);
+  // Standalone Markdown once the store knows the repo's PR scale blocks bare #1/#2, keeps #87150.
+  observeText("earlier", "Merged manaflow-ai/cmux#87149");
+  const warm = [
+    ...renderToStaticMarkup(
+      <Markdown githubRepository="manaflow-ai/cmux">{"Compare #1 and #2; #87150 is ready."}</Markdown>,
+    ).matchAll(/<a\b[^>]*href="([^"]+)"/g),
+  ].map((match) => match[1]!);
+  expect(warm).toEqual(["https://github.com/manaflow-ai/cmux/pull/87150"]);
 });

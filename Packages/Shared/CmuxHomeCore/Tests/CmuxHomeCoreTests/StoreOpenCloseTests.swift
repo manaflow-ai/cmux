@@ -19,6 +19,37 @@ import CmuxHomeCoreTestSupport
         return (store, source)
     }
 
+    @Test func anOldSenderReadDoesNotOwnTheNextOpenAndRetriesOnOwnerRecovery() async throws {
+        let (store, source) = await started()
+        defer { source.release(); store.stop() }
+        await store.open(id)
+        let summary = try #require(store.summary(id))
+        let first = try #require(store.mirror.windows[id]?.messages.first)
+        var legacy = Message(id: first.id, conversation: id, seq: first.seq,
+                             clientMessageID: IdempotencyKey("cli-1234567890abcdef1234567890abcdef"),
+                             author: first.author, parts: [.text("[from Basil] my notes")], createdAt: first.createdAt)
+        legacy.threadRoot = MessageID("older")
+        legacy.replyTo = PartRef(message: MessageID("older"))
+        store.mirror.apply(page: ConversationPage(conversation: summary, messages: [legacy]))
+        store.close(id)
+        source.gateHistory(tail: 1)
+        let firstRead = store.beginOpen(id)
+        await waitUntil { source.waiting == 1 }
+        store.close(id)
+        let secondRead = store.beginOpen(id)
+        await waitUntil { source.snapshots.count == 3 }
+        source.release()
+        await firstRead.value
+        await secondRead.value
+        #expect(source.snapshots == [id, id, id])
+        #expect(!store.transcript(for: id).isEmpty)
+        await waitUntil { store.evidenceReads[id] == nil }
+        let before = source.historyReads
+        store.handle(.ownerRecovered)
+        await waitUntil { source.historyReads > before }
+        store.close(id)
+    }
+
     @Test func aTranscriptClosedDuringItsFirstPageStaysClosed() async {
         let (store, source) = await started()
         source.hold()

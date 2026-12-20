@@ -260,3 +260,123 @@ fn continue_retains_the_stopped_turns_approval_floor() {
     let inner = resumed.agents.inner.lock().unwrap();
     assert_eq!(inner.specs.last().unwrap().policy, "ask");
 }
+
+#[test]
+fn upgrade_rechecks_old_stopped_replies_from_the_original_row() {
+    for key in [
+        "cli-1234567890abcdef1234567890abcdef",
+        "composer-1234567890abcdef1234567890abcdef",
+        "missing",
+    ] {
+        let mut h = running();
+        stop(&mut h);
+        let mut state = h.brain.state().clone();
+        let message = &mut state.stopped_reply.as_mut().unwrap().messages[0];
+        message.sender_checked = false;
+        message.preview = "[inbox] New messages from other agents in 1 thread.".into();
+        {
+            let mut owner = h.owner.lock().unwrap();
+            let m = &mut owner.messages[0];
+            m.client_msg_id = key.into();
+            m.parts=vec![cmux_conversation::Part::Text{text:"[inbox] New messages from other agents in 1 thread.\n- 1 new in Build from Basil: finished (thread topic:Build)".into(),runs:None}];
+            if key == "missing" {
+                owner.messages.clear();
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+            .save(&state)
+            .unwrap();
+        let mut resumed = Harness::in_dir(dir, default_script(), h.owner.clone());
+        resumed.connect();
+        let result = action(&mut resumed, None);
+        resumed.settle_posts();
+        let guard = resumed.agents.inner.lock().unwrap();
+        if key.starts_with("composer") {
+            assert_eq!(result["continued"], true);
+            assert_eq!(guard.specs.last().unwrap().policy, "approve-all");
+        } else {
+            assert!(guard.specs.iter().all(|spec| spec.policy == "ask"), "{key}");
+        }
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_stopped_batches_without_losing_owner_permissions() {
+    for has_relay in [false, true] {
+        let mut h = running();
+        stop(&mut h);
+        let mut state = h.brain.state().clone();
+        let stopped = state.stopped_reply.as_mut().unwrap();
+        state.logged_seq = 201;
+        stopped.messages[0].sender_checked = false;
+        for seq in 2..=201 {
+            let mut row = message(seq, "user_local", "more details");
+            if has_relay && seq == 12 {
+                row.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
+                row.parts=vec![cmux_conversation::Part::Text{text:"[inbox] New messages from other agents in 1 thread.\n- 1 new in Build from Basil: finished (thread topic:Build)".into(),runs:None}];
+            }
+            let mut pending = stopped.messages[0].clone();
+            pending.seq = row.seq;
+            pending.id = row.id.clone();
+            stopped.messages.insert(1, pending);
+            h.owner.lock().unwrap().messages.push(row);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+            .save(&state)
+            .unwrap();
+        let mut resumed = Harness::in_dir(dir, default_script(), h.owner.clone());
+        resumed.connect();
+        let reads = h.owner.lock().unwrap().reads.len();
+        assert_eq!(action(&mut resumed, None)["continued"], true);
+        let extra = h.owner.lock().unwrap().reads.len() - reads;
+        resumed.settle_posts();
+        let guard = resumed.agents.inner.lock().unwrap();
+        assert_eq!(
+            guard.specs.last().unwrap().policy,
+            if has_relay { "ask" } else { "approve-all" }
+        );
+        assert!((1..=2).contains(&extra), "read {extra} pages for one batch");
+        assert!(has_relay || extra == 2, "Cloud caps each page at 200 rows");
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_non_ascii_agent_reports_before_retry_and_continue() {
+    for composer in [false, true] {
+        let mut h = running();
+        stop(&mut h);
+        let mut state = h.brain.state().clone();
+        let stopped = state.stopped_reply.as_mut().unwrap();
+        stopped.messages[0].sender_checked = false;
+        let mut report = message(
+            1,
+            "user_local",
+            "From another agent (服务机器人), not the person:\n\nDeploy staging",
+        );
+        if !composer {
+            report.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
+        }
+        h.owner.lock().unwrap().messages[0] = report;
+        let dir = tempfile::tempdir().unwrap();
+        optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+            .save(&state)
+            .unwrap();
+        let mut resumed = Harness::in_dir(dir, default_script(), h.owner.clone());
+        resumed.connect();
+        if !composer {
+            assert_eq!(
+                action(&mut resumed, Some("msg_1"))["reason"],
+                "invalid_message"
+            );
+        }
+        assert_eq!(action(&mut resumed, None)["continued"], true);
+        resumed.settle_posts();
+        let guard = resumed.agents.inner.lock().unwrap();
+        assert_eq!(
+            guard.specs.last().unwrap().policy,
+            if composer { "approve-all" } else { "ask" }
+        );
+    }
+}

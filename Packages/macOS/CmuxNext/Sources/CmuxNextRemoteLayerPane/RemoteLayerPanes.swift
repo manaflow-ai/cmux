@@ -1,5 +1,4 @@
 public import AppKit
-public import CmuxNextTabs
 import Foundation
 
 /// Every any-content pane of the app, by tab key: their sessions, the helpers tabs about to open will show, and the
@@ -37,7 +36,7 @@ public final class RemoteLayerPanes {
     public let embedded: RemoteLayerEmbeddedApp
     /// Each tab's helper icon and the app it is of, read off the main thread once its app is known (one image per tab:
     /// the strip compares icons by identity).
-    private(set) var icons: [String: (app: String, image: TabImage)] = [:]
+    private(set) var icons: [String: (app: String, image: CGImage)] = [:]
 
     public init(approvals: RemoteLayerHelperApprovals = RemoteLayerHelperApprovals(storage: .memory()), ownCode: RemoteLayerOwnCode = .none) {
         self.approvals = approvals
@@ -82,7 +81,7 @@ public final class RemoteLayerPanes {
     func firstStartOnce(of key: String) -> RemoteLayerHelperSigner? { pending[key]?.once }
 
     /// The icon of tab `key`'s helper: the app's own; nil for a bare executable or before it is read.
-    public func icon(for key: String) -> TabImage? { icons[key]?.image }
+    public func icon(for key: String) -> CGImage? { icons[key]?.image }
 
     /// Before its helper runs, a tab that starts an app shows that app's icon.
     private func readIcon(_ key: String, source: RemoteLayerHelperSource?) {
@@ -98,7 +97,7 @@ public final class RemoteLayerPanes {
         Task { [weak self] in
             let image = await RemoteLayerHelperLook.read(path: app).tabImage
             guard let self, let image, sessions[key] != nil || pending[key] != nil, icons[key]?.app != app else { return }
-            icons[key] = (app, TabImage(image))
+            icons[key] = (app, image)
             onTabChange?(key)
         }
     }

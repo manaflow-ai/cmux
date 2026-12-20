@@ -21,9 +21,11 @@ says nothing. `--list` prints every match; `--update-baseline` rewrites the coun
 """
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -108,6 +110,20 @@ def matches(root: Path, rel: str) -> list[tuple[int, str, str]]:
     return found
 
 
+_DEV_BUILD_ROOT: Path | None = None
+
+
+def _scan_dev_build_chunk(rels: list[str]) -> list[tuple[str, list[tuple[int, str, str]]]]:
+    root = _DEV_BUILD_ROOT
+    assert root is not None
+    out: list[tuple[str, list[tuple[int, str, str]]]] = []
+    for rel in rels:
+        hits = matches(root, rel)
+        if hits:
+            out.append((rel, hits))
+    return out
+
+
 def read_baseline(path: Path) -> dict[str, tuple[int, str]]:
     rows: dict[str, tuple[int, str]] = {}
     if not path.is_file():
@@ -135,7 +151,32 @@ def main(argv: list[str]) -> int:
     if "--baseline" not in argv and (root / "scripts/cmux-next" / BASELINE.name).is_file():
         baseline = root / "scripts/cmux-next" / BASELINE.name  # the tree's own (each side of the gate)
     rows = read_baseline(baseline)
-    found = {rel: hits for rel in files(root) if (hits := matches(root, rel))}
+    all_files = files(root)
+    workers = min(os.cpu_count() or 1, 8)
+    global _DEV_BUILD_ROOT
+    _DEV_BUILD_ROOT = root
+    try:
+        if (
+            len(all_files) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_dev_build_chunk", None) is _scan_dev_build_chunk
+        ):
+            chunk_size = max(64, (len(all_files) + workers * 4 - 1) // (workers * 4))
+            chunks = [all_files[i:i + chunk_size] for i in range(0, len(all_files), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_dev_build_chunk, chunks)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                parts = [_scan_dev_build_chunk(all_files)]
+        else:
+            parts = [_scan_dev_build_chunk(all_files)]
+    finally:
+        _DEV_BUILD_ROOT = None
+    found = {rel: hits for part in parts for rel, hits in part}
     if "--list" in flags:
         for rel, hits in found.items():
             for number, finding, line in hits:
