@@ -1707,9 +1707,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let position = chrome.swiping ? CGFloat(index) - chrome.swipeOffset / max(1, size.width) : nil
         let pages = StripLivePages.indices(count: entries.count, active: index, position: position, target: stripTapTarget,
                                            sides: neighbourSides)
-        let live = pages.compactMap { i -> TabsKitTab? in
+        var live = pages.compactMap { i -> TabsKitTab? in
             if case .tab(let tab) = entries[i] { tab } else { nil }
         }
+        // Quick swipes that caught each other's landings run through the row faster than a live
+        // page builds (a terminal's views, a chat's transcript: up to 130 ms a page on the main
+        // thread, 2026-12-19): only the pages already live stay live, the others slide by as their
+        // cards (`stripNeighbors`), and the tab it lands on is built at rest.
+        if let frozen = paging.frozenPages { live = live.filter { frozen.contains($0.viewID) } }
         return live.contains { $0.id == active.id } ? live : [active] + live
     }
 
@@ -1838,6 +1843,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             guard stripTapTarget == index, paging.settleGeneration == generation else { return }
             stripTapTarget = nil
             paging.settle = nil
+            paging.frozenPages = nil
             switch entries[index] {
             case .tab(let tab):
                 StripProbe.note { log, now in
@@ -1881,6 +1887,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
     private func endStripSwipe() {
         paging.settle = nil
+        paging.frozenPages = nil
         paging.endCatch()
         var t = Transaction()
         t.disablesAnimations = true
@@ -1897,10 +1904,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let entries = stripEntries
         let active = stripActiveIndex
         let position = CGFloat(active) - chrome.swipeOffset / max(1, size.width)
+        let liveIDs = Set(livePageTabs.map(\.viewID))
         let pages = Set([Int(position.rounded(.down)), Int(position.rounded(.up))] + (stripTapTarget.map { [$0] } ?? []))
             // Live pages (`livePageTabs`) draw themselves; with the menu the page never heads to New Tab.
             .filter { entries.indices.contains($0) && $0 != stripActiveIndex
-                && !(livePagesOn && !entries[$0].isNewTab)
+                && !(livePagesOn && !entries[$0].isNewTab && liveIDs.contains(entries[$0].viewID))
                 && !((newTabIsPage || source.newTabOptions.isEmpty) && entries[$0].isNewTab) }
             .sorted()
         ZStack(alignment: .topLeading) {
@@ -2118,6 +2126,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         paging.catchTranslation = dx
         paging.heading = settle.target
         paging.catches += 1
+        if paging.frozenPages == nil { paging.frozenPages = Set(livePageTabs.map(\.viewID)) }
         pagingLog.debug("caught at \(Int(caught)) heading \(settle.target)")
         StripProbe.note { log, _ in log.swipeBegan() }
         var t = Transaction()
@@ -2364,6 +2373,9 @@ final class ContentPagingBox {
     var catchBase: CGFloat?
     var catchTranslation: CGFloat = 0
     var heading: Int?
+    /// The live pages when the first landing was caught: a burst of quick swipes mounts no other
+    /// page until it lands (`livePageTabs`).
+    var frozenPages: Set<String>?
     /// How many landings were caught in the burst of swipes (its frame summary says so).
     var catches = 0
     #if DEBUG
