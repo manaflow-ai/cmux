@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "90e9d2639bff46393e8e2ce482f98068ed4487a932290509b25b8363356451a2";
+inline constexpr std::string_view kProtocolIrSha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -620,6 +620,7 @@ struct SetTerminalKeepRequest;
 struct SetTerminalTailPinRequest;
 struct SetViewportPaneWidthRequest;
 struct SetWindowTitleRequest;
+struct SetWorkspaceLabelRequest;
 struct SetWorkspaceMetadataRequest;
 struct ShellReadRequest;
 struct ShellRunRequest;
@@ -6207,6 +6208,13 @@ struct SetWindowTitleRequest {
     friend bool operator==(const SetWindowTitleRequest&, const SetWindowTitleRequest&) = default;
 };
 
+struct SetWorkspaceLabelRequest {
+    Field<std::string> key{};
+    Field<std::string> label{};
+    Field<Id> workspace{};
+    friend bool operator==(const SetWorkspaceLabelRequest&, const SetWorkspaceLabelRequest&) = default;
+};
+
 struct SetWorkspaceMetadataRequest {
     Field<std::string> color{};
     Field<std::string> expected_generation{};
@@ -6840,6 +6848,7 @@ struct Workspace {
     std::optional<bool> keep_awake{};
     std::optional<std::string> key{};
     std::optional<WorkspaceKind> kind{};
+    Field<std::string> label{};
     std::optional<bool> marked_unread{};
     std::string name{};
     std::optional<std::string> name_revision{};
@@ -10849,6 +10858,12 @@ template <>
 struct Codec<SetWindowTitleRequest> {
     static Result<Json> encode(const SetWindowTitleRequest& value);
     static Result<SetWindowTitleRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<SetWorkspaceLabelRequest> {
+    static Result<Json> encode(const SetWorkspaceLabelRequest& value);
+    static Result<SetWorkspaceLabelRequest> decode(const Json& value);
 };
 
 template <>

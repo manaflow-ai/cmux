@@ -13,17 +13,23 @@ import { NeedsYouLabel } from "../needsYou/NeedsYouMark";
 import { useT, type StringKey } from "../i18n";
 import { askTagText } from "../question/askTag";
 import { ArrowRight } from "./icons";
+import { WaitSpinner } from "./WaitSpinner";
 import { focusRoute } from "../../../ui/focusRoute";
 import { Button } from "../../../ui/Button";
 import { inlineText } from "../question/inlineText";
 import { CardDismiss } from "../question/CardDismiss";
 import { copyTextResult } from "./clipboard";
 import {
+  customizeRunState,
+  dispatchCustomizeRun,
+  executeCustomizeRun,
   hasCustomizeRunner,
   idleRun,
-  runCustomize,
   runReducer,
+  sameCustomizeRun,
+  subscribeCustomizeRun,
   type CustomizeRun,
+  type RunEvent,
   shareLine,
   shareTarget,
 } from "./customizeRun";
@@ -136,8 +142,20 @@ export const NextStepCard = memo(function NextStepCard({
   const update = (state: AnswerState) => (answerKey ? setAnswerState(answerKey, state) : setOwn(state));
   const primary = useRef<HTMLButtonElement>(null);
   // A typed answer (`{label, run}`, customizeRun.ts) runs `cmux customize`: Try it on, then Keep
-  // or Revert. The card's own state: the run is the person's click here, not a reply.
-  const [run, dispatchRun] = useReducer(runReducer, idleRun);
+  // or Revert. Keyed cards share state across copies and preserve settled/tried state across the
+  // webview reload that `try pr:N` / `revert` triggers.
+  const [ownRun, dispatchOwnRun] = useReducer(runReducer, idleRun);
+  const subscribeRun = useCallback(
+    (listener: () => void) => (answerKey ? subscribeCustomizeRun(listener, answerKey) : () => {}),
+    [answerKey],
+  );
+  const sharedRun = useSyncExternalStore(
+    subscribeRun,
+    () => (answerKey ? customizeRunState(answerKey) : ownRun),
+    () => ownRun,
+  );
+  const run = answerKey ? sharedRun : ownRun;
+  const dispatchRun = (event: RunEvent) => (answerKey ? dispatchCustomizeRun(answerKey, event) : dispatchOwnRun(event));
   // Share copies the one-line install of what was tried on; the card says whether it copied, the
   // line, and the daemon's words (where a profile's setup repo is, or why there is no line).
   const [shared, setShared] = useState<{
@@ -243,12 +261,11 @@ export const NextStepCard = memo(function NextStepCard({
   };
   const customize = (action: CustomizeRun) => {
     if (run.phase === "running") return;
-    dispatchRun({ type: "start" });
-    void runCustomize(action).then((result) => dispatchRun({ type: "done", run: action, ok: result.ok }));
+    void executeCustomizeRun(action, dispatchRun);
   };
   // After a try-on the card offers Keep and Revert, and Go first when a PR was tried (it marks the
-  // PR merge-ready at the head seen); once one ran, the typed answers are done.
-  const tried = run.phase === "tried";
+  // PR merge-ready at the head seen); keep those rows visible while Keep/Revert/Go is running.
+  const tried = run.phase === "tried" || (run.phase === "running" && run.back === "tried");
   const done = run.phase === "kept" || run.phase === "reverted" || run.phase === "went";
   // Save is Keep: a kept try-on stays in the person's library (RFD 0150). Share copies the line
   // (code as it is; a profile as the setup repo the daemon writes; a folder as its pushed branch)
@@ -307,11 +324,25 @@ export const NextStepCard = memo(function NextStepCard({
         </button>
       )}
       {(done || run.phase === "running" || run.failed) && (
-        <output className="acpmux-next-step__detail">
+        <output
+          className={
+            run.phase === "running" ? "acpmux-next-step__detail acpmux-next-step__status" : "acpmux-next-step__detail"
+          }
+          aria-busy={run.phase === "running" || undefined}
+        >
+          {run.phase === "running" && <WaitSpinner size={12} loading />}
           {run.phase === "running"
-            ? t("liveCustomize.running")
+            ? t(
+                run.running?.customize === "keep"
+                  ? "liveCustomize.keeping"
+                  : run.running?.customize === "revert"
+                    ? "liveCustomize.reverting"
+                    : run.running?.customize === "go"
+                      ? "liveCustomize.going"
+                      : "liveCustomize.running",
+              )
             : run.failed
-              ? t("liveCustomize.failed")
+              ? t(run.failure ?? "liveCustomize.failed")
               : t(
                   run.phase === "kept"
                     ? "liveCustomize.kept"
@@ -322,7 +353,15 @@ export const NextStepCard = memo(function NextStepCard({
         </output>
       )}
       {shared && (
-        <output className="acpmux-next-step__detail">
+        <output
+          className={
+            shared.state === "sharing"
+              ? "acpmux-next-step__detail acpmux-next-step__status"
+              : "acpmux-next-step__detail"
+          }
+          aria-busy={shared.state === "sharing" || undefined}
+        >
+          {shared.state === "sharing" && <WaitSpinner size={12} loading />}
           {t(
             shared.state === "sharing"
               ? "liveCustomize.sharing"
@@ -340,12 +379,15 @@ export const NextStepCard = memo(function NextStepCard({
         <div className="acpmux-next-step__answers">
           {shownOptions.map((option, index) => {
             const rowPrimary = index === 0 && !otherSelected;
+            const rowRunning = run.phase === "running" && sameCustomizeRun(option.run, run.running);
             return (
               <button
                 key={option.label}
                 ref={index === 0 ? primary : undefined}
                 type="button"
                 className={rowPrimary ? "acpmux-next-step__answer is-primary" : "acpmux-next-step__answer"}
+                data-running={rowRunning || undefined}
+                aria-busy={rowRunning || undefined}
                 aria-keyshortcuts={answerKeys(index, rowPrimary && registerKey !== undefined)}
                 disabled={sending !== undefined || run.phase === "running"}
                 onClick={() => click(option)}

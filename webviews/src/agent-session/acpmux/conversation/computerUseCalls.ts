@@ -36,8 +36,16 @@ export function isComputerUseCall(call: McpCall, tool: Tool): boolean {
   if (COMPUTER_USE_SERVER.test(call.server) || COMPUTER_USE_TOOL.test(call.tool)) return true;
   if (!isCmuxExec(call)) return false;
   const view = execView(tool, call.args);
-  if (view.scriptCalls.some((name) => COMPUTER_USE_TOOL.test(name))) return true;
-  return view.answer?.callLog.some((entry) => COMPUTER_USE_TOOL.test(entry.name)) ?? false;
+  for (let i = 0; i < view.scriptCalls.length; i += 1) {
+    if (COMPUTER_USE_TOOL.test(view.scriptCalls[i]!)) return true;
+  }
+  const log = view.answer?.callLog;
+  if (log) {
+    for (let i = 0; i < log.length; i += 1) {
+      if (COMPUTER_USE_TOOL.test(log[i]!.name)) return true;
+    }
+  }
+  return false;
 }
 
 /// Strips the `cu_` / `cua_` prefix and formats the action name in plain words (`cu_get_ui_tree` -> `get UI tree`).
@@ -59,42 +67,53 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+const SCRIPT_TARGET_RE = /\b(?:window_id|app|app_name)\s*:\s*(["'`])([^"'`\n\\]{1,80})\1/g;
+
 function cleanTarget(value: unknown, names: McpNames): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  if (!trimmed || trimmed.length > 80 || trimmed.includes("${") || /[\r\n]/.test(trimmed)) return undefined;
+  if (!trimmed || trimmed.length > 80 || trimmed.includes("${") || trimmed.includes("\n") || trimmed.includes("\r"))
+    return undefined;
   const resolved = names.get(trimmed) ?? trimmed;
   return OPAQUE_TARGET.test(resolved) ? undefined : resolved;
 }
 
 function argTarget(args: unknown, names: McpNames): string | undefined {
   if (!isRecord(args)) return undefined;
-  for (const key of TARGET_KEYS) {
-    const target = cleanTarget(args[key], names);
+  for (let i = 0; i < TARGET_KEYS.length; i += 1) {
+    const target = cleanTarget(args[TARGET_KEYS[i]!], names);
     if (target) return target;
   }
   return undefined;
 }
 
 function scriptTarget(source: string | undefined, names: McpNames): string | undefined {
-  if (!source) return undefined;
-  const found = new Set<string>();
-  for (const match of source.matchAll(/\b(?:window_id|app|app_name)\s*:\s*(["'`])([^"'`\n\\]{1,80})\1/g)) {
+  if (!source || (!source.includes("window_id") && !source.includes("app"))) return undefined;
+  let only: string | undefined;
+  SCRIPT_TARGET_RE.lastIndex = 0;
+  for (let match = SCRIPT_TARGET_RE.exec(source); match !== null; match = SCRIPT_TARGET_RE.exec(source)) {
     const target = cleanTarget(match[2], names);
-    if (target) found.add(target);
+    if (!target) continue;
+    if (only === undefined) only = target;
+    else if (only !== target) return undefined;
   }
-  return found.size === 1 ? [...found][0] : undefined;
+  return only;
 }
 
 type Step = { action: string; count: number };
 
 function pickMainStep(steps: readonly Step[]): { main: Step; others: number } | undefined {
   if (!steps.length) return undefined;
-  const acting = steps.filter((step) => ACTING_ACTIONS.has(step.action));
-  const pool = acting.length ? acting : steps;
-  let main = pool[0]!;
-  for (const step of pool) if (step.count > main.count) main = step;
-  return { main, others: steps.length - 1 };
+  let bestActing: Step | undefined;
+  let bestAny = steps[0]!;
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]!;
+    if (step.count > bestAny.count) bestAny = step;
+    if (ACTING_ACTIONS.has(step.action)) {
+      if (!bestActing || step.count > bestActing.count) bestActing = step;
+    }
+  }
+  return { main: bestActing ?? bestAny, others: steps.length - 1 };
 }
 
 function formatLine(

@@ -42,8 +42,15 @@ export function useSidewaysRef<T extends HTMLElement>() {
 }
 
 /// The number of lines in `text` (a final newline ends the last line rather than starting one).
-export const lineCount = (text: string | undefined) =>
-  text ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0;
+export function lineCount(text: string | undefined): number {
+  if (!text) return 0;
+  const end = text.charCodeAt(text.length - 1) === 10 ? text.length - 1 : text.length;
+  let count = 1;
+  for (let at = text.indexOf("\n"); at >= 0 && at < end; at = text.indexOf("\n", at + 1)) {
+    count += 1;
+  }
+  return count;
+}
 
 /// A running output can receive thousands of chunks. Keep the visible tail bounded and retain
 /// finished chunks by identity so an appended line re-renders only the last chunk. Copy and Find

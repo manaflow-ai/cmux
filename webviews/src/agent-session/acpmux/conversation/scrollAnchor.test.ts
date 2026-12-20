@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { layoutConversation, type AcpmuxRow } from "../model";
-import { preserveScrollAnchorTop, scrollAnchorBase, settleFollowBottom } from "./scrollAnchor";
+import { clampAnchorTop, preserveScrollAnchorTop, scrollAnchorBase, settleFollowBottom } from "./scrollAnchor";
 
 test("keeps a pending wheel's movement without reusing a browser resize adjustment", () => {
   expect(scrollAnchorBase(240, 320, true)).toBe(240);
@@ -137,4 +137,16 @@ test("rows inserted right after the row in view keep it the anchor", () => {
   const oldTop = oldLayout.tops[1]! + 5;
   const next = preserveScrollAnchorTop({ oldLayout, newLayout, oldRows, newRows, liveTop: oldTop, anchorTop: oldTop });
   expect(next).toBe(newLayout.tops[1]! + 5);
+});
+
+test("clampAnchorTop keeps anchored writes out of the blank olderReserve spacer", () => {
+  // Collapse near rows[0] computed nextTop = 3100 while olderReserve = 4000: clamp to 4000.
+  expect(clampAnchorTop({ top: 3100, olderReserve: 4000, totalHeight: 10_000, viewHeight: 600 })).toBe(4000);
+  // Normal scroll below olderReserve stays untouched.
+  expect(clampAnchorTop({ top: 5200, olderReserve: 4000, totalHeight: 10_000, viewHeight: 600 })).toBe(5200);
+  // Short page where olderReserve exceeds maxScroll clamps to maxScroll, never past the end.
+  expect(clampAnchorTop({ top: 3100, olderReserve: 4000, totalHeight: 4200, viewHeight: 600 })).toBe(3600);
+  // With no active olderReserve, negative results clamp to 0 and positive offsets pass through.
+  expect(clampAnchorTop({ top: -120, olderReserve: 0, totalHeight: 2000, viewHeight: 600 })).toBe(0);
+  expect(clampAnchorTop({ top: 120, olderReserve: 0, totalHeight: 2000, viewHeight: 600 })).toBe(120);
 });

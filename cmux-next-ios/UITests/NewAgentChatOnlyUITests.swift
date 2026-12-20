@@ -5,9 +5,10 @@ import XCTest
 /// Agent Chat With…' on the iOS app, as it is redundant (New Agent alone suffices)"). Another agent
 /// or model is the chat's own composer picker, before or after its first message.
 ///
-/// The tab grid's (+) and the grid's More › New listed it under New Agent Chat; they list New Agent
-/// Chat alone now. The Workspaces list's New Workspace panel never listed it, and is checked so it
-/// never does. Each menu's frame is kept as an attachment.
+/// The tab grid's (+) and the grid's More › New listed it under New Agent Chat; (+) lists New Agent
+/// Chat alone now, and More has no New at all (`GridMoreNoNewUITests`). The Workspaces list's New
+/// Workspace panel never listed it, and is checked so it never does. Each menu's frame is kept as an
+/// attachment.
 ///
 ///     ios-live test --ref SHA --arg ui=NewAgentChatOnlyUITests
 final class NewAgentChatOnlyUITests: XCTestCase {
@@ -64,26 +65,6 @@ final class NewAgentChatOnlyUITests: XCTestCase {
         pause(1.2)
         shot(app, "plus-menu")
         XCTAssertFalse(retired(app).exists, "(+) lists no New Agent Chat With…\n\(app.debugDescription)")
-    }
-
-    /// The grid's More › New (the (+) options as a submenu): the same.
-    @MainActor
-    func testGridMoreNewListsNewAgentChatAlone() {
-        let app = launch()
-        defer { app.terminate() }
-        openGrid(app)
-        app.buttons["tabs.overview.more"].tap()
-        XCTAssertTrue(app.buttons["Close All Tabs"].firstMatch.waitForExistence(timeout: 5), "More's menu\n\(app.debugDescription)")
-        pause(1.0)
-        let byID = app.buttons["tabs.menu.workspace.newTab"].firstMatch
-        let new = byID.exists ? byID : app.buttons.matching(NSPredicate(format: "label IN %@ AND identifier != 'tabs.overview.new'",
-                                                                          argumentArray: [["New", "New Tab"]])).firstMatch
-        XCTAssertTrue(new.exists, "More › New\n\(app.debugDescription)")
-        new.tap()
-        XCTAssertTrue(newAgentChat(app).waitForExistence(timeout: 5), "More › New lists New Agent Chat\n\(app.debugDescription)")
-        pause(1.2)
-        shot(app, "more-new-submenu")
-        XCTAssertFalse(retired(app).exists, "More › New lists no New Agent Chat With…\n\(app.debugDescription)")
     }
 
     /// The Workspaces list's New Workspace panel: New Agent Chat, and no "New Agent Chat With…".

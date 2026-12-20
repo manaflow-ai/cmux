@@ -392,6 +392,8 @@ python3 scripts/cmux-next/check-single-host-fallbacks.py --new-since "$base"
 [step.compile-preflight-rules]
 job = "linux"
 timeout = 60
+# reads_diff = false: it runs test_ci_compile_preflight.py on the tree and throwaway git fixtures, never the diff (shadow key only).
+reads_diff = false
 title = "Compile preflight rules"
 about = "the compile preflight runs on every tier, skips only heads no web bundle reads, and names the bundler's errors"
 inputs = [
@@ -848,6 +850,8 @@ job = "linux"
 # post-merge batch, the very gap this step closes; at 5 s it costs nothing on the pull request.
 pr_scope = false
 timeout = 120
+# reads_diff = false: it scans tracked workflows and scripts in the tree for sudo calls, never the diff (shadow key only).
+reads_diff = false
 title = "No new sudo on jobs that can reach an owned Mac"
 about = "a job that can land on an owned mini, and every script it runs, adds no sudo call beyond the counted, explained ones in tests/test_ci_owned_mac_jobs_no_sudo.py"
 inputs = [
@@ -1318,6 +1322,8 @@ bun test tests/vm-image-manifest.test.ts tests/vm-image-cmux-vm-lock.test.ts
 job = "linux"
 land_gate = true
 timeout = 900
+# reads_diff = false: it checks workflows, ci/steps.toml, and ci/run on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "The step table's rules on the landing head (test_ci_step_table.py)"
 about = "the workflows, ci/steps.toml and ci/run still agree once the pull request is merged with its base"
 inputs = [
@@ -2095,7 +2101,6 @@ exit "$status"
 job = "linux"
 timeout = 300
 pr_scope = false
-needs = ["bun"]
 title = "Web tests the change reaches"
 about = "the web bun test files whose imports or read paths hold a changed file (scripts/ci/web_tests_affected.py), on a pull request"
 inputs = ["**"]
@@ -2103,6 +2108,10 @@ run = '''
 [ -n "${CI_PATHS_FILE:-}" ] || { echo "No change list: the web-tests shards run every web test."; exit 0; }
 picked="$(python3 -I scripts/ci/web_tests_affected.py "$CI_PATHS_FILE")" || picked=""
 [ -n "$picked" ] || { echo "No web test reaches a changed path."; exit 0; }
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
 mapfile -t files <<<"$picked"
 echo "Web tests the change reaches (${#files[@]}):"; printf '  %s\n' "${files[@]}"
 cd web
@@ -2591,6 +2600,8 @@ python3 scripts/ci/pr_capture_check.py --body-file "$RUNNER_TEMP/capture-body.md
 [step.bench-relevance-map]
 job = "linux"
 timeout = 180
+# reads_diff = false: it runs bench relevance-map and baseline unit tests on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "Bench relevance map"
 about = "cmux-bench for-paths: the index matches the scan (model-based), a 2,000-path lookup under 1 s and flat at 10x, joined with the coverage map, fails open; per-area baselines: only own areas fetched, 3-of-3 >15% rule, fail open"
 inputs = [
@@ -3396,6 +3407,8 @@ tier = "push"
 # Finish the other steps before starting its own budget.
 alone = true
 timeout = 360
+# reads_diff = false: it runs test_web_lint_prepush.py on throwaway fixtures built from the tree, never the diff (shadow key only).
+reads_diff = false
 title = "Web lint hook tests"
 about = "the pre-push web lint hook's integration tests pass independently of whole-tree typechecking"
 needs = ["bun", "node"]
@@ -3472,6 +3485,8 @@ tier = "push"
 # A cold gate-profile build of acpmux, then three Callgrind runs of a few seconds each.
 alone = true
 timeout = 2400
+# reads_diff = false: it builds and runs acpmux's Callgrind icount bench against icount_baseline.json on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "acpmux instruction counts (Callgrind)"
 about = "each acpmux hot-path case's Callgrind instruction count is within its tolerance of benches/icount_baseline.json"
 needs = ["rust", "valgrind"]
@@ -3710,6 +3725,8 @@ job = "linux"
 tier = "push"
 alone = true
 timeout = 2700
+# reads_diff = false: it tests acpmux's cmux_next_ targets on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux_next_ daemon tests of acpmux"
 about = "the cmux_next_ tests of acpmux (the post-merge gate's targets for that member) pass on the pull request"
 needs = ["rust", "zig"]
@@ -3916,6 +3933,8 @@ job = "linux"
 tier = "push"
 alone = true
 timeout = 2700
+# reads_diff = false: it tests cmux-tui-core's cmux_next_ targets on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux_next_ daemon tests of cmux-tui-core"
 about = "the cmux_next_ tests of cmux-tui-core (the post-merge gate's targets for that member) pass on the pull request"
 needs = ["rust", "zig"]
@@ -3962,6 +3981,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/journal_checkpoint/*",
   "cmux-tui/crates/cmux-tui-core/src/journal_ingress/*",
   "cmux-tui/crates/cmux-tui-core/src/language_packs/*",
+  "cmux-tui/crates/cmux-tui-core/src/launch_credential/*",
   "cmux-tui/crates/cmux-tui-core/src/live_auto/*",
   "cmux-tui/crates/cmux-tui-core/src/model/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/*",
@@ -3987,6 +4007,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_reap/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_reap/tests/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_respawn/*",
+  "cmux-tui/crates/cmux-tui-core/src/mux/terminal_respawn/shown/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_sizing/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_work/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/tests/*",
@@ -4011,7 +4032,6 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/resource_selector/*",
   "cmux-tui/crates/cmux-tui-core/src/resource_selector/id_forms/*",
   "cmux-tui/crates/cmux-tui-core/src/scripts/*",
-  "cmux-tui/crates/cmux-tui-core/src/program_resume/*",
   "cmux-tui/crates/cmux-tui-core/src/server/*",
   "cmux-tui/crates/cmux-tui-core/src/server/activity/*",
   "cmux-tui/crates/cmux-tui-core/src/server/agent_inventory_watch/*",
@@ -4019,6 +4039,8 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/server/client_registry/*",
   "cmux-tui/crates/cmux-tui-core/src/server/connection_frame/*",
   "cmux-tui/crates/cmux-tui-core/src/server/message_writer/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/origin_gate/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/origin_gate/helper_control/*",
   "cmux-tui/crates/cmux-tui-core/src/server/remote_relay/*",
   "cmux-tui/crates/cmux-tui-core/src/server/takeover/*",
   "cmux-tui/crates/cmux-tui-core/src/server/tests/*",
@@ -4084,6 +4106,8 @@ job = "linux"
 tier = "push"
 alone = true
 timeout = 2700
+# reads_diff = false: it tests cmux-tui's cmux_next_ targets on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux_next_ daemon tests of cmux-tui"
 about = "the cmux_next_ tests of cmux-tui (the post-merge gate's targets for that member) pass on the pull request"
 needs = ["rust", "zig"]
@@ -4326,6 +4350,8 @@ job = "linux"
 tier = "push"
 alone = true
 timeout = 4200
+# reads_diff = false: it runs cmux-tui's idle_wakeups::cmux_next_ tests on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "cmux_next_ idle daemon tests (idle_wakeups)"
 about = "an idle cmux-tui daemon does not wake up (the post-merge gate's idle_wakeups::cmux_next_ tests) on the pull request's merge commit"
 needs = ["rust", "zig"]
@@ -4687,6 +4713,8 @@ job = "linux"
 tier = "push"
 timeout = 2700
 alone = true
+# reads_diff = false: it runs the cmux-tui App Store shelf tests on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "App Store shelf"
 about = "every App Store listing installs and shows something (the three cmux-tui shelf tests run and pass)"
 needs = ["rust", "zig"]
@@ -4836,6 +4864,8 @@ tier = "push"
 # Every test of the cmux-next-ios/rust workspace on all cores, and a scroll gate that times itself under load.
 alone = true
 timeout = 2700
+# reads_diff = false: it tests the cmux-next-ios/rust workspace and scroll gate on the tree, never the diff (shadow key only).
+reads_diff = false
 title = "iOS matrix: protocol cells (Rust)"
 about = "the cmux-next-ios/rust workspace's tests and the matrix's rust cells, the Mac scroll to iPhone display gate, and the matrix report for the rust suite"
 needs = ["rust"]

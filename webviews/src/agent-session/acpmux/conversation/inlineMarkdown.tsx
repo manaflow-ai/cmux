@@ -58,6 +58,10 @@ export type InlineOptions = {
    *  is rarely this repository's pull request (Leo 2026-10-29: "these auto render to the pr
    *  instead of just #1 #2..."). `owner/repo#N` and addresses still link there. */
   linkBareReferences?: boolean;
+  /** Whether a bare `#N` rendered outside a transcript (`ReferenceScopeContext === null`) may fall
+   *  back to `githubRepository` (default true). Off when `githubRepository` was guessed from prose
+   *  (`mentionedRepository`) rather than a real folder remote. */
+  allowBareFallback?: boolean;
   /** The chats the open chat started, whose names draw as chips (started/startedSessions.ts). */
   started?: StartedMentions;
   /** Child helpers/subagents of this chat, matched ahead of bare GitHub commit SHAs and via `conversation://`. */
@@ -201,7 +205,7 @@ export function linkLabel(source: string, opts: InlineOptions): ReactNode {
 const DIRECTIVE_EXACT_RE = new RegExp(`^${DIRECTIVE_RE.source}$`);
 // Every branch of `INLINE_RE` starts with one of these characters; plain prose without them
 // can skip `keepCodeSpans`, `capDataUrls`, and `INLINE_RE.matchAll` completely.
-const MAY_HAVE_INLINE_SYNTAX = /[`*~_[\n$\\]/;
+const MAY_HAVE_INLINE_SYNTAX = /[`*~_[\n$\\<]/;
 
 /** Render inline Markdown (code, bold, italic, strikethrough, links, line breaks). */
 export function renderInline(source: string, outer: InlineOptions = {}): ReactNode[] {
@@ -310,7 +314,7 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
         );
       else if (convHelper)
         out.push(
-          <HelperLinkChip key={k++} helper={convHelper}>
+          <HelperLinkChip key={k++} helper={convHelper} written={restoreCodes(lm[1], opts)}>
             {linkLabel(lm[1], labelOpts)}
           </HelperLinkChip>,
         );

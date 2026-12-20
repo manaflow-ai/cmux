@@ -10,7 +10,8 @@ import type { Root } from "react-dom/client";
 import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
 import { followUpSteers, readFollowUpMode, returnQueues } from "../src/agent-session/acpmux/followUpMode";
 import { translate } from "../src/agent-session/acpmux/i18n";
-import { noChat, user } from "../src/gallery/fixtures/acpmux";
+import { annotationComposer } from "../src/agent-session/acpmux/annotations/annotationModel";
+import { assistant, noChat, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import { teardownDom } from "./support/domTeardown";
@@ -144,7 +145,7 @@ let chats = 0;
 function chat(
   working: boolean,
   steering = true,
-  extra: { queue?: AcpmuxSnapshot["queue"]; queuePaused?: boolean } = {},
+  extra: { queue?: AcpmuxSnapshot["queue"]; queuePaused?: boolean; rows?: AcpmuxSnapshot["rows"] } = {},
 ): AcpmuxSnapshot {
   const sessionId = `follow-up-${++chats}`;
   const snapshot = noChat([], {
@@ -157,7 +158,7 @@ function chat(
       steering,
       ...(extra.queuePaused !== undefined ? { queuePaused: extra.queuePaused } : {}),
     },
-    rows: [user("Add retries", 1)],
+    rows: extra.rows ?? [user("Add retries", 1)],
     isWorking: working,
     ...(extra.queue ? { queue: extra.queue } : {}),
   });
@@ -277,4 +278,47 @@ test("Follow-Up Messages set to Queue with non-empty ownQueue: Return queues FIF
     { text: "Second follow-up", steer: false },
     { text: "Cut ahead explicitly", steer: true },
   ]);
+});
+
+test("actively streaming assistant reply: Return and annotation send queue after the turn, then Return steers once streaming ends", async () => {
+  const streamingRows = [
+    user("Check freeze", 1),
+    { ...assistant("Froze immediately on exit with **0 µs guest CPU over", 2), streaming: true },
+  ];
+  const snap = chat(true, true, { rows: streamingRows });
+  const { field, sent } = await composer(snap, "Follow up after reply");
+  const send = host.querySelector<HTMLButtonElement>("button.acpmux-send")!;
+  expect(send.title).toBe(translate("composer.queueTooltip"));
+  await press(field, {});
+  expect(sent).toEqual([{ text: "Follow up after reply", steer: false }]);
+
+  // Sending an annotation while the assistant is streaming text also queues after the turn.
+  const annSnap = chat(true, true, { rows: streamingRows });
+  const ann = await composer(annSnap, "");
+  let taken = false;
+  await act(async () => {
+    annotationComposer(annSnap.sessionId!)?.send(
+      [
+        {
+          id: "ann-1",
+          text: "0 ms Exec-Exit Boundary Freeze",
+          annotation: "Can we verify this?",
+          source: { messageId: "a-2", startOffset: 0, endOffset: 30 },
+        },
+      ],
+      () => {
+        taken = true;
+      },
+    );
+  });
+  expect(taken).toBe(true);
+  expect(ann.sent.length).toBe(1);
+  expect(ann.sent[0]!.steer).toBe(false);
+  expect(ann.sent[0]!.text).toContain("0 ms Exec-Exit Boundary Freeze");
+
+  // Once streaming finishes (e.g. agent moved on to a tool call), plain Return steers again.
+  const toolRows = [user("Check freeze", 1), { ...assistant("Let me check the logs.", 2), streaming: false }];
+  const after = await composer(chat(true, true, { rows: toolRows }), "Steer during tool");
+  await press(after.field, {});
+  expect(after.sent).toEqual([{ text: "Steer during tool", steer: true }]);
 });

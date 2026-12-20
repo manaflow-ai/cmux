@@ -165,24 +165,9 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
-        case "pane.setAttachmentView":
-            // The composer's Inline, Strip or Inline and Strip choice; the page writes only this key with it.
-            if let view = (params?["view"] as? String).flatMap(AgentPaneAttachmentView.init(rawValue:)) {
-                self = .displaySetting(path: AgentPaneComposerSetting.attachmentViewPath, value: .string(view.rawValue))
-            } else {
-                self = .unsupported(method)
-            }
-        case "pane.setComposerRing":
-            // The composer ring's Context or Plan Usage choice; the page writes only this key with it.
-            if let ring = (params?["ring"] as? String).flatMap(AgentPaneComposerRing.init(rawValue:)) {
-                self = .displaySetting(path: AgentPaneComposerSetting.composerRingPath, value: .string(ring.rawValue))
-            } else {
-                self = .unsupported(method)
-            }
-        case "pane.setDictationSource":
-            // The mic menu's source pick; the page writes only this key with it.
-            if let source = (params?["source"] as? String).flatMap(AgentPaneDictationSource.init(rawValue:)) {
-                self = .displaySetting(path: AgentPaneComposerSetting.dictationSourcePath, value: .string(source.rawValue))
+        case "pane.setAttachmentView", "pane.setComposerRing", "pane.setDictationSource", "pane.setFollowUpMode":
+            if let write = AgentPaneComposerSettingWrite(method: method, params: params) {
+                self = .displaySetting(path: write.path, value: write.value)
             } else {
                 self = .unsupported(method)
             }

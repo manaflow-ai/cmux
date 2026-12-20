@@ -20,6 +20,7 @@ function fixture(classic: boolean): SetupModalPayload {
     upgradingClassic: classic,
     canSwitchToClassic: classic,
     switchingToClassic: false,
+    classicRestoreProgress: null,
     step: "workStyle",
     completedSteps: [],
     completedCount: 0,

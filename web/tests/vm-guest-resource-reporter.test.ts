@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { runChild } from "./helpers/run-child";
 import { GUEST_RESOURCE_SAMPLE_SCRIPT, guestResourceSampleCommand, guestResourceReporterInstallCommand, guestResourceReporterScript } from "../services/vms/guestResourceReporter";
 

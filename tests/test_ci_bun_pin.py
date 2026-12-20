@@ -15,6 +15,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -29,7 +35,7 @@ def setup_bun_steps() -> list[tuple[str, str, str]]:
     files = sorted((ROOT / ".github/workflows").glob("*.y*ml")) + sorted((ROOT / ".github/actions").rglob("action.y*ml"))
     found = []
     for path in files:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         lists = [job.get("steps") or [] for job in (doc.get("jobs") or {}).values() if isinstance(job, dict)]
         if isinstance(doc.get("runs"), dict):
             lists.append(doc["runs"].get("steps") or [])

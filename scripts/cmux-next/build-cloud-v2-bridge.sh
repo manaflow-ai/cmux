@@ -62,11 +62,16 @@ sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 
 source_key() {
   (
     cd "$SRC"
+    if command -v sha256sum >/dev/null 2>&1; then
+      hash_cmd="sha256sum"
+    else
+      hash_cmd="shasum -a 256"
+    fi
     {
       find apps/cmux-bridge/src packages/protocol/src packages/client/src -type f \
-        \( -name '*.ts' -o -name '*.tsx' -o -name '*.json' \) ! -name '*.test.ts' | LC_ALL=C sort | while IFS= read -r file; do
-        printf '%s %s\n' "$(sha < "$file")" "$file"
-      done
+        \( -name '*.ts' -o -name '*.tsx' -o -name '*.json' \) ! -name '*.test.ts' -print0 \
+        | LC_ALL=C sort -z \
+        | xargs -0 sh -c 'if [ "$#" -gt 0 ]; then exec '"$hash_cmd"' "$@"; fi' _
       printf '%s tsconfig.json\n' "$(sha < tsconfig.json)"
       printf 'target %s\n' "${TARGET:-host}"
     } | sha
@@ -99,8 +104,14 @@ trap 'rm -f "$tmp" "$tmp_arm64" "$tmp_x64"' EXIT
   cd "$SRC"
   if [ "$TARGET" = "universal" ]; then
     command -v lipo >/dev/null 2>&1 || { echo "error: universal Cloud v2 bridge needs lipo on PATH" >&2; exit 1; }
-    bun build --compile --target=bun-darwin-arm64 apps/cmux-bridge/src/main.ts --outfile "$tmp_arm64"
-    bun build --compile --target=bun-darwin-x64 apps/cmux-bridge/src/main.ts --outfile "$tmp_x64"
+    bun build --compile --target=bun-darwin-arm64 apps/cmux-bridge/src/main.ts --outfile "$tmp_arm64" &
+    pid_arm64=$!
+    bun build --compile --target=bun-darwin-x64 apps/cmux-bridge/src/main.ts --outfile "$tmp_x64" &
+    pid_x64=$!
+    rc=0
+    wait "$pid_arm64" || rc=1
+    wait "$pid_x64" || rc=1
+    [ "$rc" -eq 0 ] || exit 1
     lipo -create -output "$tmp" "$tmp_arm64" "$tmp_x64"
   elif [ -n "$TARGET" ]; then
     bun build --compile --target="$TARGET" apps/cmux-bridge/src/main.ts --outfile "$tmp"
