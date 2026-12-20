@@ -848,6 +848,8 @@ def colour_allowed(lines: list[str], index: int) -> bool:
     here = lines[index] if index < len(lines) else ""
     above = lines[index - 1] if 0 < index <= len(lines) else ""
     return bool(COLOUR_ALLOW.search(here) or (COLOUR_ALLOW.search(above) and COMMENT_LINE.match(above)))
+
+
 HEX = re.compile(r"(?<![\w&#-])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])")
 FUNC_COLOUR = re.compile(r"(?<![\w-])(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch)\(\s*(?!var\(|from\b)[\d.+-]")
 SWIFT_COLOUR = re.compile(
