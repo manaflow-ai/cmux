@@ -43,6 +43,8 @@ pub(super) struct Steering {
     pub(super) id: u64,
     pub(super) key: String,
     pub(super) items: Vec<Queued>,
+    /// The report left immediately before a priority correction.
+    after: Option<Source>,
     /// Delivery callbacks can arrive in a different order from the writes.
     receipt: Option<Result<(), String>>,
     /// Revisions that were never part of the serialized request.
@@ -72,6 +74,30 @@ fn uncertain(reason: &str) -> bool {
     reason.contains("steer.receipt_unknown")
         || reason.contains("waiting for a steer failed")
         || reason.contains("acpmux connection closed")
+}
+
+/// A relay waiting for an ask-policy turn must not block an owner
+/// correction. Leave reports together and respect other conversations,
+/// owner actions and resumes. The read cursor stays behind this gap.
+/// log_items records the delivered IDs in logged_ahead until it closes.
+fn priority_start(queue: &std::collections::VecDeque<Queued>, side: Option<&str>) -> usize {
+    let mut restricted = false;
+    for (index, q) in queue.iter().enumerate() {
+        if q.conversation.as_deref() != side {
+            break;
+        }
+        if q.is_owner_message() {
+            return if restricted { index } else { 0 };
+        }
+        if !matches!(
+            q.source,
+            Source::Message { .. } | Source::Peer { .. } | Source::Spawn(_) | Source::Child { .. }
+        ) {
+            break;
+        }
+        restricted |= q.requires_approval();
+    }
+    0
 }
 
 impl Brain {
@@ -135,17 +161,10 @@ impl Brain {
         let Some(session) = session else {
             return false;
         };
-        // A relay waiting for an ask-policy turn must not block the
-        // owner's correction. Only skip restricted messages of this same
-        // conversation. The read cursor stays behind the gap and log_items
-        // records the delivered IDs in logged_ahead until it closes.
         let skip = if self.turn_ask {
             0
         } else {
-            self.queue
-                .iter()
-                .take_while(|q| q.conversation == side && q.requires_approval())
-                .count()
+            priority_start(&self.queue, side.as_deref())
         };
         let (mut bytes, mut images) = (0usize, 0usize);
         let take = self
@@ -165,6 +184,10 @@ impl Brain {
         if take == 0 {
             return false;
         }
+        let after = skip
+            .checked_sub(1)
+            .and_then(|i| self.queue.get(i))
+            .map(|q| q.source.clone());
         let items: Vec<Queued> = self.queue.drain(skip..skip + take).collect();
         let mut blocks: Vec<serde_json::Value> = items
             .iter()
@@ -212,6 +235,7 @@ impl Brain {
             id,
             key,
             items,
+            after,
             receipt: None,
             edited: Default::default(),
         });
@@ -291,6 +315,27 @@ impl Brain {
         self.maybe_start_turn();
     }
 
+    /// A refusal, edit or withdrawal puts input back at the original
+    /// gap, after any other input already returned in this receipt batch.
+    /// If a relay was retracted, use the previous surviving message.
+    fn restore_position(&self, steer: &Steering) -> usize {
+        let (Some(after), Some(first)) = (&steer.after, steer.items.first()) else {
+            return 0;
+        };
+        let prior = self.queue.iter().rposition(|q| {
+            if q.conversation != first.conversation {
+                return false;
+            }
+            if let (Source::Message { seq, .. }, Source::Message { seq: newer, .. }) =
+                (&q.source, &first.source)
+            {
+                return seq < newer;
+            }
+            &q.source == after
+        });
+        prior.map_or(0, |i| i + 1)
+    }
+
     fn apply_receipt(
         &mut self,
         mut steer: Steering,
@@ -298,6 +343,7 @@ impl Brain {
         requeued: &mut usize,
     ) {
         let id = steer.id;
+        let position = self.restore_position(&steer);
         if let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == steer.key) {
             let answered = human_messages(&steer.items);
             for (seq, _) in &answered {
@@ -358,6 +404,9 @@ impl Brain {
                         false
                     } else { true }
                 });
+                if !revisions.is_empty() {
+                    *requeued = (*requeued).max(position);
+                }
                 for revision in revisions {
                     self.queue.insert(*requeued, revision);
                     *requeued += 1;
@@ -398,6 +447,7 @@ impl Brain {
                 if e.contains("stopped before the agent read it") {
                     self.steer_left = Some(steer.key.clone());
                 }
+                *requeued = (*requeued).max(position);
                 for item in steer.items {
                     self.queue.insert(*requeued, item);
                     *requeued += 1;
@@ -589,9 +639,12 @@ impl Brain {
             .iter()
             .map(|s| format!("optchat-steer:{}:{}", s.key, s.id))
             .collect();
-        for steer in unread.into_iter().rev() {
-            for item in steer.items.into_iter().rev() {
-                self.queue.push_front(item);
+        let mut at = 0;
+        for steer in unread {
+            at = at.max(self.restore_position(&steer));
+            for item in steer.items {
+                self.queue.insert(at, item);
+                at += 1;
             }
         }
         // Written to the harness and unread: the session may still hold them
@@ -716,4 +769,46 @@ pub(super) fn trusted_relays(items: &[Queued]) -> Option<String> {
         }
     }
     (!names.is_empty()).then(|| names.join(", "))
+}
+
+#[test]
+fn owner_priority_keeps_reports_together_without_passing_another_chat_or_action() {
+    let message = |seq, requires_approval| Queued {
+        text: String::new(),
+        source: Source::Message {
+            seq,
+            id: format!("m{seq}"),
+            remote: None,
+            requires_approval,
+            relay: None,
+        },
+        images: Vec::new(),
+        conversation: None,
+        logged: false,
+    };
+    let mut queue = std::collections::VecDeque::from([
+        message(1, true),
+        Queued {
+            source: Source::Spawn(crate::state::SpawnRef {
+                spawn: "task".into(),
+                subs: vec![],
+                requires_approval: false,
+                quiet: false,
+            }),
+            ..message(2, false)
+        },
+        message(3, false),
+    ]);
+    assert_eq!(priority_start(&queue, None), 2);
+    queue[1].conversation = Some("team".into());
+    assert_eq!(priority_start(&queue, None), 0);
+    queue[1].conversation = None;
+    queue[1].source = Source::OwnerAction {
+        requires_approval: true,
+    };
+    assert_eq!(priority_start(&queue, None), 0);
+    queue[1] = message(2, false);
+    assert_eq!(priority_start(&queue, None), 1);
+    queue[0] = message(1, false);
+    assert_eq!(priority_start(&queue, None), 0);
 }
