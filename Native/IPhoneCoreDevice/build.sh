@@ -18,7 +18,7 @@ xcrun swiftc -emit-library -O -swift-version 5 -target "arm64-apple-macos$min_ma
   -Xlinker -install_name -Xlinker @rpath/libIPhoneCoreDeviceShim.dylib \
   -o "$out/libIPhoneCoreDeviceShim.dylib" "$here/Shim/IPhoneCoreDeviceShim.swift"
 xcrun swiftc -O -swift-version 5 -target "arm64-apple-macos$min_macos" -module-cache-path "$out/module-cache" \
-  -o "$out/cmux-iphone-cable" "$here/Helper/main.swift"
+  -o "$out/cmux-iphone-cable" "$here/Helper/main.swift" "$here/Helper/Pacing.swift"
 rm -rf "$out/module-cache"
 # Ad hoc signatures carry no team, so library validation (the hardened runtime's) would refuse the ad hoc shim.
 runtime=(); [[ "$identity" == "-" ]] || runtime=(--options runtime)

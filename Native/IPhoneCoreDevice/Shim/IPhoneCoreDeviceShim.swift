@@ -17,7 +17,8 @@ import UniformTypeIdentifiers
 
 /// Bumped when a C signature or a JSON shape changes; the helper refuses a shim whose version it does not know.
 /// 2: `iu_cd_touch` takes the edge; the stream and image functions are gone. 3: `iu_cd_screenshot`.
-private let shimABIVersion: Int32 = 3
+/// 4: `iu_cd_touch` takes whether to send a barrier after the event.
+private let shimABIVersion: Int32 = 4
 
 // MARK: - Plumbing
 
@@ -163,9 +164,11 @@ public func iu_cd_open(_ udidC: UnsafePointer<CChar>) -> UnsafeMutablePointer<CC
 /// One touch event. phase 0 = down, 1 = move, 2 = up. x and y are the unit square of the screen, top-left origin.
 /// edge 0 = none, 1 = top, 2 = bottom, 3 = left, 4 = right: a gesture that starts at an edge carries it on every event,
 /// so the phone reads it as the system's edge swipe (the bottom edge's swipe up: Home, the app switcher).
-/// `{"ok":true,"ms":..}` (ms includes fetching the digitizer once per session).
+/// barrier 1 flushes the phone's input queue behind the event (`sendBarrier`), 0 sends the event alone.
+/// `{"ok":true,"ms":..,"send_ms":..,"barrier_ms":..}` (ms includes fetching the digitizer once per session).
 @_cdecl("iu_cd_touch")
-public func iu_cd_touch(_ handle: Int32, _ x: Double, _ y: Double, _ phase: Int32, _ edge: Int32) -> UnsafeMutablePointer<CChar> {
+public func iu_cd_touch(_ handle: Int32, _ x: Double, _ y: Double, _ phase: Int32, _ edge: Int32, _ barrier: Int32)
+    -> UnsafeMutablePointer<CChar> {
     let start = nowMs()
     do {
         let session = try session(handle)
@@ -180,9 +183,12 @@ public func iu_cd_touch(_ handle: Int32, _ x: Double, _ y: Double, _ phase: Int3
         case 4: .right
         default: .none
         }
+        let sendStart = nowMs()
         try digitizer.send(pointOne: DigitizerPoint(x: x, y: y), pointTwo: nil, eventType: type, edge: side, target: .mainScreen)
-        digitizer.sendBarrier()
-        return json(["ok": true, "ms": nowMs() - start])
+        let barrierStart = nowMs()
+        if barrier != 0 { digitizer.sendBarrier() }
+        let end = nowMs()
+        return json(["ok": true, "ms": end - start, "send_ms": barrierStart - sendStart, "barrier_ms": end - barrierStart])
     } catch {
         return failure(error, ["ms": nowMs() - start])
     }

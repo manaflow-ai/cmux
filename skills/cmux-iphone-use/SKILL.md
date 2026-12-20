@@ -77,6 +77,12 @@ tap by points.
    wrong (z and y swapped, symbols moved), the person set a different
    hardware layout: ask them to pick the standard one for their language in
    Settings > General > Keyboard > Hardware Keyboard.
+   Over Cable, long text or text no key types is pasted instead: cmux puts it
+   on the phone's clipboard and presses Command-V. iOS may then ask "<App>
+   would like to paste from dtpasteboardd" (Allow Paste, Don't Allow Paste):
+   look at the screen after a paste and tap Allow Paste. The person can stop
+   the question for that app in Settings > Apps > <App> > Paste from Other
+   Apps > Allow.
 5. Check the screen. Called directly, an acting call returns a screenshot
    taken a moment after it (`observe: false` skips it). `ip_wait` waits up
    to 10 s.
