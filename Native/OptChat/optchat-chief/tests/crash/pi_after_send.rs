@@ -248,6 +248,9 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         old.specs.push(Default::default());
         old.session_status.insert("s1".into(), "idle".into());
     }
+    if route == "untrusted" {
+        h.agents.inner.lock().unwrap().session_harness = Some("unknown-harness".into());
+    }
     let mut events = pi_receipts();
     let talk = |text: &str| {
         update(
@@ -443,4 +446,16 @@ fn a_pi_warning_retry_without_children_cannot_settle_the_recovered_final() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_pi_warning_does_not_release_a_saved_reply_from_a_refused_harness() {
+    let h = pi_post_send(true, "untrusted");
+    let owner = h.owner.lock().unwrap();
+    assert!(
+        !serde_json::to_string(&owner.messages)
+            .unwrap()
+            .contains("Published ticket 216")
+    );
+    assert!(h.brain.state().resumes.is_empty());
 }

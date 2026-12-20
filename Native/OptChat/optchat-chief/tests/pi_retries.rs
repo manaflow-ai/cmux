@@ -589,6 +589,15 @@ fn a_pi_retry_detaches_its_old_orphan_before_the_history_arrives() {
 
 #[test]
 fn a_pi_warning_after_tools_must_not_publish_pre_tool_progress_as_an_answer() {
+    unsealed_switch(None);
+}
+
+#[test]
+fn a_pi_warning_checks_late_profile_changes_on_adoption() {
+    unsealed_switch(Some("unknown-harness"));
+}
+
+fn unsealed_switch(replacement: Option<&str>) {
     use optchat_chief::acpmux::AgentEvent;
     use optchat_chief::brain::Input;
     let events = vec![
@@ -628,6 +637,9 @@ fn a_pi_warning_after_tools_must_not_publish_pre_tool_progress_as_an_answer() {
     all.push(chunk("Published ticket 302"));
     all.push(json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}));
     h.agents.set_events(&session, all);
+    if let Some(profile) = replacement {
+        h.agents.inner.lock().unwrap().session_harness = Some(profile.to_owned());
+    }
     h.agents.inner.lock().unwrap().conditional_busy = false;
     h.brain.step(Input::from(AgentEvent::Down));
     h.connect();
@@ -638,7 +650,7 @@ fn a_pi_warning_after_tools_must_not_publish_pre_tool_progress_as_an_answer() {
             .iter()
             .filter(|p| p.1.contains("Published ticket 302"))
             .count(),
-        1,
+        usize::from(replacement.is_none()),
         "{posts:?}"
     );
     assert_eq!(before.len(), 1, "{before:?}");
@@ -649,9 +661,21 @@ fn a_pi_warning_after_tools_must_not_publish_pre_tool_progress_as_an_answer() {
 
 #[test]
 fn a_pi_warning_after_a_refused_harness_switch_never_releases_the_hidden_answer() {
+    refused_live_switch(true)
+}
+
+#[test]
+fn a_pi_warning_confirmed_response_must_also_respect_harness_refusal() {
+    refused_live_switch(false)
+}
+
+fn refused_live_switch(unconfirmed: bool) {
     let mut h = ready("pi-acp", "pi-acp", vec![chunk("From unverified harness")]);
     h.agents.hold(true);
-    h.agents.inner.lock().unwrap().answer_error = Some(optchat_chief::acpmux::UNCONFIRMED.into());
+    if unconfirmed {
+        h.agents.inner.lock().unwrap().answer_error =
+            Some(optchat_chief::acpmux::UNCONFIRMED.into());
+    }
     h.say("user_local", "Report the result.");
     h.step_to_prompts(1);
     h.agents.inner.lock().unwrap().session_harness = Some("unknown-harness".into());

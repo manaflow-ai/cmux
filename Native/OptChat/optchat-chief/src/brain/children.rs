@@ -639,6 +639,9 @@ impl Brain {
             };
             if !unverified
                 && !orphan.owner_stopped
+                // An incomplete page or failed harness lookup leaves the
+                // result staged until the next successful recovery pass.
+                && matches!(&adoption, Ok(crate::turn::Adoption::Done(_) | crate::turn::Adoption::Deferred))
                 && (self.state.orphan_replies.contains_key(&orphan.session)
                     || self
                         .state

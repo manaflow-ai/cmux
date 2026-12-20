@@ -293,6 +293,41 @@ pub(crate) fn adopt_with_reports(
     }
 }
 
+/// A fallback can change the harness between the first warning and
+/// the last journal page. Verify it before retiring the only session
+/// that can report it. Persist a refusal in place of the staged text so
+/// a crash between retirement and Home delivery cannot undo the check.
+fn verify_saved_answer(
+    agents: &dyn AgentPort,
+    chat: &OptChat,
+    session: &str,
+    log: &dyn Fn(&str),
+) -> Result<(), String> {
+    let key = crate::state::pi_failed_key(session);
+    if !chat
+        .state(&key)
+        .map_err(|e| e.to_string())?
+        .is_some_and(|body| body.starts_with("answer:"))
+    {
+        return Ok(());
+    }
+    let Some(summary) = agents.recovery_session(session)? else {
+        // The last verified session may already have been retired.
+        return Ok(());
+    };
+    if summary.harness.is_empty() {
+        return Ok(());
+    }
+    let catalog = agents.harness_catalog()?;
+    if let Err(reason) = crate::harness_gate::admit_profile(&catalog, &summary.harness) {
+        log(&format!("adopted turn {session}: {reason}"));
+        let notice = crate::harness_gate::refusal(&reason);
+        chat.put_state(&[(key, Some(notice))])
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn recover(
     agents: &dyn AgentPort,
     chat: &OptChat,
@@ -313,6 +348,7 @@ fn recover(
         return Ok(Adoption::Running);
     }
     if !orphan.owner_stopped {
+        verify_saved_answer(agents, chat, &orphan.session, log)?;
         let moved = chat
             .state(&crate::state::moved_key(&orphan.session))
             .map_err(|e| e.to_string())?
