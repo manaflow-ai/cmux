@@ -405,7 +405,19 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                 name: MacAgentPaneMarks.icon(icon), color: MacColor.activity.index)]
         // A row with output opens and closes on a press (ToolRow.tsx: the row is its disclosure button).
         var controls: [PlacedControl] = []
-        if context.itemLength > 0, detail == .normal {
+        // A call that returned an image (a read of a picture): a 34 x 24 chip at the row's edge, the picture itself
+        // (at most 320 wide, 4 above and 8 below) once the row opens (ToolVisualPreview.tsx, ToolRow.tsx ToolImages).
+        let picture = item.imageSize.width > 0 && item.imageSize.height > 0
+        var height = rowTop + 32
+        var imageFrame: CGRect?
+        if picture, opened(item) {
+            let width = min(320, col.proseWidth, item.imageSize.width)
+            imageFrame = CGRect(x: col.proseLeft, y: height + 4, width: width, height: width * item.imageSize.height / item.imageSize.width)
+            height = (imageFrame?.maxY ?? height) + 8
+        } else if picture {
+            imageFrame = CGRect(x: col.right - 34, y: rowTop + 4, width: 34, height: 24)
+        }
+        if context.itemLength > 0 || picture, detail == .normal {
             let open = MacAgentPaneMarks.isOpen(item)
             icons.append(PlacedIcon(rect: CGRect(x: col.proseLeft + 24 + text.maxLineWidth + 6, y: rowTop + 11, width: 10, height: 10),
                                     name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
@@ -414,7 +426,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                           action: "toggle", label: verb, radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))
         }
-        return finish(text, height: rowTop + 32, rects: rects, icons: icons, controls: controls)
+        return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls)
     }
 
     /// A finished turn's fold (the Mac mapping's `Worked for Ns` row, `.acpmux-turnSummary`): 14 px muted text at the

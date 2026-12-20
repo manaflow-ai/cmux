@@ -17,7 +17,8 @@ extension MacAgentPanePresenter {
     public func isChrome(_ item: TranscriptItem) -> Bool {
         if MacAgentPaneMarks.isHidden(item) { return true }
         guard item.kind == .tool, MacAgentPaneMarks.plainTitle(item.title).hasPrefix(MacAgentPaneMarks.card) else { return false }
-        return MacAgentPaneMarks.fields(item).first?.hasPrefix("footer") ?? false
+        let kind = MacAgentPaneMarks.fields(item).first ?? ""
+        return kind.hasPrefix("footer") || kind == "end"
     }
 
     func cardBlock(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
@@ -29,6 +30,9 @@ extension MacAgentPanePresenter {
         // The chat's last: the room the pane keeps under its last turn (measured: the composer's band, 146 under
         // the row; the Metal side has no composer of its own, so this stands for the page's bottom inset).
         case "footer-end": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 146)
+        // The same room under a last turn that has no footer (it ended on its fold or a row).
+        case "end": return LaidBlock(height: top + 146, glyphs: [], rects: [], lines: [], text: "", links: [], linkRanges: [],
+                                     imageFrame: nil)
         default: return Self.empty
         }
     }

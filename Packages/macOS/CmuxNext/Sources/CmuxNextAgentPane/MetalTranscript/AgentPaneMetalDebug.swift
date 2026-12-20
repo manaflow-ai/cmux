@@ -67,7 +67,14 @@ public final class AgentPaneMetalDebug {
             guard let screen = open(params) else { return .object(["error": .string("no Metal device")]) }
             let fixture = params["fixture"]?.stringValue ?? "mixed-10k"
             let size = params["size"]?.intValue
-            screen.view.setItems(TranscriptFixtures.Set(name: fixture, size: size).map { TranscriptFixtures.items($0) } ?? [])
+            let items = TranscriptFixtures.Set(name: fixture, size: size).map { TranscriptFixtures.items($0) } ?? []
+            // A picture is the chat's "Read <path>" row and chip, its PNG the one `inject` sends.
+            let mapped = AgentPaneMetalInject.pictureRows(items)
+            screen.view.setItems(mapped.items)
+            for image in mapped.images {
+                guard let data = Data(base64Encoded: image.base64), let picture = NSBitmapImageRep(data: data)?.cgImage else { continue }
+                screen.view.surface.setImage(picture, forItemID: image.id)
+            }
             if params["stream"]?.boolValue == true { Self.startStream(screen.view) }
             return state()
         case "bench":
