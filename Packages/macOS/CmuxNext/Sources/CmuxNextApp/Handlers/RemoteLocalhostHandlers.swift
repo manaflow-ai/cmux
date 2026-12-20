@@ -18,7 +18,7 @@ enum RemoteLocalhostHandlers {
         })
     }
 }
-extension DaemonService: @retroactive RemoteLocalhostDaemon {}
+extension DaemonService: RemoteLocalhostDaemon {}
 extension MachineRegistry: RemoteLocalhostMachines {
     /// The remote localhost service of these machines (`AppServices.remoteLocalhost`).
     func makeRemoteLocalhost() -> RemoteLocalhostService { RemoteLocalhostService(machines: self) }
