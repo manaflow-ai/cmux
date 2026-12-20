@@ -2943,6 +2943,13 @@ fn a_refused_fyi_is_recorded_without_turning_it_into_an_owner_error() {
         let sends = h.owner.lock().unwrap().sends();
         assert!(sends.is_empty(), "{sender}: {sends:?}");
         assert!(
+            !h.log()
+                .iter()
+                .any(|(_, line)| line.contains("the user saw the failure")),
+            "{:?}",
+            h.log()
+        );
+        assert!(
             h.log()
                 .iter()
                 .any(|(_, text)| text.contains("Incoming report ALPINE"))
@@ -3001,5 +3008,126 @@ fn a_receipt_has_no_instruction_to_send_the_persons_work_to_an_agent() {
             "{prompt}"
         );
         assert!(!prompt.contains("Your final text goes back to the sender"));
+    }
+}
+
+fn fyi_done(h: &Harness) {
+    let owner = h.owner.lock().unwrap();
+    assert!(owner.sends().is_empty(), "{:?}", owner.sends());
+    let closed=owner.ops.iter().filter(|(_,op)|matches!(op, Op::MessageSend{parts,answers,answers_pending,..}
+        if matches!(parts.as_slice(),[Part::Work{status:cmux_conversation::WorkStatus::Done,preview:None,..}])
+        && answers==&["msg_1"] && answers_pending.is_empty())).count();
+    assert_eq!(closed, 1, "{:?}", owner.ops);
+}
+
+#[test]
+fn a_refused_fyi_closes_only_its_own_receipt_even_after_an_unstarted_cut() {
+    for retry in [true, false] {
+        let mut h = harness(None, false, default_script());
+        if retry {
+            h.brain.set_upstream_resume_backoff(vec![Duration::ZERO]);
+            h.agents
+                .inner
+                .lock()
+                .unwrap()
+                .session_errors_once
+                .push_back("session/new: no answer within 200 s".into());
+        }
+        h.agents.inner.lock().unwrap().session_errors_once.push_back(
+            "session/new: Harness pi cannot ask before tools, so a chat on it runs only under permission policy approve-all".into()
+        );
+        deliver_agent_class(&mut h, "lane-a", "fyi", "Report only.");
+        h.settle_posts();
+        assert!(h.agents.inner.lock().unwrap().prompts.is_empty());
+        fyi_done(&h);
+    }
+}
+
+#[test]
+fn a_silent_agent_fyi_closes_its_receipt_without_waiting_for_timeout() {
+    let mut h = harness(
+        None,
+        false,
+        Box::new(|_, _| {
+            vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":"NO_REPLY"}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+            ]
+        }),
+    );
+    deliver_agent_class(&mut h, "lane-a", "fyi", "Report only.");
+    h.settle_posts();
+    assert_eq!(policy(&h, 0), "ask");
+    fyi_done(&h);
+}
+
+#[test]
+fn a_refused_fyi_after_restart_closes_the_receipt_but_never_hides_mixed_work() {
+    for mixed in [false, true] {
+        let mut h = harness(None, false, started());
+        h.agents.hold(true);
+        deliver_agent_class(&mut h, "lane-a", "fyi", "ALPINE sent at restart.");
+        h.step_to_prompts(1);
+        wait_session(&mut h);
+        let Harness {
+            dir,
+            owner,
+            chat,
+            agents,
+            brain,
+            ..
+        } = h;
+        drop(brain);
+        agents.hold(false);
+        agents.release();
+        {
+            let file = optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+                .attach(chat.clone());
+            let mut state = file.load();
+            let turn = state.turn.as_mut().unwrap();
+            // Model a restart just after logging and before session/new.
+            turn.session_id = None;
+            turn.after = 0;
+            if mixed {
+                turn.items.push(optchat_chief::state::Item {
+                    seq: Some(2),
+                    requires_approval: true,
+                    ..Default::default()
+                });
+                turn.answers.push("msg_2".into());
+                owner.lock().unwrap().messages.push(message(
+                    2,
+                    "user_local",
+                    "Please check my project",
+                ));
+                chat.append(optchat_core::Kind::User, "Please check my project")
+                    .unwrap();
+            }
+            file.save(&state).unwrap();
+        }
+        chat.shutdown();
+        drop(chat);
+        let mut h = Harness::in_dir(dir, default_script(), owner);
+        h.agents.inner.lock().unwrap().session_errors_once.push_back(
+            "session/new: Harness pi cannot ask before tools, so a chat on it runs only under permission policy approve-all".into()
+        );
+        h.connect();
+        h.settle_posts();
+        if mixed {
+            let sends = h.owner.lock().unwrap().sends();
+            assert_eq!(sends.len(), 1, "{sends:?}");
+            assert!(sends[0].1.contains("tool approval"), "{sends:?}");
+        } else {
+            fyi_done(&h);
+            assert!(
+                !h.log()
+                    .iter()
+                    .any(|(_, t)| t.contains("the user saw the failure"))
+            );
+        }
     }
 }

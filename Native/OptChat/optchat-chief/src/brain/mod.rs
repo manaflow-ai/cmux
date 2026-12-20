@@ -897,6 +897,9 @@ impl Queued {
             Source::Message {
                 agent_fyi: true,
                 ..
+            } | Source::Resume {
+                agent_fyi: true,
+                ..
             }
         )
     }
@@ -968,6 +971,7 @@ enum Source {
         answers: Vec<String>,
         remote: bool,
         requires_approval: bool,
+        agent_fyi: bool,
         cut: Vec<String>,
     },
 }
@@ -1653,6 +1657,7 @@ impl Brain {
                 source: Source::Resume {
                     remote: resume.remote,
                     requires_approval: resume.requires_approval,
+                    agent_fyi: resume.agent_fyi,
                     cut: resume.messages,
                     answers: resume.answers,
                 },

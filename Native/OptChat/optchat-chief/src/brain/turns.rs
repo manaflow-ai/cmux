@@ -412,8 +412,10 @@ impl Brain {
                         && a.retry_requires_approval.unwrap_or(true)
                 }));
         let mut opening: Vec<Item> = items.iter().map(item).collect();
-        if carried_floor && let Some(first) = opening.first_mut() {
-            first.requires_approval = true;
+        if let Some(first) = opening.first_mut() {
+            first.requires_approval |= carried_floor;
+            // A cut cannot later classify unrelated carried work as a receipt.
+            first.agent_fyi &= self.state.carry_answers.is_empty();
         }
         // The engine of this turn, read now (engine.rs): a change applies
         // from this turn on and is logged as a note after its messages.
@@ -1887,6 +1889,7 @@ impl Brain {
             &outcome,
             quiet || tool_stopped || ran_before || stalled,
         );
+        let fyi_received = self.agent_fyi_only && notice.as_deref() == Some("");
         let setup_final = notice.is_some() && !self.scheduled_only && self.turn_side().is_none();
         // A setup diagnostic does not answer a person's unrelated message.
         let scheduled_notice = notice.is_some() && self.scheduled_only;
@@ -1942,7 +1945,8 @@ impl Brain {
             _ => text,
         };
         self.check_spawn_words(key, !text.is_empty(), quiet || stalled || owner_stopped);
-        if let Some(note) = &failure_note
+        if !fyi_received
+            && let Some(note) = &failure_note
             && let Err(e) = self.chat.append(Kind::Note, note)
         {
             (self.log)(&format!("logging turn {key}'s failure failed: {e}"));
@@ -2025,10 +2029,15 @@ impl Brain {
             .collect();
         // Work announced as pending that this turn closes: a silent turn
         // still answers with a done marker, unless the owner stopped it.
+        // Receipt-only sends wait for a durable completion too. Close an
+        // intentional silence with the same invisible marker as a finished
+        // child, scoped to these ids so a queued question stays independent.
+        let receipt = self.agent_fyi_only && (fyi_received || said_no_reply) && !answers.is_empty();
         let closes = !(quiet || stalled)
-            && answers
-                .iter()
-                .any(|id| self.state.open_answers.contains(id) && !pending.contains(id));
+            && (receipt
+                || answers
+                    .iter()
+                    .any(|id| self.state.open_answers.contains(id) && !pending.contains(id)));
         // An owner-stopped turn posts no done marker, so the work it would
         // close stays open for a later turn to close; so does a turn that
         // never started.
@@ -2490,6 +2499,7 @@ impl Brain {
                 source: Source::Resume {
                     remote: resume.remote,
                     requires_approval: resume.requires_approval,
+                    agent_fyi: resume.agent_fyi,
                     cut: resume.messages,
                     answers: resume.answers,
                 },
@@ -2585,6 +2595,7 @@ pub(super) fn item(queued: &Queued) -> Item {
             ..
         } => Item {
             seq: Some(*seq),
+            agent_fyi: queued.agent_fyi(),
             images,
             conversation: queued.conversation.clone(),
             id: queued.conversation.as_ref().map(|_| id.clone()),
@@ -2602,6 +2613,7 @@ pub(super) fn item(queued: &Queued) -> Item {
             remote: *remote,
             requires_approval: *requires_approval,
             resume: true,
+            agent_fyi: queued.agent_fyi(),
             cut: cut.clone(),
             ..Item::default()
         },

@@ -225,6 +225,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
     let mut human = false;
     let mut remote = false;
     let mut requires_approval = false;
+    let mut agent_fyi = !turn.items.is_empty() && turn.pending_steer.is_empty();
     // The cut messages' full text, in log order (the resume turn's).
     let mut cut: Vec<String> = Vec::new();
     for (k, (at, items, done)) in batches.iter().enumerate() {
@@ -238,6 +239,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
         for (j, item) in items[..logged].iter().enumerate() {
             // A logged resume note is a cut turn's too: it resumes again.
             human |= resumes_after_cut(item);
+            agent_fyi &= item.agent_fyi;
             remote |= item.remote;
             requires_approval |= item.requires_approval;
             cut.extend(item.cut.iter().cloned());
@@ -411,6 +413,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             Some(r) => {
                 r.remote |= remote;
                 r.requires_approval |= requires_approval;
+                r.agent_fyi &= agent_fyi;
                 r.messages.extend(cut);
                 r.from_session = session_id.clone();
                 super::turns::add_answers(&mut r.answers, adopted_answers.clone());
@@ -421,6 +424,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 answers: adopted_answers.clone(),
                 remote,
                 requires_approval,
+                agent_fyi,
                 messages: cut,
             }),
         }

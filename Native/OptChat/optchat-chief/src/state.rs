@@ -1091,6 +1091,9 @@ pub struct Item {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub requires_approval: bool,
+    /// Only explicit agent FYIs qualify. Older turns stay actionable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_fyi: bool,
     /// The resume note of a cut turn: a cut resume turn resumes again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume: bool,
@@ -1128,6 +1131,9 @@ pub struct Resume {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub requires_approval: bool,
+    /// Only explicit agent FYIs qualify. Older turns stay actionable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_fyi: bool,
     /// The full text of the cut turn's human messages, in log order: the
     /// resume turn's new messages carry them after the note (they are in
     /// the log already and are not logged again).
