@@ -21,6 +21,10 @@ pub(in crate::hub) struct OpenWork {
     /// That turn was carried on from the turn before (`turn_started` `carried`,
     /// `carried_turn.rs`): its prompt is the hub's own, and a steer is never it.
     pub(super) turn_carried: bool,
+    #[serde(default)]
+    pub(super) turn_carry_seq: Option<u64>,
+    #[serde(default)]
+    main_delivered: bool,
     /// The person's own prompt started this turn (`turn_started` `persons`).
     pub(super) turn_persons: bool,
     /// The last turn ended naming the turn it carried into (`turn_result` `carriedTo`, and when),
@@ -81,8 +85,8 @@ pub(in crate::hub) struct OpenWork {
     /// only their sequence and whether an explicit read is required.
     #[serde(default)]
     pub(super) private_steers: HashMap<String, (u64, bool)>,
-    /// A request recorded after the exact Stop and before its answer
-    /// can outlive turn_result. Refuse it even after a second restart.
+    /// This turn's still-unanswered requests can outlive its
+    /// turn_result. Refuse them even after another restart.
     #[serde(default, skip_serializing_if = "std::collections::HashSet::is_empty")]
     pub(in crate::hub) stopped_requests: std::collections::HashSet<String>,
     /// Agent requests to this host with no logged answer: (id, method,
@@ -374,7 +378,18 @@ impl OpenWork {
             && let Some((_, turn, prompt, ..)) = &self.turn
             && e.msg["promptId"].as_str() == Some(prompt.as_str())
         {
+            self.main_delivered = false;
             self.exact_stop = Some((turn.clone(), prompt.clone(), e.msg["mainOnly"] == true));
+        }
+    }
+
+    pub(super) fn note_main_delivery(&mut self, e: &crate::store::EventRecord) {
+        if self.exact_stop_active()
+            && let Some((t, p, true)) = &self.exact_stop
+            && e.msg["turnId"] == *t
+            && e.msg["promptId"] == *p
+        {
+            self.main_delivered = true;
         }
     }
 
@@ -395,12 +410,24 @@ impl OpenWork {
             && owner == turn
             && session.turn().is_some_and(|t| t.turn_id == *owner && t.prompt_id == *prompt)
         {
-            hub.resume_prompt_stop(session, child, turn, *main_only);
+            hub.resume_prompt_stop(session, child, turn, *main_only, self.main_delivered);
         }
     }
 }
 
 impl Hub {
+    pub(super) fn settle_unwritten_stop(&self, session: &Session, work: &OpenWork) {
+        let Some((seq, turn, prompt, ..)) = &work.turn else { return };
+        self.append(
+            session,
+            "mux",
+            "turn_end",
+            json!({"stopReason":"cancelled","turnId":turn,"turnSeq":seq}),
+        );
+        self.append_stamped_turn_result(session,json!({"status":"cancelled","stopReason":"cancelled","stopCause":"requested","turnId":turn,"turnSeq":seq,"promptId":prompt,"trigger":work.turn_trigger}));
+        self.save_meta(session);
+    }
+
     pub(super) fn recover_unwritten_carry(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -431,6 +458,7 @@ impl Hub {
                 trigger: work.turn_trigger,
                 ..Default::default()
             };
+            super::turn_answer::restore_steers(session, &turn_id, work, false);
             self.recover_carried(session, child, turn, None, continues, work);
         } else if work.turn.is_none()
             && let Some((from, record, at)) = &work.carry_next

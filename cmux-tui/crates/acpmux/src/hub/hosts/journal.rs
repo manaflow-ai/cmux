@@ -381,6 +381,10 @@ pub(super) struct WorkFold {
     asked: HashMap<String, (String, Value, Option<Value>)>,
     by_permission: HashMap<String, String>,
     open_request_ids: HashSet<String>,
+    /// Logged by the current turn, including requests the inbound
+    /// loop may not yet have dequeued when Stop was accepted.
+    #[serde(default)]
+    turn_requests: HashSet<String>,
     ancestors: HashSet<String>,
     /// permissionId -> the ids of its "allow always" options.
     lasting: HashMap<String, Vec<String>>,
@@ -551,6 +555,8 @@ impl WorkFold {
                 // A new harness runs no carried turn of the old one's.
                 work.carry_next = None;
                 work.turn_carried = false;
+                work.turn_carry_seq = None;
+                self.turn_requests.clear();
                 work.cloud_mobile_turn = false;
                 work.next_raised = false;
                 work.last_host_seq = 0;
@@ -585,7 +591,15 @@ impl WorkFold {
                 work.turn_trust_gate = e.msg.get("trustGate") != Some(&Value::Bool(false));
                 work.turn_persons = e.msg.get("persons") == Some(&Value::Bool(true));
                 work.turn_at = e.at;
+                self.turn_requests.clear();
                 work.turn_carried = e.msg.get("carried").is_some_and(|c| !c.is_null());
+                work.turn_carry_seq = work
+                    .carry_next
+                    .as_ref()
+                    .filter(|(_, next, _)| {
+                        work.turn_carried && next.get("turnId") == e.msg.get("turnId")
+                    })
+                    .and_then(|(_, next, _)| next["seq"].as_u64());
                 work.carry_next = None;
                 work.next_raised = false;
                 work.turn_activity = TurnActivity::default();
@@ -652,6 +666,8 @@ impl WorkFold {
                 work.turn_device = None;
                 work.turn_line = None;
                 work.turn_carried = false;
+                work.turn_carry_seq = None;
+                self.turn_requests.clear();
                 work.turn_persons = false;
                 work.next_raised = false;
                 work.compacting = false;
@@ -753,7 +769,13 @@ impl WorkFold {
                     }
                 }
             }
-            ("mux", "stopping" | "turn_stop_requested") => work.note_stop(&e),
+            ("mux", "stopping" | "turn_stop_requested") => {
+                work.note_stop(&e);
+                if work.exact_stop_active() {
+                    work.stopped_requests.extend(self.turn_requests.drain());
+                }
+            }
+            ("mux", "main_only_delivered") => work.note_main_delivery(&e),
             ("out", kind)
                 if current
                     && work.turn.is_some()
@@ -801,6 +823,7 @@ impl WorkFold {
                     self.open_request_ids.remove(&id);
                     self.requests.retain(|(r, ..)| r != id_value);
                     work.stopped_requests.remove(&id);
+                    self.turn_requests.remove(&id);
                     self.answered.insert(id);
                 }
             }
@@ -814,6 +837,8 @@ impl WorkFold {
                 if let Some(params) = params {
                     if work.exact_stop_active() {
                         work.stopped_requests.insert(id.to_string());
+                    } else if work.turn.is_some() {
+                        self.turn_requests.insert(id.to_string());
                     }
                     self.requests.push((id, kind.to_owned(), params, e.host_seq));
                 }
@@ -869,7 +894,8 @@ impl WorkFold {
 }
 
 /// The `mux` kinds `open_work` folds.
-const OPEN_WORK_MUX_KINDS: [&str; 12] = [
+const OPEN_WORK_MUX_KINDS: [&str; 13] = [
+    "main_only_delivered",
     "stopping",
     "turn_stop_requested",
     "host_started",

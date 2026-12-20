@@ -225,16 +225,26 @@ async fn already_canceling_main_only_reply_spares_subagents_and_process() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_recovered_stop_spares_the_antigravity_agent_tree() {
-    recovered_agy(false).await;
+    recovered_agy(false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_recovered_stop_followed_by_ordinary_stop_spares_the_antigravity_agent_tree() {
-    recovered_agy(true).await;
+    recovered_agy(true, false).await;
 }
 
-async fn recovered_agy(repeat: bool) {
-    let (hub, s, dir) = chat_with_env(true, &[("FAKE_AGY_REFUSE_SECOND_MAIN_ONLY", "1")]).await;
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recovered_stop_retries_only_a_refused_antigravity_main_agent() {
+    recovered_agy(false, true).await;
+}
+
+async fn recovered_agy(repeat: bool, refuse_first: bool) {
+    let env = if refuse_first {
+        "FAKE_AGY_REFUSE_FIRST_THEN_ALREADY_CANCELING"
+    } else {
+        "FAKE_AGY_REFUSE_SECOND_MAIN_ONLY"
+    };
+    let (hub, s, dir) = chat_with_env(true, &[(env, "1")]).await;
     let task = running(&hub, &s).await;
     let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
     let id = s.turn().unwrap().prompt_id;
@@ -261,8 +271,14 @@ async fn recovered_agy(repeat: bool) {
     let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
     assert_eq!(answer["stopReason"], "cancelled");
     let got = cancels(&dir);
-    assert_eq!(got.len(), 1, "a main-only Stop cannot escalate to the entire tree: {got:?}");
-    main_only_of_its_conversation(&got[0]);
+    assert_eq!(
+        got.len(),
+        if refuse_first { 2 } else { 1 },
+        "a main-only Stop cannot escalate to the entire tree: {got:?}"
+    );
+    for line in &got {
+        main_only_of_its_conversation(line);
+    }
     assert!(!escalation_steps(&hub, &s).iter().any(|st| st[0] == "restart"));
     assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid);
 }

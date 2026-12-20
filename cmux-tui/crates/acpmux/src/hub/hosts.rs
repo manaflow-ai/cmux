@@ -903,8 +903,10 @@ impl Hub {
         let mut unclaimed = std::mem::take(&mut work.late_steers);
         session.compacting.store(work.compacting, Ordering::SeqCst);
         self.recover_processes(session, work.processes.take());
-        if !self.recover_unwritten_carry(session, child, &work)
-            && let Some((turn_seq, turn_id, prompt_id, prompt, client, control)) = work.turn.clone()
+        if self.recover_unwritten_carry(session, child, &work) {
+            drop(self.recover_turn_steers(session, child, &work, &mut unclaimed, false).await);
+        } else if let Some((turn_seq, turn_id, prompt_id, prompt, client, control)) =
+            work.turn.clone()
         {
             let handoff = child.translator.is_none()
                 && session.read_meta(|m| {
@@ -921,6 +923,9 @@ impl Hub {
             match (work.prompt_request.clone(), answer) {
                 // The prompt never reached this host (or another host ran
                 // it): nothing can answer it any more.
+                (None, _) if work.exact_stop_active() => {
+                    self.settle_unwritten_stop(session, &work);
+                }
                 (None, _) => {
                     let error = "the agent host never received this turn's prompt";
                     self.fail_unheard_turn(session, child, json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "error": error, "errorText": error, "trigger": work.turn_trigger})).await;
@@ -1014,43 +1019,9 @@ impl Hub {
                             None => Some(child.await_prompt_response(request_id).await),
                         },
                     };
-                    // The steers still unanswered: one of them may end the turn. One its agent
-                    // answers `STEER_NO_TURN` (the turn ended before it read it) goes back to the
-                    // queue, as the daemon that wrote it would have run it (`unread_steer.rs`).
-                    let mut steer_answers = Vec::new();
-                    for (id, logged) in &work.steers {
-                        unclaimed.remove(&id.to_string());
-                        let prompt = work.steer_prompts.get(&id.to_string()).cloned();
-                        let codex = work.extension_steers.contains(&id.to_string());
-                        let receipt =
-                            prompt.as_ref().and_then(|p| work.private_steers.get(p)).copied();
-                        // Answered in the host's log already: the turn ended while no daemon
-                        // ran, or a shutdown cancelled the last daemon's watch of the answer.
-                        if let Some(logged) = logged {
-                            self.recovered_answer(
-                                session,
-                                prompt.as_deref(),
-                                logged,
-                                codex,
-                                receipt.map(|p| p.0),
-                            );
-                            if handoff {
-                                steer_answers.push(logged_response(logged));
-                            }
-                            continue;
-                        }
-                        let last =
-                            handoff && work.steers.last().is_some_and(|(last, _)| last == id);
-                        let answer = self::turn_answer::await_steer(
-                            session, child, &turn_id, id, last, codex,
-                        )
+                    let steer_answers = self
+                        .recover_turn_steers(session, child, &work, &mut unclaimed, handoff)
                         .await;
-                        let answer =
-                            self.unread_steer_runs_next(session, prompt, answer, codex, receipt);
-                        if rx.is_some() {
-                            steer_answers.push(answer);
-                        }
-                    }
                     let hub = self.clone();
                     let next_raised = work.next_raised;
                     let s = session.clone();
@@ -1185,7 +1156,7 @@ impl Hub {
             }
         }
         let epoch = session.permission_epoch.load(Ordering::SeqCst);
-        let turn_id = session.turn().map(|t| t.turn_id);
+        let turn_id = session.turn().filter(|_| !work.exact_stop_active()).map(|t| t.turn_id);
         // The remote floor cancelled the recovered turn (in the log, or just
         // now for an unsandboxed agent): its permissions are cancelled too,
         // never answered from the log or shown again.
@@ -1204,7 +1175,7 @@ impl Hub {
             .collect();
         for ((id, m, params, _), ask) in work.requests.into_iter().zip(asks) {
             if work.stopped_requests.contains(&id.to_string())
-                && Session::refuse_stopped_request(child, &id, &m, params.as_ref()).await
+                && session.refuse_stopped_request(child, &id, &m, params.as_ref()).await
             {
                 self.finish_agent_request(session, &id, Some(incarnation));
                 continue;

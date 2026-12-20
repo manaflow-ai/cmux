@@ -900,11 +900,15 @@ async fn a_targeted_stop_between_dequeue_and_steering_survives_both_drains() {
 
 #[tokio::test]
 async fn a_recovered_stop_keeps_only_its_unanswered_writes_after_the_next_prompt() {
-    let mut log = hosted_log_of(0, 0);
+    let mut log = Log { records: Vec::new(), host_seq: 0 };
+    log.push("mux", "host_started", json!({"incarnation":"inc"}), false);
     let write = |log: &mut Log, id: u64| {
         log.push("in","fs/write_text_file",
         json!({"jsonrpc":"2.0","id":id,"method":"fs/write_text_file","params":{"sessionId":"own","path":"out","content":"data"}}), true)
     };
+    write(&mut log, 77);
+    log.turn(0, 0);
+    // Already logged but still waiting on the inbound loop at Stop.
     write(&mut log, 78);
     log.push("mux", "stopping", json!({"turnId":"t0","promptId":"p0","promptScoped":true}), false);
     write(&mut log, 79);
@@ -920,11 +924,87 @@ async fn a_recovered_stop_keeps_only_its_unanswered_writes_after_the_next_prompt
     write(&mut log, 81);
     let (hub, root) = hub_with(1, &log).await;
     let session = hub.resolve("chat0").unwrap();
+    hub.recovery_work(&session, "inc", u64::MAX);
+    let bytes = hub.store.adoption_checkpoint("chat0").unwrap();
+    let mut point: Value = serde_json::from_slice(&bytes).unwrap();
+    point["v"] = json!(10);
+    // Older builds indexed the request but forgot its stopped owner.
+    let expected = std::collections::HashSet::from(["78".to_string(), "80".to_string()]);
+    assert_eq!(
+        serde_json::from_value::<std::collections::HashSet<String>>(
+            point["folds"]["work"]["work"]
+                .as_object_mut()
+                .unwrap()
+                .remove("stopped_requests")
+                .unwrap()
+        )
+        .unwrap(),
+        expected
+    );
+    hub.store.save_adoption_checkpoint("chat0", serde_json::to_vec(&point).unwrap()).unwrap();
+    let inputs = hub.fold_inputs(&session);
+    assert!(hub.adoption_checkpoint(&session, "inc", &inputs).is_none());
     for _ in 0..2 {
         let work = hub.open_work(&session, "inc");
-        assert_eq!(work.stopped_requests, std::collections::HashSet::from(["80".to_string()]));
+        assert_eq!(work.stopped_requests, expected);
         assert!(work.requests.iter().any(|(id, ..)| id == 80));
     }
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_recovered_stop_reserves_steers_even_before_the_carried_prompt_is_written() {
+    let mut log = hosted_log_of(0, 0);
+    log.push(
+        "mux",
+        "turn_result",
+        json!({"turnId":"t0","carriedTo":{"turnId":"b","promptId":"next","seq":3}}),
+        false,
+    );
+    log.push(
+        "mux",
+        "turn_started",
+        json!({"turnId":"b","promptId":"next","carried":{"fromTurnId":"t0","promptIds":["next"]}}),
+        false,
+    );
+    log.push("out","session/prompt",json!({"id":94,"method":"session/prompt","params":{"sessionId":"own","_meta":{"steer":true,"promptId":"c"}}}),true);
+    log.push("out","_session/steering",json!({"id":95,"method":"_session/steering","params":{"sessionId":"own","_meta":{"steer":true,"promptId":"d"}}}),true);
+    log.push("in", "response", json!({"id":95,"result":{"outcome":"promptRequired"}}), true);
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let work = hub.open_work(&session, "inc");
+    assert!(work.turn_carried && work.prompt_request.is_none());
+    assert_eq!(work.turn_carry_seq, Some(3));
+    super::super::turn_answer::restore_steers(&session, "b", &work, false);
+    let guard = session.steer_now.lock().unwrap().adopted_steer.clone().unwrap();
+    assert_eq!(guard.0, "b");
+    assert_eq!(guard.1, std::collections::HashSet::from(["94".to_string(), "95".to_string()]));
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_recovered_stop_before_the_wire_is_final_even_without_an_answer() {
+    let mut log = Log { records: Vec::new(), host_seq: 0 };
+    log.push("mux", "host_started", json!({"incarnation":"inc"}), false);
+    log.push(
+        "mux",
+        "turn_started",
+        json!({"turnId":"t","promptId":"p","prompt":"work","client":"cli"}),
+        false,
+    );
+    log.push("mux", "stopping", json!({"turnId":"t","promptId":"p","promptScoped":true}), false);
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let work = hub.open_work(&session, "inc");
+    assert!(work.exact_stop_active() && work.prompt_request.is_none());
+    hub.settle_unwritten_stop(&session, &work);
+    let events = hub.events("chat0", 0, 100).unwrap();
+    let end = events.iter().find(|e| e.kind == "turn_result").unwrap();
+    assert_eq!(end.msg["status"], "cancelled");
+    assert_eq!(end.msg["promptId"], "p");
+    assert!(hub.open_work(&session, "inc").turn.is_none());
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }

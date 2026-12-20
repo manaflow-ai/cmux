@@ -261,7 +261,10 @@ impl Hub {
                     .adopted_steer
                     .as_ref()
                     .is_some_and(|(t, ids)| t == &turn.turn_id && !ids.is_empty())
-                || now.successors.iter().any(|(from, _)| from == &turn.turn_id)
+                // The predecessor is still ending. The successor has
+                // no durable start to which a Stop can belong yet.
+                || now.successors.iter().any(|(from, to)| from == &turn.turn_id
+                    || (turn.turn_seq==0 && to==&turn.turn_id))
                 || session.agent_requests.load(std::sync::atomic::Ordering::SeqCst) > 0
                 || session.asks_in_flight.load(std::sync::atomic::Ordering::SeqCst) > 0
                 || session.compacting.load(std::sync::atomic::Ordering::SeqCst)
@@ -308,15 +311,7 @@ impl Hub {
         // A refused or unavailable main-only endpoint is not authority
         // to stop the whole Antigravity tree.
         if main_only && self.cancel_main_only(session, &child, &sid).await {
-            let current = session.turn.lock().unwrap_or_else(|e| e.into_inner());
-            if current.as_ref().is_some_and(|t| t.turn_id == turn.turn_id) {
-                *session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some(CancelDelivered {
-                        turn_id: turn.turn_id.clone(),
-                        kind: CancelKind::MainOnly,
-                        at: tokio::time::Instant::now(),
-                    });
-            }
+            self.main_stop_delivered(session, &turn, true);
         }
         tokio::spawn(self.clone().escalate_recovered_stop(
             session.clone(),
@@ -333,6 +328,29 @@ impl Hub {
             .await;
         }
         Ok(())
+    }
+
+    fn main_stop_delivered(&self, session: &Session, turn: &TurnInfo, log: bool) {
+        {
+            let current = session.turn.lock().unwrap_or_else(|e| e.into_inner());
+            if current.as_ref().is_none_or(|t| t.turn_id != turn.turn_id) {
+                return;
+            }
+            *session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(CancelDelivered {
+                    turn_id: turn.turn_id.clone(),
+                    kind: CancelKind::MainOnly,
+                    at: tokio::time::Instant::now(),
+                });
+        }
+        if log {
+            self.append(
+                session,
+                "mux",
+                "main_only_delivered",
+                json!({"turnId":turn.turn_id,"promptId":turn.prompt_id}),
+            );
+        }
     }
 
     fn persist_prompt_stop(
@@ -375,9 +393,13 @@ impl Hub {
         child: &Arc<ChildAgent>,
         turn_id: &str,
         main_only: bool,
+        delivered: bool,
     ) {
         let Some(turn) = session.turn().filter(|t| t.turn_id == turn_id) else { return };
         let main_only = main_only || Self::may_stop_main_only(session);
+        if delivered {
+            self.main_stop_delivered(session, &turn, false);
+        }
         *session.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner()) =
             Some(ExactStop::new(turn_id, main_only));
         tokio::spawn(self.clone().escalate_recovered_stop(
@@ -422,14 +444,32 @@ impl Hub {
             if !current() || !Arc::ptr_eq(&slot, &child) {
                 return;
             }
-            if main_only
-                || session
-                    .cancel_delivered
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_ref()
-                    .is_some_and(|d| d.turn_id == turn.turn_id && d.kind == CancelKind::MainOnly)
+            if session
+                .cancel_delivered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .is_some_and(|d| d.turn_id == turn.turn_id && d.kind == CancelKind::MainOnly)
             {
+                return end_exact();
+            }
+            if main_only {
+                // Intent is not delivery: the host may have died just
+                // before the main-only call. Retry that endpoint only.
+                if retry {
+                    if let Some(sid) = session.meta().agent_session_id
+                        && self.cancel_main_only(&session, &child, &sid).await
+                    {
+                        self.main_stop_delivered(&session, &turn, true);
+                    }
+                    continue;
+                }
+                self.append(
+                    &session,
+                    "mux",
+                    "main_only_unconfirmed",
+                    json!({"turnId":turn.turn_id,"promptId":turn.prompt_id}),
+                );
                 return end_exact();
             }
             if retry {

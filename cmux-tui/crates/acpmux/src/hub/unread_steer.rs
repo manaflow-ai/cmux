@@ -104,9 +104,9 @@ impl Hub {
             if let Some(prompt_id) = &prompt_id
                 && matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
             {
-                hub.requeue_unread_steer(&session, prompt_id, Some(cancels), Some(receipt), |e, id| {
+                if !hub.requeue_unread_steer(&session, prompt_id, Some(cancels), Some(receipt), |e, id| {
                     hub.queued_copy_of(&session, e, id)
-                });
+                }) { return unknown(); }
             } else if !confirmed {
                 unknown();
             }
@@ -136,17 +136,18 @@ impl Hub {
         logged: &Value,
         codex: bool,
         seq: Option<u64>,
-    ) {
-        let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty()) else { return };
+    ) -> bool {
+        let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty()) else { return true };
         if refused(logged, codex) {
             let receipt = seq.map_or_else(
                 || Receipt::PublicThrough(session.seq.load(std::sync::atomic::Ordering::SeqCst)),
                 Receipt::Refused,
             );
-            self.requeue_unread_steer(session, prompt_id, None, Some(receipt), |e, id| {
+            return self.requeue_unread_steer(session, prompt_id, None, Some(receipt), |e, id| {
                 self.queued_copy_of(session, e, id)
             });
         }
+        true
     }
 
     /// A live host with no usable delivery receipt must not silently
@@ -189,13 +190,18 @@ impl Hub {
         cancels: Option<u64>,
         expected: Option<Receipt>,
         rebuild: impl FnOnce(&EventRecord, &str) -> Result<Option<Value>, crate::rpc::RpcError>,
-    ) {
-        if self.store_unread_steer(session, prompt_id, cancels, expected, rebuild) == Some(true) {
+    ) -> bool {
+        let Some(queued) = self.store_unread_steer(session, prompt_id, cancels, expected, rebuild)
+        else {
+            return false;
+        };
+        if queued {
             self.restore_queue_only(session, Some(prompt_id));
             if !self.hold_in_protected_folder(session) {
                 self.start_restored(session);
             }
         }
+        true
     }
 
     /// During log recovery the queue itself is restored only after

@@ -30,20 +30,28 @@ impl Session {
             _ => return None,
         };
         if turn_id.is_some_and(|turn| self.recovered_stop(turn))
-            && Self::refuse_stopped_request(&child, id, method, params).await
+            && self.refuse_stopped_request(&child, id, method, params).await
         {
             return None;
         }
         Some(child)
     }
 
+    fn separate_request(&self, method: &str, params: Option<&Value>) -> bool {
+        separate_claude_gate(method, params)
+            || params.and_then(|p| p.get("sessionId")).and_then(Value::as_str).is_some_and(|sid| {
+                self.subagents.lock().unwrap_or_else(|e| e.into_inner()).owns(sid)
+            })
+    }
+
     pub(in crate::hub) async fn refuse_stopped_request(
+        &self,
         child: &ChildAgent,
         id: &Id,
         method: &str,
         params: Option<&Value>,
     ) -> bool {
-        if !separate_claude_gate(method, params) {
+        if !self.separate_request(method, params) {
             // A request that arrived after a prompt-scoped Stop cannot
             // mutate a file or display a new approval for that prompt.
             let _ = child
@@ -677,7 +685,7 @@ impl Hub {
     }
 }
 
-/// Only the Claude policy hook identifies a separate agent here.
+/// A Claude policy hook can identify a separate agent within one ACP session.
 /// This goes through the ordinary policy check, never auto-approval.
 fn separate_claude_gate(method: &str, params: Option<&Value>) -> bool {
     method == crate::claude_stdio::TOOL_GATE
@@ -695,4 +703,31 @@ fn a_recovered_stop_still_checks_background_claude_policy() {
     assert!(!separate_claude_gate(gate, Some(&params("  "))));
     assert!(!separate_claude_gate(gate, None));
     assert!(!separate_claude_gate("fs/write_text_file", Some(&params("agent-a"))));
+}
+
+#[tokio::test]
+async fn a_recovered_stop_preserves_known_native_children_but_not_an_arbitrary_id() {
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut cfg: crate::config::Config = serde_json::from_value(
+        json!({"harnesses":{"fake":{"argv":["python3",fake]}},"defaultHarness":"fake"}),
+    )
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let s = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+        .await
+        .unwrap();
+    {
+        let mut tree = s.subagents.lock().unwrap();
+        tree.set_own(Some("owner"));
+        tree.annotate(&mut json!({"sessionId":"owner","update":{"sessionUpdate":"subagent_spawned","subagentSessionId":"late-child","name":"Late","task":"Late","capabilities":{}}}));
+    }
+    let separate =
+        |id| s.separate_request("session/request_permission", Some(&json!({"sessionId":id})));
+    assert!(separate("late-child"));
+    assert!(!separate("owner"));
+    assert!(!separate("not-registered"));
+    hub.shutdown_all().await;
 }

@@ -479,3 +479,25 @@ async fn a_recovered_stop_fences_a_prompt_between_its_last_epoch_check_and_the_w
     assert!(result.is_err() || result.unwrap()["stopReason"] == "cancelled");
     hub.shutdown_all().await;
 }
+
+#[tokio::test]
+async fn a_recovered_stop_waits_for_the_carried_turn_to_be_durable() {
+    let (hub, s) = chat().await;
+    let first = TurnInfo::prompted("test", "work", "A", "original", Control::Local);
+    *s.turn.lock().unwrap() = Some(first.clone());
+    let (next, continues) =
+        hub.carried_turn(&s, Some(&first), &Carried { seq: 3, prompt_ids: vec!["next".into()] });
+    hub.take_turn(&s, &first.turn_id, Some(next.clone()));
+    let params = json!({"_meta":{"acpmux":{"ifRunningPromptId":"next"}}});
+    assert_eq!(hub.conditional_cancel(&s, &params).await.unwrap_err().code, -32030);
+    assert!(!hub.prompt_is_stopped(&s, "next").unwrap());
+    hub.begin_carried(
+        &s,
+        &first.turn_id,
+        &next,
+        &Carried { seq: 3, prompt_ids: vec!["next".into()] },
+        &continues,
+    );
+    hub.conditional_cancel(&s, &params).await.unwrap();
+    assert!(hub.prompt_is_stopped(&s, "next").unwrap());
+}
