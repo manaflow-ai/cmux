@@ -17,7 +17,8 @@ public import CmuxNextSettings
 /// a live pane's chat, so the page and the Metal side draw the same records), `scroll` (`kind`, `nth` or `offset`),
 /// `select` (`from`, `to`: [block, index] on every Metal view; omitted clears), `press` (`x`, `y`: points from the
 /// Metal side's top-left; the control there runs as a click's would, for a window that is not key, which takes no
-/// first click), `page_click` (`selector`, `nth`, default the last: a click on the React page's element), `state`.
+/// first click), `page_click` (`selector`, `nth`, default the last: a click on the React page's element); both take
+/// `session` (else the chat on screen), `state`.
 @MainActor
 public final class AgentPaneMetalDebug {
     /// The open debug window (`open`, `bench`, the launch hook); nil once it closes.
@@ -105,11 +106,15 @@ public final class AgentPaneMetalDebug {
             return state()
         case "press":
             let point = CGPoint(x: params["x"]?.doubleValue ?? 0, y: params["y"]?.doubleValue ?? 0)
-            guard let action = AgentPaneMetalSide.press(at: point) else { return .object(["error": .string("no control there")]) }
+            let session = params["session"]?.stringValue
+            guard let action = AgentPaneMetalSide.press(at: point, session: session) else {
+                return .object(["error": .string("no control there"), "side": .string(AgentPaneMetalSide.pressTarget(session))])
+            }
             return .object(["pressed": .string(action)])
         case "page_click":
             guard let selector = params["selector"]?.stringValue,
-                  AgentPaneMetalSide.clickPage(selector, nth: params["nth"]?.intValue) else {
+                  AgentPaneMetalSide.clickPage(selector, nth: params["nth"]?.intValue,
+                                                session: params["session"]?.stringValue) else {
                 return .object(["error": .string("no agent chat pane with the Metal side")])
             }
             return .object(["clicked": .string(selector)])

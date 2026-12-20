@@ -167,10 +167,10 @@ final class AgentPaneMetalSide {
         return (id, records.frames.count)
     }
 
-    /// `debug.metal_transcript` `press`: the control at `point` (from the shown live side's top-left) runs as a
-    /// click's would. Returns its action.
-    static func press(at point: CGPoint) -> String? {
-        guard let view = shownPane.flatMap({ side(of: $0, create: false)?.view }),
+    /// `debug.metal_transcript` `press`: the control at `point` (from the top-left of `session`'s live side, else the
+    /// shown one's) runs as a click's would. Returns its action.
+    static func press(at point: CGPoint, session: String?) -> String? {
+        guard let view = shownPane(session).flatMap({ side(of: $0, create: false)?.view }),
               let ref = view.surface.viewport.control(at: point),
               let (item, control) = view.surface.document.control(ref) else { return nil }
         view.onControl?(item, control.action)
@@ -178,9 +178,9 @@ final class AgentPaneMetalSide {
     }
 
     /// `debug.metal_transcript` `page_click`: a click on the `nth` (default the last) element matching `selector` in
-    /// the shown live side's React page.
-    static func clickPage(_ selector: String, nth: Int?) -> Bool {
-        guard let pane = shownPane,
+    /// `session`'s live side's React page, else the shown one's.
+    static func clickPage(_ selector: String, nth: Int?, session: String?) -> Bool {
+        guard let pane = shownPane(session),
               let data = try? JSONSerialization.data(withJSONObject: [selector]) else { return false }
         let json = String(decoding: data, as: UTF8.self).dropFirst().dropLast()
         let index = nth.map(String.init) ?? "all.length - 1"
@@ -188,11 +188,19 @@ final class AgentPaneMetalSide {
         return true
     }
 
-    /// The live side on screen (its workspace shown), else the first: other workspaces' sides stay live but hidden.
-    private static var shownPane: AgentPaneView? {
+    /// Which side `press` reads for `session`, for its reply when nothing is there: the chat, its size, its scroll.
+    static func pressTarget(_ session: String?) -> String {
+        guard let pane = shownPane(session), let view = side(of: pane, create: false)?.view else { return "no live side" }
+        let size = view.bounds.size, offset = view.surface.viewport.offset
+        return "\(pane.model.sessionId ?? "-") \(Int(size.width))x\(Int(size.height)) at \(Int(offset))"
+    }
+
+    /// `session`'s live side, else the one on screen, else the first: other workspaces' sides stay live.
+    private static func shownPane(_ session: String?) -> AgentPaneView? {
         let live = panes.compactMap { pane in side(of: pane, create: false).flatMap { $0.on ? (pane, $0.view) : nil } }
+        let named = session.flatMap { id in live.first { $0.0.model.sessionId == id } }
         let shown = live.first { $0.1.window?.isVisible == true && !$0.1.isHiddenOrHasHiddenAncestor }
-        return (shown ?? live.first)?.0
+        return (named ?? shown ?? live.first)?.0
     }
 
     /// Every live side's view (DEBUG automation: `debug.metal_transcript` `select`).
