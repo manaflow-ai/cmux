@@ -8,14 +8,25 @@ export type WorkerCountOptions = {
   minItemsPerWorker?: number;
 };
 
+function resolveCpuBudget(): number {
+  const host = Math.max(1, availableParallelism());
+  const raw = process.env.CMUX_CI_CPU_BUDGET?.trim();
+  if (raw && /^[1-9]\d*$/.test(raw)) {
+    return Math.max(1, Math.min(host, Number.parseInt(raw, 10)));
+  }
+  return host;
+}
+
 /**
- * Resolves a bounded worker count for a test workload.
+ * Resolves a bounded worker count for a test workload, clamped by both host parallelism and
+ * `CMUX_CI_CPU_BUDGET` (when set to a positive integer).
  * - Non-integer or negative env overrides are ignored (falling back to the default).
  * - Explicit "0" or "1" selects serial execution (1).
  */
 export function resolveTestWorkerCount(itemCount: number, options: WorkerCountOptions = {}): number {
   if (itemCount <= 1) return 1;
-  const maxCap = Math.max(1, options.maxWorkers ?? Math.min(8, Math.max(1, availableParallelism())));
+  const cpuBudget = resolveCpuBudget();
+  const maxCap = Math.max(1, Math.min(cpuBudget, Math.max(1, options.maxWorkers ?? 8)));
   const minItemsPerWorker = Math.max(1, options.minItemsPerWorker ?? 1);
   const envRaw = options.envVar ? process.env[options.envVar]?.trim() : undefined;
   let requested = maxCap;
@@ -59,7 +70,8 @@ export async function runBoundedWorkers<TItem, TResult>({
   extraWorkerData,
 }: RunBoundedWorkersOptions<TItem, TResult>): Promise<TResult[]> {
   if (items.length === 0) return [];
-  const actualWorkers = Math.min(Math.max(1, Math.floor(workerCount)), items.length);
+  const normalized = Number.isFinite(workerCount) ? Math.floor(workerCount) : 1;
+  const actualWorkers = Math.min(Math.max(1, normalized), items.length);
   if (actualWorkers <= 1) return await runSerial(items);
 
   const buckets: Array<Array<IndexedEntry<TItem>>> = Array.from({ length: actualWorkers }, () => []);

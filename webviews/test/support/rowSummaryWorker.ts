@@ -33,7 +33,7 @@ export function descriptionLines(container: ParentNode): string[] {
 
 /**
  * Renders every Settings view for each locale in `locales` inside the caller's installed DOM,
- * returning any description lines over `PAGE_LIMIT` graphemes in exact view order.
+ * returning any description lines over `PAGE_LIMIT` graphemes in deterministic order.
  */
 export async function checkLocalesRowSummaries(locales: readonly string[]): Promise<string[][]> {
   const { act } = await import("react");
@@ -73,13 +73,8 @@ export async function checkLocalesRowSummaries(locales: readonly string[]): Prom
         record(category.id, page.container);
       }
 
-      await act(async () => {
-        await page.store.set("appearance.theme", "light:GitHub Light,dark:Dracula");
-        page.history.push("/settings/theme");
-      });
-      await settle();
-      record("theme light/dark", page.container);
-
+      // Run all Computer Use states before mutating appearance.theme so the theme override cannot
+      // leak into the /settings/agents views.
       await act(async () => {
         page.history.push("/settings/agents");
       });
@@ -102,6 +97,17 @@ export async function checkLocalesRowSummaries(locales: readonly string[]): Prom
           record(`computer use ${phase} ${helper ?? "unsigned"}`, page.container);
         }
       }
+
+      let themeResult: { ok: boolean } | undefined;
+      await act(async () => {
+        themeResult = await page.store.set("appearance.theme", "light:GitHub Light,dark:Dracula");
+        page.history.push("/settings/theme");
+      });
+      if (!themeResult?.ok) {
+        throw new Error(`rowSummaryWorker(${locale}): failed to set appearance.theme for theme light/dark view`);
+      }
+      await settle();
+      record("theme light/dark", page.container);
     } finally {
       page.unmount();
     }

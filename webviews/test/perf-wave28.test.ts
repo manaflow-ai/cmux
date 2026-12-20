@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import { matchShikiDocument, packShikiModule } from "../scripts/packed-shiki-data.mjs";
 import { bundledIconPack } from "../src/agent-session/acpmux/icons/iconPack";
@@ -123,18 +123,26 @@ test("SettingsStore incremental overlay matches full replay across append, unsta
     const k2 = subset[2]!.key;
     const k3 = subset[3]!.key;
 
-    // 1. Sequential single appends with getSnapshot() after each (hits incremental fast-path)
+    // 1. Sequential single appends (including same-key overwrite) preserve prior snapshot immutability
     const p0 = store.set(k0, "v0");
-    expect(store.getSnapshot().rows.get(k0)?.value).toBe("v0");
+    const snap0 = store.getSnapshot();
+    expect(snap0.rows.get(k0)?.value).toBe("v0");
+
+    const p0Next = store.set(k0, "v0-next");
+    const snap0Next = store.getSnapshot();
+    expect(snap0Next).not.toBe(snap0);
+    expect(snap0.rows.get(k0)?.value).toBe("v0");
+    expect(snap0Next.rows.get(k0)?.value).toBe("v0-next");
+
     const p1 = store.set(k1, "v1");
-    expect(store.getSnapshot().rows.get(k0)?.value).toBe("v0");
+    expect(store.getSnapshot().rows.get(k0)?.value).toBe("v0-next");
     expect(store.getSnapshot().rows.get(k1)?.value).toBe("v1");
 
     // 2. Multi-stage burst without intermediate getSnapshot() (hits optimisticAll rebuild path)
     const p2 = store.set(k2, "v2");
     const p3 = store.set(k3, "v3");
     const snapBurst = store.getSnapshot();
-    expect(snapBurst.rows.get(k0)?.value).toBe("v0");
+    expect(snapBurst.rows.get(k0)?.value).toBe("v0-next");
     expect(snapBurst.rows.get(k1)?.value).toBe("v1");
     expect(snapBurst.rows.get(k2)?.value).toBe("v2");
     expect(snapBurst.rows.get(k3)?.value).toBe("v3");
@@ -146,17 +154,21 @@ test("SettingsStore incremental overlay matches full replay across append, unsta
     expect((await p1).ok).toBe(false);
     const snapAfterReject = store.getSnapshot();
     expect(snapAfterReject.rows.get(k1)?.value).toBe(subset[1]!.default);
-    expect(snapAfterReject.rows.get(k0)?.value).toBe("v0");
+    expect(snapAfterReject.rows.get(k0)?.value).toBe("v0-next");
     expect(snapAfterReject.rows.get(k2)?.value).toBe("v2");
     expect(snapAfterReject.rows.get(k3)?.value).toBe("v3");
 
-    // 4. Resolve remaining writes -> base updates and staged clears cleanly
-    for (const entry of pending) {
+    // 4. Resolve remaining writes (including queued k0 -> v0-next after v0 settles) -> base updates cleanly
+    for (const entry of pending.splice(0)) {
       if (entry.key !== k1) entry.resolve();
     }
-    const results = await Promise.all([p0, p2, p3]);
+    await drain();
+    for (const entry of pending.splice(0)) {
+      entry.resolve();
+    }
+    const results = await Promise.all([p0, p0Next, p2, p3]);
     for (const result of results) expect(result.ok).toBe(true);
-    expect(store.getSnapshot().rows.get(k0)?.value).toBe("v0");
+    expect(store.getSnapshot().rows.get(k0)?.value).toBe("v0-next");
     expect(store.getSnapshot().rows.get(k2)?.value).toBe("v2");
     expect(store.getSnapshot().rows.get(k3)?.value).toBe("v3");
   } finally {
@@ -199,10 +211,14 @@ test("matchShikiDocument matches the reference DOCUMENT regex on edge cases", ()
   expect(() => packShikiModule("export default 42;", "/fake/foo.mjs")).toThrow(/holds no Object\.freeze/);
 });
 
-test("resolveTestWorkerCount handles edge env values cleanly", () => {
+test("resolveTestWorkerCount respects CMUX_CI_CPU_BUDGET, host parallelism, and edge env values", () => {
   const envVar = "CMUX_TEST_WAVE28_WORKERS";
-  const prev = process.env[envVar];
+  const prevWorkers = process.env[envVar];
+  const prevBudget = process.env.CMUX_CI_CPU_BUDGET;
+  const host = Math.max(1, availableParallelism());
   try {
+    delete process.env.CMUX_CI_CPU_BUDGET;
+
     process.env[envVar] = "0";
     expect(resolveTestWorkerCount(20, { envVar, maxWorkers: 8 })).toBe(1);
 
@@ -210,41 +226,82 @@ test("resolveTestWorkerCount handles edge env values cleanly", () => {
     expect(resolveTestWorkerCount(20, { envVar, maxWorkers: 8 })).toBe(1);
 
     process.env[envVar] = "3";
-    expect(resolveTestWorkerCount(20, { envVar, maxWorkers: 8 })).toBe(3);
+    expect(resolveTestWorkerCount(20, { envVar, maxWorkers: 8 })).toBe(Math.min(3, host));
 
     process.env[envVar] = "99";
-    expect(resolveTestWorkerCount(20, { envVar, maxWorkers: 6 })).toBe(6);
+    expect(resolveTestWorkerCount(20, { envVar, maxWorkers: 6 })).toBe(Math.min(6, host));
 
     for (const invalid of ["-1", "NaN", "2foo", "1.5", ""]) {
       process.env[envVar] = invalid;
-      expect(resolveTestWorkerCount(20, { envVar, maxWorkers: 4 })).toBe(4);
+      expect(resolveTestWorkerCount(20, { envVar, maxWorkers: 4 })).toBe(Math.min(4, host));
     }
 
     delete process.env[envVar];
     expect(resolveTestWorkerCount(1, { envVar, maxWorkers: 8 })).toBe(1);
-    expect(resolveTestWorkerCount(10, { envVar, maxWorkers: 8, minItemsPerWorker: 4 })).toBe(2);
+    expect(resolveTestWorkerCount(10, { envVar, maxWorkers: 8, minItemsPerWorker: 4 })).toBe(Math.min(2, host));
+
+    // CMUX_CI_CPU_BUDGET clamps both default and explicit env overrides.
+    process.env.CMUX_CI_CPU_BUDGET = "2";
+    expect(resolveTestWorkerCount(20, { envVar, maxWorkers: 8 })).toBe(Math.min(2, host));
+    process.env[envVar] = "8";
+    expect(resolveTestWorkerCount(20, { envVar, maxWorkers: 8 })).toBe(Math.min(2, host));
+
+    // Invalid CMUX_CI_CPU_BUDGET values fall back to host parallelism.
+    delete process.env[envVar];
+    for (const invalidBudget of ["0", "-2", "abc"]) {
+      process.env.CMUX_CI_CPU_BUDGET = invalidBudget;
+      expect(resolveTestWorkerCount(20, { envVar, maxWorkers: 4 })).toBe(Math.min(4, host));
+    }
   } finally {
-    if (prev === undefined) delete process.env[envVar];
-    else process.env[envVar] = prev;
+    if (prevWorkers === undefined) delete process.env[envVar];
+    else process.env[envVar] = prevWorkers;
+    if (prevBudget === undefined) delete process.env.CMUX_CI_CPU_BUDGET;
+    else process.env.CMUX_CI_CPU_BUDGET = prevBudget;
   }
 });
 
-test("runBoundedWorkers rejects on unsettled exit code 0 and preserves parallel/serial parity", async () => {
+test("runBoundedWorkers rejects on unsettled exit code 0, terminates live siblings, guards non-finite counts, and preserves parity", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "cmux-wave28-worker-"));
   try {
-    // 1. Worker that exits cleanly with code 0 without posting a result must reject (never hang).
-    const silentExitWorker = path.join(dir, "silent-exit.mjs");
-    writeFileSync(silentExitWorker, `process.exit(0);\n`);
+    // 1. Worker 0 exits cleanly with code 0 without posting while worker 1 stays alive on a long timer:
+    //    must reject promptly and terminate worker 1 in finally (never hang or leak).
+    const siblingWorker = path.join(dir, "silent-exit-with-live-sibling.mjs");
+    writeFileSync(
+      siblingWorker,
+      `import { workerData } from "node:worker_threads";\n` +
+        `if (workerData.entries[0].index === 0) process.exit(0);\n` +
+        `setInterval(() => {}, 10_000);\n`,
+    );
+    const startMs = performance.now();
     await expect(
       runBoundedWorkers<number, number>({
-        workerUrl: silentExitWorker,
+        workerUrl: siblingWorker,
         items: [1, 2, 3, 4],
         workerCount: 2,
         runSerial: (xs) => xs.map((x) => x * 2),
       }),
     ).rejects.toThrow(/exited with code 0 before posting a result/);
+    expect(performance.now() - startMs).toBeLessThan(5_000);
 
-    // 2. Parallel icon digest computation matches serial computation 100% identically.
+    // 2. Non-finite workerCount falls back cleanly to serial execution without crashing.
+    expect(
+      await runBoundedWorkers<number, number>({
+        workerUrl: siblingWorker,
+        items: [1, 2, 3],
+        workerCount: Number.NaN,
+        runSerial: (xs) => xs.map((x) => x * 2),
+      }),
+    ).toEqual([2, 4, 6]);
+    expect(
+      await runBoundedWorkers<number, number>({
+        workerUrl: siblingWorker,
+        items: [1, 2, 3],
+        workerCount: Number.POSITIVE_INFINITY,
+        runSerial: (xs) => xs.map((x) => x * 3),
+      }),
+    ).toEqual([3, 6, 9]);
+
+    // 3. Parallel icon digest computation matches serial computation 100% identically.
     const sampleIcons = Object.keys(bundledIconPack.icons).slice(0, 8);
     const serial = computeIconDigestPairs(sampleIcons);
     const parallel = await runBoundedWorkers({

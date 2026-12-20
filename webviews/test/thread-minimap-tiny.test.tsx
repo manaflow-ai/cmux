@@ -3,11 +3,11 @@
 // scrollable chat. Every lit tick draws whole inside the rail's list and clear of the list's own edge fades
 // (they give way to the band in a short rail), and, where the pane has room, clear of the transcript's
 // faded edges.
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { resolveTestWorkerCount, runBoundedWorkers } from "./support/boundedWorkers";
 import { runTinyMinimapHeights, TINY_MINIMAP_HEIGHTS } from "./support/threadMinimapTinyWorker";
 
-setDefaultTimeout(120_000);
+setDefaultTimeout(300_000);
 
 let allResults: Promise<Map<number, string[]>> | null = null;
 
@@ -29,6 +29,10 @@ function getHeightResults(): Promise<Map<number, string[]>> {
   }
   return allResults;
 }
+
+beforeAll(async () => {
+  await getHeightResults();
+});
 
 for (const height of TINY_MINIMAP_HEIGHTS)
   test(`a ${height} px pane: every lit tick draws whole in the rail, at every offset`, async () => {
