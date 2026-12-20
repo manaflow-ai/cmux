@@ -54,9 +54,6 @@
 #           test-without-building, each timed in the summary).
 #           Optional arguments after it (each one `--arg`; the controller's
 #           argument pattern has no spaces, so lists are comma-separated):
-#             wire=RTT_MS:BYTES_PER_SECOND   the chat-speed live tests
-#               (ChatLongTurnMiddleLiveTests) read over this link in place of
-#               their own, e.g. wire=55:2500000 (a phone's measured round trip)
 #             only=TARGET/SUITE[,TARGET/SUITE...]   run only those kit tests
 #               (-only-testing), e.g. only=CmuxMobileLiveTests/LinkRecoveryTests
 #               (only= naming ResumeMatrixBenchTests or ResumeStagesBenchTests turns it on)
@@ -593,12 +590,6 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
           [[ "$item" == */TickHarnessCellsTests* ]] && kit_env+=(TEST_RUNNER_CMUX_TICK_HARNESS=1)
           [[ "$item" == */Resume*BenchTests* ]] && kit_env+=(TEST_RUNNER_CMUX_RESUME_LIVE_BENCH=1)
         done ;;
-      wire=?*)
-        # wire=RTT_MS:BYTES_PER_SECOND: the chat-speed live tests time their reads at this link (a phone's
-        # measured one) in place of their own (ChatLongTurnMiddleLiveTests.askedWire).
-        [[ "${sel#wire=}" =~ ^([0-9]+):([0-9]+)$ ]] ||
-          { echo "cmux-next-ios-sim.sh: wire= wants RTT_MS:BYTES_PER_SECOND, got '${sel#wire=}'" >&2; exit 2; }
-        kit_env+=("TEST_RUNNER_CMUX_MOBILE_WIRE_RTT_MS=${BASH_REMATCH[1]}" "TEST_RUNNER_CMUX_MOBILE_WIRE_BPS=${BASH_REMATCH[2]}") ;;
       ui=?*)
         IFS=',' read -r -a items < <(printf '%s\n' "${sel#ui=}")
         for item in "${items[@]}"; do
