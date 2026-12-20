@@ -162,9 +162,12 @@ fn a_reader_without_hybrid_support_still_opens_a_hybrid_file() {
     let payload = b64.decode(old.payload).unwrap();
     let opened = old.signatures.iter().any(|s| {
         s.key_id == signer.classical_id()
-            && ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, signer.raw())
-                .verify(&payload, &b64.decode(&s.sig).unwrap())
-                .is_ok()
+            && aws_lc_rs::signature::UnparsedPublicKey::new(
+                &aws_lc_rs::signature::ED25519,
+                signer.raw(),
+            )
+            .verify(&payload, &b64.decode(&s.sig).unwrap())
+            .is_ok()
     });
     assert!(opened);
 }
