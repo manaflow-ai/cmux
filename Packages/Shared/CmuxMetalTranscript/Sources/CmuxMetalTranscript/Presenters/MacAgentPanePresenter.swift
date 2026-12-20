@@ -124,7 +124,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         switch block.kind {
         case .toolHeader where MacAgentPaneMarks.isHidden(item): return Self.empty
         case .toolHeader where MacAgentPaneMarks.isCard(item): return cardBlock(item, top: top, col: col, context: context)
-        case .toolHeader where item.text.isEmpty && MacAgentPaneMarks.isFold(item):
+        case .toolHeader where context.itemLength == 0 && MacAgentPaneMarks.isFold(item):
             return foldRow(item, top: top, col: col, context: context)
         case .toolHeader where item.kind == .diff && detail == .normal && item.title.hasPrefix("Edited "):
             return editCard(item, top: top, col: col, context: context)
@@ -373,8 +373,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             // Wrap lines on is the glyph at full ink (`aria-pressed`), never a fill.
             icons.append(PlacedIcon(rect: wrap, name: MacAgentPaneMarks.icon("text.wrap"),
                                     color: wraps ? MacColor.text.index : MacColor.codeActions.index))
+            // The fence's opening offset in its message (`extra`; a snapshot rebases `start` to the block).
             // `cornerAction()`: a 26 px button around each 16 px glyph, radius 6, the pane's hover and pressed fills.
-            controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-code:\(block.start)",
+            controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-code:\(block.extra)",
                                           label: "Copy", radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))
             controls.append(PlacedControl(rect: wrap.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
@@ -403,7 +404,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                 name: MacAgentPaneMarks.icon(icon), color: MacColor.activity.index)]
         // A row with output opens and closes on a press (ToolRow.tsx: the row is its disclosure button).
         var controls: [PlacedControl] = []
-        if !item.text.isEmpty, detail == .normal {
+        if context.itemLength > 0, detail == .normal {
             let open = MacAgentPaneMarks.isOpen(item)
             icons.append(PlacedIcon(rect: CGRect(x: col.proseLeft + 24 + text.maxLineWidth + 6, y: rowTop + 11, width: 10, height: 10),
                                     name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),

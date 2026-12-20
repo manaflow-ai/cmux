@@ -33,7 +33,7 @@ nonisolated struct AgentPaneMetalRecords {
         case appendText([UInt8])
         case replace(Int, TranscriptItem)
         case image(id: String, base64: String)
-        /// The items changed in place (a turn's work folded): the feed rebuilds them from every record.
+        /// The items changed in ways the other ops do not say: the feed rebuilds them from every record.
         case rebuild
     }
 
@@ -100,6 +100,7 @@ nonisolated struct AgentPaneMetalRecords {
     private mutating func fold(at end: Double, result: [String: Any], seq: String) -> [Op] {
         guard let running = turn, running.start <= items.count else { return [] }
         turn = nil
+        let shownCount = items.count
         let work = Array(items[running.start...])
         let reply = work.last.flatMap { $0.role == .assistant && $0.kind == .text ? $0 : nil }
         let folded = reply == nil ? work : Array(work.dropLast())
@@ -138,7 +139,7 @@ nonisolated struct AgentPaneMetalRecords {
         }
         // The reply's footer (Copy, Fork, Read aloud, More): only the chat's last reply shows it at rest, an older
         // one keeps its room (conversation.css `acpmux-row--final-footer`).
-        _ = endFooter()
+        let demoted = endFooter()
         let cardMark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
         if let reply, status != "failed" {
             items.append(TranscriptItem(id: "reply-footer-\(seq)", role: .assistant, kind: .tool,
@@ -157,7 +158,12 @@ nonisolated struct AgentPaneMetalRecords {
                                                                        with: cardMark + "footer-end" + field)
         }
         tools = [:]
-        return [.rebuild]
+        // As changes in place: the turn's rows from its first on are replaced (the fold row moved them down one),
+        // the rest appended. No replay of the chat's records, and the reader keeps their place.
+        var ops: [Op] = demoted.map { [$0] } ?? []
+        for index in running.start..<min(shownCount, items.count) { ops.append(.replace(index, items[index])) }
+        if items.count > shownCount { ops += items[shownCount...].map { .append($0) } }
+        return ops
     }
 
     /// The chat's last footer goes back to how an older turn's draws (a reply's at rest, a failed turn's shown),

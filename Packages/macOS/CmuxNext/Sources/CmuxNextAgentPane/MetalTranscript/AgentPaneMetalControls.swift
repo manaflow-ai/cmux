@@ -9,7 +9,7 @@ import CmuxMetalTranscriptCore
 /// | action | React | here |
 /// | --- | --- | --- |
 /// | `toggle` (a fold, a tool row, an edit card, Details) | local disclosure state | the feed opens or closes the row in place |
-/// | `copy-code:<offset>` | `copyTextResult(code)` | the fence's text on the pasteboard |
+/// | `copy-code:<offset>` | `copyTextResult(code)` | the body of the fence opening at `offset` on the pasteboard |
 /// | `wrap` | the block's Wrap lines (`useState`, per block) | the message's fences wrap (per message, not per block) |
 /// | `copy:<item>` | the turn's markdown (`text/plain` and `text/html`) | the reply's markdown as plain text (no HTML flavour) |
 /// | `retry:user-<seq>` | page action `chat.retryPrompt {rowId}` | the same page action, the press as the gesture |
@@ -62,16 +62,19 @@ struct AgentPaneMetalControls {
         return (String(action[..<colon]), String(action[action.index(after: colon)...]))
     }
 
-    /// The fenced block whose first line starts at `offset` in `item`'s text, up to its closing fence.
+    /// The body of the fence that opens at `offset` in `item`'s text (its ``` line), up to its closing fence.
     private func codeText(item: String, offset: Int) -> String? {
-        guard let found = view.surface.document.items.first(where: { $0.id == item }), offset <= found.text.count else { return nil }
-        let rest = String(decoding: found.text[offset...], as: UTF8.self)
-        var lines: [Substring] = []
-        for line in rest.split(separator: "\n", omittingEmptySubsequences: false) {
-            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") { break }
-            lines.append(line)
+        guard let found = view.surface.document.items.first(where: { $0.id == item }), offset < found.text.count else { return nil }
+        let lines = String(decoding: found.text[offset...], as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+        guard let opening = lines.first?.trimmingCharacters(in: .whitespaces), opening.hasPrefix("```") || opening.hasPrefix("~~~")
+        else { return nil }
+        let fence = String(opening.prefix { $0 == "`" || $0 == "~" })
+        var body: [Substring] = []
+        for line in lines.dropFirst() {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix(fence) { break }
+            body.append(line)
         }
-        return lines.joined(separator: "\n")
+        return body.joined(separator: "\n")
     }
 
     private func copy(_ text: String) {
