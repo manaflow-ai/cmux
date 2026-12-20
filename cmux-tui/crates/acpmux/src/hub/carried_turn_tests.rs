@@ -548,3 +548,17 @@ async fn a_recovered_stop_does_not_let_a_targeted_steer_pass_the_first_prompt() 
     assert!(s.guarded_steer(&params).is_err());
     hub.shutdown_all().await;
 }
+
+#[tokio::test]
+async fn a_recovered_stop_does_not_hold_shutdown_for_an_answered_prompt() {
+    let (hub, s) = chat().await;
+    let child = hub.child_for(&s).await.unwrap();
+    *s.turn.lock().unwrap() = Some(TurnInfo::prompted("test", "work", "t", "p", Control::Local));
+    hub.resume_prompt_stop(&s, &child, "t", false, false);
+    assert!(s.recovered_stop("t"));
+    tokio::task::yield_now().await;
+    hub.take_turn(&s, "t", None).unwrap();
+    let report = hub.scope.close(std::time::Duration::from_millis(500)).await;
+    assert!(report.joined(), "{report}");
+    hub.shutdown_all().await;
+}

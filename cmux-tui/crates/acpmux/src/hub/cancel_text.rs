@@ -132,7 +132,7 @@ impl Session {
                 channel.tx.try_send(crate::agent::Inbound::Barrier(done))
             {
                 let tx = channel.tx.clone();
-                owner.spawn_named("stop-inbound-barrier", async move {
+                owner.spawn_until_cancelled("stop-inbound-barrier", async move {
                     let _ = tx.send(barrier).await;
                 });
             }
@@ -378,7 +378,9 @@ impl Hub {
         if main_only && self.cancel_main_only(session, &child, &sid).await {
             self.main_stop_delivered(session, &turn, true);
         }
-        self.scope.spawn_named(
+        // The durable Stop is rearmed on adoption. Its grace timer
+        // must never consume the daemon's quit or restart budget.
+        self.scope.spawn_until_cancelled(
             "escalate-recovered-stop",
             self.clone().escalate_recovered_stop(
                 session.clone(),
@@ -471,7 +473,7 @@ impl Hub {
         }
         *session.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner()) =
             Some(ExactStop::new(turn_id, main_only));
-        self.scope.spawn_named(
+        self.scope.spawn_until_cancelled(
             "escalate-recovered-stop",
             self.clone().escalate_recovered_stop(session.clone(), child.clone(), turn, main_only),
         );
