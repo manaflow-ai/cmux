@@ -138,6 +138,11 @@ describe("TS/Web Wave #60 parity & edge cases", () => {
     it("respects word boundaries, overlapping conversationId captures, and worktree extraction", () => {
       expect(agentIdIn("fooagentId: bad\nagentId: good_1\nagentId:   ")).toBe("good_1");
       expect(agentIdIn("agentId: first\nagentId: second")).toBe("second");
+      expect(agentIdIn("agentId: agentId: abc")).toBe("agentId");
+      expect(agentIdIn("fooagentId: bad\nagentId: agentId: abc")).toBe("agentId");
+      expect(Object.isFrozen(toolArtifacts({ id: "t_empty", title: "Read", kind: "read", status: "completed" }))).toBe(
+        true,
+      );
       expect(conversationIdIn("conversationId:conversationId:abc")).toBe("conversationId");
       expect(conversationIdIn('{"conversationId": "conv-42"}')).toBe("conv-42");
       expect(worktreeIn("notes\nworktreePath: /tmp/my wt\nworktreeBranch: lane/x\n")).toEqual({

@@ -1369,6 +1369,7 @@ export class SubagentFold {
 }
 
 const AGENT_ID_AFTER_Y = /\s*([A-Za-z0-9_-]+)/y;
+const AGENT_ID_RE = /\bagentId:\s*([A-Za-z0-9_-]+)/g;
 const CONVERSATION_ID_AFTER_Y = /"?\s*:\s*"?([A-Za-z0-9_-]+)/y;
 const CONVERSATION_ID_RE = /"?conversationId"?\s*:\s*"?([A-Za-z0-9_-]+)"?/g;
 const WORKTREE_PATH_RE = /^worktreePath:[ \t]*(\/[^\r\n]*?)[ \t]*$/m;
@@ -1381,17 +1382,20 @@ function isWordChar(code: number): boolean {
 /// The agentId a Claude Code Agent call's result names (`agentId: a39e817af38ddf5e7 (…)`): the
 /// last, as Claude appends it after the report, which may itself say `agentId:`.
 export function agentIdIn(text: string): string | undefined {
-  let pos = text.lastIndexOf("agentId:");
-  while (pos >= 0) {
-    if (pos === 0 || !isWordChar(text.charCodeAt(pos - 1))) {
-      AGENT_ID_AFTER_Y.lastIndex = pos + 8;
-      const match = AGENT_ID_AFTER_Y.exec(text);
-      if (match) return match[1];
-    }
-    if (pos === 0) break;
-    pos = text.lastIndexOf("agentId:", pos - 1);
+  const first = text.indexOf("agentId:");
+  if (first < 0) return undefined;
+  const last = text.lastIndexOf("agentId:");
+  if (first === last) {
+    if (first > 0 && isWordChar(text.charCodeAt(first - 1))) return undefined;
+    AGENT_ID_AFTER_Y.lastIndex = first + 8;
+    return AGENT_ID_AFTER_Y.exec(text)?.[1];
   }
-  return undefined;
+  AGENT_ID_RE.lastIndex = first;
+  let found: string | undefined;
+  for (let match = AGENT_ID_RE.exec(text); match !== null; match = AGENT_ID_RE.exec(text)) {
+    found = match[1];
+  }
+  return found;
 }
 
 /// The child conversationId an Antigravity `invoke_subagent` result names (`"conversationId": "..."`

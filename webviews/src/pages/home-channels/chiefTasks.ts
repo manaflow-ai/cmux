@@ -40,7 +40,7 @@ export interface ChiefTask {
 
 const TITLE_PREFIX_RE = /^title:\s*/i;
 const META_PREFIX_RE = /^(?:group|sidebar|expect):/i;
-const SPAWN_LINE_RE = /^- (a\d+):(.*)$/;
+const SPAWN_LINE_RE = /^- (a\d+):/;
 
 /** A task's title from its `Title:` line, else its first line. */
 function taskTitle(task: unknown, id: string): string {
@@ -107,7 +107,7 @@ function spawned(step: HomeRunStep): ChiefTask[] {
       const line = output.slice(start, end);
       const match = SPAWN_LINE_RE.exec(line);
       if (match) {
-        parsed.push({ id: match[1]!, hidden: match[2]!.startsWith(" hidden:") });
+        parsed.push({ id: match[1]!, hidden: output.startsWith(" hidden:", start + match[0].length) });
       }
     }
     if (nl < 0) break;

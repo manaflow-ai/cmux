@@ -3,8 +3,8 @@ import { pathKey, toolCanonical, type AcpmuxActivity } from "../model";
 import type { Artifact } from "./artifactPreview";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
-const cache = new WeakMap<Tool, Artifact[]>();
-const EMPTY_ARTIFACTS: Artifact[] = [];
+const cache = new WeakMap<Tool, readonly Artifact[]>();
+const EMPTY_ARTIFACTS: readonly Artifact[] = Object.freeze([]);
 const HTML_FILE = /\.html?$/i;
 const HTML_HINT = /\.htm/i;
 const WRITE = /^(?:write|write_file|writefile|create_file)(?:[\s:]|$)/i;
@@ -124,7 +124,7 @@ function completeEditDiff(diff: Diff, replacements: Set<string> | undefined): bo
   return replacements !== undefined || wholeDocument(diff.newText);
 }
 
-export function toolArtifacts(tool: Tool): Artifact[] {
+export function toolArtifacts(tool: Tool): readonly Artifact[] {
   if (tool.status !== "completed" || (tool.kind !== "edit" && tool.kind !== "fileChange")) return EMPTY_ARTIFACTS;
   const previous = cache.get(tool);
   if (previous) return previous;
