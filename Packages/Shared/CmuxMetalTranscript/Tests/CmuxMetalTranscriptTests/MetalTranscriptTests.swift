@@ -258,19 +258,18 @@ struct MetalTranscriptTests {
     /// Inline code's chip takes room as CSS padding does: it sits between the spaces beside it, not over them
     /// (verifier on bc01a06: Metal drew "Step[on]more" tight where React draws "Step on more" with room).
     @Test func inlineCodeChipTakesItsOwnRoom() throws {
-        let fonts = TranscriptFonts(metrics: .mac)
-        let document = TranscriptDocument(metrics: .mac, fonts: fonts, width: 700)
+        let document = TranscriptDocument(metrics: .mac, width: 700)
         document.setItems([TranscriptItem(id: "a", role: .assistant, kind: .text, text: Array("Step `on` more\n".utf8))])
         let laid = document.laidBlock(0).block
         #expect(laid.text == "Step on more")
         let line = try #require(laid.lines.first)
         let chip = try #require(laid.rects.first { $0.color == ColorRole.inlineCodeBackground.rawValue }).rect
-        var space = CGGlyph(0), character = UniChar(32), advance = CGSize.zero
-        #expect(CTFontGetGlyphsForCharacters(fonts.body, &character, &space, 1))
-        CTFontGetAdvancesForGlyphs(fonts.body, .horizontal, &space, &advance, 1)
-        let spaceBefore = line.origin.x + CTLineGetOffsetForStringIndex(line.line, 4, nil)
-        let spaceAfter = line.origin.x + CTLineGetOffsetForStringIndex(line.line, 7, nil)
-        #expect(chip.minX >= spaceBefore + advance.width - 0.5, "chip \(chip) over the space before it at \(spaceBefore)")
+        // A space as this line lays it: the one after the chip, whose advance carries no padding.
+        func offset(_ index: Int) -> CGFloat { line.origin.x + CTLineGetOffsetForStringIndex(line.line, index, nil) }
+        let space = offset(8) - offset(7)
+        let spaceBefore = offset(4), spaceAfter = offset(7)
+        #expect(space > 0)
+        #expect(chip.minX >= spaceBefore + space - 0.5, "chip \(chip) over the space before it at \(spaceBefore), a space \(space)")
         #expect(chip.maxX <= spaceAfter + 0.5, "chip \(chip) over the space after it at \(spaceAfter)")
     }
 
