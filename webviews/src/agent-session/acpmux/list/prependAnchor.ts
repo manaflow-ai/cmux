@@ -22,12 +22,34 @@ export type CommittedRow = {
   readonly end: number;
 };
 
+export type PreCommitCandidate = {
+  readonly rowId: string;
+  readonly preCommitStart: number;
+  readonly nextRowId?: string;
+};
+
 export type PreCommitAnchor = {
   readonly sessionId: string | undefined;
   readonly rowId: string;
   readonly preCommitStart: number;
   readonly preCommitScrollTop: number;
+  /** Ordered visible fallback candidates starting at `rowId` for when the top row collapses/folds. */
+  readonly candidates?: readonly PreCommitCandidate[];
 };
+
+export type PreCommitFallbackLayout = {
+  readonly rows: readonly { readonly id: string }[];
+  readonly geometry: {
+    readonly count: number;
+    upperBoundTop(top: number): number;
+    topAt(index: number): number;
+    heightAt(index: number): number;
+  };
+  /** Added to `geometry.topAt(i)` to match virtual-item visual starts (`contentStart`). */
+  readonly contentStart: number;
+};
+
+const MAX_PRECOMMIT_CANDIDATES = 16;
 
 /// Snapshots the committed visual coordinates of currently mounted virtual rows so subsequent
 /// in-place mutations to `measurementsCache` (from ResizeObserver) never corrupt pre-commit anchor
@@ -54,36 +76,134 @@ export function captureCommittedRows(
   return out;
 }
 
-/// Captures the live `scrollTop` and the first visible committed row immediately before React
-/// mutates the DOM (`BeforeCommit.getSnapshotBeforeUpdate`). Zero forced layout reads.
+/// Captures the live `scrollTop` and the first visible committed row (plus fallback candidates)
+/// immediately before React mutates the DOM (`BeforeCommit.getSnapshotBeforeUpdate`). Zero forced
+/// layout reads.
+///
+/// When `viewportHeight > 0`, never picks a `committedRow` that does not intersect the live
+/// viewport `[threshold, preCommitScrollTop + viewportHeight]`: after a fast upward fling across a
+/// main-thread hitch, `committedRows` still holds rows thousands of pixels below the viewport, and
+/// anchoring on them teleports the reader back down whenever rows above them grow. Instead falls
+/// back to `fallback` (`placedLayoutRef.current.geometry`, O(log N)) or returns `null`.
 export function capturePreCommitAnchor(
   sessionId: string | undefined,
   scrollTop: number,
   topInset: number,
   committedRows: readonly CommittedRow[],
   virtualizerWriteDelta = 0,
+  viewportHeight?: number,
+  fallback?: PreCommitFallbackLayout,
 ): PreCommitAnchor | null {
-  if (committedRows.length === 0 || !Number.isFinite(scrollTop)) return null;
+  if (!Number.isFinite(scrollTop)) return null;
+  if (committedRows.length === 0 && (!fallback || fallback.rows.length === 0)) return null;
   // Strip any scrollTop delta that @tanstack/virtual-core already wrote between the previous commit
   // and this <BeforeCommit> (e.g. `_flushHoldIfReady` releasing holdOffset or a ResizeObserver
   // above-viewport correction) so the coordinate system matches `committedRows`.
   const preCommitScrollTop = Math.max(0, scrollTop - virtualizerWriteDelta);
   const threshold = preCommitScrollTop + topInset + 1;
-  let picked = committedRows[0]!;
+  const boundedView = viewportHeight !== undefined && viewportHeight > 0;
+  const viewBottom = boundedView ? preCommitScrollTop + viewportHeight : Number.POSITIVE_INFINITY;
+
+  let pickedIdx = -1;
   for (let i = 0; i < committedRows.length; i += 1) {
     const row = committedRows[i]!;
     if (row.end > threshold) {
-      picked = row;
+      if (!boundedView || row.start < viewBottom) pickedIdx = i;
       break;
     }
-    picked = row;
   }
-  return {
-    sessionId,
-    rowId: picked.rowId,
-    preCommitStart: picked.start,
-    preCommitScrollTop,
-  };
+  if (pickedIdx < 0 && !boundedView && committedRows.length > 0) {
+    pickedIdx = committedRows.length - 1;
+  }
+
+  if (pickedIdx >= 0) {
+    const picked = committedRows[pickedIdx]!;
+    const candidates: PreCommitCandidate[] = [];
+    const limit = Math.min(committedRows.length, pickedIdx + MAX_PRECOMMIT_CANDIDATES);
+    for (let i = pickedIdx; i < limit; i += 1) {
+      const row = committedRows[i]!;
+      candidates.push({
+        rowId: row.rowId,
+        preCommitStart: row.start,
+        nextRowId: committedRows[i + 1]?.rowId,
+      });
+    }
+    return {
+      sessionId,
+      rowId: picked.rowId,
+      preCommitStart: picked.start,
+      preCommitScrollTop,
+      candidates,
+    };
+  }
+
+  // Fast fling moved `el.scrollTop` outside the last commit's mounted `committedRows`: look up the
+  // actually visible row in `placedLayout.geometry` (O(log N)) so we anchor on what the reader sees.
+  if (boundedView && fallback && fallback.rows.length > 0 && fallback.geometry.count === fallback.rows.length) {
+    const { rows, geometry, contentStart } = fallback;
+    const target = Math.max(0, threshold - contentStart);
+    let idx = Math.max(0, Math.min(rows.length - 1, geometry.upperBoundTop(target) - 1));
+    while (idx < rows.length && geometry.topAt(idx) + geometry.heightAt(idx) + contentStart <= threshold) {
+      idx += 1;
+    }
+    if (idx < rows.length) {
+      const rowStart = geometry.topAt(idx) + contentStart;
+      const rowEnd = rowStart + geometry.heightAt(idx);
+      if (rowEnd > threshold && rowStart < viewBottom) {
+        const candidates: PreCommitCandidate[] = [];
+        const limit = Math.min(rows.length, idx + MAX_PRECOMMIT_CANDIDATES);
+        for (let i = idx; i < limit; i += 1) {
+          candidates.push({
+            rowId: rows[i]!.id,
+            preCommitStart: geometry.topAt(i) + contentStart,
+            nextRowId: rows[i + 1]?.id,
+          });
+        }
+        return {
+          sessionId,
+          rowId: candidates[0]!.rowId,
+          preCommitStart: candidates[0]!.preCommitStart,
+          preCommitScrollTop,
+          candidates,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+/// Resolves the first surviving visible candidate from `snapshot` whose neighbor order still holds,
+/// falling back to a moved candidate only when no neighbor-preserving candidate survives.
+export function resolvePreCommitCandidate<T extends { readonly id: string }>(
+  snapshot: PreCommitAnchor,
+  rows: readonly T[],
+  rowIndexOf: (rows: readonly T[], rowId: string) => number | undefined,
+  postStartAt: (index: number) => number | undefined,
+): { readonly rowId: string; readonly preCommitStart: number; readonly postCommitStart: number } | null {
+  const candidates: readonly PreCommitCandidate[] =
+    snapshot.candidates && snapshot.candidates.length > 0
+      ? snapshot.candidates
+      : [{ rowId: snapshot.rowId, preCommitStart: snapshot.preCommitStart }];
+  let fallback: { readonly rowId: string; readonly preCommitStart: number; readonly postCommitStart: number } | null =
+    null;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i]!;
+    const idx = rowIndexOf(rows, candidate.rowId);
+    if (idx === undefined) continue;
+    const postCommitStart = postStartAt(idx);
+    if (postCommitStart === undefined) continue;
+    const resolved = { rowId: candidate.rowId, preCommitStart: candidate.preCommitStart, postCommitStart };
+    if (candidate.nextRowId !== undefined) {
+      const nextIdx = rowIndexOf(rows, candidate.nextRowId);
+      if (nextIdx !== undefined && nextIdx < idx) {
+        fallback ??= resolved;
+        continue;
+      }
+    }
+    return resolved;
+  }
+  return fallback;
 }
 
 export type RelativeAnchorInput = {
