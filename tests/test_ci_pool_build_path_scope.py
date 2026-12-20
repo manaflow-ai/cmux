@@ -71,6 +71,42 @@ class PoolBuildPathScopeTests(unittest.TestCase):
         skipped = rw.plan_paths(ROOT, ["README.md"], own_only=True, only_root=FFI_ROOT)
         self.assertEqual(skipped, [])
 
+    def test_pool_build_path_and_intro_walk_route_through_step_table(self) -> None:
+        import sys
+
+        if str(ROOT / "scripts" / "ci") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import ci_steps  # noqa: PLC0415
+
+        table = ci_steps.load()
+        cases = (
+            (
+                "pool-build-path",
+                "pool-build-path.yml",
+                f"{FFI_ROOT}/src/lib.rs",
+                "webviews/scripts/intro-walk.mjs",
+            ),
+            (
+                "intro-walk-check",
+                "intro-walk-check.yml",
+                "webviews/scripts/intro-walk.mjs",
+                f"{FFI_ROOT}/src/lib.rs",
+            ),
+        )
+        for step_name, wf_name, hit, miss in cases:
+            with self.subTest(step=step_name):
+                self.assertIn(step_name, table.steps)
+                step = table.steps[step_name]
+                self.assertEqual(step.job, "linux")
+                self.assertEqual(step.tier, "push")
+                self.assertTrue(step.land_gate)
+                self.assertFalse(step.pr_scope)
+                self.assertIn(step_name, ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+                self.assertNotIn(step_name, ci_steps.nightly_gate_steps(table, [miss], ["linux"]))
+                wf = yaml.safe_load((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
+                on_block = wf.get("on") or wf.get(True) or {}
+                self.assertEqual(on_block["pull_request"].get("branches-ignore"), ["feat-cmux-next", "main"])
+
 
 if __name__ == "__main__":
     unittest.main()
