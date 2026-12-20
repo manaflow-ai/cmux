@@ -521,9 +521,7 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
         account_directory,
         harness: kind.to_string(),
         session_id: session.to_string(),
-        working_directory: working_directory
-            .or(directory)
-            .map(str::to_string),
+        working_directory: working_directory.or(directory).map(str::to_string),
     })
 }
 
