@@ -3,29 +3,29 @@ NEXT iOS app (cmux-next-ios), and the real history names detectors that exist.""
 
 from __future__ import annotations
 
-import contextlib
-import importlib.util
-import io
 import json
+import multiprocessing
 import os
 import plistlib
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from pathlib import Path
+
 
 def _safe_load_yaml(stream):
     import yaml  # noqa: PLC0415
 
     return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-from pathlib import Path
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.path.dirname(str(ROOT / "cmux-next-ios/scripts/app_review_gate.py")))
-import app_review_gate as gate  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+import app_review_gate as gate  # noqa: E402  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -34,8 +34,94 @@ def write(root: Path, rel: str, text: str) -> None:
     path.write_text(text)
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class AppReviewGateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is AppReviewGateTests:
+            _ensure_fork_pool()
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         write(self.root, "cmux-next-ios/AppStoreReview/metadata/app-info/en-US.json",
@@ -65,7 +151,8 @@ class AppReviewGateTests(unittest.TestCase):
               json.dumps({"rejections": [{"date": "d", "guideline": "1.5", "summary": "s", "detectors": ["uitest:testX"]}]}))
 
     def tearDown(self) -> None:
-        self.tmp.cleanup()
+        if hasattr(self, "tmp"):
+            self.tmp.cleanup()
 
     def run_lint(self, lane: str = "appstore") -> list[str]:
         lint = gate.Lint(self.root, lane)
@@ -78,9 +165,11 @@ class AppReviewGateTests(unittest.TestCase):
     def rules(self, lint) -> set[str]:
         return {f.rule for f in lint.findings if f.severity == "blocker"}
 
+    @_fork_case("AppReviewGateTests")
     def test_clean_fixture_has_no_blockers(self) -> None:
         self.assertEqual(self.rules(self.run_lint()), set())
 
+    @_fork_case("AppReviewGateTests")
     def test_missing_support_url_blocks(self) -> None:
         write(self.root, "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json",
               json.dumps({"description": "cmux for iPhone"}))
@@ -97,25 +186,31 @@ class AppReviewGateTests(unittest.TestCase):
                 f"        CMUX_MOBILE_APPLE_SIGN_IN: \"NO\"\n        TARGETED_DEVICE_FAMILY: \"{families}\"\n"))
         return {f.message for f in self.run_lint().findings if f.rule == "metadata.screenshots"}
 
+    @_fork_case("AppReviewGateTests")
     def test_an_iphone_only_app_needs_no_ipad_screenshots(self) -> None:
         # App Store Connect: iPad screenshots are "Required if app runs on iPad".
         self.assertEqual(self.screenshot_findings("1"), set())
 
+    @_fork_case("AppReviewGateTests")
     def test_an_app_that_runs_on_ipad_needs_ipad_screenshots(self) -> None:
         self.assertEqual(self.screenshot_findings("1,2"), {"no ipad screenshots"})
 
+    @_fork_case("AppReviewGateTests")
     def test_an_app_with_no_device_family_runs_on_ipad_too(self) -> None:
         # xcodegen's and Xcode's iOS default is "1,2".
         self.assertEqual(self.screenshot_findings(None), {"no ipad screenshots"})
 
+    @_fork_case("AppReviewGateTests")
     def test_an_iphone_only_app_still_needs_iphone_screenshots(self) -> None:
         shutil.rmtree(self.root / "cmux-next-ios/AppStoreReview/screenshots/en-US/iphone")
         self.assertEqual(self.screenshot_findings("1"), {"no iphone screenshots"})
 
+    @_fork_case("AppReviewGateTests")
     def test_the_real_app_targets_iphone_and_ipad(self) -> None:
         # Every shipping build in the real project.yml is native on both families.
         self.assertEqual(gate.app_device_families(ROOT), frozenset({"1", "2"}))
 
+    @_fork_case("AppReviewGateTests")
     def test_a_debug_only_family_does_not_change_the_shipping_family(self) -> None:
         project = self.root / "cmux-next-ios/project.yml"
         project.write_text(project.read_text().replace(
@@ -124,16 +219,19 @@ class AppReviewGateTests(unittest.TestCase):
             "      configs:\n        Debug:\n          TARGETED_DEVICE_FAMILY: \"1,2\"\n"))
         self.assertEqual(gate.app_device_families(self.root), frozenset({"1"}))
 
+    @_fork_case("AppReviewGateTests")
     def test_families_prints_the_shipped_families(self) -> None:
         # ios-review-gate.yml uses this output to require the native iPad leg.
         out = subprocess.run([sys.executable, "-I", str(ROOT / "cmux-next-ios/scripts/app_review_gate.py"), "families",
                               "--source-root", str(ROOT)], capture_output=True, text=True, check=True).stdout
         self.assertEqual(out.strip(), "1,2")
 
+    @_fork_case("AppReviewGateTests")
     def test_missing_account_deletion_blocks(self) -> None:
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift", 'Text("Account")\n')
         self.assertIn("account.deletion", self.rules(self.run_lint()))
 
+    @_fork_case("AppReviewGateTests")
     def test_external_purchase_link_blocks(self) -> None:
         write(self.root, "cmux-next-ios/App/Buy.swift", 'let u = URL(string: "https://checkout.stripe.com/x")\n')
         self.assertIn("iap.external-purchase", self.rules(self.run_lint()))
@@ -144,10 +242,12 @@ class AppReviewGateTests(unittest.TestCase):
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Chief.swift",
               f"final class ChiefSession {{}}\n{consent}\n{report}\n")
 
+    @_fork_case("AppReviewGateTests")
     def test_ai_chat_without_consent_blocks(self) -> None:
         self.write_chief(consent="")
         self.assertIn("ai.consent", self.rules(self.run_lint()))
 
+    @_fork_case("AppReviewGateTests")
     def test_ai_consent_must_name_the_providers(self) -> None:
         self.write_chief(consent='let k = "cmuxMobile.chief.aiSharingConsent"; let p = String(localized: "p", defaultValue: "our AI")')
         self.assertIn("ai.consent", self.rules(self.run_lint()))
@@ -158,15 +258,18 @@ class AppReviewGateTests(unittest.TestCase):
     GATED = ("conversation.sendGate = { retry in guard !ChiefAIConsent.isGranted "
              "else { return true }; return false }")
 
+    @_fork_case("AppReviewGateTests")
     def test_ai_consent_naming_the_providers_passes(self) -> None:
         self.write_chief(consent=f"{self.NAMED}\n{self.GATED}")
         self.assertEqual(self.rules(self.run_lint()), set())
 
+    @_fork_case("AppReviewGateTests")
     def test_ai_consent_only_on_the_send_button_blocks(self) -> None:
         # Asked in the Send button's handler alone: Return and the effect picker skip it.
         self.write_chief(consent=f"{self.NAMED}\nfunc sendTapped() {{ if !ChiefAIConsent.isGranted {{ return }} }}")
         self.assertIn("ai.consent", self.rules(self.run_lint()))
 
+    @_fork_case("AppReviewGateTests")
     def test_ai_consent_naming_one_fixed_list_blocks(self) -> None:
         # The question named "Anthropic (Claude) and OpenAI" whatever engine Chief ran on: a Chief on
         # Gemini or cmux models sent to a company it never named.
@@ -176,11 +279,13 @@ class AppReviewGateTests(unittest.TestCase):
                                  "else {{ return true }}; return false }}")
         self.assertIn("ai.consent", self.rules(self.run_lint()))
 
+    @_fork_case("AppReviewGateTests")
     def test_ai_chat_without_a_report_control_blocks(self) -> None:
         self.write_chief(consent='let k = "aiSharingConsent"; let p = String(localized: "p", defaultValue: "Anthropic and OpenAI")',
                          report="")
         self.assertIn("ugc.report", self.rules(self.run_lint()))
 
+    @_fork_case("AppReviewGateTests")
     def test_unfinished_copy_blocks(self) -> None:
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/Labs.swift",
               'Text("Adds a toggle. Still in progress.")\n// Text("coming soon") in a comment is fine\n')
@@ -188,6 +293,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual([f.where for f in lint.findings if f.rule == "copy.unfinished"],
                          ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/Labs.swift:1"])
 
+    @_fork_case("AppReviewGateTests")
     def test_an_ipv4_only_lookup_and_an_allow_pre_prompt_warn(self) -> None:
         write(self.root, "cmux-next-ios/App/Net.swift",
               'let h = gethostbyname(name)\nlet u = "http://10.0.0.1:8080/x"\nButton("Allow Camera") {}\n')
@@ -195,6 +301,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn(("net.ipv4-only", "warning"), found)
         self.assertIn(("privacy.pre-prompt", "warning"), found)
 
+    @_fork_case("AppReviewGateTests")
     def test_a_decorated_name_or_a_competitor_keyword_blocks(self) -> None:
         write(self.root, "cmux-next-ios/AppStoreReview/metadata/app-info/en-US.json",
               json.dumps({"name": "cmux: Best Agent App", "subtitle": "x", "privacyPolicyUrl": "https://cmux.com/privacy-policy"}))
@@ -204,16 +311,19 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("metadata.decoration", rules)
         self.assertIn("metadata.competitor-terms", rules)
 
+    @_fork_case("AppReviewGateTests")
     def test_the_real_app_asks_before_sharing_with_ai_and_can_report(self) -> None:
         lint = gate.Lint(ROOT, "appstore")
         lint.check_sources()
         self.assertEqual({f.rule for f in lint.findings} & {"ai.consent", "ugc.report", "copy.unfinished"}, set())
 
+    @_fork_case("AppReviewGateTests")
     def test_a_source_without_the_next_app_is_never_a_pass(self) -> None:
         # main ships the classic ios/ app today; the gate judges NEXT only.
         (self.root / "cmux-next-ios/project.yml").unlink()
         self.assertIn("source.not-next", self.rules(self.run_lint()))
 
+    @_fork_case("AppReviewGateTests")
     def test_the_app_store_lane_needs_the_app_store_configuration(self) -> None:
         project = self.root / "cmux-next-ios/project.yml"
         lint = gate.Lint(self.root, "appstore")
@@ -228,6 +338,7 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_appstore_config()
         self.assertIn("appstore.config-missing", self.rules(lint))
 
+    @_fork_case("AppReviewGateTests")
     def test_the_internal_submission_lane_needs_testflight_and_cmux_internals_bundle(self) -> None:
         project = self.root / "cmux-next-ios/project.yml"
         project.write_text(project.read_text().replace(
@@ -245,6 +356,7 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_appstore_config()
         self.assertIn("appstore.config-missing", self.rules(lint))
 
+    @_fork_case("AppReviewGateTests")
     def test_only_the_submission_lanes_run_the_configuration_check_in_lint(self) -> None:
         checked = {}
         for lane in gate.LANES:
@@ -253,6 +365,7 @@ class AppReviewGateTests(unittest.TestCase):
             checked[lane] = "appstore-config" in json.loads(out.read_text())["checked"]
         self.assertEqual(checked, {"appstore": True, "internal": False, "internal-submission": True})
 
+    @_fork_case("AppReviewGateTests")
     def test_the_internal_submission_lane_holds_entitlements_to_the_app_store_rules(self) -> None:
         ents = {"get-task-allow": True, "aps-environment": "development",
                 "com.apple.developer.networking.networkextension": ["packet-tunnel-provider"]}
@@ -263,6 +376,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(self.rules(submission), {"entitlement.debug", "entitlement.aps", "entitlement.vpn"})
         self.assertEqual(self.rules(internal), set(), "the ordinary internal lane is unchanged")
 
+    @_fork_case("AppReviewGateTests")
     def test_the_internal_submission_binary_must_be_cmux_internal_without_vpn(self) -> None:
         app = self.root / "Payload/CmuxMobileApp.app"
         app.mkdir(parents=True)
@@ -278,6 +392,7 @@ class AppReviewGateTests(unittest.TestCase):
             lint.check_app_bundle(app)
             self.assertEqual(self.rules(lint) & {"api.vpn", "binary.bundle-id"}, want, (bundle_id, lane))
 
+    @_fork_case("AppReviewGateTests")
     def test_an_internal_submission_is_never_judged_without_asc_validate(self) -> None:
         out = self.root / "report.md"
         for lane, want in (("internal-submission", True), ("internal", False), ("appstore", False)):
@@ -286,12 +401,14 @@ class AppReviewGateTests(unittest.TestCase):
             gate.main(["report", "--lint", str(lint_json), "--asc-skipped", "--out", str(out)])
             self.assertEqual("asc validate did not run" in out.read_text(), want, lane)
 
+    @_fork_case("AppReviewGateTests")
     def test_asc_validates_the_app_store_configurations_version(self) -> None:
         self.assertEqual(gate.marketing_version(self.root, "appstore"), "1.0.0")
         self.assertEqual(gate.marketing_version(self.root, "internal"), "1.2.0")
         # cmux INTERNAL as a submission: the TestFlight configuration sets no version of its own.
         self.assertEqual(gate.marketing_version(self.root, "internal-submission"), "1.2.0")
 
+    @_fork_case("AppReviewGateTests")
     def test_missing_store_metadata_is_a_clear_blocker(self) -> None:
         import shutil
         shutil.rmtree(self.root / "cmux-next-ios/AppStoreReview/metadata")
@@ -299,6 +416,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("metadata.missing", self.rules(lint))
         self.assertTrue(any("cmux-next-ios/AppStoreReview/metadata" in f.message for f in lint.findings))
 
+    @_fork_case("AppReviewGateTests")
     def test_a_raw_error_dump_in_user_text_warns_but_a_log_line_does_not(self) -> None:
         rel = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/Failing.swift"
         write(self.root, rel,
@@ -315,17 +433,20 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual([(f.severity, f.where) for f in raw], [("warning", f"{rel}:1")])
         self.assertNotIn("ux.raw-error", self.rules(lint))
 
+    @_fork_case("AppReviewGateTests")
     def test_google_and_github_without_apple_block(self) -> None:
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Welcome.swift",
               'let g = "Continue with Google"; let h = "Continue with GitHub"\n')
         self.assertIn("signin.apple", self.rules(self.run_lint()))
 
+    @_fork_case("AppReviewGateTests")
     def test_apple_sign_in_off_in_every_shipping_configuration_blocks(self) -> None:
         # Debug hides the Apple button; a shipping configuration must turn it on.
         project = self.root / "cmux-next-ios/project.yml"
         project.write_text(project.read_text().replace('"YES"', '"NO"'))
         self.assertIn("signin.apple-shipping", self.rules(self.run_lint()))
 
+    @_fork_case("AppReviewGateTests")
     def test_apple_sign_in_is_judged_in_this_lanes_configuration_only(self) -> None:
         # TestFlight turning it on proves nothing about the AppStore build.
         project = self.root / "cmux-next-ios/project.yml"
@@ -335,10 +456,12 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("signin.apple-shipping", self.rules(self.run_lint("appstore")))
         self.assertNotIn("signin.apple-shipping", self.rules(self.run_lint("internal")))
 
+    @_fork_case("AppReviewGateTests")
     def test_a_missing_app_store_entitlements_file_blocks(self) -> None:
         (self.root / "cmux-next-ios/App/CmuxMobileApp-TestFlight.entitlements").unlink()
         self.assertIn("signin.apple-entitlement", self.rules(self.run_lint()))
 
+    @_fork_case("AppReviewGateTests")
     def test_a_configuration_with_no_entitlements_blocks(self) -> None:
         project = self.root / "cmux-next-ios/project.yml"
         text = project.read_text()
@@ -359,6 +482,7 @@ class AppReviewGateTests(unittest.TestCase):
         (app / "CmuxMobileApp").write_bytes(b"\x00")
         return app
 
+    @_fork_case("AppReviewGateTests")
     def test_the_binary_must_be_this_lanes_app_from_the_judged_commit(self) -> None:
         lint = gate.Lint(self.root, "appstore")
         lint.check_app_bundle(self.bundle(), "a" * 40)
@@ -376,6 +500,7 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_app_bundle(self.bundle(), "a" * 40)
         self.assertIn("binary.bundle-id", self.rules(lint))
 
+    @_fork_case("AppReviewGateTests")
     def test_app_store_entitlements_without_sign_in_with_apple_block(self) -> None:
         write(self.root, "cmux-next-ios/App/CmuxMobileApp-TestFlight.entitlements",
               plistlib.dumps({"aps-environment": "production"}).decode())
@@ -401,14 +526,17 @@ class AppReviewGateTests(unittest.TestCase):
     def iap_rules(self) -> set[str]:
         return {f.rule for f in self.run_lint().findings if f.rule.startswith(("iap.", "metadata.subscription"))}
 
+    @_fork_case("AppReviewGateTests")
     def test_an_app_without_storekit_has_no_subscription_rules(self) -> None:
         self.assertEqual(self.iap_rules(), set())
 
+    @_fork_case("AppReviewGateTests")
     def test_a_selling_app_with_restore_terms_and_notes_passes(self) -> None:
         self.write_billing()
         self.assertEqual(self.iap_rules(), set())
         self.assertIn("subscriptions", self.run_lint().checked)
 
+    @_fork_case("AppReviewGateTests")
     def test_storekit_without_restore_or_renewal_terms_blocks(self) -> None:
         self.write_billing(plans="import StoreKit\nText(\"Plans\")\n")
         write(self.root, "Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBilling/LiveStoreKitClient.swift", "import StoreKit\n")
@@ -416,16 +544,19 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertTrue({"iap.restore", "iap.disclosure"} <= rules, rules)
         self.assertIn("iap.manage", {f.rule for f in self.run_lint().findings if f.severity == "warning"})
 
+    @_fork_case("AppReviewGateTests")
     def test_review_notes_that_say_the_app_sells_nothing_block(self) -> None:
         self.write_billing(notes="Payments: the app sells no digital goods and has no purchase links.\n")
         self.assertIn("iap.review-notes", self.rules(self.run_lint()))
 
+    @_fork_case("AppReviewGateTests")
     def test_review_notes_must_name_the_plan_row_and_restore(self) -> None:
         self.write_billing(notes='Settings > "Plan" opens the plans. Buy in the Sandbox.\n')
         messages = [f.message for f in self.run_lint().findings if f.rule == "iap.review-notes"]
         self.assertEqual(len(messages), 1)
         self.assertIn('"Restore Purchases"', messages[0])
 
+    @_fork_case("AppReviewGateTests")
     def test_a_listing_without_a_terms_link_blocks_a_selling_app(self) -> None:
         self.write_billing()
         write(self.root, "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json",
@@ -453,6 +584,7 @@ class AppReviewGateTests(unittest.TestCase):
                 found.setdefault(f.rule, []).append(f"{f.severity}: {f.message}")
         return found
 
+    @_fork_case("AppReviewGateTests")
     def test_internal_notes_that_promise_a_purchase_block_a_build_that_sells_nothing(self) -> None:
         self.write_no_sale('Settings > "Plan" opens "Plans". "Subscribe" buys in the Sandbox.\n'
                            '"Restore Purchases" is there; "Manage Subscription" opens Apple\'s settings.\n')
@@ -464,10 +596,12 @@ class AppReviewGateTests(unittest.TestCase):
                      "dev.cmux.app.internal"):
             self.assertIn(word, message)
 
+    @_fork_case("AppReviewGateTests")
     def test_internal_notes_must_still_name_the_plan_row(self) -> None:
         self.write_no_sale("This version offers no purchase.\n")
         self.assertIn('never names "Plan"', self.iap_findings("internal-submission")["iap.review-notes"][0])
 
+    @_fork_case("AppReviewGateTests")
     def test_truthful_internal_notes_pass_and_the_selling_rules_do_not_apply(self) -> None:
         self.write_no_sale(self.TRUTHFUL_INTERNAL_NOTES)
         # No restore, renewal terms, manage sheet or listing Terms link: a build that sells nothing owes none.
@@ -480,6 +614,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(self.iap_findings("internal-submission"), {})
         self.assertIn("subscriptions", self.run_lint("internal-submission").checked)
 
+    @_fork_case("AppReviewGateTests")
     def test_the_internal_notes_in_the_repository_pass_the_inverted_rule(self) -> None:
         gate_file = ROOT / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift"
         if gate_file.is_file() and gate.billing_enabled({gate_file: gate_file.read_text()}) is False:
@@ -489,6 +624,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.write_no_sale((ROOT / self.INTERNAL_NOTES).read_text())
         self.assertEqual(self.iap_findings("internal-submission"), {})
 
+    @_fork_case("AppReviewGateTests")
     def test_internal_notes_are_held_to_the_selling_rules_while_the_app_sells(self) -> None:
         # Before the app lists dev.cmux.app.internal (cmux#50453), or once INTERNAL gets
         # subscriptions and leaves the list, its build shows the purchase controls.
@@ -500,6 +636,7 @@ class AppReviewGateTests(unittest.TestCase):
                 self.assertIn(self.INTERNAL_NOTES, found["iap.review-notes"][0])
                 self.assertIn('never names "Restore Purchases"', found["iap.review-notes"][0])
 
+    @_fork_case("AppReviewGateTests")
     def test_the_appstore_lane_is_unchanged_by_the_internal_no_sale_list(self) -> None:
         # com.cmux.app sells: its lane reads review-notes-asc.txt with every selling rule,
         # whatever INTERNAL's notes or list say.
@@ -523,6 +660,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.write_billing(notes=notes)
         write(self.root, self.BILLING_GATE, f"public enum BillingGate {{\n    public static let billingEnabled = {enabled}\n}}\n")
 
+    @_fork_case("AppReviewGateTests")
     def test_billing_off_notes_that_promise_a_purchase_block(self) -> None:
         selling = ('Settings > "Plan" opens "Plans". "Subscribe" buys in the Sandbox.\n'
                    '"Restore Purchases" is there; "Manage Subscription" opens Apple\'s settings.\n')
@@ -537,6 +675,7 @@ class AppReviewGateTests(unittest.TestCase):
                 for word in ('"Subscribe"', '"Restore Purchases"', '"Manage Subscription"', "Sandbox", "BillingGate"):
                     self.assertIn(word, message)
 
+    @_fork_case("AppReviewGateTests")
     def test_billing_off_with_truthful_notes_owes_no_selling_rule(self) -> None:
         # StoreKit still linked, no restore, terms or listing Terms link: billing off owes none of them.
         self.write_billing_off("This version offers no purchase, no subscription and no external purchase link.\n")
@@ -549,10 +688,12 @@ class AppReviewGateTests(unittest.TestCase):
             with self.subTest(lane=lane):
                 self.assertEqual(self.iap_findings(lane), {})
 
+    @_fork_case("AppReviewGateTests")
     def test_billing_on_keeps_every_selling_rule(self) -> None:
         self.write_billing_off("This version offers no purchase.\n", enabled="true")
         self.assertIn("iap.review-notes", self.iap_findings("appstore"))
 
+    @_fork_case("AppReviewGateTests")
     def test_the_repository_notes_pass_while_billing_is_off(self) -> None:
         if gate.billing_enabled({ROOT / self.BILLING_GATE: (ROOT / self.BILLING_GATE).read_text()}) is not False:
             self.skipTest("billing is on in this tree")
@@ -562,6 +703,7 @@ class AppReviewGateTests(unittest.TestCase):
             with self.subTest(lane=lane):
                 self.assertEqual(self.iap_findings(lane), {})
 
+    @_fork_case("AppReviewGateTests")
     def test_billing_off_blocks_a_listing_that_sells(self) -> None:
         self.privacy_link()
         self.write_billing_off("Sign in with the demo account {{DEMO_ACCOUNT_EMAIL}}.\n")
@@ -576,11 +718,13 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_common_rejection_rules({})
         self.assertEqual([f for f in lint.findings if f.rule == "metadata.iap-claim"], [])
 
+    @_fork_case("AppReviewGateTests")
     def test_the_ordinary_internal_lane_keeps_the_appstore_notes_rule(self) -> None:
         # The TestFlight nightly lane submits nothing: it judges as it did before.
         self.write_no_sale('Settings > "Plan" opens "Plans". "Subscribe" buys in the Sandbox.\n')
         self.assertEqual(self.iap_findings("internal"), {})
 
+    @_fork_case("AppReviewGateTests")
     def test_a_switched_entitlements_setting_judges_every_file_it_can_pick(self) -> None:
         # project.yml's AppStore configuration picks its entitlements by
         # CMUX_MOBILE_ASSOCIATED_DOMAINS; both files must carry Sign in with Apple.
@@ -603,17 +747,20 @@ class AppReviewGateTests(unittest.TestCase):
                               "com.apple.developer.associated-domains": ["applinks:cmux.com"]}).decode())
         self.assertEqual(self.rules(self.run_lint()), set())
 
+    @_fork_case("AppReviewGateTests")
     def test_history_detector_that_vanished_blocks(self) -> None:
         write(self.root, "cmux-next-ios/AppStoreReview/rejection-history.json",
               json.dumps({"rejections": [{"date": "d", "guideline": "2.1", "summary": "s", "detectors": ["uitest:testGone"]}]}))
         self.assertIn("history.detector-missing", self.rules(self.run_lint()))
 
+    @_fork_case("AppReviewGateTests")
     def test_face_id_without_purpose_string_blocks(self) -> None:
         write(self.root, "cmux-next-ios/App/Keys.swift", "import LocalAuthentication\nlet c = LAContext()\n")
         lint = gate.Lint(self.root, "appstore")
         lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "Info.plist")
         self.assertIn("privacy.purpose-string", self.rules(lint))
 
+    @_fork_case("AppReviewGateTests")
     def test_a_privacy_api_in_a_linked_package_needs_its_purpose_string(self) -> None:
         # The microphone lives in a shared package the kit links, not in the
         # app's own folders; the prompt is still the app's.
@@ -643,6 +790,7 @@ class AppReviewGateTests(unittest.TestCase):
         return [f.message for f in lint.findings if f.rule == "privacy.purpose-string"
                 and ("NSMicrophoneUsageDescription" in f.message or "NSSpeechRecognitionUsageDescription" in f.message)]
 
+    @_fork_case("AppReviewGateTests")
     def test_voice_compiled_out_of_release_needs_no_voice_keys(self) -> None:
         # Source: DEBUG-only voice code and a comment ask for no key in project.yml.
         self.voice_package()
@@ -659,6 +807,7 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_app_bundle(app, "a" * 40)
         self.assertEqual(self.voice_findings(lint), [])
 
+    @_fork_case("AppReviewGateTests")
     def test_shipped_voice_code_still_needs_its_key(self) -> None:
         self.voice_package()
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/Dictation.swift",
@@ -668,6 +817,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(len(self.voice_findings(lint)), 1)
         self.assertIn("NSSpeechRecognitionUsageDescription", self.voice_findings(lint)[0])
 
+    @_fork_case("AppReviewGateTests")
     def test_a_binary_that_links_voice_without_its_keys_blocks(self) -> None:
         self.voice_package()
         for marker, key in ((b"_OBJC_CLASS_$_AVAudioRecorder", "NSMicrophoneUsageDescription"),
@@ -687,6 +837,7 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_app_bundle(app, "a" * 40)
         self.assertEqual(self.voice_findings(lint), [])
 
+    @_fork_case("AppReviewGateTests")
     def test_a_package_the_app_does_not_link_is_not_judged(self) -> None:
         write(self.root, "cmux-next-ios/CmuxMobileKit/Package.swift", "let p = Package()\n")
         write(self.root, "Packages/iOS/Classic/Package.swift", "let p = Package()\n")
@@ -695,6 +846,7 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "Info.plist")
         self.assertNotIn("privacy.purpose-string", self.rules(lint))
 
+    @_fork_case("AppReviewGateTests")
     def test_the_share_sheet_proves_saving_photos_only_when_an_image_reaches_it(self) -> None:
         # The photo viewer since cmux#81228 hands the sheet a local bound to the image (or a video's
         # file): that is Save Image, so NSPhotoLibraryAddUsageDescription is used. A local bound to
@@ -714,6 +866,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertTrue(unused("let item: Any = image\n" + sheet.format("other")))
         self.assertTrue(unused("let item: Any = imageURL\n" + sheet.format("item")))
 
+    @_fork_case("AppReviewGateTests")
     def test_a_biometry_locked_key_needs_the_face_id_purpose_string(self) -> None:
         # The classic app's SSH key lock (#40636): Secure Enclave keys with
         # biometry access control ask for Face ID with no LAContext call.
@@ -722,12 +875,14 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "Info.plist")
         self.assertTrue(any("NSFaceIDUsageDescription" in f.message and f.severity == "blocker" for f in lint.findings))
 
+    @_fork_case("AppReviewGateTests")
     def test_a_generic_purpose_string_is_flagged(self) -> None:
         lint = gate.Lint(self.root, "appstore")
         lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False,
                                "NSCameraUsageDescription": "This app uses the camera for features."}, "Info.plist")
         self.assertIn("privacy.purpose-string-vague", {f.rule for f in lint.findings})
 
+    @_fork_case("AppReviewGateTests")
     def test_bonjour_services_are_asked_for_only_when_bonjour_is_used(self) -> None:
         plist = {"ITSAppUsesNonExemptEncryption": False,
                  "NSLocalNetworkUsageDescription": "Connect directly to your Mac on this network for a faster link."}
@@ -762,6 +917,7 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_privacy_manifests()
         return self.rules(lint)
 
+    @_fork_case("AppReviewGateTests")
     def test_a_required_reason_api_the_manifest_omits_blocks(self) -> None:
         # ITMS-91053: PreviewStorage read free space with no DiskSpace entry (2026-11-12).
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/PreviewStorage.swift",
@@ -773,6 +929,7 @@ class AppReviewGateTests(unittest.TestCase):
 
     # ---- common-rejections.json: the public lists' rejections the gate now proves.
 
+    @_fork_case("AppReviewGateTests")
     def test_a_reason_code_outside_its_category_or_for_sdks_only_blocks(self) -> None:
         # ITMS-91056: a reason Apple does not list for the category invalidates the manifest.
         for codes in (["35F9.1"], ["C56D.1"]):
@@ -782,6 +939,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.manifests(["NSPrivacyAccessedAPICategoryUserDefaults"], NotificationContent=[], NotificationService=[])
         self.assertNotIn("privacy.manifest-reason-code", self.privacy_rules())
 
+    @_fork_case("AppReviewGateTests")
     def test_app_group_defaults_need_1c8f_in_the_manifest_of_the_bundle_that_reads_them(self) -> None:
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileNotifications/PushActions.swift",
               'static func sharedDefaults() -> UserDefaults? { UserDefaults(suiteName: "group.x") }\n')
@@ -795,6 +953,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.manifests([ud], reasons={ud: ["CA92.1", "1C8F.1"]}, NotificationContent=[ud], NotificationService=[])
         self.assertNotIn("privacy.reason-app-group", self.privacy_rules())
 
+    @_fork_case("AppReviewGateTests")
     def test_collected_data_must_use_apples_identifiers_and_tracking_needs_domains_and_att(self) -> None:
         good = {"NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeEmailAddress", "NSPrivacyCollectedDataTypeLinked": True,
                 "NSPrivacyCollectedDataTypeTracking": False,
@@ -820,6 +979,7 @@ class AppReviewGateTests(unittest.TestCase):
         write(self.root, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/Legal.swift",
               'let p = URL(string: "https://cmux.com/privacy-policy")!\n')
 
+    @_fork_case("AppReviewGateTests")
     def test_a_background_mode_the_app_never_uses_blocks(self) -> None:
         self.privacy_link()
         self.assertIn("background.unused-mode", self.lint_rules({"UIBackgroundModes": ["audio"]}))
@@ -828,6 +988,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertNotIn("background.unused-mode", self.lint_rules({"UIBackgroundModes": ["audio"]}))
         self.assertIn("background.unused-mode", self.lint_rules({"UIBackgroundModes": ["audio", "location"]}))
 
+    @_fork_case("AppReviewGateTests")
     def test_uiwebview_in_source_or_binary_blocks(self) -> None:
         self.privacy_link()
         write(self.root, "cmux-next-ios/App/Old.swift", "// UIWebView was here\nlet w = WKWebView()\n")
@@ -843,11 +1004,13 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_app_bundle(app)
         self.assertIn("api.uiwebview", self.rules(lint))
 
+    @_fork_case("AppReviewGateTests")
     def test_the_privacy_policy_must_be_linked_inside_the_app(self) -> None:
         self.assertIn("privacy.policy-in-app", self.lint_rules())
         self.privacy_link()
         self.assertNotIn("privacy.policy-in-app", self.lint_rules())
 
+    @_fork_case("AppReviewGateTests")
     def test_keywords_that_name_another_company_block_but_generic_words_do_not(self) -> None:
         self.privacy_link()
         rel = "cmux-next-ios/AppStoreReview/metadata/version/1.0.0/en-US.json"
@@ -859,6 +1022,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(sorted(f.message.split("'")[1] for f in lint.findings if f.rule == "metadata.keyword-trademark"),
                          ["Claude", "chatgpt"])
 
+    @_fork_case("AppReviewGateTests")
     def test_a_build_that_sells_nothing_warns_on_a_listing_that_says_it_sells_in_the_app(self) -> None:
         self.privacy_link()
         self.write_no_sale("Sign in with the demo account {{DEMO_ACCOUNT_EMAIL}}. Settings > \"Plan\" is read-only.")
@@ -895,6 +1059,7 @@ class AppReviewGateTests(unittest.TestCase):
                       "(4.2.7), not a remote desktop, screen mirror or cloud thin client. It connects directly when it can, "
                       "else through a relay.\nSign in: {{DEMO_ACCOUNT_EMAIL}}\n")
 
+    @_fork_case("AppReviewGateTests")
     def test_a_submission_whose_notes_do_not_answer_4_2_7_blocks(self) -> None:
         self.precaution_tree(self.ANSWERED_4_2_7)
         self.assertEqual(self.precaution_rules(), {})
@@ -914,6 +1079,7 @@ class AppReviewGateTests(unittest.TestCase):
         # Only a submission lane's notes are judged.
         self.assertNotIn("review-notes.remote-desktop", self.precaution_rules(lane="internal"))
 
+    @_fork_case("AppReviewGateTests")
     def test_screen_sharing_shown_in_a_release_build_blocks_in_every_lane(self) -> None:
         self.precaution_tree(self.ANSWERED_4_2_7, release_enabled="true")
         for lane in gate.LANES:
@@ -923,6 +1089,7 @@ class AppReviewGateTests(unittest.TestCase):
         (self.root / gate.UNFINISHED_FEATURES).unlink()
         self.assertIn("appstore.screen-sharing-hidden", self.precaution_rules())
 
+    @_fork_case("AppReviewGateTests")
     def test_the_age_rating_record_must_answer_everything_and_say_the_browser_is_unrestricted(self) -> None:
         self.precaution_tree(self.ANSWERED_4_2_7, web_access=False)
         found = self.precaution_rules()
@@ -938,6 +1105,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("no readable age rating record", self.precaution_rules()["metadata.age-rating"][0])
         self.assertNotIn("metadata.age-rating", self.precaution_rules(lane="internal"))
 
+    @_fork_case("AppReviewGateTests")
     def test_a_submission_without_sign_in_steps_in_the_notes_blocks(self) -> None:
         self.privacy_link()
         write(self.root, "cmux-next-ios/AppStoreReview/review-notes-asc.txt", "cmux runs agents on your Mac.\n")
@@ -946,6 +1114,7 @@ class AppReviewGateTests(unittest.TestCase):
         write(self.root, "cmux-next-ios/AppStoreReview/review-notes-asc.txt", "Sign in: {{DEMO_ACCOUNT_EMAIL}}\n")
         self.assertNotIn("review-notes.sign-in", self.lint_rules())
 
+    @_fork_case("AppReviewGateTests")
     def test_an_entitlement_the_app_never_uses_blocks(self) -> None:
         ents = {"aps-environment": "production", "com.apple.developer.healthkit": True}
         write(self.root, "cmux-next-ios/App/Push.swift", "UIApplication.shared.registerForRemoteNotifications()\n")
@@ -954,6 +1123,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual([f.message.split()[0] for f in lint.findings if f.rule == "entitlement.unused"],
                          ["com.apple.developer.healthkit"])
 
+    @_fork_case("AppReviewGateTests")
     def test_a_weakened_ats_warns(self) -> None:
         lint = gate.Lint(self.root, "appstore")
         lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False, "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True}}, "p")
@@ -968,6 +1138,7 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_common_rejections()
         return sorted(f.rule for f in lint.findings)
 
+    @_fork_case("AppReviewGateTests")
     def test_a_common_rejection_must_name_a_real_detector_a_source_and_a_known_status(self) -> None:
         src = ["https://github.com/x/y"]
         self.assertEqual(self.common([{"id": "a", "guideline": "2.1", "status": "gated", "sources": src,
@@ -983,15 +1154,18 @@ class AppReviewGateTests(unittest.TestCase):
                          ["common-rejections.no-follow-up", "common-rejections.source"])
 
 
+    @_fork_case("AppReviewGateTests")
     def test_an_extension_without_its_own_manifest_blocks(self) -> None:
         self.manifests([], NotificationContent=[])
         self.assertIn("privacy.manifest", self.privacy_rules())
 
+    @_fork_case("AppReviewGateTests")
     def test_an_extensions_manifest_covers_its_own_sources(self) -> None:
         write(self.root, "cmux-next-ios/NotificationService/NotificationService.swift", "let d = UserDefaults.standard\n")
         self.manifests(["NSPrivacyAccessedAPICategoryUserDefaults"], NotificationContent=[], NotificationService=[])
         self.assertIn("privacy.required-reason", self.privacy_rules())
 
+    @_fork_case("AppReviewGateTests")
     def test_local_network_without_bonjour_browsing_needs_no_bonjour_services(self) -> None:
         lint = gate.Lint(self.root, "appstore")
         lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False,
@@ -1003,6 +1177,7 @@ class AppReviewGateTests(unittest.TestCase):
                                "NSLocalNetworkUsageDescription": "Connect directly to your Mac on this network."}, "Info.plist")
         self.assertIn("privacy.bonjour", {f.rule for f in lint.findings})
 
+    @_fork_case("AppReviewGateTests")
     def test_vpn_entitlement_blocks_only_the_app_store_lane(self) -> None:
         ents = {"com.apple.developer.networking.networkextension": ["packet-tunnel-provider"]}
         store = gate.Lint(self.root, "appstore")
@@ -1012,6 +1187,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("entitlement.vpn", self.rules(store))
         self.assertNotIn("entitlement.vpn", self.rules(beta))
 
+    @_fork_case("AppReviewGateTests")
     def test_vpn_extension_in_bundle_blocks(self) -> None:
         app = self.root / "Payload/CmuxMobileApp.app"
         (app / "PlugIns/CloudVPN.appex").mkdir(parents=True)
@@ -1025,6 +1201,7 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_app_bundle(app)
         self.assertTrue({"binary.vpn-extension", "api.vpn"} <= self.rules(lint))
 
+    @_fork_case("AppReviewGateTests")
     def test_report_ranks_blockers_first_and_fails(self) -> None:
         lint_json = self.root / "lint.json"
         lint_json.write_text(json.dumps({"lane": "appstore", "checked": [], "findings": [
@@ -1037,6 +1214,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertLess(text.index("| 1 | blocker"), text.index("| 2 | warning"))
 
+    @_fork_case("AppReviewGateTests")
     def test_a_binary_that_hides_sign_in_with_apple_blocks(self) -> None:
         app = self.root / "Payload/CmuxMobileApp.app"
         app.mkdir(parents=True)
@@ -1048,6 +1226,7 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_app_bundle(app)
         self.assertIn("binary.apple-sign-in", self.rules(lint))
 
+    @_fork_case("AppReviewGateTests")
     def test_url_checks_never_reach_a_private_address(self) -> None:
         # A URL in the judged source is fetched only over https from a public host.
         for url in ("http://cmux.com/support", "https://127.0.0.1/x", "https://169.254.169.254/latest/meta-data/",
@@ -1056,6 +1235,7 @@ class AppReviewGateTests(unittest.TestCase):
             self.assertEqual(result["status"], 0, url)
             self.assertIn("not fetched", result["error"], url)
 
+    @_fork_case("AppReviewGateTests")
     def test_a_redirect_to_a_private_address_is_refused(self) -> None:
         import unittest.mock as mock
         hops = []
@@ -1091,6 +1271,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(hops, ["cmux.com"])
         self.assertIn("not a public address", result["error"])
 
+    @_fork_case("AppReviewGateTests")
     def test_report_reads_asc_strict_warnings_as_blockers(self) -> None:
         asc = self.root / "asc-validate.json"
         asc.write_text(json.dumps({"issues": [
@@ -1122,6 +1303,7 @@ class AppReviewGateTests(unittest.TestCase):
         code = gate.main(args)
         return code, (self.root / "report.md").read_text()
 
+    @_fork_case("AppReviewGateTests")
     def test_a_first_app_store_version_is_not_asked_for_whats_new(self) -> None:
         # Apple refuses What's New on an app's first App Store version: run
         # 45102744374 failed "STATE_ERROR: Attribute 'whatsNew' cannot be
@@ -1134,6 +1316,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("first App Store version", text)
         self.assertIn("45102744374", text)
 
+    @_fork_case("AppReviewGateTests")
     def test_whats_new_still_blocks_once_a_version_has_been_on_sale(self) -> None:
         code, text = self.asc_report({"data": [
             {"id": "v1", "attributes": {"versionString": "1.2.0", "appStoreState": "PREPARE_FOR_SUBMISSION"}},
@@ -1142,6 +1325,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("**NO**: 1 blocking", text)
         self.assertIn("what's new is empty", text)
 
+    @_fork_case("AppReviewGateTests")
     def test_whats_new_blocks_when_the_version_history_is_unknown(self) -> None:
         # No version list, or one that did not parse: fail closed.
         for versions in (None, "not json", {"errors": [{"status": "401"}]}):
@@ -1149,6 +1333,7 @@ class AppReviewGateTests(unittest.TestCase):
             self.assertEqual(code, 1, versions)
             self.assertIn("**NO**: 1 blocking", text)
 
+    @_fork_case("AppReviewGateTests")
     def test_asc_lists_each_check_once(self) -> None:
         # asc prints a check under both remediation.steps and checks; run
         # 45090966438's report showed "what's new is empty" twice (2.1 and 2.3).
@@ -1159,6 +1344,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(findings[0]["rule"], "asc.metadata.required.whats_new")
         self.assertEqual(findings[0]["guideline"], "2.3")
 
+    @_fork_case("AppReviewGateTests")
     def test_a_retired_subscription_is_never_a_blocker(self) -> None:
         # Readiness run 45748224089 (2026-11-26) counted the unused trial App
         # Store Connect cannot delete as two blockers (no promotional image,
@@ -1175,6 +1361,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual([(f["where"], f["severity"]) for f in findings],
                          [("6822947304", "info"), ("6822947304", "info"), ("6818445194", "blocker")])
 
+    @_fork_case("AppReviewGateTests")
     def test_a_version_apple_already_has_is_not_blocked_on_its_state(self) -> None:
         # Readiness run 45615832158 (2026-11-25): asc validate on 1.0.0 in
         # WAITING_FOR_REVIEW gave "version is in non-editable state", and the
@@ -1188,6 +1375,7 @@ class AppReviewGateTests(unittest.TestCase):
             findings = gate.asc_findings(asc)
             self.assertEqual([f["severity"] for f in findings], [severity], state)
 
+    @_fork_case("AppReviewGateTests")
     def test_asc_advice_and_a_locked_listing_do_not_block(self) -> None:
         # Readiness run 45874464871 (2026-11-26) on 1.0.0 WAITING_FOR_REVIEW
         # ranked 28 blockers: 3 missing promotional images and 7 keyword and
@@ -1226,6 +1414,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(severities["asc.version.state.editable"], "blocker")
         self.assertEqual(severities["asc.subscriptions.images.recommended"], "warning")
 
+    @_fork_case("AppReviewGateTests")
     def test_a_ready_to_submit_subscription_waits_for_the_next_version(self) -> None:
         # Readiness runs 46112655921 .. 46118358980 (2026-11-27/28) on 1.0.0
         # WAITING_FOR_REVIEW: the only blockers were 4 subscriptions
@@ -1251,12 +1440,14 @@ class AppReviewGateTests(unittest.TestCase):
         asc.write_text(json.dumps(body("PREPARE_FOR_SUBMISSION")))
         self.assertEqual([f["severity"] for f in gate.asc_findings(asc)[1:]], ["blocker", "blocker"])
 
+    @_fork_case("AppReviewGateTests")
     def test_the_asc_job_saves_the_app_store_version_history(self) -> None:
         workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
         self.assertIn('asc versions list --app "$ASC_APP_ID" --platform IOS --paginate --output json > app-store-versions.json',
                       workflow)
         self.assertIn("--asc-versions", workflow)
 
+    @_fork_case("AppReviewGateTests")
     def test_report_fails_closed_when_inputs_never_arrive(self) -> None:
         # Run 42799920852 said YES with no lint and no suite result in hand.
         out = self.root / "report.md"
@@ -1268,6 +1459,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("guideline lint left no result", text)
         self.assertIn("no ipad suite result", text)
 
+    @_fork_case("AppReviewGateTests")
     def test_a_device_job_that_left_no_result_fails_the_report(self) -> None:
         # Each device walks in its own job: a Duo job that failed, was
         # cancelled or uploaded nothing must fail the report, and only Duo's
@@ -1294,6 +1486,7 @@ class AppReviewGateTests(unittest.TestCase):
                                     "--out", str(out)]), 1)
         self.assertIn("no ipad suite result", out.read_text())
 
+    @_fork_case("AppReviewGateTests")
     def test_the_report_waits_for_and_expects_every_device_job(self) -> None:
         # The devices walk side by side, one reviewer-path job each; the
         # report needs them all and fails closed on any family's missing
@@ -1313,6 +1506,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertNotIn('expect-device-or-skipped ipad', report)
         self.assertIn("find in -name '*.skipped.json'", report)
 
+    @_fork_case("AppReviewGateTests")
     def test_a_device_with_no_tests_is_never_a_pass(self) -> None:
         empty = self.root / "iphone.json"
         empty.write_text(json.dumps({"testNodes": []}))
@@ -1321,6 +1515,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("ran no tests", out.read_text())
 
+    @_fork_case("AppReviewGateTests")
     def test_a_device_whose_every_test_skipped_is_never_a_pass(self) -> None:
         skipped = self.root / "iphone.json"
         skipped.write_text(json.dumps({"testNodes": [{"nodeType": "Test Plan", "name": "p", "children": [
@@ -1331,6 +1526,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("uitest.none-ran", {f["rule"] for f in gate.xcresult_findings(skipped)})
 
+    @_fork_case("AppReviewGateTests")
     def test_a_suite_that_exited_nonzero_with_no_failed_test_blocks(self) -> None:
         # xcodebuild can crash or refuse the xctestrun after a passing test
         # lands in the result; the exit status is then the only signal.
@@ -1347,6 +1543,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(gate.main(["report", "--asc-skipped", "--xcresult-json", str(passed),
                                     "--suite-status", str(status), "--out", str(out)]), 0)
 
+    @_fork_case("AppReviewGateTests")
     def test_an_unreadable_result_still_writes_the_report_and_blocks(self) -> None:
         # A failed xcresult export leaves an empty file; the report must be
         # written and say so instead of dying on JSONDecodeError.
@@ -1357,6 +1554,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("iphone.json did not parse", out.read_text())
 
+    @_fork_case("AppReviewGateTests")
     def test_gate_notes_in_a_suite_log_become_warnings(self) -> None:
         passed = self.root / "duo.json"
         passed.write_text(json.dumps({"testNodes": [{"nodeType": "Test Case", "name": "testA()", "result": "Passed"}]}))
@@ -1380,6 +1578,7 @@ class AppReviewGateTests(unittest.TestCase):
         known.write_text(json.dumps({"blockers": [{"key": "uitest.failed|iphone|AppReviewGateUITests/testOld()"}]}))
         return suite, known
 
+    @_fork_case("AppReviewGateTests")
     def test_a_known_blocker_alone_passes_a_change_and_still_shows(self) -> None:
         suite, known = self.ratchet_inputs(["testOld()"])
         out = self.root / "report.md"
@@ -1392,6 +1591,7 @@ class AppReviewGateTests(unittest.TestCase):
         # A submission reads no baseline: the same result refuses it.
         self.assertEqual(gate.main(["report", "--asc-skipped", "--xcresult-json", str(suite), "--out", str(out)]), 1)
 
+    @_fork_case("AppReviewGateTests")
     def test_a_new_blocker_fails_the_change_that_brought_it(self) -> None:
         suite, known = self.ratchet_inputs(["testOld()", "testNew()"])
         out = self.root / "report.md"
@@ -1403,6 +1603,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertIn("uitest.failed|iphone|AppReviewGateUITests/testNew()", text)
         self.assertNotIn("`uitest.failed|iphone|AppReviewGateUITests/testOld()`: ", text)
 
+    @_fork_case("AppReviewGateTests")
     def test_a_fixed_blocker_is_named_for_removal(self) -> None:
         suite, known = self.ratchet_inputs([])
         out = self.root / "report.md"
@@ -1411,6 +1612,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("remove from", out.read_text())
 
+    @_fork_case("AppReviewGateTests")
     def test_a_change_cannot_pin_its_own_regression(self) -> None:
         suite, known = self.ratchet_inputs(["testOld()", "testNew()"])
         proposed = self.root / "proposed.json"
@@ -1429,6 +1631,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(gate.main(["report", "--asc-skipped", "--xcresult-json", str(suite), "--known-blockers",
                                     str(known), "--proposed-known-blockers", str(proposed), "--out", str(out)]), 0)
 
+    @_fork_case("AppReviewGateTests")
     def test_the_key_ignores_line_numbers_and_screen_dumps(self) -> None:
         a = {"rule": "uitest.failed", "where": "ipad", "message": "AppReviewGateUITests/testX(): T.swift:120: on screen: a"}
         b = {"rule": "uitest.failed", "where": "ipad", "message": "AppReviewGateUITests/testX(): T.swift:131: on screen: b"}
@@ -1436,6 +1639,7 @@ class AppReviewGateTests(unittest.TestCase):
         self.assertEqual(gate.blocker_key({"rule": "r", "where": "a/B.swift:90"}),
                          gate.blocker_key({"rule": "r", "where": "a/B.swift:91"}))
 
+    @_fork_case("AppReviewGateTests")
     def test_missing_results_are_judged_apart_from_the_baseline(self) -> None:
         # Fail closed: a suite that never reported is new, whatever is known.
         _, known = self.ratchet_inputs([])
@@ -1448,19 +1652,27 @@ class AppReviewGateTests(unittest.TestCase):
 
 
 class RealTreeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is RealTreeTests:
+            _ensure_fork_pool()
+
     """The checked-in history, the NEXT app's UI tests and the gate agree."""
 
+    @_fork_case("RealTreeTests")
     def test_every_rejection_names_a_detector_that_exists_here(self) -> None:
         lint = gate.Lint(ROOT, "appstore")
         lint.check_history()
         self.assertEqual([f.message for f in lint.findings], [])
 
+    @_fork_case("RealTreeTests")
     def test_every_common_rejection_is_mapped_to_a_detector_that_exists_here(self) -> None:
         lint = gate.Lint(ROOT, "internal-submission")
         entries = lint.check_common_rejections()
         self.assertGreaterEqual(len(entries), 30)
         self.assertEqual([f.message for f in lint.findings], [])
 
+    @_fork_case("RealTreeTests")
     def test_the_real_app_passes_the_common_rejection_rules(self) -> None:
         # The App Group defaults reason, the background modes, UIWebView, the
         # in-app privacy link, keywords, notes and the shipping entitlements.
@@ -1472,6 +1684,7 @@ class RealTreeTests(unittest.TestCase):
                 lint.check_entitlements_used(plistlib.loads((ROOT / rel).read_bytes()), rel)
             self.assertEqual([f"{f.rule}: {f.message}" for f in lint.findings if f.severity == "blocker"], [], lane)
 
+    @_fork_case("RealTreeTests")
     def test_the_real_app_passes_the_review_precautions(self) -> None:
         # Both submission notes answer 4.2.7, Screen Sharing is off in Release, and the recorded age
         # rating answers everything, unrestricted web access yes (the browser tab opens any website).
@@ -1482,6 +1695,7 @@ class RealTreeTests(unittest.TestCase):
         answers = json.loads((ROOT / gate.AGE_RATING_FILE).read_text())["answers"]
         self.assertIs(answers["unrestrictedWebAccess"], True)
 
+    @_fork_case("RealTreeTests")
     def test_the_app_declares_a_specific_purpose_string_for_every_privacy_api_it_links(self) -> None:
         # Fails CI the moment the NEXT app (or a package it links) calls a
         # privacy API without its Info.plist purpose string, or a purpose
@@ -1494,6 +1708,7 @@ class RealTreeTests(unittest.TestCase):
         privacy = [f"{f.rule}: {f.message}" for f in lint.findings if f.rule.startswith("privacy.")]
         self.assertEqual(privacy, [])
 
+    @_fork_case("RealTreeTests")
     def test_the_workflow_runs_every_gate_test_by_its_real_name(self) -> None:
         # -only-testing names resolve only when target, class and method match.
         workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
@@ -1505,6 +1720,7 @@ class RealTreeTests(unittest.TestCase):
                              ("-scheme CmuxMobileApp ", workflow)):
             self.assertTrue(needle in text, needle)
 
+    @_fork_case("RealTreeTests")
     def test_the_ipad_leg_also_walks_every_screen_by_its_real_name(self) -> None:
         # 2026-12-05: the reviewer walk (light and dark, every screen) runs on the iPad leg, after the
         # gate's own suite; -only-testing resolves only a real class name.
@@ -1517,6 +1733,7 @@ class RealTreeTests(unittest.TestCase):
         self.assertNotIn("CMUX_MOBILE_APPLE_SIGN_IN=YES TARGETED_DEVICE_FAMILY=", workflow)
         self.assertIn('-only-testing:CmuxMobileAppUITests/AppReviewGateUITests ${walk[@]+"${walk[@]}"}', workflow)
 
+    @_fork_case("RealTreeTests")
     def test_every_known_blocker_names_something_that_still_exists(self) -> None:
         # A renamed or deleted test would leave a pin nothing can match.
         known = json.loads((ROOT / gate.KNOWN_BLOCKERS_FILE).read_text())
@@ -1529,6 +1746,7 @@ class RealTreeTests(unittest.TestCase):
                 self.assertIn(f"func {name}(", tests, entry["key"])
             self.assertNotIn("agent", rule, "no agent rule is pinned")
 
+    @_fork_case("RealTreeTests")
     def test_the_app_store_build_names_no_private_framework_path(self) -> None:
         # The binary scan's api.private-framework blocker (2.5.1) failed the
         # 1.0.0 upload's IPA check (run 44431574873): CmuxConversationUI named
@@ -1556,6 +1774,7 @@ class RealTreeTests(unittest.TestCase):
         for conditions in ("CMUX_MOBILE_PRODUCTION CMUX_MOBILE_TESTFLIGHT", "CMUX_MOBILE_PRODUCTION CMUX_MOBILE_APPSTORE"):
             self.assertIn(f"SWIFT_ACTIVE_COMPILATION_CONDITIONS: {conditions}", project)
 
+    @_fork_case("RealTreeTests")
     def test_pushes_and_pull_requests_fail_on_a_new_blocker(self) -> None:
         workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
         self.assertIn('--known-blockers "base/$known" --proposed-known-blockers "$known"', workflow)
@@ -1566,15 +1785,24 @@ class RealTreeTests(unittest.TestCase):
 
 
 class GateWorkflowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is GateWorkflowTests:
+            _ensure_fork_pool()
+
     """The report's inputs and the workflow's wiring."""
 
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
 
     def tearDown(self) -> None:
-        self.tmp.cleanup()
+        if hasattr(self, "tmp"):
+            self.tmp.cleanup()
 
+    @_fork_case("GateWorkflowTests")
     def test_the_gate_runs_no_agent_reviewer_pass(self) -> None:
         # Every check is deterministic: no model judges the build, and the
         # report takes no agent verdict (removed 2026-11-17).
@@ -1610,6 +1838,7 @@ class GateWorkflowTests(unittest.TestCase):
             capture_output=True, text=True)
         return proc.returncode, github_env.read_text(), sorted(p.name for p in results.iterdir())
 
+    @_fork_case("GateWorkflowTests")
     def test_only_the_pickers_no_simulator_exit_skips_a_device(self) -> None:
         # Exit 3 is "no simulator for this family on the image": the leg
         # skips with a marker the report reads. Any other failure fails the
@@ -1620,6 +1849,7 @@ class GateWorkflowTests(unittest.TestCase):
         code, env, files = self.pick(1)
         self.assertEqual((code, env, files), (1, "", []))
 
+    @_fork_case("GateWorkflowTests")
     def test_notes_and_verify_evidence_alone_never_start_the_gate(self) -> None:
         # cmux#43251 changed only cmux-next-ios/SECURITY.md and verify/parity-mac.md under the
         # app and still walked the reviewer path on every device.
@@ -1640,6 +1870,7 @@ class GateWorkflowTests(unittest.TestCase):
                              "Packages/Shared/CmuxTheme/Sources/X.swift", ".github/workflows/ios-review-gate.yml"):
                     self.assertTrue(github_paths_match(patterns, path), path)
 
+    @_fork_case("GateWorkflowTests")
     def test_a_refused_package_fetch_never_ends_a_device_leg(self) -> None:
         # Run 45746201444 lost both device legs to `swift-crypto.git: ... returned error: 403`
         # inside build-for-testing, though the kept DerivedData slot held every clone.
@@ -1656,6 +1887,7 @@ class GateWorkflowTests(unittest.TestCase):
         self.assertIn("-skipPackageUpdates", build)
         self.assertNotIn("xcodegen generate", build)
 
+    @_fork_case("GateWorkflowTests")
     def test_notes_and_verify_evidence_alone_never_start_the_kit_tests(self) -> None:
         # cmux#43251 changed only cmux-next-ios/SECURITY.md and verify/parity-mac.md under the
         # app and still ran CmuxMobileKit's tests, then went red on kit tests it never touched.
@@ -1752,16 +1984,24 @@ else:
 
 
 class DevicePlanTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is DevicePlanTests:
+            _ensure_fork_pool()
+
     """The plan job (Linux) decides which device legs take a Mac: a family the
     image has no simulator for leaves its skip marker from the plan and never
     queues, and every leg that does run checks the plan against its image."""
 
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
 
     def tearDown(self) -> None:
-        self.tmp.cleanup()
+        if hasattr(self, "tmp"):
+            self.tmp.cleanup()
 
     def script(self, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
         self.assertTrue(DEVICES_SCRIPT.is_file(), f"{DEVICES_SCRIPT.relative_to(ROOT)} decides the device legs")
@@ -1803,6 +2043,7 @@ class DevicePlanTests(unittest.TestCase):
             args += ["--xcresult-json", str(path)]
         return args
 
+    @_fork_case("DevicePlanTests")
     def test_the_plan_skips_duo_from_the_device_list_and_walks_the_rest(self) -> None:
         devices = self.device_list()
         proc, outputs, markers = self.plan(devices, self.matching_pins(devices))
@@ -1823,6 +2064,7 @@ class DevicePlanTests(unittest.TestCase):
             self.assertFalse(json.loads(outputs["devices"])["decided"])
             self.assertEqual(markers, [])
 
+    @_fork_case("DevicePlanTests")
     def test_the_checked_in_list_matches_the_pinned_xcode(self) -> None:
         # The real list against the real pins: Duo takes no Mac today. A pin
         # bump that leaves the list behind walks every family (above) and
@@ -1834,6 +2076,7 @@ class DevicePlanTests(unittest.TestCase):
         self.assertTrue(decision["decided"], decision.get("why"))
         self.assertEqual((decision["walk"], sorted(decision["skip"])), (["iphone", "ipad"], ["duo"]))
 
+    @_fork_case("DevicePlanTests")
     def test_the_plans_duo_marker_stands_in_for_the_duo_leg(self) -> None:
         devices = self.device_list()
         proc, _, markers = self.plan(devices, self.matching_pins(devices))
@@ -1842,6 +2085,7 @@ class DevicePlanTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("no duo suite result", self.report(*self.results("iphone", "ipad"))[1])
 
+    @_fork_case("DevicePlanTests")
     def test_a_plan_that_drops_iphone_or_ipad_fails(self) -> None:
         for family, other in (("iphone", "ipad"), ("ipad", "iphone")):
             devices = self.device_list()
@@ -1877,6 +2121,7 @@ class DevicePlanTests(unittest.TestCase):
                                 "FAKE_SIM_BROKEN": "1" if broken else "0"})
         return proc, out, creates.read_text()
 
+    @_fork_case("DevicePlanTests")
     def test_the_ipad_leg_takes_the_ipad_air_11_inch_app_review_rejected_on(self) -> None:
         # 2026-12-03: App Review rejected 1.0.0 on an iPad Air 11-inch (M3); the iPad leg walks that
         # iPad when the image has it, else a 13-inch one as before.
@@ -1896,6 +2141,7 @@ class DevicePlanTests(unittest.TestCase):
                                            FAKE_SIM_CREATES=str(self.root / "creates-air.log")))
             self.assertEqual((proc.returncode, proc.stdout.strip()), (0, udid), proc.stderr)
 
+    @_fork_case("DevicePlanTests")
     def test_a_leg_fails_loudly_when_the_image_disagrees_with_the_plan(self) -> None:
         skips_duo = {"decided": True, "xcode": "26.6", "walk": ["iphone", "ipad"], "skip": {"duo": "no Duo"}}
         proc, out, _ = self.check(False, skips_duo)
@@ -1927,6 +2173,7 @@ class DevicePlanTests(unittest.TestCase):
         self.assertIn("::error::the device check could not run", proc.stderr)
         self.assertTrue(out.exists())
 
+    @_fork_case("DevicePlanTests")
     def test_the_matrix_walks_only_the_plans_families(self) -> None:
         workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
         plan = workflow.split("\n  plan:\n", 1)[1].split("\n  lint:\n", 1)[0]
@@ -1952,6 +2199,11 @@ class DevicePlanTests(unittest.TestCase):
 
 
 class InternalSubmissionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is InternalSubmissionTests:
+            _ensure_fork_pool()
+
     """cmux INTERNAL (dev.cmux.app.internal) to App Review: the builder's
     `submittable` input (off for nightlies), the gate's internal-submission
     lane, the receipt it writes on a YES, and the dispatch-only submit."""
@@ -1965,6 +2217,7 @@ class InternalSubmissionTests(unittest.TestCase):
         # PyYAML reads the bare key `on` as True.
         return doc.get("on", doc.get(True))
 
+    @_fork_case("InternalSubmissionTests")
     def test_nightlies_stay_internal_only(self) -> None:
         doc = self.workflow("ios-internal-nightly.yml")
         submittable = self.triggers(doc)["workflow_dispatch"]["inputs"]["submittable"]
@@ -1983,6 +2236,7 @@ class InternalSubmissionTests(unittest.TestCase):
         self.assertIn("reach=(--internal-only)", upload)
         self.assertIn('[ "$SUBMITTABLE" != true ] || reach=(--submittable)', upload)
 
+    @_fork_case("InternalSubmissionTests")
     def test_the_builder_gates_the_exact_ipa_and_writes_a_receipt_only_on_yes(self) -> None:
         jobs = self.workflow("ios-internal-nightly.yml")["jobs"]
         gate_job = jobs["review-gate"]
@@ -2008,6 +2262,7 @@ class InternalSubmissionTests(unittest.TestCase):
                      "needs.review-gate.outputs.sha == inputs.sha"):
             self.assertIn(need, receipt_if)
 
+    @_fork_case("InternalSubmissionTests")
     def test_the_gate_runs_asc_validate_for_internal_submissions_on_the_builder_branch(self) -> None:
         job = self.workflow("ios-review-gate.yml")["jobs"]["asc-validate"]
         self.assertIn("needs.plan.outputs.lane == 'internal-submission' && github.ref == 'refs/heads/rc/cnx-ios-builder'", job["if"])
@@ -2015,6 +2270,7 @@ class InternalSubmissionTests(unittest.TestCase):
         self.assertIn("options: [appstore, internal, internal-submission]",
                       (ROOT / ".github/workflows/ios-review-gate.yml").read_text())
 
+    @_fork_case("InternalSubmissionTests")
     def test_the_submit_workflow_runs_only_by_hand_with_a_confirm(self) -> None:
         doc = self.workflow("ios-internal-submit.yml")
         on = self.triggers(doc)
@@ -2027,6 +2283,7 @@ class InternalSubmissionTests(unittest.TestCase):
         self.assertIn('[ "$CONFIRM" != SUBMIT ] || mode=--confirm-submit', submit)
         self.assertIn("mode=--dry-run", submit)
 
+    @_fork_case("InternalSubmissionTests")
     def test_api_submission_keeps_release_keys_on_isolated_linux(self) -> None:
         job = self.workflow("ios-internal-submit.yml")["jobs"]["submit"]
         self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
@@ -2042,6 +2299,7 @@ class InternalSubmissionTests(unittest.TestCase):
         self.assertNotIn("select-ci-xcode", all_runs)
         self.assertIn('chmod 600 "$key_dir/AuthKey.p8"', all_runs)
 
+    @_fork_case("InternalSubmissionTests")
     def test_the_submission_writes_cmux_internals_own_review_notes(self) -> None:
         # The INTERNAL record sells nothing: its submit writes review-notes-asc-internal.txt
         # (asc_review_package.py --config TestFlight) before it validates and submits.
@@ -2057,6 +2315,7 @@ class InternalSubmissionTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("submit needs --config AppStore or TestFlight", proc.stderr)
 
+    @_fork_case("InternalSubmissionTests")
     def test_the_receipt_round_trips_and_refuses_another_run_or_a_blocker(self) -> None:
         nightly = self.workflow("ios-internal-nightly.yml")["jobs"]["submission-receipt"]["steps"][0]["run"]
         check = next(s["run"] for s in self.workflow("ios-internal-submit.yml")["jobs"]["check"]["steps"]
@@ -2088,6 +2347,7 @@ class InternalSubmissionTests(unittest.TestCase):
             receipt.write_text(json.dumps(dict(json.loads(receipt.read_text()), blocking="2")))
             self.assertEqual(checked("123")[0], 1, "a gate with blockers")
 
+    @_fork_case("InternalSubmissionTests")
     def test_scripts_refuse_an_internal_only_submission_and_a_submit_without_a_mode(self) -> None:
         proc = subprocess.run(["bash", str(ROOT / "cmux-next-ios/scripts/testflight-build.sh"), "--submittable", "--internal-only"],
                               capture_output=True, text=True)
@@ -2103,6 +2363,15 @@ class InternalSubmissionTests(unittest.TestCase):
             proc = subprocess.run(["bash", str(submit), *args], capture_output=True, text=True)
             self.assertNotEqual(proc.returncode, 0, args)
             self.assertIn(message, proc.stderr, args)
+
+
+_FORK_CLASSES.update({
+    "AppReviewGateTests": AppReviewGateTests,
+    "RealTreeTests": RealTreeTests,
+    "GateWorkflowTests": GateWorkflowTests,
+    "DevicePlanTests": DevicePlanTests,
+    "InternalSubmissionTests": InternalSubmissionTests,
+})
 
 
 if __name__ == "__main__":
