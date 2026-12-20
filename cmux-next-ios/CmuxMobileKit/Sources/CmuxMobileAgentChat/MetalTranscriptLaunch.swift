@@ -12,8 +12,9 @@ import UIKit
 ///
 /// `CMUX_METAL_TRANSCRIPT_FIXTURE_SIZE=N` sizes `markdown-huge` (bytes), `diff-huge` and `code-huge` (lines), on the
 /// fixture screen and in the bench. `CMUX_METAL_TRANSCRIPT_APPEARANCE=light|dark` pins the appearance.
+/// `CMUX_METAL_TRANSCRIPT_COMPARE=<set>,...` measures the chat view as the UIKit baseline was (`MetalTranscriptCompareController`).
 public struct MetalTranscriptDebugRoot: View {
-    public static var isRequested: Bool { fixture != nil || bench != nil }
+    public static var isRequested: Bool { fixture != nil || bench != nil || compare != nil }
 
     static func value(_ key: String) -> String? {
         if let value = ProcessInfo.processInfo.environment[key], !value.isEmpty { return value }
@@ -23,6 +24,7 @@ public struct MetalTranscriptDebugRoot: View {
 
     static var fixture: String? { value("CMUX_METAL_TRANSCRIPT_FIXTURE") }
     static var bench: [String]? { value("CMUX_METAL_TRANSCRIPT_BENCH").map { $0.split(separator: ",").map(String.init) } }
+    static var compare: [String]? { value("CMUX_METAL_TRANSCRIPT_COMPARE").map { $0.split(separator: ",").map(String.init) } }
     static var size: Int? { value("CMUX_METAL_TRANSCRIPT_FIXTURE_SIZE").flatMap { Int($0) } }
     static var scheme: ColorScheme? {
         switch value("CMUX_METAL_TRANSCRIPT_APPEARANCE") {
@@ -43,6 +45,9 @@ public struct MetalTranscriptDebugRoot: View {
 
 private struct MetalTranscriptDebugRepresentable: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
+        if let compare = MetalTranscriptDebugRoot.compare {
+            return MetalTranscriptCompareController(fixtures: compare)
+        }
         if let bench = MetalTranscriptDebugRoot.bench {
             return MetalTranscriptBenchController(fixtures: bench, size: MetalTranscriptDebugRoot.size)
         }
