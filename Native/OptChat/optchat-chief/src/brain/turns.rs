@@ -1050,7 +1050,7 @@ impl Brain {
         }
     }
 
-    /// A native turn is between tool calls: everything queued is logged as
+    /// A native turn is between tool calls: eligible inputs are logged as
     /// `user` and delivered (section 7: "Messages the user types mid-run are
     /// delivered at the agent's next tool boundary and logged as `user`").
     pub(super) fn boundary(&mut self, key: &str) -> Vec<serde_json::Value> {
@@ -1058,25 +1058,20 @@ impl Brain {
         if self.phase != Phase::Running || !current {
             return Vec::new();
         }
-        // Everything queued for this turn's conversation is delivered now:
-        // the interrupt is answered. Only the items ahead of the first one
-        // of another conversation go (G9 fairness: an item that waits for
-        // its turn is never passed by later ones).
+        // Like a live steer, a boundary respects conversation order and
+        // leaves reports requiring approval for a separate restricted turn.
         // Messages never set the interrupt now; only chief.stop does, and a
         // boundary must not clear it.
         if !self.owner_stopped && !self.tool_stopped && self.denial_stopped.is_none() {
             self.interrupt.clear();
         }
         let side = self.turn_side();
-        let take = self
-            .queue
-            .iter()
-            .take_while(|q| q.conversation == side)
-            .count();
+        let (skip, inputs) = self.live_inputs(side.as_deref());
+        let take = inputs.count();
         if take == 0 {
             return Vec::new();
         }
-        let items: Vec<Queued> = self.queue.drain(..take).collect();
+        let items: Vec<Queued> = self.queue.drain(skip..skip + take).collect();
         if !self.log_delivered(&items) {
             return Vec::new();
         }

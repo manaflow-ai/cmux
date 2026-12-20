@@ -102,6 +102,28 @@ fn priority_start(queue: &std::collections::VecDeque<Queued>, side: Option<&str>
 }
 
 impl Brain {
+    /// ACP steers and native tool boundaries must draw from the same
+    /// inputs. An owner turn cannot absorb a report needing an ask floor.
+    pub(super) fn live_inputs<'a>(
+        &'a self,
+        side: Option<&'a str>,
+    ) -> (usize, impl Iterator<Item = &'a Queued>) {
+        let skip = if self.turn_ask {
+            0
+        } else {
+            priority_start(&self.queue, side)
+        };
+        let eligible = self
+            .queue
+            .iter()
+            .skip(skip)
+            .take_while(move |q| q.conversation.as_deref() == side)
+            .take_while(move |q| {
+                self.turn_ask || (!q.requires_approval() && (skip == 0 || q.is_owner_message()))
+            });
+        (skip, eligible)
+    }
+
     /// How long a person's steered message may stay unread before the turn
     /// is interrupted; None or zero: it waits for the next tool boundary
     /// (the default; the host sets it).
@@ -162,20 +184,9 @@ impl Brain {
         let Some(session) = session else {
             return false;
         };
-        let skip = if self.turn_ask {
-            0
-        } else {
-            priority_start(&self.queue, side.as_deref())
-        };
+        let (skip, inputs) = self.live_inputs(side.as_deref());
         let (mut bytes, mut images) = (0usize, 0usize);
-        let take = self
-            .queue
-            .iter()
-            .skip(skip)
-            .take_while(|q| q.conversation == side)
-            .take_while(|q| {
-                self.turn_ask || (!q.requires_approval() && (skip == 0 || q.is_owner_message()))
-            })
+        let take = inputs
             .take_while(|q| {
                 bytes += q.text.len();
                 images += q.images.len();

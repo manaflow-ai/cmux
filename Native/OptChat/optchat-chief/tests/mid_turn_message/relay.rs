@@ -273,3 +273,42 @@ fn a_threaded_correction_while_settling_cannot_promote_a_queued_report() {
     assert_eq!(inner.specs[0].policy, "approve-all");
     assert_eq!(inner.specs[1].policy, "ask");
 }
+
+#[test]
+fn native_tool_boundaries_leave_an_incoming_report_for_its_own_turn() {
+    use optchat_chief::brain::Input;
+    let mut h = family_harness("claude", "claude");
+    running(&mut h, "owner started a command");
+    relay_update(&mut h, "private report for later");
+    let report = h.owner.lock().unwrap().messages.last().unwrap().id.clone();
+    let key = h.brain.state().turn.as_ref().unwrap().key.clone();
+    for _ in 0..2 {
+        let (reply, rx) = std::sync::mpsc::channel();
+        h.brain.step(Input::Boundary {
+            key: key.clone(),
+            reply,
+        });
+        assert!(rx.recv().unwrap().is_empty());
+        assert!(
+            !h.brain
+                .state()
+                .turn
+                .as_ref()
+                .unwrap()
+                .answers
+                .contains(&report)
+        );
+        assert!(
+            !h.log()
+                .iter()
+                .any(|(_, s)| s.contains("private report for later"))
+        );
+    }
+    h.agents.hold(false);
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 2);
+    assert_eq!(inner.specs[0].policy, "approve-all");
+    assert_eq!(inner.specs[1].policy, "ask");
+    assert_eq!(h.brain.state().last_answers, [report]);
+}
