@@ -111,6 +111,30 @@ import Testing
         }
     }
 
+    @Test func reconnectRecoversTheLastRowWithoutOverridingNewerFrames() {
+        for stream in [false, true] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            activity(store, "Writing the reply")
+            var update = HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "running")
+            update.talkRows = [.init(id: "old", place: 1, revision: 1, text: "Progress")]
+            store.handle(.live(.run(update)))
+            activity(store, "Writing the reply")
+            if stream {
+                let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "new",
+                                          isTalk: true, seq: 0, text: "Full reply", isFinal: true)
+                store.handle(.live(.delta(delta)))
+            }
+            let row = HomeLiveRunSnapshot.Step(step: "quiet", isTalk: true, seq: 0, text: "NO_REPLY",
+                                               place: 4, rowRevision: 6)
+            store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [row])))
+            update.talkRows = []
+            update.status = "done"
+            store.handle(.live(.run(update)))
+            #expect((store.liveRun(in: conv) != nil) == stream)
+        }
+    }
+
     @Test func modelLinesAreNotTools() {
         for line in HomeLiveActivity.modelLines {
             #expect(!HomeLiveActivity(line: line, since: .distantPast).isTool)

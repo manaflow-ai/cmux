@@ -138,6 +138,10 @@ struct HomeLiveBook {
                     } else {
                         run.steps[step.step] = fresh
                     }
+                    if step.isTalk, old?.steps[step.step] != run.steps[step.step],
+                       (fresh.place ?? .max) >= (run.lastTalkRow?.place ?? 0) {
+                        run.newerTalkFrame = true
+                    }
                     if !run.order.contains(step.step) { run.order.append(step.step) }
                 }
                 next[key] = run
@@ -154,6 +158,17 @@ struct HomeLiveBook {
             guard !ended.contains(key), var live = runs[key] else { return .ignored }
             var changed = false
             for row in rows where row.isTalk {
+                // A reconnect can miss an append while still holding
+                // its predecessor. A delayed fetch cannot supersede a
+                // newer unplaced stream from this connection.
+                if let place = row.place, !live.newerTalkFrame {
+                    let latest = live.lastTalkRow
+                    if latest == nil || place > (latest?.place ?? 0) ||
+                        (row.step == latest?.id && (row.rowRevision ?? 0) > (latest?.revision ?? 0)) {
+                        live.observe(.init(id: row.step, place: place, revision: row.rowRevision, text: row.text))
+                        changed = true
+                    }
+                }
                 // A step this client holds takes its place from its row (cx-5ylym).
                 if var held = live.steps[row.step] {
                     if let place = row.place, held.place != place { held.place = place; live.steps[row.step] = held; changed = true }
@@ -169,6 +184,9 @@ struct HomeLiveBook {
             return .changed
         case .run(let change):
             let key = Key(conversation: change.conversation, author: change.author, run: change.run)
+            // Cloud can repeat a terminal event with the posted key.
+            // Bind it while the bubble is waiting, never after removal.
+            if ended.contains(key), runs[key] == nil { return .ignored }
             if let turn = change.turn { turns[key] = turn }
             guard !ended.contains(key) else { return .ignored }
             if !change.talkRows.isEmpty {

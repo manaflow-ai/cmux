@@ -57,7 +57,8 @@ nonisolated struct HomeLiveMapping {
             // A cut row is not the step's text (the reply brings it): it gives only its place.
             guard step.kind == "talk" else { return nil }
             let text = step.truncated == true ? "" : step.text ?? ""
-            return HomeLiveRunSnapshot.Step(step: step.id, isTalk: true, seq: 0, text: text, place: step.seq)
+            return HomeLiveRunSnapshot.Step(step: step.id, isTalk: true, seq: 0, text: text,
+                                            place: step.seq, rowRevision: step.rev)
         }
     }
 }
