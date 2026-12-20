@@ -38,7 +38,9 @@ export type FollowUpFacts = {
 type StreamingReplyRow = {
   kind: string;
   streaming?: boolean;
+  textComplete?: boolean;
   inBackground?: unknown;
+  steer?: string;
   text?: string;
 };
 
@@ -46,9 +48,17 @@ type StreamingReplyRow = {
 export function hasStreamingReply(rows: readonly StreamingReplyRow[]): boolean {
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     const row = rows[i]!;
-    if (row.kind === "assistant" && row.streaming === true && row.inBackground === undefined) {
-      if (row.text?.trim()) return true;
+    if (row.inBackground !== undefined) continue;
+    if (row.kind === "assistant") {
+      if (row.streaming === true && row.textComplete !== true) {
+        if (row.text?.trim()) return true;
+        continue;
+      }
+      return false;
     }
+    if (row.kind === "turnSummary") return false;
+    if (row.kind === "user" && row.steer !== "waiting") return false;
+    if (row.kind === "activity") return false;
   }
   return false;
 }
