@@ -383,7 +383,11 @@ impl HostState {
             let chat = Some(route.conversation.as_str());
             turn.is_some_and(|t| {
                 t.conversation.as_deref().or(main) == chat
-                    && (resumed || t.first_id.is_none_or(|first| *line >= first))
+                    && (resumed
+                        || t.first_id.is_none_or(|first| *line >= first)
+                        // A refused correction transfers carry_answers into
+                        // the replacement in this very transaction.
+                        || route.message.as_ref().is_some_and(|id| t.answers.contains(id)))
             }) || self
                 .resumes
                 .iter()
