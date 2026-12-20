@@ -45,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from typing import NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -74,7 +75,10 @@ def _blank(m: re.Match) -> str:
 
 def mask_code(text: str) -> str:
     """TEXT with comments and string contents blanked, same length and line breaks."""
+    if "/" not in text and '"' not in text:
+        return text
     return _MASKED.sub(_blank, text)
+
 
 PACKAGE = "Packages/macOS/CmuxNext"
 BASELINE = "scripts/cmux-next/bridge-on-main-baseline.json"
@@ -125,6 +129,8 @@ _SEED_NEEDLES = (
     "CloudStartCore", "CloudMachineRules", "CloudMoveCore", "LaunchSnapshot",
 )
 _KNOWN_SEEDS: set[re.Pattern[str]] = {BASE_SEED}
+
+
 def _seed_spans(s: Source, cache: dict[str, tuple[list[int], list[int]]] | None = None) -> tuple[list[int], list[int]]:
     if cache is not None:
         cached = cache.get(s.path)
@@ -164,6 +170,8 @@ def extend_seed(root: str) -> None:
     SEED = BASE_SEED if not names else re.compile(
         BASE_SEED.pattern + r"|(?<![\w.])(" + "|".join(map(re.escape, names)) + r")\s*\(")
     _KNOWN_SEEDS.add(SEED)
+
+
 ALLOW = re.compile(r"//\s*bridge-ok:\s*\S")
 COMMENT_ONLY = re.compile(r"^\s*(//|\*|/\*)")
 DECL = re.compile(r"(?<![\w.])(func\s+(?P<func>[A-Za-z_]\w*)|var\s+(?P<var>[A-Za-z_]\w*)\s*:|subscript\s*(?=\())")
@@ -325,22 +333,45 @@ class Source(NamedTuple):
     closers: dict
 
 
-def load(root: str) -> list[Source]:
+def _collect_swift_paths(root: str) -> list[tuple[str, str]]:
     sources_dir = os.path.join(root, PACKAGE, "Sources")
-    out = []
+    root_prefix = root.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    items: list[tuple[str, str]] = []
     for dirpath, _, files in os.walk(sources_dir):
-        for filename in sorted(files):
+        for filename in files:
             if not filename.endswith(".swift"):
                 continue
             path = os.path.join(dirpath, filename)
-            with open(path, encoding="utf-8", errors="replace") as handle:
-                text = handle.read()
-            masked = mask_code(text)
-            relative = os.path.relpath(path, root).replace(os.sep, "/")
-            closers = brace_map(masked)
-            out.append(Source(relative, text, masked, text.split("\n"), declarations(relative, masked, closers), closers))
-    out.sort(key=lambda s: s.path)
+            if path.startswith(root_prefix):
+                relative = path[prefix_len:].replace(os.sep, "/")
+            else:
+                relative = os.path.relpath(path, root).replace(os.sep, "/")
+            items.append((relative, path))
+    items.sort(key=lambda pair: pair[0])
+    return items
+
+
+def _parse_source(relative: str, path: str) -> Source:
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    masked = mask_code(text)
+    closers = brace_map(masked)
+    return Source(relative, text, masked, text.split("\n"), declarations(relative, masked, closers), closers)
+
+
+def _load_chunk_with_tokens(
+    items: list[tuple[str, str]],
+) -> list[tuple[Source, tuple[list[int], list[str]], tuple[list[int], list[int]]]]:
+    out: list[tuple[Source, tuple[list[int], list[str]], tuple[list[int], list[int]]]] = []
+    for relative, path in items:
+        s = _parse_source(relative, path)
+        out.append((s, tokens(s), _seed_spans(s)))
     return out
+
+
+def load(root: str) -> list[Source]:
+    return [_parse_source(relative, path) for relative, path in _collect_swift_paths(root)]
 
 
 def _innermost(decls: list[Decl], offset: int) -> Decl | None:
@@ -366,14 +397,22 @@ CASE_PATTERN = re.compile(r"\bcase\b[^:=\n]*$")
 def tokens(s: Source) -> tuple[list[int], list[str]]:
     """Offsets and names of every call (`name(`, `name[`, `name {`) and member read (`.name`) in S, in order;
     not an enum case in a `case` pattern."""
-    offsets, names = [], []
-    for m in TOKEN.finditer(s.masked):
-        if s.masked.startswith(".", m.start()):
-            line_start = s.masked.rfind("\n", 0, m.start()) + 1
-            if CASE_PATTERN.search(s.masked, line_start, m.start()):
+    masked = s.masked
+    offsets: list[int] = []
+    names: list[str] = []
+    if "case" not in masked:
+        for m in TOKEN.finditer(masked):
+            offsets.append(m.start())
+            names.append(m.group(1))
+        return offsets, names
+    for m in TOKEN.finditer(masked):
+        start = m.start()
+        if masked[start] == ".":
+            line_start = masked.rfind("\n", 0, start) + 1
+            if masked.find("case", line_start, start) != -1 and CASE_PATTERN.search(masked, line_start, start):
                 continue
-        offsets.append(m.start())
-        names.append(m.group("c"))
+        offsets.append(start)
+        names.append(m.group(1))
     return offsets, names
 
 
@@ -508,25 +547,35 @@ def chain(name: str, via: dict[str, str]) -> str:
     return " -> ".join(out)
 
 
+_ROW_CLOSURE_NEEDLES = ("chiefAvatar", "rowSource", "row", "cell", "avatar")
+
+
 def _row_regions(s: Source) -> list[tuple[int, int, str]]:
     regions = []
+    masked = s.masked
     for d in s.decls:
         if d.kind == "func" and ROW_FUNC.match(d.name):
             regions.append((d.open, d.end, f"func {d.name}"))
-    for m in BODY_VAR.finditer(s.masked):
-        d = next((d for d in s.decls if d.start == m.start()), None)
-        if d is not None:
-            regions.append((d.open, d.end, "var body"))
-    for m in FOR_EACH.finditer(s.masked):
-        close = s.closers.get(m.end() - 1, len(s.masked))
-        k = close + 1
-        while k < len(s.masked) and s.masked[k] in " \t\n":
-            k += 1
-        end = s.closers.get(k, len(s.masked)) if k < len(s.masked) and s.masked[k] == "{" else close
-        regions.append((m.start(), end, "ForEach"))
-    for m in ROW_CLOSURE.finditer(s.masked):
-        opening = m.end() - 1
-        regions.append((opening, s.closers.get(opening, len(s.masked)), f"{m.group(1)}: closure"))
+    if "body" in masked and "some" in masked:
+        decl_by_start = {d.start: d for d in s.decls}
+        for m in BODY_VAR.finditer(masked):
+            d = decl_by_start.get(m.start())
+            if d is not None:
+                regions.append((d.open, d.end, "var body"))
+    if "ForEach" in masked:
+        n = len(masked)
+        for m in FOR_EACH.finditer(masked):
+            close = s.closers.get(m.end() - 1, n)
+            k = close + 1
+            while k < n and masked[k] in " \t\n":
+                k += 1
+            end = s.closers.get(k, n) if k < n and masked[k] == "{" else close
+            regions.append((m.start(), end, "ForEach"))
+    if any(needle in masked for needle in _ROW_CLOSURE_NEEDLES):
+        n = len(masked)
+        for m in ROW_CLOSURE.finditer(masked):
+            opening = m.end() - 1
+            regions.append((opening, s.closers.get(opening, n), f"{m.group(1)}: closure"))
     return regions
 
 
@@ -684,9 +733,36 @@ def file_hits(
 
 def collect(root: str) -> dict[str, dict[str, list[tuple[int, str]]]]:
     extend_seed(root)
-    sources = load(root)
-    toks = {s.path: tokens(s) for s in sources}
+    items = _collect_swift_paths(root)
+    sources: list[Source] = []
+    toks: dict[str, tuple[list[int], list[str]]] = {}
     seed_cache: dict[str, tuple[list[int], list[int]]] = {}
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(items) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_load_chunk_with_tokens", None) is _load_chunk_with_tokens
+    ):
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(64, (len(items) + workers * 2 - 1) // (workers * 2))
+            chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for batch in pool.map(_load_chunk_with_tokens, chunks):
+                    for s, t, seeds in batch:
+                        sources.append(s)
+                        toks[s.path] = t
+                        seed_cache[s.path] = seeds
+        except (OSError, ValueError):
+            sources = load(root)
+            toks = {s.path: tokens(s) for s in sources}
+            seed_cache = {}
+    else:
+        sources = load(root)
+        toks = {s.path: tokens(s) for s in sources}
     via = reach(sources, toks, seed_cache=seed_cache)
     result: dict[str, dict[str, list[tuple[int, str]]]] = {}
     for f, line, rule, text in (

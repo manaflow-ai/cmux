@@ -4,6 +4,7 @@
 
 use std::time::{Duration, SystemTime};
 
+#[cfg(feature = "http")]
 use reqwest::header::HeaderMap;
 
 /// A signed-in session's token pair, as the caller's store holds it. A call that refreshes the
@@ -117,6 +118,7 @@ pub fn retry_after_seconds(value: Option<&str>, now: SystemTime) -> Option<f64> 
 /// Percent-encodes `value` for an `application/x-www-form-urlencoded` body: only RFC 3986's
 /// unreserved characters stay (the SDK's `formURLEncode`; stricter than a query encoder, which
 /// lets `&`, `=` and `+` through).
+#[cfg(any(feature = "http", test))]
 pub(crate) fn form_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -131,11 +133,13 @@ pub(crate) fn form_encode(value: &str) -> String {
     out
 }
 
+#[cfg(any(feature = "http", test))]
 fn hex_digit(nibble: u8) -> char {
     char::from_digit(u32::from(nibble), 16).map_or('0', |c| c.to_ascii_uppercase())
 }
 
 /// A form body from `pairs`, each value encoded.
+#[cfg(any(feature = "http", test))]
 pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()
@@ -145,6 +149,7 @@ pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
 }
 
 /// A Stack response header by its Hexclave name, else the legacy `x-stack-*` name.
+#[cfg(feature = "http")]
 pub(crate) fn hexclave_header(headers: &HeaderMap, suffix: &str) -> Option<String> {
     [format!("x-hexclave-{suffix}"), format!("x-stack-{suffix}")]
         .iter()
@@ -154,12 +159,14 @@ pub(crate) fn hexclave_header(headers: &HeaderMap, suffix: &str) -> Option<Strin
 }
 
 /// A response header as text.
+#[cfg(feature = "http")]
 pub(crate) fn header(headers: &HeaderMap, name: &str) -> Option<String> {
     headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_owned)
 }
 
 /// Why a request got no answer, in fixed words: reqwest's own text names the URL, which can
 /// carry a code or a token.
+#[cfg(feature = "http")]
 pub(crate) fn transport_words(error: &reqwest::Error) -> &'static str {
     if error.is_timeout() {
         "timed out"
@@ -173,6 +180,7 @@ pub(crate) fn transport_words(error: &reqwest::Error) -> &'static str {
 }
 
 /// One shared HTTP client: no redirects (a redirect would carry the token headers elsewhere).
+#[cfg(feature = "http")]
 pub(crate) fn http_client() -> Result<reqwest::Client, &'static str> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     cmux_egress::client_builder("cmux_stack_auth::wire")

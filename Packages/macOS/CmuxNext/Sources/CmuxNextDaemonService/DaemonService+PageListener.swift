@@ -6,28 +6,18 @@ import CmuxNextDaemon
 /// off to the bundled build, which starts with the listener. A page never waits on a listener
 /// that will not come.
 extension DaemonService {
-    public enum PageListenerOutcome: Sendable, Equatable {
-        /// The listener and its credential file exist now.
-        case ready
-        /// The owner is exiting for a handoff; its successor starts with the listener.
-        case restarting
-        /// An external daemon binary without `ws-listen`: the person must update it.
-        case unsupported
-    }
-
+    /// Whether the page listener is ready, restarting for a handoff, or unsupported by an external daemon.
+    public enum PageListenerOutcome: Sendable, Equatable { case ready, restarting, unsupported }
+    public func ensurePageListenerReady() async -> Bool { (try? await ensurePageListener()).map { $0 != .unsupported } ?? false }
     /// Opens the page listener of this app's daemon when its credential file is missing.
     public func ensurePageListener() async throws -> PageListenerOutcome {
-        // App health: asked for only when a page found no listener credential (its page host part).
         health.note(.pageListenerMissing)
         guard let connection, let identity else { throw DaemonError.notConnected }
         if identity.supports(DaemonCapability.wsListen.rawValue) {
             let request = identity.supports(DaemonCapability.wsListenOrigins.rawValue)
                 ? WsListenRequest(allowOrigins: Self.pageOrigins) : WsListenRequest(allowOrigin: Self.channelsPageOrigin)
-            _ = try await connection.request(request)
-            health.note(.pageListenerReady)
-            return .ready
+            _ = try await connection.request(request); health.note(.pageListenerReady); return .ready
         }
-        if let handOff = pageListenerHandOff, await handOff(connection, identity) { return .restarting }
-        return .unsupported
+        return if let handOff = pageListenerHandOff, await handOff(connection, identity) { .restarting } else { .unsupported }
     }
 }
