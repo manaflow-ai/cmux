@@ -33,14 +33,17 @@ final class AgentPaneMetalSide {
     private var loggedFirstContent = false
     /// Where the reader left the chat (the place React restores, ``AgentPaneScrollAnchors``), until its row is drawn.
     private var place: AgentPaneScrollAnchor?
-    /// Until the place is decided the view is covered in the page's colour: it shows nothing rather than a wrong
-    /// place (verify 9fd0e4ac cold2: white, then one place, then another 6 s later). Uncovered once, at the row, at
-    /// the anchor's record, or at the bottom when the row never came (``placeWait``).
+    /// From a chat's seed (a launch or a chat switch) until its place is decided the view is covered in the page's
+    /// colour: it shows nothing rather than the last chat's rows or a wrong place (verify 9fd0e4ac cold2: white, then
+    /// one place, then another 6 s later; blank frames on chat switches). Uncovered once: at the kept row, at the
+    /// anchor's record, at the bottom when there is no kept place, or at the bottom when the row never came
+    /// (``placeWait``).
     private let cover = NSView()
     /// The chat whose items the view holds is not the seeded one yet (its reset is pending): no place is looked up in
     /// the last chat's rows, whose ids (`u12`) another chat reuses.
     private var awaitingReset = false
-    /// How the place was decided (`row`, `seq`, `bottom`; nil while pending or with no kept place).
+    /// How the place was decided (`row`, `seq`, `end`: no kept place, `bottom`: its row never came; nil while
+    /// pending).
     private(set) var placeHow: String?
     private static let placeWait: Duration = .seconds(3)
     private let placeDeadline = DemandTimer(owner: "agent-pane.metal.place")
@@ -176,7 +179,7 @@ final class AgentPaneMetalSide {
         seeded = session
         place = AgentPaneScrollAnchors.shared?.anchor(for: session, tab: pane.model.tabKey())
         placeHow = nil
-        if place != nil { hold(session) }
+        hold(session)
         if let tail = AgentPaneTailCache.shared.tail(for: session) {
             take(tail, session: session)
             return
@@ -234,8 +237,8 @@ final class AgentPaneMetalSide {
         cover.layer?.backgroundColor = view.surface.palette.background.cgColor
         cover.isHidden = false
         placeDeadline.schedule(after: Self.placeWait) { @MainActor [weak self] in
-            guard let self, self.seeded == session, self.place != nil else { return }
-            self.decide(at: nil, how: "bottom")
+            guard let self, self.seeded == session, !self.cover.isHidden else { return }
+            self.decide(at: nil, how: self.place == nil ? "end" : "bottom")
         }
     }
 
@@ -280,7 +283,7 @@ final class AgentPaneMetalSide {
             view.setItemsKeepingPlace(items)
             awaitingReset = false
             for (id, data) in images where !imagesSet.contains(id) { setImage(data, id) }
-            if place != nil { restorePlace() }
+            if place != nil { restorePlace() } else if !cover.isHidden { decide(at: nil, how: "end") }
         case .ops(let ops):
             for op in ops {
                 switch op {
