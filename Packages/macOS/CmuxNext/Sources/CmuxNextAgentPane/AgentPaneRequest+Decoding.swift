@@ -166,7 +166,11 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
             }
         case "pane.setAttachmentView", "pane.setComposerRing", "pane.setDictationSource", "pane.setFollowUpMode":
-            self = Self.decodeComposerSetting(method, params: params)
+            if let write = AgentPaneComposerSettingWrite(method: method, params: params) {
+                self = .displaySetting(path: write.path, value: write.value)
+            } else {
+                self = .unsupported(method)
+            }
         case "tips.state":
             // `{}` reads the records, `{id, state}` keeps one, `{claim, feature?}` asks to show a tip.
             if let tips = AgentPaneFeatureTipRequest(params) {
