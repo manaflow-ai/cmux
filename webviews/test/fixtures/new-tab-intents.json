@@ -636,6 +636,97 @@
         "kind": "refused",
         "reason": "pairing_link"
       }
+    },
+    {
+      "input": "~/.local/bin/yab help me get rid of all but the first space",
+      "intent": {
+        "kind": "prompt",
+        "text": "~/.local/bin/yab help me get rid of all but the first space"
+      }
+    },
+    {
+      "input": "/Users/me/.local/bin/yab --help",
+      "intent": {
+        "kind": "prompt",
+        "text": "/Users/me/.local/bin/yab --help"
+      }
+    },
+    {
+      "input": "~/bin/report > out.txt",
+      "intent": {
+        "kind": "prompt",
+        "text": "~/bin/report > out.txt"
+      }
+    },
+    {
+      "input": "/tmp/build.log what went wrong",
+      "intent": {
+        "kind": "prompt",
+        "text": "/tmp/build.log what went wrong"
+      }
+    },
+    {
+      "input": "https://github.com/manaflow-ai/cmux fix the failing check",
+      "intent": {
+        "kind": "prompt",
+        "text": "https://github.com/manaflow-ai/cmux fix the failing check"
+      }
+    },
+    {
+      "input": "https://github.com/manaflow-ai/cmux/pull/1 why is it red?",
+      "intent": {
+        "kind": "prompt",
+        "text": "https://github.com/manaflow-ai/cmux/pull/1 why is it red?"
+      }
+    },
+    {
+      "input": "file:///tmp/notes.txt summarize it",
+      "intent": {
+        "kind": "prompt",
+        "text": "file:///tmp/notes.txt summarize it"
+      }
+    },
+    {
+      "input": "github.com is down",
+      "intent": {
+        "kind": "prompt",
+        "text": "github.com is down"
+      }
+    },
+    {
+      "input": "/tmp/build.log",
+      "intent": {
+        "kind": "url",
+        "url": "file:///tmp/build.log"
+      }
+    },
+    {
+      "input": "~/Library/Application Support",
+      "intent": {
+        "kind": "url",
+        "url": "file:///Users/me/Library/Application%20Support"
+      }
+    },
+    {
+      "input": "~/Library/Application Support/cmux",
+      "intent": {
+        "kind": "url",
+        "url": "file:///Users/me/Library/Application%20Support/cmux"
+      }
+    },
+    {
+      "input": "~/Desktop/CleanShot 2026-12-04 at 10.03.01 PM.mp4",
+      "intent": {
+        "kind": "url",
+        "url": "file:///Users/me/Desktop/CleanShot%202026-12-04%20at%2010.03.01%20PM.mp4"
+      }
+    },
+    {
+      "input": "https://example.com/search?q=what is this",
+      "intent": {
+        "kind": "url",
+        "url": "https://example.com/search?q=what%20is%20this"
+      }
     }
   ]
 }
