@@ -874,7 +874,7 @@ class NightlyGateTest(unittest.TestCase):
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
                                 "acpmux-client-unit", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
-                                "shell-guards-reading-changes", "phone-speed-icount"])
+                                "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
         # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
@@ -1007,7 +1007,7 @@ class NightlyGateTest(unittest.TestCase):
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "cmux-computer-use-lib", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
-                                                    "shell-guards-reading-changes", "phone-speed-icount"]
+                                                    "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)
 
@@ -3361,13 +3361,13 @@ class MacJobTest(unittest.TestCase):
         named_only = {"chat-renderer-placement", "chat-renderer-placement-reserved", "lifecycle-accounts-walk",
                       "swift-isolation-typecheck"}
         own_files = {"head-compile-verdicts-macos", "proof-video-frame-timing"}
-        own_inputs = {"ci-target-graph"}
+        own_inputs = {"ci-target-graph", "zsh-head-watch"}
         # The stable Assets.car check (#72876), measure Swift probe typecheck, and CmuxVNC Apple integration
         # tests run on a Mac routed by their own files/globs, with no fast-tier Swift build setup.
         own_catalog = {"cmux-vnc", "ios-stable-assets-car", "measure-swift-typecheck"}
         self.assertEqual(sorted(step.name for step in steps),
                          ["ci-target-graph", "cmux-vnc", "head-compile-verdicts-macos", "ios-stable-assets-car",
-                          "mac-fast-tier", "measure-swift-typecheck", "proof-video-frame-timing"])
+                          "mac-fast-tier", "measure-swift-typecheck", "proof-video-frame-timing", "zsh-head-watch"])
         for step in [step for step in named if step.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
@@ -4716,6 +4716,62 @@ class HelmAndShotdiffStepMigrationTest(unittest.TestCase):
                 wf = _safe_load_yaml((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
                 on = wf.get("on", wf.get(True))
                 self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+
+    def test_shell_integration_and_session_move_steps_migrate_off_feat_cmux_next_pr_triggers(self) -> None:
+        table = ci_steps.load()
+
+        shell_step = table.steps["shell-integration"]
+        self.assertEqual(shell_step.job, "linux")
+        self.assertEqual(shell_step.tier, "pr")
+        self.assertTrue(shell_step.land_gate)
+        self.assertFalse(shell_step.pr_scope)
+        self.assertEqual(shell_step.needs, ())
+        self.assertIn("tests/test_shell_claude_rereports_pwd.py", shell_step.run)
+        for hit in ("Resources/shell-integration/cmux-zsh-integration.zsh", "tests/test_shell_claude_rereports_pwd.py"):
+            self.assertIn("shell-integration", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
+            self.assertIn("shell-integration", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+            self.assertIn("shell-integration", ci_steps.controller_land_gates(table, [hit]))
+        self.assertNotIn("shell-integration", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
+
+        zsh_step = table.steps["zsh-head-watch"]
+        self.assertEqual(zsh_step.job, "mac")
+        self.assertTrue(zsh_step.land_gate)
+        self.assertFalse(zsh_step.pr_scope)
+        self.assertIn("tests/test_zsh_git_head_watch_no_fork.py", zsh_step.run)
+        for hit in ("Resources/shell-integration/cmux-zsh-integration.zsh", "tests/test_zsh_git_head_watch_no_fork.py"):
+            self.assertIn("zsh-head-watch", ci_steps.route(table, [hit], pr_scope=True).get("mac", []))
+            self.assertIn("zsh-head-watch", ci_steps.nightly_gate_steps(table, [hit], ["mac"]))
+        self.assertNotIn("zsh-head-watch", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("mac", []))
+
+        shell_wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-shell-integration.yml").read_text(encoding="utf-8"))
+        shell_on = shell_wf.get("on", shell_wf.get(True))
+        self.assertEqual(shell_on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+        self.assertNotIn("branches", shell_on["pull_request"])
+        self.assertIn("push", shell_on)
+        self.assertIn("workflow_dispatch", shell_on)
+
+        move_step = table.steps["session-move-tests"]
+        self.assertEqual(move_step.job, "linux")
+        self.assertEqual(move_step.tier, "push")
+        self.assertTrue(move_step.land_gate)
+        self.assertFalse(move_step.pr_scope)
+        self.assertTrue(move_step.alone)
+        self.assertIn("rust", move_step.needs)
+        self.assertEqual(move_step.timeout, 900)
+        self.assertIn("export RUST_TEST_THREADS=", move_step.run)
+        self.assertIn("cargo-mem-jobs.sh", move_step.run)
+        self.assertIn("--cpu-quota", move_step.run)
+        self.assertIn("cargo test --locked -p acpmux --test transfer_cli", move_step.run)
+        for hit in ("cmux-tui/crates/acpmux/tests/transfer_cli.rs", "cmux-tui/crates/acpmux/src/store.rs"):
+            self.assertIn("session-move-tests", ci_steps.route(table, [hit], pr_scope=True).get("linux", []))
+            self.assertIn("session-move-tests", ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+        self.assertNotIn("session-move-tests", ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
+
+        move_wf = _safe_load_yaml((ROOT / ".github/workflows/session-move-tests.yml").read_text(encoding="utf-8"))
+        move_on = move_wf.get("on", move_wf.get(True))
+        self.assertEqual(move_on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+        self.assertIn("push", move_on)
+        self.assertIn("workflow_dispatch", move_on)
 
 
 class NoOpFeatCmuxNextTriggerTest(unittest.TestCase):
