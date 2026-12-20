@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import concurrent.futures
 import json
 import os
 import platform
@@ -539,7 +540,7 @@ def test_npm_builder_packages_publish_readable_modes_under_a_strict_umask(tmp_pa
     ]
     built = subprocess.run(
         command, cwd=ROOT, check=False, capture_output=True, text=True,
-        preexec_fn=lambda: os.umask(0o027),
+        umask=0o027,
     )
     assert built.returncode == 0, built.stderr
     for path in sorted(packages.rglob("*")):
@@ -766,8 +767,6 @@ def test_pypi_wheels_ship_the_notice_as_a_license_file(tmp_path: Path) -> None:
 
 
 def test_pypi_contract_rejects_a_wheel_whose_notice_differs(tmp_path: Path) -> None:
-    import zipfile
-
     wheels = make_pypi_wheels(tmp_path)
     (tmp_path / "notices" / "cmux-tui-x86_64-apple-darwin.md").write_text("regenerated\n")
 
@@ -945,9 +944,24 @@ def main() -> None:
     # Run under the strict umask some CI runners use (027), so a package that
     # leans on a permissive umask fails here on any host, not only there.
     os.umask(0o027)
-    for test in tests:
-        with tempfile.TemporaryDirectory(prefix="cmux-tui-contract-test-") as directory:
-            test(Path(directory))
+
+    def _run_one(test_fn) -> BaseException | None:
+        try:
+            with tempfile.TemporaryDirectory(prefix="cmux-tui-contract-test-") as directory:
+                test_fn(Path(directory))
+            return None
+        except BaseException as exc:
+            return exc
+
+    workers = min(len(tests), os.cpu_count() or 4)
+    if workers > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            errors = list(pool.map(_run_one, tests))
+    else:
+        errors = [_run_one(test_fn) for test_fn in tests]
+    for exc in errors:
+        if exc is not None:
+            raise exc
 
 
 if __name__ == "__main__":
