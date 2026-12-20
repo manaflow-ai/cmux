@@ -66,7 +66,7 @@ NS_JOBS: dict[str, tuple[str, ...]] = {
     "cmux-next.yml": ("push-head-preflight",),
     "docs-only-fallback.yml": ("gate",),
     "ios-link-ffi-cache-seed.yml": ("key",),
-    "rust-workspaces.yml": ("plan",),
+    "rust-workspaces.yml": ("full-carry", "reads", "plan", "summary"),
 }
 
 # Gate and status jobs that hold a CI secret (the App key, pool tokens, a statuses write) read the same switch, with the

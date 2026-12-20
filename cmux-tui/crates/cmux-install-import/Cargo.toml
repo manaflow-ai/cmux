@@ -17,8 +17,8 @@ cmux-agent-pane-policy.workspace = true
 cmux-config = { path = "../cmux-config", default-features = false, features = ["schema"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# An app bundle's Info.plist (bundle id, shipped tag).
-plist = "1.10"
+# An app bundle's Info.plist (bundle id, shipped tag). No serde: install.rs walks plist::Value.
+plist = { version = "1.10", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"
