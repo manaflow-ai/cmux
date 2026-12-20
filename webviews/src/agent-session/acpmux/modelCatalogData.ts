@@ -830,7 +830,7 @@ type Join = {
   feedModelsByProvider: Map<string, Array<{ model: AcpmuxModel; order: number }>> | undefined;
 };
 
-const EMPTY_STRING_SET: Set<string> = new Set();
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 function buildReleaseNames(catalog: ModelCatalog): {
   names: Map<string, string[]>;
@@ -1465,7 +1465,7 @@ function addSessionModels(
   join: Join,
   probedById: ReadonlyMap<string, AcpmuxModel>,
   current: string | undefined,
-  hiddenReleases: Set<string>,
+  hiddenReleases: ReadonlySet<string>,
   models: PickerModel[],
   identityHarnessId = harnessId,
 ): void {
@@ -1477,8 +1477,11 @@ function addSessionModels(
     name: choice.name || undefined,
   }));
   if (current) choices.push({ id: current });
-  const modelById = new Map<string, PickerModel>();
-  for (const model of models) if (!modelById.has(model.id)) modelById.set(model.id, model);
+  const modelIndexById = new Map<string, number>();
+  for (let i = 0; i < models.length; i += 1) {
+    const id = models[i]!.id;
+    if (!modelIndexById.has(id)) modelIndexById.set(id, i);
+  }
   for (const choice of choices) {
     if (!choice.id) continue;
     if (
@@ -1487,12 +1490,15 @@ function addSessionModels(
       !choice.id.startsWith(harnessId + "/")
     )
       continue;
-    const existing = modelById.get(choice.id);
-    if (existing) {
+    const existingAt = modelIndexById.get(choice.id);
+    if (existingAt !== undefined) {
+      const existing = models[existingAt]!;
       // The running session can receive its provider's new list before the background probe.
       if (existing.codexUpdateVersion) {
-        delete existing.codexUpdateVersion;
-        delete existing.unavailable;
+        const next = { ...existing };
+        delete next.codexUpdateVersion;
+        delete next.unavailable;
+        models[existingAt] = next;
       }
       continue;
     }
@@ -1503,8 +1509,8 @@ function addSessionModels(
     const added = pinned
       ? pickerModel(layeredModel(pinned, harnessId, probe, join), join.catalog, probe?.unavailable)
       : probedModel({ ...probe, id: choice.id, name: choice.name ?? probe?.name }, harnessId, join, identityHarnessId);
+    modelIndexById.set(added.id, models.length);
     models.push(added);
-    modelById.set(added.id, added);
   }
 }
 
@@ -1685,7 +1691,7 @@ function hiddenReleaseIds(
   sourceHarnessId: string | undefined,
   reported: Map<string, string>,
   join: Join,
-): Set<string> {
+): ReadonlySet<string> {
   if (!join.hasOverrides || !sourceHarnessId) return EMPTY_STRING_SET;
   const source = join.sourceHarnesses.get(sourceHarnessId);
   if (!source || source.models.length === 0) return EMPTY_STRING_SET;

@@ -198,6 +198,58 @@ describe("perf-wave35: buildPickerCatalog parity & edge cases", () => {
     expect(or.models.length).toBe(120);
     expect(or.topModels?.length).toBe(120);
   });
+
+  test("clears codexUpdateVersion and unavailable cleanly when the active model appears in both options and current", () => {
+    const customCatalog: ModelCatalog = {
+      schemaVersion: 1,
+      generatedAt: "2026-12-20T00:00:00Z",
+      source: "snapshot",
+      providers: { openai: { name: "OpenAI" } },
+      models: {},
+      harnesses: [
+        {
+          id: "codex",
+          name: "Codex",
+          brand: "codex",
+          families: ["codex"],
+          modelSource: "catalog",
+          models: [{ id: "gpt-6", name: "GPT 6", shortName: "GPT 6", efforts: ["high"] }],
+        },
+      ],
+    };
+    const acpmux = mergeModelCatalog(
+      { harnesses: [{ id: "codex", family: "codex" }] },
+      {
+        harnesses: [
+          {
+            harness: "codex",
+            models: [{ id: "gpt-6", name: "GPT 6", unavailable: "Update Codex", codexUpdateVersion: "2.0" }],
+          },
+        ],
+      },
+    );
+    const built = buildPickerCatalog({
+      catalog: customCatalog,
+      acpmux,
+      session: {
+        harness: "codex",
+        model: "gpt-6",
+        configOptions: [
+          {
+            id: "model",
+            category: "model",
+            currentValue: "gpt-6",
+            options: [{ value: "gpt-6", name: "GPT 6" }],
+          },
+        ],
+      },
+    });
+    const codex = built.harnesses.find((h) => h.id === "codex")!;
+    expect(Object.hasOwn(codex.models, "-1")).toBe(false);
+    const row = codex.models.find((m) => m.id === "gpt-6")!;
+    expect(row.codexUpdateVersion).toBeUndefined();
+    expect(row.unavailable).toBeUndefined();
+  });
 });
 
 describe("perf-wave35: newestFirstInPlaces differential parity", () => {
