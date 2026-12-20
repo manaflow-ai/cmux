@@ -34,6 +34,12 @@ function isNonExecutableStatement(stmt: OxcNode): boolean {
       return true;
     }
   }
+  if (
+    stmt.type === "ExportDefaultDeclaration" &&
+    (stmt.declaration as OxcNode | null | undefined)?.type === "TSInterfaceDeclaration"
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -66,7 +72,11 @@ export function checkBrowserLaneSource(file: string, text: string, onParsed?: (a
     }
   }
   const needsProgramForBrowserCheck =
-    !importsBrowser && (mod.dynamicImports.length > 0 || text.includes("require") || hasEscape);
+    !importsBrowser &&
+    (mod.dynamicImports.length > 0 ||
+      text.includes("require") ||
+      /\bexport\s+(?:type\s+)?\{\s*\}\s*from\b/.test(text) ||
+      hasEscape);
   if (!importsBrowser && !needsProgramForBrowserCheck) return [];
 
   const program = parsed.program;

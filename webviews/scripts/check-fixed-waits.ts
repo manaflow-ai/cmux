@@ -174,7 +174,9 @@ function isInBindingPosition(node: OxcNode, ancestors: readonly OxcNode[]): bool
       (parent.type === "AssignmentPattern" && parent.left === cur) ||
       (parent.type === "RestElement" && parent.argument === cur) ||
       (parent.type === "ArrayPattern" && (parent.elements as unknown[]).includes(cur)) ||
-      (parent.type === "Property" && parent.value === cur && ancestors[i - 1]?.type === "ObjectPattern")
+      (parent.type === "Property" && parent.value === cur && ancestors[i - 1]?.type === "ObjectPattern") ||
+      (parent.type === "ObjectPattern" && (parent.properties as unknown[]).includes(cur)) ||
+      (parent.type === "TSParameterProperty" && parent.parameter === cur)
     ) {
       cur = parent;
       continue;

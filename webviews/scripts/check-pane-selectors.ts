@@ -92,7 +92,7 @@ function selectorRawPattern(key: string): string {
       (key[i + 1] === ">" || key[i + 1] === "+" || key[i + 1] === "~") &&
       key[i + 2] === " "
     ) {
-      out += `\\s*${escapeRegex(key[i + 1]!)}\\s*`;
+      out += `(?:\\s|\\\\[tnrfv])*${escapeRegex(key[i + 1]!)}(?:\\s|\\\\[tnrfv])*`;
       i += 3;
       continue;
     }
@@ -108,7 +108,7 @@ function selectorRawPattern(key: string): string {
       }
     }
     if (key[i] === " ") {
-      out += "\\s+";
+      out += "(?:\\s|\\\\[tnrfv])+";
       i += 1;
       continue;
     }

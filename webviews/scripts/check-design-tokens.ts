@@ -995,7 +995,10 @@ function bindingName(node: OxcNode, ancestors: readonly OxcNode[]): string | und
   }
   if (parent.type === "AssignmentPattern" && parent.right === node) {
     const owner = pi > 0 ? ancestors[pi - 1] : undefined;
-    if (isFunctionLikeNode(owner) && (owner!.params as OxcNode[]).includes(parent)) {
+    if (
+      (owner?.type === "TSParameterProperty" && owner.parameter === parent) ||
+      (isFunctionLikeNode(owner) && (owner!.params as OxcNode[]).includes(parent))
+    ) {
       return name(parent.left as OxcNode);
     }
   }
@@ -1005,12 +1008,11 @@ function bindingName(node: OxcNode, ancestors: readonly OxcNode[]): string | und
     unwrapChain(parent.right as OxcNode) === node
   ) {
     const left = unwrapChain(parent.left as OxcNode);
-    if (
-      left?.type === "MemberExpression" &&
-      !left.computed &&
-      (left.property as OxcNode | undefined)?.type === "Identifier"
-    ) {
-      return (left.property as OxcNode).name as string;
+    if (left?.type === "MemberExpression" && !left.computed) {
+      const prop = left.property as OxcNode | undefined;
+      if (prop?.type === "Identifier" || prop?.type === "PrivateIdentifier") {
+        return name(prop);
+      }
     }
     return name(left);
   }
@@ -1031,11 +1033,13 @@ function bindingName(node: OxcNode, ancestors: readonly OxcNode[]): string | und
         const subject = unwrapChain((target.arguments as OxcNode[])[0]);
         const targetCallee = unwrapChain(target.callee as OxcNode | undefined);
         if (subject && targetCallee?.type === "Identifier" && targetCallee.name === "expect") {
+          const subjProp =
+            subject.type === "MemberExpression" && !subject.computed
+              ? (subject.property as OxcNode | undefined)
+              : undefined;
           const last =
-            subject.type === "MemberExpression" &&
-            !subject.computed &&
-            (subject.property as OxcNode | undefined)?.type === "Identifier"
-              ? ((subject.property as OxcNode).name as string)
+            subjProp?.type === "Identifier" || subjProp?.type === "PrivateIdentifier"
+              ? (name(subjProp) ?? "")
               : subject.type === "Identifier"
                 ? (subject.name as string)
                 : "";
@@ -1266,18 +1270,26 @@ export async function findDesignTokenViolationsAsync(): Promise<Finding[]> {
     }),
   });
 
-  const cssBlocksCache = new Map<string, ParsedBlock[]>();
-  const parseCss = (file: string): ParsedBlock[] => {
-    let blocks = cssBlocksCache.get(file);
-    if (blocks === undefined) {
-      blocks = parse(readFileSync(file, "utf8"));
-      cssBlocksCache.set(file, blocks);
-    }
-    return blocks;
-  };
-  const cssRatchet = css.flatMap((file) => findingsForFile(file, parseCss(file)));
-  const glass = glassFindings();
-  const cssCopies = css.flatMap((file) => cssTokenCopies(file, parseCss(file)));
+  let cssRatchet: Finding[];
+  let glass: Finding[];
+  let cssCopies: Finding[];
+  try {
+    const cssBlocksCache = new Map<string, ParsedBlock[]>();
+    const parseCss = (file: string): ParsedBlock[] => {
+      let blocks = cssBlocksCache.get(file);
+      if (blocks === undefined) {
+        blocks = parse(readFileSync(file, "utf8"));
+        cssBlocksCache.set(file, blocks);
+      }
+      return blocks;
+    };
+    cssRatchet = css.flatMap((file) => findingsForFile(file, parseCss(file)));
+    glass = glassFindings();
+    cssCopies = css.flatMap((file) => cssTokenCopies(file, parseCss(file)));
+  } catch (err) {
+    tsPromise.catch(() => {});
+    throw err;
+  }
 
   const tsResults = await tsPromise;
   const tsxInline = tsResults.tsxInline.flatMap(([, items]) => items);

@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  isStringLiteral,
   lineIndexAt,
   logicalAncestorIndex,
   parseOxc,
@@ -110,6 +111,13 @@ export function checkFrameReadsSource(file: string, text: string, sharedAst?: Pa
   if (!/from ["']playwright["']/.test(text)) return [];
   if (!text.includes("requestAnimationFrame") && !ASCII_UNICODE_ESCAPE.test(text)) return [];
   const source = sharedAst ?? parseOxc(file, text);
+  const importsPlaywright = (source.program.body as unknown as OxcNode[]).some(
+    (stmt) =>
+      stmt.type === "ImportDeclaration" &&
+      isStringLiteral(stmt.source as OxcNode | undefined) &&
+      (stmt.source as OxcNode).value === "playwright",
+  );
+  if (!importsPlaywright) return [];
   const name = path.relative(root, file);
   let lines: string[] | undefined;
   const excused = (node: OxcNode) => {
@@ -129,7 +137,7 @@ export function checkFrameReadsSource(file: string, text: string, sharedAst?: Pa
     const first = (fn.params as OxcNode[] | undefined)?.[0];
     if (!first) return undefined;
     const target = first.type === "AssignmentPattern" ? (first.left as OxcNode) : first;
-    return text.slice(target.start, target.end);
+    return target.type === "Identifier" ? (target.name as string) : text.slice(target.start, target.end);
   };
   walkOxcStack(source.program as unknown as OxcNode, (node, ancestors) => {
     if (!isFrameCall(node)) return;

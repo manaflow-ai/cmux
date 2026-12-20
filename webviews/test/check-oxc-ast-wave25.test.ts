@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { checkBrowserLaneSource } from "../scripts/check-browser-test-lanes";
 import {
@@ -239,4 +241,117 @@ describe("oxc-parser AST check edge-case parity", () => {
     const asyncUi = await scanTreeAsync();
     expect(asyncUi).toEqual(syncUi);
   }, 30_000);
+});
+
+describe("adversarial review regressions (Findings 1-7)", () => {
+  test("Finding 1: check-fixed-waits ignores ObjectPattern and TSParameterProperty declarations", () => {
+    const src = [
+      "async function settle() { await new Promise((r) => setTimeout(r, 50)); }",
+      "const { settle: alias } = make();",
+      "const { settle } = make();",
+      "function foo({ settle }: { settle: () => void }) { void alias; }",
+      "class C { constructor(public settle: () => void) {} }",
+    ].join("\n");
+    // Only line 1 (setTimeout inside settle) should count; none of the destructuring/parameter declarations count.
+    expect(findFixedWaits("test/a.test.ts", src)).toEqual(["test/a.test.ts:1"]);
+  });
+
+  test("Finding 2: check-frame-reads handles typed Promise executor parameter annotations", () => {
+    const root = path.resolve(import.meta.dir, "..");
+    const testFile = path.join(root, "test/typed-raf.test.ts");
+    const src = [
+      'import { chromium } from "playwright";',
+      "void chromium;",
+      "const frame = () => new Promise<void>((resolve: () => void) => requestAnimationFrame(resolve));",
+    ].join("\n");
+    const errors = checkFrameReadsSource(testFile, src);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("awaits a frame in frame()");
+  });
+
+  test("Finding 3: check-browser-test-lanes catches empty re-exports and allows export default interface", () => {
+    const root = path.resolve(import.meta.dir, "..");
+    const testFile = path.join(root, "test/reexport-browser.test.ts");
+    expect(checkBrowserLaneSource(testFile, 'export {} from "playwright";')).toHaveLength(1);
+    expect(checkBrowserLaneSource(testFile, 'export type {} from "playwright";')).toHaveLength(1);
+
+    const validDefaultInterface = [
+      'import { chromium } from "playwright";',
+      'import { requireBrowserLane } from "./support/requireBrowserLane";',
+      "export default interface Row { id: string }",
+      'await requireBrowserLane("sample", async () => { void chromium; });',
+    ].join("\n");
+    expect(checkBrowserLaneSource(testFile, validDefaultInterface)).toEqual([]);
+  });
+
+  test("Finding 4: runOxcWorkers rejects when a worker exits with code 0 without posting a result", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cmux-oxc-worker-exit-"));
+    const silentWorker = path.join(tmpDir, "silent-worker.mjs");
+    fs.writeFileSync(silentWorker, "process.exit(0);\n", "utf8");
+    try {
+      await expect(
+        runOxcWorkers({
+          scriptUrl: `file://${silentWorker}`,
+          tag: "silent-exit-test",
+          items: ["a", "b"],
+          minItems: 1,
+          itemsPerWorker: 1,
+          maxWorkers: 2,
+          runInline: () => [],
+          merge: (parts) => parts.flat(),
+        }),
+      ).rejects.toThrow(/without posting a result/);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('Finding 5: check-frame-reads ignores non-browser tests mentioning from "playwright" in comments or strings', () => {
+    const root = path.resolve(import.meta.dir, "..");
+    const testFile = path.join(root, "test/non-browser-fixture.test.ts");
+    const commentFixture = [
+      '// Example fixture: import { chromium } from "playwright";',
+      'const sample = `import { chromium } from "playwright";`;',
+      "const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));",
+      "void sample; void frame;",
+    ].join("\n");
+    expect(checkFrameReadsSource(testFile, commentFixture)).toEqual([]);
+  });
+
+  test("Finding 6: check-pane-selectors sound prefilter preserves escaped JS whitespace (\\t, \\n, \\r)", () => {
+    const owned = new Map<string, OwnedSelector>([
+      [
+        normalizeSelector(".cmux-synth-main > .cmux-synth-dock"),
+        { name: "MAIN_DOCK", module: "/m/s.ts", value: ".cmux-synth-main > .cmux-synth-dock" },
+      ],
+      [
+        normalizeSelector(".cmux-synth-box .cmux-synth-field"),
+        { name: "BOX_FIELD", module: "/m/s.ts", value: ".cmux-synth-box .cmux-synth-field" },
+      ],
+    ]);
+    expect(
+      rawSelectors("t.ts", String.raw`page.locator(".cmux-synth-main\t>\n.cmux-synth-dock");`, owned),
+    ).toHaveLength(1);
+    expect(rawSelectors("t.ts", String.raw`page.locator(".cmux-synth-box\r\n.cmux-synth-field");`, owned)).toHaveLength(
+      1,
+    );
+  });
+
+  test("Finding 7: check-design-tokens bindingName handles TSParameterProperty and PrivateIdentifier", () => {
+    const src = [
+      "class Anim {",
+      "  #durationMs = 180;",
+      "  constructor(public foldMs = 180) {",
+      "    this.#durationMs = 180;",
+      "    expect(this.#durationMs).toBe(180);",
+      "  }",
+      "}",
+    ].join("\n");
+    expect(scriptMotionFindings("a.ts", src).map((f) => [f.line, f.value])).toEqual([
+      [2, "180"],
+      [3, "180"],
+      [4, "180"],
+      [5, "180"],
+    ]);
+  });
 });

@@ -1,3 +1,6 @@
+// Shared native AST parsing and bounded worker-pool helpers for webviews PR-gating checks.
+// oxc-parser comes hoisted from webviews/bun.lock (matching scripts/check-duplicate-bindings.mjs;
+// pinning it directly would move @oxc-project/types under rolldown, so it is read where the lockfile puts it).
 import os from "node:os";
 import { Worker } from "node:worker_threads";
 import { parseSync, visitorKeys, type ParseResult, type Program } from "oxc-parser";
@@ -273,8 +276,10 @@ export async function runOxcWorkers<TItem, TResult, TExtra extends Record<string
             worker.once("message", (value: TResult) => finish(() => resolve(value)));
             worker.once("error", (err) => finish(() => reject(err)));
             worker.once("exit", (code) => {
-              if (!settled && code !== 0) {
-                finish(() => reject(new Error(`${options.tag} worker exited with code ${code}`)));
+              if (!settled) {
+                finish(() =>
+                  reject(new Error(`${options.tag} worker exited with code ${code} without posting a result`)),
+                );
               }
             });
           }),
