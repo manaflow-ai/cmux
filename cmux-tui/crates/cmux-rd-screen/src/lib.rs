@@ -23,4 +23,5 @@ pub mod geometry;
 pub mod json;
 pub mod quality;
 pub mod stream;
+#[cfg(feature = "ticket")]
 pub mod ticket;

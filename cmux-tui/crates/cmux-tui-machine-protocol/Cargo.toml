@@ -26,4 +26,4 @@ zeroize.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { version = "1", features = ["macros", "rt"] }
