@@ -12,19 +12,6 @@ import CmuxNextCompat
 /// send. A separate probe followed by a second connect let a same-uid process
 /// swap the socket between the two, and the first frame (with its token)
 /// would reach it.
-/// Transport errors from ``AgentActivityLineConnection/oneShot(path:send:deadline:acceptsServer:)``.
-public nonisolated enum LineConnectionError: Error, Equatable, Sendable, CustomStringConvertible {
-    case timedOut
-    case closed
-
-    public var description: String {
-        switch self {
-        case .timedOut: "timedOut"
-        case .closed: "closed"
-        }
-    }
-}
-
 public nonisolated final class AgentActivityLineConnection: @unchecked Sendable { // crash-allow: every mutable field is read and written only on `queue` (one serial queue)
     private let queue = DispatchQueue(label: "cmux.agent-activity.socket")
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-activity.socket")

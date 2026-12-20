@@ -20,3 +20,16 @@ extension AgentActivityLineConnection {
         }, onClose: { batch.close() })
     }
 }
+
+/// Transport errors from ``AgentActivityLineConnection/oneShot(path:send:deadline:acceptsServer:)``.
+public nonisolated enum LineConnectionError: Error, Equatable, Sendable, CustomStringConvertible {
+    case timedOut
+    case closed
+
+    public var description: String {
+        switch self {
+        case .timedOut: "timedOut"
+        case .closed: "closed"
+        }
+    }
+}
