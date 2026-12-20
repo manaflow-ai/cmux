@@ -1463,7 +1463,12 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
     for (let later = 0; later < out.length; later += 1) {
       const said = personPrompt(out[later]!);
       if (said === undefined) continue;
-      for (const id of decisionIds(said)) if (ids.has(id)) named.set(id, [...(named.get(id) ?? []), later]);
+      for (const id of decisionIds(said)) {
+        if (!ids.has(id)) continue;
+        const list = named.get(id);
+        if (list) list.push(later);
+        else named.set(id, [later]);
+      }
     }
   // The answer a prompt before card `index` gave its decision: the newest that picks one of its
   // answers. Leo, 2026-11-29 02:03Z, clicked "Approve ... · d-7ba2b722d3"; the turn that click
