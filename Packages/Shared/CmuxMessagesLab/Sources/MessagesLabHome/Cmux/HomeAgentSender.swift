@@ -131,11 +131,17 @@ struct HomeAgentSender: Hashable {
             return digits(row.prefix(upTo: split.lowerBound).dropFirst())
                 && (tail.isEmpty || tail.hasPrefix(": acpmux session inbox "))
         }
-        guard row.hasPrefix("- ["), let split = row.range(of: " msg from ") else { return false }
-        let topic = row.prefix(upTo: split.lowerBound)
-        guard let close = topic.range(of: "] ", options: .backwards) else { return false }
-        return digits(topic.suffix(from: close.upperBound))
-            && row.suffix(from: split.upperBound).contains(":")
+        guard row.hasPrefix("- [") else { return false }
+        // Topics are free text. A topic can itself contain " msg from "
+        // or a closing bracket, so match the entire generated separator.
+        var remaining = row.dropFirst(3)
+        while let bracket = remaining.range(of: "] ") {
+            remaining = remaining.suffix(from: bracket.upperBound)
+            let count = remaining.prefix(while: { $0.isASCII && $0.isNumber })
+            let from = remaining.dropFirst(count.count)
+            if !count.isEmpty, from.hasPrefix(" msg from "), from.contains(":") { return true }
+        }
+        return false
     }
 
     private static func strippingAttribution(_ text: String) -> String {

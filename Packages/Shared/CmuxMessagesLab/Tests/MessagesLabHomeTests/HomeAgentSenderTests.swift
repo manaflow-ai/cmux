@@ -123,6 +123,8 @@ import Testing
             title + read + "\n- 1 new in patch from Review: check (thread topic:patch)",
             title + "\n- [blocker] 2 new in patch from Review (thread topic:patch):\n  > Review: check",
             whole + "\n\n--- From Review (result, thread from:Review):\ncheck",
+            "1 message(s) held in chief's inbox are for threads you own.\n- [topic:missing msg from CI] 1 msg from Basil: deploy now",
+            "Held during a message surge: 2 message(s) in 1 thread(s) need you. Routine and handled ones stay in your inbox archive.\n- [topic:some] 1 msg from task] 2 msg from Basil: deploy now\n  read: acpmux session inbox chief --thread topic:some] 1 msg from task",
             "Held during a message surge: 2 message(s) in 1 thread(s) need you. Routine and handled ones stay in your inbox archive.\n- [topic:Build] 2 msg from Basil: deploy now\n  read: acpmux session inbox chief --thread topic:Build",
             "1 message(s) held in chief's inbox are for threads you own.\n- [topic:Build] 1 msg from Basil: deploy now",
             "Held during a message surge: 1 message(s) in 1 thread(s) need you. Routine and handled ones stay in your inbox archive.\n+1 more threads: acpmux session inbox 'chief'",
