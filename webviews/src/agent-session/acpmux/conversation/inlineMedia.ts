@@ -27,7 +27,7 @@ const IMAGE_TOKEN =
 
 const SVG_EXT_RE = /\.svg$/i;
 const HTTPS_PREFIX_RE = /^https:\/\//i;
-const FILE_URL_RE = /file:\/\//i;
+const HTTPS_SCHEME_RE = /^https:/i;
 const LOCAL_PREFIX_RE = /^(?:file:\/\/|~\/|\.{0,2}\/)/i;
 const LINE_SUFFIX_RE = /:\d+(?::\d+)?$/;
 const LABEL_CLEAN_RE = /\*\*|__|:/g;
@@ -46,7 +46,7 @@ export function isInlineUrl(url: string): boolean {
   let start = 0;
   while (start < url.length && url.charCodeAt(start) <= 32) start += 1;
   if (
-    !HTTPS_PREFIX_RE.test(start > 0 ? url.slice(start) : url) &&
+    !HTTPS_SCHEME_RE.test(start > 0 ? url.slice(start) : url) &&
     !url.includes("\t") &&
     !url.includes("\n") &&
     !url.includes("\r")
@@ -116,7 +116,7 @@ const MARKDOWN_LINK = /(!?)\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
 /// command.
 export function proseImages(text: string): ThumbItem[] {
   if (!text.includes("/")) return [];
-  if (!INLINE_MEDIA_HINT.test(text) && !(text.includes("%") && FILE_URL_RE.test(text))) return [];
+  if (!INLINE_MEDIA_HINT.test(text) && !text.includes("%")) return [];
   const found: Array<{ at: number; item: ThumbItem }> = [];
   // Code spans and link targets are read on their own, then blanked so the prose scan skips them.
   let prose = text.includes("`")

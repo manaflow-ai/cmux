@@ -83,11 +83,11 @@ function hasWordInSpan(text: string, start: number, end: number): boolean {
 }
 
 /** Resolves carriage-return redraws on a single line (no `\n`) as a terminal draws it. */
-function drawnTerminalLine(part: string): string {
+export function drawnTerminalLine(part: string): string {
   if (!part.includes("\r")) return part.trim();
   let end = part.length;
   while (true) {
-    const cr = part.lastIndexOf("\r", end - 1);
+    const cr = end > 0 ? part.lastIndexOf("\r", end - 1) : -1;
     const start = cr + 1;
     if (hasWordInSpan(part, start, end)) return part.slice(start, end).trim();
     if (cr < 0) break;

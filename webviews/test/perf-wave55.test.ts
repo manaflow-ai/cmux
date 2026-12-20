@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { sentVideosOf } from "../src/agent-session/acpmux/conversation/sentVideos";
 import { dedupeReferences, fenceStep } from "../src/agent-session/acpmux/conversation/messageRefs";
 import { drawnThought, hasThoughtHeading, thoughtParts } from "../src/agent-session/acpmux/conversation/thoughts";
-import { toolFailure } from "../src/agent-session/acpmux/conversation/toolFailure";
+import { drawnTerminalLine, toolFailure } from "../src/agent-session/acpmux/conversation/toolFailure";
 import {
   bareImageSource,
   imageOnlyItems,
@@ -118,6 +118,22 @@ describe("wave 55: toolFailure streaming cause & CR redraw parity", () => {
     const truncated = toolFailure({ id: "t", title: "shell", status: "failed", output: longEmoji });
     expect(truncated?.cause?.endsWith("…")).toBe(true);
     expect(truncated?.cause).not.toMatch(/[\uD800-\uDBFF]…$/);
+
+    // Leading-CR / blank-CR inputs must terminate cleanly without lastIndexOf(-1) looping
+    expect(drawnTerminalLine("\r   ")).toBe("");
+    expect(drawnTerminalLine("\r\r   ")).toBe("");
+    expect(drawnTerminalLine("\rleading CR redraw")).toBe("leading CR redraw");
+    expect(drawnTerminalLine("\rleading CR redraw\r   ")).toBe("leading CR redraw");
+    expect(toolFailure({ id: "t", title: "shell", status: "failed", output: "\r   " })).toMatchObject({
+      kind: "error",
+      cause: undefined,
+    });
+    expect(
+      toolFailure({ id: "t", title: "shell", status: "failed", output: "\r   \n\rbuild failed\r   " }),
+    ).toMatchObject({
+      kind: "error",
+      cause: "build failed",
+    });
   });
 });
 
@@ -133,11 +149,17 @@ describe("wave 55: inlineMedia fast-path & URL/file percent-encoding parity", ()
       { src: "https://cdn.example.com/demo.mp4", alt: "clip" },
       { src: "/tmp/icon.svg", alt: "" },
     ]);
-    // Percent-encoded extension in a file:// URL must still be recognized
+    // Percent-encoded extensions in file:// URLs, local Markdown links, and HTTPS video URLs must still be recognized
     expect(proseImages("Check `file:///tmp/shot%2Epng` now.")).toEqual([{ src: "/tmp/shot.png", alt: "" }]);
+    expect(proseImages("See [shot](/tmp/shot%2Epng) here.")).toEqual([{ src: "/tmp/shot%2Epng", alt: "shot" }]);
+    expect(proseImages("Watch https://cdn.example.com/clip%2Emp4 now.")).toEqual([
+      { src: "https://cdn.example.com/clip%2Emp4", alt: "" },
+    ]);
     expect(isInlineUrl("https://cdn.example.com/clip.webm?sig=1")).toBe(true);
     expect(isInlineUrl("  https://cdn.example.com/clip.mp4")).toBe(true);
+    expect(isInlineUrl("https:cdn.example.com/clip.mp4")).toBe(true);
     expect(isInlineUrl("http://cdn.example.com/clip.mp4")).toBe(false);
+    expect(bareImageSource("https:cdn.example.com/clip.mp4")).toBeUndefined();
     expect(bareImageSource("/tmp/pic.png:12")).toBeUndefined();
     expect(imageOnlyItems("Before: ![before](/tmp/a.png)\nAfter: ![after](/tmp/b.png)")).toEqual([
       { src: "/tmp/a.png", alt: "before", label: "Before" },
