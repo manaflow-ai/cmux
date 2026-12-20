@@ -12,9 +12,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use cmux_server_core::install_key::{InstallKey, SystemRandom};
 use cmux_server_core::pairing::enrollment::Paired;
-#[cfg(feature = "full")]
-use cmux_server_core::pairing::native::Grant;
-use cmux_server_core::pairing::native::Registration;
+use cmux_server_core::pairing::native::{Grant, Registration};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::{Zeroize, Zeroizing};
@@ -41,9 +39,7 @@ pub(super) struct Identity {
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum NativeState {
     Pending {
-        #[allow(dead_code)]
         response: String,
-        #[allow(dead_code)]
         received_at: u64,
     },
     Registered {
@@ -166,7 +162,6 @@ impl Identity {
             Some(NativeState::Pending { response: URL_SAFE_NO_PAD.encode(sealed), received_at });
         Ok(())
     }
-    #[cfg(feature = "full")]
     pub fn native_grant(&self) -> Result<Option<Grant>> {
         let Some(NativeState::Pending { response, .. }) = &self.native else { return Ok(None) };
         let bytes = URL_SAFE_NO_PAD.decode(response).map_err(|_| invalid())?;

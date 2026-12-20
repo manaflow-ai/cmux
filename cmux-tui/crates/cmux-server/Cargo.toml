@@ -22,6 +22,7 @@ default = ["full"]
 pairing-identity = [
     "dep:base64",
     "dep:url",
+    "dep:x25519-dalek",
     "dep:zeroize",
 ]
 # Cloud machine HTTP client and timers (`cloud_http`, `deadline`) for `cmux-host`,
@@ -53,7 +54,6 @@ full = [
     "dep:sha2",
     "dep:tar",
     "dep:tokio-tungstenite",
-    "dep:x25519-dalek",
 ]
 
 [dependencies]
