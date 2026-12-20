@@ -1,6 +1,6 @@
 //! Validate standing rules against the review's source messages.
-use super::{DreamModel, Line, PERSON_CHARS, cited_rules};
-use serde_json::{Value, json};
+use super::{DreamModel, Line, PERSON_CHARS};
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// Only unambiguous direct messages carry new rules. The formatted
@@ -267,12 +267,15 @@ pub(super) fn evidence_end(part: &[Line], old: &str) -> usize {
         return part.len();
     }
     let prior: Vec<_> = rules(old).collect();
-    let fixed = json!({"prior":prior,"new":[]}).to_string().len() + 2;
+    let fixed = serde_json::json!({"prior":prior,"new":[]})
+        .to_string()
+        .len()
+        + 2;
     let budget = VERIFICATION_BYTES.saturating_sub(fixed + 8192).max(4096);
     let mut used = 0;
     for (i, line) in part.iter().enumerate() {
         if eligible_evidence(line) {
-            let cost = json!({"msg":line.id,"ownerMessage":line.text})
+            let cost = serde_json::json!({"msg":line.id,"ownerMessage":line.text})
                 .to_string()
                 .len()
                 + 1;
@@ -329,12 +332,12 @@ fn verification_prompt<'a>(
     }
     for (id, (source, candidates)) in groups.into_iter().rev() {
         let mut value = if let Some(first) = candidates.first() {
-            json!({"msg":id,"message":source.text,"candidate":first})
+            serde_json::json!({"msg":id,"message":source.text,"candidate":first})
         } else {
-            json!({"msg":id,"ownerMessage":source.text})
+            serde_json::json!({"msg":id,"ownerMessage":source.text})
         };
         if candidates.len() > 1 {
-            value["otherCandidates"] = json!(candidates[1..]);
+            value["otherCandidates"] = serde_json::json!(candidates[1..]);
         }
         let row = value.to_string();
         used += row.len() + usize::from(prefix.is_some() || !rows.is_empty());
@@ -431,7 +434,7 @@ pub(super) fn citation_repairs(
         .map(|line| repaired.get(line).map_or(line, String::as_str))
         .collect::<Vec<_>>()
         .join("\n");
-    let (kept, rejected) = cited_rules(&labeled, old, person_ids);
+    let (kept, rejected) = super::cited_rules(&labeled, old, person_ids);
     // The owner can withdraw even a rule that was written live in
     // this window. A whole-message repair may already have normalized
     // it before comparison. Include retained rules only when a later
@@ -506,7 +509,7 @@ pub(super) fn citation_repairs(
     if !reconcile && pending.is_empty() {
         return Ok(repairs);
     }
-    let comparisons = reconcile.then(|| json!({"prior":prior,"new":proposed}));
+    let comparisons = reconcile.then(|| serde_json::json!({"prior":prior,"new":proposed}));
     let Some(Verification {
         payload,
         allowed,
@@ -657,11 +660,12 @@ mod tests {
             ("keep", "UTC".into(), &part[1]),
             ("also", "Date".into(), &part[1]),
         ];
-        let verified = verification_prompt(&pending, Some(json!({"prior":["a"]})), &part).unwrap();
+        let verified =
+            verification_prompt(&pending, Some(serde_json::json!({"prior":["a"]})), &part).unwrap();
         assert!(verified.payload.len() <= 32_768);
         let request: Value = serde_json::from_str(&verified.payload).unwrap();
         assert_eq!(request[1]["msg"], 2);
-        assert_eq!(request[1]["otherCandidates"], json!(["Date"]));
+        assert_eq!(request[1]["otherCandidates"], serde_json::json!(["Date"]));
         assert_eq!(request[2]["msg"], 3);
         assert!(verified.allowed.contains("UTC"));
         assert!(!verified.allowed.contains("Skip"));

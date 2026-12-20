@@ -636,14 +636,8 @@ fn verify_mixed_rules(forgotten: bool) {
         .format("%Y-%m-%d")
         .to_string();
     dream::run(&Review(day, forgotten), "fixture", &files, &db, None, now).unwrap();
-    assert!(
-        files
-            .get("notes/scope.md")
-            .unwrap()
-            .unwrap()
-            .body
-            .contains("Cedar Creek")
-    );
+    let note = files.get("notes/scope.md").unwrap().unwrap();
+    assert!(note.body.contains("Cedar Creek"));
     if forgotten {
         assert!(files.get(path).unwrap().is_none());
     } else {
