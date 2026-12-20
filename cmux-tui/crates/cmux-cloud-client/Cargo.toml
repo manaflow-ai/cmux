@@ -58,3 +58,27 @@ tokio = { version = "1", default-features = false, features = ["io-util", "macro
 
 [lints]
 workspace = true
+
+[[test]]
+name = "build_space_dev"
+required-features = ["http"]
+
+[[test]]
+name = "build_space_nightly"
+required-features = ["http"]
+
+[[test]]
+name = "seeded_secret"
+required-features = ["http"]
+
+[[test]]
+name = "web_redeem"
+required-features = ["http"]
+
+[[test]]
+name = "build_space_refused"
+required-features = ["http"]
+
+[[test]]
+name = "lifecycle_types"
+required-features = ["http"]
