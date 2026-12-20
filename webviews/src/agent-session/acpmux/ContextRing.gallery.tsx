@@ -252,6 +252,21 @@ export default componentEntry<Props>({
         if (!/339\.9K\s*\/\s*400K/.test(line)) throw new Error(`The context card reads "${line}", not / 400K`);
       },
     },
+    "card-model-context-window": {
+      note: "A Claude model configured for a 1M context stays at 1M when usageStats carries a separate 400K autocompact cap and /context has not reported a smaller configured window.",
+      props: {
+        ...compactingUsage(
+          { used: 339_900, size: 1_000_000 },
+          { autocompact: "capped", autocompactCap: 400_000, updatedAt: 1 },
+        ),
+        details: true,
+      },
+      play: async (ctx) => {
+        await hoverCard(ctx);
+        const line = ctx.document.querySelector(".acpmux-context-card-line")?.textContent ?? "";
+        if (!/339\.9K\s*\/\s*1M/.test(line)) throw new Error(`The context card reads "${line}", not / 1M`);
+      },
+    },
     ...Object.fromEntries(
       (
         [
