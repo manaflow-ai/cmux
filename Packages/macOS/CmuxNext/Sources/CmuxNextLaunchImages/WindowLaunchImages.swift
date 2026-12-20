@@ -1,6 +1,7 @@
 public import AppKit
 import CCmuxLaunchImageFFI
 import CmuxNextCompat
+public import CmuxNextControl
 public import CmuxNextDesign
 public import CmuxNextWakeups
 import os
