@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50570947235",
+  "recorded_at": "2026-12-20T02:44:57Z",
+  "reason": "cmux-tui 2bfe946e3be2 changes the image's cmux-tui (pinned e404e890559b)",
+  "dry_run": false,
+  "cmux_tui": "2bfe946e3be2b4ea6597557d0ddb68b60d7424a2",
+  "fixes": [
+    {
+      "sha": "382a52d307a48597918eede4cede962e877c012c",
+      "mergedAt": "2026-12-19T18:01:01-08:00",
+      "subject": "webviews, cmux-tui/frontends/web: remove duplicate tsgolint pass from check scripts (#87162)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T02:44:57Z",
+    "snapshot_id": "sh-391ca84849964e18a20594b1490b616e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50570947235): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "92971c76e41d331e9b827892b1c47d867b5c929d",
+    "image": "cloud-native-auto-2bfe946e-50570947235-1",
+    "revision": "ci-50570947235-1",
+    "at": "2026-12-20T02:44:57Z"
+  },
+  "rolled_back": false
+}
