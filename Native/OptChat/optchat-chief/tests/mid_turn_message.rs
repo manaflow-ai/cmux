@@ -829,9 +829,19 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
     h.brain.step(Input::Stop { reply });
     assert_eq!(answer.try_recv().unwrap()["stopped"], true);
     let (tx, _rx) = std::sync::mpsc::channel();
+    // The old turn worker can finish its own end_session at any
+    // point. Give the restarted host a new connection with the same
+    // session and history. Only its calls prove Stop survived restart.
+    let reconnected = FakeAgents::new(default_script());
+    {
+        let original = h.agents.inner.lock().unwrap();
+        let mut peer = reconnected.inner.lock().unwrap();
+        peer.specs.clone_from(&original.specs);
+        peer.events.clone_from(&original.events);
+    }
     let mut restored = Brain::new(
         h.chat.clone(),
-        h.agents.clone(),
+        reconnected.clone(),
         settings(h.dir.path()),
         StateFile::new(&h.dir.path().join("host.json")),
         tx,
@@ -849,19 +859,23 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
     let orphans = &restored.state().orphans;
     assert!(orphans.iter().any(|o| o.session == session));
     {
-        let mut inner = h.agents.inner.lock().unwrap();
+        let mut inner = reconnected.inner.lock().unwrap();
         inner
             .session_status
             .insert(session.clone(), "running".into());
-        inner.ended.clear();
     }
     restored.step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
         Vec::new(),
     )));
-    let ended = h.agents.inner.lock().unwrap().ended.clone();
     h.agents.hold(false);
+    let peer = reconnected.inner.lock().unwrap();
+    assert_eq!(peer.cancels, [session.clone()]);
+    assert!(
+        peer.prompts.is_empty(),
+        "a stopped request must never replay"
+    );
     assert_eq!(
-        ended,
+        peer.ended,
         [session],
         "a confirmed Stop must survive a reconnect"
     );
