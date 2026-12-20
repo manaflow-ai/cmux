@@ -563,6 +563,7 @@ pub(super) fn pin_cleanup(global: &mut GlobalArgs) -> Result<bool, i32> {
             return Err(usage(global, "the selected app and daemon belong to different sessions"));
         }
     }
+    let daemon = daemon.canonicalize().map_err(|error| usage(global, &error.to_string()))?;
     cmux_tui_core::server::verify_session_socket_directory(&daemon)
         .map_err(|error| usage(global, &error.to_string()))?;
     // The runner's children receive socket flags, not the session
@@ -586,10 +587,17 @@ pub(super) fn pin_owner(global: &mut GlobalArgs) -> Result<bool, i32> {
         global.app_socket = std::env::var_os(super::chief_target::APP_CONTROL_KEY)
             .filter(|v| !v.is_empty())
             .map(Into::into);
-        if global.app_socket.is_none() {
-            return Err(usage(global, "the Chief owner app is unavailable"));
-        }
     }
+    // The owner publishes a movable symlink. Resolve it once before
+    // discovery, so lists and actions cannot follow different apps.
+    let socket = global
+        .app_socket
+        .as_deref()
+        .ok_or_else(|| usage(global, "the Chief owner app is unavailable"))?;
+    global.app_socket =
+        Some(socket.canonicalize().map_err(|error| {
+            usage(global, &format!("the Chief owner app is unavailable: {error}"))
+        })?);
     Ok(true)
 }
 

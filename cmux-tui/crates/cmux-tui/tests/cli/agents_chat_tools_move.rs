@@ -374,7 +374,10 @@ fn a_pinned_machine_reads_only_the_app_selected_for_cleanup() {
     let a = home.join("da.sock");
     let b = home.join("db.sock");
     let app = home.join("b.sock");
-    let peers = [(&a, "owner"), (&b, "selected"), (&app, "app")];
+    let other = home.join("other.sock");
+    let control_link = home.join("link.sock");
+    let deleted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let peers = [(&a, "owner"), (&b, "selected"), (&app, "app"), (&other, "other")];
     let (seen, calls) = std::sync::mpsc::channel();
     let mut done = Vec::new();
     for (path, label) in peers {
@@ -382,6 +385,9 @@ fn a_pinned_machine_reads_only_the_app_selected_for_cleanup() {
         listener.set_nonblocking(true).unwrap();
         let (stop, exit) = std::sync::mpsc::channel();
         let daemon = b.clone();
+        let new_control = other.clone();
+        let link = control_link.clone();
+        let deleted = deleted.clone();
         let count = seen.clone();
         let serve = std::thread::spawn(move || {
             loop {
@@ -391,19 +397,33 @@ fn a_pinned_machine_reads_only_the_app_selected_for_cleanup() {
                     while reader.read_line(&mut line).unwrap_or(0) > 0 {
                         let q: Value = serde_json::from_str(&line).unwrap();
                         line.clear();
-                        let response = if label == "app" {
+                        let response = if matches!(label, "app" | "other") {
                             let result = match q["method"].as_str() {
                                 Some("agent.acpmux") => {
                                     assert_eq!(q["params"]["include_daemon"], true);
+                                    if link.is_symlink() {
+                                        fs::remove_file(&link).unwrap();
+                                        std::os::unix::fs::symlink(&new_control, &link).unwrap();
+                                    }
                                     json!({"socket_path":"/not-used", "daemon_socket_path":daemon})
+                                }
+                                Some("action.run") => {
+                                    if q["params"]["action"] == "cloud delete-snapshot" {
+                                        deleted.store(true, std::sync::atomic::Ordering::Release);
+                                    }
+                                    count.send((label, q.clone())).unwrap();
+                                    json!({"ok":true})
                                 }
                                 _ => json!({"pong":true}),
                             };
                             json!({"id":q["id"],"ok":true,"result":result})
                         } else {
                             count.send((label, q["op"].clone())).unwrap();
-                            let result = json!({"machines":[{"id":label, "name":"dev"}],
+                            let mut result = json!({"machines":[{"id":label, "name":"dev"}],
                             "snapshots":[{"id":label,"machine":label}]});
+                            if deleted.load(std::sync::atomic::Ordering::Acquire) {
+                                result["snapshots"] = json!([]);
+                            }
                             json!({"id":q["id"],"ok":true,"data":result})
                         };
                         if writeln!(stream, "{response}").is_err() {
@@ -418,7 +438,7 @@ fn a_pinned_machine_reads_only_the_app_selected_for_cleanup() {
         });
         done.push((stop, serve));
     }
-    let run = |args: &[&str]| {
+    let invoke = |args: &[&str], words: &[&str]| {
         Command::new(bin())
             .env_clear()
             .env("HOME", home)
@@ -429,16 +449,25 @@ fn a_pinned_machine_reads_only_the_app_selected_for_cleanup() {
             .env("CMUX_APP_DAEMON_SOCKET", &a)
             .env("CMUX_SOCKET_PATH", home.join("a.sock"))
             .args(args)
-            .args(["--json", "vm", "snapshots"])
+            .args(["--json", "vm"])
+            .args(words)
             .output()
             .unwrap()
     };
+    let run = |args: &[&str]| invoke(args, &["snapshots"]);
     let control = app.to_str().unwrap();
     let missing = home.join("missing.sock");
     let absent = run(&["--app-socket", missing.to_str().unwrap()]);
     let conflict = run(&["--app-socket", control, "--socket", a.to_str().unwrap()]);
     let direct = run(&["--app-socket", control]);
     let selected = run(&["--socket", control]);
+    // Simulate another app taking over the owner's control link
+    // between discovery and the first action. All peers are local fakes.
+    std::os::unix::fs::symlink(&app, &control_link).unwrap();
+    let remove = invoke(
+        &["--app-socket", control_link.to_str().unwrap()],
+        &["rm", "dev", "--with-snapshots", "--confirm", "--timeout", "3"],
+    );
     for (stop, serve) in done {
         stop.send(()).unwrap();
         serve.join().unwrap();
@@ -452,6 +481,19 @@ fn a_pinned_machine_reads_only_the_app_selected_for_cleanup() {
         let result = response.get("result").unwrap_or(&response);
         assert_eq!(result["snapshots"][0]["id"], "selected", "{response}");
     }
-    assert!(rows.iter().all(|(label, _)| *label == "selected"), "{rows:?}");
-    assert_eq!(rows.iter().filter(|(_, op)| !op.is_null()).count(), 4, "{rows:?}");
+    assert_eq!(fs::read_link(&control_link).unwrap(), other);
+    assert!(rows.iter().all(|(label, _)| matches!(*label, "selected" | "app")), "{rows:?}");
+    assert!(remove.status.success(), "{remove:?} {rows:?}");
+    let mutations: Vec<_> = rows
+        .iter()
+        .filter(|(label, _)| *label == "app")
+        .map(|(_, q)| {
+            assert_eq!(q["params"]["target"], "machine:selected");
+            q["params"]["action"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(mutations, ["cloud delete-snapshot", "cloud kill-machine"]);
+    let reads: Vec<_> = rows.iter().filter_map(|(_, op)| op.as_str()).collect();
+    assert_eq!(reads.iter().filter(|op| **op == "cloud.machine.list").count(), 3, "{reads:?}");
+    assert_eq!(reads.iter().filter(|op| **op == "cloud.snapshot.list").count(), 4, "{reads:?}");
 }
