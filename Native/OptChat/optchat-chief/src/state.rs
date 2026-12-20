@@ -75,6 +75,10 @@ pub struct HostState {
     /// Older saves need a one-time check of unlabelled cut requests.
     #[serde(default)]
     pub inbox_origins_migrated: bool,
+    /// A live turn started with unverified sender rights before upgrade.
+    /// Retire just that session before retrying with restricted rights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unverified_inbox_session: Option<String>,
     /// The Chief conversation (from conversation-create).
     #[serde(default)]
     pub conversation: Option<String>,

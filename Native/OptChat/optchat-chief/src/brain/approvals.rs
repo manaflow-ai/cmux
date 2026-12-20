@@ -181,7 +181,7 @@ impl Brain {
     /// Whether one of the Chief's own tools runs without asking in this
     /// turn. Outside an ask turn, all of them. In an ask turn, only what
     /// stays in the conversation or under the ask floor:
-    /// - `reply`, `react`, `stop`, `sleep`, and `spawn` (its children take
+    /// - `reply`, `react`, `stop`, and `spawn` (its children take
     ///   the ask floor);
     /// - `send` without attachments (an attachment uploads a local file);
     /// - `profile` reads (`history`, or no field), never a write or undo;
@@ -265,6 +265,7 @@ impl Brain {
             // ending the turn with nothing is fine.
             // (nor read them: they hold the owner's notes).
             "mcp__optchat__check_ins"
+            | "mcp__optchat__sleep"
             | "mcp__optchat__follow_up"
             | "mcp__optchat__follow_ups"
             | "mcp__optchat__ask" => return false,

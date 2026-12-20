@@ -378,7 +378,15 @@ impl Brain {
         let mut gone = Vec::new();
         let mut running = false;
         for orphan in orphans {
-            let still_runs = !orphan.owner_stopped
+            let unverified =
+                self.state.unverified_inbox_session.as_deref() == Some(&orphan.session);
+            if unverified {
+                // Do not wait for a misattributed turn to finish acting
+                // under its old identity. Fold its history before removal.
+                let _ = self.agents.cancel(&orphan.session);
+            }
+            let still_runs = !unverified
+                && !orphan.owner_stopped
                 && !force
                 && matches!(
                     self.agents.session(&orphan.session),
@@ -412,6 +420,20 @@ impl Brain {
                     self.state.orphans.push(orphan);
                 }
             }
+        }
+        if self
+            .state
+            .unverified_inbox_session
+            .as_ref()
+            .is_some_and(|session| {
+                !self
+                    .state
+                    .orphans
+                    .iter()
+                    .any(|orphan| &orphan.session == session)
+            })
+        {
+            self.state.unverified_inbox_session = None;
         }
         self.orphan_wait = match (running, self.orphan_wait) {
             (false, _) => None,

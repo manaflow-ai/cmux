@@ -37,8 +37,9 @@ pub struct RightsCtx {
     pub host: String,
     /// The working directory of turns, for the audit's `cwd`.
     pub cwd: Option<String>,
-    /// The person behind each queued message id.
-    pub(super) authors: HashMap<String, String>,
+    /// Each queued message's principals. A teammate's relay remains
+    /// chargeable to the teammate but carries a no-grants principal too.
+    pub(super) authors: HashMap<String, Vec<String>>,
     /// The people of the running turn (the owner alone for an owner turn).
     pub(super) turn_people: Vec<String>,
     /// The running turn's key, for the audit's `via`.
@@ -90,12 +91,20 @@ impl RightsCtx {
 impl Brain {
     /// Turns the rights table and the audit on (the host does; tests may).
     pub fn with_rights(mut self, ctx: RightsCtx) -> Brain {
-        self.rights = Some(ctx);
+        self.set_rights(ctx);
         self
     }
 
     /// [`Self::with_rights`] on a brain already made.
-    pub fn set_rights(&mut self, ctx: RightsCtx) {
+    pub fn set_rights(&mut self, mut ctx: RightsCtx) {
+        if self.state.unverified_inbox_session.is_some() {
+            // A pre-update tool can arrive before the agent link is
+            // back. Replace its saved owner rights before serving it.
+            ctx.turn_people = vec![AGENT_SENT.to_owned()];
+            if let Some((key, _)) = load_turn_people(&ctx.root) {
+                save_turn_people(&ctx.root, &key, &ctx.turn_people);
+            }
+        }
         self.rights = Some(ctx);
     }
 
@@ -173,7 +182,9 @@ impl Brain {
         } else {
             Self::person_of(summary, message)
         };
-        if !owner_msg && person == owner {
+        if (!owner_msg && person == owner)
+            || cmux_conversation::agent_sender::of_message(message).is_some()
+        {
             return false;
         }
         let rights = self.rights_table();
@@ -207,7 +218,11 @@ impl Brain {
         };
         let rights = self.rights_table();
         let trimmed = text.trim();
-        if trimmed.starts_with('/')
+        let via_owner = !owner_msg && person == owner;
+        let agent_sent =
+            via_owner || cmux_conversation::agent_sender::of_message(message).is_some();
+        if !agent_sent
+            && trimmed.starts_with('/')
             && let Some(answer) =
                 self.command(&rights, summary, &person, owner_msg, trimmed, &message.id)
         {
@@ -215,12 +230,10 @@ impl Brain {
             return Admit::Answered;
         }
         let detected = self.rights.as_ref().and_then(|c| c.detected);
-        // The owner's own CLI carrying another agent's words (`[from NAME]`,
-        // README "Remote-origin messages"): not another person, but still
-        // under the floor with no grants, as before.
-        let agent_sent = !owner_msg && person == owner;
+        // The participant still needs access and remaining budget.
+        // A relay never supplies either on the participant's behalf.
         if !owner_msg
-            && !agent_sent
+            && !via_owner
             && let Err(why) = rights.may_prompt(&owner, &person, detected)
         {
             {
@@ -257,13 +270,16 @@ impl Brain {
         }
         if agent_sent {
             if let Some(ctx) = self.rights.as_mut() {
-                ctx.authors
-                    .insert(message.id.clone(), AGENT_SENT.to_owned());
+                let mut authors = vec![AGENT_SENT.to_owned()];
+                if !via_owner {
+                    authors.push(person);
+                }
+                ctx.authors.insert(message.id.clone(), authors);
             }
             return Admit::Queue { lifts_floor: false };
         }
         if let Some(ctx) = self.rights.as_mut() {
-            ctx.authors.insert(message.id.clone(), person.clone());
+            ctx.authors.insert(message.id.clone(), vec![person.clone()]);
         }
         Admit::Queue {
             lifts_floor: !owner_msg && rights.lifts_floor(&owner, std::slice::from_ref(&person)),
@@ -514,7 +530,14 @@ impl Brain {
                     requires_approval,
                     ..
                 } => match ctx.authors.get(id) {
-                    Some(p) => Some(p.clone()),
+                    Some(authors) => {
+                        for author in authors {
+                            if !people.contains(author) {
+                                people.push(author.clone());
+                            }
+                        }
+                        continue;
+                    }
                     None if *requires_approval => Some(UNKNOWN.to_owned()),
                     None => Some(owner.clone()),
                 },

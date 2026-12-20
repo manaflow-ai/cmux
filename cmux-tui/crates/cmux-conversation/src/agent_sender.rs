@@ -320,7 +320,7 @@ fn notice(text: &str, preview: bool) -> bool {
 /// Older Home history already carries owner CLI ids for these
 /// envelopes. Keep their stable keys, but never restore owner rights.
 pub fn legacy_inbox(id: &str, text: &str) -> bool {
-    legacy_cli_key(id) && legacy_notice(text, false)
+    legacy_cli_key(id) && is_inbox_notice(text)
 }
 
 // The old Cloud sender wrapped the generated envelope with its
@@ -374,7 +374,16 @@ fn thread_label(text: &str) -> bool {
     };
     let (app, persona) =
         label.split_once(PERSONA_SEPARATOR).map_or((label, None), |(a, b)| (a, Some(b)));
-    display_label(app, persona).as_deref() == Some(label)
+    // display_part normalizes spaces *before* the scalar cutoff.
+    // A truncated part can legitimately end with a single space.
+    let valid = |part: &str| {
+        if part.ends_with(' ') && part.chars().count() == MAX_DISPLAY_PART {
+            display_part(&format!("{part}x")).as_deref() == Some(part)
+        } else {
+            display_part(part).as_deref() == Some(part)
+        }
+    };
+    (valid(app) && persona.is_none_or(valid))
         || (label.len() <= MAX_NAME && label.chars().all(keep) && label.chars().any(|c| c != '-'))
 }
 
@@ -385,7 +394,7 @@ pub fn legacy_inbox_parts(id: &str, parts: &[crate::Part]) -> bool {
     if let [crate::Part::Text { text, .. }] = parts {
         return legacy_inbox(id, text);
     }
-    legacy_cli_key(id) && legacy_excerpt(parts).is_some_and(|body| legacy_notice(body, true))
+    legacy_cli_key(id) && legacy_excerpt(parts).is_some_and(|body| notice(body, true))
 }
 
 fn legacy_excerpt(parts: &[crate::Part]) -> Option<&str> {

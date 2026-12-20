@@ -63,7 +63,7 @@ pub(super) fn resume_prompt(cut: &[String]) -> String {
 /// previously saved resume. Both predate sender metadata. A watchdog
 /// preview quotes only the first line and can omit the notice body;
 /// restrict old retries until the ledger verifies the original sender.
-pub(super) fn restrict_legacy_inbox(state: &mut HostState, cloud: bool) {
+pub(super) fn restrict_legacy_inbox(state: &mut HostState, cloud: bool, previous_orphans: usize) {
     if state.inbox_origins_migrated {
         return;
     }
@@ -72,6 +72,7 @@ pub(super) fn restrict_legacy_inbox(state: &mut HostState, cloud: bool) {
         // A record with no saved message cannot be verified on Continue.
         stopped.requires_approval |= stopped.messages.is_empty();
     }
+    let mut reclassified = false;
     for resume in &mut state.resumes {
         for text in &mut resume.messages {
             let retry = text
@@ -86,6 +87,7 @@ pub(super) fn restrict_legacy_inbox(state: &mut HostState, cloud: bool) {
                 // Its absence does not authenticate the saved preview.
                 || text.starts_with(super::NO_REPLY_TAG)
             {
+                reclassified = true;
                 resume.requires_approval = true;
                 // A stale retry/continue wrapper itself claims the person
                 // asked for action. Preserve the underlying delivery as
@@ -103,6 +105,16 @@ pub(super) fn restrict_legacy_inbox(state: &mut HostState, cloud: bool) {
                 );
             }
         }
+    }
+    // A daemon handoff can keep the old turn alive with the old policy.
+    // Pair only the newly recovered orphan or a single saved cut, never
+    // pick an arbitrary session out of an ambiguous set.
+    if reclassified && state.resumes.len() == 1 {
+        let orphan = state
+            .orphans
+            .get(previous_orphans)
+            .or_else(|| (state.orphans.len() == 1).then(|| &state.orphans[0]));
+        state.unverified_inbox_session = orphan.map(|o| o.session.clone());
     }
 }
 

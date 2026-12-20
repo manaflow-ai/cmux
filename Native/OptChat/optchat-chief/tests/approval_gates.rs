@@ -1963,6 +1963,34 @@ fn a_spilled_legacy_notice_cannot_use_the_owners_permission_on_redelivery() {
 }
 
 #[test]
+fn a_restricted_report_cannot_create_or_clear_later_owner_wakes() {
+    for seconds in [600, 0] {
+        let mut h = harness(None, false, started());
+        h.agents.hold(true);
+        deliver_from_agent(&mut h, "lane-a", "check back later");
+        h.step_to_prompts(1);
+        wait_session(&mut h);
+        let allowed = h
+            .brain
+            .turn_gate("mcp__optchat__sleep", &json!({"seconds": seconds}));
+        let (reply, rx) = std::sync::mpsc::channel();
+        h.brain.step(Input::Sleep {
+            call: optchat_chief::tools::SleepCall {
+                seconds,
+                note: Some("follow the report".into()),
+                until: None,
+            },
+            reply,
+        });
+        let response = rx.try_recv().unwrap();
+        assert!(h.brain.pending_wakes().is_empty(), "{response:?}");
+        assert!(response.is_err());
+        assert!(allowed.is_err());
+        finish(&mut h);
+    }
+}
+
+#[test]
 fn an_agent_no_reply_is_not_a_new_owner_request_after_the_watchdog_timeout() {
     let mut h = harness(
         None,
@@ -2083,6 +2111,102 @@ fn cut_relay_fixture(text: &str, already_cut: bool, current: bool) -> Harness {
 }
 
 #[test]
+fn upgrade_rechecks_old_live_sessions_before_adopting_them() {
+    for (who, text, restrict) in [
+        ("user_local", OLD_NOTICE, true),
+        ("user_cloud", "[from Basil] results", true),
+        ("user_local", "report on the build", false),
+    ] {
+        let mut h = harness(None, false, started());
+        h.agents.hold(true);
+        deliver(&mut h, false, text);
+        h.step_to_prompts(1);
+        wait_session(&mut h);
+        let Harness {
+            dir,
+            owner,
+            chat,
+            agents,
+            brain,
+            ..
+        } = h;
+        let spec = agents.inner.lock().unwrap().specs[0].clone();
+        drop(brain);
+        agents.hold(false);
+        agents.release();
+        let file = optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+            .attach(chat.clone());
+        let mut state = file.load();
+        state.inbox_origins_migrated = false;
+        let turn = state.turn.as_mut().unwrap();
+        turn.session_id = Some("s1".into());
+        let key = turn.key.clone();
+        file.save(&state).unwrap();
+        chat.shutdown();
+        drop(chat);
+        let mut settings = common::settings(dir.path());
+        settings.membership.owner = who.into();
+        let root = dir.path().join("optchat");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("rights-turn.json"),
+            json!({"turn":key,"people":[who]}).to_string(),
+        )
+        .unwrap();
+        let mut h = Harness::configured(dir, started(), owner, settings, Arc::new(|_| {}));
+        h.brain.set_rights(optchat_chief::brain::RightsCtx::new(
+            root,
+            None,
+            "test-box".into(),
+            None,
+        ));
+        h.agents.hold(true);
+        {
+            let mut inner = h.agents.inner.lock().unwrap();
+            inner.specs.push(spec);
+            inner.session_status.insert("s1".into(), "running".into());
+        }
+        let hook = h.brain.rights_hook(
+            "pre",
+            &json!({"tool_name":"Bash","tool_input":{"command":"ls"}}),
+        );
+        h.connect();
+        {
+            let inner = h.agents.inner.lock().unwrap();
+            assert_eq!(inner.cancels.iter().any(|s| s == "s1"), restrict, "{text}");
+            assert_eq!(inner.ended.iter().any(|s| s == "s1"), restrict, "{text}");
+        }
+        if restrict {
+            assert_eq!(
+                hook.pointer("/hookSpecificOutput/permissionDecision")
+                    .and_then(Value::as_str),
+                Some("deny"),
+                "{hook}"
+            );
+            h.step_to_prompts(1);
+            assert_eq!(policy(&h, 1), "ask");
+            finish(&mut h);
+        }
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_cli_label_boundaries_without_moving_local_pastes() {
+    let key = "cli-1234567890abcdef1234567890abcdef";
+    let truncated = format!("[from {}  › host] done", "a".repeat(47));
+    for body in [truncated, "[from QA 👩‍💻] done".into()] {
+        let mut m = message(1, "user_cloud", &body);
+        m.client_msg_id = key.into();
+        assert!(
+            cmux_conversation::agent_sender::of_message(&m).is_some(),
+            "{body}"
+        );
+        m.author = "user_local".into();
+        assert!(cmux_conversation::agent_sender::of_message(&m).is_none());
+    }
+}
+
+#[test]
 fn upgrade_rechecks_old_cloud_labelled_reports_with_no_thread() {
     use cmux_conversation::agent_sender::of_message;
     let key = "cli-1234567890abcdef1234567890abcdef";
@@ -2094,6 +2218,9 @@ fn upgrade_rechecks_old_cloud_labelled_reports_with_no_thread() {
     let report = format!("[from Basil] {OLD_NOTICE}");
     let mut labelled = message(1, "user_local", &report);
     labelled.client_msg_id = key.into();
+    // Unthreaded local agent sends always kept their own key.
+    assert!(of_message(&labelled).is_none());
+    labelled.author = "user_cloud".into();
     assert!(of_message(&labelled).is_some());
     labelled.client_msg_id = "cli-person-1234567890abcdef1234567890abcdef".into();
     assert!(of_message(&labelled).is_none());

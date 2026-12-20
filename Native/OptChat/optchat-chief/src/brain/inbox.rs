@@ -563,10 +563,7 @@ impl Brain {
             // obligation inside queue_with_images. Register it first.
             // A relay can intentionally end silently. The person's
             // watchdog must never turn a report into an owner request.
-            // A teammate cannot vouch for an agent's identity, so
-            // agent_sender deliberately hides it. Its marker still
-            // disqualifies the row from the human reply watchdog.
-            if cmux_conversation::agent_sender::of_message(&message).is_none() {
+            if sender.is_none() {
                 self.await_reply(&message, &text, !owner_msg && !lifts_floor);
             }
             self.queue_with_images(
