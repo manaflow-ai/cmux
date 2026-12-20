@@ -8,9 +8,12 @@ extension HomeProjection {
     /// later question can arrive before the failure. Never redirect a
     /// named retry to that newer message, even if the target is offscreen.
     func turnFailureRetryTarget(_ message: ID) -> ID? {
-        guard let at = shown.firstIndex(where: { HomeMapping.id($0, aliases: aliases) == message }) else { return nil }
-        let earlier = shown.prefix(upTo: at)
-        if let target = shown[at].replyTo?.message {
+        let items = shown
+        guard let (offset, failure) = items.enumerated().first(where: {
+            HomeMapping.id($0.element, aliases: aliases) == message
+        }) else { return nil }
+        let earlier = items.prefix(offset)
+        if let target = failure.replyTo?.message {
             guard let item = earlier.last(where: { $0.messageID == target }) else { return nil }
             let id = HomeMapping.id(item, aliases: aliases)
             return canRetryChiefTurn(id) ? id : nil
