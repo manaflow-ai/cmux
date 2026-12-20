@@ -23,6 +23,7 @@ Exit 0 clean, 1 with findings (each names the file and line), 2 on a usage error
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 import subprocess
@@ -58,25 +59,43 @@ def code_lines(text: str) -> list[str]:
     return [re.sub(r"//.*$", "", line) for line in text.split("\n")]
 
 
+_SYSTEM_NEEDLES_B = (
+    b"NSPopUpButton", b"NSSegmentedControl", b"NSSearchField",
+    b"NSSlider", b"NSStepper", b"Picker", b".menuStyle",
+)
+_PROMINENT_NEEDLES_B = (b".borderedProminent", b"controlAccentColor")
+
+
 def hits(root: pathlib.Path) -> dict[tuple[str, str], list[int]]:
     found: dict[tuple[str, str], list[int]] = {}
+    root_str = str(root)
     for path in tracked(root):
-        file = root / path
-        if not file.is_file():
-            continue
-        raw = file.read_text(encoding="utf-8", errors="replace")
-        raw_lines = raw.split("\n")
-        lines = code_lines(raw)
         if THEMED_HOME.match(path):
             continue
-        system = [n for n, line in enumerate(lines, 1)
-                  if SYSTEM_CONTROL.search(line) and ALLOW_MARK not in raw_lines[n - 1]]
-        if system:
-            found[(path, "system")] = system
-        prominent = [n for n, line in enumerate(lines, 1)
-                     if PROMINENT.search(line) and ALLOW_MARK not in raw_lines[n - 1]]
-        if prominent:
-            found[(path, "prominent")] = prominent
+        full = os.path.join(root_str, path)
+        if not os.path.isfile(full):
+            continue
+        with open(full, "rb") as handle:
+            raw_b = handle.read()
+        has_system = any(n in raw_b for n in _SYSTEM_NEEDLES_B)
+        has_prominent = any(n in raw_b for n in _PROMINENT_NEEDLES_B)
+        if not has_system and not has_prominent:
+            continue
+        raw = raw_b.decode("utf-8", errors="replace")
+        if "\r" in raw:
+            raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+        raw_lines = raw.split("\n")
+        lines = code_lines(raw)
+        if has_system:
+            system = [n for n, line in enumerate(lines, 1)
+                      if SYSTEM_CONTROL.search(line) and ALLOW_MARK not in raw_lines[n - 1]]
+            if system:
+                found[(path, "system")] = system
+        if has_prominent:
+            prominent = [n for n, line in enumerate(lines, 1)
+                         if PROMINENT.search(line) and ALLOW_MARK not in raw_lines[n - 1]]
+            if prominent:
+                found[(path, "prominent")] = prominent
     return found
 
 

@@ -12,7 +12,7 @@ import { SkillWord } from "./SkillWord";
 import { ToolBadge } from "../chips/ToolBadge";
 import { toolOfHref, toolWords } from "../toolMentions";
 import { TimeHover } from "./timeHover";
-import { splitTimeTokens } from "./timeHoverModel";
+import { hasTimeToken, splitTimeTokens } from "./timeHoverModel";
 import type { InlineOptions } from "./inlineMarkdown";
 import { ClaimMark } from "./ClaimMark";
 import { splitClaims } from "./claimMarks";
@@ -20,6 +20,45 @@ import { AnnotationRef } from "../annotations/AnnotationRef";
 import { DIRECTIVE_RE } from "../annotations/annotationModel";
 import { HelperLinkChip } from "./HelperLinkChip";
 import type { HelperLinkIndex } from "./helperLinks";
+
+const GITHUB_PULL_OR_ISSUE_URL =
+  /(?<![\w-])github\.com\/([A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)\/(?:pull|issues)\/([1-9][0-9]{0,9})(?![0-9])/gi;
+const GITHUB_REF_HREF = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:pull|issues)\/([1-9][0-9]{0,9})$/i;
+
+function digitCount(n: number): number {
+  return n >= 1 ? Math.floor(Math.log10(n)) : 0;
+}
+
+/// Outside a transcript (`ReferenceScopeContext === null`), bare `#N` should not link to a
+/// fallback repository when the same text names another repository or explicitly mentions a
+/// larger-magnitude PR/issue in that repository (e.g. `manaflow-ai/cmux#87149` followed by `#1`).
+function bareFallbackBounds(
+  text: string,
+  repository: string,
+  refs: readonly { kind: string; bare?: number; href: string }[],
+): { otherRepo: boolean; minDigits: number | undefined } {
+  const lower = repository.toLowerCase();
+  let otherRepo = false;
+  let minDigits: number | undefined;
+  const note = (repo: string, number: number) => {
+    if (repo.toLowerCase() !== lower) {
+      otherRepo = true;
+      return;
+    }
+    const d = digitCount(number);
+    minDigits = minDigits === undefined ? d : Math.min(minDigits, d);
+  };
+  for (const ref of refs) {
+    if (ref.kind !== "reference" || ref.bare !== undefined) continue;
+    const match = GITHUB_REF_HREF.exec(ref.href);
+    if (match) note(match[1]!, Number(match[2]!));
+  }
+  if (text.includes("github.com/")) {
+    GITHUB_PULL_OR_ISSUE_URL.lastIndex = 0;
+    for (const match of text.matchAll(GITHUB_PULL_OR_ISSUE_URL)) note(match[1]!, Number(match[2]!));
+  }
+  return { otherRepo, minDigits };
+}
 
 function linkedGithubText(
   text: string,
@@ -30,6 +69,7 @@ function linkedGithubText(
   bare = true,
   links = true,
   helpers?: HelperLinkIndex,
+  allowBareFallback = true,
 ): ReactNode[] {
   // A link's label: its paths and URLs are its text, inside the link's one chip.
   if (!links) return [text];
@@ -38,6 +78,9 @@ function linkedGithubText(
   // issue, a commit, a nightly build or an Actions run. An id inside a URL or a path is part of it.
   const refs = proseIds(text, { repository, quietCommits, bare, github: enabled, helpers });
   if (!refs.length) return linkedText(text, key);
+  const fallbackRepo = allowBareFallback ? repository : undefined;
+  const hasBare = fallbackRepo !== undefined && refs.some((ref) => ref.kind === "reference" && ref.bare !== undefined);
+  const bounds = hasBare ? bareFallbackBounds(text, fallbackRepo, refs) : undefined;
   const out: ReactNode[] = [];
   let at = 0;
   refs.forEach((reference, index) => {
@@ -60,17 +103,23 @@ function linkedGithubText(
           </span>
         ),
       );
-    else if (reference.kind === "reference" && reference.bare)
+    else if (reference.kind === "reference" && reference.bare) {
       // A bare `#N` names the repository the transcript's evidence says, not only `repository`.
+      const bareRepo =
+        fallbackRepo &&
+        !bounds?.otherRepo &&
+        (bounds?.minDigits === undefined || digitCount(reference.bare) >= bounds.minDigits)
+          ? fallbackRepo
+          : undefined;
       out.push(
         <BareReferenceChip
           key={`${key}-${index}`}
           number={reference.bare}
-          href={repository ? `https://github.com/${repository}/pull/${reference.bare}` : undefined}
+          repository={bareRepo}
           text={reference.text}
         />,
       );
-    else
+    } else
       out.push(
         <UrlChip
           key={`${key}-${index}`}
@@ -136,6 +185,22 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
       );
     }
   }
+  if (!hasTimeToken(text) && !opts.started?.mentions.length && !opts.skills?.size) {
+    return softBreakNodes(
+      linkedGithubText(
+        text,
+        `${key}-0`,
+        opts.githubRepository,
+        opts.linkGithubReferences !== false,
+        opts.commits === "quiet",
+        opts.linkBareReferences !== false,
+        !opts.insideLink,
+        opts.helpers,
+        opts.allowBareFallback !== false,
+      ),
+      `${key}-0`,
+    );
+  }
   const out: ReactNode[] = [];
   let index = 0;
   for (const part of splitTimeTokens(text)) {
@@ -162,6 +227,7 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
                       opts.linkBareReferences !== false,
                       !opts.insideLink,
                       opts.helpers,
+                      opts.allowBareFallback !== false,
                     ),
                     `${current}-${at}`,
                   )
@@ -179,6 +245,7 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
                 opts.linkBareReferences !== false,
                 !opts.insideLink,
                 opts.helpers,
+                opts.allowBareFallback !== false,
               ),
               current,
             )

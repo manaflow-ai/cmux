@@ -236,12 +236,12 @@ function computeSplashLayout(
     win = { x: Math.round((vw - width) / 2), y: top, width, height };
   }
 
-  // Exact compact cmux terminal window scaling proportionally on large displays
-  // (matches `SplashStageGeometry.terminalRectAppKit` in Swift to 0.0 px; zero PNG images).
-  const introW = Math.round(Math.min(780, Math.max(500, win.width * 0.64)));
-  const introH = Math.round(Math.min(478, Math.max(326, Math.min(win.height * 0.74, introW * 0.613))));
+  // Match SplashStageGeometry. Center once in the viewport so an odd preview width
+  // cannot add a second rounding offset when the native terminal fades in.
+  const introW = Math.round(Math.min(win.width, 780, Math.max(500, win.width * 0.64)));
+  const introH = Math.round(Math.min(win.height, 478, Math.max(326, Math.min(win.height * 0.74, introW * 0.613))));
   const introBox = {
-    x: Math.round(win.x + (win.width - introW) / 2),
+    x: Math.round((vw - introW) / 2),
     y: Math.round(win.y + (win.height - introH) / 2),
     width: introW,
     height: introH,
@@ -798,6 +798,7 @@ export function SplashBezelBounceStage({
         const dotGap = 8 + (targetDotGap - 8) * expandU;
         const dotScale = dotSize / 12;
         introDots.style.transform = `translate3d(${dotLeft.toFixed(2)}px, ${dotTop.toFixed(2)}px, 0) scale(${dotScale.toFixed(4)})`;
+        introDots.style.opacity = (1 - Math.min(1, expandU * 1.25)).toFixed(3);
         const localGapDelta = 12 + dotGap / Math.max(0.01, dotScale) - 20;
         if (introDotYRef.current) {
           introDotYRef.current.style.transform = `translate3d(${localGapDelta.toFixed(2)}px, 0, 0)`;

@@ -214,3 +214,17 @@ fn antigravity_skips_its_native_files_and_falls_back_to_claude_md() {
     assert_eq!(learned_target("antigravity", folder(&[("CLAUDE.md", "c")]).path()), "CLAUDE.md");
     assert_eq!(learned_target("antigravity", folder(&[]).path()), "GEMINI.md");
 }
+
+#[test]
+fn pi_uses_its_native_instructions_without_pasting_them_after_the_request() {
+    let chief = "one copy ".repeat(6000);
+    for name in ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "AGENTS.MD", "CLAUDE.MD"] {
+        let dir = folder(&[(name, &chief), ("GEMINI.md", "fallback")]);
+        assert!(part("pi", dir.path()).is_none(), "duplicated {name}");
+    }
+    let dir = folder(&[("GEMINI.md", "fallback")]);
+    assert!(part("pi", dir.path()).unwrap().text.unwrap().contains("fallback"));
+    let dir = folder(&[("AGENTS.md", "notes"), ("AGENTS.override.md", "private")]);
+    assert_eq!(learned_target("pi", dir.path()), "AGENTS.md");
+    assert_eq!(own_file("pi"), "AGENTS.md");
+}

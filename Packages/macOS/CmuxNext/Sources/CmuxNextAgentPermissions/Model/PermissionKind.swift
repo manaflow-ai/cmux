@@ -19,6 +19,42 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
     case microphone
     /// Computer use: Accessibility and Screen Recording on the helper, one after the other.
     case computerUse = "computer_use"
+    /// Files & Folders: the Desktop folder.
+    case desktopFolder = "desktop_folder"
+    /// Files & Folders: the Documents folder.
+    case documentsFolder = "documents_folder"
+    /// Files & Folders: the Downloads folder.
+    case downloadsFolder = "downloads_folder"
+    /// Files & Folders: external drives (USB disks, SD cards).
+    case removableVolumes = "removable_volumes"
+    /// Files & Folders: file servers this Mac mounted.
+    case networkVolumes = "network_volumes"
+    /// Files & Folders: iCloud Drive.
+    case iCloudDrive = "icloud_drive"
+
+    /// The Files & Folders grants an iPhone needs to browse, preview and upload to this Mac's
+    /// folders (its folder browser runs in the app's child, so the app's own grants count), in
+    /// the order Settings > Mobile lists them. iCloud Drive is not listed: macOS grants File
+    /// Provider storage per provider, and hostd opens it for a phone only with Full Disk Access.
+    public static let phoneAccess: [PermissionKind] = [
+        .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes,
+    ]
+
+    /// Whether this is a Files & Folders grant (macOS asks once when cmux first opens the folder).
+    public var isFolder: Bool { tccService != nil }
+
+    /// The TCC service macOS keeps this Files & Folders grant under; nil for other kinds.
+    public var tccService: String? {
+        switch self {
+        case .desktopFolder: "kTCCServiceSystemPolicyDesktopFolder"
+        case .documentsFolder: "kTCCServiceSystemPolicyDocumentsFolder"
+        case .downloadsFolder: "kTCCServiceSystemPolicyDownloadsFolder"
+        case .removableVolumes: "kTCCServiceSystemPolicyRemovableVolumes"
+        case .networkVolumes: "kTCCServiceSystemPolicyNetworkVolumes"
+        case .iCloudDrive: "kTCCServiceFileProviderDomain"
+        case .fullDiskAccess, .accessibility, .screenRecording, .automation, .camera, .microphone, .computerUse: nil
+        }
+    }
 
     /// The grants this kind needs, in the order the guide asks for them.
     public var grants: [PermissionKind] {
@@ -32,6 +68,7 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
         switch self {
         case .fullDiskAccess, .accessibility, .screenRecording, .computerUse: true
         case .automation, .camera, .microphone: false
+        case .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive: false
         }
     }
 
@@ -40,6 +77,7 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
         switch self {
         case .accessibility, .screenRecording, .computerUse: true
         case .fullDiskAccess, .automation, .camera, .microphone: false
+        case .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive: false
         }
     }
 
@@ -53,6 +91,8 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
         case .automation: "Privacy_Automation"
         case .camera: "Privacy_Camera"
         case .microphone: "Privacy_Microphone"
+        case .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive:
+            "Privacy_FilesAndFolders"
         }
     }
 
@@ -79,6 +119,18 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
             ["camera", "photo", "video", "pictur", "selfi", "scan", "qr", "call", "meet"]
         case .microphone:
             ["microphon", "mic", "voic", "speak", "talk", "dictat", "record", "audio", "call", "transcrib", "listen"]
+        case .desktopFolder:
+            ["file", "folder", "desktop", "phon", "iphon", "upload", "preview", "brows", "open"]
+        case .documentsFolder:
+            ["file", "folder", "document", "phon", "iphon", "upload", "preview", "brows", "open"]
+        case .downloadsFolder:
+            ["file", "folder", "download", "phon", "iphon", "upload", "preview", "brows", "open"]
+        case .removableVolumes:
+            ["file", "folder", "driv", "disk", "usb", "card", "volum", "external", "phon", "iphon", "upload", "brows"]
+        case .networkVolumes:
+            ["file", "folder", "server", "shar", "network", "nas", "volum", "smb", "phon", "iphon", "upload", "brows"]
+        case .iCloudDrive:
+            ["file", "folder", "icloud", "cloud", "driv", "phon", "iphon", "upload", "preview", "brows", "open"]
         }
     }
 }

@@ -4,19 +4,31 @@ import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextWakeups
 
-/// Presents the standalone Checklist Rail Onboarding Modal directly INSIDE a real cmux `NSWindow`
-/// using `WindowOverlayHost` so it renders above Chromium/Ghostty/WebKit panes while keeping the
-/// window's native top titlebar strip (macOS traffic lights + full top-edge drag) completely accessible.
+/// Keep the host's top row draggable without letting a press reach a tab or sidebar control.
+/// The overlay can live in the host window or in a separate child panel.
+final class SetupModalContainer: NSView {
+    static let titlebarHeight: CGFloat = 38
+    weak var hostWindow: NSWindow?
+
+    override func mouseDown(with event: NSEvent) {
+        guard let hostWindow, let window, hostWindow.attachedSheet == nil,
+              !event.modifierFlags.contains(.control),
+              convert(event.locationInWindow, from: nil).y >= bounds.maxY - Self.titlebarHeight,
+              let press = WindowOverlayHost.relocated(event, to: hostWindow, screen: window.convertPoint(toScreen: event.locationInWindow)),
+              WindowTitlebar.trafficLightsFrame(in: hostWindow)?.contains(press.locationInWindow) != true else { return }
+        WindowTitlebar.handleMouseDown(press, in: hostWindow)
+    }
+}
+
+/// Setup renders below the titlebar, but owns input across the whole host window.
 @MainActor
 public final class SetupModalController {
     public let state: SetupModalState
     public private(set) var isPresented = false
     public var onClose: ((Bool) -> Void)?
 
-    /// Height of the real cmux titlebar strip left completely uncovered so traffic lights and
-    /// top-of-window dragging always work natively while the setup modal is open.
-    private static let uncoveredTitlebarHeight: CGFloat = 38
-    private static let peekPillSize = NSSize(width: 400, height: 112)
+    // Matches the bottom-aligned .sm-peek-wrap in setupModal.css.
+    private static let peekRegionHeight: CGFloat = 112
     private static let peekPillHitSize = NSSize(width: 300, height: 46)
     private static let revealLimit: Duration = .milliseconds(500)
     // A cold WebKit process must load the page and its artwork before showing
@@ -30,6 +42,8 @@ public final class SetupModalController {
     private var containerView: NSView?
     private var page: PageWebView?
     private var helperPanels: ComputerUseHelperPanels?
+    private var fullDiskAccessPanel: HelperDragPanel?
+    private var safariRecheck: Task<Void, Never>?
     private var didFinish = false
     fileprivate private(set) var didPresent = false
     private let revealDeadline = DemandTimer(owner: "onboarding.setup-modal.reveal")
@@ -46,6 +60,9 @@ public final class SetupModalController {
         self.state.onPeekChange = { [weak self] _ in
             self?.relayoutOverlay()
         }
+        self.state.onFullDiskAccessHelp = { [weak self] helper in
+            self?.setFullDiskAccessHelp(helper)
+        }
     }
 
     /// Mounts the Checklist Rail Onboarding Modal inside `window`.
@@ -60,7 +77,7 @@ public final class SetupModalController {
         isPresented = true
         hostWindow = window
 
-        let region = overlayRegion(in: window, peeking: state.isPeekingWorkspace)
+        let region = overlayRegion(in: window)
         let provider = SetupModalPageProvider(state: state)
         let options = PageEngineOptions(fullFrameRate: false, requiresWebKit: .transparentOverlay, acceptsFirstMouse: true)
         guard let page = PageWebView(
@@ -75,18 +92,19 @@ public final class SetupModalController {
             return
         }
         page.followsUIScale = false
-        page.frame = NSRect(origin: .zero, size: region.size)
+        page.frame = NSRect(x: 0, y: 0, width: region.width, height: region.height - SetupModalContainer.titlebarHeight)
         page.autoresizingMask = [.width, .height]
         self.page = page
 
-        let container = NSView(frame: NSRect(origin: .zero, size: region.size))
+        let container = SetupModalContainer(frame: NSRect(origin: .zero, size: region.size))
+        container.hostWindow = window
         container.wantsLayer = true
         container.layer?.backgroundColor = NSColor.clear.cgColor
         container.addSubview(page)
         self.containerView = container
 
         helperPanels = ComputerUseHelperPanels(model: state.model.computerUse, window: window)
-        helperPanels?.onForward = { [weak self] in self?.page?.focusPage() }
+        helperPanels?.onForward = { [weak self] in self?.focusSetup() }
 
         var overlayOptions = OverlayOptions(
             kind: .dialog,
@@ -95,9 +113,11 @@ public final class SetupModalController {
             dismissOnEscape: true,
             dimsContent: false,
             passesThroughClicks: false,
-            modalRegion: region,
             layer: .modal
         )
+        // WebKit draws the scrim right to the window edges and centers the card itself.
+        overlayOptions.pinsToAnchor = true
+        overlayOptions.mouseRect = mouseRect(in: region.size)
         // Let the entrance animation finish behind the window while it loads.
         // The welcome and the workspace then appear in the same frame.
         let launching = state.upgradingClassic && !window.isVisible && !page.hasPainted
@@ -134,7 +154,39 @@ public final class SetupModalController {
 
     public func windowBecameKey(_ window: NSWindow?) {
         guard isPresented, let window, window === hostWindow else { return }
+        focusSetup()
         state.windowBecameKey()
+    }
+
+    private func focusSetup() {
+        guard overlayHandle?.isTopModal == true, hostWindow?.attachedSheet == nil,
+              let page, let target = page.window, target.attachedSheet == nil else { return }
+        if target !== hostWindow, target.isVisible, !target.isKeyWindow { FocusRoute(.person, "resume setup after permission sheet").makeKey(target) }
+        if (target.firstResponder as? NSView)?.isDescendant(of: page) != true { page.focusPage() }
+    }
+
+    /// The web view can be hosted in the shell or its overlay panel. Keep
+    /// other windows and native permission sheets on their own input paths.
+    package func ownsInput(in window: NSWindow) -> Bool {
+        guard isPresented, overlayHandle?.isTopModal == true, let hostWindow,
+              hostWindow.attachedSheet == nil, window.sheetParent == nil, window.attachedSheet == nil else { return false }
+        return window === hostWindow || window === page?.window ||
+            (window.parent === hostWindow && WindowOverlayHost.isPageWindow(window))
+    }
+
+    /// Bypass workspace bindings before the dispatcher gets to them. AppKit
+    /// still delivers navigation, Return and Escape to the setup page.
+    package func consumesKeyDown(_ event: NSEvent, in window: NSWindow) -> Bool {
+        if event.modifierFlags.contains(.command) {
+            let key = event.charactersIgnoringModifiers?.lowercased()
+            return key != "q" && key != "h" && key != "m"
+        }
+        focusSetup()
+        guard let page, let target = page.window,
+              (target.firstResponder as? NSView)?.isDescendant(of: page) == true else { return true }
+        guard target !== window else { return false }
+        overlayHandle?.forwardKeyDown(event, to: target)
+        return true
     }
 
     public func dismiss(completed: Bool) {
@@ -187,8 +239,42 @@ public final class SetupModalController {
         finishOnce(completed: false)
     }
 
+    private func setFullDiskAccessHelp(_ helper: URL?) {
+        safariRecheck?.cancel()
+        safariRecheck = nil
+        fullDiskAccessPanel?.orderOut(nil)
+        fullDiskAccessPanel = nil
+        guard let helper, isPresented, let hostWindow,
+              ComputerUseHelperPanels.showsPanel(noActivate: WindowPlacement.noActivate) else { return }
+        let panel = HelperDragPanel(target: .fullDiskAccess(helper: helper), onBack: { [weak self] in
+            self?.setFullDiskAccessHelp(nil)
+            self?.helperPanels?.bringForward()
+        }, onDrop: { [weak self] in
+            self?.checkDroppedSafariHelper()
+        }, onLost: { [weak self] in
+            self?.setFullDiskAccessHelp(nil)
+        })
+        fullDiskAccessPanel = panel
+        panel.show(on: hostWindow.screen)
+    }
+
+    private func checkDroppedSafariHelper() {
+        guard let panel = fullDiskAccessPanel, state.step == .importData else { return }
+        safariRecheck?.cancel()
+        // task-owner: dismissing or replacing the drag guide cancels this check.
+        safariRecheck = Task { [weak self, weak panel, importer = state.model.importer] in
+            guard await importer.waitForSafariAccess(), !Task.isCancelled, let self, let panel,
+                  fullDiskAccessPanel === panel, state.step == .importData else { return }
+            // Never take focus from another app the user switched to while waiting.
+            let inSettings = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences"
+            setFullDiskAccessHelp(nil)
+            if inSettings { helperPanels?.bringForward() }
+        }
+    }
+
     private func tearDownHelpers() {
         restoreLaunchWindow()
+        setFullDiskAccessHelp(nil)
         helperPanels?.hidePanel()
         helperPanels = nil
     }
@@ -201,35 +287,30 @@ public final class SetupModalController {
 
     private func relayoutOverlay() {
         guard isPresented, let window = hostWindow, let handle = overlayHandle, let container = containerView else { return }
-        let peeking = state.isPeekingWorkspace
-        let region = overlayRegion(in: window, peeking: peeking)
-        container.setFrameSize(region.size)
-        page?.frame = NSRect(origin: .zero, size: region.size)
-        let mouseRect: NSRect
-        if peeking {
-            let hitW = min(Self.peekPillHitSize.width, region.width)
-            let hitH = min(Self.peekPillHitSize.height, region.height)
-            mouseRect = NSRect(
-                x: round((region.width - hitW) * 0.5),
-                y: round((region.height - hitH) * 0.5),
-                width: hitW,
-                height: hitH
-            )
-        } else {
-            mouseRect = NSRect(origin: .zero, size: region.size)
+        // Resizing the WebKit surface for Peek would put the old pill at the
+        // top left for one frame when returning. Only a window resize changes it.
+        let region = overlayRegion(in: window)
+        if container.frame.size != region.size {
+            container.setFrameSize(region.size)
         }
-        handle.update(anchor: region, modalRegion: peeking ? nil : region, mouseRect: mouseRect)
+        handle.update(anchor: region, modalRegion: nil, mouseRect: mouseRect(in: region.size))
     }
 
-    private func overlayRegion(in window: NSWindow, peeking: Bool) -> NSRect {
+    private func mouseRect(in size: NSSize) -> NSRect {
+        guard state.isPeekingWorkspace else { return NSRect(origin: .zero, size: size) }
+        let width = min(Self.peekPillHitSize.width, size.width)
+        let height = min(Self.peekPillHitSize.height, size.height)
+        return NSRect(
+            x: round((size.width - width) * 0.5),
+            y: round((Self.peekRegionHeight - height) * 0.5),
+            width: width,
+            height: height
+        )
+    }
+
+    private func overlayRegion(in window: NSWindow) -> NSRect {
         let bounds = window.contentView?.bounds ?? NSRect(origin: .zero, size: window.frame.size)
-        if peeking {
-            let w = min(Self.peekPillSize.width, max(260, bounds.width - 16))
-            let h = Self.peekPillSize.height
-            return NSRect(x: round((bounds.width - w) * 0.5), y: 4, width: w, height: h)
-        }
-        let usableHeight = max(240, bounds.height - Self.uncoveredTitlebarHeight)
-        return NSRect(x: 0, y: 0, width: bounds.width, height: usableHeight)
+        return NSRect(x: 0, y: 0, width: bounds.width, height: max(240 + SetupModalContainer.titlebarHeight, bounds.height))
     }
 
 }
@@ -240,6 +321,25 @@ public final class SetupModalPresenter {
     public private(set) var controller: SetupModalController?
 
     public init() {}
+
+    public func classicSwitch(in window: NSWindow, available: Bool,
+                              perform: @escaping @MainActor () async -> String?) -> (@MainActor () async -> String?)? {
+        guard available else { return nil }
+        return { [weak window] in
+            guard let window else { return nil }
+            #if DEBUG
+            // Exercise confirmation in Onboarding Paths without downloading or replacing an app.
+            let spec = CmuxDialogSpec(usesTransientMaterial: false, title: "Switch back to cmux Classic?",
+                                      lines: ["This preview keeps your workspaces open. No app will be installed."],
+                                      buttons: [.cancel("Cancel"), CmuxDialogButton(id: "preview", title: "Preview switch", role: .default)],
+                                      identifier: "cmux.onboarding.preview-classic")
+            let result = await CmuxDialogCenter.shared.present(spec, in: .window(window))
+            return result.button == "preview" ? "Preview complete. You’re still in cmux v2." : nil
+            #else
+            return await perform()
+            #endif
+        }
+    }
 
     public func noteQuitDuringDemo(immersivePresented: Bool, defaults: UserDefaults) {
         if immersivePresented { FirstLaunchOnboarding(defaults: defaults).markDemoFinished() }
@@ -253,6 +353,7 @@ public final class SetupModalPresenter {
         upgradingClassic: Bool = false,
         onSwitchToClassic: (@MainActor () async -> String?)? = nil,
         prepareClassicSetup: (@MainActor () async -> Void)? = nil,
+        onClose: (@MainActor (Bool) -> Void)? = nil,
         makeModel: () -> OnboardingModel
     ) {
         if let existing = controller, existing.isPresented { return }
@@ -266,7 +367,9 @@ public final class SetupModalPresenter {
         modal.state.upgradingClassic = upgradingClassic
         modal.state.onSwitchToClassic = onSwitchToClassic
         modal.onClose = { [weak self] _ in
-            if self?.controller?.didPresent == true { FirstLaunchOnboarding(defaults: defaults).markSetupModalFinished() }
+            let didPresent = self?.controller?.didPresent == true
+            if didPresent { FirstLaunchOnboarding(defaults: defaults).markSetupModalFinished() }
+            onClose?(didPresent)
             self?.controller = nil
             cookieSyncGate?.setHeldForImmersive(false)
         }

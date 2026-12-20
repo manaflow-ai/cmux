@@ -1,8 +1,8 @@
 {
   "version": 1,
   "counts": {
-    "verbs": 913,
-    "mcp": 835
+    "verbs": 924,
+    "mcp": 846
   },
   "nouns": [
     {
@@ -2180,6 +2180,88 @@
           "id": "agent.harness.disableFolder",
           "mcp": true,
           "mcpTool": "app_harness_disable"
+        }
+      ]
+    },
+    {
+      "noun": "helper",
+      "verbs": [
+        {
+          "command": "cmux helper access",
+          "title": "Set Helper App Access to cmux",
+          "id": "helper.access",
+          "mcp": true,
+          "mcpTool": "app_helper_access"
+        },
+        {
+          "command": "cmux helper add",
+          "title": "Add Helper App…",
+          "id": "helper.add",
+          "mcp": true,
+          "mcpTool": "app_helper_add"
+        },
+        {
+          "command": "cmux helper check",
+          "title": "Check Helper App",
+          "id": "helper.check",
+          "mcp": true,
+          "mcpTool": "app_helper_check"
+        },
+        {
+          "command": "cmux helper list",
+          "title": "List Helper Apps",
+          "id": "helper.list",
+          "mcp": true,
+          "mcpTool": "app_helper_list"
+        },
+        {
+          "command": "cmux helper open",
+          "title": "Open Helper App…",
+          "id": "helper.open",
+          "mcp": true,
+          "mcpTool": "app_helper_open"
+        },
+        {
+          "command": "cmux helper quit",
+          "title": "Quit Helper App",
+          "id": "helper.quit",
+          "mcp": true,
+          "mcpTool": "app_helper_quit"
+        },
+        {
+          "command": "cmux helper reload",
+          "title": "Reload Helper App",
+          "id": "helper.reload",
+          "mcp": true,
+          "mcpTool": "app_helper_reload"
+        },
+        {
+          "command": "cmux helper remove",
+          "title": "Remove Helper App…",
+          "id": "helper.remove",
+          "mcp": true,
+          "mcpTool": "app_helper_remove"
+        },
+        {
+          "command": "cmux helper restart",
+          "title": "Restart Helper App",
+          "id": "helper.restart",
+          "mcp": true,
+          "mcpTool": "app_helper_restart"
+        },
+        {
+          "command": "cmux helper state",
+          "title": "Show Helper Pane State",
+          "id": "helper.state",
+          "mcp": true,
+          "mcpTool": "app_helper_state"
+        },
+        {
+          "command": "cmux helper tree",
+          "title": "Show Helper Pane Accessibility Tree",
+          "id": "helper.tree",
+          "mcp": true,
+          "mcpTool": "app_helper_tree"
         }
       ]
     },

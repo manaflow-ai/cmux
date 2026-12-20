@@ -23,6 +23,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 REPO = "manaflow-ai/cmux"
@@ -57,7 +64,7 @@ sys.exit(done.returncode)
 
 
 def job() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["clear-linux-cross"]
+    return _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["clear-linux-cross"]
 
 
 RUN = f"https://github.com/{REPO}/actions/runs/100"
@@ -171,7 +178,7 @@ class LinuxCrossClears(unittest.TestCase):
         self.assertLessEqual(int(spec["timeout-minutes"]), 5)
 
     def test_it_writes_the_context_the_plan_reddens(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         red = [s["run"] for s in jobs["darwin-fallback-plan"]["steps"] if "state=failure" in s.get("run", "")]
         self.assertEqual(len(red), 1)
         self.assertIn(f"context={CONTEXT}", red[0])
@@ -181,7 +188,7 @@ class LinuxCrossClears(unittest.TestCase):
         self.assertIn("state=success", step["run"])
 
     def test_it_clears_the_commit_the_plan_reddens(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         (red,) = [s for s in jobs["darwin-fallback-plan"]["steps"] if "state=failure" in s.get("run", "")]
         (step,) = job()["steps"]
         self.assertEqual(step["env"]["HEAD_SHA"], red["env"]["HEAD_SHA"])

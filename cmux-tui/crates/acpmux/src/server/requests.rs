@@ -1769,7 +1769,7 @@ async fn dispatch_method(
             Err(crate::hub::person::person_required("changing the workspace folders"))
         }
         method::MUX_NEW_CHAT_PICKS_SET if conn.is_person() => {
-            hub.person.set_new_chat_picks(&params)
+            hub.person.set_new_chat_picks(&params).inspect(|_| hub.refresh_new_chat_trio())
         }
         method::MUX_NEW_CHAT_PICKS_SET => {
             Err(crate::hub::person::person_required("changing the new chat picks"))

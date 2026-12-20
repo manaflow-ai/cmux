@@ -15,9 +15,33 @@ nonisolated extension OmniboxQuickIndex {
         var seen = Set<String>()
         let lookups = tokens.flatMap(OmniboxText.words).filter { seen.insert($0).inserted }
         guard !lookups.isEmpty else { return [] }
-        let ranges = lookups.map { (word: $0, range: prefixRange($0)) }
-        guard let seed = ranges.min(by: { $0.range.count < $1.range.count }), !seed.range.isEmpty else { return [] }
-        let others = ranges.filter { $0.word != seed.word }.map(\.word)
+        enum CandidateList {
+            case short([ShortItem])
+            case range(Range<Int>)
+            var count: Int {
+                switch self {
+                case .short(let list): list.count
+                case .range(let range): range.count
+                }
+            }
+        }
+        var bestSeed: (word: String, list: CandidateList)?
+        for word in lookups {
+            let list: CandidateList
+            if word.count <= Self.shortLength {
+                guard let items = shortLists[word], !items.isEmpty else { return [] }
+                list = .short(items)
+            } else {
+                let range = prefixRange(word)
+                guard !range.isEmpty else { return [] }
+                list = .range(range)
+            }
+            if bestSeed.map({ list.count < $0.list.count }) ?? true {
+                bestSeed = (word, list)
+            }
+        }
+        guard let seed = bestSeed else { return [] }
+        let others = lookups.filter { $0 != seed.word }
         let spaced = tokens.map { " " + $0 }
         let prefix = OmniboxText.urlPrefix(text)
         let single = tokens.count == 1 && !prefix.isEmpty
@@ -41,11 +65,14 @@ nonisolated extension OmniboxQuickIndex {
             guard !bestIDs.contains(id), others.allSatisfy({ word in entry.words.contains { $0.hasPrefix(word) } }),
                   let match = OmniboxQuickScore.match(tokens: tokens, spaced: spaced, host: entry.host, url: entry.url,
                                                       titleSpaced: entry.titleSpaced) else { return }
+            if best.count == limit, match + entry.fixed + OmniboxQuickScore.maxRecency + 1e-9 < floor { return }
             let row = entry.row
+            let score = match + entry.usage + OmniboxQuickScore.recency(lastVisit: row.lastVisit, now: now) + entry.brevity
+            if best.count == limit, score < floor { return }
             let hostPrefix = single && entry.bare.hasPrefix(prefix)
             let candidate = OmniboxQuickMatch(
                 row: row,
-                score: match + entry.usage + OmniboxQuickScore.recency(lastVisit: row.lastVisit, now: now) + entry.brevity,
+                score: score,
                 hostPrefix: hostPrefix,
                 allowsInlineCompletion: OmniboxQuickScore.allowsInlineCompletion(
                     hostPrefix: hostPrefix, visitCount: row.visitCount, typedCount: row.typedCount),
@@ -62,7 +89,8 @@ nonisolated extension OmniboxQuickIndex {
             if best.count == limit { floor = best[limit - 1].score }
         }
 
-        if seed.word.count <= Self.shortLength, let list = shortLists[seed.word] {
+        switch seed.list {
+        case .short(let list):
             // One token whose first word is the seed: an item's key plus the
             // most recency is the row's best score, and keys only fall, so the
             // walk stops at the first item below the floor.
@@ -79,29 +107,41 @@ nonisolated extension OmniboxQuickIndex {
                 consider(id, entry)
             }
             return best
+        case .range(let range):
+            for pair in range {
+                let id = Int(wordEntries[pair])
+                if fixed[id] + (seedLeads && !wordStartsHost[pair] ? otherBound : hostBound) < floor { continue }
+                guard let entry = entries[id] else { continue }
+                consider(id, entry)
+            }
+            return best
         }
-        for pair in seed.range {
-            let id = Int(wordEntries[pair])
-            if fixed[id] + (seedLeads && !wordStartsHost[pair] ? otherBound : hostBound) < floor { continue }
-            guard let entry = entries[id] else { continue }
-            consider(id, entry)
-        }
-        return best
     }
 
     /// The `limit` most recently visited rows in the index, newest first (for zero-prefix focus suggestions).
     public func recent(now: Date, limit: Int) -> [OmniboxQuickMatch] {
         guard limit > 0, !entries.isEmpty else { return [] }
-        func precedes(_ lhs: OmniboxQuickMatch, _ rhs: OmniboxQuickMatch) -> Bool {
+        func precedes(_ lhs: Entry, _ rhs: Entry) -> Bool {
             if lhs.row.lastVisit != rhs.row.lastVisit { return lhs.row.lastVisit > rhs.row.lastVisit }
             if lhs.row.visitCount != rhs.row.visitCount { return lhs.row.visitCount > rhs.row.visitCount }
             return lhs.row.url.absoluteString < rhs.row.url.absoluteString
         }
-        var best: [OmniboxQuickMatch] = []
+        var best: [Entry] = []
         best.reserveCapacity(limit + 1)
+        var worstVisit = Date.distantPast
         for case let entry? in entries {
+            if best.count == limit {
+                if entry.row.lastVisit < worstVisit { continue }
+                guard precedes(entry, best[limit - 1]) else { continue }
+            }
+            let index = best.firstIndex { precedes(entry, $0) } ?? best.count
+            best.insert(entry, at: index)
+            if best.count > limit { best.removeLast() }
+            if best.count == limit { worstVisit = best[limit - 1].row.lastVisit }
+        }
+        return best.map { entry in
             let row = entry.row
-            let candidate = OmniboxQuickMatch(
+            return OmniboxQuickMatch(
                 row: row,
                 score: OmniboxQuickScore.recency(lastVisit: row.lastVisit, now: now) + entry.usage,
                 hostPrefix: false,
@@ -109,12 +149,7 @@ nonisolated extension OmniboxQuickIndex {
                 key: entry.key,
                 display: entry.display
             )
-            guard best.count < limit || precedes(candidate, best[best.count - 1]) else { continue }
-            let index = best.firstIndex { precedes(candidate, $0) } ?? best.count
-            best.insert(candidate, at: index)
-            if best.count > limit { best.removeLast() }
         }
-        return best
     }
 
     /// Every admitted row (tests compare the index with a linear scan).

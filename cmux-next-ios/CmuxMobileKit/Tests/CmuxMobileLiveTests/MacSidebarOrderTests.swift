@@ -132,7 +132,8 @@ struct MacSidebarReplies {
         let key = Dictionary(uniqueKeysWithValues: listed.map { ($0.resource, $0.key) })
         let items = Self.lines(capture.documentItems)
         func byOrder(_ a: [String], _ b: [String]) -> Bool { a[3].utf8.lexicographicallyPrecedes(b[3].utf8) }
-        let pinned = items.filter { $0[0] == "w" && $0[2] == "sec_pinned" }.sorted(by: byOrder).compactMap { key[$0[6]] }
+        // The Pinned band's top-level workspaces (a pinned group's members are not pinned: pinning rule 6).
+        let pinned = items.filter { $0[0] == "w" && $0[2] == "sec_pinned" && $0[4] == "-" }.sorted(by: byOrder).compactMap { key[$0[6]] }
         let section = "sec_m_\(capture.registryID)"
         var rows: [MacSidebarRow] = []
         for item in items.filter({ $0[2] == section && $0[4] == "-" }).sorted(by: byOrder) {

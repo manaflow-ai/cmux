@@ -1,11 +1,10 @@
 package import CmuxNextBrowser
-package import CmuxNextDaemonService
 package import Foundation
 
 /// Workbench operations needed to place a sign-in page beside its source pane.
 @MainActor
 package protocol ChatMachineSignInHost: AnyObject {
-    func signInDaemon(for chat: String) -> DaemonService?
+    func signInDaemon(for chat: String) -> (any RemoteLocalhostDaemon)?
     func signInLifetime(for chat: String, onMachine machine: String) -> @MainActor () -> Bool
     func signInProfile() -> (wire: String?, engine: BrowserProfileID)
     func placeSignInTab(_ make: @escaping @MainActor (_ adopt: @MainActor (any BrowserTab, String?) -> Bool) -> Bool) -> Bool
@@ -53,13 +52,13 @@ package final class ChatMachineSignInTab {
         }
     }
 
-    private func isAvailable(on daemon: DaemonService) -> Bool {
+    private func isAvailable(on daemon: any RemoteLocalhostDaemon) -> Bool {
         guard case .machine = localhost.route(daemon: daemon, workspace: nil, engine: .cef) else { return false }
         return chromiumAvailable()
     }
 
     /// Opens the approval page and gives Settings a return action when requested.
-    package func open(_ url: URL, daemon: DaemonService?, from host: any ChatMachineSignInHost,
+    package func open(_ url: URL, daemon: (any RemoteLocalhostDaemon)?, from host: any ChatMachineSignInHost,
                       callbackPort: UInt16, owner: String, checking current: @escaping @MainActor () -> Bool,
                       onOpened: (@MainActor (@escaping @MainActor () -> Void) -> Void)? = nil) async -> Bool {
         guard current(), daemon.map({ isAvailable(on: $0) }) ?? chromiumAvailable() else { return false }
@@ -100,7 +99,7 @@ package final class ChatMachineSignInTab {
         return true
     }
 
-    package func openSettings(_ url: URL, daemon: DaemonService?, from host: (any ChatMachineSignInHost)?,
+    package func openSettings(_ url: URL, daemon: (any RemoteLocalhostDaemon)?, from host: (any ChatMachineSignInHost)?,
                               callbackPort: UInt16?, owner: String, checking current: @escaping @MainActor () -> Bool,
                               onOpened: @escaping @MainActor (String, @escaping @MainActor () -> Void) -> Void) async -> Bool {
         guard let host, let callbackPort else { return false }
