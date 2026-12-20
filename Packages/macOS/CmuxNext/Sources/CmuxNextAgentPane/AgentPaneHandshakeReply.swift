@@ -13,7 +13,7 @@ enum AgentPaneHandshakeReply {
             model.sessionInfo.pageLoaded()
             model.setToastAvoidance(nil)
             model.hostGlass.pageLoaded()
-            model.setTabRowTools([])
+            model.setTabRowTools(nil)
         }
         model.setCheckpointAvailable(false)
         model.pageCommands = []

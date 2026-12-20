@@ -49,8 +49,46 @@ import Testing
 
     private func snapshot(_ owner: PaneNativeToolOwner) -> PaneToolbar.State {
         let model = owner.model
-        return PaneToolbar.State(nativeOwnerID: model.map(ObjectIdentifier.init), nativeItems: model?.tabRowTools ?? [],
+        return PaneToolbar.State(nativeOwnerID: model.map(ObjectIdentifier.init), nativeItems: model?.publishedTabRowTools,
                                  nativeEnabled: model?.tabRow.nativeToolsEnabled == true)
+    }
+
+    @Test func coldChatKeepsSharedIconsUntilItPublishesEvenAnEmptyList() {
+        let first = AgentPaneModel(host: NoHost()), second = AgentPaneModel(host: NoHost())
+        let owner = PaneNativeToolOwner(model: first)
+        let toolbar = PaneToolbar(registry: { nil })
+        let menu = PaneTabRowMenuItem(id: "fork", label: "Fork")
+        let tools = [
+            PaneTabRowTool(id: "summary", symbol: "view.list.short", label: "Summary", toggled: true),
+            PaneTabRowTool(id: "terminal", symbol: "terminal", label: "Terminal"),
+            PaneTabRowTool(id: "browser", symbol: "globe", label: "Browser", contextMenu: [menu]),
+            PaneTabRowTool(id: "chat-menu", symbol: "ellipsis", label: "More", menu: [menu], popup: true),
+        ]
+        func show(_ target: String, kind: PaneToolbar.Kind? = nil) {
+            var state = snapshot(owner)
+            state.target = target
+            state.kind = kind
+            state.nativeEnabled = true
+            toolbar.apply(state, owner: owner)
+        }
+        first.setTabRowTools(tools)
+        show("first")
+        let width = toolbar.view.tabRowWidth
+        owner.model = second
+        show("second")
+        #expect(toolbar.view.tabRowWidth == width)
+        #expect(toolbar.view.nativeItems.map(\.id) == tools.map(\.id))
+        #expect(toolbar.view.nativeButtons.allSatisfy { !$0.isEnabled })
+        #expect(toolbar.view.nativeItems.allSatisfy { !$0.toggled && !$0.popup && $0.menu.isEmpty && $0.contextMenu.isEmpty })
+        second.setTabRowTools([])
+        show("second")
+        #expect(toolbar.view.nativeButtons.isEmpty)
+        second.setTabRowTools(tools)
+        show("second")
+        #expect(toolbar.view.nativeButtons.allSatisfy { $0.isEnabled })
+        second.setTabRowTools(nil)
+        show("new", kind: .newTab)
+        #expect(toolbar.view.nativeButtons.isEmpty)
     }
 
     @Test func holdReleaseRebindsObservationAndIdenticalToolCallbacks() async throws {
@@ -110,12 +148,12 @@ import Testing
 
         second.model.setTabRowTools([])
         let changed = try await nextUpdate(updates, label: "incoming page tools")
-        #expect(changed.nativeItems.isEmpty, "observation must now subscribe to the incoming model")
+        #expect(changed.nativeItems == [], "observation must now subscribe to the incoming model")
         toolbar.apply(changed, owner: owner)
         #expect(toolbar.view.nativeButtons.isEmpty)
         pane.detachContent()
         let detached = try await nextUpdate(updates, label: "detached ownership")
-        #expect(detached.nativeOwnerID == nil && detached.nativeItems.isEmpty)
+        #expect(detached.nativeOwnerID == nil && detached.nativeItems == nil)
         toolbar.apply(detached, owner: owner)
         #expect(toolbar.view.nativeButtons.isEmpty)
 
