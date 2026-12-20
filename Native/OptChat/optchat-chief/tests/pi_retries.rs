@@ -692,3 +692,33 @@ fn refused_live_switch(unconfirmed: bool) {
     );
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
 }
+
+#[test]
+fn a_pi_warning_crash_before_the_brain_commits_cannot_recover_a_refused_live_final() {
+    use optchat_chief::brain::Input;
+    let mut h = ready("pi-acp", "pi-acp", vec![chunk("From unverified harness")]);
+    h.agents.hold(true);
+    h.say("user_local", "Report the result.");
+    h.step_to_prompts(1);
+    h.agents.inner.lock().unwrap().session_harness = Some("unknown-harness".into());
+    h.agents.hold(false);
+    h.agents.release();
+    loop {
+        match h
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap()
+        {
+            Input::TurnEnded { .. } => break,
+            next => h.brain.step(next),
+        }
+    }
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    let durable = h.chat.state(&format!("fold-pi-failure/{session}")).unwrap();
+    assert!(
+        durable.as_ref().is_some_and(
+            |text| !text.contains("From unverified harness") && text.starts_with("refused: ")
+        ),
+        "the refusal must survive purge: {durable:?}"
+    );
+}

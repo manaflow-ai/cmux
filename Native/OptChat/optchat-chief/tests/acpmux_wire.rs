@@ -222,6 +222,15 @@ fn serve_with_history(
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"journal failed"}}),
                             );
                         }
+                        "_acpmux/info" if unknown.contains(&"slow-catalog") => {
+                            send(reply(
+                                json!({"sessionId":"s-1","name":"x","harness":"pi","status":"idle"}),
+                            ));
+                        }
+                        "_acpmux/harnesses" if unknown.contains(&"slow-catalog") => {
+                            std::thread::sleep(Duration::from_secs(4));
+                            send(reply(common::catalog()));
+                        }
                         "_acpmux/info" if unknown.contains(&"broken-journal") => {
                             let status = if unknown.contains(&"waiting") {
                                 "waiting"
@@ -3739,5 +3748,47 @@ fn an_unconfirmed_live_owner_stop_preserves_the_only_draft_until_retirement() {
         texts.iter().filter(|s| s.as_str() == "Reading.").count(),
         1,
         "{texts:?}"
+    );
+}
+
+#[test]
+fn a_pi_warning_slow_catalog_does_not_block_the_brain_or_erase_the_staged_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with_history(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &["slow-catalog"],
+        Vec::new(),
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let key = "fold-pi-failure/s-1";
+    chat.put_state(&[(key.into(), Some("answer:only copy".to_owned()))])
+        .unwrap();
+    let orphan = turn::Orphan {
+        session: "s-1".into(),
+        after: 0,
+        owner_stopped: false,
+    };
+    let start = std::time::Instant::now();
+    let result = turn::adopt_orphan(&*port, &chat, &orphan, &|_| {});
+    assert!(
+        start.elapsed() < Duration::from_millis(2900),
+        "the brain waited {:?} for a catalog",
+        start.elapsed()
+    );
+    assert!(result.is_err());
+    assert_eq!(
+        chat.state(key).unwrap().as_deref(),
+        Some("answer:only copy")
+    );
+    let sent = serde_json::to_string(&*requests.lock().unwrap()).unwrap();
+    assert!(
+        sent.contains("_acpmux/harnesses") && !sent.contains("_acpmux/kill"),
+        "{sent}"
     );
 }

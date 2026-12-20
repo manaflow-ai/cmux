@@ -1958,6 +1958,7 @@ impl Brain {
             self.state.orphan_replies.insert(
                 orphan.session.clone(),
                 crate::state::AdoptedReply {
+                    final_posted: false,
                     warning_only: text == crate::acpmux::UNCONFIRMED,
                     turn_key: turn.key.clone(),
                     sent_progress: turn.sent_progress.clone(),

@@ -70,6 +70,12 @@ impl Brain {
                 {
                     return false;
                 }
+                if failed.final_posted {
+                    self.state
+                        .carry_answers
+                        .retain(|id| !failed.answers.contains(id));
+                    return false;
+                }
                 source = failed.turn_key;
                 progress = failed.sent_progress;
                 let mut answers = failed.answers;

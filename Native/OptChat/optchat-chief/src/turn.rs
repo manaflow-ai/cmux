@@ -1899,6 +1899,23 @@ pub fn run_with_drafts(
             }
         },
     };
+    // The folded answer can outlive the worker. Replace it before
+    // retirement, while the session can still prove the profile change.
+    // If storage is unavailable, leave that proof for adoption.
+    if let Some(refusal) = &moved
+        && fold.sealed_pi_result()
+        && let Err(e) =
+            chat.put_state(&[(crate::state::pi_failed_key(&session), Some(refusal.clone()))])
+    {
+        log(&format!(
+            "retaining session {session} after saving its refusal failed: {e}"
+        ));
+        orphan = Some(Orphan {
+            session: session.clone(),
+            after: durable.get(),
+            owner_stopped: interrupt.ends_session(),
+        });
+    }
     // finish() preserves an earlier turn_error. That diagnostic can be
     // retryable, but a missing receipt takes precedence over it.
     let error = if acknowledged_cancel && !unconfirmed {

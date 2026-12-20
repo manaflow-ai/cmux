@@ -112,6 +112,24 @@ impl Brain {
             };
             match daemon.op(&conversation, &key, &op) {
                 Ok(change) => {
+                    // An accepted answer and outstanding child work are
+                    // independent. Save this receipt before dropping the
+                    // outbox entry, even after progress closed the watchdog.
+                    if let Op::MessageSend { parts, .. } = &op
+                        && parts
+                            .iter()
+                            .any(|part| matches!(part, cmux_conversation::Part::Text { .. }))
+                        && self.state.conversation.as_deref() == Some(conversation.as_str())
+                        && let Some(reply) =
+                            self.state.orphan_replies.values_mut().find(|reply| {
+                                super::reply_ledger::same_delivery(&key, &reply.turn_key)
+                            })
+                        && !reply.warning_only
+                        && !super::pi_delivery::is_warning(&self.state.outbox[at], &reply.turn_key)
+                        && !reply.answers.iter().any(|id| reopened.contains(id))
+                    {
+                        reply.final_posted = true;
+                    }
                     self.reply_posted(&conversation, &key, &op, coverage.as_ref(), &reopened);
                     if key.starts_with("send-")
                         || key.starts_with("reply-")

@@ -1837,6 +1837,10 @@ pub struct AdoptedReply {
     /// A later sealed answer is still owed, even after acknowledgement.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub warning_only: bool,
+    /// Home acknowledged this turn's own final post. A child can
+    /// still keep its caller open without reopening this delivery.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub final_posted: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sent_progress: BTreeMap<String, u64>,
     pub answers: Vec<String>,

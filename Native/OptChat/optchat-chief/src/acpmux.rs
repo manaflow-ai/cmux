@@ -502,6 +502,10 @@ pub trait AgentPort: Send + Sync {
     fn recovery_session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
         self.session(id)
     }
+    /// Like recovery_session, this is called on the brain thread.
+    fn recovery_catalog(&self) -> Result<Value, String> {
+        self.harness_catalog()
+    }
     /// Stops the session's running turn (`session/cancel`; Claude Code gets an
     /// interrupt). The turn then ends with stop reason `cancelled`.
     fn cancel(&self, _session: &str) -> Result<(), String> {
@@ -2405,6 +2409,12 @@ impl AgentPort for Acpmux {
             .request("_acpmux/models", params)
             .map(ModelCatalog)
             .map_err(|e| format!("models: {e}"))
+    }
+
+    fn recovery_catalog(&self) -> Result<Value, String> {
+        self.client()?
+            .request_within("_acpmux/harnesses", json!({}), Duration::from_secs(1))
+            .map_err(|e| format!("harnesses: {e}"))
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {

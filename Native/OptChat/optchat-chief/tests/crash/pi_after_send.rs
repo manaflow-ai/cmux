@@ -178,7 +178,7 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         if route == "older_retraction" {
             state.awaiting.clear();
             state.open_answers.push("msg_1".into());
-        } else if route == "own_final" || route.starts_with("own_warning") {
+        } else if route.starts_with("own_final") || route.starts_with("own_warning") {
             let turn = &state.turn.as_ref().unwrap().key;
             let retry = route == "own_warning_retry_refused";
             let id = if retry {
@@ -186,7 +186,7 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
             } else {
                 turn.clone()
             };
-            let body = if route == "own_final" {
+            let body = if route.starts_with("own_final") {
                 "Published ticket 216"
             } else {
                 optchat_chief::acpmux::UNCONFIRMED
@@ -239,7 +239,14 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
                 .insert("msg_1".into(), 1);
             state.awaiting.clear();
         }
-        assert_eq!(!state.open_answers.is_empty(), route == "older_retraction");
+        if route.starts_with("own_final") {
+            // A still-running child keeps the CLI open even after Home accepted the text.
+            state.open_answers.push("msg_1".into());
+        }
+        assert_eq!(
+            !state.open_answers.is_empty(),
+            route == "older_retraction" || route.starts_with("own_final")
+        );
         file.save(&state).unwrap();
     }
     let mut h = restart(&home, default_script(), &["hello"]);
@@ -298,6 +305,7 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
             | "retracted"
             | "queued"
             | "unrelated"
+            | "own_final_flushed"
             | "own_warning_flushed"
             | "own_warning_flushed_deleted"
             | "own_warning_flushed_refusal"
@@ -321,6 +329,12 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         h.agents.inner.lock().unwrap().conditional_busy = true;
         h.agents.set_events("s1", events[..4].to_vec());
         h.connect();
+        if route == "own_final_flushed" {
+            let posts = h.owner.lock().unwrap().sends();
+            assert_eq!(posts.len(), 1);
+            assert_eq!(posts[0].1, "Published ticket 216");
+            assert!(h.brain.state().outbox.is_empty());
+        }
         if route.starts_with("own_warning_flushed") {
             // The orphan remains deliberately busy until the disconnect.
             // The owner has synchronously handled the send at connect.
@@ -458,4 +472,12 @@ fn a_pi_warning_does_not_release_a_saved_reply_from_a_refused_harness() {
             .contains("Published ticket 216")
     );
     assert!(h.brain.state().resumes.is_empty());
+}
+
+#[test]
+fn a_pi_live_final_pending_child_already_accepted_before_the_next_adoption_stays_sent() {
+    let h = pi_post_send(true, "own_final_flushed");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].1, "Published ticket 216");
 }
