@@ -286,7 +286,7 @@ struct InlineComposerPlaceMenus: View, Equatable {
                         let _ = MenuBuildProbe.built("inline.mac")
                         #endif
                         Picker("Mac", selection: Binding(get: { mac.id }, set: { actions.chooseMac($0) })) {
-                            ForEach(model.macs, id: \.id) { option in
+                            ForEach(model.macs, id: \.id) { option in // visible-only: a menu's rows (the team's Macs), drawn by the system menu
                                 Text(option.name).tag(option.id)
                             }
                         }
@@ -306,7 +306,7 @@ struct InlineComposerPlaceMenus: View, Equatable {
                         #endif
                         if !model.folders.isEmpty {
                             Picker("Folder", selection: Binding(get: { model.folder ?? "" }, set: { actions.chooseFolder($0) })) {
-                                ForEach(model.folders, id: \.self) { path in
+                                ForEach(model.folders, id: \.self) { path in // visible-only: a menu's rows (the Mac's recent folders), drawn by the system menu
                                     Text(WorkspaceComposeButton.folderName(path)).tag(path)
                                 }
                             }
