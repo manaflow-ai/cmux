@@ -79,16 +79,19 @@ pub async fn end_hosts(
 ) -> Vec<OwnedHost> {
     let mut under = under_live(&hosts);
     for h in &hosts {
-        signal_if_live(h, libc::SIGTERM);
+        signal_if_live(h, libc::SIGTERM, &[]);
     }
     let left = wait_all(clock, hosts, grace).await;
-    for p in under_live(&left) {
+    // A live host may have reaped its leader since the first snapshot.
+    // Only the last snapshot can witness the edge at escalation.
+    let latest = under_live(&left);
+    for h in &left {
+        signal_if_live(h, libc::SIGKILL, &latest);
+    }
+    for p in latest {
         if !under.contains(&p) {
             under.push(p);
         }
-    }
-    for h in &left {
-        signal_if_live(h, libc::SIGKILL);
     }
     let left = wait_all(clock, left, grace).await;
     super::tree::kill_still_running(&under);
@@ -108,17 +111,19 @@ pub async fn end_hosts(
 /// Signal the host (and, for SIGKILL, first its harness group, which a
 /// killed host can no longer end) only while its lock proves the pid.
 #[cfg(unix)]
-fn signal_if_live(h: &OwnedHost, signal: i32) {
+fn signal_if_live(h: &OwnedHost, signal: i32, latest: &[super::tree::Started]) {
     if h.liveness() != Liveness::Live {
         return;
     }
     let Ok(pid) = i32::try_from(h.host_pid) else { return };
     if signal == libc::SIGKILL
         && let Some((_, leader)) = cleanup_root(&h.dir, &h.session_id, &h.start_nonce, h.host_pid)
+        && leader.is_none_or(|pid| latest.iter().any(|p| p.pid == pid && p.ppid() == h.host_pid))
         && let Some(pg) =
             leader.or(h.harness_pid).and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 1)
     {
-        // SAFETY: the held lock proves the host that leads this group runs.
+        // SAFETY: this host still holds its lock. For a new direct
+        // Linux harness we also require the current host-to-leader edge.
         unsafe { libc::killpg(pg, libc::SIGKILL) };
     }
     // SAFETY: the held lock proves `pid` is this record's live host.

@@ -132,3 +132,27 @@ async fn a_pid_without_its_held_lock_is_never_signalled() {
     other.kill().unwrap();
     other.wait().unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_recycled_harness_group_is_never_signalled_on_escalation() {
+    use std::os::unix::process::CommandExt;
+    let dir = temp_dir("reused-pgid");
+    let lock = live_path(&dir, "s1", "00ff");
+    let mut host = fake_host(&lock, true);
+    let mut sibling = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+    // The old leader was reaped. Its pid now belongs to a sibling.
+    std::fs::write(&lock, [host.id().to_le_bytes(), sibling.id().to_le_bytes()].concat()).unwrap();
+    let owned = owned(&dir, "s1", &host);
+    let clock = ManualClock::new();
+    let mut ending = std::pin::pin!(end_hosts(&*clock, vec![owned], GRACE));
+    assert!(futures::poll!(&mut ending).is_pending());
+    clock.advance(GRACE);
+    let left = tokio::time::timeout(Duration::from_secs(10), ending).await.unwrap();
+    let alive = sibling.try_wait().unwrap().is_none();
+    let _ = sibling.kill();
+    sibling.wait().unwrap();
+    host.wait().unwrap();
+    assert!(left.is_empty());
+    assert!(alive, "sent SIGKILL to a recycled harness group");
+}

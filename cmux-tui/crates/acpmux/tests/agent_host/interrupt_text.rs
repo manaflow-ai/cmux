@@ -648,6 +648,24 @@ for line in sys.stdin:
             assert!(live.is_empty());
         }
         "wedged" | "unreadable" | "no-record" => {
+            // SAFETY: this test holds the launch record and live lock of its own host.
+            assert_eq!(unsafe { libc::kill(record.host_pid as i32, libc::SIGSTOP) }, 0);
+            // A file watcher can also initiate an ordinary shutdown.
+            // Prove the host is stopped before damaging its record.
+            tokio::time::timeout(Duration::from_secs(4), async {
+                let path = format!("/proc/{}/status", record.host_pid);
+                loop {
+                    let state = std::fs::read_to_string(&path).unwrap();
+                    if state.lines().any(|s| {
+                        s.starts_with("State:") && s.split_whitespace().nth(1) == Some("T")
+                    }) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
             if path == "no-record" {
                 std::fs::remove_file(agent_host::record_path(&hosts, "s-detach")).unwrap();
             }
@@ -663,8 +681,6 @@ for line in sys.stdin:
                 assert_eq!(bad[0].harness_pid, record.harness_pid);
                 assert!(bad[0].harness_pid.is_some());
             }
-            // SAFETY: this test holds the launch record and live lock of its own host.
-            assert_eq!(unsafe { libc::kill(record.host_pid as i32, libc::SIGSTOP) }, 0);
             let ended = tokio::task::spawn_blocking(move || {
                 agent_host::terminate_unadoptable(
                     &hosts,
