@@ -47,6 +47,8 @@ import UIKit
             try #require(count > 0, "the open composer never built its \(name) menu")
         }
         let mac = try #require(store.workspace(id: "ws-web")?.macID)
+        // The folder the task starts in is the one the chip showed when it opened.
+        let folder = creator.taskFolder(for: creator.taskDraft, on: mac)
         for tick in 1 ... 20 {
             creator.taskDraft.prompt += "x"
             var row = try #require(store.workspace(id: tick % 2 == 0 ? "ws-web" : "ws-ghostty"))
@@ -55,6 +57,8 @@ import UIKit
             settle(0.05)
         }
         settle()
+        #expect(creator.taskFolder(for: creator.taskDraft, on: mac) == folder,
+                "the task's folder moved with the Mac's activity while the composer was open")
         for (name, count) in counts() {
             #expect(count == before[name],
                     "\(name) was built \(count - before[name, default: 0]) more times over 20 letters typed and 20 publishes of agents at work")

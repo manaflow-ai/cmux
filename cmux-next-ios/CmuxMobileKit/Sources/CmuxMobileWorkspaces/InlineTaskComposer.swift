@@ -55,6 +55,8 @@ struct InlineTaskComposer: View {
     @State private var attachRefusal: String?
     /// What the menus do, kept for the composer's life (`InlineComposerMenus`).
     @State private var menuActions = InlineComposerMenuActions()
+    /// The default folder held while the composer is open (``holdDefaultFolder()``).
+    @State private var heldFolder: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -157,7 +159,8 @@ struct InlineTaskComposer: View {
         }
         // The Mac's agents, once the composer opens (each Mac its own; a switch reloads).
         .task(id: expanded ? mac?.id : nil) {
-            guard expanded, mac != nil else { return }
+            guard expanded, mac != nil else { releaseHeldFolder(); return }
+            holdDefaultFolder()
             await loadCatalog()
             // A Mac that couldn't answer is asked again by itself while the composer is open, with
             // the folder browser's jittered backoff; the chip says it can't load meanwhile.
@@ -524,6 +527,22 @@ struct InlineTaskComposer: View {
     }
 
     // MARK: Actions
+
+    /// With no folder picked, a task starts in the Mac's most recent project folder, an order its
+    /// agents at work change several times a second: open, the composer holds the one its chip
+    /// shows, so the chip never flips under the finger and the task starts where it said. Closed,
+    /// a default nobody picked is let go, and the next opening takes the newest.
+    private func holdDefaultFolder() {
+        guard let mac, creator.taskDraft.directory == nil,
+              let folder = creator.taskFolder(for: creator.taskDraft, on: mac.id) else { return }
+        creator.taskDraft.directory = folder
+        heldFolder = folder
+    }
+
+    private func releaseHeldFolder() {
+        if let held = heldFolder, creator.taskDraft.directory == held { creator.taskDraft.directory = nil }
+        heldFolder = nil
+    }
 
     /// `quietly`: a retry after a failure, which keeps the failure on the chip until it answers.
     private func loadCatalog(quietly: Bool = false) async {
