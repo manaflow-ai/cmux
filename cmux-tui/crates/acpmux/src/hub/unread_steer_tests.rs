@@ -544,3 +544,30 @@ async fn a_recovery_omitted_by_a_concurrent_order_joins_its_visible_sibling() {
     assert_eq!(ids, ["q", "a", "b"]);
     hub.shutdown_all().await;
 }
+
+#[tokio::test]
+async fn a_public_steers_late_answer_cannot_settle_a_new_message_with_the_same_id() {
+    for private in [false, true] {
+        let (hub, session) = hub_with_a_steer();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let watcher = hub.unread_steer_runs_next(&session, Some("p-1".into()), rx, true, None);
+        hub.append(&session, "mux", "steer_read", json!({"promptId":"p-1","turnId":"t-1"}));
+        let mut next = json!({"text":"different command","steer":true,"client":"acpmux","promptId":"p-1",
+         "turnId":"t-2","control":"local","trustGate":false});
+        if private {
+            next["hiddenContext"] = json!(true);
+        }
+        hub.append(&session, "mux", "user_message", next);
+        tx.send(Ok(json!({"outcome":"promptRequired"}))).unwrap();
+        let _ = watcher.await;
+        let rows = hub.events(&session.id, 0, 100).unwrap();
+        assert!(
+            !rows.iter().any(|e| matches!(
+                e.kind.as_str(),
+                "queued" | "prompt_refused" | "steer_withdrawn"
+            )),
+            "private={private}: {rows:?}"
+        );
+        hub.shutdown_all().await;
+    }
+}

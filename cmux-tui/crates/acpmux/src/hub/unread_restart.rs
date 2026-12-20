@@ -5,6 +5,12 @@
 use super::*;
 use std::collections::HashMap;
 
+struct Receipts {
+    accepted: HashMap<String, (u64, bool)>,
+    refused: HashMap<String, u64>,
+    unconfirmed: HashMap<String, u64>,
+}
+
 impl Hub {
     /// On restore only a hidden input that reached this turn makes the
     /// whole turn eligible for a complete resend. A refused correction
@@ -19,14 +25,19 @@ impl Hub {
             return Some(true);
         }
         let mut hidden: std::collections::HashSet<_> = hidden.into_iter().collect();
-        self.scan_for_rebuild_after(session, start, &["prompt_refused"], &mut |event| {
-            if event.dir == "mux"
-                && let Some(seq) = event.msg.get("steerSeq").and_then(Value::as_u64)
-            {
-                hidden.remove(&seq);
-            }
-            !hidden.is_empty()
-        })
+        self.scan_for_rebuild_after(
+            session,
+            start,
+            &["prompt_refused", "steer_withdrawn"],
+            &mut |event| {
+                if event.dir == "mux"
+                    && let Some(seq) = event.msg.get("steerSeq").and_then(Value::as_u64)
+                {
+                    hidden.remove(&seq);
+                }
+                !hidden.is_empty()
+            },
+        )
         .ok()?;
         Some(!hidden.is_empty())
     }
@@ -42,6 +53,43 @@ impl Hub {
         after: u64,
         recover: bool,
     ) -> bool {
+        let Some(Receipts { accepted, refused, unconfirmed }) = self.steer_receipts(session, after)
+        else {
+            return false;
+        };
+        if !recover {
+            return accepted.is_empty();
+        }
+        let mut corrections: Vec<_> = refused
+            .into_iter()
+            .map(|(id, seq)| (id, seq, true))
+            .chain(unconfirmed.into_iter().map(|(id, seq)| (id, seq, false)))
+            .collect();
+        corrections.sort_unstable_by_key(|(_, seq, _)| *seq);
+        for (prompt, seq, confirmed) in corrections {
+            let decision = self.store_unread_steer(
+                session,
+                &prompt,
+                None,
+                Some(if confirmed { Receipt::Refused(seq) } else { Receipt::Unconfirmed(seq) }),
+                |steer, id| self.queued_copy_of(session, steer, id),
+            );
+            if decision.is_none() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Duplicate suppression and promptOutcome consult the very same
+    /// wire receipts as restart. A parent can end while a private steer
+    /// still has a host request outstanding.
+    pub(in crate::hub) fn waiting_for_steer(&self, session: &Session, id: &str, seq: u64) -> bool {
+        crate::qos::off_worker(|| self.steer_receipts(session, seq.saturating_sub(1)))
+            .is_none_or(|seen| seen.accepted.get(id).is_some_and(|(s, _)| *s == seq))
+    }
+
+    fn steer_receipts(&self, session: &Session, after: u64) -> Option<Receipts> {
         const PROMPT: &str = crate::rpc::method::SESSION_PROMPT;
         const STEERING: &str = crate::protocol::SESSION_STEERING;
         const KINDS: &[&str] = &[
@@ -137,29 +185,8 @@ impl Hub {
             true
         });
         if result.is_err() || self.shutting_down() {
-            return false;
+            return None;
         }
-        if !recover {
-            return accepted.is_empty();
-        }
-        let mut corrections: Vec<_> = refused
-            .into_iter()
-            .map(|(id, seq)| (id, seq, true))
-            .chain(unconfirmed.into_iter().map(|(id, seq)| (id, seq, false)))
-            .collect();
-        corrections.sort_unstable_by_key(|(_, seq, _)| *seq);
-        for (prompt, seq, confirmed) in corrections {
-            let decision = self.store_unread_steer(
-                session,
-                &prompt,
-                None,
-                Some((seq, confirmed)),
-                |steer, id| self.queued_copy_of(session, steer, id),
-            );
-            if decision.is_none() {
-                return false;
-            }
-        }
-        true
+        Some(Receipts { accepted, refused, unconfirmed })
     }
 }

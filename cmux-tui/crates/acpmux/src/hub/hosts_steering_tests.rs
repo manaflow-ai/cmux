@@ -599,3 +599,117 @@ async fn a_late_private_delivery_receipt_owns_only_its_original_input() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_parent_completion_cannot_prove_a_pending_private_correction_was_delivered() {
+    let log = private_log("pending");
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let work = hub.recovery_work(&session, "inc", log.host_seq);
+    let (seq, read) = work.private_steers["private"];
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let watch =
+        hub.unread_steer_runs_next(&session, Some("private".into()), rx, true, Some((seq, read)));
+    let before = hub.logged_prompt(&session, "private").unwrap().unwrap();
+    let mut wait = Box::pin(hub.prompt_outcome(&session, "private"));
+    let early = tokio::time::timeout(std::time::Duration::from_millis(90), &mut wait).await;
+    tx.send(Ok(json!({"outcome":"unknown"}))).unwrap();
+    let _ = watch.await;
+    let outcome = match early {
+        Ok(value) => value,
+        Err(_) => tokio::time::timeout(std::time::Duration::from_secs(3), wait).await.unwrap(),
+    };
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_ne!(before["_meta"]["acpmux"]["status"], "completed", "{before:?}");
+    let err = outcome.expect_err("the late failure settles the prompt");
+    assert_eq!(err.data.unwrap()["errorCode"], "correction_unconfirmed");
+}
+
+#[tokio::test]
+async fn a_private_steer_reusing_a_finished_direct_id_waits_for_its_own_outcome() {
+    let mut log = Log { records: Vec::new(), host_seq: 0 };
+    log.push("mux", "host_started", json!({"incarnation":"inc"}), false);
+    log.push(
+        "mux",
+        "user_message",
+        json!({"promptId":"private","turnId":"t0","client":"acpmux","text":"old"}),
+        false,
+    );
+    log.push(
+        "mux",
+        "turn_started",
+        json!({"turnId":"t0","promptId":"private","client":"acpmux","prompt":"old"}),
+        false,
+    );
+    log.end_turn(0);
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    hub.append(&session,"mux","user_message",json!({"promptId":"private","turnId":"second","steer":true,"hiddenContext":true,"client":"acpmux","text":"new"}));
+    hub.append(&session, "mux", "turn_result", json!({"turnId":"second","status":"completed"}));
+    let read = hub.logged_prompt(&session, "private").unwrap().unwrap();
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(read["_meta"]["acpmux"]["turnId"], "second", "{read:?}");
+    assert_ne!(read["_meta"]["acpmux"]["status"], "completed", "{read:?}");
+}
+
+#[tokio::test]
+async fn a_withdrawn_private_correction_is_absent_from_rehydration() {
+    let (hub, root) = hub_with(1, &private_log("ack")).await;
+    let session = hub.resolve("chat0").unwrap();
+    let seq = hub
+        .append(
+            &session,
+            "mux",
+            "user_message",
+            json!({"steer":true,"steerOnly":true,
+        "client":"acpmux","promptId":"private-next","turnId":"next",
+        "hiddenContext":true,"text":"redacted-fragment-88gg"}),
+        )
+        .seq;
+    hub.unconfirmed_steer(&session, "private-next", seq);
+    let withdrawn = hub.logged_prompt(&session, "private-next").unwrap().unwrap();
+    assert_eq!(withdrawn["_meta"]["acpmux"]["status"], "withdrawn", "{withdrawn:?}");
+    let transcript = hub.transcript(&session, 50000, "another").unwrap_or_default();
+    let kept = hub.kept_hidden_input(&session, seq - 1, vec![seq]);
+    let log = hub.events(&session.id, 0, 1000).unwrap();
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(log.iter().any(|r| r.kind == "steer_withdrawn" && r.msg["promptId"] == "private-next"));
+    assert!(!transcript.contains("redacted-fragment-88gg"), "{transcript:?}");
+    assert_eq!(kept, Some(false));
+}
+
+#[tokio::test]
+async fn a_second_replay_can_close_orphaned_receipts_but_never_forge_an_acknowledgement() {
+    for stage in ["missing", "ack", "bad", "pending", "opencode"] {
+        let log = private_log(stage);
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        // An incomplete scan must neither authorize retirement nor
+        // write a refusal before a later read can supply the ack.
+        let mut work = hub.recovery_work(&session, "inc", log.host_seq);
+        work.receipts_unproven = true;
+        assert!(!work.settle_private_steers(&hub, &session));
+        assert!(!work.can_end_replayed_host());
+        for _ in 0..2 {
+            let idle = hub.check_drained_replay(&session, "inc".into()).await;
+            assert_eq!(idle, stage != "pending", "{stage}");
+        }
+        let rows = hub.events(&session.id, 0, 10000).unwrap();
+        let refused = rows.iter().filter(|r| r.kind == "prompt_refused").collect::<Vec<_>>();
+        assert!(!rows.iter().any(|r| r.kind == "queued"));
+        assert_eq!(
+            refused.len(),
+            usize::from(matches!(stage, "missing" | "bad" | "opencode")),
+            "{stage}"
+        );
+        for r in refused {
+            assert_eq!(r.msg["rerunOnResend"], false);
+            assert_eq!(r.msg["errorCode"], "correction_unconfirmed");
+        }
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

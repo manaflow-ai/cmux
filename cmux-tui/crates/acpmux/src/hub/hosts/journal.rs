@@ -214,16 +214,7 @@ impl Hub {
         {
             return false;
         }
-        let incarnation = record.incarnation;
-        let idle = self
-            .read_whole_log(session, move |hub, s| {
-                hub.catch_up(s);
-                hub.fold_open_work(s, &incarnation, Fold::Resume { settled: None })
-                    .0
-                    .can_end_replayed_host()
-            })
-            .await
-            .unwrap_or(false);
+        let idle = self.check_drained_replay(session, record.incarnation).await;
         if idle {
             child.mark_recovery_replay_complete();
         }

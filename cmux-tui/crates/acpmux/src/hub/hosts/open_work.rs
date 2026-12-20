@@ -304,17 +304,20 @@ impl OpenWork {
     /// Called only with a complete replay. Pending requests still have
     /// live receivers, but a missing tap or ambiguous response has no
     /// one to notify the sender. Never retry an incomplete message.
-    pub(super) fn settle_private_steers(&self, hub: &Hub, session: &Arc<Session>) {
-        if self.private_steers.is_empty() {
-            return;
+    pub(super) fn settle_private_steers(&self, hub: &Hub, session: &Arc<Session>) -> bool {
+        if self.receipts_unproven || self.private_steers.is_empty() {
+            return false;
         }
+        let mut attempted = false;
         let pending: std::collections::HashSet<_> =
             self.late_steers.values().map(|v| v.1.as_str()).collect();
         for (prompt, &(seq, _)) in &self.private_steers {
             if !pending.contains(prompt.as_str()) {
                 hub.unconfirmed_steer(session, prompt, seq);
+                attempted = true;
             }
         }
+        attempted
     }
 }
 

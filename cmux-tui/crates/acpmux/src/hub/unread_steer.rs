@@ -19,6 +19,28 @@
 use super::*;
 use crate::store::EventRecord;
 
+/// Host request IDs and client prompt IDs can both be reused. A
+/// delayed refusal can only apply to a correction already present
+/// when that request was recovered. Hidden inputs require an exact
+/// receipt even if the host has the same public prompt ID.
+#[derive(Clone, Copy)]
+enum Receipt {
+    PublicThrough(u64),
+    Refused(u64),
+    Unconfirmed(u64),
+}
+
+impl Receipt {
+    fn matches(self, event: &EventRecord) -> bool {
+        match self {
+            Self::PublicThrough(through) => {
+                event.seq <= through && event.msg.get("hiddenContext").is_none()
+            }
+            Self::Refused(seq) | Self::Unconfirmed(seq) => event.seq == seq,
+        }
+    }
+}
+
 /// The records that say what became of a steer since its `user_message`.
 const STEER_KINDS: &[&str] = &[
     "user_message",
@@ -54,6 +76,10 @@ impl Hub {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let (hub, session) = (self.clone(), session.clone());
         let cancels = session.cancels.load(std::sync::atomic::Ordering::SeqCst);
+        let receipt = private.map_or_else(
+            || Receipt::PublicThrough(session.seq.load(std::sync::atomic::Ordering::SeqCst)),
+            |(seq, _)| Receipt::Refused(seq),
+        );
         // Cancelled with the hub (a shutdown, an update): `tx` drops, as a dropped answer drops
         // it, and the answer that comes later is in the host's log for the next daemon
         // (`steer_answered_unread`).
@@ -77,7 +103,7 @@ impl Hub {
             if let Some(prompt_id) = &prompt_id
                 && matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
             {
-                hub.requeue_unread_steer(&session, prompt_id, Some(cancels), private.map(|p|p.0), |e, id| {
+                hub.requeue_unread_steer(&session, prompt_id, Some(cancels), Some(receipt), |e, id| {
                     hub.queued_copy_of(&session, e, id)
                 });
             } else if !confirmed {
@@ -112,7 +138,11 @@ impl Hub {
     ) {
         let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty()) else { return };
         if refused(logged, codex) {
-            self.requeue_unread_steer(session, prompt_id, None, seq, |e, id| {
+            let receipt = seq.map_or_else(
+                || Receipt::PublicThrough(session.seq.load(std::sync::atomic::Ordering::SeqCst)),
+                Receipt::Refused,
+            );
+            self.requeue_unread_steer(session, prompt_id, None, Some(receipt), |e, id| {
                 self.queued_copy_of(session, e, id)
             });
         }
@@ -122,7 +152,13 @@ impl Hub {
     /// turn a partial input into a new command. Leave an explicit
     /// receipt unless another outcome already settled this sequence.
     pub(super) fn unconfirmed_steer(&self, session: &Arc<Session>, prompt: &str, seq: u64) {
-        let _ = self.store_unread_steer(session, prompt, None, Some((seq, false)), |_, _| Ok(None));
+        let _ = self.store_unread_steer(
+            session,
+            prompt,
+            None,
+            Some(Receipt::Unconfirmed(seq)),
+            |_, _| Ok(None),
+        );
     }
 
     fn steer_scan_boundary(&self, session: &Session) -> u64 {
@@ -138,12 +174,10 @@ impl Hub {
         session: &Arc<Session>,
         prompt_id: &str,
         cancels: Option<u64>,
-        seq: Option<u64>,
+        expected: Option<Receipt>,
         rebuild: impl FnOnce(&EventRecord, &str) -> Result<Option<Value>, crate::rpc::RpcError>,
     ) {
-        if self.store_unread_steer(session, prompt_id, cancels, seq.map(|seq| (seq, true)), rebuild)
-            == Some(true)
-        {
+        if self.store_unread_steer(session, prompt_id, cancels, expected, rebuild) == Some(true) {
             self.restore_queue_only(session, Some(prompt_id));
             if !self.hold_in_protected_folder(session) {
                 self.start_restored(session);
@@ -160,7 +194,7 @@ impl Hub {
         session: &Arc<Session>,
         prompt_id: &str,
         cancels: Option<u64>,
-        expected: Option<(u64, bool)>,
+        expected: Option<Receipt>,
         rebuild: impl FnOnce(&EventRecord, &str) -> Result<Option<Value>, crate::rpc::RpcError>,
     ) -> Option<bool> {
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
@@ -220,7 +254,7 @@ impl Hub {
         });
         scanned.ok()?;
         let Some(steer) = steer else { return Some(false) };
-        if expected.is_some_and(|(seq, _)| seq != steer.seq) {
+        if expected.is_some_and(|receipt| !receipt.matches(&steer)) {
             return Some(false);
         }
         let provenance = crate::prompt_provenance::recorded(&steer.msg);
@@ -234,12 +268,12 @@ impl Hub {
                     session,
                     "mux",
                     "steer_withdrawn",
-                    json!({"promptId":prompt_id, "turnId":steer.msg.get("turnId")}),
+                    json!({"promptId":prompt_id, "turnId":steer.msg.get("turnId"),"steerSeq":steer.seq}),
                 )
                 .then_some(false);
         }
         let turn_id = uuid::Uuid::now_v7().to_string();
-        let unconfirmed = matches!(expected, Some((_, false)));
+        let unconfirmed = matches!(expected, Some(Receipt::Unconfirmed(_)));
         let mut queued = if unconfirmed { None } else { rebuild(&steer, &turn_id).ok()? };
         if let Some(copy) = &mut queued {
             if let Some(name) = declared.filter(|_| agent) {
@@ -302,7 +336,7 @@ impl Hub {
                     session,
                     "mux",
                     "steer_withdrawn",
-                    json!({"promptId":prompt_id, "turnId":steer.msg.get("turnId")}),
+                    json!({"promptId":prompt_id, "turnId":steer.msg.get("turnId"),"steerSeq":steer.seq}),
                     None,
                     None,
                     false,

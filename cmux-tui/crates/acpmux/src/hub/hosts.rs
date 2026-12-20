@@ -841,7 +841,9 @@ impl Hub {
             Self::hold_unwritten(session, hold, &record, told, &work);
         }
         let intact = adopted.acked_h <= resume_after && !work.receipts_unproven;
-        if replayed && intact {
+        // A filtered host event can leave a sequence gap. It bars
+        // retirement, but an unconfirmed receipt grants no retry.
+        if replayed {
             work.settle_private_steers(self, session);
         }
         let recovery_complete = claude_recovery && replayed && intact;
@@ -898,6 +900,7 @@ impl Hub {
         mut work: OpenWork,
     ) {
         Self::recover_floor(session, &work);
+        let mut unclaimed = std::mem::take(&mut work.late_steers);
         session.compacting.store(work.compacting, Ordering::SeqCst);
         self.recover_processes(session, work.processes.take());
         // A carried turn the restart cut before its prompt went out (or before it started):
@@ -1051,6 +1054,7 @@ impl Hub {
                     // queue, as the daemon that wrote it would have run it (`unread_steer.rs`).
                     let mut steer_answers = Vec::new();
                     for (id, logged) in &work.steers {
+                        unclaimed.remove(&id.to_string());
                         let prompt = work.steer_prompts.get(&id.to_string()).cloned();
                         let codex = work.extension_steers.contains(&id.to_string());
                         let receipt =
@@ -1201,12 +1205,9 @@ impl Hub {
                 }
             }
         }
-        // The current turn already registered its own receivers above.
-        // A closed turn's late refusal still owns a distinct queued input.
-        for (key, open_work::LateSteer(id, prompt, logged, native)) in work.late_steers {
-            if work.steer_prompts.contains_key(&key) {
-                continue;
-            }
+        // A closed turn and a carried turn whose main prompt had not
+        // yet gone out both skip the ordinary receiver loop above.
+        for open_work::LateSteer(id, prompt, logged, native) in unclaimed.into_values() {
             let receipt = work.private_steers.get(&prompt).copied();
             if let Some(logged) = logged {
                 self.recovered_answer(

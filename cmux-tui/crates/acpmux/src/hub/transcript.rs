@@ -23,16 +23,21 @@ impl Hub {
         after: u64,
     ) -> anyhow::Result<std::collections::HashSet<u64>> {
         let mut skipped = std::collections::HashSet::new();
-        self.store.scan_kinds_after_strict(id, after, &["prompt_refused"], &mut |event| {
-            if event.dir == "mux"
-                && let Some(seq) = event.msg.get("steerSeq").and_then(Value::as_u64)
-                && seq > after
-                && seq < event.seq
-            {
-                skipped.insert(seq);
-            }
-            true
-        })?;
+        self.store.scan_kinds_after_strict(
+            id,
+            after,
+            &["prompt_refused", "steer_withdrawn"],
+            &mut |event| {
+                if event.dir == "mux"
+                    && let Some(seq) = event.msg.get("steerSeq").and_then(Value::as_u64)
+                    && seq > after
+                    && seq < event.seq
+                {
+                    skipped.insert(seq);
+                }
+                true
+            },
+        )?;
         Ok(skipped)
     }
 

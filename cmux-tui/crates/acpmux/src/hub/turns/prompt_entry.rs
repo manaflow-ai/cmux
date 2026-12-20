@@ -254,6 +254,14 @@ impl Hub {
                 f(duplicate(value));
             }
             let mut ledger = session.prompts.lock().unwrap();
+            // A duplicate while a late receipt is outstanding is a
+            // snapshot, not a final answer to cache for later resends.
+            if logged
+                .as_ref()
+                .is_ok_and(|v| v.pointer("/_meta/acpmux/awaitingSteer") == Some(&Value::Bool(true)))
+            {
+                ledger.retain(|(id, _)| *id != prompt_id);
+            }
             outcome.send_replace(Some(logged.clone()));
             release_acceptance(session, &prompt_id, &outcome);
             prompt_ledger::prune(&mut ledger);
