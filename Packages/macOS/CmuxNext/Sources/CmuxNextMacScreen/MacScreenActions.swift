@@ -1,6 +1,6 @@
 public import CmuxNextActions
 import CmuxNextAgentActivity
-import CmuxNextDaemonService
+import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextDevices
 public import CmuxNextPalette
@@ -14,6 +14,7 @@ public struct MacScreenActions {
     let providerKey: (String, String?) -> String?
     let open: (() throws -> MacScreenRecord, ActionInvocation, Bool) throws -> Void
     let refusal: (any Error) -> Void
+    let describeError: (any Error) -> String
     let listedDevices: @MainActor () async -> [MacScreenListedDevice]
     let worker: MacScreenWorkerSession
     let startedBy: (ActionInvocation) -> String?
@@ -31,13 +32,14 @@ public struct MacScreenActions {
                 open: @escaping (() throws -> MacScreenRecord, ActionInvocation, Bool) throws -> Void,
                 refusal: @escaping (any Error) -> Void,
                 listedDevices: @escaping @MainActor () async -> [MacScreenListedDevice],
-                worker: MacScreenWorkerSession = .none,
-                startedBy: ((ActionInvocation) -> String?)? = nil) {
+                worker: MacScreenWorkerSession = .none, startedBy: ((ActionInvocation) -> String?)? = nil,
+                describeError: @escaping (any Error) -> String = { String(describing: $0) }) {
         self.pages = pages
         self.selectedTab = selectedTab
         self.providerKey = providerKey
         self.open = open
         self.refusal = refusal
+        self.describeError = describeError
         self.listedDevices = listedDevices
         self.worker = worker
         self.startedBy = startedBy ?? Self.agentName
@@ -49,9 +51,9 @@ public struct MacScreenActions {
                 providerKey: @escaping (String, String?) -> String?,
                 open: @escaping (() throws -> MacScreenRecord, ActionInvocation, Bool) throws -> Void,
                 refusal: @escaping (any Error) -> Void, worker: MacScreenWorkerSession = .none,
-                startedBy: ((ActionInvocation) -> String?)? = nil) {
+                startedBy: ((ActionInvocation) -> String?)? = nil, describeError: @escaping (any Error) -> String = { String(describing: $0) }) {
         self.init(pages: pages, selectedTab: selectedTab, providerKey: providerKey, open: open, refusal: refusal,
-                  listedDevices: Self.noListedDevices, worker: worker, startedBy: startedBy)
+                  listedDevices: Self.noListedDevices, worker: worker, startedBy: startedBy, describeError: describeError)
     }
 
     private static func noListedDevices() async -> [MacScreenListedDevice] { [] }
@@ -128,7 +130,7 @@ public struct MacScreenActions {
             refusal(error)
             return .done
         }
-        let message = failure?.message ?? RefusalStrings.describe(error)
+        let message = failure?.message ?? describeError(error)
         guard let name = Self.unlistedName(invocation, devices: pages.viewableDevices) else {
             return .refused(message, quiet: failure?.isQuiet == true)
         }

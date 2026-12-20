@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextAgentPane
 public import CmuxNextDaemon
 import CmuxNextPages
 public import CmuxNextSettings
@@ -76,7 +75,7 @@ public final class WebUpdates {
     /// bundled web even while the settings observer is still starting.
     /// `cli`: the app's bundled `cmux`, which reads the switch file of web pieces
     /// (WebUpdates+Pieces.swift); without it no piece is switched out.
-    public func prepare(_ settings: UpdatesSettings, bundle: Bundle = .main, cli: BundledExecutable? = nil) {
+    public func prepare(_ settings: UpdatesSettings, bundle: Bundle = .main, cli: BundledExecutable? = nil, agentPaneRoot: URL? = nil) {
         if let cli {
             bundledCLI = cli
             piecesCLI = { words in
@@ -85,15 +84,15 @@ public final class WebUpdates {
                 return ran.stdout
             }
         }
-        start(bundle: bundle, settings: settings)
+        start(bundle: bundle, settings: settings, agentPaneRoot: agentPaneRoot)
     }
 
     /// Names where each bundled web folder outside the pages folder sits inside an update
     /// (``WebUpdateTree/outputs``), so its requests read the active update: the agent pane, Agent
     /// Activity (the root the app registered for its page id at launch, before this runs) and the
     /// viewers (`appResources`: the app's resources folder).
-    static func registerBundledFolders(_ overlay: WebBundleOverlay, appResources: URL?) {
-        if let agentPane = AgentPaneView.bundledPage?.deletingLastPathComponent() {
+    static func registerBundledFolders(_ overlay: WebBundleOverlay, appResources: URL?, agentPaneRoot: URL? = nil) {
+        if let agentPane = agentPaneRoot {
             overlay.register(bundled: agentPane, output: WebUpdateTree.agentPaneOutput)
         }
         if let activity = PageID.bundledRoot(for: "cmux.agent-activity") {
@@ -106,7 +105,7 @@ public final class WebUpdates {
 
     /// Starts once. Before the first page loads, pages wait for the kept update's check; after,
     /// the kept update waits for a safe point.
-    private func start(bundle: Bundle, settings: UpdatesSettings? = nil) {
+    private func start(bundle: Bundle, settings: UpdatesSettings? = nil, agentPaneRoot: URL? = nil) {
         guard !started else { return }
         started = true
         guard Self.isAvailable(bundle),
@@ -115,7 +114,7 @@ public final class WebUpdates {
               let store = WebUpdateStore.standard(bundleIdentifier: bundle.bundleIdentifier)
         else { return }
         let overlay = WebBundleOverlay.shared
-        Self.registerBundledFolders(overlay, appResources: bundle.resourceURL)
+        Self.registerBundledFolders(overlay, appResources: bundle.resourceURL, agentPaneRoot: agentPaneRoot)
         let updater = WebUpdater(store: store, app: app)
         updater.onReady = { [weak self] tree, pointer in
             self?.handedOver = true

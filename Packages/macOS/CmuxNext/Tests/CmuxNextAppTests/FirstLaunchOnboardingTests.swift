@@ -588,9 +588,9 @@ struct FirstLaunchOnboardingTests {
     }
 }
 
-@MainActor
-private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
-    let daemon = DaemonService()
+@MainActor private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
+    let daemon: any DaemonServiceEndpoint = DaemonService()
+    func runInWorkspaceLane(windowID: String?, _ body: @escaping @MainActor () async -> Void) async { await body() }
     var settings: SettingsController? { nil }
     var workspaces: [ImmersiveWorkspaceSummary] = []
     var currentWorkspaceID: String?

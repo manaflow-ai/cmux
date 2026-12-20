@@ -1,7 +1,6 @@
 public import AppKit
 public import CmuxNextBrowser
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 public import CmuxNextSettings
 
 /// Lightweight value snapshot of a daemon workspace for onboarding orchestration.
@@ -41,7 +40,7 @@ public struct ImmersiveBrowserLoadState: Sendable {
 /// orchestration lives in `CmuxNextOnboarding` without pulling app-target types into the package.
 @MainActor
 public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImportCapable, ImmersiveDemoWorkspaceAdapter {
-    var daemon: DaemonService { get }
+    var daemon: any DaemonServiceEndpoint { get }
     var settings: SettingsController? { get }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry?
     func localBrowserTabIDs() -> [String]
@@ -52,6 +51,7 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImport
     func ensureAgentChatView(forTabID tabID: String)
     func mountedPaneIDs() -> [String]
     func beginInstantCloseWorkspaces(_ ids: [String])
+    func runInWorkspaceLane(windowID: String?, _ body: @escaping @MainActor () async -> Void) async
     func reconcileWindowMembership()
 
     func realAppWindow() -> NSWindow?; func ensureOnboardingWindow() async -> NSWindow?
@@ -471,8 +471,8 @@ public extension ImmersiveOnboardingAppAdapter {
         guard daemon.connection != nil else { return }
         let unique = Array(Set(ids))
         guard !unique.isEmpty else { return }
-        let work = WorkspaceLanes.shared.run(in: onboardingWindowID) {
-            guard let conn = self.daemon.connection else { return nil }
+        await runInWorkspaceLane(windowID: onboardingWindowID) {
+            guard let conn = self.daemon.connection else { return }
             let targets: [(id: String, key: WorkspaceKey)] = unique.compactMap { id in
                 if let key = self.daemon.store.workspace(id: id)?.key {
                     return (id, key)
@@ -482,7 +482,7 @@ public extension ImmersiveOnboardingAppAdapter {
                 }
                 return nil
             }
-            guard !targets.isEmpty else { return nil }
+            guard !targets.isEmpty else { return }
             self.beginInstantCloseWorkspaces(targets.map(\.id))
             await withTaskGroup(of: Void.self) { group in
                 for target in targets {
@@ -494,9 +494,7 @@ public extension ImmersiveOnboardingAppAdapter {
                 await OnboardingClock.pause(milliseconds: 20, reason: "wait-close-ws")
             }
             self.reconcileWindowMembership()
-            return nil
         }
-        _ = await work.value
     }
 
     func bottomRightTerminalTargetPaneID(inWorkspace workspaceID: String) -> String? {
