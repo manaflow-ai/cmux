@@ -15,7 +15,7 @@ pub const SYSTEM_DIRS: &[&str] = &[
     "/run", "/mnt", "/media", "/sys", "/nix", "/snap",
 ];
 
-/// `bwrap` around one program, the pod's whole view of its host: the [`SYSTEM_DIRS`], the
+/// `bwrap` around one program, the pod's whole view of its host: the `SYSTEM_DIRS`, the
 /// host's `binds` and the program read-only, its own pid and IPC namespaces, a private `/tmp`,
 /// and its own root.
 pub fn bwrap_argv(

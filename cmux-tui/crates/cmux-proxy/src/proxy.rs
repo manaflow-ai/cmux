@@ -129,7 +129,6 @@ impl fmt::Debug for Credentials {
 }
 
 /// `host:port`, with brackets around an IPv6 host.
-#[cfg(any(test, feature = "net"))]
 pub(crate) fn authority(host: &str, port: u16) -> String {
     if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
 }
