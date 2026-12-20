@@ -590,7 +590,7 @@ struct FirstLaunchOnboardingTests {
 
 @MainActor
 private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
-    let daemon = DaemonService()
+    let daemon: any DaemonServiceEndpoint = DaemonService()
     var settings: SettingsController? { nil }
     var workspaces: [ImmersiveWorkspaceSummary] = []
     var currentWorkspaceID: String?

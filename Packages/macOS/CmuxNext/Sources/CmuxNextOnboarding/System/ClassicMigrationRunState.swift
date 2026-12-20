@@ -1,5 +1,4 @@
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 import Foundation
 
 /// What `workspace.importClassic` opened and what it left in classic.
@@ -97,7 +96,7 @@ public struct ClassicImportProgress: Sendable {
 
 /// One run's state, which each workspace it makes writes.
 @MainActor
-public final class ClassicMigrationRunState {
+public final class ClassicMigrationRunState<Host> {
     /// Records each step in the daemon's ledger.
     public let client: ClassicImportClient
     public var outcome: ClassicMigrationOutcome
@@ -110,7 +109,7 @@ public final class ClassicMigrationRunState {
     /// cmux-next group ids by classic group id.
     public let groups: [String: WorkspaceGroupID]
     /// The daemon of each SSH destination, connecting since the run's start.
-    public let hosts: [String: DaemonService]
+    public let hosts: [String: Host]
     /// The window each classic window's workspaces go to, by index.
     public let targets: [String]
     public var unreachable = Set<String>()
@@ -122,7 +121,7 @@ public final class ClassicMigrationRunState {
     private var handledCount = 0
 
     public init(client: ClassicImportClient, outcome: ClassicMigrationOutcome, mode: ClassicImportMode, plan: ClassicMigrationPlan,
-                groups: [String: WorkspaceGroupID], hosts: [String: DaemonService],
+                groups: [String: WorkspaceGroupID], hosts: [String: Host],
                 parksBackgroundTerminals: Bool? = nil,
                 progress: (@MainActor (ClassicImportProgress) -> Void)? = nil, targets: [String]) {
         self.client = client

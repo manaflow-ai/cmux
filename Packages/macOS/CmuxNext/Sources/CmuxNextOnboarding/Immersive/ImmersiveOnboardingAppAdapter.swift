@@ -1,7 +1,6 @@
 public import AppKit
 public import CmuxNextBrowser
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 public import CmuxNextSettings
 
 /// Lightweight value snapshot of a daemon workspace for onboarding orchestration.
@@ -41,7 +40,7 @@ public struct ImmersiveBrowserLoadState: Sendable {
 /// orchestration lives in `CmuxNextOnboarding` without pulling app-target types into the package.
 @MainActor
 public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImportCapable, ImmersiveDemoWorkspaceAdapter {
-    var daemon: DaemonService { get }
+    var daemon: any DaemonServiceEndpoint { get }
     var settings: SettingsController? { get }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry?
     func localBrowserTabIDs() -> [String]
