@@ -36,18 +36,20 @@ extension MacAgentPanePresenter {
             rects.append(PlacedRect(rect: CGRect(x: col.left + 1, y: top + head + 31, width: inner, height: 1), color: MacColor.editCardRing.index))
         }
         let path = Self.editPath(item)
-        var counts = DisplayBuilder()
-        counts.append(parts.count > 1 ? String(parts[1]) : "", font: row, color: MacColor.diffAddCount.index)
-        counts.append("  ", font: row, color: MacColor.diffAddCount.index)
-        counts.append(parts.count > 2 ? String(parts[2]) : "", font: row, color: MacColor.diffDeleteCount.index)
-        var countLine = TextLayoutEngine.layout(counts, fonts: context.fonts, left: 0, top: top + head + 6, width: 120,
-                                                lineHeight: .fixed(20), wrap: false)
-        // The path gives way to the counts and the buttons (`.acpmux-edited-path`, `text-overflow: ellipsis`): it
-        // ends 136 in from the card's right, or 8 before the counts, which end 8 before Wrap's button.
-        let room = min(col.right - col.left - 164, col.right - 92.5 - countLine.maxLineWidth - 8 - (col.left + 28))
+        func laid(_ string: String, _ color: MacColor) -> TextLayout {
+            var builder = DisplayBuilder()
+            builder.append(string, font: row, color: color.index)
+            return TextLayoutEngine.layout(builder, fonts: context.fonts, left: 0, top: top + head + 6, width: 100_000,
+                                           lineHeight: .fixed(20), wrap: false)
+        }
+        var added = laid(parts.count > 1 ? String(parts[1]) : "", .diffAddCount)
+        var removed = laid(parts.count > 2 ? String(parts[2]) : "", .diffDeleteCount)
+        let fit = Self.fileRowFit(name: laid(path, .codeText).maxLineWidth,
+                                  counts: added.maxLineWidth + 8 + removed.maxLineWidth, width: col.right - col.left)
         let text = ellipsized(path, font: row, color: MacColor.codeText.index, left: col.left + 28, top: top + head + 6,
-                              width: max(0, room), context: context)
-        countLine.offset(dx: col.left + 28 + text.maxLineWidth + 8, dy: 0)
+                              width: fit.name, context: context)
+        added.offset(dx: col.left + 28 + fit.name + 8, dy: 0)
+        removed.offset(dx: col.left + 28 + fit.name + 8 + added.maxLineWidth + 8, dy: 0)
         let mid = top + head + 16
         var icons = [PlacedIcon(rect: CGRect(x: col.left + 12, y: mid - 6, width: 12, height: 12),
                                 name: MacAgentPaneMarks.icon(folded ? "disclosure.collapsed" : "disclosure.expanded"),
@@ -57,18 +59,34 @@ extension MacAgentPanePresenter {
         // `cornerAction()` buttons, 26 px around each glyph: Wrap lines (on: the glyph at full ink), Copy diff, Open in
         // Changes (`link.external` at 14).
         let buttons: [(x: CGFloat, size: CGFloat, icon: String, action: String, label: String, color: MacColor)] = [
-            (col.right - 71.5, 16, "text.wrap", "wrap-diff", "Wrap lines", flags.contains("w") ? .text : .codeActions),
-            (col.right - 46, 16, "action.copy", "copy-diff", "Copy diff", .codeActions),
+            (col.right - 32.5 - fit.button * 1.5, 16, "text.wrap", "wrap-diff", "Wrap lines",
+             flags.contains("w") ? .text : .codeActions),
+            (col.right - 32.5 - fit.button / 2, 16, "action.copy", "copy-diff", "Copy diff", .codeActions),
             (col.right - 18.5, 14, "link.external", "open-changes:\(path)", "Open in Changes", .codeActions),
         ]
         for button in buttons {
             let glyph = CGRect(x: button.x - button.size / 2, y: mid - button.size / 2, width: button.size, height: button.size)
             icons.append(PlacedIcon(rect: glyph, name: MacAgentPaneMarks.icon(button.icon), color: button.color.index))
-            controls.append(PlacedControl(rect: CGRect(x: button.x - 13, y: mid - 13, width: 26, height: 26), action: button.action,
+            let side = button.action.hasPrefix("open-changes:") ? 26 : fit.button
+            controls.append(PlacedControl(rect: CGRect(x: button.x - side / 2, y: mid - 13, width: side, height: 26), action: button.action,
                                           label: button.label, radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))
         }
-        return (top + head + 32, text.glyphs + countLine.glyphs, rects, icons, controls)
+        return (top + head + 32, text.glyphs + added.glyphs + removed.glyphs, rects, icons, controls)
+    }
+
+    /// The file row's flex line (conversation.css `.cv-edit-diff__header`: 12 and 6 in, 8 apart; the toggle, its 12 px
+    /// chevron 4 before the name, shrinks; the counts and Open in Changes do not; Wrap lines and Copy, 26 each and
+    /// side by side, shrink to their 16 px glyphs): when the row is short, the toggle and the two buttons give up the
+    /// room by their widths (flex-shrink), the name to an ellipsis. The name's width and Wrap's and Copy's.
+    static func fileRowFit(name: CGFloat, counts: CGFloat, width: CGFloat) -> (name: CGFloat, button: CGFloat) {
+        let toggle = 16 + name, room = width - 2 - 18
+        let short = toggle + 8 + counts + 8 + 26 * 3 - room
+        guard short > 0 else { return (name, 26) }
+        var button = 26 - short * 26 / (toggle + 52)
+        var shrunk = short * toggle / (toggle + 52)
+        if button < 16 { button = 16; shrunk = short - 20 }
+        return (max(0, toggle - shrunk - 16), button)
     }
 
     /// One line of an opened card's file.

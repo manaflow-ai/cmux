@@ -41,8 +41,9 @@ extension MacAgentPanePresenter {
         undo.append("Undo", font: bodyBold, color: MacColor.text.index)
         let undoWidth = fit == .glyph ? -5 : TextLayoutEngine.layout(undo, fonts: context.fonts, left: 0, top: 0, width: 200,
                                                                      lineHeight: .fixed(20), wrap: false).maxLineWidth
-        // The button: 6 in, the label, 5, the 14 px glyph, 5 (a glyph alone: 6, the glyph, 6).
-        let button = CGRect(x: fit == .wide ? col.right - 78.5 - undoWidth : textLeft - 6,
+        // The button: 6 in, the label, 5, the 14 px glyph, 5 (a glyph alone: 6, the glyph, 6). On its own line its
+        // label starts 8 in from the title's (measured off the React pane at 1x, verify 7ca739aa diff-narrow-dark).
+        let button = CGRect(x: fit == .wide ? col.right - 78.5 - undoWidth : textLeft + 2,
                             y: fit == .wide ? mid - 14 : top + 56, width: undoWidth + 30, height: 28)
         // The mapping's title: `Edited <file>`, then the added and removed counts, unit-separated.
         let parts = MacAgentPaneMarks.title(item).split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)
