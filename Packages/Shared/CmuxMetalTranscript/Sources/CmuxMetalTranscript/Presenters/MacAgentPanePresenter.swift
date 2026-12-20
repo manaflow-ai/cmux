@@ -186,10 +186,11 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     }
 
     func finish(_ text: TextLayout, height: CGFloat, rects: [PlacedRect] = [], icons: [PlacedIcon] = [],
-                imageFrame: CGRect? = nil, controls: [PlacedControl] = []) -> LaidBlock {
+                imageFrame: CGRect? = nil, controls: [PlacedControl] = [], imageRadius: CGFloat = 8,
+                imageFills: Bool = false) -> LaidBlock {
         LaidBlock(height: height, glyphs: text.glyphs, rects: rects + text.rects + underlines(text), icons: icons,
                   lines: text.lines, text: text.string.string, links: text.links, linkRanges: text.linkRanges,
-                  imageFrame: imageFrame, controls: controls)
+                  imageFrame: imageFrame, controls: controls, imageRadius: imageRadius, imageFills: imageFills)
     }
 
     /// The pane underlines links (text-decoration: underline): 1 px in the link colour, 2.5 px under the baseline.
@@ -426,7 +427,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                           action: "toggle", label: verb, radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))
         }
-        return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls)
+        // The chip crops to cover at radius 4 (`.cv-tool-visual`); the opened picture keeps its shape at `.cv-thumb`'s 10.
+        let chip = picture && !opened(item)
+        return finish(text, height: height, rects: rects, icons: icons, imageFrame: imageFrame, controls: controls,
+                      imageRadius: chip ? 4 : 10, imageFills: chip)
     }
 
     /// A finished turn's fold (the Mac mapping's `Worked for Ns` row, `.acpmux-turnSummary`): 14 px muted text at the
