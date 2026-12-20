@@ -38,12 +38,6 @@ from pathlib import Path
 
 from workflow_jobs import without_ci_infra_overlay
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 ROOT = Path(__file__).resolve().parents[1]
 HEAVY_CRATES = ("cmux-tui", "cmux-tui-core", "acpmux")
 
@@ -85,7 +79,7 @@ BUILD_DEFINING = ("lto", "release_profile", "target_set", "artifact_prefix", "in
 
 
 def workflow(path):
-    return _safe_load_yaml(path.read_text(encoding="utf-8"))
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def profiles():

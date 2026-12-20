@@ -19,12 +19,6 @@ from pathlib import Path
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 ROOT = Path(__file__).resolve().parents[1]
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 _git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
@@ -146,7 +140,7 @@ class TickTest(unittest.TestCase):
         self.assertIsNone(pmb.ahead_by("o/r", "", "a" * 40, api=api))
 
     def test_the_judge_ticks_the_next_batch_and_never_fails_for_it(self) -> None:
-        steps = _safe_load_yaml(WORKFLOW.read_text())["jobs"]["judge"]["steps"]
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["judge"]["steps"]
         last = steps[-1]
         self.assertIn("tick", last["run"])
         self.assertIn('--self-run-id "$GITHUB_RUN_ID"', last["run"])
@@ -769,7 +763,7 @@ class BisectTest(unittest.TestCase):
 
     def test_a_probe_judge_runs_when_its_plan_died(self) -> None:
         # Drill-8 probe run 44980687386: the plan job lost its runner and the bisect stopped with no judge.
-        judge = _safe_load_yaml(WORKFLOW.read_text())["jobs"]["judge"]
+        judge = yaml.safe_load(WORKFLOW.read_text())["jobs"]["judge"]
         self.assertIn("inputs.mode == 'probe'", judge["if"])
         self.assertIn("!cancelled()", judge["if"])
 
@@ -839,7 +833,7 @@ class WiringTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.suites = pmb.load_manifest()
-        self.workflow = _safe_load_yaml(WORKFLOW.read_text())
+        self.workflow = yaml.safe_load(WORKFLOW.read_text())
 
     def test_each_suite_has_its_caller_job(self) -> None:
         jobs = self.workflow["jobs"]
@@ -889,7 +883,7 @@ class WiringTest(unittest.TestCase):
         suite = self.suites["pr-pipeline-ios"]
         self.assertEqual(suite.probe_only("ios macos"), "ios-macos")
         self.assertEqual(suite.probe_only("ios"), "ios")
-        callee = _safe_load_yaml((WORKFLOW.parent / suite.workflow).read_text())
+        callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
         jobs = callee["jobs"]
         self.assertIn("inputs.only == 'ios-macos'", jobs["ios-macos"]["if"])
         for other in ("ios", "kit-sim-fleet"):
@@ -897,7 +891,7 @@ class WiringTest(unittest.TestCase):
 
     def test_each_callee_takes_sha_and_only_and_gates_its_jobs(self) -> None:
         for key, suite in self.suites.items():
-            callee = _safe_load_yaml((WORKFLOW.parent / suite.workflow).read_text())
+            callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
             on = callee.get(True) or callee.get("on")
             inputs = on["workflow_call"]["inputs"]
             self.assertTrue({"sha", "only"} <= set(inputs), key)
@@ -916,7 +910,7 @@ class WiringTest(unittest.TestCase):
 
     def test_tui_spec_probes_target_each_selectable_job(self) -> None:
         suite = self.suites["cmux-tui-spec"]
-        callee = _safe_load_yaml((WORKFLOW.parent / suite.workflow).read_text())
+        callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
         for job_id, job in callee["jobs"].items():
             if f"inputs.only == '{job_id}'" in job.get("if", ""):
                 with self.subTest(job=job_id):
@@ -934,7 +928,7 @@ class WiringTest(unittest.TestCase):
         for key, suite in self.suites.items():
             if not suite.root_probe:
                 continue
-            callee = _safe_load_yaml((WORKFLOW.parent / suite.workflow).read_text())
+            callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
             job = callee["jobs"][suite.root_probe]
             self.assertIn(f"startsWith(inputs.only, '{suite.root_probe}=')", str(job.get("if", "")), key)
             plan = "\n".join(str(step.get("run", "")) for j in callee["jobs"].values() for step in j.get("steps", []))
@@ -949,7 +943,7 @@ class WiringTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {pmb.LEG_PROBE_ENV: "0"}):
             self.assertEqual(web.probe_only("Web tests (3/4)"), "web-tests")
         for key, suite in self.suites.items():
-            callee = _safe_load_yaml((WORKFLOW.parent / suite.workflow).read_text())
+            callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
             for job_id in suite.leg_probes:
                 job = callee["jobs"][job_id]
                 self.assertIn(f"startsWith(inputs.only, '{job_id}-')", str(job.get("if", "")), f"{key}/{job_id}")
@@ -959,7 +953,7 @@ class WiringTest(unittest.TestCase):
 
     def test_every_web_probe_job_is_gated_on_only(self) -> None:
         """webviews-typecheck ran on every web probe whatever job it bisected (run 46207347316)."""
-        callee = _safe_load_yaml((WORKFLOW.parent / "ci-web.yml").read_text())
+        callee = yaml.safe_load((WORKFLOW.parent / "ci-web.yml").read_text())
         self.assertIn("inputs.only == 'webviews-typecheck'", str(callee["jobs"]["webviews-typecheck"]["if"]))
 
     def test_a_hung_checkout_is_bounded_and_tried_once_more(self) -> None:
@@ -1226,13 +1220,13 @@ class PushTokenTest(unittest.TestCase):
         self.assertEqual(calls[0]["tokens"], ["contents"])
 
     def test_the_workflow_mints_contents_and_workflows_tokens_apart(self) -> None:
-        steps = {s.get("id"): s for s in _safe_load_yaml(WORKFLOW.read_text())["jobs"]["revert"]["steps"] if s.get("id")}
+        steps = {s.get("id"): s for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["revert"]["steps"] if s.get("id")}
         push, wf = steps["push-token"], steps["workflows-token"]
         self.assertEqual(push["with"].get("permission-contents"), "write")
         self.assertNotIn("permission-workflows", push["with"])
         self.assertEqual(wf["with"].get("permission-workflows"), "write")
         self.assertTrue(wf.get("continue-on-error"))
-        run = next(s for s in _safe_load_yaml(WORKFLOW.read_text())["jobs"]["revert"]["steps"] if "post_merge_batch.py revert" in str(s.get("run")))
+        run = next(s for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["revert"]["steps"] if "post_merge_batch.py revert" in str(s.get("run")))
         self.assertIn("steps.workflows-token.outputs.token", run["env"]["WORKFLOWS_TOKEN"])
         self.assertIn("{token}", run["run"])
 
@@ -1279,7 +1273,7 @@ class DispatchProbeRetryTests(unittest.TestCase):
 
 class DispatchBudgetTests(unittest.TestCase):
     def test_dispatch_with_job_quota_spent(self) -> None:
-        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         dispatches = (
             ("judge-early", "post_merge_batch.py judge", "probe"),
             ("judge", "post_merge_batch.py judge", "probe"),
@@ -1331,7 +1325,7 @@ class EarlyJudgeTest(unittest.TestCase):
     pr-pipeline-linux before its judge started. judge-early judges the fast suites as they end and starts their bisects."""
 
     def setUp(self) -> None:
-        self.workflow = _safe_load_yaml(WORKFLOW.read_text())
+        self.workflow = yaml.safe_load(WORKFLOW.read_text())
         self.jobs = self.workflow["jobs"]
         self.early = self.workflow["env"]["POST_MERGE_EARLY_SUITES"].split(",")
 
@@ -2634,7 +2628,7 @@ class JudgeDeferTest(unittest.TestCase):
             self.assertEqual(Path(tmp, "env").read_text(), "POST_MERGE_JUDGE_DEFERRED=1\n")
 
     def test_the_workflow_step_names_the_deferral(self) -> None:
-        doc = _safe_load_yaml(WORKFLOW.read_text())
+        doc = yaml.safe_load(WORKFLOW.read_text())
         steps = doc["jobs"]["judge"]["steps"]
         names = [st.get("name") for st in steps]
         self.assertIn(pmb.DEFER_STEP, names)

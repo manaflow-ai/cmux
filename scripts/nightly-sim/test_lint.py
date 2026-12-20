@@ -2,12 +2,6 @@
 import sys
 from pathlib import Path
 
-
-def _safe_load_yaml(stream):
-    import yaml  # noqa: PLC0415
-
-    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hazards  # noqa: E402
@@ -89,7 +83,7 @@ def test_unconditional_checkout_passes():
 
 def test_nightly_yml_is_clean():
     import yaml
-    w = _safe_load_yaml((ROOT / ".github/workflows/nightly.yml").read_text())
+    w = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
     bad = [f for f in lint.lint(w, ROOT, None) if f["rule"] == "script-before-checkout"]
     assert not bad, bad
 
@@ -209,7 +203,7 @@ def test_nightly_workflows_have_every_started_script_checked_out():
     import yaml
     bad = []
     for f in sorted((ROOT / ".github/workflows").glob("nightly*.yml")):
-        w = _safe_load_yaml(f.read_text())
+        w = yaml.safe_load(f.read_text())
         bad += [(f.name, x) for x in lint.lint(w, ROOT, None) if x["rule"] == "script-not-checked-out"]
     assert not bad, bad
 
@@ -352,7 +346,7 @@ def test_verify_signed_nightly_uses_ranged_download_with_rc_budget():
     import expr
     import yaml
 
-    wf_data = _safe_load_yaml((ROOT / ".github/workflows/nightly.yml").read_text())
+    wf_data = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
     job = wf_data["jobs"]["verify-signed-nightly"]
     steps = job["steps"]
     ranged_idx = next(
@@ -435,7 +429,7 @@ def test_publish_nightly_variant_parallel_download_has_rc_budget():
     import expr
     import yaml
 
-    wf_data = _safe_load_yaml((ROOT / ".github/workflows/nightly.yml").read_text())
+    wf_data = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
     job = wf_data["jobs"]["publish-nightly"]
     steps = job["steps"]
     ranged_idx = next(

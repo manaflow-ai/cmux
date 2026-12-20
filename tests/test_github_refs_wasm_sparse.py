@@ -32,12 +32,6 @@ import unittest
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "webviews/scripts/gen-github-refs-wasm.mjs"
 CRATE = "cmux-tui/crates/cmux-github-refs"
@@ -82,7 +76,7 @@ def run_generator(tree: Path, *args: str, env: dict | None = None) -> subprocess
 def sparse_jobs() -> list[tuple[str, str, list[str], bool]]:
     found = []
     for doc in sorted(ROOT.glob(".github/workflows/*.yml")) + sorted(ROOT.glob(".github/actions/*/action.yml")):
-        data = _safe_load_yaml(doc.read_text()) or {}
+        data = yaml.safe_load(doc.read_text()) or {}
         jobs = dict(data.get("jobs") or {})
         if isinstance(data.get("runs"), dict):
             jobs["(composite)"] = data["runs"]

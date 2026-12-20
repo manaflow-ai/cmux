@@ -20,12 +20,6 @@ from pathlib import Path
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 ROOT = Path(__file__).resolve().parents[1]
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 _git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
@@ -113,7 +107,7 @@ class TriggerParserTests(unittest.TestCase):
         """The YAML-free reader agrees with PyYAML on every workflow's PR events and their filters."""
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
             text = path.read_text(encoding="utf-8")
-            loaded = _safe_load_yaml(text)
+            loaded = yaml.safe_load(text)
             on = loaded.get("on", loaded.get(True))
             if isinstance(on, str):
                 on = {on: None}
@@ -188,7 +182,7 @@ class DerivedTests(unittest.TestCase):
             self.assertTrue(router.write(root, ".github/workflows/classic-api-guard.yml", "classic_api"))
             self.assertEqual(router.check(root), [])
             self.assertFalse(router.write(root, ".github/workflows/classic-api-guard.yml", "classic_api"))
-            _safe_load_yaml((root / ".github/workflows/classic-api-guard.yml").read_text())
+            yaml.safe_load((root / ".github/workflows/classic-api-guard.yml").read_text())
 
     def test_a_decider_glob_github_reads_differently_is_refused(self) -> None:
         saved = router.DECIDERS["classic_api"]
@@ -213,7 +207,7 @@ class DerivedTests(unittest.TestCase):
         self.assertFalse(router.starts(["web/a\\+b.ts"], ["web/aab.ts"]))
         self.assertFalse(router.starts(["web/a\\+b.ts"], ["web/ab.ts"]))
         yaml_text = "on:\n  pull_request:\n    paths:\n      - 'web/a\\+b.ts'\njobs: {}\n"
-        self.assertEqual(_safe_load_yaml(yaml_text)[True]["pull_request"]["paths"], ["web/a\\+b.ts"])
+        self.assertEqual(yaml.safe_load(yaml_text)[True]["pull_request"]["paths"], ["web/a\\+b.ts"])
 
 
 if __name__ == "__main__":
