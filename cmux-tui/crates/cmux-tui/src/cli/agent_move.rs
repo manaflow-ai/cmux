@@ -354,14 +354,21 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let mut command = Command::new(executable);
     command.arg0("cmux");
-    let socket = if global.app_socket.is_some() {
-        match super::agents::chat::required_app_acpmux(&global) {
-            Ok(path) => Some(path),
-            Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
-        }
-    } else {
-        super::agents::chat::app_acpmux(&global)
-    };
+    let socket =
+        if global.app_socket.is_some() || global.socket.is_some() || global.session.is_some() {
+            // An explicit source remains authoritative on non-Cloud
+            // routes too. Child acp otherwise inherits the caller's daemon.
+            let selected = match super::agent_move_v2::pin_source(&global) {
+                Ok(selected) => selected,
+                Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
+            };
+            match super::agents::chat::required_app_acpmux(&selected) {
+                Ok(path) => Some(path),
+                Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
+            }
+        } else {
+            super::agents::chat::app_acpmux(&global)
+        };
     let command = joined::acp_command(command, &refs, socket.as_deref());
     match joined::run_acp(command, &refs, None, MOVE_DEADLINE) {
         Ok(mut value) => {

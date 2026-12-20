@@ -428,6 +428,13 @@ fn a_pinned_machine_reads_only_the_app_selected_for_cleanup() {
     fs::set_permissions(home, fs::Permissions::from_mode(0o700)).unwrap();
     let a = home.join("da.sock");
     let b = home.join("db.sock");
+    // On Darwin /tmp expands to /private/tmp, beyond sun_path for
+    // this valid short spelling. Exercise a real connect and cleanup.
+    #[cfg(target_os = "macos")]
+    let short = tempfile::tempdir_in("/tmp").unwrap();
+    #[cfg(target_os = "macos")]
+    let app = short.path().join("b".repeat(99 - short.path().as_os_str().len()));
+    #[cfg(not(target_os = "macos"))]
     let app = home.join("b.sock");
     let other = home.join("other.sock");
     let control_link = home.join("link.sock");
@@ -516,6 +523,12 @@ fn a_pinned_machine_reads_only_the_app_selected_for_cleanup() {
     let conflict = run(&["--app-socket", control, "--socket", a.to_str().unwrap()]);
     let direct = run(&["--app-socket", control]);
     let selected = run(&["--socket", control]);
+    let explicit = run(&["--session", "missing", "--socket", control]);
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(app.as_os_str().len(), 100);
+        assert!(app.canonicalize().unwrap().as_os_str().len() >= 104);
+    }
     // Simulate another app taking over the owner's control link
     // between discovery and the first action. All peers are local fakes.
     std::os::unix::fs::symlink(&app, &control_link).unwrap();
@@ -530,7 +543,7 @@ fn a_pinned_machine_reads_only_the_app_selected_for_cleanup() {
     let rows: Vec<_> = calls.try_iter().collect();
     assert!(!absent.status.success(), "{absent:?}");
     assert!(!conflict.status.success(), "{conflict:?}");
-    for answer in [direct, selected] {
+    for answer in [direct, selected, explicit] {
         assert!(answer.status.success(), "{answer:?}");
         let response: Value = serde_json::from_slice(&answer.stdout).unwrap();
         let result = response.get("result").unwrap_or(&response);
@@ -549,6 +562,45 @@ fn a_pinned_machine_reads_only_the_app_selected_for_cleanup() {
         .collect();
     assert_eq!(mutations, ["cloud delete-snapshot", "cloud kill-machine"]);
     let reads: Vec<_> = rows.iter().filter_map(|(_, op)| op.as_str()).collect();
-    assert_eq!(reads.iter().filter(|op| **op == "cloud.machine.list").count(), 3, "{reads:?}");
-    assert_eq!(reads.iter().filter(|op| **op == "cloud.snapshot.list").count(), 4, "{reads:?}");
+    assert_eq!(reads.iter().filter(|op| **op == "cloud.machine.list").count(), 4, "{reads:?}");
+    assert_eq!(reads.iter().filter(|op| **op == "cloud.snapshot.list").count(), 5, "{reads:?}");
+}
+
+#[test]
+fn a_pinned_move_missing_named_socket_never_touches_ambient_agents() {
+    use std::os::unix::net::UnixListener;
+    let home = tempfile::tempdir().unwrap();
+    let socket = home.path().join("ambient");
+    let ambient = UnixListener::bind(&socket).unwrap();
+    ambient.set_nonblocking(true).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let contacted = std::thread::spawn(move || {
+        loop {
+            if let Ok((mut conn, _)) = ambient.accept() {
+                let _ = conn.write_all(b"{}\n");
+                return true;
+            }
+            if rx.recv_timeout(std::time::Duration::from_millis(5)).is_ok() {
+                return ambient.accept().is_ok();
+            }
+        }
+    });
+    let output = Command::new(bin())
+        .env("HOME", home.path())
+        .env("ACPMUX_HOME", home.path().join("mux"))
+        .env("ACPMUX_SOCKET", &socket)
+        .env("CMUX_SOCKET_PATH", home.path().join("app-missing"))
+        .args(["--json", "--socket"])
+        .arg(home.path().join("missing"))
+        .args(["move", "--all-idle", "--to", "auto", "--dry-run"])
+        .output()
+        .unwrap();
+    let _ = tx.send(());
+    assert!(!contacted.join().unwrap(), "queried an unrelated daemon: {output:?}");
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("socket.no_app")
+            || String::from_utf8_lossy(&output.stderr).contains("socket.no_app"),
+        "{output:?}"
+    );
 }
