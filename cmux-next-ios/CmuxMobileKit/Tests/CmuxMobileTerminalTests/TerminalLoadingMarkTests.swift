@@ -29,20 +29,29 @@ import UIKit
     }
 
     /// The card and the page place the mark with the same numbers, so it does not move in the
-    /// zoom: the middle of what the card shows under the top bar, between the side insets.
-    @Test func theMarkSitsInTheMiddleOfWhatTheCardShows() {
+    /// zoom: the middle of the page between its top bar and its bottom chrome, between the side
+    /// insets (Aziz, 2026-12-19: "ours should sit in the center"), never under the card's edge.
+    @Test func theMarkSitsInTheMiddleOfThePage() {
         let aspect = TerminalCardCrop.cardAspect
-        let phone = TerminalLoadingGlyph.center(width: 402, topInset: 110, leading: 0, trailing: 0, cardAspect: aspect)
-        #expect(abs(phone.x - 201) < 0.001)
-        #expect(abs(phone.y - (110 + (402 * aspect - 110) / 2)) < 0.001)
-        #expect(phone.y < 874 / 2, "above the page's middle: on the card, not under its bottom edge")
+        // The page's own cover ends where its bottom chrome begins; the card is the whole page.
+        let page = TerminalLoadingGlyph.center(width: 402, height: 874 - 84, topInset: 110, leading: 0, trailing: 0, cardAspect: aspect)
+        let card = TerminalLoadingGlyph.center(width: 402, height: 874, topInset: 110, bottomInset: 84, leading: 0, trailing: 0,
+                                               cardAspect: aspect)
+        #expect(page == card, "the card and the page agree: \(page) \(card)")
+        #expect(abs(page.x - 201) < 0.001)
+        #expect(abs(page.y - (110 + (874 - 84 - 110) / 2)) < 0.001, "between the bars: \(page.y)")
+        #expect(page.y + TerminalLoadingGlyph.size.height / 2 < 402 * aspect, "inside what the card shows")
         // iPhone Duo open: the Workspaces list on the leading side, the strip on the trailing one.
-        let duo = TerminalLoadingGlyph.center(width: 1000, topInset: 80, leading: 320, trailing: 60, cardAspect: aspect)
+        let duo = TerminalLoadingGlyph.center(width: 1000, height: 900, topInset: 80, bottomInset: 60, leading: 320, trailing: 60,
+                                              cardAspect: aspect)
         let duoMiddle: CGFloat = 320 + (1000 - 320 - 60) / 2
         #expect(abs(duo.x - duoMiddle) < 0.001, "between the side insets: \(duo.x)")
-        #expect(duo.y > 80 && duo.y < 80 + 620 * aspect)
+        #expect(abs(duo.y - (80 + (900 - 60 - 80) / 2)) < 0.001)
+        // A page taller than its card shows (a narrow band): the mark rises to stay on the card.
+        let tall = TerminalLoadingGlyph.center(width: 300, height: 1400, topInset: 80, leading: 0, trailing: 0, cardAspect: aspect)
+        #expect(abs(tall.y - (300 * aspect - TerminalLoadingGlyph.size.height / 2 - 12)) < 0.001, "\(tall.y)")
         // A top inset taller than the card's share of the page: the mark stays under the bar.
-        let squat = TerminalLoadingGlyph.center(width: 100, topInset: 400, leading: 0, trailing: 0, cardAspect: aspect)
+        let squat = TerminalLoadingGlyph.center(width: 100, height: 874, topInset: 400, leading: 0, trailing: 0, cardAspect: aspect)
         #expect(abs(squat.y - 400) < 0.001)
     }
     #endif
@@ -93,7 +102,8 @@ import UIKit
     /// at the place asked for, and a page that waits adds its line under it without moving it.
     @MainActor @Test func aStillDrawsTheMarkAtRestWhereThePagePutsIt() throws {
         let page = CGSize(width: 402, height: 874)
-        let center = TerminalLoadingGlyph.center(width: page.width, topInset: 110, leading: 0, trailing: 0, cardAspect: TerminalCardCrop.cardAspect)
+        let center = TerminalLoadingGlyph.center(width: page.width, height: page.height, topInset: 110, leading: 0, trailing: 0,
+                                                 cardAspect: TerminalCardCrop.cardAspect)
         func placed(animates: Bool) -> some View {
             TerminalLoadingMarkPlaced(color: .white, topInset: 110, leading: 0, trailing: 0, cardAspect: TerminalCardCrop.cardAspect, animates: animates)
                 .cmuxMobileStill()

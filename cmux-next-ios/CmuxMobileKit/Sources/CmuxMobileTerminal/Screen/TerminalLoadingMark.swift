@@ -54,14 +54,21 @@ public enum TerminalLoadingGlyph {
         return path
     }
 
-    /// The mark's centre on a page `width` wide: the middle of what the page's grid card shows
-    /// under the top bar (`width x cardAspect` points from the page's top, between the side
-    /// insets). The card and the page ask with the same numbers, so the mark does not move as
-    /// the card grows into the page.
-    public static func center(width: CGFloat, topInset: CGFloat, leading: CGFloat, trailing: CGFloat, cardAspect: CGFloat) -> CGPoint {
+    /// The mark's centre on a page `width` x `height`: the middle of the page between its top bar
+    /// (`topInset`) and its bottom chrome (`bottomInset`, 0 for a view that already ends there),
+    /// between the side insets, as the reference app sits its mark (Aziz, 2026-12-19: "ours
+    /// should sit in the center"; it sat in the middle of the card's share of the page, high on
+    /// the page). Kept inside what the grid card shows (`width x cardAspect` points from the
+    /// page's top) so the card never cuts it. The card and the page ask with the same numbers,
+    /// so the mark does not move as the card grows into the page.
+    public static func center(width: CGFloat, height: CGFloat, topInset: CGFloat, bottomInset: CGFloat = 0,
+                              leading: CGFloat, trailing: CGFloat, cardAspect: CGFloat) -> CGPoint {
         let band = max(0, width - leading - trailing)
-        let shown = max(topInset, band * cardAspect)
-        return CGPoint(x: leading + band / 2, y: topInset + (shown - topInset) / 2)
+        let bottom = max(topInset, height - bottomInset)
+        let middle = topInset + (bottom - topInset) / 2
+        // Its lowest place on the card: its bottom edge a margin above the card's.
+        let shown = band * cardAspect - size.height / 2 - 12
+        return CGPoint(x: leading + band / 2, y: max(topInset, min(middle, shown)))
     }
 
     /// The lit dots at rest and the matrix behind them (opacity of the terminal's text colour).
@@ -120,10 +127,13 @@ public struct TerminalLoadingMark: View {
     }
 }
 
-/// The mark where the page's grid card shows it (``TerminalLoadingGlyph/center(width:topInset:leading:trailing:cardAspect:)``).
+/// The mark where the page's grid card shows it (``TerminalLoadingGlyph/center(width:height:topInset:bottomInset:leading:trailing:cardAspect:)``).
 struct TerminalLoadingMarkPlaced: View {
     let color: UIColor
     let topInset: CGFloat
+    /// The page's bottom chrome inside this view (a grid card is the whole page; the page's own
+    /// cover ends where that chrome begins: 0).
+    var bottomInset: CGFloat = 0
     let leading: CGFloat
     let trailing: CGFloat
     let cardAspect: CGFloat
@@ -132,8 +142,9 @@ struct TerminalLoadingMarkPlaced: View {
     var body: some View {
         GeometryReader { proxy in
             TerminalLoadingMark(color: color, animates: animates)
-                .position(TerminalLoadingGlyph.center(width: proxy.size.width, topInset: topInset, leading: leading,
-                                                      trailing: trailing, cardAspect: cardAspect))
+                .position(TerminalLoadingGlyph.center(width: proxy.size.width, height: proxy.size.height, topInset: topInset,
+                                                      bottomInset: bottomInset, leading: leading, trailing: trailing,
+                                                      cardAspect: cardAspect))
         }
         .allowsHitTesting(false)
     }

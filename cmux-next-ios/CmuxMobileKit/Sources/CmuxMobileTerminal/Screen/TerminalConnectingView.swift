@@ -26,7 +26,10 @@ public struct TerminalConnectingView: View {
     /// between them, where the rows will be. A last frame is the whole page and ignores them.
     let leading: CGFloat
     let trailing: CGFloat
-    /// The tab grid's card shape (its height over its width): the mark sits where the card shows it.
+    /// The page's bottom chrome inside this view: a grid card is the whole page; the page's own
+    /// cover ends where that chrome begins (0). The mark sits in the middle between the two.
+    let bottomInset: CGFloat
+    /// The tab grid's card shape (its height over its width): the card never cuts the mark.
     let cardAspect: CGFloat
     /// The terminal's text colour: the mark's.
     let color: UIColor
@@ -34,13 +37,14 @@ public struct TerminalConnectingView: View {
     let animates: Bool
 
     public init(topInset: CGFloat = 0, lastFrame: UIImage? = nil, showsPlaceholder: Bool = true,
-                leading: CGFloat = 0, trailing: CGFloat = 0, cardAspect: CGFloat = TerminalCardCrop.cardAspect,
-                color: UIColor = .white, animates: Bool = false) {
+                leading: CGFloat = 0, trailing: CGFloat = 0, bottomInset: CGFloat = 0,
+                cardAspect: CGFloat = TerminalCardCrop.cardAspect, color: UIColor = .white, animates: Bool = false) {
         self.topInset = topInset
         self.lastFrame = lastFrame
         self.showsPlaceholder = showsPlaceholder
         self.leading = leading
         self.trailing = trailing
+        self.bottomInset = bottomInset
         self.cardAspect = cardAspect
         self.color = color
         self.animates = animates
@@ -76,7 +80,7 @@ public struct TerminalConnectingView: View {
                     .accessibilityHidden(true)
                 }
             case .loadingMark:
-                TerminalLoadingMarkPlaced(color: color, topInset: topInset, leading: leading, trailing: trailing,
+                TerminalLoadingMarkPlaced(color: color, topInset: topInset, bottomInset: bottomInset, leading: leading, trailing: trailing,
                                           cardAspect: cardAspect, animates: animates)
             case .nothing:
                 EmptyView()

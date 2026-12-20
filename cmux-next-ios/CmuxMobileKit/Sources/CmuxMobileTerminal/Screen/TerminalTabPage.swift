@@ -359,7 +359,8 @@ public struct TerminalTabCard: View {
                 switch content {
                 case .connecting:
                     TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot,
-                                           leading: insets.leading, trailing: insets.trailing, cardAspect: cardAspect,
+                                           leading: insets.leading, trailing: insets.trailing, bottomInset: insets.bottom,
+                                           cardAspect: cardAspect,
                                            color: model.pageForeground)
                 case .screenText:
                     TerminalCardScreenText(text: held ?? model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
@@ -385,7 +386,7 @@ public struct TerminalTabCard: View {
                 case .placeholder:
                     // Nothing of the terminal to show (no frame kept, the Mac's screen not read): its
                     // loading mark at rest, where the page shows it as it waits, never a made-up prompt.
-                    TerminalLoadingMarkPlaced(color: model.pageForeground, topInset: insets.top, leading: insets.leading,
+                    TerminalLoadingMarkPlaced(color: model.pageForeground, topInset: insets.top, bottomInset: insets.bottom, leading: insets.leading,
                                               trailing: insets.trailing, cardAspect: cardAspect)
                 }
             }
