@@ -150,17 +150,19 @@ def remaining(root):
 
 
 def run_script(root, keep_others):
-    return subprocess.run(
-        [
-            sys.executable, SCRIPT,
-            "--root", root,
-            "--keep-tag", "ci-media-pr-9-base",
-            "--keep-tag", "ci-media-pr-9-head",
-            "--keep-others", str(keep_others),
-        ],
-        capture_output=True,
-        text=True,
-    )
+    with tempfile.TemporaryDirectory() as home:
+        return subprocess.run(
+            [
+                sys.executable, SCRIPT,
+                "--root", root,
+                "--keep-tag", "ci-media-pr-9-base",
+                "--keep-tag", "ci-media-pr-9-head",
+                "--keep-others", str(keep_others),
+            ],
+            env=dict(os.environ, HOME=home),
+            capture_output=True,
+            text=True,
+        )
 
 
 def expect_kept_everywhere(root, outside, names):
