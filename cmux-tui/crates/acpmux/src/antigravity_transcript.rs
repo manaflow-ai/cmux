@@ -499,7 +499,7 @@ fn tool_acp_kind(name: &str) -> &'static str {
 }
 
 /// Decodes Antigravity's `tool_calls[].args` map, where values are often JSON-encoded strings
-/// (e.g. `"\"ls -la\""` or `"10000"`).
+/// (e.g. `"\"ls -la\""` or `"10000"`), including compact transcript strings truncated mid-literal.
 fn decode_args(args: Option<&Value>) -> Value {
     let Some(obj) = args.and_then(Value::as_object) else {
         return args.cloned().unwrap_or_else(|| json!({}));
@@ -507,7 +507,12 @@ fn decode_args(args: Option<&Value>) -> Value {
     let mut out = Map::with_capacity(obj.len());
     for (k, v) in obj {
         let decoded = match v.as_str() {
-            Some(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| v.clone()),
+            Some(s) => match serde_json::from_str::<Value>(s) {
+                Ok(parsed) => parsed,
+                Err(_) => {
+                    unwrap_truncated_json_string(s).map(Value::String).unwrap_or_else(|| v.clone())
+                }
+            },
             None => v.clone(),
         };
         out.insert(k.clone(), decoded);
@@ -515,15 +520,148 @@ fn decode_args(args: Option<&Value>) -> Value {
     Value::Object(out)
 }
 
-/// Reads string key `key` from Antigravity's `tool_calls[].args`, unwrapping JSON-quoted strings.
+/// Reads string key `key` from Antigravity's `tool_calls[].args`, unwrapping JSON-quoted strings
+/// even when compact `transcript.jsonl` truncated the closing quote.
 fn arg_str(args: Option<&Value>, key: &str) -> Option<String> {
     let val = args?.get(key)?;
     if let Some(s) = val.as_str() {
-        let unwrapped = serde_json::from_str::<String>(s).unwrap_or_else(|_| s.to_owned());
+        let unwrapped = unwrap_json_string(s);
         (!unwrapped.is_empty()).then_some(unwrapped)
     } else {
         None
     }
+}
+
+/// Unwraps a JSON-quoted string value from Antigravity's `tool_calls[].args`, falling back to
+/// lossless JSON-unescaping when compact `transcript.jsonl` truncated the string before its
+/// closing quote (typically appending `\n<truncated N bytes>`).
+fn unwrap_json_string(s: &str) -> String {
+    serde_json::from_str::<String>(s)
+        .ok()
+        .or_else(|| unwrap_truncated_json_string(s))
+        .unwrap_or_else(|| s.to_owned())
+}
+
+/// Splits a trailing `<truncated N bytes>` marker (with optional preceding `\r\n` or `\n`)
+/// from a compact transcript value.
+fn split_truncated_marker(s: &str) -> (&str, Option<&str>) {
+    let Some(before_bytes) = s.strip_suffix(" bytes>") else {
+        return (s, None);
+    };
+    let Some((prefix, digits)) = before_bytes.rsplit_once("<truncated ") else {
+        return (s, None);
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return (s, None);
+    }
+    let marker = s.strip_prefix(prefix).unwrap_or("");
+    let body = prefix.strip_suffix("\r\n").or_else(|| prefix.strip_suffix('\n')).unwrap_or(prefix);
+    (body, (!marker.is_empty()).then_some(marker))
+}
+
+/// Unescapes a truncated JSON-encoded string literal starting with `"` and missing its closing `"`.
+/// Returns `None` for non-truncated prose that merely starts with `"` (such as `"Hello" world`).
+fn unwrap_truncated_json_string(s: &str) -> Option<String> {
+    let rest = s.strip_prefix('"')?;
+    let (body, marker) = split_truncated_marker(rest);
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars();
+    let mut saw_escape = false;
+
+    while let Some(ch) = chars.next() {
+        if ch == '"' {
+            // An unescaped quote inside the body means this is ordinary quoted prose, not a
+            // truncated JSON string literal.
+            return None;
+        }
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        saw_escape = true;
+        match chars.next() {
+            // Truncated immediately after a trailing backslash: drop the incomplete escape.
+            None => break,
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some('/') => out.push('/'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('b') => out.push('\u{0008}'),
+            Some('f') => out.push('\u{000C}'),
+            Some('u') => {
+                let Some(code) = read_hex4(&mut chars)? else {
+                    // Truncated mid-`\uXXXX`: drop the incomplete escape.
+                    break;
+                };
+                if (0xD800..=0xDBFF).contains(&code) {
+                    let rem = chars.as_str();
+                    if let Some(after_u) = rem.strip_prefix("\\u") {
+                        let mut probe = after_u.chars();
+                        match read_hex4(&mut probe)? {
+                            None => break,
+                            Some(low) if (0xDC00..=0xDFFF).contains(&low) => {
+                                chars = probe;
+                                let high = u32::from(code.saturating_sub(0xD800));
+                                let low = u32::from(low.saturating_sub(0xDC00));
+                                if let Some(scalar) =
+                                    char::from_u32(0x10000u32.saturating_add((high << 10) | low))
+                                {
+                                    out.push(scalar);
+                                }
+                            }
+                            Some(_) => out.push(char::REPLACEMENT_CHARACTER),
+                        }
+                    } else if rem.is_empty() || rem == "\\" {
+                        // Truncated right before the low surrogate escape.
+                        break;
+                    } else {
+                        out.push(char::REPLACEMENT_CHARACTER);
+                    }
+                } else if (0xDC00..=0xDFFF).contains(&code) {
+                    out.push(char::REPLACEMENT_CHARACTER);
+                } else if let Some(scalar) = char::from_u32(u32::from(code)) {
+                    out.push(scalar);
+                }
+            }
+            Some(_) => return None,
+        }
+    }
+
+    if marker.is_none() && !saw_escape {
+        return None;
+    }
+
+    if let Some(marker) = marker {
+        if out.is_empty() {
+            out.push_str(marker);
+        } else if out.ends_with("\n\n") {
+            out.push_str(marker);
+        } else if out.ends_with('\n') {
+            out.push('\n');
+            out.push_str(marker);
+        } else {
+            out.push_str("\n\n");
+            out.push_str(marker);
+        }
+    }
+    Some(out)
+}
+
+/// Reads 4 hex digits for a JSON `\uXXXX` escape.
+/// Returns `Ok(None)` if truncated before 4 chars, `Err(())` (mapped to `None`) if non-hex.
+fn read_hex4(chars: &mut std::str::Chars<'_>) -> Option<Option<u16>> {
+    let mut value: u16 = 0;
+    for _ in 0..4 {
+        let Some(c) = chars.next() else {
+            return Some(None);
+        };
+        let digit = c.to_digit(16)?;
+        let digit = u16::try_from(digit).ok()?;
+        value = (value << 4) | digit;
+    }
+    Some(Some(value))
 }
 
 /// Short human-readable description of a tool call for `subagent_progress.action` and replay title.
