@@ -142,9 +142,13 @@ nonisolated struct AgentPaneMetalRecords {
         let demoted = endFooter()
         let cardMark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
         if let reply, status != "failed" {
+            // Its row sits 24 under the reply's last line as under a code card, whose own 19 below already counts.
+            let tail = String(decoding: reply.text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let pad = items.last?.id == reply.id && !(tail.hasSuffix("```") || tail.hasSuffix("~~~"))
             items.append(TranscriptItem(id: "reply-footer-\(seq)", role: .assistant, kind: .tool,
-                                        title: cardMark + ["footer", "copy:\(reply.id)=action.copy", "fork:\(seq)=agent.fork",
-                                                       "speak:\(reply.id)=media.audio", "more:\(reply.id)=action.more"]
+                                        title: cardMark + (["footer"] + (pad ? ["pad"] : []) +
+                                            ["copy:\(reply.id)=action.copy", "fork:\(seq)=agent.fork",
+                                             "speak:\(reply.id)=media.audio", "more:\(reply.id)=action.more"])
                                             .joined(separator: field), text: []))
         }
         if status == "failed" {
