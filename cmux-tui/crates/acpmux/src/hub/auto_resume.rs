@@ -857,7 +857,7 @@ impl Hub {
         // order here too: taking append_lock in finish_turn before this retry lock
         // deadlocks against Stop. Attestation still shares the turn-clear boundary.
         let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let turn = session.take_answered_turn(turn_id, next);
+        let turn = session.take_answered_turn(&self.scope, turn_id, next);
         let took = turn.as_ref().is_some_and(|t| t.turn_id == turn_id);
         // After taking this prompt no more tap markers can target it.
         // Do not transfer a text yield to a carried successor.

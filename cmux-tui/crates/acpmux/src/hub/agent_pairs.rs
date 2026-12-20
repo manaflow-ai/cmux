@@ -800,7 +800,8 @@ impl Hub {
             else {
                 return;
             };
-            tokio::spawn(async move {
+            let owner = hub.clone();
+            owner.scope.spawn_named("agent-pair-interrupt", async move {
                 // Checked again here: a chat that became a review box since stops for no
                 // other agent's message (`inbox.rs`).
                 if to.turn().is_some_and(|t| t.turn_id == turn_id)

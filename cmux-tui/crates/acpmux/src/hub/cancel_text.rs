@@ -108,6 +108,7 @@ impl Session {
     /// installs no fence on the next prompt.
     pub(in crate::hub) fn take_answered_turn(
         &self,
+        owner: &cmux_scope::Scope,
         turn_id: &str,
         next: Option<TurnInfo>,
     ) -> Option<TurnInfo> {
@@ -131,7 +132,7 @@ impl Session {
                 channel.tx.try_send(crate::agent::Inbound::Barrier(done))
             {
                 let tx = channel.tx.clone();
-                tokio::spawn(async move {
+                owner.spawn_named("stop-inbound-barrier", async move {
                     let _ = tx.send(barrier).await;
                 });
             }
@@ -377,12 +378,15 @@ impl Hub {
         if main_only && self.cancel_main_only(session, &child, &sid).await {
             self.main_stop_delivered(session, &turn, true);
         }
-        tokio::spawn(self.clone().escalate_recovered_stop(
-            session.clone(),
-            child.clone(),
-            turn.clone(),
-            main_only,
-        ));
+        self.scope.spawn_named(
+            "escalate-recovered-stop",
+            self.clone().escalate_recovered_stop(
+                session.clone(),
+                child.clone(),
+                turn.clone(),
+                main_only,
+            ),
+        );
         if !main_only && session.turn().is_some_and(|t| t.turn_id == turn.turn_id) {
             // timeout: fallback owns the same prompt even on a stalled writer.
             let _ = tokio::time::timeout(
@@ -467,12 +471,10 @@ impl Hub {
         }
         *session.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner()) =
             Some(ExactStop::new(turn_id, main_only));
-        tokio::spawn(self.clone().escalate_recovered_stop(
-            session.clone(),
-            child.clone(),
-            turn,
-            main_only,
-        ));
+        self.scope.spawn_named(
+            "escalate-recovered-stop",
+            self.clone().escalate_recovered_stop(session.clone(), child.clone(), turn, main_only),
+        );
     }
 
     /// Even the second write to an unresponsive harness must be reserved
