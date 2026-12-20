@@ -970,6 +970,9 @@ function TranscriptView({
   /// `near`: the loaded rows' top is under the view's top (the band above them is in sight): the page is for
   /// rows in sight, not read-ahead, so a chat that shed while following still reads it (direct.ts `loadOlder`).
   onLoadOlder?: (fill: boolean, rising: boolean, near: boolean) => Promise<void>;
+  /// Silently warms the next older page in memory once resting headroom is filled or upward scroll
+  /// begins while a rest page is in flight, without folding or committing rows.
+  onWarmOlder?: () => void;
   /// The chat continues past the rows (AcpmuxSnapshot.canLoadNewer): a reader scrolled far up holds a
   /// window. Rows that left are room under the last row (conversation/newerReserve.ts); the view is
   /// never at latest there.
