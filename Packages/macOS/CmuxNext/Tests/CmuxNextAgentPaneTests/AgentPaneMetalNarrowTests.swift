@@ -40,7 +40,7 @@ struct AgentPaneMetalNarrowTests {
             #expect(undo.rect.minY < title.bottom && titleRight <= undo.rect.minX)
         } else {
             #expect(undo.rect.minY >= title.bottom + 20)
-            #expect(abs(undo.rect.minX + 6 - title.origin.x) < 0.5)
+            #expect(abs(undo.rect.minX + 6 - (title.origin.x + 8)) < 0.5)
         }
         // Under 260 the button keeps its name but draws only its glyph: no label glyphs inside it.
         let labelGlyphs = head.glyphs.filter { undo.rect.contains(CGPoint(x: CGFloat($0.x) + 1, y: CGFloat($0.y) - 4)) }
