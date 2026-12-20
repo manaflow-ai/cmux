@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50584594590",
+  "recorded_at": "2026-12-20T05:21:28Z",
+  "reason": "cmux-tui 953fdf1a71c5 changes the image's cmux-tui (pinned 0683342a9cc9)",
+  "dry_run": false,
+  "cmux_tui": "953fdf1a71c587bcbc3349bb38c7e87589d79d0e",
+  "fixes": [
+    {
+      "sha": "953fdf1a71c587bcbc3349bb38c7e87589d79d0e",
+      "mergedAt": "2026-12-19T20:56:33-08:00",
+      "subject": "cmux-next-ios: Pinned mirrors the Mac's Pinned section (root pins only, Mac order) (#87063)"
+    },
+    {
+      "sha": "5d99336751e7d924d8638b032e735def93ed422a",
+      "mergedAt": "2026-12-19T20:52:57-08:00",
+      "subject": "fix(acpmux,webviews): queue follow-ups and annotations behind streaming replies instead of splitting text (#87164)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T05:21:28Z",
+    "snapshot_id": "sh-04ea233434fa43b7a2c5b6b5b54b20f7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50584594590): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "13c32a10325d8dd430c2819210e30b5c3be8cce1",
+    "image": "cloud-native-auto-953fdf1a-50584594590-1",
+    "revision": "ci-50584594590-1",
+    "at": "2026-12-20T05:21:28Z"
+  },
+  "rolled_back": false
+}
