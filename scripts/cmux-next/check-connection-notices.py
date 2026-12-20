@@ -359,6 +359,8 @@ def connection_keys(tree: Tree, files: list[str]) -> set[str]:
             if fast_tree and path not in tree._text_cache:
                 with open(os.path.join(root_str, path), "rb") as handle:
                     raw_b = handle.read()
+                # Safe without isascii(): _WORD_STEMS_B are pure ASCII lowercase bytes (never matching inside UTF-8
+                # multibyte bytes 0x80..0xFF), and connection_keys only inspects ASCII KEY_SHAPE keys and "en" copy.
                 if b"\\u" not in raw_b:
                     low_b = raw_b.lower()
                     if not any(s in low_b for s in _WORD_STEMS_B):
@@ -526,6 +528,33 @@ def module_of(path: str) -> str:
     return m.group(1) if m else str(Path(path).parent) + "/"
 
 
+def _compile_key_regex(keys: set[str]) -> tuple[re.Pattern[str] | None, tuple[str, ...]]:
+    """Compile string-table keys into a single bounded prefix-trie regex so each source file is scanned once in C."""
+    token_keys = sorted(k for k in keys if KEY_TOKEN.fullmatch(k))
+    other_keys = tuple(sorted(k for k in keys if not KEY_TOKEN.fullmatch(k)))
+    if not token_keys:
+        return None, other_keys
+    trie: dict[str, dict] = {}
+    for k in token_keys:
+        node = trie
+        for ch in k:
+            node = node.setdefault(ch, {})
+        node[""] = {}
+
+    def _emit_trie(node: dict[str, dict]) -> str:
+        if "" in node and len(node) == 1:
+            return ""
+        parts = [re.escape(ch) + _emit_trie(sub) for ch, sub in sorted((c, s) for c, s in node.items() if c != "")]
+        body = parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")"
+        if "" in node:
+            is_single_atom = len(body) == 1 or (len(body) == 2 and body[0] == "\\")
+            return f"{body}?" if (len(parts) > 1 or is_single_atom) else f"(?:{body})?"
+        return body
+
+    key_re = re.compile(r"(?<![A-Za-z0-9_.\-])" + _emit_trie(trie) + r"(?![A-Za-z0-9_.\-])")
+    return key_re, other_keys
+
+
 def scan(tree: Tree) -> list[Unit]:
     files = tree.files()
     keys = connection_keys(tree, files)
@@ -535,29 +564,7 @@ def scan(tree: Tree) -> list[Unit]:
     presenter_imports: dict[str, list[tuple[str, str, str]]] = {}
     opaque_modules: set[str] = set()
     unresolved_exports: set[str] = set()
-    # Compile string-table keys into a single bounded prefix-trie regex so each source file is scanned once
-    # in C instead of iterating ~150 anchors per file in Python.
-    token_keys = sorted(k for k in keys if KEY_TOKEN.fullmatch(k))
-    other_keys = tuple(sorted(k for k in keys if not KEY_TOKEN.fullmatch(k)))
-    key_re: re.Pattern[str] | None = None
-    if token_keys:
-        trie: dict[str, dict] = {}
-        for k in token_keys:
-            node = trie
-            for ch in k:
-                node = node.setdefault(ch, {})
-            node[""] = {}
-
-        def _emit_trie(node: dict[str, dict]) -> str:
-            if "" in node and len(node) == 1:
-                return ""
-            parts = [re.escape(ch) + _emit_trie(sub) for ch, sub in sorted((c, s) for c, s in node.items() if c != "")]
-            body = parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")"
-            if "" in node:
-                return f"(?:{body})?" if len(parts) == 1 and len(body) > 2 else f"{body}?"
-            return body
-
-        key_re = re.compile(r"(?<![A-Za-z0-9_.\-])" + _emit_trie(trie) + r"(?![A-Za-z0-9_.\-])")
+    key_re, other_keys = _compile_key_regex(keys)
 
     file_sources: dict[str, str] = {}
     is_base_tree = type(tree) is Tree
