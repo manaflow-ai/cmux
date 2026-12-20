@@ -26,8 +26,8 @@ describe("sign-in failure messages", () => {
 
   test("a refusal without the URL names the page's own origin", () => {
     const refused = new KnownErrors.RedirectUrlNotWhitelisted();
-    expect(refusedRedirectOrigin(refused, "https://cmux-dev-backend-1.tail137216.ts.net:4123")).toBe(
-      "https://cmux-dev-backend-1.tail137216.ts.net:4123",
+    expect(refusedRedirectOrigin(refused, "https://dev-backend.example.ts.net:4123")).toBe(
+      "https://dev-backend.example.ts.net:4123",
     );
     expect(signInFailureMessage(refused, messages, { projectId: DEVELOPMENT_STACK_PROJECT_ID, pageOrigin: null })).toBe(
       "This build's sign-in address isn't allowed on the development backend.",

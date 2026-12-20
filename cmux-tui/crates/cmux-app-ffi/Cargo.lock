@@ -482,6 +482,7 @@ dependencies = [
  "cmux-build-space",
  "serde",
  "serde_json",
+ "sha2",
  "url",
 ]
 

@@ -1849,6 +1849,10 @@ if [[ -n "$TAG" && "$PROD_AUTH" -eq 0 ]]; then
   # Local mode has no shared backend to bake into the app.
   if [[ "${CMUX_DEV_BACKEND_MODE:-remote}" != "local" ]]; then
     export CMUX_DEV_BACKEND_URL="$CMUX_DEV_ORIGIN"
+    # Pass the validated host to the bundle even on hosted reloads with only a URL.
+    dev_backend_host="${CMUX_DEV_ORIGIN#https://}"
+    export CMUX_DEV_BACKEND_TAILSCALE_HOST="${dev_backend_host%%:*}"
+    export CMUX_TEAM_TAILNET_SUFFIX=".${CMUX_DEV_BACKEND_TAILSCALE_HOST#*.}"
   fi
 fi
 CMUX_DEV_API_BASE_URL_VALUE="$(cmux_attach_resolve_dev_api_base_url "$CMUX_DEV_ORIGIN")"
@@ -2752,10 +2756,10 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       set_plist_env "$INFO_PLIST" PORT "$CMUX_DEV_PORT"
       set_plist_env "$INFO_PLIST" CMUX_AUTH_WWW_ORIGIN "$CMUX_AUTH_WWW_ORIGIN_VALUE"
       set_plist_env "$INFO_PLIST" CMUX_WWW_ORIGIN "$CMUX_WWW_ORIGIN_VALUE"
-      if [[ -n "${CMUX_DEV_BACKEND_URL:-}" ]]; then
+      if [[ "$PROD_AUTH" -eq 0 && -n "${CMUX_DEV_BACKEND_URL:-}" ]]; then
         set_plist_env "$INFO_PLIST" CMUX_DEV_BACKEND_URL "$CMUX_DEV_BACKEND_URL"
         set_plist_env "$INFO_PLIST" CMUX_DEV_BACKEND_TRANSPORT direct
-        set_plist_env "$INFO_PLIST" CMUX_DEV_BACKEND_TAILSCALE_HOST cmux-dev-backend-1.tail137216.ts.net
+        set_plist_env "$INFO_PLIST" CMUX_DEV_BACKEND_TAILSCALE_HOST "$CMUX_DEV_BACKEND_TAILSCALE_HOST"
       fi
       set_plist_env "$INFO_PLIST" CMUX_API_BASE_URL "$CMUX_DEV_API_BASE_URL_VALUE"
       set_plist_env "$INFO_PLIST" CMUX_VM_API_BASE_URL "$CMUX_DEV_API_BASE_URL_VALUE"

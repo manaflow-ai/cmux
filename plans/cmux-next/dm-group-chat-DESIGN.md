@@ -211,11 +211,11 @@ has the same choice.
 - 2026-10-20, self-hosted server landed in a3d5d15c81b (`backend/apps/home-server`):
   `bun test` 9/9 (DM, group, resend replay, reply, tapback, read cursor, unread, typing, resume
   with `after_seq`, restart keeps data, alarm survives restart, admission refusals).
-- 2026-10-20, real tailnet (tail137216): binary built on macOS arm64 (64 MB), run on `cmux21`
-  (untagged node, owner `leoli.4u@gmail.com` via loopback) with `lawrence@manaflow.ai` allowed
-  and reaching it from a MacBook over MagicDNS `cmux21.tail137216.ts.net:7320`:
+- 2026-10-20, real tailnet: binary built on macOS arm64 (64 MB), run on an untagged Mac
+  with its owner connected via loopback and a second user allowed to reach it from a MacBook
+  over MagicDNS (`mini.example.ts.net:7320`):
   - both logins admitted by WhoIs/loopback; both `dm.open` give the same `conv_dm_…`;
-  - a message from cmux21 reached the MacBook's conversation socket as an event (171 ms
+  - a message from the server reached the MacBook's conversation socket as an event (171 ms
     including an SSH hop); a resend with the same key replayed;
   - reply, tapback, group create and send; the other person's inbox showed both rows with
     `unread: 1` and previews;

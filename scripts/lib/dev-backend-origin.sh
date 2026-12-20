@@ -36,14 +36,30 @@ cmux_resolve_tagged_backend() {
     "$checkout/scripts/dev-backend.sh" start --tag "$tag" --checkout "$checkout" --transport direct >&2 || return 1
     url="$("$checkout/scripts/dev-backend.sh" url --tag "$tag")" || return 1
   fi
+  # Hosted reloads receive only a URL. Pin the original shared host by digest in
+  # that case. A configured host always wins, even if the URL matches the pin.
+  local host="${CMUX_DEV_BACKEND_TAILSCALE_HOST:-}" digest
+  if [[ -z "$host" ]]; then
+    host="${url#https://}"
+    host="${host%%:*}"
+    digest="$(printf '%s' "$host" | shasum -a 256)" || return 1
+    if [[ "${digest%% *}" != 8873fcf4aa75a346334ac3892033ca0551272e422fff4a59561b54da461a05c2 ]]; then
+      echo 'Unknown shared backend. Set CMUX_DEV_BACKEND_TAILSCALE_HOST to the registered host.' >&2
+      return 1
+    fi
+  fi
+  host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+  [[ "$host" =~ ^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$ ]] || {
+    echo 'Development API URLs must use the shared Tailscale backend.' >&2; return 1;
+  }
   case "$url" in
-    https://cmux-dev-backend-1.tail137216.ts.net:*) ;;
+    "https://$host:"*) ;;
     *) echo 'Development API URLs must use the shared Tailscale backend.' >&2; return 1 ;;
   esac
-  local port="${url#https://cmux-dev-backend-1.tail137216.ts.net:}"
+  local port="${url#"https://$host:"}"
   port="${port%/}"
   [[ "$port" =~ ^[0-9]{4}$ && "$port" -ge 3800 && "$port" -le 4799 ]] || {
     echo 'Development backend URL has an invalid port or path.' >&2; return 1;
   }
-  printf 'https://cmux-dev-backend-1.tail137216.ts.net:%s/\n' "$port"
+  printf 'https://%s:%s/\n' "$host" "$port"
 }

@@ -45,12 +45,12 @@ fn a_refused_redirect_names_the_refused_origin() {
         http_status: 400,
         request_id: None,
         details: Some(serde_json::json!({
-            "redirect_url": "https://cmux-dev-backend-1.tail137216.ts.net:4123/handler/oauth-callback"
+            "redirect_url": "https://dev-backend.example.ts.net:4123/handler/oauth-callback"
         })),
     };
     assert_eq!(
         rejected_redirect_origin(&ported).as_deref(),
-        Some("https://cmux-dev-backend-1.tail137216.ts.net:4123")
+        Some("https://dev-backend.example.ts.net:4123")
     );
 }
 

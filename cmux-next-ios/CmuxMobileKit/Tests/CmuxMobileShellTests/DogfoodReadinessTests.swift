@@ -78,7 +78,7 @@ import Testing
     /// and the build's own when the launch named none.
     @Test func receiptNamesTheCloudBackend() throws {
         let defaults = try #require(UserDefaults(suiteName: "DogfoodReadinessTests.\(UUID().uuidString)"))
-        let stack = "https://cmux-dev-backend-1.tail137216.ts.net:3850"
+        let stack = "https://dev-backend.example.ts.net:3850"
         let r = DogfoodReadiness(environment: ["CMUX_NEXT_CLOUD_BACKEND": stack], bundleID: "b",
                                  info: ["CmuxMobileCloudAPIBase": "https://cloud-api-staging.cmux.dev"], defaults: defaults)
         #expect(r.body(nonce: "n", apiBase: base, email: "a@b.c", userID: "u", macs: macs, focus: nil,

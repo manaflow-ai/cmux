@@ -25,7 +25,7 @@
 #                 from the next two ports, or its public origin's slot hosts), and the phone's receipt
 #                 must name the stack's mobile Worker. The Mac takes the tailnet origin; the phone the
 #                 public one (https://api.s<N>.wdev.cmux.dev, off the tailnet too) when the stack has it.
-#   <origin>      https://<machine>.tail137216.ts.net[:port], https://api.s<N>.wdev.cmux.dev,
+#   <origin>      https://<machine>.<tailnet>.ts.net[:port] (CMUX_TEAM_TAILNET_SUFFIX), https://api.s<N>.wdev.cmux.dev,
 #                 `preview-N`, or the dev Workers API origin.
 #                 Anything else is refused before any build (review_mac.py backend-check; the apps
 #                 refuse it too, and Release builds ignore every override).
@@ -859,8 +859,10 @@ phone_launch_and_check() {
   # In a subshell's environment, never on a command line (ps would show it).
   if ! (
     unset DEVICECTL_CHILD_CMUX_MOBILE_STACK_EMAIL DEVICECTL_CHILD_CMUX_MOBILE_STACK_PASSWORD DEVICECTL_CHILD_CMUX_MOBILE_FOCUS_MAC \
-      DEVICECTL_CHILD_CMUX_MOBILE_CLEAR_AUTH DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND DEVICECTL_CHILD_CMUX_MOBILE_DEV_RELAY_ONLY
-    export DEVICECTL_CHILD_CMUX_DOGFOOD_READINESS_NONCE="$nonce" DEVICECTL_CHILD_CMUX_DOGFOOD_CLIENT_ID="$client"
+      DEVICECTL_CHILD_CMUX_MOBILE_CLEAR_AUTH DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND DEVICECTL_CHILD_CMUX_MOBILE_DEV_RELAY_ONLY \
+      DEVICECTL_CHILD_CMUX_TEAM_TAILNET_SUFFIX
+    export DEVICECTL_CHILD_CMUX_DOGFOOD_READINESS_NONCE="$nonce" DEVICECTL_CHILD_CMUX_DOGFOOD_CLIENT_ID="$client" \
+      DEVICECTL_CHILD_CMUX_TEAM_TAILNET_SUFFIX="${CMUX_TEAM_TAILNET_SUFFIX:-}"
     # --backend: the first launch names the tag's backend (`default`: the build's own, clearing a kept one);
     # every later launch carries nothing and must keep it, as the person's own launches do.
     case "$launch" in auto_login|clear) export DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND="${BACKEND_PHONE_URL:-${BACKEND_URL:-default}}" ;; esac
@@ -947,7 +949,12 @@ phone_review() {
   app="$STATE/phone-$udid/CmuxMobileApp.app"
   rm -rf "$STATE/phone-$udid"
   mkdir -p "$STATE/phone-$udid"
-  ditto "$STATE/device/CmuxMobileApp.app" "$app"
+  ditto "$STATE/device/CmuxMobileApp.app" "$app" || { PHONE_REASON="device app copy failed"; return 1; }
+  local phone_backend="${BACKEND_PHONE_URL:-${BACKEND_URL:-}}"
+  case "$phone_backend" in
+    https://*.ts.net|https://*.ts.net:*)
+      mac_py phone-backend "$app" || { PHONE_REASON="phone backend configuration failed"; return 1; } ;;
+  esac
   local signed
   if ! signed="$(sign_app --app "$app" --checkout "$REPO_ROOT" --team "$TEAM" --device "$udid" \
       2>"$STATE/phone-$udid/sign.err")"; then

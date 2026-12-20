@@ -892,8 +892,8 @@ routes: the Chief asks for the `claude-stdio` profile whose command is
 that profile is named. Any other Claude-family profile must also be kind
 `claude-stdio`. `claude-sr` also accepts acpmux's routed copy (a failing `sr claude
 proxy` replaced by a `claude-stdio` profile that runs `claude` with no
-arguments) only when its `ANTHROPIC_BASE_URL` is the team subrouter on
-cmux-lawrence (`harness_gate::TEAM_SUBROUTER_URLS`); a real `sr claude
+arguments) only when its `ANTHROPIC_BASE_URL` matches a legacy gateway origin
+(`harness_gate::is_team_subrouter`); a real `sr claude
 proxy` profile wins over it. A refused turn starts no session and posts a short plain reply
 (`harness_gate::refused_reply`): it quotes the message it answers, says what is missing and what
 to do, and a repeat says how many turns in a row were refused, so no two in a row read the same. A session that acpmux resolved or moved onto another

@@ -186,7 +186,7 @@ cmux apps install manaflow-ai/hello-deploy --deploy cloud-vm:<machine id>
 `cmux apps remove manaflow-ai/hello-deploy` removes the app and its container.
 
 Measured 2026-10-30, with a fleet build of this branch on a self-hosted Linux machine
-(cmux-dev-backend-1, Docker 29.7.2, reached over Tailscale SSH):
+(dev-backend, Docker 29.7.2, reached over Tailscale SSH):
 
 | Step | Time |
 | --- | --- |

@@ -80,8 +80,8 @@ async function readStats(
   if (options.directBackend) {
     mutableEnvironment.NODE_ENV = "development";
     mutableEnvironment.CMUX_DEV_BACKEND_TRANSPORT = "direct";
-    mutableEnvironment.CMUX_DEV_BACKEND_TAILSCALE_HOST = "cmux-dev-backend-1.tail137216.ts.net";
-    mutableEnvironment.CMUX_WWW_ORIGIN = "https://cmux-dev-backend-1.tail137216.ts.net:4635/";
+    mutableEnvironment.CMUX_DEV_BACKEND_TAILSCALE_HOST = "dev-backend.example.ts.net";
+    mutableEnvironment.CMUX_WWW_ORIGIN = "https://dev-backend.example.ts.net:4635/";
   }
   for (const [key, value] of Object.entries(options.environment ?? {})) {
     if (value === undefined) delete mutableEnvironment[key];

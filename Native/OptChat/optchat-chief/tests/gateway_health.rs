@@ -5,7 +5,7 @@ use optchat_chief::gateway::{GatewayEvent, GatewayFallback, GatewayHealth, Gatew
 #[test]
 fn refusals_share_threshold_backoff_and_one_notice() {
     let health = GatewayHealth::new(
-        "sr2-gateway.tail137216.ts.net:4016",
+        "sr2-gateway.example.ts.net:4016",
         3,
         GatewayFallback::Harness("codex".into()),
     );
