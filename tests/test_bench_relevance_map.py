@@ -17,16 +17,12 @@ Leo, 2026-11-27: "like we can have fast retrieval of bench reference per product
 """
 from __future__ import annotations
 
-import functools
-import multiprocessing
 import os
 import random
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -46,106 +42,9 @@ def same(a: rel.Hit, b: rel.Hit) -> bool:
            (name(b.area), name(b.unit), [s.name for s in b.situations], [s.name for s in b.steps])
 
 
-@functools.lru_cache(maxsize=1)
-def _tracked_tuple() -> tuple[str, ...]:
-    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, timeout=60).stdout
-    return tuple(p for p in out.decode().split("\0") if p)
-
-
 def tracked() -> list[str]:
-    return list(_tracked_tuple())
-
-
-@functools.lru_cache(maxsize=1)
-def _default_index() -> rel.Index:
-    return rel.load()
-
-
-@functools.lru_cache(maxsize=1)
-def _default_rules() -> tuple[rel.Rule, ...]:
-    return tuple(rel.parse(rel.MAP.read_text(encoding="utf-8")))
-
-
-def _usable_cpus() -> int:
-    try:
-        return len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        return os.cpu_count() or 1
-
-
-_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
-_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
-
-
-def _fork_case(fn):
-    @functools.wraps(fn)
-    def wrapper(self):
-        if getattr(self, "_running_in_pool", False):
-            return fn(self)
-        key = (type(self).__name__, fn.__name__)
-        if key not in _FORK_RESULTS:
-            return fn(self)
-        outcome = _FORK_RESULTS[key]
-        if outcome is not None:
-            kind, detail = outcome
-            if kind == "skip":
-                self.skipTest(detail)
-            self.fail(detail)
-
-    wrapper._is_fork_case = True
-    return wrapper
-
-
-def _run_fork_case(item):
-    cls_name, method_name = item
-    cls = _FORK_CLASSES[cls_name]
-    inst = cls(methodName=method_name)
-    inst._running_in_pool = True
-    res = unittest.TestResult()
-    inst.run(res)
-    if res.skipped:
-        return item, ("skip", res.skipped[0][1])
-    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
-    if problems:
-        return item, ("fail", "\n".join(problems))
-    return item, None
-
-
-def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
-    if sys.platform == "win32" or threading.active_count() != 1:
-        return
-    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
-        return
-    items = []
-    for cls in classes:
-        _FORK_CLASSES[cls.__name__] = cls
-        for name, val in vars(cls).items():
-            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
-                items.append((cls.__name__, name))
-    if len(items) < 2:
-        return
-    workers = min(len(items), _usable_cpus())
-    if workers < 2:
-        return
-    try:
-        ctx = multiprocessing.get_context("fork")
-    except ValueError:
-        return
-    try:
-        pool = ctx.Pool(processes=workers)
-    except (OSError, ValueError):
-        return
-    try:
-        results = pool.map(_run_fork_case, items)
-        pool.close()
-        pool.join()
-    except BaseException:
-        pool.terminate()
-        pool.join()
-        raise
-    for key, outcome in results:
-        _FORK_RESULTS[key] = outcome
-
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True).stdout
+    return [p for p in out.decode().split("\0") if p]
 
 
 def random_paths(rules: list[rel.Rule], n: int, seed: int) -> list[str]:
@@ -169,24 +68,21 @@ def random_paths(rules: list[rel.Rule], n: int, seed: int) -> list[str]:
 class RelevanceIndexTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.index = _default_index()
+        cls.index = rel.load()
         cls.scan = rel.Scan(cls.index.rules)
         cls.files = tracked()
 
-    @_fork_case
     def test_index_matches_the_scan_on_tracked_paths(self):
         sample = random.Random(7).sample(self.files, min(4000, len(self.files)))
         bad = [p for p in sample if not same(self.index.match(p), self.scan.match(p))]
         self.assertFalse(bad[:10], "the prefix index and the scan disagree on tracked paths")
 
-    @_fork_case
     def test_index_matches_the_scan_on_random_paths(self):
         for seed in range(3):
             paths = random_paths(self.index.rules, 1500, seed)
             bad = [p for p in paths if not same(self.index.match(p), self.scan.match(p))]
             self.assertFalse(bad[:10], f"seed {seed}: the prefix index and the scan disagree")
 
-    @_fork_case
     def test_matcher_and_suffix_agree_with_the_regex(self):
         """The index's shortcuts (a bare path matched by prefix, a literal-suffix compare before the regex) against
         pattern_of's regex, on globs and paths drawn from the characters that decide them: `**/` matching nothing,
@@ -198,18 +94,8 @@ class RelevanceIndexTest(unittest.TestCase):
         paths = ["Cargo.toml", "a/Cargo.toml", "x.rs", "a/b", "a/bc", "a/b/c", "x[1]", "ab"]
         paths += ["".join(rng.choice(["a", "b", "/", "x", ".rs", "Cargo.toml", "[", "."])
                           for _ in range(rng.randint(1, 6))) for _ in range(300)]
-        bad = []
-        for g in globs:
-            rx = re.compile(rel.pattern_of(g))
-            suf = rel.literal_suffix(g)
-            matcher = rel.matcher(g)
-            for p in paths:
-                if bool(rx.match(p)) != (p.endswith(suf) and bool(matcher.match(p))):
-                    bad.append((g, p))
-                    if len(bad) >= 10:
-                        break
-            if len(bad) >= 10:
-                break
+        bad = [(g, p) for g in globs for p in paths
+               if bool(re.match(rel.pattern_of(g), p)) != (p.endswith(rel.literal_suffix(g)) and bool(rel.matcher(g).match(p)))]
         self.assertFalse(bad[:10], "the index's matcher or suffix compare disagrees with the glob's regex")
 
     def test_specificity_and_bare_paths(self):
@@ -296,7 +182,6 @@ ignore = ["a/**/*.md", "!a/keep/*.md"]
         self.assertEqual(idx.match("a/x/y.md").steps, [])
         self.assertEqual([s.name for s in idx.match("a/keep/y.md").steps], ["s"])
 
-    @_fork_case
     def test_counted_work_is_flat_at_ten_times_the_rules(self):
         """Counted work, not a clock: a loaded host (load 30 failed the old 1 s wall assert at base) cannot fail it.
 
@@ -336,7 +221,7 @@ ignore = ["a/**/*.md", "!a/keep/*.md"]
 class RelevanceMapFileTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.rules = list(_default_rules())
+        cls.rules = rel.parse(rel.MAP.read_text(encoding="utf-8"))
 
     def test_templates_exist(self):
         situations = {r.name for r in self.rules if r.kind == "situation"}
@@ -354,7 +239,6 @@ class RelevanceMapFileTest(unittest.TestCase):
                 lead = rel.literal_prefix(g).rstrip("/")
                 self.assertTrue((ROOT / lead).exists(), f"area {r.name}: {g} names {lead}, which does not exist")
 
-    @_fork_case
     def test_generated_units_are_fresh(self):
         text = rel.MAP.read_text(encoding="utf-8")
         self.assertIn(rel.GENERATED_MARK, text)
@@ -371,12 +255,11 @@ class RelevanceMapFileTest(unittest.TestCase):
         self.assertLess(len(drift), max(5, len(want) // 20),
                         "the [[unit]] section is stale: run scripts/bench/cmux-bench for-paths --write")
 
-    @_fork_case
     def test_every_package_file_is_mapped(self):
         # lane/swift-out-rd-phone-4's advisory log (run 46166834064): "default:Packages has no mapping". A package's
         # Package.swift, Package.resolved and non-Sources folders (CEFShim/, Plugins/, Demo/) take the package's
         # unit; a module file still takes its narrower module unit.
-        index = _default_index()
+        index = rel.load()
         files = [f for f in tracked() if f.startswith("Packages/")]
         unmapped = [f for f in files if not index.match(f).mapped]
         self.assertEqual(unmapped, [], f"{len(unmapped)} Packages/ files fall back to default:Packages")
@@ -387,12 +270,11 @@ class RelevanceMapFileTest(unittest.TestCase):
             self.assertEqual(index.match("Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/x.swift").unit.name,
                              "swift:CmuxNextSidebar")
 
-    @_fork_case
     def test_every_tracked_file_is_mapped(self):
         # Advisory job 141105799487 (run 46185961880): "default:cmux-next-ios has no mapping"; repo-wide 4,441 of
         # 78,494 tracked files fell back to a default (cmux-next-ios 2,935, Resources 690, ios 216, art 179, ...).
         # Every top-level folder now has second-level units and a top-level unit, and repo-root files have one.
-        index = _default_index()
+        index = rel.load()
         unmapped = [f for f in tracked() if not index.match(f).mapped]
         self.assertEqual(unmapped[:20], [], f"{len(unmapped)} tracked files fall back to a default")
         self.assertEqual(index.match("README.md").unit.name, "(repo root)")
@@ -406,14 +288,13 @@ class RelevanceMapFileTest(unittest.TestCase):
         names = {u["name"] for u in units}
         self.assertLessEqual({"zz-not-on-disk:sub", "zz-not-on-disk:(top level)", "(repo root)"}, names)
 
-    @_fork_case
     def test_write_in_a_sparse_checkout_keeps_every_unit(self):
         # `for-paths --write` in a sparse `wt` checkout dropped every crate, Swift module and package root whose
         # folder was not checked out (about 4,000 lines of the map): the kinds came from the disk. They come from the
         # git index now (rel.layout_root), so a sparse checkout writes the same units as a full one.
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True, timeout=60)
+            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True)
             git("init", "-q")
             for rel_path, body in (("w/Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n'),
                                    ("w/crates/a/Cargo.toml", '[package]\nname = "a"\n'),
@@ -440,7 +321,7 @@ class RelevanceMapFileTest(unittest.TestCase):
         # The 20-merge backtest's two misses (ask-5ad71ec59c): a path took only its own folder's unit.
         # #63799 changed cmux-history's Visit (cmux-tui-core opens VisitStores); #54760 added a cmux-action-catalog
         # action (cmux-palette-eval and cmux-layout-reducer iterate actions()).
-        index = _default_index()
+        index = rel.load()
         for path, crate, dependents in (
                 ("cmux-tui/crates/cmux-history/src/lib.rs", "cmux-history", {"cmux-tui-core"}),
                 ("cmux-tui/crates/cmux-action-catalog/src/lib.rs", "cmux-action-catalog",
@@ -454,7 +335,6 @@ class RelevanceMapFileTest(unittest.TestCase):
 
     def test_reverse_dependents_reads_renames_and_targets(self):
         root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root, True)
         for name, body in (("a", ""), ("b", '[dependencies]\na = { path = "../a" }\n'),
                            ("c", '[target.\'cfg(unix)\'.dev-dependencies]\nalias = { package = "a", path = "../a" }\n'),
                            ("d", "[dependencies]\nserde = \"1\"\n")):
@@ -463,7 +343,6 @@ class RelevanceMapFileTest(unittest.TestCase):
         got = rel.reverse_dependents(root, [f"w/crates/{n}" for n in "abcd"])
         self.assertEqual(got, {"a": ["b", "c"], "b": [], "c": [], "d": []})
 
-    @_fork_case
     def test_every_cargo_package_is_in_its_workspace(self):
         # `--manifest-path cmux-tui/Cargo.toml -p cmux-app-ffi` named no package (cmux-app-ffi and the crates it
         # lists are their own workspace), so its area and unit tests never ran. Ask cargo, not our resolver, which
@@ -500,7 +379,6 @@ class RelevanceMapFileTest(unittest.TestCase):
 
     def test_cargo_workspace_follows_cargo(self):
         root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root, True)
         for path, body in (("w/Cargo.toml", '[workspace]\nmembers = ["crates/a"]\nexclude = ["crates/x"]\n'),
                            ("w/crates/a/Cargo.toml", '[package]\nname = "a"\n'),
                            ("w/crates/f/Cargo.toml", '[package]\nname = "f"\n[workspace]\nmembers = ["../s"]\n'),
@@ -515,7 +393,7 @@ class RelevanceMapFileTest(unittest.TestCase):
                           "cargo test --manifest-path w/crates/f/Cargo.toml -p s -p f"])
 
     def test_top_level_tests_are_mapped(self):
-        hit = _default_index().match("tests/test_bench_relevance_map.py")
+        hit = rel.load().match("tests/test_bench_relevance_map.py")
         self.assertTrue(hit.mapped, "a top-level tests/ file took the default:tests area")
 
     @unittest.skipUnless(COVERAGE_MAP.is_file(), "docs/benches/coverage-map.md is not on this branch yet")
@@ -589,27 +467,22 @@ class ForPathsCliTest(unittest.TestCase):
     def run_cli(self, *args, map_text=None):
         cmd = [sys.executable, "-I", str(CLI), "for-paths", *args]
         if map_text is not None:
-            tmp_dir = Path(tempfile.mkdtemp())
-            self.addCleanup(shutil.rmtree, tmp_dir, True)
-            tmp = tmp_dir / "map.toml"
+            tmp = Path(tempfile.mkdtemp()) / "map.toml"
             tmp.write_text(map_text)
             cmd += ["--map", str(tmp)]
         return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=60)
 
-    @_fork_case
     def test_unmapped_path_warns_and_passes(self):
         got = self.run_cli("--json", "no-such-top/file.txt")
         self.assertEqual(got.returncode, 0, got.stderr)
         self.assertIn("warning", got.stderr)
         self.assertIn("default:no-such-top", got.stdout)
 
-    @_fork_case
     def test_broken_map_fails_open(self):
         got = self.run_cli("Packages/x.swift", map_text="[[area]]\nname = 1\n")
         self.assertEqual(got.returncode, 0, got.stderr)
         self.assertIn("area default", got.stderr)
 
-    @_fork_case
     def test_known_path_names_benches_tests_and_template(self):
         got = self.run_cli("--json", "cmux-tui/crates/cmux-app-ffi/src/lib.rs")
         self.assertEqual(got.returncode, 0, got.stderr)
@@ -673,14 +546,11 @@ checks = ["exit 0"]
     def run_cli(self, *args, map_text=None):
         cmd = [sys.executable, "-I", str(CLI), *args]
         if map_text is not None:
-            tmp_dir = Path(tempfile.mkdtemp())
-            self.addCleanup(shutil.rmtree, tmp_dir, True)
-            tmp = tmp_dir / "map.toml"
+            tmp = Path(tempfile.mkdtemp()) / "map.toml"
             tmp.write_text(map_text)
             cmd += ["--map", str(tmp)]
         return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=60)
 
-    @_fork_case
     def test_area_for_cli_exits_1_on_an_unknown_name(self):
         got = self.run_cli("area-for", "--json", "local-chat-replies-nightly", map_text=self.MAP)
         self.assertEqual(got.returncode, 0, got.stderr)
@@ -689,7 +559,6 @@ checks = ["exit 0"]
         self.assertEqual(got.returncode, 1, got.stdout)
         self.assertIn("nope: no area", got.stdout)
 
-    @_fork_case
     def test_for_paths_checks_is_red_when_a_count_is_over(self):
         over = self.MAP.replace('checks = ["exit 0"]', 'checks = ["echo drew 2 rows, budget 1; exit 1"]')
         got = self.run_cli("for-paths", "--checks", "ci/x", map_text=over)
@@ -722,39 +591,33 @@ class ForPathsRunTest(unittest.TestCase):
     def run_cli(self, map_text: str, *extra):
         return ForPathsCliTest.run_cli(self, "--run", "--timeout", "20", *extra, "zz-run/x.py", map_text=map_text)
 
-    @_fork_case
     def test_over_budget_fails(self):
         got = self.run_cli(self.area("echo bench_seconds=5.0", 1.0))
         self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
         self.assertIn("over-budget", got.stdout)
         self.assertIn("over its 1 s budget", got.stderr)
 
-    @_fork_case
     def test_under_budget_passes_and_reports_the_bench_measurement(self):
         got = self.run_cli(self.area("echo bench_seconds=0.25", 1.0), "--json")
         self.assertEqual(got.returncode, 0, got.stderr)
         self.assertIn('"seconds": 0.25', got.stdout)
         self.assertIn('"measured": "bench"', got.stdout)
 
-    @_fork_case
     def test_missing_bench_passes(self):
         got = self.run_cli(self.area("no-such-bench-tool-zz --scale 10"))
         self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
         self.assertIn("missing", got.stdout)
         self.assertIn("fail open", got.stderr)
 
-    @_fork_case
     def test_failing_bench_passes(self):
         got = self.run_cli(self.area("echo bench_seconds=9; exit 3"))
         self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
         self.assertIn("error", got.stdout)
 
-    @_fork_case
     def test_no_budget_never_fails(self):
         got = self.run_cli(self.area("echo bench_seconds=99", None))
         self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
 
-    @_fork_case
     def test_broken_map_passes(self):
         for text in ("[[area]]\nname = 1\n", self.area("true", -1), '[[area]]\nname = "t"\npaths = ["zz-run"]\nrun = "true"\n'):
             got = self.run_cli(text)
@@ -778,26 +641,13 @@ budget_s = 2
         self.assertEqual([(r["cmd"], r["budget_s"]) for r in runs], [("b1", 2.0), ("b2", 2.0)])
 
     def test_literal_prefix_matches_the_segment_walk(self):
-        globs = [g for r in _default_index().rules for g in r.globs] + ["*.rs", "**/x", "a/b*/c", "a/[x]/y", "a/b/"]
+        globs = [g for r in rel.load().rules for g in r.globs] + ["*.rs", "**/x", "a/b*/c", "a/[x]/y", "a/b/"]
         self.assertEqual([g for g in globs if rel.literal_prefix(g) != old_literal_prefix(g)], [])
 
     @unittest.skipUnless(os.environ.get("CMUX_BENCH_WALL"), "wall-clock check: set CMUX_BENCH_WALL=1 (a quiet host)")
     def test_mapped_self_bench_runs_flat_at_ten_times_the_rules(self):
         one, ten = (min(rel.self_bench(2000, k) for _ in range(2)) for k in (1, 10))
         self.assertLess(ten, one * 3 + 0.1, f"self-bench: 10x rules {ten:.2f} s vs {one:.2f} s (want < 3x)")
-
-
-
-def setUpModule() -> None:
-    RelevanceIndexTest.setUpClass()
-    RelevanceMapFileTest.setUpClass()
-    _run_cases_in_fork_pool(
-        RelevanceIndexTest,
-        RelevanceMapFileTest,
-        ForPathsCliTest,
-        AreaOwnsReds,
-        ForPathsRunTest,
-    )
 
 
 if __name__ == "__main__":

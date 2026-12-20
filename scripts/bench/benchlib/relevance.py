@@ -754,32 +754,23 @@ def merged_changes(days: int, refs: tuple[str, ...] = ("origin/feat-cmux-next", 
 # ---- the generated section -----------------------------------------------------------------------------------
 
 def _tracked(root: Path) -> list[str]:
-    res = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True, timeout=60)
+    res = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True)
     return [p for p in res.stdout.decode().split("\0") if p]
 
 
-def _toml(path: Path, cache: dict[Path, dict] | None = None) -> dict:
-    if cache is not None and path in cache:
-        return cache[path]
+def _crate_name(root: Path, crate_dir: str) -> str:
     try:
-        doc = tomllib.loads(path.read_text(encoding="utf-8"))
+        doc = tomllib.loads((root / crate_dir / "Cargo.toml").read_text(encoding="utf-8"))
+        return doc.get("package", {}).get("name") or crate_dir.rsplit("/", 1)[-1]
     except (OSError, tomllib.TOMLDecodeError):
-        doc = {}
-    if cache is not None:
-        cache[path] = doc
-    return doc
+        return crate_dir.rsplit("/", 1)[-1]
 
 
-def _crate_name(root: Path, crate_dir: str, toml_cache: dict[Path, dict] | None = None) -> str:
-    doc = _toml(root / crate_dir / "Cargo.toml", toml_cache)
-    pkg = doc.get("package")
-    return (pkg.get("name") if isinstance(pkg, dict) else None) or crate_dir.rsplit("/", 1)[-1]
-
-
-def _crate_deps(root: Path, crate_dir: str, toml_cache: dict[Path, dict] | None = None) -> set[str]:
+def _crate_deps(root: Path, crate_dir: str) -> set[str]:
     """The package names a crate's Cargo.toml depends on: normal, dev and build, any target, renames resolved."""
-    doc = _toml(root / crate_dir / "Cargo.toml", toml_cache)
-    if not doc:
+    try:
+        doc = tomllib.loads((root / crate_dir / "Cargo.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
         return set()
     out: set[str] = set()
     for table in [doc, *(doc.get("target") or {}).values()]:
@@ -789,37 +780,32 @@ def _crate_deps(root: Path, crate_dir: str, toml_cache: dict[Path, dict] | None 
     return out
 
 
-def reverse_dependents(
-    root: Path,
-    crate_dirs: list[str],
-    *,
-    _toml_cache: dict[Path, dict] | None = None,
-) -> dict[str, list[str]]:
+def reverse_dependents(root: Path, crate_dirs: list[str]) -> dict[str, list[str]]:
     """crate name -> the crates that depend on it directly (a change to it can break them), across workspaces.
 
     Direct only: a crate's own tests plus its direct dependents' tests catch the API and format breaks the
     folder layout misses (cmux-history's Visit field broke cmux-tui-core; a new cmux-action-catalog action
     broke cmux-palette-eval and cmux-layout-reducer), and the widest crate (cmux-process) adds 32, not 200.
     Across workspaces: cmux-app-ffi is its own workspace and path-depends on cmux-tui's crates."""
-    cache = {} if _toml_cache is None else _toml_cache
-    crates = {_crate_name(root, d, cache): _crate_deps(root, d, cache) for d in crate_dirs}
+    crates = {_crate_name(root, d): _crate_deps(root, d) for d in crate_dirs}
     return {name: sorted(c for c, deps in crates.items() if name in deps and c != name) for name in crates}
 
 
-def cargo_workspace(
-    root: Path,
-    crate_dir: str,
-    *,
-    _toml_cache: dict[Path, dict] | None = None,
-    _ws_cache: dict[str, tuple[set[str], tuple[str, ...]] | None] | None = None,
-) -> str:
+def _toml(path: Path) -> dict:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def cargo_workspace(root: Path, crate_dir: str) -> str:
     """The folder whose Cargo.toml is the crate's workspace root, the way cargo finds it: the crate's own
     [workspace]; else its package.workspace key; else the nearest ancestor with a [workspace] that lists it as a
     member (and does not exclude it); else the crate alone. cmux-app-ffi and the crates it lists
     (cmux-launch-shell, ...) are their own workspace inside cmux-tui/, so `--manifest-path cmux-tui/Cargo.toml
     -p cmux-app-ffi` names no package."""
     crate_dir = posixpath.normpath(crate_dir)
-    doc = _toml(root / crate_dir / "Cargo.toml", _toml_cache)
+    doc = _toml(root / crate_dir / "Cargo.toml")
     if "workspace" in doc:
         return crate_dir
     key = (doc.get("package") or {}).get("workspace")
@@ -828,47 +814,24 @@ def cargo_workspace(
     parts = crate_dir.split("/")
     for depth in range(len(parts) - 1, 0, -1):
         ws = "/".join(parts[:depth])
-        if _ws_cache is not None and ws in _ws_cache:
-            ws_info = _ws_cache[ws]
-        else:
-            ws_doc = (_toml(root / ws / "Cargo.toml", _toml_cache) or {}).get("workspace")
-            if ws_doc is None:
-                ws_info = None
-            else:
-                excluded_norms = tuple(posixpath.normpath(e) for e in ws_doc.get("exclude", []))
-                members = {posixpath.normpath(m.rstrip("/")) for pat in ws_doc.get("members", [])
-                           for m in ([pat] if not any(ch in pat for ch in "*?[")
-                                     else [str(x.relative_to(root / ws)) for x in (root / ws).glob(pat)])}
-                ws_info = (members, excluded_norms)
-            if _ws_cache is not None:
-                _ws_cache[ws] = ws_info
-        if ws_info is None:
+        ws_doc = (_toml(root / ws / "Cargo.toml") or {}).get("workspace")
+        if ws_doc is None:
             continue
-        members, excluded_norms = ws_info
         rel_dir = "/".join(parts[depth:])
-        excluded = any(rel_dir == e or rel_dir.startswith(e + "/") for e in excluded_norms)
+        excluded = any(rel_dir == posixpath.normpath(e) or rel_dir.startswith(posixpath.normpath(e) + "/")
+                       for e in ws_doc.get("exclude", []))
+        members = {posixpath.normpath(m.rstrip("/")) for pat in ws_doc.get("members", [])
+                   for m in ([pat] if not any(ch in pat for ch in "*?[")
+                             else [str(x.relative_to(root / ws)) for x in (root / ws).glob(pat)])}
         return ws if rel_dir in members and not excluded else crate_dir
     return crate_dir
 
 
-def cargo_test_commands(
-    root: Path,
-    crate_dirs: list[str],
-    *,
-    _toml_cache: dict[Path, dict] | None = None,
-    _ws_cache: dict[str, tuple[set[str], tuple[str, ...]] | None] | None = None,
-    _crate_ws_cache: dict[str, str] | None = None,
-) -> list[str]:
+def cargo_test_commands(root: Path, crate_dirs: list[str]) -> list[str]:
     """One `cargo test --manifest-path WS/Cargo.toml -p A -p B` per workspace the crates belong to."""
     by_ws: dict[str, list[str]] = {}
     for d in crate_dirs:
-        if _crate_ws_cache is not None and d in _crate_ws_cache:
-            ws = _crate_ws_cache[d]
-        else:
-            ws = cargo_workspace(root, d, _toml_cache=_toml_cache, _ws_cache=_ws_cache)
-            if _crate_ws_cache is not None:
-                _crate_ws_cache[d] = ws
-        by_ws.setdefault(ws, []).append(_crate_name(root, d, _toml_cache))
+        by_ws.setdefault(cargo_workspace(root, d), []).append(_crate_name(root, d))
     return [f"cargo test --manifest-path {ws}/Cargo.toml " + " ".join(f"-p {c}" for c in names)
             for ws, names in by_ws.items()]
 
@@ -899,7 +862,7 @@ def layout_root(root: Path, files: list[str]):
         return
     try:
         staged = subprocess.run(["git", "ls-files", "-s", "-z", "--", *[f":(literal){f}" for f in missing]],
-                                cwd=root, capture_output=True, check=True, timeout=60).stdout.decode()
+                                cwd=root, capture_output=True, check=True).stdout.decode()
     except (OSError, subprocess.CalledProcessError) as err:
         raise MapError(f"relevance map: {len(missing)} manifests are not on disk (a sparse checkout?) and the git "
                        f"index cannot be read ({err}); refusing to generate units from a partial tree") from None
@@ -913,7 +876,7 @@ def layout_root(root: Path, files: list[str]):
         raise MapError(f"relevance map: {len(lost)} manifests are neither on disk nor in the git index "
                        f"({lost[:3]}); refusing to generate units from a partial tree")
     batch = subprocess.run(["git", "cat-file", "--batch"], cwd=root, check=True, capture_output=True,
-                           input="".join(blobs[f] + "\n" for f in missing).encode(), timeout=60).stdout
+                           input="".join(blobs[f] + "\n" for f in missing).encode()).stdout
     with tempfile.TemporaryDirectory(prefix="relevance-layout-") as tmp:
         view = Path(tmp)
         for f in files:
@@ -951,11 +914,8 @@ def _generate_units(root: Path, files: list[str]) -> list[dict]:
     units: list[dict] = []
     crate_dirs = [d for d in sorted(dirs) if len(d.split("/")) >= 2 and d.split("/")[-2] == "crates"
                   and (root / d / "Cargo.toml").is_file()]
-    toml_cache: dict[Path, dict] = {}
-    ws_cache: dict[str, tuple[set[str], tuple[str, ...]] | None] = {}
-    crate_ws_cache: dict[str, str] = {}
-    rdeps = reverse_dependents(root, crate_dirs, _toml_cache=toml_cache)
-    crate_dir_of = {_crate_name(root, d, toml_cache): d for d in crate_dirs}
+    rdeps = reverse_dependents(root, crate_dirs)
+    crate_dir_of = {_crate_name(root, d): d for d in crate_dirs}
 
     def add(name: str, path: str, tests: list[str] | None = None, dependents: list[str] | None = None):
         units.append({"name": name, "paths": [path + "/**"], "tests": tests or [], "dependents": dependents or []})
@@ -968,20 +928,9 @@ def _generate_units(root: Path, files: list[str]) -> list[dict]:
         parts = d.split("/")
         # Rust crates: cmux-tui/crates/X, cmux-next-ios/rust/crates/X, any */crates/X with a Cargo.toml.
         if len(parts) >= 2 and parts[-2] == "crates" and (root / d / "Cargo.toml").is_file():
-            crate = _crate_name(root, d, toml_cache)
+            crate = _crate_name(root, d)
             deps = rdeps.get(crate, [])
-            tests = (
-                cargo_test_commands(
-                    root, [d], _toml_cache=toml_cache, _ws_cache=ws_cache, _crate_ws_cache=crate_ws_cache
-                )
-                + cargo_test_commands(
-                    root,
-                    [crate_dir_of[c] for c in deps],
-                    _toml_cache=toml_cache,
-                    _ws_cache=ws_cache,
-                    _crate_ws_cache=crate_ws_cache,
-                )
-            )
+            tests = cargo_test_commands(root, [d]) + cargo_test_commands(root, [crate_dir_of[c] for c in deps])
             add(f"rust:{crate}", d, tests, deps)
         # Swift packages: <pkg>/Sources/<Module> and <pkg>/Tests/<Target> with a Package.swift beside them.
         elif len(parts) >= 3 and parts[-2] in ("Sources", "Tests") and (root / "/".join(parts[:-2]) / "Package.swift").is_file():
