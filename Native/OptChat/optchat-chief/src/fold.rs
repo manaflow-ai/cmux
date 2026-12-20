@@ -520,6 +520,18 @@ impl TurnFold {
         self.earlier_scope.root != self.earlier_start
     }
 
+    /// Continue an interrupted queue read without refetching all of
+    /// the preceding prompt or borrowing its partial reply.
+    pub(crate) fn predecessor_tail(&self) -> Self {
+        Self {
+            earlier_scope: self.earlier_scope.clone(),
+            earlier_start: self.earlier_start,
+            earlier_tools: self.earlier_tools.clone(),
+            earlier_through: self.earlier_through,
+            ..Self::after(self.earlier_through)
+        }
+    }
+
     pub(crate) fn observe_earlier_process(&mut self, event: &AcpmuxEvent) {
         // A prompt can wait through more than one other caller.
         // Only its original predecessor keeps the old recipient.

@@ -326,9 +326,9 @@ impl Reports {
         // prompt. Only a recovered, reused session also has a known
         // admission to replay before we cross into another caller.
         self.scope.root.is_some_and(|root| {
-            self.earlier
-                .as_ref()
-                .is_none_or(|old| root > old.admitted_at)
+            self.earlier.as_ref().is_none_or(|old| {
+                root != old.admitted_at && root > old.predecessor_through.unwrap_or_default()
+            })
         })
     }
 
@@ -344,11 +344,10 @@ impl Reports {
     }
 
     fn foreign_report(&self, seq: u64, source: &ReportSource, notified: &BTreeSet<String>) -> bool {
-        if self
-            .earlier
-            .as_ref()
-            .map_or_else(|| !self.foreign_turn(), |old| seq < old.admitted_at)
-        {
+        if self.earlier.as_ref().map_or_else(
+            || !self.foreign_turn(),
+            |old| seq < old.admitted_at && seq <= old.predecessor_through.unwrap_or_default(),
+        ) {
             return false;
         }
         match source {
@@ -584,7 +583,9 @@ impl Brain {
             if let Some(old) = &r.earlier {
                 // Both questions may have started a command. A reconnect
                 // without a cause is not evidence that the newer one won.
-                let earlier = if start < old.admitted_at {
+                let earlier = if start < old.admitted_at
+                    && start <= old.predecessor_through.unwrap_or_default()
+                {
                     true
                 } else if let Some((_, tool)) =
                     r.live_origin.as_ref().filter(|(at, _)| *at == start)
@@ -1061,7 +1062,7 @@ impl Brain {
                 && let Some(r) = current.as_mut()
                 && r.earlier
                     .as_ref()
-                    .is_some_and(|o| event.seq >= o.admitted_at)
+                    .is_some_and(|o| event.seq > o.predecessor_through.unwrap_or_default())
             {
                 r.scope.observe(event);
             }
@@ -1093,7 +1094,7 @@ impl Brain {
             if let Some(r) = &mut current {
                 if r.earlier
                     .as_ref()
-                    .is_none_or(|old| event.seq >= old.admitted_at)
+                    .is_none_or(|old| event.seq > old.predecessor_through.unwrap_or_default())
                 {
                     r.scope.observe(event);
                 }

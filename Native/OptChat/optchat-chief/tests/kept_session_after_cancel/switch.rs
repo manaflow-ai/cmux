@@ -800,7 +800,25 @@ fn a_queued_reuse_stop_across_restart_withdraws_only_our_prompt() {
 }
 
 fn stop_queued(restarting: bool) {
+    stop_queued_with_build(restarting, false);
+}
+
+#[test]
+fn a_gap_process_stop_during_restart_keeps_the_running_build() {
+    stop_queued_with_build(true, true);
+}
+
+#[test]
+fn a_gap_process_stop_before_restart_keeps_the_running_build() {
+    stop_queued_with_build(false, true);
+}
+
+fn stop_queued_with_build(restarting: bool, build: bool) {
     let mut h = queued_reuse();
+    if build {
+        h.agents
+            .append_events("s1", vec![process_from("background", "running")]);
+    }
     // The older task is still active. Atomic close-if-idle must
     // reject during this interval and succeed once it finishes.
     h.agents.inner.lock().unwrap().conditional_busy = true;
@@ -842,6 +860,10 @@ fn stop_queued(restarting: bool) {
         "s1",
         vec![serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}})],
     );
+    if build {
+        check_report_cause(&mut h, "one", "two", Some("build"));
+        return;
+    }
     h.agents.inner.lock().unwrap().conditional_busy = false;
     let deadline = std::time::Instant::now() + Duration::from_secs(6);
     while !h
@@ -1149,6 +1171,15 @@ fn earlier_tasks(restart: bool, extra: Option<Value>) -> Harness {
 }
 
 fn earlier_tasks_and_report(restart: bool, extra: Option<Value>, report: Option<Value>) -> Harness {
+    gap_tasks(restart, extra, report, Vec::new())
+}
+
+fn gap_tasks(
+    restart: bool,
+    extra: Option<Value>,
+    report: Option<Value>,
+    between: Vec<Value>,
+) -> Harness {
     let mut h = queued_reuse();
     let mut new_process = process_from("background", "running");
     new_process["msg"]["process"]["toolCallId"] = serde_json::json!("fresh");
@@ -1162,6 +1193,11 @@ fn earlier_tasks_and_report(restart: bool, extra: Option<Value>, report: Option<
         update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Other progress 267."}})),
         process_from("background","running"),
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
+    ]);
+    if !between.is_empty() {
+        h.agents.append_events("s1", between);
+    }
+    h.agents.append_events("s1",vec![
         serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
         update("tool_call",serde_json::json!({"toolCallId":"fresh","title":"Bash","rawInput":{"command":"echo 267"},"_meta":{"claude":{"tool":"Bash"}}})),
         new_process,
@@ -2720,4 +2756,78 @@ fn a_gap_process_dequeue_cannot_borrow_a_new_callers_tools() {
     observed_bracket(&mut h, "s1", "ended", "Wrong final.");
     h.settle_posts();
     assert_eq!(posted(&h, "Wrong final."), 0);
+}
+
+#[test]
+fn a_gap_process_foreign_report_during_admission_is_never_ours() {
+    foreign_report_at_admission(false);
+}
+#[test]
+fn a_gap_process_foreign_report_during_admission_is_never_ours_after_restart() {
+    foreign_report_at_admission(true);
+}
+fn foreign_report_at_admission(restart: bool) {
+    use serde_json::json;
+    let mut other = process_from("background", "running");
+    other["msg"]["process"]["toolCallId"] = json!("third");
+    other["msg"]["process"]["id"] = json!("s1/b3");
+    other["msg"]["process"]["taskId"] = json!("b3");
+    let mut h = gap_tasks(
+        restart,
+        None,
+        None,
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{"turnId":"later","promptId":"unrelated"}}),
+            other,
+            json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"later","stopReason":"end_turn"}}),
+            json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"third"}}}),
+            update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"Third party report 307."}}),
+            ),
+            json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","reason":"result","quiet":false}}),
+        ],
+    );
+    h.settle_posts();
+    assert_eq!(
+        posted(&h, "Third party report 307."),
+        0,
+        "log={:?}",
+        h.log().iter().rev().take(5).collect::<Vec<_>>()
+    );
+    if restart {
+        // As in recovered_prefix, a continuation reads the recovered answer
+        // and owns the only final delivery to the original question.
+        let inner = h.agents.inner.lock().unwrap();
+        assert_eq!(inner.prompts.len(), 1);
+        let carried = texts(&inner.prompts[0]).join("\n");
+        assert_eq!(carried.matches("New answer 267.").count(), 1, "{carried}");
+        assert!(!carried.contains("Third party report 307."), "{carried}");
+        drop(inner);
+        let owner = h.owner.lock().unwrap();
+        let question = owner
+            .messages
+            .iter()
+            .find(|m| {
+                m.parts
+                    .iter()
+                    .any(|part| matches!(part,Part::Text{text,..} if text=="two"))
+            })
+            .unwrap();
+        let replies: Vec<_> = owner
+            .ops
+            .iter()
+            .filter_map(|(_, op)| match op {
+                Op::MessageSend { answers, parts, .. } if answers.contains(&question.id) => {
+                    Some(parts)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(replies.len(), 1);
+        assert!(matches!(replies[0].as_slice(),[Part::Text{text,..}] if text=="answer 0"));
+    } else {
+        assert_eq!(posted(&h, "New answer 267."), 1);
+    }
+    check_report_cause(&mut h, "one", "two", Some("build"));
 }

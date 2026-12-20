@@ -307,6 +307,9 @@ impl Replay<'_> {
 pub(crate) struct Follow {
     pub after: u64,
     pub ordinary: bool,
+    /// A successful withdrawal leaves the predecessor as the only
+    /// recipient. Its tools still need the same scope after restart.
+    pub queued: Option<(u64, std::collections::BTreeSet<String>)>,
 }
 
 pub(crate) enum Adoption {
@@ -329,8 +332,9 @@ pub(crate) fn pending_admission(
     delivered: Option<u64>,
     stop: bool,
 ) -> Result<(Option<Adoption>, Option<crate::state::EarlierWork>), String> {
-    let retired = || {
+    let retired = |queued| {
         Some(Adoption::Done(Some(Follow {
+            queued,
             // Admission scans start before the preceding report may
             // have committed. Never replay its delivered outbox.
             after: delivered.unwrap_or(after),
@@ -342,9 +346,6 @@ pub(crate) fn pending_admission(
     } else {
         Ok(false)
     };
-    if matches!(removed, Ok(true)) {
-        return Ok((retired(), None));
-    }
     use crate::fold::QueuedStop;
     let mut events = TurnFold::after(after);
     let read = agents.recovery_pages(
@@ -398,11 +399,21 @@ pub(crate) fn pending_admission(
     })
     .carried_target(&events)
     .is_some();
+    if read.is_ok()
+        && events.admitted_at.is_none()
+        && (matches!(removed, Ok(true)) || events.queued_stop != Some(QueuedStop::Waiting))
+    {
+        return Ok((
+            retired(Some((events.earlier_through, events.earlier_tools))),
+            None,
+        ));
+    }
     let earlier = events
         .admitted_at
         .map(|admitted_at| crate::state::EarlierWork {
             prompt: prompt.to_owned(),
             admitted_at,
+            predecessor_through: Some(events.earlier_through.min(admitted_at.saturating_sub(1))),
             delivered_through: delivered.unwrap_or(after),
             tools: events.earlier_tools,
             answers: Vec::new(),
@@ -425,7 +436,7 @@ pub(crate) fn pending_admission(
             .unwrap_or_else(|| "the queued prompt is changing hands".into())),
         // An ended prompt still identifies the earlier reader. Stop
         // cannot cancel it, but must not forget that boundary.
-        Ok(()) => Ok((retired(), earlier)),
+        Ok(()) => Ok((retired(None), earlier)),
     }
 }
 
@@ -659,6 +670,7 @@ fn recover(
                 .chain(moved)
                 .min()
                 .map(|after| Follow {
+                    queued: None,
                     after,
                     ordinary: false,
                 }),
@@ -713,6 +725,7 @@ fn recover(
                     publish_saved(chat, &orphan.session, Some(revision))?;
                 }
                 return Ok(Adoption::Done(Some(Follow {
+                    queued: None,
                     after,
                     ordinary: true,
                 })));
@@ -727,6 +740,7 @@ fn recover(
                 recheck()?;
                 publish_saved(chat, &orphan.session, Some(revision))?;
                 return Ok(Adoption::Done(Some(Follow {
+                    queued: None,
                     after,
                     ordinary: false,
                 })));
@@ -759,6 +773,7 @@ fn recover(
             // cursor together, before starting the first history read.
             recheck()?;
             return Ok(Adoption::Done(Some(Follow {
+                queued: None,
                 after,
                 ordinary: false,
             })));
@@ -860,6 +875,7 @@ fn recover(
                 .chain(moved)
                 .min()
                 .map(|after| Follow {
+                    queued: None,
                     after,
                     ordinary: false,
                 })

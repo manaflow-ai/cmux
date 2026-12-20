@@ -42,6 +42,7 @@ impl Brain {
         }
         let failed = self.state.orphan_replies.remove(session);
         let silent = diagnostic == "silent";
+        let tool_reply = failed.as_ref().and_then(|r| r.tool_reply.clone());
         // A note-only automation has no person ids. Only deliver it while
         // its own resume is outstanding. Already answered people stay closed.
         let note_only = resume
@@ -166,6 +167,13 @@ impl Brain {
                 }
             }
         }
+        // A duplicate still owes a Done marker. Decide only after
+        // filtering the exact original set of questions for delivery.
+        let silent = silent
+            || (sealed
+                && tool_reply.is_some_and(|p| {
+                    p.conversation == conversation && p.answers == answers && p.text == notice
+                }));
         if self.state.conversation.as_deref() == Some(&conversation) {
             self.retain_child_result(&answers, notice, &result_key, silent.then_some(session));
             for row in &mut self.state.awaiting {

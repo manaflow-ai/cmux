@@ -2108,6 +2108,7 @@ impl Brain {
             self.state.orphan_replies.insert(
                 orphan.session.clone(),
                 crate::state::AdoptedReply {
+                    tool_reply: turn.tool_reply.clone(),
                     final_posted: false,
                     warning_only: text == crate::acpmux::UNCONFIRMED,
                     turn_key: turn.key.clone(),

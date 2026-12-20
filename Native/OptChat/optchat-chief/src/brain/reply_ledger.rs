@@ -256,15 +256,24 @@ impl Brain {
         {
             return;
         }
+        let receipt = || crate::state::ToolReply {
+            conversation: conversation.to_owned(),
+            text: text.clone(),
+            answers: post.seen.clone(),
+        };
         if let Some(turn) = turn {
             if post.seen == turn.answers {
-                turn.tool_reply = Some(crate::state::ToolReply {
-                    conversation: conversation.to_owned(),
-                    text: text.clone(),
-                    answers: post.seen.clone(),
-                });
+                turn.tool_reply = Some(receipt());
             }
             return;
+        }
+        if let Some(adopted) = self
+            .state
+            .orphan_replies
+            .values_mut()
+            .find(|v| v.turn_key == source && v.answers == post.seen)
+        {
+            adopted.tool_reply = Some(receipt());
         }
 
         // Pacing or a rate rejection can delay the tool until its

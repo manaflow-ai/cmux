@@ -209,6 +209,7 @@ pub enum Input {
     },
     EarlierWork {
         session: String,
+        through: u64,
         start: u64,
         tools: std::collections::BTreeSet<String>,
     },
@@ -2357,6 +2358,7 @@ impl Brain {
             }
             Input::EarlierWork {
                 session,
+                through,
                 start,
                 tools,
             } => {
@@ -2372,6 +2374,7 @@ impl Brain {
                         crate::state::EarlierWork {
                             prompt: self.state.pending_reuse[&session].0.clone(),
                             admitted_at: start,
+                            predecessor_through: Some(through),
                             delivered_through: old.after,
                             tools,
                             answers: old.report_route.answers.clone(),

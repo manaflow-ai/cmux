@@ -152,6 +152,10 @@ pub struct EarlierWork {
     #[serde(default)]
     pub prompt: String,
     pub admitted_at: u64,
+    /// Last event before a different caller took the predecessor's
+    /// place. A report in that gap needs an independently known cause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predecessor_through: Option<u64>,
     /// Old reports can be committed before admission while the
     /// process reader still has to replay their start records.
     #[serde(default)]
@@ -2313,6 +2317,10 @@ pub struct StoppedReply {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdoptedReply {
+    /// The tool post was acknowledged before this hand-off. A sealed
+    /// answer must still settle the caller without posting it twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_reply: Option<ToolReply>,
     /// Match only a send made in the interrupted turn. A delayed
     /// acknowledgement can arrive while a different turn is running.
     #[serde(default, skip_serializing_if = "String::is_empty")]

@@ -977,6 +977,8 @@ impl Brain {
                         }
                         if saved_earlier.is_some() {
                             reports.earlier = saved_earlier;
+                        } else if let Some((through, tools)) = cursor.queued {
+                            reports.pre_admission(through, tools);
                         }
                         reports.after = reports.after.min(after);
                         reports.drain_idle |= cursor.ordinary;

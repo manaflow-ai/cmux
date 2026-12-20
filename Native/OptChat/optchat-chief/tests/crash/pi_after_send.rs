@@ -231,6 +231,13 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
                 .unwrap(),
             );
         } else {
+            if route == "tool_echo" {
+                state.turn.as_mut().unwrap().tool_reply = Some(optchat_chief::state::ToolReply {
+                    conversation: state.conversation.clone().unwrap(),
+                    answers: vec!["msg_1".into()],
+                    text: "Published ticket 216".into(),
+                });
+            }
             state
                 .turn
                 .as_mut()
@@ -664,4 +671,11 @@ fn a_pi_result_cannot_ignore_the_replacement_daemons_initial_revision() {
 #[test]
 fn a_pi_result_cannot_skip_a_reconnect_list_after_an_early_idle_change() {
     check_observed("untrusted_missing_before_up");
+}
+
+#[test]
+fn a_tool_echo_after_recovering_a_completed_pi_tool_stays_single() {
+    let h = pi_post_send(true, "tool_echo");
+    let owner = h.owner.lock().unwrap();
+    assert!(owner.sends().is_empty(), "{:?}", owner.sends());
 }
