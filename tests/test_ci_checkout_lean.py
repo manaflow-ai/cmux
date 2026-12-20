@@ -553,8 +553,7 @@ class CheckoutLeanTest(unittest.TestCase):
         source_exts = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
         skip_dirs = {"node_modules", ".next", ".vercel", "dist", "build"}
         web_root = (ROOT / "web").resolve()
-        web_root_str = str(web_root)
-        web_prefix = web_root_str.rstrip(os.sep) + os.sep
+        web_prefix = str(web_root).rstrip(os.sep) + os.sep
         resolve_cache: dict[tuple[str, str], Path | None] = {}
 
         def resolve_import(src_file: Path, spec: str) -> Path | None:
@@ -578,12 +577,13 @@ class CheckoutLeanTest(unittest.TestCase):
 
         external_refs: dict[str, list[str]] = {}
         queue: deque[Path] = deque()
+        skip_dirs_b = tuple(d.encode("ascii") for d in skip_dirs)
         source_files, has_symlinks = _scan_dir_for_sources(web_root, skip_dirs, source_exts)
         for dirpath, filename in source_files:
             full = os.path.join(dirpath, filename)
             with open(full, "rb") as stream:
                 raw = stream.read()
-            if not has_symlinks and b".." not in raw:
+            if not has_symlinks and b".." not in raw and not any(d in raw for d in skip_dirs_b):
                 continue
             if b"from" not in raw and b"import" not in raw and b"require" not in raw:
                 continue
@@ -597,7 +597,7 @@ class CheckoutLeanTest(unittest.TestCase):
                     continue
                 if not has_symlinks:
                     norm = os.path.normpath(os.path.join(dirpath, spec))
-                    if norm == web_root_str or (
+                    if (
                         norm.startswith(web_prefix)
                         and skip_dirs.isdisjoint(norm[len(web_prefix):].split(os.sep))
                     ):
@@ -696,8 +696,7 @@ class CheckoutLeanTest(unittest.TestCase):
         source_exts = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
         skip_dirs = {"node_modules", "dist", "build", ".vite"}
         wv_root = (ROOT / "webviews").resolve()
-        wv_root_str = str(wv_root)
-        wv_prefix = wv_root_str.rstrip(os.sep) + os.sep
+        wv_prefix = str(wv_root).rstrip(os.sep) + os.sep
         resolve_cache: dict[tuple[str, str], Path | None] = {}
 
         def resolve_import(src_file: Path, spec: str) -> Path | None:
@@ -722,12 +721,13 @@ class CheckoutLeanTest(unittest.TestCase):
 
         external_refs: dict[str, list[str]] = {}
         queue: deque[Path] = deque()
+        skip_dirs_b = tuple(d.encode("ascii") for d in skip_dirs)
         source_files, has_symlinks = _scan_dir_for_sources(wv_root, skip_dirs, source_exts)
         for dirpath, filename in source_files:
             full = os.path.join(dirpath, filename)
             with open(full, "rb") as stream:
                 raw = stream.read()
-            if not has_symlinks and b".." not in raw:
+            if not has_symlinks and b".." not in raw and not any(d in raw for d in skip_dirs_b):
                 continue
             if b"from" not in raw and b"import" not in raw and b"require" not in raw:
                 continue
@@ -742,7 +742,7 @@ class CheckoutLeanTest(unittest.TestCase):
                 if not has_symlinks:
                     clean = spec.split("?", 1)[0].split("#", 1)[0]
                     norm = os.path.normpath(os.path.join(dirpath, clean))
-                    if norm == wv_root_str or (
+                    if (
                         norm.startswith(wv_prefix)
                         and skip_dirs.isdisjoint(norm[len(wv_prefix):].split(os.sep))
                     ):
