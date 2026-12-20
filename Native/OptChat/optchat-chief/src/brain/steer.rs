@@ -74,7 +74,125 @@ fn uncertain(reason: &str) -> bool {
         || reason.contains("acpmux connection closed")
 }
 
+/// Count whole inputs, including the blank lines between texts.
+fn steer_prefix(sizes: impl Iterator<Item = (usize, usize)>, limits: (usize, usize)) -> usize {
+    let (mut bytes, mut images) = (0usize, 0usize);
+    sizes
+        .enumerate()
+        .take_while(|(index, (text, pics))| {
+            bytes += text + if *index == 0 { 0 } else { 2 };
+            images += pics;
+            bytes <= limits.0 && images <= limits.1
+        })
+        .count()
+}
+
+/// A relay waiting for an ask-policy turn must not block an owner
+/// correction. Leave reports together and respect other conversations,
+/// owner actions and resumes. The read cursor stays behind this gap.
+/// log_items records the delivered IDs in logged_ahead until it closes.
+fn priority_start(queue: &std::collections::VecDeque<Queued>, side: Option<&str>) -> usize {
+    let mut restricted = false;
+    for (index, q) in queue.iter().enumerate() {
+        if q.conversation.as_deref() != side {
+            break;
+        }
+        if q.is_owner_message() {
+            return if restricted { index } else { 0 };
+        }
+        // Routine notifications can arrive between a report and an
+        // owner edit. Keep them queued together. An urgent note at the
+        // front keeps its place, as do actions and resumes.
+        if restricted && matches!(q.source, Source::Note) {
+            continue;
+        }
+        if !matches!(
+            q.source,
+            Source::Message { .. } | Source::Peer { .. } | Source::Spawn(_) | Source::Child { .. }
+        ) {
+            break;
+        }
+        restricted |= q.requires_approval();
+    }
+    // Do not send just the eligible prefix of a blocked group. A
+    // pending owner steer can still be refused and must return behind
+    // the entire group. The next ask-policy turn takes them together.
+    if restricted { queue.len() } else { 0 }
+}
+
 impl Brain {
+    /// ACP steers and native tool boundaries must draw from the same
+    /// inputs. An owner turn cannot absorb a report needing an ask floor.
+    fn live_inputs<'a>(
+        &'a self,
+        side: Option<&'a str>,
+    ) -> (usize, impl Iterator<Item = &'a Queued>) {
+        let skip = if self.turn_ask {
+            0
+        } else {
+            priority_start(&self.queue, side)
+        };
+        let eligible = self
+            .queue
+            .iter()
+            .skip(skip)
+            .take_while(move |q| q.conversation.as_deref() == side)
+            .take_while(move |q| {
+                self.turn_ask || (!q.requires_approval() && (skip == 0 || q.is_owner_message()))
+            });
+        (skip, eligible)
+    }
+
+    /// Read one complete batch before the model can act. A receipt may
+    /// wait until turn end, so the next write is too late for a correction
+    /// already behind a report. Oversized batches stay queued together.
+    pub(super) fn take_live_inputs(
+        &mut self,
+        side: Option<&str>,
+        limits: Option<(usize, usize)>,
+    ) -> Vec<Queued> {
+        let mut items = Vec::new();
+        loop {
+            let (skip, inputs) = self.live_inputs(side);
+            let take = inputs.count();
+            if take == 0 {
+                break;
+            }
+            items.extend(self.queue.drain(skip..skip + take));
+        }
+        let Some(limits) = limits else { return items };
+        let sizes = |q: &Queued| (q.text.len(), q.images.len());
+        let prefix = steer_prefix(items.iter().map(sizes), limits);
+        if items[prefix..].iter().any(Queued::is_owner_message) {
+            // An ordinary note or child report must not crowd out a
+            // correction. Keep urgent notes and action barriers in place.
+            let can_wait = |q: &Queued| {
+                q.arrival != 0
+                    && matches!(
+                        q.source,
+                        Source::Note | Source::Child { .. } | Source::Spawn(_)
+                    )
+            };
+            let needed = items.iter().filter(|q| !can_wait(q));
+            if steer_prefix(needed.clone().map(sizes), limits) == needed.count() {
+                let (now, later): (Vec<_>, Vec<_>) = items.into_iter().partition(|q| !can_wait(q));
+                for q in later {
+                    self.restore_input(q);
+                }
+                return now;
+            }
+            // Do not deliver a superseded edit without its correction.
+            for q in items {
+                self.restore_input(q);
+            }
+            return Vec::new();
+        }
+        for q in items.drain(prefix..) {
+            self.restore_input(q);
+        }
+        items
+    }
+
     /// How long a person's steered message may stay unread before the turn
     /// is interrupted; None or zero: it waits for the next tool boundary
     /// (the default; the host sets it).
@@ -135,27 +253,9 @@ impl Brain {
         let Some(session) = session else {
             return false;
         };
-        let (mut bytes, mut images) = (0usize, 0usize);
-        let take = self
-            .queue
-            .iter()
-            .take_while(|q| q.conversation == side)
-            .take_while(|q| {
-                bytes += q.text.len();
-                images += q.images.len();
-                bytes <= optchat_core::VIEW && images <= STEER_IMAGES
-            })
-            .count();
-        if take == 0 {
-            return false;
-        }
-        let items: Vec<Queued> = self.queue.drain(..take).collect();
-        // Never feed a non-owner's text into an approve-all session. It waits
-        // for the current turn to end, then starts its own ask-policy turn.
-        if !self.turn_ask && items.iter().any(Queued::requires_approval) {
-            for item in items.into_iter().rev() {
-                self.queue.push_front(item);
-            }
+        let items =
+            self.take_live_inputs(side.as_deref(), Some((optchat_core::VIEW, STEER_IMAGES)));
+        if items.is_empty() {
             return false;
         }
         let mut blocks: Vec<serde_json::Value> = items
@@ -178,8 +278,8 @@ impl Brain {
                 if let Some(turn) = self.state.turn.as_mut() {
                     turn.pending_steer.truncate(previous);
                 }
-                for q in items.into_iter().rev() {
-                    self.queue.push_front(q);
+                for q in items {
+                    self.restore_input(q);
                 }
                 (self.log)(&format!("saving the pending correction failed: {e}"));
                 self.interrupt_for_person("could not save the pending correction");
@@ -268,13 +368,12 @@ impl Brain {
             }
             return;
         }
-        let mut requeued = 0;
         let mut refused = false;
         while !self.steering.is_empty() {
             let mut steer = self.steering.remove(0);
             if let Some(result) = steer.receipt.take() {
                 refused |= result.as_ref().is_err_and(|e| !uncertain(e)) && !steer.items.is_empty();
-                self.apply_receipt(steer, result, &mut requeued);
+                self.apply_receipt(steer, result);
             }
         }
         if !refused && self.phase == Phase::Running {
@@ -283,12 +382,20 @@ impl Brain {
         self.maybe_start_turn();
     }
 
-    fn apply_receipt(
-        &mut self,
-        mut steer: Steering,
-        result: Result<(), String>,
-        requeued: &mut usize,
-    ) {
+    /// Restore each input by its own arrival. When a skipped relay is
+    /// retracted, one later write can contain both an older child report
+    /// and a newer correction. Neither write order nor batch order is
+    /// then the original queue order. Urgent notes retain priority (0).
+    fn restore_input(&mut self, item: Queued) {
+        let at = self
+            .queue
+            .iter()
+            .rposition(|q| q.arrival <= item.arrival)
+            .map_or(0, |i| i + 1);
+        self.queue.insert(at, item);
+    }
+
+    fn apply_receipt(&mut self, mut steer: Steering, result: Result<(), String>) {
         let id = steer.id;
         if let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == steer.key) {
             let answered = human_messages(&steer.items);
@@ -351,8 +458,7 @@ impl Brain {
                     } else { true }
                 });
                 for revision in revisions {
-                    self.queue.insert(*requeued, revision);
-                    *requeued += 1;
+                    self.restore_input(revision);
                 }
                 if current {
                     // Read: a later message may move the next long call too.
@@ -391,8 +497,7 @@ impl Brain {
                     self.steer_left = Some(steer.key.clone());
                 }
                 for item in steer.items {
-                    self.queue.insert(*requeued, item);
-                    *requeued += 1;
+                    self.restore_input(item);
                 }
                 self.save();
                 if person {
@@ -581,9 +686,9 @@ impl Brain {
             .iter()
             .map(|s| format!("optchat-steer:{}:{}", s.key, s.id))
             .collect();
-        for steer in unread.into_iter().rev() {
-            for item in steer.items.into_iter().rev() {
-                self.queue.push_front(item);
+        for steer in unread {
+            for item in steer.items {
+                self.restore_input(item);
             }
         }
         // Written to the harness and unread: the session may still hold them
@@ -708,4 +813,83 @@ pub(super) fn trusted_relays(items: &[Queued]) -> Option<String> {
         }
     }
     (!names.is_empty()).then(|| names.join(", "))
+}
+
+#[test]
+fn owner_priority_keeps_reports_together_without_passing_another_chat_or_action() {
+    let message = |seq, requires_approval| Queued {
+        arrival: seq,
+        text: String::new(),
+        source: Source::Message {
+            seq,
+            id: format!("m{seq}"),
+            remote: None,
+            requires_approval,
+            report: requires_approval,
+            relay: None,
+        },
+        images: Vec::new(),
+        conversation: None,
+        logged: false,
+    };
+    let mut queue = std::collections::VecDeque::from([
+        message(1, true),
+        Queued {
+            source: Source::Spawn(crate::state::SpawnRef {
+                spawn: "task".into(),
+                subs: vec![],
+                requires_approval: false,
+                quiet: false,
+            }),
+            ..message(2, false)
+        },
+        message(3, false),
+    ]);
+    assert_eq!(priority_start(&queue, None), 2);
+    // An adapter may accept multiple writes before it replies. While
+    // the owner steer waits, another relay must not cause a second
+    // write for the report the owner passed. Refusal requeues in
+    // write order, which would put this older report after the owner.
+    let mut waiting = queue.clone();
+    waiting.swap(0, 1);
+    waiting.remove(2);
+    waiting.push_back(message(4, true));
+    assert_eq!(priority_start(&waiting, None), waiting.len());
+    waiting.push_back(message(5, false));
+    assert_eq!(priority_start(&waiting, None), 3);
+    let mut notes = queue.clone();
+    notes[1].source = Source::Note;
+    assert_eq!(priority_start(&notes, None), 2);
+    notes.swap(0, 1);
+    notes[0].arrival = 0;
+    assert_eq!(priority_start(&notes, None), 0);
+    queue[1].conversation = Some("team".into());
+    assert_eq!(priority_start(&queue, None), queue.len());
+    queue[1].conversation = None;
+    queue[1].source = Source::OwnerAction {
+        requires_approval: true,
+    };
+    assert_eq!(priority_start(&queue, None), queue.len());
+    queue[1] = message(2, false);
+    assert_eq!(priority_start(&queue, None), 1);
+    queue[0] = message(1, false);
+    assert_eq!(priority_start(&queue, None), 0);
+}
+
+#[test]
+fn owner_priority_fits_images_and_text_without_splitting_a_message() {
+    let budget = (optchat_core::VIEW, STEER_IMAGES);
+    assert_eq!(
+        steer_prefix([(1, 19), (1, 1), (0, 1)].into_iter(), budget),
+        2
+    );
+    assert_eq!(steer_prefix([(0, 21)].into_iter(), budget), 0);
+    assert_eq!(
+        steer_prefix([(budget.0 - 3, 0), (1, 0)].into_iter(), budget),
+        2
+    );
+    assert_eq!(
+        steer_prefix([(budget.0 - 2, 0), (1, 0)].into_iter(), budget),
+        1
+    );
 }

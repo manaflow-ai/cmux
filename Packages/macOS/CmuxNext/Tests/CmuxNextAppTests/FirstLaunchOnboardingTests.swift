@@ -202,6 +202,7 @@ struct FirstLaunchOnboardingTests {
             #expect(FirstLaunchOnboarding(defaults: defaults).isDemoFinished)
             #expect(!FirstLaunchOnboarding(defaults: defaults).isSetupModalFinished)
             #expect(services.onboarding.immersiveFinishedThisLaunch)
+            #expect(services.onboarding.setupModalController == nil)
             await services.onboarding.untilImmersiveOnboardingFinished()
         }
     }
@@ -261,6 +262,26 @@ struct FirstLaunchOnboardingTests {
         state.advancePrimary()
         #expect(model.makeItYours.choices.workStyle == pick)
         #expect(state.step == .makeItYours)
+    }
+
+    @Test func lockedTourPreviewShowsNativeTrafficLights() async throws {
+        try await withTempDefaults("preview-lights") { defaults in
+            let host = ImmersiveOnboardingHostImpl(adapter: FakeImmersiveAdapter(), opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
+            let controller = ImmersiveOnboardingController(host: host)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            let buttons = try [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].map {
+                try #require(window.standardWindowButton($0))
+            }
+            for button in buttons { button.isHidden = true }
+            controller.lockFeaturedAppWindow(window)
+            for button in buttons {
+                #expect(!button.isHidden)
+                #expect(button.isEnabled)
+            }
+            #expect(!window.isMovable)
+            #expect(!window.isMovableByWindowBackground)
+        }
     }
 
     @Test func demoWorkspaceSweepClosesOnlyRecordedDemoIDsNeverRealUserWorkspaces() async throws {
@@ -527,11 +548,13 @@ struct FirstLaunchOnboardingTests {
         #expect(bloomed == 1)
         overlay.dismiss(animated: false)
 
-        // Beat 4 Next stays gated after workspace reveal until spotlight finishes, and Tour advances past Agents straight to Permissions.
+        // The last beat stays gated until the spotlight finishes, then goes straight to the outro.
         let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours)
         let state = ImmersiveOnboardingState(model: model, host: nil)
-        #expect(!state.activeStages.contains(.agents))
-        #expect(state.nextActiveStage(after: .tour) == .permissions)
+        #expect(state.activeStages == [.splash, .tour, .welcomeCard])
+        state.updateFeatureFlags(.init(pricingWall: true, mobileQR: true))
+        #expect(state.nextActiveStage(after: .tour) == .welcomeCard)
+        #expect(state.previousActiveStage(before: .welcomeCard) == .tour)
         state.goTo(stage: .tour, beat: .jumpBack)
         #expect(!state.isBeat4WorkspaceRevealed)
         #expect(!state.tourBeatInteractiveComplete)
@@ -541,6 +564,16 @@ struct FirstLaunchOnboardingTests {
         state.completeJumpBackSpotlight()
         #expect(state.tourBeatInteractiveComplete)
         #expect(!state.isCurrentBeatGated)
+        state.advance()
+        #expect(state.stage == .welcomeCard)
+        #expect(state.model.importer.phase == .idle)
+        state.goBack()
+        #expect(state.stage == .welcomeCard)
+        var finished: Bool?
+        state.onRequestClose = { finished = $0 }
+        #expect(finished == nil)
+        state.advance()
+        #expect(finished == true)
         state.cancelInFlightWork()
     }
 
@@ -586,93 +619,4 @@ struct FirstLaunchOnboardingTests {
             try? await Task.sleep(for: .milliseconds(15))
         }
     }
-}
-
-@MainActor
-private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
-    let daemon = DaemonService()
-    var settings: SettingsController? { nil }
-    var workspaces: [ImmersiveWorkspaceSummary] = []
-    var currentWorkspaceID: String?
-    var closedWorkspaceIDs: [String] = []
-    var ready = true
-    var classicAvailability: ImmersiveClassicImportAvailability = .unavailable
-    var classicResult: ImmersiveClassicImportResult = .nothingSaved
-    var classicProgressSteps: [Double] = []
-    var window: NSWindow?
-    var recoveredWindow: NSWindow?
-    var ensureWindowCalls = 0
-    var mountedPanes: [String] = []
-    var chatPane: String?
-    var focusedPaneIDs: [String] = []
-    var performedActions: [(id: String, paneID: String?)] = []
-
-    func isAppAndDaemonReady() -> Bool { ready }
-    func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] { workspaces }
-    func workspaceExists(_ id: String) -> Bool { workspaces.contains { $0.id == id } }
-    func activeWorkspaceID() -> String? { currentWorkspaceID }
-    func closeWorkspaces(_ ids: [String]) async {
-        closedWorkspaceIDs.append(contentsOf: ids)
-        let set = Set(ids)
-        workspaces.removeAll { set.contains($0.id) }
-    }
-    func probeClassicImport() async -> ImmersiveClassicImportAvailability { classicAvailability }
-    func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult {
-        for step in classicProgressSteps { progress(step) }
-        return classicResult
-    }
-
-    func existingBrowserEntry(_ tabID: String) -> BrowserEntry? { nil }
-    func localBrowserTabIDs() -> [String] { [] }
-    func browserTabCurrentURL(_ tab: TabModel) -> String { "" }
-    func isStandInPane(_ paneID: PaneID) -> Bool { false }
-    func paneHandle(id: String) -> PaneID? { nil }
-    func hasAgentChatView(forTabID tabID: String) -> Bool { false }
-    func ensureAgentChatView(forTabID tabID: String) {}
-    func mountedPaneIDs() -> [String] { mountedPanes }
-    func beginInstantCloseWorkspaces(_ ids: [String]) {}
-    func reconcileWindowMembership() {}
-    func realAppWindow() -> NSWindow? { window }
-    func ensureOnboardingWindow() async -> NSWindow? {
-        ensureWindowCalls += 1
-        if window == nil { window = recoveredWindow }
-        return window
-    }
-    func focusRealWindow() {}
-    func sidebarWidth() -> CGFloat { 220 }
-    func isSidebarHidden() -> Bool { false }
-    func setSidebarVisible(_ visible: Bool, animated: Bool) {}
-    func beat4TargetRowRectInWindow(workspaceID: String) -> NSRect? { nil }
-    func setSidebarVisibleWorkspaceIDs(_ ids: Set<String>?) {}
-    func setNewTabPrewarm(count: Int?) {}
-    func makeOnboardingModel() -> OnboardingModel { OnboardingModel(services: MockOnboardingServices(), step: .importData) }
-    func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage? { nil }
-    func setActionLock(active: Bool, allowedActionIDs: Set<String>, isInternalAllowed: @escaping @MainActor () -> Bool, onBlocked: (@MainActor () -> Void)?) {}
-    func performAppAction(_ id: String, paneTargetID: String?, opensTerminal: Bool, urlArgument: String?) -> Bool {
-        performedActions.append((id: id, paneID: paneTargetID))
-        return true
-    }
-    func notifyOnboardingFinished(completed: Bool) {}
-    func isShowingTopPage() -> Bool { false }
-    func createDemoWorkspace(name: String, withAgentChat: Bool, opensNewTabPage: Bool, command: String?) async -> String? { nil }
-    func startQuietOptimisticWorkspace(name: String, withAgentChat: Bool, opensNewTabPage: Bool, belowWorkspaceID: String?, hidePendingRow: Bool) -> (id: String, confirm: @MainActor () async -> String?) { ("demo", { nil }) }
-    func selectWorkspace(_ id: String) {}
-    func mountedWorkspaceID() -> String? { nil }
-    func focusedOrFirstPaneID() -> String? { nil }
-    func agentChatPaneID() -> String? { chatPane }
-    func focusPane(_ paneID: String, refreshAttention: Bool) { focusedPaneIDs.append(paneID) }
-    func promoteCurrentNewTabToChat() {}
-    func paneTabInfos(inPaneID paneID: String?) -> (tabs: [(id: String, isPTY: Bool, isNewTab: Bool, isSettings: Bool)], pageTabIDs: [(id: String, isSettings: Bool)], selectedID: String?) { ([], [], nil) }
-    func selectTab(_ id: String, inPaneID paneID: String?) {}
-    func closeTabs(_ ids: [String], inPaneID paneID: String?) {}
-    func openNewTabPage(inPaneID paneID: String?, reusingShown: Bool) {}
-    func allAgentPaneViews() -> [NSView] { [] }
-    func openAgentTab(inPaneID paneID: String) {}
-    func openTerminalTab(inPaneID paneID: String, typing command: String?) {}
-    func isCurrentTabNewTabPage(inPaneID paneID: String) -> Bool { false }
-    func hasActiveAgentChatView() -> Bool { false }
-    func callAgentChatScript(_ script: String, arguments: [String: Any], inPaneID paneID: String?, timeoutMs: Int) async -> Any? { nil }
-    func openBrowserTab(inPaneID paneID: String, url: URL, splitRight: Bool, useWebKit: Bool, onSurface: @escaping @MainActor (String) -> Void) {}
-    func sendCursorStep(action: String, session: String, target: String, x: Double?, y: Double?) {}
-    func markCursorCompletedAndFadeOut(session: String) {}
 }

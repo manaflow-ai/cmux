@@ -952,7 +952,7 @@ impl Hub {
         if p.agent_steer {
             queued.set("agentSteer", json!(true));
         }
-        if p.steer_on_start {
+        if p.steer_on_start && session.steering.load(Ordering::SeqCst) {
             queued.set("steerOnStart", json!(true));
         }
         // It waits for the owner (`queue_approve.rs`); a restart keeps it waiting.
@@ -1178,7 +1178,7 @@ impl Hub {
                     |q| {
                         q.turn_id == turn_id
                             && (q.steer
-                                || (q.steer_on_start && turn_runs && !q.held)
+                                || super::steer_end::steer_ready(session, q, turn_runs)
                                 || (q.agent_steer && agents_turn && !q.held))
                             && !q.awaiting_owner
                     },

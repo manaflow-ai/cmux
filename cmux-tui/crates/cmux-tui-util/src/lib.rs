@@ -3,7 +3,7 @@
 //! ([`retry`]), stream interruption ([`stream_interrupt`]),
 //! terminal-create debug spans ([`debug_spans`]), short ids, this machine's
 //! name, the respawn marker text, the few settings-file keys the daemon
-//! reads ([`user_settings`]), and a mutex-guarded value whose readers load a
+//! reads (`user_settings`), and a mutex-guarded value whose readers load a
 //! published copy without the lock ([`published`]). cmux-tui-core re-exports
 //! each module at its old path (`crate::backoff`, ...).
 
