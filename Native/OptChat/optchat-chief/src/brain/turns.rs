@@ -386,8 +386,18 @@ impl Brain {
         // The conversation of the first item that wakes (a quiet report waits).
         let head = self.queue.iter().find(|q| q.wakes());
         let side = head.or(self.queue.front())?.conversation.clone();
-        let (items, rest): (Vec<Queued>, Vec<Queued>) =
-            self.queue.drain(..).partition(|q| q.conversation == side);
+        // An agent cannot share a replacement prompt with the owner.
+        // A harness without ask support (Pi) would reject both before
+        // seeing the correction. Never promote the report or drop its
+        // floor. A logged input stays with the turn that consumed it.
+        let owner = self
+            .queue
+            .iter()
+            .any(|q| q.conversation == side && q.is_owner_message());
+        let (items, rest): (Vec<Queued>, Vec<Queued>) = self
+            .queue
+            .drain(..)
+            .partition(|q| q.conversation == side && !(owner && q.is_report() && !q.logged));
         self.queue.extend(rest);
         self.turn_from_automation = items.iter().any(super::automations::is_automation_note);
         // The messages, their bookkeeping (floors, children) and the pending
@@ -1058,7 +1068,7 @@ impl Brain {
         }
     }
 
-    /// A native turn is between tool calls: everything queued is logged as
+    /// A native turn is between tool calls: eligible inputs are logged as
     /// `user` and delivered (section 7: "Messages the user types mid-run are
     /// delivered at the agent's next tool boundary and logged as `user`").
     pub(super) fn boundary(&mut self, key: &str) -> Vec<serde_json::Value> {
@@ -1066,26 +1076,15 @@ impl Brain {
         if self.phase != Phase::Running || !current {
             return Vec::new();
         }
-        // Everything queued for this turn's conversation is delivered now:
-        // the interrupt is answered. Only the items ahead of the first one
-        // of another conversation go (G9 fairness: an item that waits for
-        // its turn is never passed by later ones).
+        // Like a live steer, a boundary respects conversation order and
+        // leaves reports requiring approval for a separate restricted turn.
         // Messages never set the interrupt now; only chief.stop does, and a
         // boundary must not clear it.
         if !self.owner_stopped && !self.tool_stopped && self.denial_stopped.is_none() {
             self.interrupt.clear();
         }
-        let side = self.turn_side();
-        let take = self
-            .queue
-            .iter()
-            .take_while(|q| q.conversation == side)
-            .count();
-        if take == 0 {
-            return Vec::new();
-        }
-        let items: Vec<Queued> = self.queue.drain(..take).collect();
-        if !self.log_delivered(&items) {
+        let items = self.take_live_inputs(self.turn_side().as_deref(), None);
+        if items.is_empty() || !self.log_delivered(&items) {
             return Vec::new();
         }
         let images: Vec<super::images::TurnImage> = items
@@ -2428,6 +2427,7 @@ impl Brain {
             .collect();
         for resume in fresh.into_iter().rev() {
             self.queue.push_front(Queued {
+                arrival: 0,
                 text: super::recover::RESUMED.to_owned(),
                 source: Source::Resume {
                     remote: resume.remote,

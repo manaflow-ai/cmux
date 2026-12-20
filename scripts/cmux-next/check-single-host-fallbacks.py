@@ -57,12 +57,15 @@ from __future__ import annotations
 import argparse
 import functools
 import json
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Iterator
+import threading
+from collections.abc import Iterable
 from pathlib import Path
+from types import SimpleNamespace
 
 DECLARATION = ".github/single-host-fallbacks.json"
 WORKFLOWS = ".github/workflows"
@@ -387,26 +390,89 @@ def _settled_operand(operand: str) -> bool:
     return False
 
 
+_LOAD_WJ = None
+_LOAD_YAML_ERR = None
+
+
+def _load_workflow_chunk(items: list[tuple[str, Path]]) -> list[tuple[str, object, str | None]]:
+    wj = _LOAD_WJ
+    yaml_err = _LOAD_YAML_ERR
+    out: list[tuple[str, object, str | None]] = []
+    for name, path in items:
+        try:
+            out.append((name, wj.document(path), None))
+        except (yaml_err, ValueError) as error:
+            out.append((name, None, f"{name}: unreadable YAML: {error.__class__.__name__}"))
+    return out
+
+
+def _static_runs_on(raw: object) -> set[str] | None:
+    """Return literal runs-on values when `raw` has no expressions (`${{`) or whitespace edge cases, else None."""
+    if isinstance(raw, str):
+        if not raw:
+            return set()
+        if "${{" in raw or raw != raw.strip():
+            return None
+        return {raw}
+    if isinstance(raw, list):
+        vals: set[str] = set()
+        for item in raw:
+            if not isinstance(item, str) or not item or "${{" in item or item != item.strip():
+                return None
+            vals.add(item)
+        return vals
+    return None
+
+
 def references(workflow_dirs: Iterable[Path]) -> Reads:
+    global _LOAD_WJ, _LOAD_YAML_ERR
     import yaml  # here, so --advisory can report a missing PyYAML instead of failing
 
     wj = load_workflow_jobs()
     reads = Reads()
+    workers = min(os.cpu_count() or 1, 8)
     for directory in workflow_dirs:
         if not directory.is_dir():
             reads.unreadable.append(f"{directory}: workflow directory is missing")
             continue
         paths = {p.name: p for p in sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])}
+        items = list(paths.items())
         documents = {}
-        for name, path in paths.items():
-            try:
-                documents[name] = wj.document(path)
-            except (yaml.YAMLError, ValueError) as error:
-                reads.unreadable.append(f"{name}: unreadable YAML: {error.__class__.__name__}")
+        _LOAD_WJ = wj
+        _LOAD_YAML_ERR = yaml.YAMLError
+        try:
+            if (
+                len(items) >= 32
+                and workers >= 2
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_load_workflow_chunk", None) is _load_workflow_chunk
+            ):
+                chunk_size = max(8, (len(items) + workers * 4 - 1) // (workers * 4))
+                chunks = [items[i:i + chunk_size] for i in range(0, len(items), chunk_size)]
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    with ctx.Pool(processes=workers) as pool:
+                        loaded_parts = pool.map(_load_workflow_chunk, chunks)
+                        pool.close()
+                        pool.join()
+                except (OSError, ValueError):
+                    loaded_parts = [_load_workflow_chunk(items)]
+            else:
+                loaded_parts = [_load_workflow_chunk(items)]
+        finally:
+            _LOAD_WJ = None
+            _LOAD_YAML_ERR = None
+        for part in loaded_parts:
+            for name, doc, err in part:
+                if err is not None:
+                    reads.unreadable.append(err)
+                else:
+                    documents[name] = doc
         workflows = wj.Workflows(documents)
         everything = list(paths.values())
         lines_cache: dict[Path, list[str]] = {}
         label_line_cache: dict[tuple[Path, str], int] = {}
+        var_line_cache: dict[tuple[Path, str], tuple[Path, int]] = {}
         for name, document in documents.items():
             rel = f"{WORKFLOWS}/{name}"
             wf_path = paths[name]
@@ -414,29 +480,47 @@ def references(workflow_dirs: Iterable[Path]) -> Reads:
                 if not isinstance(job, dict) or "runs-on" not in job:
                     continue
                 where = f"{name}: job {job_id}"
-                resolved = wj.resolve(job, job_id, name, workflows)
-                for read in sorted((r for r in resolved.vars_read if r.field == "runs-on"),
+                static = _static_runs_on(job.get("runs-on"))
+                if static is not None:
+                    var_found = ()
+                    var_unverifiable = ()
+                    runs_on = static
+                    runs_on_unresolved: set[str] = set()
+                else:
+                    # Resolve only `runs-on` (the one field this guard inspects), skipping environment/name/env/secrets.
+                    var_reads = wj.VarReads("runs-on", name, job_id)
+                    runs_on, runs_on_unresolved = wj.runs_on_values(job, name, workflows, var_reads)
+                    var_found = var_reads.found
+                    var_unverifiable = var_reads.unverifiable
+                matrix_audit = wj.audited_matrix(name, job_id)
+                for read in sorted(var_found,
                                    key=lambda r: (r.name or "", r.file or "", r.job, r.path, r.text)):
                     # The line is in the file the read sits in (a caller's, for a traced input), else the job's.
                     source = paths.get(read.file or name, wf_path)
-                    search = [source, *(p for p in everything if p != source)]
                     if read.name is None:
                         if all(not w.startswith(f"{where}: ") for w, _, _ in reads.dynamic):
+                            search = [source, *(p for p in everything if p != source)]
                             path, line = first_line(search, ANY_VAR, _lines_cache=lines_cache)
                             reads.dynamic.append((f"{where}: {read.text[:120]}", f"{WORKFLOWS}/{path.name}", line))
                         continue
                     places = reads.variables.setdefault(read.name, [])
                     if all(not seen.endswith(f": {where}") for seen, _, _ in places):
-                        path, line = first_line(search, _var_re(read.name), _lines_cache=lines_cache)
+                        vkey = (source, read.name)
+                        cached = var_line_cache.get(vkey)
+                        if cached is None:
+                            search = [source, *(p for p in everything if p != source)]
+                            cached = first_line(search, _var_re(read.name), _lines_cache=lines_cache)
+                            var_line_cache[vkey] = cached
+                        path, line = cached
                         places.append((f"{path.name}:{line}: {where}", f"{WORKFLOWS}/{path.name}", line))
-                for loop in sorted(u for u in resolved.unverifiable if u.field == "runs-on"):
+                for loop in sorted(var_unverifiable):
                     source = paths.get(loop.workflow, wf_path)
                     _, line = first_line([source], _input_re(loop.name), _lines_cache=lines_cache)
                     reads.unverifiable.append((f"{where}: inputs.{loop.name} of {loop.workflow} ({loop.reason})",
                                                f"{WORKFLOWS}/{source.name}", line))
                 # The labels a runs-on resolves to, and every label named in a part it could not resolve (a literal
                 # inside it may be the value it takes): none is skipped for being unresolved.
-                for value in sorted(resolved.runs_on | resolved.runs_on_unresolved):
+                for value in sorted(runs_on | runs_on_unresolved):
                     for label in LABEL.findall(value):
                         lkey = (wf_path, label)
                         line = label_line_cache.get(lkey)
@@ -445,10 +529,11 @@ def references(workflow_dirs: Iterable[Path]) -> Reads:
                             label_line_cache[lkey] = line
                         reads.lines.append((rel, line, label))
                 if NIGHTLY_MARKER in name.lower():
-                    nightly_reads(reads, name, job_id, rel, wf_path, resolved, _lines_cache=lines_cache,
+                    resolved_runs_on = SimpleNamespace(runs_on=runs_on, runs_on_unresolved=runs_on_unresolved)
+                    nightly_reads(reads, name, job_id, rel, wf_path, resolved_runs_on, _lines_cache=lines_cache,
                                   _label_line_cache=label_line_cache)
-                if resolved.matrix_audit is None:
-                    for term in sorted(t for t in resolved.runs_on_unresolved if not settled(t)):
+                if matrix_audit is None:
+                    for term in sorted(t for t in runs_on_unresolved if not settled(t)):
                         _, line = first_line([wf_path], RUNS_ON_LINE, _lines_cache=lines_cache)
                         reads.unsettled.append((where, rel, line, term))
     return reads
