@@ -162,6 +162,56 @@ import Testing
         }
     }
 
+    // A tool can commit the reply first, followed by the identical last
+    // talk and an empty done record. There is no second post to wait for.
+    @Test func aCommittedToolReplyClosesOnlyTheMatchingCompletedRun() {
+        for ordering in ["before", "between", "after", "snapshot", "lateRows"] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            activity(store, "Writing the reply")
+            let sent = directReply()
+            let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "answer",
+                                      isTalk: true, seq: 0, text: ordering == "lateRows" ? "Working" : "Workspace closed.", isFinal: true)
+            if ordering == "before" { store.handle(.message(sent, rev: 1)) }
+            store.handle(.live(.delta(delta)))
+            if ordering != "after" && ordering != "before" { store.handle(.message(sent, rev: 1)) }
+            if ordering == "snapshot" { activity(store, "Writing the reply") }
+            #expect(store.liveRun(in: conv) != nil, "The run is still active \(ordering)")
+            let done = HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done")
+            store.handle(.live(.run(done)))
+            if ordering == "after" { store.handle(.message(sent, rev: 1)) }
+            if ordering == "lateRows" {
+                #expect(store.liveRun(in: conv) != nil)
+                let row = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: "Workspace closed.", place: 8)
+                store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [row])))
+            }
+            #expect(store.liveRun(in: conv) == nil, "Already posted \(ordering)")
+            #expect(store.timeline(for: conv).streams.isEmpty)
+        }
+    }
+
+    @Test func unrelatedOrIntermediatePostsCannotReplaceTheFinalAnswer() {
+        for message in [directReply(text: "Started."), directReply(turn: "run_10"), directReply(turn: "other"),
+                        directReply(fingerprint: "no"), directReply(author: me), directReply(conversation: "conv_b")] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            activity(store, "Writing the reply")
+            let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "answer",
+                                      isTalk: true, seq: 0, text: "Workspace closed.", isFinal: true)
+            store.handle(.live(.delta(delta)))
+            store.handle(.message(message, rev: 1))
+            store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+            #expect(store.liveRun(in: conv)?.text == "Workspace closed.")
+        }
+    }
+
+    private func directReply(text: String = "Workspace closed.", turn: String = "run_1", fingerprint: String = "3b199e2fd9312f9a",
+                             author: ParticipantID? = nil, conversation: String = "conv_a") -> Message {
+        Message(id: MessageID("msg_1"), conversation: ConversationID(conversation), seq: 1,
+                clientMessageID: IdempotencyKey("send-\(conversation)-\(turn)-\(fingerprint)"),
+                author: author ?? chief, parts: [.text(text)], createdAt: .distantPast)
+    }
+
     @Test func modelLinesAreNotTools() {
         for line in HomeLiveActivity.modelLines {
             #expect(!HomeLiveActivity(line: line, since: .distantPast).isTool)
