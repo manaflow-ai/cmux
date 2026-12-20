@@ -1,0 +1,158 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "composer-tables-markdown",
+  "title": "Composer Markdown, Tables & Diagram Surfaces",
+  "why": "Verifies composer markdown fields, wide conversation tables, inline code-block diagrams, and standalone markdown viewer tables/lightboxes for overflow, clipping, and theme contrast.",
+  "backend": "warm-web-daemon",
+  "capture": {
+    "fps": 60,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 10
+  },
+  "budgets": {
+    "p95_frame_ms": 16.67,
+    "p99_frame_ms": 20.0,
+    "max_dropped_frames": 2,
+    "max_dropped_pct": 2.0
+  },
+  "triggers": {
+    "paths": [
+      "webviews/src/agent-session/acpmux/MarkdownField*",
+      "webviews/src/pages/markdown/tables*",
+      "webviews/src/agent-session/acpmux/conversation/DiagramBlock*",
+      "webviews/src/agent-session/acpmux/conversation/DiagramViewer*",
+      "webviews/src/pages/markdown/DiagramLightbox*",
+      "webviews/src/agent-session/acpmux/conversation/markdownModel*",
+      "webviews/src/agent-session/acpmux/conversation/tableFormats*",
+      "webviews/src/agent-session/acpmux/conversation/TableBlock*",
+      "webviews/src/agent-session/acpmux/conversation/CodeBlockDiagram*"
+    ],
+    "symbols": [
+      "MarkdownField",
+      "DiagramBlock",
+      "DiagramViewer",
+      "DiagramLightbox",
+      "markdownModel",
+      "tableFormats",
+      "TableBlock",
+      "CodeBlockDiagram"
+    ],
+    "intent_keywords": [
+      "markdown field",
+      "markdown table",
+      "table block",
+      "diagram block",
+      "diagram viewer",
+      "diagram lightbox",
+      "table formats"
+    ],
+    "routes": [
+      "agent-chat",
+      "markdown"
+    ]
+  },
+  "fixture": {
+    "id": "composer-tables-markdown-diagrams",
+    "description": "Deterministic markdown tables, wide overflow tables, inline diagram blocks, and standalone markdown viewer showcase.",
+    "seed": 12009,
+    "gallery_entry": "agent-pane.table-block",
+    "host_world": {
+      "workspaces": 1,
+      "sessions": 2,
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    }
+  },
+  "web_shots": [
+    {
+      "name": "table-block-rest",
+      "label": "Conversation markdown table resting state",
+      "gallery": "agent-pane.table-block/rest",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    },
+    {
+      "name": "table-block-too-wide",
+      "label": "Wide table horizontal scroll containment",
+      "gallery": "agent-pane.table-block/too-wide",
+      "theme": "dark",
+      "viewport": {
+        "width": 840,
+        "height": 680
+      },
+      "telemetry": true
+    },
+    {
+      "name": "code-block-diagram",
+      "label": "Inline code-block diagram rendering",
+      "gallery": "agent-pane.code-block-diagram/corner-snug",
+      "theme": "dark",
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    },
+    {
+      "name": "prompt-markdown",
+      "label": "Formatted markdown prompt rendering",
+      "gallery": "agent-pane.prompt-markdown/markdown",
+      "theme": "dark",
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    },
+    {
+      "name": "markdown-page-showcase",
+      "label": "Standalone markdown viewer showcase",
+      "gallery": "pages.markdown/showcase",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true
+    }
+  ],
+  "steps": [
+    {
+      "name": "Open markdown showcase route",
+      "action": "ui.goto",
+      "args": {
+        "route": "markdown"
+      },
+      "wait_ms": 350
+    },
+    {
+      "name": "Capture conversation markdown table",
+      "shot": "table-block-rest",
+      "keyframe": true
+    },
+    {
+      "name": "Capture diagram block rendering",
+      "shot": "code-block-diagram",
+      "keyframe": true
+    }
+  ],
+  "assertions": [
+    "zero_horizontal_overflow",
+    "zero_clipped_text",
+    "zero_element_overlap",
+    "zero_runtime_errors"
+  ],
+  "cleanup": []
+}
