@@ -58,6 +58,43 @@ impl Morph {
         let generation = self.generation.load(Ordering::Acquire);
         let static_route = || self.generation.load(Ordering::Acquire) == generation;
         let current = selection.unwrap_or(&static_route);
+        // A transient quota boundary should cost this one read-only
+        // request, not an hour or a replay of earlier review pieces.
+        // The first permit has been dropped and its own trace recorded.
+        let failure =
+            match self.review_attempt(owner, prompt, selection.is_some(), &static_route, current) {
+                Ok(output) => return Ok(output),
+                Err(error) => error,
+            };
+        let Some(delay) = failure
+            .retry_after
+            .filter(|d| *d <= Duration::from_secs(60))
+        else {
+            return Err(failure.message);
+        };
+        let until = Instant::now() + delay.max(Duration::from_secs(1));
+        loop {
+            if !current() {
+                return Err("Memory review route changed while waiting to retry".into());
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(Duration::from_secs(1)));
+        }
+        self.review_attempt(owner, prompt, selection.is_some(), &static_route, current)
+            .map_err(|e| e.message)
+    }
+
+    fn review_attempt(
+        &self,
+        owner: &AcpmuxCompactor,
+        prompt: &str,
+        following: bool,
+        static_route: &dyn Fn() -> bool,
+        current: &dyn Fn() -> bool,
+    ) -> Result<(String, Option<f64>), ModelError> {
         let start = Instant::now();
         // A nightly backfill queues with imported history. Live
         // summaries share the quota and remain eligible to go first.
@@ -65,7 +102,7 @@ impl Morph {
         // Don't read engine.json while holding a shared budget lock.
         let ticket = self
             .budget
-            .acquire(prompt.len(), true, || selection.is_some() || static_route());
+            .acquire(prompt.len(), true, || following || static_route());
         let wait = start.elapsed();
         let mut charge = None;
         let mut served = None;
@@ -98,10 +135,10 @@ impl Morph {
             sent = true;
             self.send(provider, body, &mut permit, &mut charge, &mut served)
         })()
-        .map_err(|e| {
-            e.message
-                .replace("OpenCode compactor", "Pi memory review")
-                .replace("Pi compactor", "Pi memory review")
+        .map_err(|mut e| {
+            e.message=e.message.replace("OpenCode compactor", "Pi memory review")
+                .replace("Pi compactor", "Pi memory review");
+            e
         });
         let ms = start.elapsed().as_millis() as u64;
         let wait = wait.as_millis() as u64;
@@ -129,7 +166,7 @@ impl Morph {
                 "reasoning_tokens": charge.as_ref().and_then(|c| c.reasoning),
                 "cost_usd": null,
                 "ok": result.is_ok(),
-                "error": result.as_ref().err().map(|m| owner.trace.text(m))
+                "error": result.as_ref().err().map(|m| owner.trace.text(&m.message))
             }),
         );
         result.map(|reply| (reply.text, None))

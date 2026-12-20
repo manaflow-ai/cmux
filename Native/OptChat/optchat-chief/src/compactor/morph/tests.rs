@@ -898,3 +898,122 @@ fn pi_review_on_another_model_keeps_the_summary_session_warm() {
     assert!(result.unwrap().unwrap_err().contains("route changed"));
     assert!(http.join().unwrap().is_empty());
 }
+
+#[test]
+fn pi_review_retries_one_short_capacity_refusal_without_repeating_the_whole_review() {
+    use crate::brain::ReactionJudge;
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    let dir = tempfile::tempdir().unwrap();
+    let route = "direct:morph-ultra/morph-kimik31";
+    let (owner, http) = server_for(
+        dir.path(),
+        "pi",
+        route,
+        vec![
+            (
+                "429 Too Many Requests\r\nRetry-After: 1",
+                json!({"private":"private rate reason"}),
+            ),
+            ("200 OK", response("recovered")),
+        ],
+    );
+    let ask = JudgeAsk {
+        harness: Some("pi".into()),
+        model: Some(route.into()),
+        effort: None,
+        prompt: "private review".into(),
+    };
+    let began = std::time::Instant::now();
+    let got = owner.judge_for(&ask, JudgePurpose::MemoryReview).unwrap();
+    assert_eq!(got.0, "recovered");
+    assert!(began.elapsed() >= Duration::from_secs(1));
+    let sent = http.join().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1]);
+    let receipts = traces(dir.path());
+    let nodes: Vec<_> = receipts
+        .iter()
+        .filter(|v| v["node"] == "memory_review")
+        .collect();
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(
+        (nodes[0]["ok"].as_bool(), nodes[1]["ok"].as_bool()),
+        (Some(false), Some(true))
+    );
+    assert!(nodes.iter().all(|n| n["prompts"] == 1));
+    assert!(!format!("{nodes:?}").contains("private rate reason"));
+}
+
+#[test]
+fn pi_review_does_not_retry_a_short_capacity_refusal_after_the_route_changes() {
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    let dir = tempfile::tempdir().unwrap();
+    let route = "direct:morph-ultra/morph-kimik31";
+    let (owner, http) = server_for(
+        dir.path(),
+        "pi",
+        route,
+        vec![("429 Too Many Requests\r\nRetry-After: 1", json!({}))],
+    );
+    let ask = JudgeAsk {
+        harness: Some("pi".into()),
+        model: Some(route.into()),
+        effort: None,
+        prompt: "private review".into(),
+    };
+    let ready = std::sync::atomic::AtomicBool::new(true);
+    let active = || ready.load(Ordering::Acquire);
+    std::thread::scope(|scope| {
+        let review = scope.spawn(|| {
+            owner
+                .pi_memory_review(&ask, JudgePurpose::MemoryReview, Some(&active))
+                .unwrap()
+        });
+        assert_eq!(http.join().unwrap().len(), 1);
+        ready.store(false, Ordering::Release);
+        assert!(
+            review
+                .join()
+                .unwrap()
+                .unwrap_err()
+                .contains("route changed")
+        );
+    });
+}
+
+#[test]
+fn pi_review_limits_capacity_retries_to_one_and_preserves_the_last_failure() {
+    use crate::brain::ReactionJudge;
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    let dir = tempfile::tempdir().unwrap();
+    let route = "direct:morph-ultra/morph-kimik31";
+    let (owner, http) = server_for(
+        dir.path(),
+        "pi",
+        route,
+        vec![
+            ("429 Too Many Requests\r\nRetry-After: 1", json!({})),
+            ("503 Service Unavailable\r\nRetry-After: 1", json!({})),
+        ],
+    );
+    let ask = JudgeAsk {
+        harness: Some("pi".into()),
+        model: Some(route.into()),
+        effort: None,
+        prompt: "private review".into(),
+    };
+    let error = owner
+        .judge_for(&ask, JudgePurpose::MemoryReview)
+        .unwrap_err();
+    assert!(error.contains("503"), "{error}");
+    let sent = http.join().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1]);
+    assert_eq!(
+        traces(dir.path())
+            .iter()
+            .filter(|v| v["node"] == "memory_review")
+            .count(),
+        2
+    );
+}
