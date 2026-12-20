@@ -69,27 +69,67 @@ impl Hub {
         let mut history = SteerHistory::default();
         let mut legacy = std::collections::HashSet::new();
         let mut stopped = std::collections::HashSet::new();
+        let mut replaced = std::collections::HashMap::new();
+        // A targeted Stop may be in the restored prefix even if the
+        // correction raced it and the echo only exists in the tail.
         self.store.scan_kinds_after_strict(
             id,
-            after,
-            &["prompt_refused", "steer_withdrawn", "prompt_stop_requested"],
+            0,
+            &[
+                "prompt_refused",
+                "steer_withdrawn",
+                "prompt_stop_requested",
+                "queue_removed",
+                "queue_updated",
+            ],
             &mut |e| {
-                if e.dir == "mux" {
+                if e.dir != "mux" {
+                    return true;
+                }
+                let field = |k: &str| e.msg.get(k).and_then(Value::as_str);
+                if e.kind == "prompt_stop_requested" {
+                    if let Some(prompt) = field("promptId") {
+                        stopped.insert(super::auto_resume::split_attempt(prompt).0.to_owned());
+                    }
+                } else if e.seq > after
+                    && matches!(e.kind.as_str(), "queue_removed" | "queue_updated")
+                {
+                    if let (Some(turn), Some(prompt)) = (field("turnId"), field("promptId")) {
+                        replaced.insert((turn.to_owned(), prompt.to_owned()), e.seq);
+                    }
+                } else if e.seq > after {
                     if let Some(seq) = e.msg.get("steerSeq").and_then(Value::as_u64) {
                         if seq > after && seq < e.seq {
                             history.discarded.insert(seq);
                         }
-                    } else if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
-                        if e.kind == "prompt_stop_requested" {
-                            stopped.insert(super::auto_resume::split_attempt(prompt).0.to_owned());
-                        } else {
-                            legacy.insert(prompt.to_owned());
-                        }
+                    } else if let Some(prompt) = field("promptId") {
+                        legacy.insert(prompt.to_owned());
                     }
                 }
                 true
             },
         )?;
+        // A refused steer can be handed back to the queue. While it
+        // waits, the visible correction is still part of the transcript.
+        // An edit or removal retires that specific echo, never a fresh
+        // admission with the same prompt id.
+        if !replaced.is_empty() {
+            self.store.scan_kinds_after_strict(id, after, &["queued"], &mut |e| {
+                if e.dir == "mux"
+                    && let Some(seq) = e.msg.get("recoveredSteerSeq").and_then(Value::as_u64)
+                    && seq > after
+                    && seq < e.seq
+                    && let Some(turn) = e.msg.get("turnId").and_then(Value::as_str)
+                    && let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str)
+                    && replaced
+                        .get(&(turn.to_owned(), prompt.to_owned()))
+                        .is_some_and(|end| *end > e.seq)
+                {
+                    history.discarded.insert(seq);
+                }
+                true
+            })?;
+        }
         // Only legacy receipts and targeted stops need to find the
         // original echo. Keep the ordinary case on the indexed path.
         if !stopped.is_empty() || !legacy.is_empty() {

@@ -210,3 +210,69 @@ fn hydration_retains_read_steers_and_excludes_legacy_withdrawals() {
     assert!(missed.contains("already-read") && missed.contains("fresh correction"), "{missed}");
     assert!(!missed.contains("withdrawn") && !missed.contains("cancelled"), "{missed}");
 }
+
+#[test]
+fn both_replay_paths_forget_only_the_recovered_echo_after_removal_or_edit() {
+    for kind in ["queue_removed", "queue_updated"] {
+        let (hub, session) = retry_chat();
+        hub.append(&session, "mux", "turn_started", json!({"turnId":"cut","promptId":"parent"}));
+        for id in ["withdrawn", "pending"] {
+            let echo = hub.append(
+                &session,
+                "mux",
+                "user_message",
+                json!({"turnId":"cut","promptId":id,"steer":true,"text":id}),
+            );
+            hub.append(
+                &session,
+                "mux",
+                "queued",
+                json!({"turnId":"queue","promptId":id,"recoveredSteerSeq":echo.seq}),
+            );
+        }
+        hub.append(
+            &session,
+            "mux",
+            kind,
+            json!({"turnId":"queue","promptId":"withdrawn","text":"edited"}),
+        );
+        hub.append(
+            &session,
+            "mux",
+            "user_message",
+            json!({"turnId":"new","promptId":"withdrawn","steer":true,"text":"fresh admission"}),
+        );
+        session.meta.lock().unwrap().agent_behind_seq = Some(0);
+        let full = hub.transcript(&session, 65536, "next").unwrap();
+        let missed = hub.missed_turns(&session, 65536).unwrap();
+        for text in [full.as_str(), missed["text"].as_str().unwrap()] {
+            assert!(!text.contains("withdrawn"), "{kind} {text}");
+            assert!(text.contains("pending") && text.contains("fresh admission"), "{kind} {text}");
+        }
+    }
+}
+
+#[test]
+fn a_steer_from_after_the_restore_point_still_obeys_an_earlier_stop() {
+    let (hub, session) = retry_chat();
+    let stop = hub.append(&session, "mux", "prompt_stop_requested", json!({"promptId":"never"}));
+    hub.append(
+        &session,
+        "mux",
+        "user_message",
+        json!({"turnId":"cut","promptId":"never","steer":true,"text":"unread instruction"}),
+    );
+    hub.append(
+        &session,
+        "mux",
+        "user_message",
+        json!({"turnId":"next","promptId":"yes","text":"keep this"}),
+    );
+    session.meta.lock().unwrap().agent_behind_seq = Some(stop.seq);
+    let full = hub.transcript(&session, 65536, "next").unwrap();
+    let missed = hub.missed_turns(&session, 65536).unwrap();
+    for text in [full.as_str(), missed["text"].as_str().unwrap()] {
+        assert!(text.contains("keep this"), "{text}");
+        assert!(!text.contains("unread instruction"), "{text}");
+    }
+}
