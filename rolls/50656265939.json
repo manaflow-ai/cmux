@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50656265939",
+  "recorded_at": "2026-12-20T17:32:35Z",
+  "reason": "cmux-tui bb221d40dd5e changes the image's cmux-tui (pinned 4f755207789e)",
+  "dry_run": false,
+  "cmux_tui": "bb221d40dd5eb41d89a80512103224fd748b865e",
+  "fixes": [
+    {
+      "sha": "6ed041a28c9ccef645b1769491e06b57f30b3ae2",
+      "mergedAt": "2026-12-20T16:49:15Z",
+      "subject": "perf(rust): wave 29 — trim rust-change-class/cmux-pool-pod defaults and layer 4 cmux-tui crates (#87349)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T17:32:35Z",
+    "snapshot_id": "sh-f47b4dd75be84f8a88ccdcd665356f6a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50656265939): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d1d70c8c5de2b755ec506e289d5f570d03a801e8",
+    "image": "cloud-native-auto-bb221d40-50656265939-1",
+    "revision": "ci-50656265939-1",
+    "at": "2026-12-20T17:32:35Z"
+  },
+  "rolled_back": false
+}
