@@ -42,14 +42,19 @@ use serde_json::{Value, json};
 /// The ops this module answers on the `iphone-bluetooth` control line.
 pub const OPS: [&str; 2] = ["capture", "capture_watch"];
 /// How long a still waits for the first frame when the request does not say: the device appears
-/// 0.4-0.9 s after allowing and the first frame 0.9-2 s after starting (iPhone 16 Plus, iOS 27.2).
-pub const DEFAULT_WAIT: Duration = Duration::from_millis(2_500);
+/// 0.4-0.9 s after allowing and the first frame 0.9-2 s after starting (iPhone 16 Plus, iOS 27.2),
+/// but a cold first still through the real worker once took longer than 2.5 s (2026-12-19:
+/// `capture_no_frame` at 2,509 ms, a later one 2,095 ms), so 5 s, under [`MAX_WAIT`].
+pub const DEFAULT_WAIT: Duration = Duration::from_secs(5);
 /// The longest wait a request may ask for (the daemon gives one call 20 s).
 pub const MAX_WAIT: Duration = Duration::from_secs(8);
 /// How long a phone's session outlives its last request with no frame connection open.
 pub const LINGER: Duration = Duration::from_secs(20);
 /// How long the platform waits for the phone's capture device to appear.
 pub const DEVICE_WAIT: Duration = Duration::from_secs(3);
+/// How long one frame write may block: a reader that stays open but stops reading ends its
+/// connection then, so its writer thread ends and the session can stop.
+pub const WRITE_WAIT: Duration = Duration::from_secs(2);
 /// How long a frame connection has to send its secret.
 pub const SECRET_WAIT: Duration = Duration::from_secs(5);
 /// The model id of an iPhone's screen capture device.

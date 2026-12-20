@@ -146,6 +146,10 @@ and `Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Bluetooth/` (Swift gl
   once (the phone's Bluetooth settings; a human tap), (3) AssistiveTouch on for the pointer (Settings >
   Accessibility > Touch > AssistiveTouch; the keyboard can drive this with VoiceOver on, which `devicectl device
   settings voiceover --enable` turns on). A phone that never met a HID app on this Mac reads cmux's own map.
+  (4) for the live screen, Camera allowed for cmux Computer Use (System Settings > Privacy & Security > Camera; a
+  person's step). The worker only reads the Camera authorization and never asks: without it `capture` refuses
+  `permission` and the pane and screenshots use stills. No row in the checklist shows it yet (open work: a
+  read-only status and a person-pressed Allow button in the same flow as Allow Bluetooth).
 
 ## Driver registration and helper routing
 

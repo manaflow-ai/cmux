@@ -24,8 +24,9 @@ public final class IPhoneLiveCapture: Sendable {
     }
 
     /// How long a still waits for the session's first frame (the device shows 0.4 to 0.9 s after it is allowed, its
-    /// first frame 0.9 to 2 s after the session starts; 2026-12-19, iPhone 16 Plus on iOS 27.2).
-    public static let firstFrameWait: Duration = .milliseconds(2500)
+    /// first frame 0.9 to 2 s after the session starts; 2026-12-19, iPhone 16 Plus on iOS 27.2). A cold first still
+    /// through the real worker once took over 2.5 s, so 5 s (the worker allows 8, the daemon a call 20).
+    public static let firstFrameWait: Duration = .seconds(5)
 
     private let host: any BluetoothHosting
     private let readName: @Sendable (String) async -> String?

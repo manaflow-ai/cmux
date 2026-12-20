@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{
     Backend, DEVICE_WAIT, Failure, Frame, FrameHeader, FrameSink, LINGER, MAX_IN_FLIGHT, MAX_WAIT,
-    Request, SECRET_WAIT, Stream, Want, pick_device, shape_matches,
+    Request, SECRET_WAIT, Stream, WRITE_WAIT, Want, pick_device, shape_matches,
 };
 
 /// A phone's session in the hub.
@@ -389,6 +389,11 @@ impl Hub {
     /// One frame connection: its secret, then the phone's frames until it or the session ends.
     fn serve(&self, mut connection: TcpStream) {
         let _ = connection.set_read_timeout(Some(SECRET_WAIT));
+        // A reader that stops reading would hold `write_all` (and the session) forever.
+        if connection.set_write_timeout(Some(WRITE_WAIT)).is_err() {
+            let _ = connection.shutdown(Shutdown::Both);
+            return;
+        }
         let Some(udid) = read_secret(&mut connection).and_then(|secret| {
             let mut state = self.shared.lock();
             let (udid, issued) = state.tickets.remove(&secret)?;

@@ -45,9 +45,14 @@ tap by points.
 The screen comes over the cable with either connection. With the iPhone
 plugged in, the phone pane shows it live (about 40 frames a second) and
 `ip_screenshot` is the newest frame, back in tens of milliseconds; the first
-one after a pause takes 1 to 3 s while the capture starts. Without it (the
-cable out, or the capture unavailable) each screenshot is a still that takes
-1 to 2 s.
+one after a pause takes 1 to 3 s (up to 5) while the capture starts. Without
+it (the cable out, or the capture unavailable) each screenshot is a still that
+takes 1 to 2 s.
+
+The live screen needs Camera allowed for cmux Computer Use. cmux never asks
+for it: without it the pane and screenshots fall back to stills. Tell the
+person to turn on cmux Computer Use in System Settings > Privacy & Security >
+Camera; never open that pane or answer a prompt yourself.
 
 ## How to work
 

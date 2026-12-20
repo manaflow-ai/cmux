@@ -60,6 +60,8 @@ struct Fake {
     events: Mutex<Sender<Event>>,
     /// A first frame each open delivers at once, from another thread.
     first: Option<Frame>,
+    /// How long after the open the first frame arrives (a cold phone: seconds).
+    first_after: Duration,
 }
 
 impl Fake {
@@ -71,6 +73,7 @@ impl Fake {
             sinks: Mutex::default(),
             events: Mutex::new(events),
             first,
+            first_after: Duration::ZERO,
         };
         (Arc::new(fake), received)
     }
@@ -95,7 +98,12 @@ impl Backend for Fake {
         let _ = events.send(Event::Opened(unique_id.into()));
         self.sinks.lock().unwrap().push((unique_id.into(), Arc::clone(&sink)));
         if let Some(first) = self.first.clone() {
-            std::thread::spawn(move || sink.frame(first));
+            let after = self.first_after;
+            std::thread::spawn(move || {
+                // The phone's own delay, faked: nothing in the hub waits on this sleep.
+                std::thread::sleep(after);
+                sink.frame(first);
+            });
         }
         Ok(Box::new(FakeStream { unique_id: unique_id.into(), events }))
     }
@@ -193,6 +201,7 @@ fn camera_not_granted_is_refused_without_asking() {
         sinks: Mutex::default(),
         events: Mutex::new(events),
         first: None,
+        first_after: Duration::ZERO,
     };
     let hub = Hub::new(Arc::new(fake));
     assert_eq!(code(hub.handle(&still("u", "iPhone", &temp("never.png")))), "permission");
@@ -412,5 +421,58 @@ fn submitted_requests_answer_off_the_callers_thread() {
         let _ = answers.send(answer.is_ok());
     });
     assert_eq!(answered.recv_timeout(Duration::from_secs(3)), Ok(true));
+    hub.close();
+}
+
+#[test]
+fn a_cold_first_frame_three_seconds_late_still_makes_the_default_still() {
+    // 2026-12-19, the real worker on an iPhone 16 Plus: a cold first still failed at the old
+    // 2.5 s default (capture_no_frame after 2,509 ms); a later one took 2,095 ms.
+    let (fake, _events) =
+        Fake::new(vec![device("A", "iPhone")], Some(frame(430, 932, [1, 2, 3, 255])));
+    let mut fake = Arc::try_unwrap(fake).ok().unwrap();
+    fake.first_after = Duration::from_secs(3);
+    let hub = Hub::new(Arc::new(fake));
+    let request = json!({"op": "capture", "udid": "u", "device_name": "iPhone",
+                         "path": temp("cold.png").display().to_string()});
+    let started = Instant::now();
+    let answer = hub.handle(&request).unwrap();
+    assert!(started.elapsed() >= Duration::from_secs(3));
+    assert_eq!(answer["width"], 430);
+    assert!(DEFAULT_WAIT >= Duration::from_secs(5) && DEFAULT_WAIT <= MAX_WAIT);
+    hub.close();
+}
+
+#[test]
+fn a_reader_that_stops_reading_ends_its_connection_and_the_session_stops() {
+    // Frames larger than the loopback buffers, so a reader that never reads blocks the write.
+    let big = || frame(1290, 2796, [4, 4, 4, 255]);
+    let (fake, events) = Fake::new(vec![device("A", "iPhone")], Some(big()));
+    let hub = Hub::with_linger(fake.clone(), Duration::from_millis(200));
+    let answer = hub
+        .handle(&json!({"op": "capture_watch", "udid": "u", "device_name": "iPhone",
+                        "points": [430, 932]}))
+        .unwrap();
+    assert_eq!(events.recv_timeout(Duration::from_secs(2)).unwrap(), Event::Opened("A".into()));
+    // Sends its secret, then never reads, and never closes.
+    let stalled = connect(&answer);
+    let sink = fake.sink("A");
+    let feeding = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let feeder = {
+        let feeding = Arc::clone(&feeding);
+        std::thread::spawn(move || {
+            while feeding.load(std::sync::atomic::Ordering::SeqCst) {
+                sink.frame(big());
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        })
+    };
+    // The write times out (WRITE_WAIT), the watcher goes, and the linger then stops the session.
+    let stopped = events.recv_timeout(WRITE_WAIT + Duration::from_secs(8));
+    feeding.store(false, std::sync::atomic::Ordering::SeqCst);
+    feeder.join().unwrap();
+    assert_eq!(stopped.unwrap(), Event::Stopped("A".into()));
+    assert!(!hub.running("u"));
+    drop(stalled);
     hub.close();
 }
