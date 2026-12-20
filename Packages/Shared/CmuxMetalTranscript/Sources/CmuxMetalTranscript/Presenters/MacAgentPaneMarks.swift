@@ -9,6 +9,7 @@ import CmuxMetalTranscriptCore
 /// - a title starting with `card` is one of the pane's cards (an error card, a turn's action row): its fields follow,
 ///   `field`-separated;
 /// - a fold row whose title ends in `field` stands alone (its turn has no reply): closed, it draws no rule;
+/// - a prompt's title starting with `date` is the timestamp line over it ("Yesterday 5:04 PM");
 /// - a shell call's title is "Run", the command in backticks, `field`, then the row's words ("Ran tests with cargo").
 ///
 /// Icons are the cmux icon pack's, as the pane draws them (`conversation/icons.tsx`), not SF Symbols: the host
@@ -20,12 +21,14 @@ public enum MacAgentPaneMarks {
     public static var field: String { "\u{1F}" }
     /// A message whose code the reader wraps (its code headers' Wrap lines).
     public static var wrapped: String { "\u{1A}" }
+    /// A prompt whose title starts with `date` has a timestamp line over it (the rest of the title).
+    public static var date: String { "\u{1B}" }
 
     /// The pack icons the presenter draws.
     public static var packIcons: [String] {
         ["code", "action.copy", "text.wrap", "disclosure.collapsed", "disclosure.expanded", "disclosure.folded",
          "action.edit", "tool.shell", "tool.read", "tool.group", "diff.file", "action.undo", "action.retry",
-         "agent.fork", "action.close", "status.failure", "media.audio", "action.more", "time.waiting"]
+         "agent.fork", "action.close", "status.failure", "media.audio", "action.more", "time.waiting", "link.external"]
     }
 
     /// The atlas name of pack icon `name`.

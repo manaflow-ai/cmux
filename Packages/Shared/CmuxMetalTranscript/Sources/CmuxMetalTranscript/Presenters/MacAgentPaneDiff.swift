@@ -1,0 +1,171 @@
+import CmuxMetalTranscriptCore
+import CoreGraphics
+import CoreText
+import Foundation
+
+/// An opened `Edited <file>` card's file (EditedFilesCard.tsx, EditDiff.tsx `flat collapsible`, conversation.css
+/// `.cv-edit-diff`), measured off the React pane at 1x (verify 9fd0e4ac diff-open-dark): under the card's 64 px head a
+/// 1 px rule, a 32 px file row (a 12 px chevron 12 in, the path 13/20 4 after it, the counts 8 after the path; Wrap,
+/// Copy and Open centred 71.5, 46 and 18.5 from the card's right edge), another rule, then the file's lines: 12/18 mono
+/// 14 in, coloured by the file's language, an added line on a green tint with a 3.5 px bar on the card's edge, a
+/// removed one on a red tint with a dashed bar; the last line 5 above the card's bottom ring. The patch's `---`,
+/// `+++` and first `@@` lines are the file row (React draws no hunk header for a file's first hunk).
+///
+/// The card's title carries its counts and flags, unit-separated: `Edited <file>`, `+N`, `-M`, then `f` (the reader
+/// folded the file to its row) and `w` (its lines wrap).
+extension MacAgentPanePresenter {
+    public static func editFlags(_ item: TranscriptItem) -> String {
+        let parts = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false)
+        return parts.count > 3 ? String(parts[3]) : ""
+    }
+
+    /// The file row and its rules under an opened card's head at `top`; `height` is where the lines start.
+    func editFileRow(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext)
+        -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl]) {
+        let flags = Self.editFlags(item), folded = flags.contains("f")
+        let parts = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false)
+        let inner = col.right - col.left - 2
+        var rects = [PlacedRect(rect: CGRect(x: col.left + 1, y: top + 63, width: inner, height: 1), color: MacColor.editCardRing.index)]
+        if !folded {
+            rects.append(PlacedRect(rect: CGRect(x: col.left + 1, y: top + 95, width: inner, height: 1), color: MacColor.editCardRing.index))
+        }
+        let path = Self.diffPath(item.text)
+        var name = DisplayBuilder()
+        name.append(path, font: row, color: MacColor.codeText.index)
+        var text = TextLayoutEngine.layout(name, fonts: context.fonts, left: col.left + 28, top: top + 70,
+                                           width: col.right - col.left - 140, lineHeight: .fixed(20), wrap: false)
+        text.glyphs.removeAll { CGFloat($0.x) > col.right - 150 }
+        var counts = DisplayBuilder()
+        counts.append(parts.count > 1 ? String(parts[1]) : "", font: row, color: MacColor.diffAddCount.index)
+        counts.append("  ", font: row, color: MacColor.diffAddCount.index)
+        counts.append(parts.count > 2 ? String(parts[2]) : "", font: row, color: MacColor.diffDeleteCount.index)
+        let countLine = TextLayoutEngine.layout(counts, fonts: context.fonts, left: col.left + 28 + min(text.maxLineWidth, col.right - col.left - 178) + 8,
+                                                top: top + 70, width: 120, lineHeight: .fixed(20), wrap: false)
+        let mid = top + 80
+        var icons = [PlacedIcon(rect: CGRect(x: col.left + 12, y: mid - 6, width: 12, height: 12),
+                                name: MacAgentPaneMarks.icon(folded ? "disclosure.collapsed" : "disclosure.expanded"),
+                                color: MacColor.muted.index)]
+        var controls = [PlacedControl(rect: CGRect(x: col.left + 8, y: top + 66, width: text.maxLineWidth + 24, height: 28),
+                                      action: "toggle-file", label: path, radius: 6)]
+        // `cornerAction()` buttons, 26 px around each glyph: Wrap lines (on: the glyph at full ink), Copy diff, Open in
+        // Changes (`link.external` at 14).
+        let buttons: [(x: CGFloat, size: CGFloat, icon: String, action: String, label: String, color: MacColor)] = [
+            (col.right - 71.5, 16, "text.wrap", "wrap-diff", "Wrap lines", flags.contains("w") ? .text : .codeActions),
+            (col.right - 46, 16, "action.copy", "copy-diff", "Copy diff", .codeActions),
+            (col.right - 18.5, 14, "link.external", "open-changes:\(path)", "Open in Changes", .codeActions),
+        ]
+        for button in buttons {
+            let glyph = CGRect(x: button.x - button.size / 2, y: mid - button.size / 2, width: button.size, height: button.size)
+            icons.append(PlacedIcon(rect: glyph, name: MacAgentPaneMarks.icon(button.icon), color: button.color.index))
+            controls.append(PlacedControl(rect: CGRect(x: button.x - 13, y: mid - 13, width: 26, height: 26), action: button.action,
+                                          label: button.label, radius: 6, hover: MacColor.controlHover.index,
+                                          pressed: MacColor.controlPressed.index))
+        }
+        return (top + 96, text.glyphs + countLine.glyphs, rects, icons, controls)
+    }
+
+    /// One line of an opened card's file.
+    func editCardLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let flags = Self.editFlags(item)
+        if flags.contains("f") { return Self.empty }
+        let language = Self.language(path: Self.diffPath(item.text))
+        let last = block.flags.contains(.lastInItem)
+        return item.text.withUnsafeBufferPointer { bytes -> LaidBlock in
+            let range = Int(block.start)..<min(Int(block.end), bytes.count)
+            let mark = range.isEmpty ? UInt8(ascii: " ") : bytes[range.lowerBound]
+            if Self.isPatchHeader(bytes, range) || (mark == UInt8(ascii: "@") && Self.followsFileHeader(bytes, range.lowerBound)) {
+                return last ? closing(col: col) : Self.empty
+            }
+            let hunk = mark == UInt8(ascii: "@")
+            var builder = DisplayBuilder()
+            if hunk {
+                builder.append(bytes: bytes, range, font: code, color: MacColor.muted.index)
+            } else {
+                appendSyntax(bytes, range.isEmpty ? range : (range.lowerBound + 1)..<range.upperBound, language: language, into: &builder)
+            }
+            let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 14, top: 0,
+                                               width: col.right - col.left - 28, lineHeight: .fixed(hunk ? 24 : 18),
+                                               wrap: flags.contains("w"))
+            let height = text.bottom
+            var rects = editSlice(height: height + (last ? 6 : 0), col: col, last: last)
+            let tint: MacColor? = mark == UInt8(ascii: "+") ? .diffAddLine : mark == UInt8(ascii: "-") ? .diffDeleteLine : nil
+            if let tint {
+                rects.append(PlacedRect(rect: CGRect(x: col.left + 1, y: 0, width: col.right - col.left - 2, height: height), color: tint.index))
+            }
+            if mark == UInt8(ascii: "+") {
+                rects.append(PlacedRect(rect: CGRect(x: col.left, y: 0, width: 3.5, height: height), color: MacColor.diffAddText.index))
+            } else if mark == UInt8(ascii: "-") {
+                // Pierre's removed-line bar is dashed: 1 px on, 1 px off.
+                for y in stride(from: CGFloat(0), to: height, by: 2) {
+                    rects.append(PlacedRect(rect: CGRect(x: col.left, y: y, width: 3.5, height: 1), color: MacColor.diffDeleteText.index))
+                }
+            }
+            return finish(text, height: height + (last ? 6 : 0), rects: rects)
+        }
+    }
+
+    /// A line's code in the file language's colours (the code fences' tokenizer, ``MacAgentPaneSyntax``).
+    func appendSyntax(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage, into builder: inout DisplayBuilder) {
+        if range.isEmpty { builder.append(" ", font: code, color: MacColor.codeText.index); return }
+        var at = range.lowerBound
+        for (token, role) in MacAgentPaneSyntax.tokens(bytes, range, language: language) {
+            if token.lowerBound > at { builder.append(bytes: bytes, at..<token.lowerBound, font: code, color: MacColor.codeText.index) }
+            builder.append(bytes: bytes, token, font: code, color: MacAgentPanePalette.syntax(role).index)
+            at = token.upperBound
+        }
+        if range.upperBound > at { builder.append(bytes: bytes, at..<range.upperBound, font: code, color: MacColor.codeText.index) }
+    }
+
+    /// The card's sides under its file row, closed at the bottom (radius 10) on its last line.
+    private func editSlice(height: CGFloat, col: Column, last: Bool) -> [PlacedRect] {
+        let outer = CGRect(x: col.left, y: 0, width: col.right - col.left, height: height)
+        let inner = CGRect(x: col.left + 1, y: 0, width: outer.width - 2, height: height - (last ? 1 : 0))
+        return [PlacedRect(rect: outer, color: MacColor.editCardRing.index, radius: last ? 10 : 0, corners: last ? 12 : 0),
+                PlacedRect(rect: inner, color: MacColor.editCard.index, radius: last ? 9 : 0, corners: last ? 12 : 0)]
+    }
+
+    /// A card whose last line is a header: its bottom 5 px and ring.
+    private func closing(col: Column) -> LaidBlock {
+        LaidBlock(height: 6, glyphs: [], rects: editSlice(height: 6, col: col, last: true), lines: [], text: "", links: [],
+                  linkRanges: [], imageFrame: nil)
+    }
+
+    static func isPatchHeader(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>) -> Bool {
+        guard range.count >= 3 else { return false }
+        let mark = bytes[range.lowerBound]
+        return (mark == UInt8(ascii: "+") || mark == UInt8(ascii: "-")) && bytes[range.lowerBound + 1] == mark
+            && bytes[range.lowerBound + 2] == mark
+    }
+
+    /// Whether the line at `start` follows the patch's `+++` line (the file's first hunk header).
+    static func followsFileHeader(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int) -> Bool {
+        guard start >= 2 else { return false }
+        var lineStart = start - 1
+        while lineStart > 0, bytes[lineStart - 1] != UInt8(ascii: "\n") { lineStart -= 1 }
+        return start - lineStart >= 4 && bytes[lineStart] == UInt8(ascii: "+") && bytes[lineStart + 1] == UInt8(ascii: "+")
+            && bytes[lineStart + 2] == UInt8(ascii: "+")
+    }
+
+    /// The file a patch is of, from its `--- a/<path>` line.
+    public static func diffPath(_ text: [UInt8]) -> String {
+        let first = text.prefix { $0 != UInt8(ascii: "\n") }
+        var line = String(decoding: first, as: UTF8.self)
+        for prefix in ["--- a/", "--- "] where line.hasPrefix(prefix) { line.removeFirst(prefix.count); break }
+        return line
+    }
+
+    /// A file's language by its extension, as the pane picks its diff grammar.
+    static func language(path: String) -> CodeLanguage {
+        switch (path as NSString).pathExtension.lowercased() {
+        case "rs": .rust
+        case "swift": .swift
+        case "ts", "tsx", "js", "jsx", "mjs", "cjs": .typescript
+        case "py": .python
+        case "sh", "bash", "zsh": .shell
+        case "json": .json
+        case "go": .go
+        case "c", "h", "cc", "cpp", "m", "mm", "zig": .c
+        default: .plain
+        }
+    }
+}

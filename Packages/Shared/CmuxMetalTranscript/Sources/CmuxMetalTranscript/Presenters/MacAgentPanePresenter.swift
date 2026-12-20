@@ -104,6 +104,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         if MacAgentPaneMarks.isCard(item) { return 0 }
         guard let previous = context.previous else { return 32 }
         let above = rowClass(previous.role, previous.kind), this = rowClass(item.role, item.kind)
+        // An `Edited` card under its turn's fold sits 16 lower, as a reply does: 35 under the fold's line (React 25 from
+        // the line's middle to the card; verify 9fd0e4ac inj-diff-dark).
+        if item.kind == .diff, detail == .normal, item.title.hasPrefix("Edited "), above == .line { return 16 }
         switch (above, this) {
         case (.prompt, _), (_, .prompt): return 32
         case (.line, .line): return 0
@@ -130,6 +133,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             return editCard(item, top: top, col: col, context: context)
         case .toolHeader: return toolRow(item, top: top, col: col, context: context)
         case .toolLine, .toolMore: return opened(item) ? outputLine(block, item: item, col: col, context: context) : Self.empty
+        case .diffLine where detail == .normal && MacAgentPaneMarks.title(item).hasPrefix("Edited "):
+            return opened(item) ? editCardLine(block, item: item, col: col, context: context) : Self.empty
         case .diffLine: return opened(item) ? diffLine(block, item: item, col: col, context: context) : Self.empty
         case .codeLine: return codeLine(block, item: item, top: top, col: col, context: context)
         case .image: return image(item, top: top, col: col, context: context)
@@ -327,7 +332,18 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         let corners: UInt8 = (first ? 3 : 0) | (last ? 12 : 0)
         let bubble = PlacedRect(rect: CGRect(x: bubbleLeft, y: top, width: textWidth + 32, height: bottom - top),
                                 color: MacColor.bubble.index, radius: corners == 0 ? 0 : 12, corners: corners)
-        return finish(text, height: bottom, rects: [bubble])
+        var shown = text
+        // The timestamp line over the turn (DateLine.tsx, `.cv-date-line`): 14/20 muted, centred across the column in
+        // the gap over the bubble. Glyphs only, so copy and VoiceOver skip it as the pane's chrome.
+        if first, item.title.hasPrefix(MacAgentPaneMarks.date) {
+            var date = DisplayBuilder()
+            date.append(String(item.title.dropFirst()), font: body, color: MacColor.muted.index)
+            let width = TextLayoutEngine.layout(date, fonts: context.fonts, left: 0, top: 0, width: 600, lineHeight: .fixed(20),
+                                                wrap: false).maxLineWidth
+            shown.glyphs += TextLayoutEngine.layout(date, fonts: context.fonts, left: ((col.left + col.right - width) / 2).rounded(),
+                                                    top: top / 2 - 10, width: width + 1, lineHeight: .fixed(20), wrap: false).glyphs
+        }
+        return finish(shown, height: bottom, rects: [bubble])
     }
 
     /// A fenced code line (cc:2119-2340): one card per fence, radius 12, the card fill and a 1 px ring; a labelled
@@ -486,9 +502,16 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     /// across the column, 16 under the reply, fill and 1 px ring at radius 10; a 40 px icon box 12 in; the title and
     /// the line counts beside it; Undo and a chevron at the right.
     private func editCard(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        let outer = CGRect(x: col.left, y: top, width: col.right - col.left, height: 64)
-        var rects = [PlacedRect(rect: outer, color: MacColor.editCardRing.index, radius: 10),
-                     PlacedRect(rect: outer.insetBy(dx: 1, dy: 1), color: MacColor.editCard.index, radius: 9)]
+        // Opened, the card goes on under its head: its file row (MacAgentPaneDiff), then its lines' blocks, the last of
+        // which closes it; a file the reader folded closes under its row.
+        let open = MacAgentPaneMarks.isOpen(item), folded = Self.editFlags(item).contains("f")
+        let file = open ? editFileRow(item, top: top, col: col, context: context) : nil
+        let closes = !open || folded || context.itemLength == 0
+        let outer = CGRect(x: col.left, y: top, width: col.right - col.left, height: (file?.height ?? top + 64) - top)
+        let inner = CGRect(x: col.left + 1, y: top + 1, width: outer.width - 2, height: outer.height - (closes ? 2 : 1))
+        var rects = [PlacedRect(rect: outer, color: MacColor.editCardRing.index, radius: 10, corners: closes ? 15 : 3),
+                     PlacedRect(rect: inner, color: MacColor.editCard.index, radius: 9, corners: closes ? 15 : 3)]
+        rects += file?.rects ?? []
         let box = CGRect(x: col.left + 11.5, y: top + 12, width: 40, height: 40)
         rects.append(PlacedRect(rect: box, color: MacColor.editBox.index, radius: 8))
         // The mapping's title: `Edited <file>`, then the added and removed counts, unit-separated.
@@ -508,8 +531,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                                 lineHeight: .fixed(20), wrap: false).maxLineWidth
         let undoLine = TextLayoutEngine.layout(undo, fonts: context.fonts, left: col.right - 72.5 - undoWidth, top: top + 22,
                                                width: 200, lineHeight: .fixed(20), wrap: false)
-        text.glyphs += countLine.glyphs + undoLine.glyphs
-        let open = MacAgentPaneMarks.isOpen(item)
+        text.glyphs += countLine.glyphs + undoLine.glyphs + (file?.glyphs ?? [])
         let icons = [
             PlacedIcon(rect: CGRect(x: box.midX - 10, y: box.midY - 10, width: 20, height: 20), name: MacAgentPaneMarks.icon("diff.file"),
                        color: MacColor.muted.index),
@@ -526,7 +548,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             PlacedControl(rect: CGRect(x: col.right - 36.5, y: top + 18, width: 28, height: 28), action: "toggle",
                           label: parts[0], radius: 6, hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index),
         ]
-        return finish(text, height: top + 64, rects: rects, icons: icons, controls: controls)
+        return finish(text, height: file?.height ?? top + 64, rects: rects, icons: icons + (file?.icons ?? []),
+                      controls: controls + (file?.controls ?? []))
     }
 
     /// An opened tool's output (cc:5136-5152): a card, 12/18 SF Mono in the muted color, 12 px in.
@@ -570,8 +593,9 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             }
             // The +, - or space mark is drawn as the tint and bar; a hunk header (@@) keeps its whole text.
             let body = range.isEmpty || mark == UInt8(ascii: "@") ? range : (range.lowerBound + 1)..<range.upperBound
-            if body.isEmpty { builder.append(" ", font: code, color: ink.index) }
-            else { builder.append(bytes: bytes, body, font: code, color: ink.index) }
+            // Each line's code in its file's colours over the line's tint (React's diff renderer, EditDiff.tsx).
+            if mark == UInt8(ascii: "@") { builder.append(bytes: bytes, body, font: code, color: ink.index) }
+            else { appendSyntax(bytes, body, language: Self.language(path: Self.diffPath(item.text)), into: &builder) }
             let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 12, top: 0,
                                                width: col.right - col.left - 24, lineHeight: .fixed(lineHeight), wrap: false)
             let height = text.bottom

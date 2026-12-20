@@ -138,12 +138,15 @@ extension MacAgentPanePresenter {
     /// A `pad` field: the row follows a reply's last paragraph, which keeps no room of its own below (a code card keeps
     /// 19); React's row sits 24 under either (measured at 2x), and an older turn's next prompt 74 under it. Under a
     /// turn that ended in its work (measured at 1x): `pad` too under its opened rows (the icons 40 under a tool row's
-    /// line, 32 under a Shell card), `fold` under its closed fold (40 under the fold's line).
+    /// line, 32 under a Shell card), `fold` under its closed fold (40 under the fold's line), `card` under an `Edited`
+    /// card (the icons' middle 30 under the card's bottom, verify 9fd0e4ac inj-diff-dark).
     private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool, bottom: CGFloat) -> LaidBlock {
-        let top = top + (buttons.first == "pad" ? 19 : buttons.first == "fold" ? 27 : 0)
+        let rooms: [String: CGFloat] = ["pad": 19, "fold": 27, "card": 25]
+        let room = buttons.first.flatMap { rooms[$0] } ?? 0
+        let top = top + room
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         var x = col.left - 2
-        for button in buttons where button != "pad" && button != "fold" {
+        for button in buttons where rooms[button] == nil {
             let parts = button.split(separator: "=").map(String.init)
             guard parts.count == 2 else { continue }
             let narrow = parts[0] == "retry-model"
