@@ -196,6 +196,12 @@ struct HomeLiveBook {
             let current = live.newerTalkFrame ? live.order.enumerated()
                 .filter { live.steps[$0.element]?.isTalk == true && live.steps[$0.element]?.fromRow == false }
                 .max { (Self.place(live.steps[$0.element]), $0.offset) < (Self.place(live.steps[$1.element]), $1.offset) }?.element : nil
+            // A released earlier step can be the last one we saw
+            // stream. Once its position is known, higher positions
+            // in this read are later even if revision order differs.
+            let position = current.flatMap { id in
+                live.steps[id]?.place ?? rows.first { $0.isTalk && $0.step == id }?.place
+            }
             var changed = false
             for row in rows where row.isTalk {
                 // A reconnect can miss an append while still holding
@@ -204,11 +210,13 @@ struct HomeLiveBook {
                 // Accept completion of a partial, or a replacement the
                 // committed send confirms for this step after done. If
                 // a second snapshot freed the step, only rows remain.
-                let extendsCurrent = current == row.step && (
-                    live.steps[row.step].map { row.text.hasPrefix($0.text) } == true ||
-                    (live.awaitingReply && Self.replyText(row.text).flatMap { live.sentReply?.containsFinal($0) } == true)
-                )
-                if let place = row.place, current == nil || extendsCurrent {
+                let confirmsCurrent = current == row.step && live.steps[row.step].map { step in
+                    if row.text.hasPrefix(step.text) { return true }
+                    guard live.awaitingReply, !step.text.hasPrefix(row.text),
+                          let body = Self.replyText(row.text) else { return false }
+                    return live.sentReply?.containsFinal(body) == true
+                } == true
+                if let place = row.place, current == nil || confirmsCurrent || place > (position ?? .max) {
                     let latest = live.lastTalkRow
                     if latest == nil || place > (latest?.place ?? 0) ||
                         (row.step == latest?.id && (row.rowRevision ?? 0) > (latest?.revision ?? 0)) {
