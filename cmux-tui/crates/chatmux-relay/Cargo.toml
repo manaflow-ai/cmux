@@ -64,7 +64,7 @@ async-trait = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 cmux-pty = { workspace = true, optional = true }
-futures-util = { workspace = true, optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
 getrandom = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
