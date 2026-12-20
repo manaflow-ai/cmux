@@ -60,6 +60,15 @@ public final class TranscriptSurface {
         needsDraw = true
     }
 
+    /// `setItems` for a rebuild of the same transcript: the reader stays on the text they were reading (by item id),
+    /// and stays at the bottom only if they were following it.
+    public func setItems(_ items: [TranscriptItem], keepingReader: Bool) {
+        guard keepingReader else { setItems(items); return }
+        let anchor = viewport.readingAnchor
+        setItems(items)
+        viewport.restore(anchor)
+    }
+
     public func append(_ items: [TranscriptItem]) {
         document.append(items)
         viewport.contentChanged()

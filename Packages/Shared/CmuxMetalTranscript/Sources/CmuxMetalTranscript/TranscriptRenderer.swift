@@ -185,7 +185,7 @@ final class TranscriptRenderer {
         #endif
         commands.present(drawable)
         commands.commit()
-        stats.recordFrame(cpuMs: (encoded - started) * 1000, layoutMs: (layoutDone - started) * 1000,
+        stats.recordFrame(started: started, cpuMs: (encoded - started) * 1000, layoutMs: (layoutDone - started) * 1000,
                           syncLayouts: syncLayouts, quads: quadCount, active: active)
         return true
     }

@@ -210,15 +210,39 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
 
     // A selection stays on its text through every change: the surface keeps it through `append`, `appendText` and
     // `replaceItem`; across `setItems` (which clears it) it is kept by item id here.
-    public func setItems(_ items: [TranscriptItem]) {
+    public func setItems(_ items: [TranscriptItem]) { setItems(items, keepingReader: false) }
+
+    /// `keepingReader`: a rebuild of the same transcript (see `TranscriptSurface.setItems(_:keepingReader:)`).
+    public func setItems(_ items: [TranscriptItem], keepingReader: Bool) {
         let saved = textView.save()
-        surface.setItems(items)
-        contentChanged()
+        change(from: 0) { surface.setItems(items, keepingReader: keepingReader) }
         textView.restore(saved)
     }
-    public func append(_ items: [TranscriptItem]) { surface.append(items); contentChanged() }
-    public func appendText(_ text: [UInt8]) { surface.appendText(text); contentChanged() }
-    public func replaceItem(at index: Int, with item: TranscriptItem) { surface.replaceItem(at: index, with: item); contentChanged() }
+    public func append(_ items: [TranscriptItem]) {
+        change(from: max(0, surface.document.blockCount - 1)) { surface.append(items) }
+    }
+    public func appendText(_ text: [UInt8]) {
+        // Streamed text re-scans the newest item from the block before its last; a card is scanned again whole.
+        let document = surface.document
+        var from = 0
+        if let last = document.items.last {
+            let first = document.firstBlock(ofItem: document.items.count - 1)
+            from = last.kind == .text || last.kind == .thought ? max(first, document.blockCount - 2) : first
+        }
+        change(from: from) { surface.appendText(text) }
+    }
+    public func replaceItem(at index: Int, with item: TranscriptItem) {
+        change(from: surface.document.firstBlock(ofItem: index)) { surface.replaceItem(at: index, with: item) }
+    }
+
+    /// A document change from `block` on, with UIKit's text system told around it (so it drops positions it holds
+    /// into the old text) and the text view's per-block lengths forgotten from that block.
+    private func change(from block: Int, _ mutate: () -> Void) {
+        textView.textWillChange(from: block)
+        mutate()
+        textView.textDidChange(from: block)
+        contentChanged()
+    }
 
     private func contentChanged() {
         syncScrollView()

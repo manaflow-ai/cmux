@@ -11,6 +11,9 @@ public final class FrameStats {
     private var layout: [Double] = []
     private var gpu: [Double] = []
     private var presented: [CFTimeInterval] = []
+    /// When each frame's work started (the display-link tick that drew it): the intervals when a display reports
+    /// no present times (a virtual display's drawables report `presentedTime` 0), like a page's rAF intervals.
+    private var drawn: [CFTimeInterval] = []
     private var syncLayouts = 0
     private var framesWithSyncLayout = 0
     private var quads: [Int] = []
@@ -20,16 +23,18 @@ public final class FrameStats {
 
     public func begin() {
         lock.lock()
-        cpu.removeAll(); layout.removeAll(); gpu.removeAll(); presented.removeAll(); quads.removeAll()
+        cpu.removeAll(); layout.removeAll(); gpu.removeAll(); presented.removeAll(); drawn.removeAll(); quads.removeAll()
         syncLayouts = 0; framesWithSyncLayout = 0
         recording = true
         lock.unlock()
     }
 
-    func recordFrame(cpuMs: Double, layoutMs: Double, syncLayouts count: Int, quads quadCount: Int, active: Bool) {
+    func recordFrame(started: CFTimeInterval, cpuMs: Double, layoutMs: Double, syncLayouts count: Int,
+                     quads quadCount: Int, active: Bool) {
         lock.lock()
         defer { lock.unlock() }
         guard recording else { return }
+        drawn.append(started)
         cpu.append(cpuMs)
         layout.append(layoutMs)
         quads.append(quadCount)
@@ -52,10 +57,13 @@ public final class FrameStats {
 
     public struct Summary: Codable, Sendable {
         public var frames: Int
-        /// Time between presented frames (what the reader sees), ms.
+        /// Time between frames, ms: as presented (what the reader sees), or between the ticks that drew them
+        /// when the display reports no present times (`intervalSource`).
         public var p50: Double, p95: Double, p99: Double, max: Double
-        /// Presented intervals past 1.5x a 120 Hz frame (12.5 ms) and 1.5x a 60 Hz frame (25 ms): a missed frame
-        /// at that rate (jitter around a met frame is not a miss).
+        /// `presented` or `drawn`.
+        public var intervalSource: String
+        /// Intervals past 8.83 ms (one 120 Hz frame missed) and past 17.2 ms: the old views' baseline thresholds
+        /// (baseline-mac.md), so the two compare.
         public var over8ms: Int, over16ms: Int
         /// Frames that missed their refresh (presented later than 1.5 refresh intervals after the previous one).
         public var hitches: Int
@@ -77,7 +85,9 @@ public final class FrameStats {
     public func end(refreshInterval: Double) -> Summary {
         lock.lock()
         recording = false
-        let cpu = cpu, gpu = gpu, layout = layout, presented = presented, quads = quads
+        let cpu = cpu, gpu = gpu, layout = layout, quads = quads
+        let usesPresented = presented.count > 1
+        let presented = usesPresented ? presented : drawn
         let syncLayouts = syncLayouts, framesWithSyncLayout = framesWithSyncLayout
         lock.unlock()
 
@@ -99,8 +109,9 @@ public final class FrameStats {
             frames: cpu.count,
             p50: Self.percentile(intervals, 0.5), p95: Self.percentile(intervals, 0.95),
             p99: Self.percentile(intervals, 0.99), max: intervals.max() ?? 0,
-            over8ms: intervals.filter { $0 > 8.333 * 1.5 }.count,
-            over16ms: intervals.filter { $0 > 16.667 * 1.5 }.count,
+            intervalSource: usesPresented ? "presented" : "drawn",
+            over8ms: intervals.filter { $0 > 8.83 }.count,
+            over16ms: intervals.filter { $0 > 17.2 }.count,
             hitches: hitches, hitchRatioMsPerS: seconds > 0 ? hitchMs / seconds : 0,
             cpuP50: Self.percentile(cpu, 0.5), cpuP95: Self.percentile(cpu, 0.95), cpuP99: Self.percentile(cpu, 0.99),
             cpuMax: cpu.max() ?? 0,
