@@ -29,7 +29,8 @@ pulldown-cmark = { version = "0.13", default-features = false }
 ratatui.workspace = true
 regex.workspace = true
 serde_json = "1"
-syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
+# Only built-in binary syntax/theme dumps + fancy-regex; skip plist-load, yaml-load, html.
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "io-util", "net", "process", "sync", "time"] }
 unicode-width.workspace = true
 url.workspace = true

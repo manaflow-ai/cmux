@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-axum.workspace = true
+axum = { workspace = true, features = ["ws"] }
 base64.workspace = true
 bytes.workspace = true
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }

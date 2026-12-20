@@ -43,7 +43,7 @@ cmux-deadline = { workspace = true, features = ["tokio"] }
 cmux-process.workspace = true
 cmux-scope.workspace = true
 async-trait.workspace = true
-axum = { workspace = true, optional = true }
+axum = { workspace = true, features = ["ws"], optional = true }
 base64.workspace = true
 bytes.workspace = true
 cmux-pty = { workspace = true, optional = true }
