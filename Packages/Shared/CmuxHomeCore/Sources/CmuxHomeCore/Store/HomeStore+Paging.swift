@@ -100,8 +100,7 @@ extension HomeStore {
                 return
             }
             let epoch = pager.epoch(id)
-            let limit = mirror.windows[id]?.refreshLimit(normal: Self.tailSize) ?? Self.tailSize
-            let page = try? await source.snapshot(of: id, tail: limit)
+            let page = try? await source.snapshot(of: id, tail: Self.tailSize)
             guard !stopped else { return }
             guard pager.isShown(id) else {
                 // Closed while the read ran. The source reads off the main
@@ -126,7 +125,22 @@ extension HomeStore {
                 requestLive(id)
                 requestAgentMessages(id)
             }
-            if outcome == .applied { return }
+            if outcome == .applied {
+                // Refresh only retained legacy replies after drawing the
+                // fresh tail. Offline or failed reads never evict history.
+                if let first = page.messages.map(\.seq).min(),
+                   let reads = mirror.windows[id]?.missingThreadEvidence(before: first) {
+                    for read in reads {
+                        guard let older = try? await source.history(of: id, before: read.before, limit: read.limit),
+                              !stopped, pager.isShown(id), pager.epoch(id) == epoch else { return }
+                        if mirror.restoreThreadEvidence(older, in: id) {
+                            bumpTranscript(id)
+                            rebuildRows()
+                        }
+                    }
+                }
+                return
+            }
             gaps += 1
         }
     }

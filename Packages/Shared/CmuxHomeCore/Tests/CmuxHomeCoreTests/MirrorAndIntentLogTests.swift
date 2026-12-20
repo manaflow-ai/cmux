@@ -35,8 +35,47 @@ import Testing
             mirror.seed(snapshot)
             let restored = try #require(mirror.windows[conv])
             #expect(restored.messages.first?.seq == 1)
-            #expect(restored.refreshLimit(normal: 60) == (evidence == nil ? 200 : 60))
+            #expect(restored.missingThreadEvidence(before: 141).isEmpty == (evidence != nil))
             #expect(restored.messages.last?.seq == 200)
+        }
+    }
+
+    @Test func cappedAndAdvancingSnapshotsRefreshOnlyTheRetainedReplyEvidence() throws {
+        for (count, seq, newest, limit) in [(60, 1, 61, 60), (200, 150, 220, 50)] {
+            var rows = (1...count).map { message(Seq($0), key: "id-\($0)") }
+            let key = "cli-1234567890abcdef1234567890abcdef"
+            var reply = message(Seq(seq), key: key)
+            reply.parts = [.text("[from Basil] my notes")]
+            reply.threadRoot = MessageID("earlier")
+            reply.replyTo = PartRef(message: MessageID("earlier"))
+            rows[seq - 1] = reply
+            var snapshot = HomeCacheSnapshot()
+            snapshot.me = me
+            snapshot.conversations = [summary(lastSeq: Seq(count))]
+            snapshot.windows = [conv: rows]
+            var mirror = HomeMirror()
+            mirror.seed(snapshot)
+            let tail = ((newest - limit + 1)...newest).map { message(Seq($0), key: "id-\($0)") }
+            mirror.apply(page: ConversationPage(conversation: summary(lastSeq: Seq(newest)), messages: tail))
+            let kept = try #require(mirror.windows[conv])
+            let first = try #require(tail.first?.seq)
+            let reads = kept.missingThreadEvidence(before: first)
+            #expect(reads.count == 1)
+            #expect(reads.first?.before == Seq(seq + 1))
+            #expect(reads.first?.limit == 1)
+            var wrong = message(Seq(seq + 1), key: key)
+            wrong.hasExplicitThreadRoot = true
+            let wrongChanged = mirror.restoreThreadEvidence([wrong], in: conv)
+            #expect(!wrongChanged)
+            reply.hasExplicitThreadRoot = false
+            reply.parts = [.text("Older version")]
+            let changed = mirror.restoreThreadEvidence([reply], in: conv)
+            #expect(changed)
+            let refreshed = try #require(mirror.windows[conv])
+            #expect(refreshed.messages.count == newest)
+            #expect(refreshed.messages[seq - 1].hasExplicitThreadRoot == false)
+            #expect(refreshed.messages[seq - 1].parts == [.text("[from Basil] my notes")])
+            #expect(refreshed.missingThreadEvidence(before: first).isEmpty)
         }
     }
 

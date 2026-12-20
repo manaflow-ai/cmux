@@ -22,18 +22,25 @@ public struct TranscriptWindow: Hashable, Sendable {
     public var firstSeq: Seq? { messages.first?.seq }
     public var lastSeq: Seq? { messages.last?.seq }
 
-    /// Older caches folded a reply target into the display root. Keep
-    /// cached history available offline, then refill up to one cached
-    /// window when a legacy CLI reply lacks its original thread evidence.
-    func refreshLimit(normal: Int) -> Int {
-        let cached = messages.suffix(HomeCache.windowLimit)
-        guard cached.count > normal else { return normal }
-        for row in cached.dropLast(normal) where row.hasExplicitThreadRoot == nil && row.replyTo != nil && row.threadRoot != nil {
+    /// Old caches folded the parent into the thread root. The newest
+    /// snapshot may have advanced or been capped by the cloud source.
+    /// Group only retained, unresolved CLI replies into 50-row reads.
+    func missingThreadEvidence(before first: Seq) -> [(before: Seq, limit: Int)] {
+        let candidates = messages.lazy.filter { row in
+            guard row.seq < first, row.hasExplicitThreadRoot == nil, row.replyTo != nil, row.threadRoot != nil else { return false }
             let key = row.clientMessageID.rawValue
-            if key.utf8.count == 36, key.hasPrefix("cli-"),
-               key.dropFirst(4).allSatisfy({ $0.isASCII && $0.isHexDigit }) { return HomeCache.windowLimit }
+            return key.utf8.count == 36 && key.hasPrefix("cli-") &&
+                key.dropFirst(4).allSatisfy { $0.isASCII && $0.isHexDigit }
         }
-        return normal
+        var pages: [(before: Seq, limit: Int)] = []
+        for row in candidates.reversed() {
+            if let last = pages.last, last.before - row.seq <= 50 {
+                pages[pages.count - 1].limit = Int(last.before - row.seq)
+            } else {
+                pages.append((row.seq + 1, 1))
+            }
+        }
+        return pages
     }
 
     /// Applies a committed or updated message. Returns false when the message
