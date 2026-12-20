@@ -10,6 +10,7 @@ export type NewTabBootChromeCache = {
   noFolder?: string;
   localMachine?: string;
   cloudMachine?: string;
+  showDictation?: boolean;
   modelLabels?: Record<string, string>;
   harnessLabels?: Record<string, string>;
 };
@@ -47,6 +48,11 @@ export function writeBootChromeCache(
       ...(next.noFolder ? { noFolder: next.noFolder } : {}),
       ...(next.localMachine ? { localMachine: next.localMachine } : {}),
       ...(next.cloudMachine ? { cloudMachine: next.cloudMachine } : {}),
+      ...(typeof next.showDictation === "boolean"
+        ? { showDictation: next.showDictation }
+        : typeof prev.showDictation === "boolean"
+          ? { showDictation: prev.showDictation }
+          : {}),
       ...(prev.modelLabels || next.modelLabels ? { modelLabels: { ...prev.modelLabels, ...next.modelLabels } } : {}),
       ...(prev.harnessLabels || next.harnessLabels
         ? { harnessLabels: { ...prev.harnessLabels, ...next.harnessLabels } }

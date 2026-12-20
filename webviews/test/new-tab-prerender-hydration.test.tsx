@@ -706,4 +706,58 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
     expect(foot?.textContent).not.toContain("Medium");
     expect(foot?.textContent).not.toContain("Ask permissions");
   });
+
+  test("criticalNewTabCss matches hydrated .nt-screen container query, zoom-scaled column inset, and composer width", () => {
+    const css = criticalNewTabCss();
+    expect(css).toContain("container-type:inline-size");
+    expect(css).toContain("align-items:center");
+    expect(css).toContain("--z:var(--cmux-composer-zoom,1)");
+    expect(css).toContain("var(--cv-column,720px)*var(--z)");
+    expect(css).toContain("width:calc(100cqw/var(--z))");
+    expect(css).toContain("#nt-boot .nt-above{min-height:var(--acpmux-strip-height,26px)}");
+  });
+
+  test("initNewTabBoot renders chevrons, model icon slot, and mic button (respecting showDictation) to prevent hydration shift", () => {
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        home: "/Users/dev",
+        host: "dev-mac",
+        start: { cwd: "/Users/dev/Projects/cmux" },
+        lastAgent: "claude",
+        lastPicks: { global: { harness: "claude", model: "claude-opus-4-6" }, folders: [] },
+      },
+    });
+    win.localStorage.setItem(
+      "cmux.acpmux.startModes.v1",
+      JSON.stringify({ "claude\u0000/Users/dev/Projects/cmux": { modeId: "default", name: "Full access" } }),
+    );
+    initNewTabBoot(doc, win);
+
+    // Folder and machine chips both carry trailing chevrons matching hydrated ComposerContext.
+    const locationChevrons = doc.querySelectorAll("#nt-boot .acpmux-location-button > .ui-ghost-icon > svg");
+    expect(locationChevrons.length).toBe(2);
+
+    // Access chip carries leading shield and trailing chevron; model chip reserves its icon slot.
+    expect(doc.querySelectorAll("#nt-boot .acpmux-access-trigger > .acpmux-icon").length).toBe(2);
+    expect(doc.querySelector("#nt-boot .acpmux-model .nt-boot-model-icon")).not.toBeNull();
+
+    // Mic button sits left of Send by default so .nt-foot does not shift left on hydration.
+    const actions = doc.querySelector("#nt-boot .acpmux-composer-actions")!;
+    const mic = actions.querySelector("[data-nt-boot-mic]");
+    const send = actions.querySelector("[data-nt-boot-send]");
+    expect(mic).not.toBeNull();
+    expect(send).not.toBeNull();
+    expect(mic!.nextElementSibling).toBe(send);
+
+    // When showDictation is cached false, boot omits the mic button to match hydrated NewTabScreen.
+    const { win: winNoMic, doc: docNoMic } = makeBootDom({
+      bridge: "cmuxPage",
+      context: { template: "minimal", lastAgent: "claude" },
+    });
+    winNoMic.localStorage.setItem("cmux.acpmux.newTabBootChrome.v1", JSON.stringify({ showDictation: false }));
+    initNewTabBoot(docNoMic, winNoMic);
+    expect(docNoMic.querySelector("#nt-boot [data-nt-boot-mic]")).toBeNull();
+  });
 });
