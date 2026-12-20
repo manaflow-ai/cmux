@@ -622,6 +622,8 @@ public final class PhoneChatPresenter: TranscriptPresenter {
                                                 lineHeight: .fixed(48), wrap: false)
             label.offset(dx: out.left + (out.width - label.maxLineWidth) / 2, dy: 0)
             out.add(label, selectable: false)
+            out.control(CGRect(x: out.left, y: foot - 48, width: out.width, height: 48), "showAllCode", "Show all \(total) lines",
+                        radius: 0)
             cardSlice(&out, x: out.left, y: 0, width: out.width, height: foot, first: false, last: true,
                       fill: Color.codeBackground, border: Color.border, radius: 20)
             out.height = foot
@@ -638,6 +640,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
             out.add(label, selectable: false)
             out.icons.append(PlacedIcon(rect: CGRect(x: x + width - 46 + 15, y: y + 13.5, width: 14, height: 13),
                                         name: "doc.on.doc", color: Color.secondary))
+            out.control(CGRect(x: x + width - 46, y: y, width: 46, height: 40), "copyCode", "Copy code", radius: 12)
             y += 44
         }
         var b = DisplayBuilder()
@@ -854,7 +857,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
                 let asks = row.style == .line && row.flags.contains("c")
                 headerRow(&out, top: top, icon: icon, iconColor: failed ? Color.danger : Color.secondary, verb: verb,
                           verbFont: subheadline, verbColor: Color.secondary, object: object, trailing: trailing,
-                          chevron: asks ? "chevron.right" : chevron, running: running)
+                          chevron: asks ? "chevron.right" : chevron, running: running && !asks)
                 if row.style == .group {
                     out.control(CGRect(x: out.left - 8, y: top - 6, width: out.width + 16, height: 44), "toggle", verb)
                 } else if asks {
@@ -918,7 +921,7 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         out.height = top + target
     }
 
-    /// One file of the edited-files card (text line `a|m\tname\tfolder\t+N\t−M`): its glyph, the name in SF Mono,
+    /// One file of the edited-files card (text line `a|m\tname\tfolder\t+N\t−M\tindex`): its glyph, the name in SF Mono,
     /// the folder in tertiary footnote, the counts at the trailing edge; 44 pt.
     private func fileRow(_ block: Block, _ item: TranscriptItem, _ out: inout Out) {
         let range = Int(block.start)..<min(Int(block.end), item.text.count)
@@ -927,8 +930,8 @@ public final class PhoneChatPresenter: TranscriptPresenter {
         let last = block.flags.contains(.lastInItem)
         cardSlice(&out, x: out.left, y: 0, width: out.width, height: rowHeight, first: false, last: last,
                   fill: Color.card, border: nil, radius: 20)
-        // The file's place in the card: the lines before this one.
-        let index = item.text[0..<min(Int(block.start), item.text.count)].reduce(0) { $1 == 10 ? $0 + 1 : $0 }
+        // The file's place in the card (the line carries it: a block is laid out from its own line alone).
+        let index = parts.count > 5 ? parts[5] : "0"
         out.control(CGRect(x: out.left, y: 0, width: out.width, height: rowHeight), "openDiff:\(index)",
                     parts.count > 1 ? parts[1] : "File", radius: last ? 20 : 0)
         out.icons.append(PlacedIcon(rect: CGRect(x: out.left + 16 + 2, y: (rowHeight - 15) / 2, width: 14, height: 15),

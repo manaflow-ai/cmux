@@ -8,7 +8,7 @@ import UIKit
 /// and Decline under the card. The host keeps the card's state (`AgentQuestionCardState`) and sends it the taps.
 ///
 /// The item (kind `tool`, style `question`): title `header\tcounter\tprompt\tmulti` (multi `1`: "Choose any"),
-/// one text line per option `o\tchosen\tlabel\tdetail\tmulti`, then `f\tback\tnext\tnextEnabled\tanswer\tanswerEnabled\tdecline`
+/// one text line per option `o\tindex\tchosen\tlabel\tdetail\tmulti`, then `f\tback\tnext\tnextEnabled\tanswer\tanswerEnabled\tdecline`
 /// (each flag `1` or `0`). Controls: `q:row:N`, `q:back`, `q:next`, `q:submit`, `q:decline`.
 extension PhoneChatPresenter {
     func question(_ block: Block, _ item: TranscriptItem, _ row: PhoneChatRowID, _ out: inout Out) {
@@ -49,11 +49,12 @@ extension PhoneChatPresenter {
                       fill: Color.card, border: nil, radius: 20)
             out.height = y
         case .toolLine:
+            // A line block is laid out from its own line alone: an option carries its index.
             let start = min(Int(block.start), item.text.count)
             let line = String(decoding: item.text[start..<min(Int(block.end), item.text.count)], as: UTF8.self)
             let parts = line.components(separatedBy: "\t")
             if parts.first == "o" {
-                option(parts, index: item.text[0..<start].reduce(0) { $1 == 10 ? $0 + 1 : $0 }, x: x, width: width, &out)
+                option(Array(parts.dropFirst(2)), index: parts.count > 1 ? parts[1] : "0", x: x, width: width, &out)
             } else {
                 footer(parts, x: x, width: width, &out)
             }
@@ -62,11 +63,12 @@ extension PhoneChatPresenter {
         }
     }
 
-    private func option(_ parts: [String], index: Int, x: CGFloat, width: CGFloat, _ out: inout Out) {
-        let chosen = parts.count > 1 && parts[1] == "1"
-        let label = parts.count > 2 ? parts[2] : ""
-        let detail = parts.count > 3 ? parts[3] : ""
-        let multi = parts.count > 4 && parts[4] == "1"
+    /// `parts`: chosen, label, detail, multi.
+    private func option(_ parts: [String], index: String, x: CGFloat, width: CGFloat, _ out: inout Out) {
+        let chosen = parts.first == "1"
+        let label = parts.count > 1 ? parts[1] : ""
+        let detail = parts.count > 2 ? parts[2] : ""
+        let multi = parts.count > 3 && parts[3] == "1"
         let rowX = x + 16, rowWidth = width - 32, textWidth = rowWidth - 28 - 30
         let title = TextLayoutEngine.layout(builder(label, body, Color.label), fonts: out.context.fonts, left: rowX + 14, top: 10,
                                             width: textWidth, lineHeight: .fixed(bodyLine))
@@ -119,7 +121,8 @@ extension PhoneChatPresenter {
             out.add(placed, selectable: false)
             if enabled { out.control(capsule.insetBy(dx: -6, dy: -6), answer ? "q:submit" : "q:next", words, radius: 22) }
         }
-        let cardBottom = top + row + 10
+        // No Back, Next or Answer (a single choice on the first page): the card ends under its options.
+        let cardBottom = flag(1) || flag(2) || flag(4) ? top + row + 10 : 10
         cardSlice(&out, x: x, y: 0, width: width, height: cardBottom, first: false, last: true, fill: Color.card, border: nil, radius: 20)
         out.height = cardBottom
         guard flag(6) else { return }
