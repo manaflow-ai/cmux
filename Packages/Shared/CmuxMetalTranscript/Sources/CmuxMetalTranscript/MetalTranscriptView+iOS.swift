@@ -51,6 +51,14 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
         scrollView.addInteraction(menu)
         editMenu = menu
         surface.onFrame = { [weak self] in self?.frameDrawn() }
+        // Background layout lands after the link may have paused (idle): the viewport moved (following the bottom,
+        // keeping the anchor), so the link runs again to draw it. Without this the first screen of a chat kept the
+        // estimates' bottom until the next touch.
+        let landed = surface.viewport.onBackgroundLayout
+        surface.viewport.onBackgroundLayout = { [weak self] in
+            landed?()
+            self?.startLink()
+        }
         updatePalette()
     }
 
@@ -107,7 +115,11 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
     override public func layoutSubviews() {
         super.layoutSubviews()
         metalView.frame = bounds
+        // A new frame can make UIKit move the offset (and call `scrollViewDidScroll`) before the viewport knows the
+        // new height: that is not the reader scrolling, and taken as one it stopped a chat following its bottom.
+        settingOffset = true
         scrollView.frame = bounds
+        settingOffset = false
         let scale = metalView.metalLayer.contentsScale
         metalView.metalLayer.drawableSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
         surface.resize(width: bounds.width, height: bounds.height)
@@ -141,11 +153,18 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
         // The viewport moved on its own (anchoring, following the bottom, a jump): move the scroll view by the same
         // amount, which keeps a rubber band's overshoot and a fling's momentum.
         let moved = surface.viewport.offset - lastSyncedOffset
-        if abs(moved) > 0.25 {
+        if !scrollView.isTracking && !scrollView.isDecelerating {
+            // At rest there is no rubber band: the scroll view sits where the viewport is. (Moving it by `moved`
+            // alone left it behind when UIKit had moved it too, and the frame was drawn shifted by the difference.)
+            if abs(Double(scrollView.contentOffset.y) - surface.viewport.offset) > 0.25 {
+                scrollView.contentOffset.y = CGFloat(surface.viewport.offset)
+            }
+        } else if abs(moved) > 0.25 {
             scrollView.contentOffset.y += CGFloat(moved)
         }
         lastSyncedOffset = surface.viewport.offset
-        surface.overscroll = Double(scrollView.contentOffset.y) - surface.viewport.offset
+        let overscroll = Double(scrollView.contentOffset.y) - surface.viewport.offset
+        surface.overscroll = overscroll
         settingOffset = false
     }
 

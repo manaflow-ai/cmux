@@ -143,6 +143,9 @@ struct CmuxMobileApp: App {
                 PermissionsOnboardingDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
+            } else if MetalTranscriptDebugRoot.isRequested {
+                // `CMUX_METAL_TRANSCRIPT_FIXTURE` / `CMUX_METAL_TRANSCRIPT_BENCH`: the Metal transcript prototype.
+                MetalTranscriptDebugRoot()
             } else if AgentChatGalleryRoot.isRequested {
                 AgentChatGalleryRoot(records: { AcpmuxGalleryRecords.events($0) })
             } else if PagedScreensGalleryRoot.isRequested {
