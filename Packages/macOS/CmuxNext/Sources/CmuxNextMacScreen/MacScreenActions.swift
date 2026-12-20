@@ -32,8 +32,7 @@ public struct MacScreenActions {
                 open: @escaping (() throws -> MacScreenRecord, ActionInvocation, Bool) throws -> Void,
                 refusal: @escaping (any Error) -> Void,
                 listedDevices: @escaping @MainActor () async -> [MacScreenListedDevice],
-                worker: MacScreenWorkerSession = .none,
-                startedBy: ((ActionInvocation) -> String?)? = nil,
+                worker: MacScreenWorkerSession = .none, startedBy: ((ActionInvocation) -> String?)? = nil,
                 describeError: @escaping (any Error) -> String = { String(describing: $0) }) {
         self.pages = pages
         self.selectedTab = selectedTab
@@ -52,8 +51,7 @@ public struct MacScreenActions {
                 providerKey: @escaping (String, String?) -> String?,
                 open: @escaping (() throws -> MacScreenRecord, ActionInvocation, Bool) throws -> Void,
                 refusal: @escaping (any Error) -> Void, worker: MacScreenWorkerSession = .none,
-                startedBy: ((ActionInvocation) -> String?)? = nil,
-                describeError: @escaping (any Error) -> String = { String(describing: $0) }) {
+                startedBy: ((ActionInvocation) -> String?)? = nil, describeError: @escaping (any Error) -> String = { String(describing: $0) }) {
         self.init(pages: pages, selectedTab: selectedTab, providerKey: providerKey, open: open, refusal: refusal,
                   listedDevices: Self.noListedDevices, worker: worker, startedBy: startedBy, describeError: describeError)
     }

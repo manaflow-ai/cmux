@@ -121,12 +121,10 @@ public final class ClassicMigrationRunState<Host> {
     /// Hears the share of the plan's workspaces handled so far.
     public let progress: (@MainActor (ClassicImportProgress) -> Void)?
     private var handledCount = 0
-
     nonisolated deinit {}
 
     public init(client: ClassicImportClient, outcome: ClassicMigrationOutcome, mode: ClassicImportMode, plan: ClassicMigrationPlan,
-                groups: [String: WorkspaceGroupID], hosts: [String: Host],
-                parksBackgroundTerminals: Bool? = nil,
+                groups: [String: WorkspaceGroupID], hosts: [String: Host], parksBackgroundTerminals: Bool? = nil,
                 progress: (@MainActor (ClassicImportProgress) -> Void)? = nil, targets: [String]) {
         self.client = client
         self.outcome = outcome
