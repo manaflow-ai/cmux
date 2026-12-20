@@ -1305,6 +1305,9 @@ impl Brain {
             // Running again: a tell, or the user writing in its chat.
             if matches!(status, SubStatus::Done | SubStatus::Reported) {
                 if let Some(sub) = self.state.sub_mut(&id) {
+                    // Move any unread final to its own receipt in the
+                    // same save as Running, even if the next run never ends.
+                    sub.preserve_result();
                     sub.status = SubStatus::Running;
                     sub.run_ms = now_ms();
                     sub.stuck_noted = false;
@@ -2398,7 +2401,7 @@ impl Brain {
         let done: Vec<(String, String, u64, bool, bool)> = record
             .subs
             .iter()
-            .filter(|s| s.status == SubStatus::Done)
+            .filter(|s| s.status == SubStatus::Done && s.report.is_some())
             .map(|s| {
                 let report = s.report.as_deref().unwrap_or("");
                 let footer = crate::agent_chat::footer(&s.id);
@@ -2581,6 +2584,15 @@ impl Brain {
     /// `spawn_logged` changes the subagent to Reported once the queued turn is
     /// actually recorded, so replaying here is idempotent across restarts.
     pub(super) fn redeliver_saved_reports(&mut self) {
+        // Also normalize a Running snapshot written before archiving on
+        // reopen. Logging a receipt and saving the queue stay atomic.
+        for record in self.state.spawns.values_mut() {
+            for sub in &mut record.subs {
+                if sub.status == SubStatus::Running {
+                    sub.preserve_result();
+                }
+            }
+        }
         let mut earlier = Vec::new();
         for (spawn, record) in &self.state.spawns {
             for sub in &record.subs {
@@ -2632,7 +2644,7 @@ impl Brain {
         let reports: Vec<_> = record
             .subs
             .iter()
-            .filter(|sub| sub.status == SubStatus::Done && !sub.stopped)
+            .filter(|sub| sub.status == SubStatus::Done && sub.report.is_some() && !sub.stopped)
             .filter_map(|sub| {
                 // Only an outstanding assignment may project a report. The migration
                 // above establishes legacy provenance; consumed assignments stay cleared.
@@ -3166,6 +3178,9 @@ impl Brain {
         let resumed = if let Some(sub) = self.state.sub_mut(id)
             && sub.status != SubStatus::Running
         {
+            // A peer tell may have no new answer ids. Its run still
+            // must not inherit the last result's delivery record.
+            sub.preserve_result();
             sub.status = SubStatus::Running;
             sub.run_ms = now_ms();
             true
