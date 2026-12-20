@@ -98,18 +98,26 @@ export type JudgeState = {
 
 export const newJudgeState = (): JudgeState => ({ lastResize: new Map(), gone: new Map(), clockSeconds: new Map() });
 
+const CLOCK_COLON_RE = /^(\d+):(\d{2})(?::(\d{2}))?$/;
+const CLOCK_HMS_RE = /(\d+(?:\.\d+)?)\s*(h|m|s)\b/g;
+
 /// A clock's text as seconds ("14h 53m", "1m 05s", "12s", "1:05"), or undefined.
 export function clockSeconds(text: string): number | undefined {
-  const colon = /^(\d+):(\d{2})(?::(\d{2}))?$/.exec(text.trim());
-  if (colon) {
-    const [a, b, c] = [colon[1], colon[2], colon[3]].map((part) => (part === undefined ? undefined : Number(part)));
-    return c === undefined ? a! * 60 + b! : a! * 3600 + b! * 60 + c;
+  if (text.includes(":")) {
+    const colon = CLOCK_COLON_RE.exec(text.trim());
+    if (colon) {
+      const a = Number(colon[1]!);
+      const b = Number(colon[2]!);
+      return colon[3] === undefined ? a * 60 + b : a * 3600 + b * 60 + Number(colon[3]);
+    }
   }
   let total = 0;
   let any = false;
-  for (const match of text.matchAll(/(\d+(?:\.\d+)?)\s*(h|m|s)\b/g)) {
+  CLOCK_HMS_RE.lastIndex = 0;
+  for (let match = CLOCK_HMS_RE.exec(text); match !== null; match = CLOCK_HMS_RE.exec(text)) {
     any = true;
-    total += Number(match[1]) * (match[2] === "h" ? 3600 : match[2] === "m" ? 60 : 1);
+    const unit = match[2]!;
+    total += Number(match[1]) * (unit === "h" ? 3600 : unit === "m" ? 60 : 1);
   }
   return any ? total : undefined;
 }
@@ -123,18 +131,62 @@ const live = (expects: readonly Expectation[], at: number) =>
 const named = (expects: readonly Expectation[], id: string) =>
   expects.some((expect) => !expect.rows || expect.rows.has(id));
 
+type CauseAboveIndex = {
+  prevFirst: Map<string, number>;
+  nextFirst: Map<string, number>;
+  maxPrevPrefix: number[];
+  maxNextPrefix: number[];
+  firstResizedNext: number;
+};
+
+function buildCauseAboveIndex(prev: WatchFrame, next: WatchFrame): CauseAboveIndex {
+  const prevLen = prev.order.length;
+  const nextLen = next.order.length;
+  const prevFirst = new Map<string, number>();
+  for (let i = 0; i < prevLen; i += 1) {
+    const rowId = prev.order[i]!;
+    if (!prevFirst.has(rowId)) prevFirst.set(rowId, i);
+  }
+  const nextFirst = new Map<string, number>();
+  for (let i = 0; i < nextLen; i += 1) {
+    const rowId = next.order[i]!;
+    if (!nextFirst.has(rowId)) nextFirst.set(rowId, i);
+  }
+  const maxPrevPrefix: number[] = [-1];
+  let maxPrev = -1;
+  let firstResizedNext = Infinity;
+  for (let j = 0; j < nextLen; j += 1) {
+    const rowId = next.order[j]!;
+    const pIdx = prevFirst.get(rowId);
+    const rank = pIdx === undefined ? Infinity : pIdx;
+    if (rank > maxPrev) maxPrev = rank;
+    maxPrevPrefix.push(maxPrev);
+    if (
+      firstResizedNext === Infinity &&
+      Math.abs((prev.rows.get(rowId)?.height ?? 0) - (next.rows.get(rowId)?.height ?? 0)) > SHIFT_TOLERANCE_PX
+    ) {
+      firstResizedNext = j;
+    }
+  }
+  const maxNextPrefix: number[] = [-1];
+  let maxNext = -1;
+  for (let i = 0; i < prevLen; i += 1) {
+    const rowId = prev.order[i]!;
+    const nIdx = nextFirst.get(rowId);
+    const rank = nIdx === undefined ? Infinity : nIdx;
+    if (rank > maxNext) maxNext = rank;
+    maxNextPrefix.push(maxNext);
+  }
+  return { prevFirst, nextFirst, maxPrevPrefix, maxNextPrefix, firstResizedNext };
+}
+
 /// What explains a change above `id` in list order between two frames, as a cause.
-function causeAbove(prev: WatchFrame, next: WatchFrame, id: string): ShiftCause {
-  const before = new Set(prev.order.slice(0, Math.max(0, prev.order.indexOf(id))));
-  const after = next.order.slice(0, Math.max(0, next.order.indexOf(id)));
-  if (after.some((row) => !before.has(row))) return "mount";
-  if ([...before].some((row) => !after.includes(row))) return "unmount";
-  if (
-    after.some(
-      (row) => Math.abs((prev.rows.get(row)?.height ?? 0) - (next.rows.get(row)?.height ?? 0)) > SHIFT_TOLERANCE_PX,
-    )
-  )
-    return "resize";
+function causeAbove(index: CauseAboveIndex, id: string): ShiftCause {
+  const prevEnd = index.prevFirst.get(id) ?? 0;
+  const nextEnd = index.nextFirst.get(id) ?? 0;
+  if (index.maxPrevPrefix[nextEnd]! >= prevEnd) return "mount";
+  if (index.maxNextPrefix[prevEnd]! >= nextEnd) return "unmount";
+  if (index.firstResizedNext < nextEnd) return "resize";
   return "reflow";
 }
 
@@ -214,7 +266,9 @@ export function judgeFrame(
     (next.rows.get(lastId)?.height ?? 0) - (prev.rows.get(lastId)?.height ?? 0) > SHIFT_TOLERANCE_PX;
   const followed = appended || (next.streaming && lastGrew);
 
-  for (const id of next.order) {
+  let causeIndex: CauseAboveIndex | undefined;
+  for (let nextAt = 0; nextAt < next.order.length; nextAt += 1) {
+    const id = next.order[nextAt]!;
     const row = next.rows.get(id)!;
     const was = prev.rows.get(id);
     if (!was) {
@@ -253,7 +307,8 @@ export function judgeFrame(
     }
     if (named(expects, id)) continue;
     if (Math.abs(listMove) <= SHIFT_TOLERANCE_PX && followed) continue; // the follow scroll for an append
-    const cause = causeAbove(prev, next, id);
+    causeIndex ??= buildCauseAboveIndex(prev, next);
+    const cause = causeAbove(causeIndex, id);
     flag(id, "I2", cause, delta, expects.length ? `held still for "${expects[0]!.reason}"? it moved` : undefined);
   }
   for (const id of prev.order) {

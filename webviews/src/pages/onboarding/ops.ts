@@ -101,6 +101,7 @@ export type ImportRowState =
 export type ImportRow =
   | {
       kind: "profile";
+      browser?: string;
       /** BrowserSourceProfile.id */
       id: string;
       browserName: string;

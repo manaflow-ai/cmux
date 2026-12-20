@@ -12,7 +12,8 @@ import { rowFrameStyle } from "../conversation/settledRowSkip";
 import { sendPopEnabled } from "../chatDisplay";
 import { holdEntranceForFirstFrame, watchStalledEntrances } from "../conversation/entranceClock";
 import { markRecapEntrance } from "../conversation/turnEndFold";
-import { NEXT_STEP, DATE } from "../conversation/turns";
+import { NEXT_STEP, DATE, isStopped } from "../conversation/turns";
+import { isVisiblyEmptyMessage } from "../conversation/visibleMessage";
 import { type AcpmuxRow, type StatusEdge, rowFrameKey, isLineRow, SINCE_DIVIDER } from "../model";
 import { acpmuxPerf } from "../perf";
 import { useLiveToolRow } from "../liveToolOutput";
@@ -470,6 +471,7 @@ export const RowFrame = React.memo(function RowFrame({
       id={rowDomId(row.id)}
       data-index={index}
       data-row-id={row.id}
+      data-empty-row={isEmptyRow(row) ? "true" : undefined}
       data-row-card={row.ended ? "true" : undefined}
       data-opens-turn={opensTurn ? "true" : undefined}
       data-send-thinking={sendThinking ? "true" : undefined}
@@ -537,6 +539,24 @@ export const RowFrame = React.memo(function RowFrame({
     </article>
   );
 }, sameRowFrame);
+
+/// A row whose renderer draws nothing (only the frame's .acpmux-row__gap hit target): hidden
+/// turn-opener rows, visibly empty messages, session starts, and prompt-only blank turn summaries.
+/// Marked as `data-empty-row` so conversation.css pins them to z-index 0 at rest and excludes them
+/// from cancelling a sibling message's hover grace without nesting :has() inside :has().
+const isEmptyRow = (row: AcpmuxRow) =>
+  (row.kind === "user" && row.incoming?.kind === "hidden") ||
+  isVisiblyEmptyMessage(row) ||
+  row.kind === "sessionStart" ||
+  (row.kind === "turnSummary" &&
+    row.status !== "failed" &&
+    row.status !== "error" &&
+    !isStopped(row) &&
+    row.toolCount === 0 &&
+    !row.text &&
+    !row.turnCopy?.length &&
+    !row.turnWork?.length &&
+    !row.changedFiles);
 
 /// Who spoke, for assistive technology: each article is one message in the transcript feed.
 const speaker = (kind: string, t: Translate) =>

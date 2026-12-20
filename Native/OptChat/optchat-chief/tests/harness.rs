@@ -747,6 +747,7 @@ fn a_codex_turn_preset_carries_the_chiefs_turn_cache_key() {
     let codex = turn_preset(&paths, &home, "codex", Family::Codex, true, "SYS").unwrap();
     assert_eq!(codex.name, format!("optchat-chief-codex-{id}"));
     assert_eq!(codex.env["CODEX_PROMPT_CACHE_KEY"], key);
+    assert_eq!(codex.env["CODEX_ACP_PROMPT_SUGGESTIONS"], "false");
     // An isolated codex turn runs on the Chief's own CODEX_HOME, whose config
     // turns codex's native subagents off: the Chief's subagents are `chief
     // spawn` sessions (live proof subp3: a codex Chief answered "use spawn"
@@ -778,12 +779,17 @@ fn a_codex_turn_preset_carries_the_chiefs_turn_cache_key() {
                 "CMUX_MCP_TOOLS".to_owned(),
                 optchat_chief::session_dir::CHIEF_CMUX_TOOLS.join(","),
             ),
+            (
+                "CODEX_ACP_PROMPT_SUGGESTIONS".to_owned(),
+                "false".to_owned()
+            ),
             ("CODEX_PROMPT_CACHE_KEY".to_owned(), key),
         ])
     );
     let claude = turn_preset(&paths, &home, "claude-sr", Family::Claude, false, "SYS").unwrap();
     assert_eq!(claude.system_prompt.as_deref(), Some("SYS"));
     assert!(!claude.env.contains_key("CODEX_PROMPT_CACHE_KEY"));
+    assert!(!claude.env.contains_key("CODEX_ACP_PROMPT_SUGGESTIONS"));
     // claude-sr: one sticky subrouter account per Chief (subrouter PR 511),
     // so a turn reads the prompt cache the previous turn wrote.
     assert_eq!(
@@ -1141,6 +1147,7 @@ fn codex_sessions_run_the_chiefs_own_codex_when_installed() {
     assert_eq!(bare.env.get("CODEX_PATH"), Some(&want));
     for slot in compactor_presets(&paths, &home, "codex", Family::Codex) {
         assert_eq!(slot.env.get("CODEX_PATH"), Some(&want), "{}", slot.name);
+        assert_eq!(slot.env["CODEX_ACP_PROMPT_SUGGESTIONS"], "false");
     }
     let claude = turn_preset(&paths, &home, "claude-sr", Family::Claude, true, "SYS").unwrap();
     assert!(!claude.env.contains_key("CODEX_PATH"));

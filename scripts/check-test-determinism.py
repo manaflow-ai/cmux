@@ -177,10 +177,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import pathlib
 import re
 import sys
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Iterable, Optional
@@ -716,17 +718,17 @@ _HOST_PORT_TUPLE = re.compile(
 
 def _strip_comment(line: str, path_suffix: str) -> str:
     """Best-effort removal of trailing comments for non-network detectors."""
-    markers = ["#"] if path_suffix in (".py", ".sh") else ["//"]
-    out = line
-    for marker in markers:
-        idx = out.find(marker)
-        while idx != -1:
-            prefix = out[:idx]
-            if prefix.count('"') % 2 == 0 and prefix.count("'") % 2 == 0:
-                out = prefix
-                break
-            idx = out.find(marker, idx + len(marker))
-    return out
+    marker = "#" if path_suffix in (".py", ".sh") else "//"
+    idx = line.find(marker)
+    if idx == -1:
+        return line
+    mlen = len(marker)
+    while idx != -1:
+        prefix = line[:idx]
+        if prefix.count('"') % 2 == 0 and prefix.count("'") % 2 == 0:
+            return prefix
+        idx = line.find(marker, idx + mlen)
+    return line
 
 
 def _is_assertion_line(line: str) -> bool:
@@ -1124,12 +1126,20 @@ def _cached_lexical_positions(
     return _lexical_positions(line, path_suffix)
 
 
+@lru_cache(maxsize=4)
+def _cached_large_lexical_positions(
+    line: str,
+    path_suffix: str,
+) -> tuple[bytes, bytes]:
+    return _lexical_positions(line, path_suffix)
+
+
 def _source_lexical_positions(
     line: str,
     path_suffix: str = "",
 ) -> tuple[bytes, bytes]:
     if len(line) > _LEXER_CACHE_SOURCE_LIMIT:
-        return _lexical_positions(line, path_suffix)
+        return _cached_large_lexical_positions(line, path_suffix)
     return _cached_lexical_positions(line, path_suffix)
 
 
@@ -3713,12 +3723,12 @@ def _in_assertion_message(line: str, offset: int, executable: bytes) -> bool:
 def detect_assert_on_duration(line: str, path_suffix: str = "") -> bool:
     if not _is_assertion_line(line):
         return False
+    if not _NUMERIC_LITERAL.search(line) or not _DURATION_TOKEN.search(line):
+        return False
     # A duration word in the assertion's message (`#expect(..., "duration \(t) s")`) measures nothing: a token
     # there does not count. A token in code, or in a string the code reads (`stats["elapsed_ms"]`), does.
     executable = _executable_code_positions(line, path_suffix)
     if all(_in_assertion_message(line, match.start(), executable) for match in _DURATION_TOKEN.finditer(line)):
-        return False
-    if not _NUMERIC_LITERAL.search(line):
         return False
     # A latency assertion is a ONE-SIDED bound on a measured clock value: a
     # threshold comparison (`elapsed < 5`, `t > 0.18`) or a Less/Greater assert
@@ -3986,6 +3996,8 @@ def detect_live_network_host(line: str, path_suffix: str = "") -> bool:
 
 
 def _contains_public_network_url(source: str) -> bool:
+    if "://" not in source:
+        return False
     for match in _URL.finditer(source):
         host = match.group(1)
         if "." not in host:
@@ -4705,7 +4717,7 @@ def _py_maintenance_off(tree: object) -> bool:
     `-c maintenance.auto=false` or `config maintenance.auto false`, an env it passes on (_py_env_config_pairs) with
     GIT_CONFIG_KEY_<n>=maintenance.auto and GIT_CONFIG_VALUE_<n> off, or a string a shell runs that does one of those.
     A comment, a docstring, a print's arguments, a string nobody runs or a function nobody calls does not."""
-    code = _PyCode(tree)
+    code = _py_code(tree)
     if any(_git_argv_maintenance_off(argv) for argv in _py_git_argvs(tree, code)):
         return True
     if _py_env_config_off(tree, code):
@@ -4740,39 +4752,58 @@ class _PyCode:
         import ast
 
         self.scopes = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
-        self.parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        self.parents: dict[object, object] = {}
+        self._scope_cache: dict[object, object] = {}
         self.locals: dict[object, set] = {}
         self.values: dict[object, dict[str, list[object]]] = {}
         declared: dict[object, set] = {}
         self.module = tree
         self.globals: dict[object, set] = {}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-                self.locals.setdefault(self.scope(node), set()).add(node.id)
+        all_nodes = list(ast.walk(tree))
+        parents = self.parents
+        iter_children = ast.iter_child_nodes
+        for node in all_nodes:
+            for child in iter_children(node):
+                parents[child] = node
+        self.nodes = all_nodes
+        store_del = (ast.Store, ast.Del)
+        def_cls = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        imp_cls = (ast.Import, ast.ImportFrom)
+        glob_cls = (ast.Global, ast.Nonlocal)
+        asgn_cls = (ast.Assign, ast.AnnAssign)
+        scope_of = self.scope
+        for node in all_nodes:
+            if isinstance(node, ast.Name):
+                if isinstance(node.ctx, store_del):
+                    self.locals.setdefault(scope_of(node), set()).add(node.id)
             elif isinstance(node, ast.arg):
-                self.locals.setdefault(self.scope(node), set()).add(node.arg)
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                self.locals.setdefault(self.scope(node), set()).add(node.name)
-            elif isinstance(node, (ast.Import, ast.ImportFrom)):
-                self.locals.setdefault(self.scope(node), set()).update(
+                self.locals.setdefault(scope_of(node), set()).add(node.arg)
+            elif isinstance(node, def_cls):
+                self.locals.setdefault(scope_of(node), set()).add(node.name)
+            elif isinstance(node, imp_cls):
+                self.locals.setdefault(scope_of(node), set()).update(
                     (alias.asname or alias.name).split(".")[0] for alias in node.names)
-            elif isinstance(node, (ast.Global, ast.Nonlocal)):
-                declared.setdefault(self.scope(node), set()).update(node.names)
+            elif isinstance(node, glob_cls):
+                sc = scope_of(node)
+                declared.setdefault(sc, set()).update(node.names)
                 if isinstance(node, ast.Global):  # the module's NAME, never an enclosing function's (hq#9900 F2)
-                    self.globals.setdefault(self.scope(node), set()).update(node.names)
-            if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-                for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                    self.globals.setdefault(sc, set()).update(node.names)
+            elif isinstance(node, asgn_cls) and node.value is not None:
+                for target in (node.targets if isinstance(node, ast.Assign) else (node.target,)):
                     if isinstance(target, ast.Name):
-                        scope = self.scope(target)
-                        scope = tree if target.id in self.globals.get(scope, ()) else scope
-                        self.values.setdefault(scope, {}).setdefault(target.id, []).append(node.value)
-        for scope, names in declared.items():
-            self.locals.get(scope, set()).difference_update(names)
+                        sc = scope_of(target)
+                        sc = tree if target.id in self.globals.get(sc, ()) else sc
+                        self.values.setdefault(sc, {}).setdefault(target.id, []).append(node.value)
+        for sc, names in declared.items():
+            self.locals.get(sc, set()).difference_update(names)
         self.running = self._running(tree)
 
     def scope(self, node: object) -> object:
         """The scope NODE's names live in: its nearest enclosing function, lambda, class or the module. A definition's
         decorators, bases and defaults belong to the scope around it."""
+        cached = self._scope_cache.get(node)
+        if cached is not None:
+            return cached
         import ast
 
         child, parent = node, self.parents.get(node)
@@ -4784,8 +4815,10 @@ class _PyCode:
                 if outside or child in getattr(parent, "decorator_list", ()) or child in getattr(parent, "bases", ()):
                     outside = False
                 else:
+                    self._scope_cache[node] = parent
                     return parent
             child, parent = parent, self.parents.get(parent)
+        self._scope_cache[node] = node
         return node
 
     def lookup(self, name: str, node: object) -> tuple[object, list[object]]:
@@ -4815,6 +4848,7 @@ class _PyCode:
         import ast
 
         running: set = set()
+        named: set[str] = set()
         reached: list = []  # function definitions whose def statement runs
 
         def collect(root: object) -> None:
@@ -4822,6 +4856,10 @@ class _PyCode:
             while stack:
                 node = stack.pop()
                 running.add(node)
+                if isinstance(node, ast.Name):
+                    named.add(node.id)
+                elif isinstance(node, ast.Attribute):
+                    named.add(node.attr)
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     stack.extend(node.decorator_list)
                     stack.extend(node.args.defaults + [d for d in node.args.kw_defaults if d])
@@ -4831,20 +4869,30 @@ class _PyCode:
 
         collect(tree)
         on: set = set()
+        fixture_cache: dict[object, bool] = {}
         grew = True
         while grew:
             grew = False
-            named = {n.id for n in running if isinstance(n, ast.Name)} | {
-                n.attr for n in running if isinstance(n, ast.Attribute)}
             for function in list(reached):
                 if function in on:
                     continue
-                if function.name in named or _PY_FRAMEWORK_CALLED.fullmatch(function.name) or any(
-                        "fixture" in ast.dump(d) for d in function.decorator_list):
+                is_fixture = fixture_cache.get(function)
+                if is_fixture is None:
+                    is_fixture = bool(
+                        _PY_FRAMEWORK_CALLED.fullmatch(function.name)
+                        or any("fixture" in ast.dump(d) for d in function.decorator_list)
+                    )
+                    fixture_cache[function] = is_fixture
+                if function.name in named or is_fixture:
                     on.add(function)
                     collect(function)
                     grew = True
         return running
+
+
+@lru_cache(maxsize=8)
+def _py_code(tree: object) -> _PyCode:
+    return _PyCode(tree)
 
 
 def _py_call_operand(call: object, keywords: tuple = ("args",)) -> Optional[object]:
@@ -4860,7 +4908,7 @@ def _py_git_argvs(tree: object, code: Optional[_PyCode] = None) -> list[list[str
     git, or a call to a git wrapper (git, run_git, or a function of the module that runs git with its *args)."""
     import ast
 
-    code = code or _PyCode(tree)
+    code = code or _py_code(tree)
 
     def argv(node: object, seen: frozenset = frozenset()) -> Optional[list[object]]:
         if isinstance(node, ast.Name):
@@ -4912,7 +4960,7 @@ def _py_env_config_off(tree: object, code: Optional[_PyCode] = None) -> bool:
     or subscript assignments into such a name or os.environ. A dict nobody passes sets nothing."""
     import ast
 
-    code = code or _PyCode(tree)
+    code = code or _py_code(tree)
 
     def is_environ(node: object) -> bool:
         return isinstance(node, ast.Attribute) and node.attr == "environ" and isinstance(node.value, ast.Name) and (
@@ -4978,7 +5026,7 @@ def _py_shell_strings(tree: object, code: Optional[_PyCode] = None) -> list[str]
     constant or an argv list nobody runs is not one."""
     import ast
 
-    code = code or _PyCode(tree)
+    code = code or _py_code(tree)
     resolve = code.resolve
 
     def strings(node: object) -> list[str]:
@@ -5022,28 +5070,29 @@ def detect_git_temp_repo_maintenance(
 ) -> Optional[int]:
     """0-based line of the first git write in a temp-dir test with no auto-maintenance opt-out, else None. The helpers
     are the opt-out: git_fixture_init writes it into the repo it inits."""
-    if rel_posix in _GIT_FIXTURE_HELPERS:
-        return None
-    code = "\n".join(code_lines)
-    covered = _git_fixture_load_cover(text, path_suffix)
-    if covered is None or _maintenance_off(text, path_suffix):
+    if path_suffix not in (".py", ".sh") or rel_posix in _GIT_FIXTURE_HELPERS:
         return None
     if path_suffix == ".py":
+        code = "\n".join(code_lines)
         if not _PY_TEMP_DIR.search(code):
             return None
         if not (_PY_GIT_WRITE_STRING.search(code) or (_PY_GIT_ARGV.search(code) and _PY_GIT_WRITE_TOKEN.search(code))):
+            return None
+        covered = _git_fixture_load_cover(text, path_suffix)
+        if covered is None or _maintenance_off(text, path_suffix):
             return None
         for index, line in enumerate(code_lines):
             for pattern in (_PY_GIT_ARGV, _PY_GIT_WRITE_STRING):
                 if any(not _covers(covered, index, match.start()) for match in pattern.finditer(line)):
                     return index
         return None if covered else 0
-    if path_suffix == ".sh":
-        if not _sh_makes_temp_dir(text):
-            return None
-        lines = _sh_git_write_lines(text)
-        return lines[0] if lines else None
-    return None
+    if not _sh_makes_temp_dir(text):
+        return None
+    covered = _git_fixture_load_cover(text, path_suffix)
+    if covered is None or _maintenance_off(text, path_suffix):
+        return None
+    lines = _sh_git_write_lines(text)
+    return lines[0] if lines else None
 
 
 # The helpers themselves: they are what a test loads, so they cannot load themselves.
@@ -5076,15 +5125,36 @@ def _py_loader_names(tree: object) -> frozenset:
     own `_load("git_fixture_env", path)`. A call merely named *load* (json.loads) loads no module."""
     import ast
 
-    functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    fn_callees: list[tuple[str, set[str]]] = []
+    fn_cls = (ast.FunctionDef, ast.AsyncFunctionDef)
+    iter_children = ast.iter_child_nodes
+    active: list[set[str]] = []
+    stack: list[tuple[object, bool]] = [(tree, False)]
+    while stack:
+        node, exiting = stack.pop()
+        if exiting:
+            active.pop()
+            continue
+        if isinstance(node, fn_cls):
+            callees: set[str] = set()
+            fn_callees.append((node.name, callees))
+            active.append(callees)
+            stack.append((node, True))
+        elif isinstance(node, ast.Call) and active:
+            callee = _py_call_name(node)
+            if callee:
+                for bucket in active:
+                    bucket.add(callee)
+        for child in iter_children(node):
+            stack.append((child, False))
+    fn_callees = [(name, cs) for name, cs in fn_callees if cs]
     names = set(_PY_LOADER_CALLS)
     grew = True
     while grew:
         grew = False
-        for function in functions:
-            if function.name not in names and any(
-                    isinstance(node, ast.Call) and _py_call_name(node) in names for node in ast.walk(function)):
-                names.add(function.name)
+        for fn_name, callees in fn_callees:
+            if fn_name not in names and not callees.isdisjoint(names):
+                names.add(fn_name)
                 grew = True
     return frozenset(names)
 
@@ -5095,29 +5165,59 @@ def _py_loads_git_fixture(tree: object) -> bool:
     their scope) hold a string naming it."""
     import ast
 
-    code = _PyCode(tree)
-    for node in ast.walk(tree):
-        if not code.runs(node):
-            continue
-        if isinstance(node, ast.Import) and any(alias.name.split(".")[-1] == "git_fixture_env" for alias in node.names):
-            return True
-        if isinstance(node, ast.ImportFrom) and (
-            (node.module or "").split(".")[-1] == "git_fixture_env"
-            or any(alias.name == "git_fixture_env" for alias in node.names)
-        ):
-            return True
+    # Fast path: module top-level statements (outside function bodies) always run, so check direct imports and
+    # direct stdlib loader calls with literal "git_fixture_env" arguments before building the full _PyCode graph.
+    if isinstance(tree, ast.Module):
+        fn_cls = (ast.FunctionDef, ast.AsyncFunctionDef)
+        stack: list[object] = list(tree.body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, fn_cls):
+                continue
+            if isinstance(node, ast.Import) and any(alias.name.split(".")[-1] == "git_fixture_env" for alias in node.names):
+                return True
+            if isinstance(node, ast.ImportFrom) and (
+                (node.module or "").split(".")[-1] == "git_fixture_env"
+                or any(alias.name == "git_fixture_env" for alias in node.names)
+            ):
+                return True
+            if isinstance(node, ast.Call) and _py_call_name(node) in _PY_LOADER_CALLS:
+                for arg in (*node.args, *(kw.value for kw in node.keywords)):
+                    for part in ast.walk(arg):
+                        if any("git_fixture_env" in value for value in _py_strings(part)):
+                            return True
+            stack.extend(ast.iter_child_nodes(node))
+
+    code = _py_code(tree)
+    running = code.running
+    for node in code.nodes:
+        if isinstance(node, ast.Import):
+            if node in running and any(alias.name.split(".")[-1] == "git_fixture_env" for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            if node in running and (
+                (node.module or "").split(".")[-1] == "git_fixture_env"
+                or any(alias.name == "git_fixture_env" for alias in node.names)
+            ):
+                return True
     loaders = _py_loader_names(tree)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or _py_call_name(node) not in loaders or not code.runs(node):
+    for node in code.nodes:
+        if not isinstance(node, ast.Call) or _py_call_name(node) not in loaders or node not in running:
             continue
         pending = list(node.args) + [keyword.value for keyword in node.keywords]
         seen: set[int] = set()
+        seen_names: set[tuple[int, str]] = set()
         while pending:
             for part in ast.walk(pending.pop()):
                 if any("git_fixture_env" in value for value in _py_strings(part)):
                     return True
                 if isinstance(part, ast.Name):
-                    for value in code.resolve(part):
+                    sc, values = code.lookup(part.id, part)
+                    name_key = (id(sc), part.id)
+                    if name_key in seen_names:
+                        continue
+                    seen_names.add(name_key)
+                    for value in values:
                         if id(value) not in seen:
                             seen.add(id(value))
                             pending.append(value)
@@ -5135,21 +5235,26 @@ def _covers(spans: Optional[list[_Span]], line: int, column: int) -> bool:
     return any((line, column) >= (a, b) and (line, column) < (c, d) for a, b, c, d in spans)
 
 
-def _git_fixture_load_cover(text: str, path_suffix: str) -> Optional[list[_Span]]:
+@lru_cache(maxsize=8)
+def _git_fixture_load_cover(text: str, path_suffix: str) -> Optional[tuple[_Span, ...]]:
     """None when the file loads the git fixture helper as code: a Python import or loader call, a shell `source`
     or `.` command. Otherwise the spans of child scripts it runs that load the helper themselves (a Python string
     holding a loader or a source command); a git write outside them, on the same line too, runs without it. A name
     in a comment, a docstring, an echo or a here-document loads nothing (Codex F2 on cmux#41447)."""
     if path_suffix == ".sh":
-        return None if _sh_source_lines(text) else []
+        if "git-fixture.sh" not in text:
+            return ()
+        return None if _sh_source_lines(text) else ()
     if path_suffix != ".py":
-        return []
+        return ()
+    if "git_fixture_env" not in text and "git-fixture.sh" not in text:
+        return ()
     import ast
 
     tree = _py_parse(text)
     if tree is None:
-        return []
-    if _py_loads_git_fixture(tree):
+        return ()
+    if "git_fixture_env" in text and _py_loads_git_fixture(tree):
         return None
     docstrings = {
         id(node.body[0].value)
@@ -5170,8 +5275,8 @@ def _git_fixture_load_cover(text: str, path_suffix: str) -> Optional[list[_Span]
         for value in _py_strings(node):
             if "git_fixture_env" not in value and "git-fixture.sh" not in value:
                 continue
-            loads = bool(_sh_source_lines(value))
-            if not loads:
+            loads = bool(_sh_source_lines(value)) if "git-fixture.sh" in value else False
+            if not loads and "git_fixture_env" in value:
                 try:
                     loads = _py_loads_git_fixture(ast.parse(value))
                 except (SyntaxError, ValueError):
@@ -5180,7 +5285,7 @@ def _git_fixture_load_cover(text: str, path_suffix: str) -> Optional[list[_Span]
                 first, last = node.lineno - 1, (node.end_lineno or node.lineno) - 1
                 covered.append((first, column(first, node.col_offset), last,
                                 column(last, node.end_col_offset or len(lines[last].encode("utf-8")))))
-    return covered
+    return tuple(covered)
 
 
 # A git wrapper called with a writing verb: `git("init")`, `self.git("-C", d, "commit")`, `fixture_git(d, "init")`.
@@ -5309,6 +5414,8 @@ def detect_git_fixture_env_dropped(code_lines: list[str], path_suffix: str, text
     """0-based lines where a temp-git-repo Python test builds a child env that loses the auto-maintenance opt-out.
     A spread is resolved through the module's own assignments (TEXT, the file as written: the comment-stripped view
     can cut a string at its '#')."""
+    if path_suffix != ".py":
+        return []
     code = "\n".join(code_lines)
     source = text or code
     if not _makes_temp_git_repos(code, path_suffix):
@@ -5356,6 +5463,12 @@ _SH_BARE = re.compile(r"(?:^|[\s;&|(`])(?:git|git_q)\s[^#\n]*\b(?:init|clone)\b[
 def detect_git_bare_repo_unmanaged(code_lines: list[str], path_suffix: str, text: str = "") -> list[int]:
     """0-based lines that make a bare repository without git_fixture_env.init_repo/clone_repo (or the shell pair).
     Shell is read as commands: a git init/clone with --bare or --mirror, not the words in an echo or a string."""
+    if path_suffix not in (".py", ".sh"):
+        return []
+    if path_suffix == ".py":
+        src = text or "\n".join(code_lines)
+        if "--bare" not in src and "--mirror" not in src:
+            return []
     if path_suffix == ".sh":
         text = text or "\n".join(code_lines)
         script = _sh_parse(text)
@@ -5417,6 +5530,8 @@ def detect_git_fixture_exit_trap(code_lines: list[str], path_suffix: str, text: 
     if path_suffix != ".sh":
         return []
     text = text or "\n".join(code_lines)
+    if "git-fixture.sh" not in text or "trap" not in text:
+        return []
     script = _sh_parse(text)
     if script is None:
         return [0] if "git-fixture.sh" in text and "trap" in text else []
@@ -5663,6 +5778,7 @@ def detect_predictable_tmp_path(raw_lines: list[str], rel_posix: str) -> list[in
             hits.append(index)
     return hits
 
+
 _MISSING_MODULE = re.compile(r"ModuleNotFoundError: No module named '([\w.]+)'")
 _ISOLATED_LOAD = (
     "import runpy, sys; "
@@ -5756,9 +5872,148 @@ def collect_predictable_tmp_extra_findings(repo_root: pathlib.Path) -> list[Find
             if is_ignored_path(rel_posix) or _predictable_tmp_scope(rel_posix) is None:
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
-            findings += [f for f in scan_text(rel_posix, text)
-                         if f.rule in (RULE_PREDICTABLE_TMP_PATH, RULE_GIT_WRITE_WITHOUT_FIXTURE)]
+            suffix = pathlib.PurePosixPath(rel_posix).suffix
+            if suffix == ".rs":
+                continue
+            raw_lines = text.splitlines()
+            file_findings: list[Finding] = [
+                Finding(rel_posix, tmp_line + 1, RULE_PREDICTABLE_TMP_PATH, raw_lines[tmp_line].strip())
+                for tmp_line in detect_predictable_tmp_path(raw_lines, rel_posix)
+            ]
+            if suffix in (".py", ".sh"):
+                code_lines = [_strip_comment(line, suffix) for line in raw_lines]
+                write_line = detect_git_write_without_fixture(code_lines, text, rel_posix)
+                if write_line is not None:
+                    file_findings.append(
+                        Finding(rel_posix, write_line + 1, RULE_GIT_WRITE_WITHOUT_FIXTURE, raw_lines[write_line].strip())
+                    )
+            file_findings.sort(key=lambda f: (f.line, f.rule))
+            findings.extend(file_findings)
     return findings
+
+
+# Deadlock-free fork-pool supervisor run inside a single `python3 -I` process so each candidate file executes in a
+# fresh forked child with identical isolated sys.path (draining child stderr pipes via select before waitpid).
+_ISOLATED_BATCH_LOADER = (
+    "import os, runpy, select, sys\n"
+    "paths = sys.stdin.read().splitlines()\n"
+    "workers = int(sys.argv[1])\n"
+    "devnull = os.open(os.devnull, os.O_RDWR)\n"
+    "active_by_rfd = {}\n"
+    "idx = 0\n"
+    "results = {}\n"
+    "while idx < len(paths) or active_by_rfd:\n"
+    "    while idx < len(paths) and len(active_by_rfd) < workers:\n"
+    "        rel = paths[idx]\n"
+    "        idx += 1\n"
+    "        rfd, wfd = os.pipe()\n"
+    "        pid = os.fork()\n"
+    "        if pid == 0:\n"
+    "            os.close(rfd)\n"
+    "            for open_rfd in active_by_rfd:\n"
+    "                os.close(open_rfd)\n"
+    "            abs_path = os.path.abspath(rel)\n"
+    "            os.dup2(devnull, 0)\n"
+    "            os.dup2(devnull, 1)\n"
+    "            os.dup2(wfd, 2)\n"
+    "            os.close(wfd)\n"
+    "            os.close(devnull)\n"
+    "            sys.argv = ['-c', abs_path]\n"
+    "            try:\n"
+    "                runpy.run_path(abs_path, run_name='__isolated_import_check__')\n"
+    "            except SystemExit as exc:\n"
+    "                if exc.code not in (None, 0) and not isinstance(exc.code, int):\n"
+    "                    sys.stderr.write(f'{exc.code}\\n')\n"
+    "                sys.stderr.flush()\n"
+    "                os._exit(0 if exc.code in (None, 0) else 1)\n"
+    "            except BaseException:\n"
+    "                import traceback\n"
+    "                traceback.print_exc()\n"
+    "                sys.stderr.flush()\n"
+    "                os._exit(1)\n"
+    "            sys.stderr.flush()\n"
+    "            os._exit(0)\n"
+    "        os.close(wfd)\n"
+    "        active_by_rfd[rfd] = [pid, rel, []]\n"
+    "    readable, _, _ = select.select(list(active_by_rfd), [], [])\n"
+    "    for rfd in readable:\n"
+    "        data = os.read(rfd, 65536)\n"
+    "        if data:\n"
+    "            active_by_rfd[rfd][2].append(data)\n"
+    "            continue\n"
+    "        pid, rel, chunks = active_by_rfd.pop(rfd)\n"
+    "        os.close(rfd)\n"
+    "        _, status = os.waitpid(pid, 0)\n"
+    "        if status != 0:\n"
+    "            results[rel] = b''.join(chunks)\n"
+    "os.close(devnull)\n"
+    "out = sys.stdout.buffer\n"
+    "for rel in paths:\n"
+    "    err_b = results.get(rel)\n"
+    "    if err_b:\n"
+    "        out.write(f'{rel}\\t{len(err_b)}\\n'.encode('utf-8') + err_b + b'\\n')\n"
+    "out.flush()\n"
+)
+
+
+def _finding_from_isolated_stderr(repo_root: pathlib.Path, rel_posix: str, stderr: str) -> Optional[Finding]:
+    missing = _MISSING_MODULE.search(stderr)
+    if not missing:
+        return None
+    path = repo_root / rel_posix
+    top = missing.group(1).split(".")[0]
+    local = any((folder / f"{top}.py").is_file() or (folder / top / "__init__.py").is_file()
+                for folder in (path.parent, repo_root / "tests"))
+    if not local:
+        return None
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    import_line = re.compile(r"^\s*(?:import|from)\s+" + re.escape(top) + r"\b")
+    line_no = next((i + 1 for i, line in enumerate(lines) if import_line.search(line)), 1)
+    return Finding(rel_posix, line_no, RULE_ISOLATED_IMPORT,
+                   f"python3 -I {rel_posix}: No module named '{missing.group(1)}' (load it by path)")
+
+
+def _batch_isolated_import_findings(repo_root: pathlib.Path, sorted_candidates: list[str]) -> Optional[list[Finding]]:
+    import subprocess
+
+    workers = min(os.cpu_count() or 8, 16)
+    payload = ("\n".join(sorted_candidates) + "\n").encode("utf-8")
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", _ISOLATED_BATCH_LOADER, str(workers)],
+            cwd=repo_root,
+            input=payload,
+            capture_output=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    raw = proc.stdout
+    findings: list[Finding] = []
+    pos = 0
+    total = len(raw)
+    while pos < total:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            return None
+        header = raw[pos:nl].decode("utf-8", "replace")
+        rel_posix, sep, size_s = header.partition("\t")
+        if not sep:
+            return None
+        size = int(size_s)
+        body_start = nl + 1
+        body_end = body_start + size
+        if body_end > total:
+            return None
+        stderr = raw[body_start:body_end].decode("utf-8", "replace")
+        pos = body_end + 1
+        finding = _finding_from_isolated_stderr(repo_root, rel_posix, stderr)
+        if finding is not None:
+            findings.append(finding)
+    return findings
+
 
 def collect_isolated_import_findings(repo_root: pathlib.Path, roots: Iterable[str]) -> list[Finding]:
     """isolated-import over each changed Python test (when the history allows) and each that loads git_fixture_env."""
@@ -5766,20 +6021,44 @@ def collect_isolated_import_findings(repo_root: pathlib.Path, roots: Iterable[st
 
     candidates: set[str] = set()
     changed = _changed_python_tests(repo_root)
+    changed_set = set(changed) if changed is not None else None
+    repo_root_str = str(repo_root)
+    prefix = repo_root_str.rstrip(os.sep) + os.sep
+    prefix_len = len(prefix)
     for root in roots:
         root_path = repo_root / root
         if not root_path.is_dir():
             continue
-        for path in root_path.rglob("*.py"):
-            rel_posix = path.relative_to(repo_root).as_posix()
-            if is_ignored_path(rel_posix) or not _looks_like_test_file(rel_posix, root):
-                continue
-            if changed is not None and rel_posix in changed:
-                candidates.add(rel_posix)
-            elif "git_fixture_env" in path.read_text(encoding="utf-8", errors="replace"):
-                candidates.add(rel_posix)
+        for dirpath, dirnames, filenames in os.walk(str(root_path)):
+            dirnames[:] = [d for d in dirnames if d not in _IGNORED_DIR_NAMES]
+            for fname in filenames:
+                if not fname.endswith(".py"):
+                    continue
+                full = os.path.join(dirpath, fname)
+                if full.startswith(prefix):
+                    rel_posix = full[prefix_len:].replace(os.sep, "/")
+                else:
+                    rel_posix = pathlib.Path(full).relative_to(repo_root).as_posix()
+                if is_ignored_path(rel_posix) or not _looks_like_test_file(rel_posix, root):
+                    continue
+                if changed_set is not None and rel_posix in changed_set:
+                    candidates.add(rel_posix)
+                else:
+                    try:
+                        with open(full, "rb") as handle:
+                            if b"git_fixture_env" in handle.read():
+                                candidates.add(rel_posix)
+                    except OSError:
+                        pass
+    sorted_candidates = sorted(candidates)
+    if not sorted_candidates:
+        return []
+    if len(sorted_candidates) >= 8 and hasattr(os, "fork"):
+        batched = _batch_isolated_import_findings(repo_root, sorted_candidates)
+        if batched is not None:
+            return batched
     with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(lambda rel: isolated_import_finding(repo_root, rel), sorted(candidates)))
+        results = list(pool.map(lambda rel: isolated_import_finding(repo_root, rel), sorted_candidates))
     return [finding for finding in results if finding is not None]
 
 
@@ -5903,74 +6182,115 @@ _RUST_WRITES_FILE = re.compile(r"\bfs::(?:copy\([^,]+,\s*&?(\w+)\s*\)|write\(\s*
 _RUST_ASSERTION = re.compile(r"^\s*(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\(")
 
 
+_RUST_BLOCK_TOK = re.compile(r"/\*|\*/")
+_RUST_STR_TOK = re.compile(r'[\\"]')
+_RUST_OUTSIDE_TOK = re.compile(r'//|/\*|"|' + "'" + r'|b?r(#*)"')
+_RUST_CHAR_LIT = re.compile(r"'(?:\\.|[^\\'])'")
+
+
 def _rust_code_lines(raw_lines: list[str]) -> list[str]:
     """Each line with its `//` comment and the inside of its string literals blanked, and block
     comments and raw strings across lines blanked whole (a lexer for brace counting, not Rust's)."""
     code: list[str] = []
     in_block = 0
     raw_end: Optional[str] = None
+    block_search = _RUST_BLOCK_TOK.search
+    str_search = _RUST_STR_TOK.search
+    outside_search = _RUST_OUTSIDE_TOK.search
+    char_match = _RUST_CHAR_LIT.match
     for line in raw_lines:
+        n = len(line)
+        if n == 0:
+            code.append("")
+            continue
+        if raw_end is not None:
+            idx = line.find(raw_end)
+            if idx < 0:
+                code.append(" " * n)
+                continue
+        elif in_block == 0 and "/" not in line and '"' not in line and "'" not in line:
+            code.append(line)
+            continue
         out: list[str] = []
         i = 0
         in_string = False
-        while i < len(line):
+        while i < n:
             if raw_end is not None:
-                if line.startswith(raw_end, i):
-                    out.append(" " * len(raw_end))
-                    i += len(raw_end)
-                    raw_end = None
-                else:
-                    out.append(" ")
-                    i += 1
+                idx = line.find(raw_end, i)
+                if idx < 0:
+                    out.append(" " * (n - i))
+                    break
+                end_pos = idx + len(raw_end)
+                out.append(" " * (end_pos - i))
+                i = end_pos
+                raw_end = None
                 continue
             if in_block:
-                if line.startswith("*/", i):
-                    in_block -= 1
-                    out.append("  ")
-                    i += 2
-                elif line.startswith("/*", i):
-                    in_block += 1
-                    out.append("  ")
-                    i += 2
-                else:
-                    out.append(" ")
-                    i += 1
+                bm = block_search(line, i)
+                if bm is None:
+                    out.append(" " * (n - i))
+                    break
+                out.append(" " * (bm.end() - i))
+                in_block += 1 if line[bm.start()] == "/" else -1
+                i = bm.end()
                 continue
-            ch = line[i]
             if in_string:
-                if ch == "\\":
-                    out.append("  ")
-                    i += 2
-                    continue
-                if ch == '"':
-                    in_string = False
-                    out.append(ch)
+                sm = str_search(line, i)
+                if sm is None:
+                    out.append(" " * (n - i))
+                    break
+                pos = sm.start()
+                if line[pos] == "\\":
+                    out.append(" " * (pos - i + 2))
+                    i = pos + 2
                 else:
-                    out.append(" ")
-                i += 1
+                    out.append(" " * (pos - i) + '"')
+                    in_string = False
+                    i = pos + 1
                 continue
-            if line.startswith("//", i):
+            om = outside_search(line, i)
+            if om is None:
+                out.append(line[i:])
                 break
-            if line.startswith("/*", i):
-                in_block += 1
+            pos = om.start()
+            tok = om.group(0)
+            if tok == "//":
+                if pos > i:
+                    out.append(line[i:pos])
+                break
+            if tok == "/*":
+                if pos > i:
+                    out.append(line[i:pos])
                 out.append("  ")
-                i += 2
+                in_block += 1
+                i = pos + 2
                 continue
-            raw = re.match(r'b?r(#*)"', line[i:])
-            if raw and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")):
-                raw_end = '"' + raw.group(1)
-                out.append(" " * raw.end())
-                i += raw.end()
-                continue
-            if ch == "'" and re.match(r"'(?:\\.|[^\\'])'", line[i:]):
-                char_len = re.match(r"'(?:\\.|[^\\'])'", line[i:]).end()
-                out.append(" " * char_len)
-                i += char_len
-                continue
-            if ch == '"':
+            if tok == '"':
+                out.append(line[i:pos + 1])
                 in_string = True
-            out.append(ch)
-            i += 1
+                i = pos + 1
+                continue
+            if tok == "'":
+                cm = char_match(line, pos)
+                if cm is not None:
+                    if pos > i:
+                        out.append(line[i:pos])
+                    out.append(" " * (cm.end() - pos))
+                    i = cm.end()
+                else:
+                    out.append(line[i:pos + 1])
+                    i = pos + 1
+                continue
+            # Raw string token `b?r(#*)"`: only starts a raw string when not preceded by identifier char.
+            if pos == 0 or not (line[pos - 1].isalnum() or line[pos - 1] == "_"):
+                raw_end = '"' + om.group(1)
+                if pos > i:
+                    out.append(line[i:pos])
+                out.append(" " * (om.end() - pos))
+                i = om.end()
+            else:
+                out.append(line[i:pos + 1])
+                i = pos + 1
         code.append("".join(out))
     return code
 
@@ -6086,6 +6406,9 @@ def scan_rust_text(rel_posix: str, text: str) -> list[Finding]:
     # Most Rust files have no rule's anchor: skip the lexer for them (6,500 files).
     if "now_ms()" not in text and "LOCK_EX" not in text and "Command::new" not in text:
         return []
+    path = "/" + rel_posix
+    if not (path.endswith("_tests.rs") or path.endswith("/tests.rs") or "/tests/" in path) and "cfg" not in text:
+        return []
     raw_lines = text.splitlines()
     code = _rust_code_lines(raw_lines)
     start = _rust_test_code_start(rel_posix, code)
@@ -6114,7 +6437,7 @@ def scan_text(rel_posix: str, text: str) -> list[Finding]:
     raw_lines = text.splitlines()
     code_lines = [_strip_comment(line, suffix) for line in raw_lines]
     findings: list[Finding] = []
-    if _NETWORK_VERB.search(text) and _contains_public_network_url(text):
+    if _contains_public_network_url(text) and _NETWORK_VERB.search(text):
         network_source = _strip_comments(text, suffix)
         live_network_lines = {
             start_line + chunk.count("\n", 0, offset)
@@ -6135,26 +6458,37 @@ def scan_text(rel_posix: str, text: str) -> list[Finding]:
     else:
         live_network_lines = set()
 
-    for i, code in enumerate(code_lines):
-        if not code.strip():
-            continue
-        line_no = i + 1
-        snippet = raw_lines[i].strip()
+    is_swift = suffix == ".swift"
+    is_js = suffix in _JAVASCRIPT_SUFFIXES
+    is_sh = suffix == ".sh"
+    has_duration = bool(_DURATION_TOKEN.search(text))
+    has_bind = bool(_BIND_VERB.search(text))
+    has_sleep = bool(_SLEEP_CALL.search(text)) or (is_sh and "sleep" in text)
+    has_yield = is_swift and "Task.yield" in text
+    has_wall_clock = is_js and "_MS" in text
+    has_unbounded_wait = is_swift and bool(_WAIT_LOOP_PAUSE.search(text))
 
-        if detect_assert_on_duration(code, suffix):
-            findings.append(Finding(rel_posix, line_no, RULE_ASSERT_ON_DURATION, snippet))
-        if line_no in live_network_lines:
-            findings.append(Finding(rel_posix, line_no, RULE_LIVE_NETWORK_HOST, snippet))
-        if detect_fixed_port_bind(code, suffix):
-            findings.append(Finding(rel_posix, line_no, RULE_FIXED_PORT_BIND, snippet))
-        if detect_sleep_then_assert(code_lines, i, suffix):
-            findings.append(Finding(rel_posix, line_no, RULE_SLEEP_THEN_ASSERT, snippet))
-        if detect_yield_count_poll(code_lines, i, suffix):
-            findings.append(Finding(rel_posix, line_no, RULE_YIELD_COUNT_POLL, snippet))
-        if detect_wall_clock_window(code, suffix):
-            findings.append(Finding(rel_posix, line_no, RULE_WALL_CLOCK_WINDOW, snippet))
-        if detect_unbounded_wait_poll(code_lines, i, suffix, raw_lines):
-            findings.append(Finding(rel_posix, line_no, RULE_UNBOUNDED_WAIT_POLL, snippet))
+    if has_duration or live_network_lines or has_bind or has_sleep or has_yield or has_wall_clock or has_unbounded_wait:
+        for i, code in enumerate(code_lines):
+            if not code.strip():
+                continue
+            line_no = i + 1
+            snippet = raw_lines[i].strip()
+
+            if has_duration and detect_assert_on_duration(code, suffix):
+                findings.append(Finding(rel_posix, line_no, RULE_ASSERT_ON_DURATION, snippet))
+            if line_no in live_network_lines:
+                findings.append(Finding(rel_posix, line_no, RULE_LIVE_NETWORK_HOST, snippet))
+            if has_bind and detect_fixed_port_bind(code, suffix):
+                findings.append(Finding(rel_posix, line_no, RULE_FIXED_PORT_BIND, snippet))
+            if has_sleep and detect_sleep_then_assert(code_lines, i, suffix):
+                findings.append(Finding(rel_posix, line_no, RULE_SLEEP_THEN_ASSERT, snippet))
+            if has_yield and detect_yield_count_poll(code_lines, i, suffix):
+                findings.append(Finding(rel_posix, line_no, RULE_YIELD_COUNT_POLL, snippet))
+            if has_wall_clock and detect_wall_clock_window(code, suffix):
+                findings.append(Finding(rel_posix, line_no, RULE_WALL_CLOCK_WINDOW, snippet))
+            if has_unbounded_wait and detect_unbounded_wait_poll(code_lines, i, suffix, raw_lines):
+                findings.append(Finding(rel_posix, line_no, RULE_UNBOUNDED_WAIT_POLL, snippet))
 
     duration_lines = {f.line for f in findings if f.rule == RULE_ASSERT_ON_DURATION}
     for duration_line in detect_assert_on_duration_through_name(code_lines, suffix):
@@ -6199,35 +6533,124 @@ def scan_git_fixture_exit_traps(rel_posix: str, text: str) -> list[Finding]:
     ]
 
 
-def collect_findings(repo_root: pathlib.Path, roots: Iterable[str], *,
-                     exit_traps_only: bool = False) -> list[Finding]:
+def scan_git_fixture_rules(rel_posix: str, text: str) -> list[Finding]:
+    """Exactly the GIT_FIXTURE_RULES findings from scan_text, without evaluating unrelated rules."""
+    suffix = pathlib.PurePosixPath(rel_posix).suffix
+    if suffix not in (".py", ".sh"):
+        return []
+    raw_lines = text.splitlines()
+    code_lines = [_strip_comment(line, suffix) for line in raw_lines]
     findings: list[Finding] = []
+    git_line = detect_git_temp_repo_maintenance(code_lines, text, suffix, rel_posix)
+    if git_line is not None:
+        findings.append(
+            Finding(rel_posix, git_line + 1, RULE_GIT_TEMP_REPO_MAINTENANCE, raw_lines[git_line].strip())
+        )
+    for env_line in detect_git_fixture_env_dropped(code_lines, suffix, text):
+        findings.append(Finding(rel_posix, env_line + 1, RULE_GIT_FIXTURE_ENV_DROPPED, raw_lines[env_line].strip()))
+    for bare_line in detect_git_bare_repo_unmanaged(code_lines, suffix, text):
+        findings.append(Finding(rel_posix, bare_line + 1, RULE_GIT_BARE_REPO_UNMANAGED, raw_lines[bare_line].strip()))
+    for tmp_line in detect_predictable_tmp_path(raw_lines, rel_posix):
+        findings.append(Finding(rel_posix, tmp_line + 1, RULE_PREDICTABLE_TMP_PATH, raw_lines[tmp_line].strip()))
+    write_line = detect_git_write_without_fixture(code_lines, text, rel_posix)
+    if write_line is not None:
+        findings.append(
+            Finding(rel_posix, write_line + 1, RULE_GIT_WRITE_WITHOUT_FIXTURE, raw_lines[write_line].strip())
+        )
+    for trap_line in detect_git_fixture_exit_trap(code_lines, suffix, text):
+        findings.append(Finding(rel_posix, trap_line + 1, RULE_GIT_FIXTURE_EXIT_TRAP, raw_lines[trap_line].strip()))
+    for trap_line in detect_exit_trap_reraise_order(code_lines, rel_posix, text):
+        findings.append(Finding(rel_posix, trap_line + 1, RULE_EXIT_TRAP_RERAISE_ORDER, raw_lines[trap_line].strip()))
+    findings.sort(key=lambda f: (f.line, f.rule))
+    return findings
+
+
+_IGNORED_DIR_NAMES = frozenset(part.strip("/") for part in IGNORED_PATH_PARTS)
+
+
+def _scan_determinism_item(item: tuple[str, str, int]) -> list[Finding]:
+    full_path, rel_posix, mode = item
+    try:
+        with open(full_path, "rb") as handle:
+            raw_b = handle.read()
+    except OSError:
+        return []
+    if mode == 0 and rel_posix.endswith(".rs"):
+        if b"now_ms()" not in raw_b and b"LOCK_EX" not in raw_b and b"Command::new" not in raw_b:
+            return []
+    text = raw_b.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if mode == 1:
+        return scan_git_fixture_exit_traps(rel_posix, text)
+    if mode == 2:
+        return scan_git_fixture_rules(rel_posix, text)
+    return scan_text(rel_posix, text)
+
+
+def collect_findings(repo_root: pathlib.Path, roots: Iterable[str], *,
+                     exit_traps_only: bool = False,
+                     git_fixture_only: bool = False) -> list[Finding]:
+    mode = 1 if exit_traps_only else (2 if git_fixture_only else 0)
+    work: list[tuple[str, str, int]] = []
+    repo_root_str = str(repo_root)
+    prefix = repo_root_str.rstrip(os.sep) + os.sep
     for root in roots:
         root_path = repo_root / root
         if not root_path.exists():
             continue
         if root_path.is_file():
-            candidates = [root_path]
+            raw_paths = [str(root_path)]
         else:
-            pattern = "*.sh" if exit_traps_only else "*"
-            candidates = sorted(p for p in root_path.rglob(pattern) if p.is_file())
-        for path in candidates:
-            if exit_traps_only and path.suffix != ".sh":
+            raw_paths = []
+            for dirpath, dirnames, filenames in os.walk(str(root_path)):
+                dirnames[:] = [d for d in dirnames if d not in _IGNORED_DIR_NAMES]
+                for fname in filenames:
+                    if exit_traps_only and not fname.endswith(".sh"):
+                        continue
+                    if git_fixture_only and not (fname.endswith(".py") or fname.endswith(".sh")):
+                        continue
+                    raw_paths.append(os.path.join(dirpath, fname))
+            raw_paths.sort()
+        for full in raw_paths:
+            if exit_traps_only and not full.endswith(".sh"):
                 continue
-            try:
-                rel_posix = path.relative_to(repo_root).as_posix()
-            except ValueError:
-                rel_posix = path.as_posix()
+            if git_fixture_only and not (full.endswith(".py") or full.endswith(".sh")):
+                continue
+            if full.startswith(prefix):
+                rel_posix = full[len(prefix):].replace(os.sep, "/")
+            else:
+                try:
+                    rel_posix = pathlib.Path(full).relative_to(repo_root).as_posix()
+                except ValueError:
+                    rel_posix = pathlib.Path(full).as_posix()
             if is_ignored_path(rel_posix):
                 continue
             if not _looks_like_test_file(rel_posix, root):
                 continue
+            work.append((full, rel_posix, mode))
+
+    findings: list[Finding] = []
+    if (
+        len(work) >= 64
+        and sys.modules.get(__name__) is not None
+        and len(threading.enumerate()) == 1
+    ):
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
             try:
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            scanner = scan_git_fixture_exit_traps if exit_traps_only else scan_text
-            findings.extend(scanner(rel_posix, text))
+                ctx = multiprocessing.get_context("fork")
+                chunk = max(4, min(16, len(work) // (workers * 16) or 4))
+                with ctx.Pool(processes=workers) as pool:
+                    for batch in pool.imap_unordered(_scan_determinism_item, work, chunksize=chunk):
+                        if batch:
+                            findings.extend(batch)
+                findings.sort(key=lambda f: (f.path, f.line, f.rule))
+                return findings
+            except (OSError, ValueError):
+                pass
+    for item in work:
+        findings.extend(_scan_determinism_item(item))
     findings.sort(key=lambda f: (f.path, f.line, f.rule))
     return findings
 
@@ -9395,12 +9818,12 @@ def main(argv: list[str]) -> int:
 
     findings = collect_findings(repo_root, roots, exit_traps_only=args.git_fixture_exit_trap_only)
     if args.roots is None:
-        findings += [
-            finding
-            for finding in collect_findings(repo_root, GIT_FIXTURE_ONLY_ROOTS,
-                                            exit_traps_only=args.git_fixture_exit_trap_only)
-            if finding.rule in GIT_FIXTURE_RULES
-        ]
+        findings += collect_findings(
+            repo_root,
+            GIT_FIXTURE_ONLY_ROOTS,
+            exit_traps_only=args.git_fixture_exit_trap_only,
+            git_fixture_only=not args.git_fixture_exit_trap_only,
+        )
         if not args.git_fixture_exit_trap_only:
             findings += collect_predictable_tmp_extra_findings(repo_root)
             if args.strict:

@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import multiprocessing
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -106,59 +109,6 @@ CASES = {
 }
 
 
-class Repo(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="cmux-main-thread-ratchet-")
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
-        self.repo = self.root / "repository"
-        config = self.root / "gitconfig"
-        config.write_text("[user]\n\tname = Fixture\n\temail = fixture@example.com\n[maintenance]\n\tauto = false\n"
-                          "[gc]\n\tauto = 0\n")
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(config), HOME=str(self.root))
-        self.repo.mkdir()
-        self.git("init", "--quiet", "--initial-branch=feat-cmux-next")
-        self.write(f"{KIT}/Base.swift", "struct Base {}\n")
-        self.commit("base")
-        self.update()
-        self.commit("ratchet")
-        self.base = self.git("rev-parse", "HEAD").strip()
-
-    def git(self, *args):
-        saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
-        try:
-            return subprocess.run(["git", "-C", str(self.repo), *args], env=self.env, text=True, capture_output=True,
-                                  check=True, timeout=120).stdout
-        finally:
-            os.environ.update(saved)
-
-    def write(self, relative, text):
-        path = self.repo / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-
-    def commit(self, message):
-        self.git("add", "-A")
-        self.git("commit", "--quiet", "--no-verify", "--allow-empty", "-m", message)
-
-    def update(self):
-        with _quiet():
-            ratchet.update(self.repo, "HEAD")
-
-    def check(self, base_rev=None):
-        out = io.StringIO()
-        saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
-        try:
-            code = ratchet.check(self.repo, "HEAD", base_rev, out=out)
-        finally:
-            os.environ.update(saved)
-        return code, out.getvalue()
-
-    def reds(self, text):
-        return [line for line in text.splitlines() if line.startswith("red: ")]
-
-
 class _quiet:
     def __enter__(self):
         self.saved, sys.stdout = sys.stdout, io.StringIO()
@@ -167,98 +117,272 @@ class _quiet:
         sys.stdout = self.saved
 
 
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+def _make_git_env(root: Path) -> dict[str, str]:
+    config = root / "gitconfig"
+    config.write_text("[user]\n\tname = Fixture\n\temail = fixture@example.com\n[maintenance]\n\tauto = false\n"
+                      "[gc]\n\tauto = 0\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(config), HOME=str(root))
+    return env
+
+
+def _git_in(repo: Path, env: dict[str, str], *args: str) -> str:
+    saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
+    try:
+        return subprocess.run(["git", "-C", str(repo), *args], env=env, text=True, capture_output=True,
+                              check=True, timeout=120).stdout
+    finally:
+        os.environ.update(saved)
+
+
+def _write_in(repo: Path, relative: str, text: str) -> None:
+    path = repo / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def _commit_in(repo: Path, env: dict[str, str], message: str) -> None:
+    _git_in(repo, env, "add", "-A")
+    _git_in(repo, env, "commit", "--quiet", "--no-verify", "--allow-empty", "-m", message)
+
+
+def _update_in(repo: Path) -> None:
+    with _quiet():
+        ratchet.update(repo, "HEAD")
+
+
+def _check_in(repo: Path, base_rev: str | None = None) -> tuple[int, str]:
+    out = io.StringIO()
+    saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
+    try:
+        code = ratchet.check(repo, "HEAD", base_rev, out=out)
+    finally:
+        os.environ.update(saved)
+    return code, out.getvalue()
+
+
+_TMPL_BASE_REPO: Path | None = None
+_TMPL_DEBT_REPO: Path | None = None
+_TMPL_DEBT_BASE: str | None = None
+
+
+def _run_rule_case(spec: tuple[str, str]) -> tuple[tuple[str, str], tuple[int, str]]:
+    assert _TMPL_BASE_REPO is not None
+    kind, rule = spec
+    bad, good = CASES[rule]
+    snippet = bad if kind == "bad" else good
+    msg = f"adds a {rule} hit" if kind == "bad" else f"adds the {rule} pattern"
+    with tempfile.TemporaryDirectory(prefix=f"mtr-rule-{kind}-") as tmp_name:
+        root = Path(tmp_name)
+        env = _make_git_env(root)
+        repo = root / "repository"
+        shutil.copytree(_TMPL_BASE_REPO, repo, symlinks=True)
+        _write_in(repo, f"{KIT}/Added.swift", snippet)
+        _commit_in(repo, env, msg)
+        return spec, _check_in(repo)
+
+
+def _run_ratchet_case(name: str) -> tuple[str, dict]:
+    assert _TMPL_BASE_REPO is not None and _TMPL_DEBT_REPO is not None and _TMPL_DEBT_BASE is not None
+    with tempfile.TemporaryDirectory(prefix=f"mtr-case-{name}-") as tmp_name:
+        root = Path(tmp_name)
+        env = _make_git_env(root)
+        repo = root / "repository"
+        if name == "missing_ratchet":
+            shutil.copytree(_TMPL_BASE_REPO, repo, symlinks=True)
+            _git_in(repo, env, "rm", "--quiet", ratchet.RATCHET_PATH)
+            _commit_in(repo, env, "drop the ratchet")
+            code, text = _check_in(repo)
+            return name, {"code": code, "text": text}
+
+        shutil.copytree(_TMPL_DEBT_REPO, repo, symlinks=True)
+        base = _TMPL_DEBT_BASE
+        if name == "listed_hit":
+            rows = [(r.rule, r.path, r.line) for r in ratchet.parse((repo / ratchet.RATCHET_PATH).read_text())]
+            code, text = _check_in(repo, base)
+            return name, {"rows": rows, "code": code, "text": text}
+        if name == "lines_shifting":
+            _write_in(repo, f"{KIT}/Fronts.swift", "// a new comment\n\n" + CASES["quiet-write"][0])
+            _commit_in(repo, env, "shift")
+            code, text = _check_in(repo, base)
+            return name, {"code": code, "text": text}
+        if name == "moved_file":
+            (repo / KIT / "Moved").mkdir()
+            _git_in(repo, env, "mv", f"{KIT}/Fronts.swift", f"{KIT}/Moved/Fronts.swift")
+            _commit_in(repo, env, "move")
+            code, text = _check_in(repo, base)
+            return name, {"code": code, "text": text}
+        if name == "second_copy":
+            _write_in(repo, f"{KIT}/Fronts.swift", CASES["quiet-write"][0].replace(
+                "    func rekey", "    func drop(_ old: String) { fronts.removeValue(forKey: old) }\n    func rekey"))
+            _commit_in(repo, env, "second copy")
+            code, text = _check_in(repo, base)
+            return name, {"code": code, "text": text}
+        if name == "listing_new_hit":
+            _write_in(repo, f"{KIT}/More.swift", CASES["store-scan"][0].replace("func find", "func more"))
+            _commit_in(repo, env, "more debt")
+            _update_in(repo)
+            _commit_in(repo, env, "lists it")
+            code, text = _check_in(repo, base)
+            return name, {"code": code, "text": text}
+        if name == "fixed_hit_stale":
+            _write_in(repo, f"{KIT}/Fronts.swift", CASES["quiet-write"][1])
+            _commit_in(repo, env, "fix")
+            code1, text1 = _check_in(repo, base)
+            _update_in(repo)
+            _commit_in(repo, env, "drop the row")
+            code2, text2 = _check_in(repo, base)
+            return name, {"code1": code1, "text1": text1, "code2": code2, "text2": text2}
+    raise AssertionError(f"unknown case: {name}")
+
+
+def _map_fork(fn, items):
+    workers = min(_usable_cpus(), len(items), 8)
+    if (
+        workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), fn.__name__, None) is fn
+    ):
+        try:
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=workers)
+            try:
+                out = pool.map(fn, items)
+                pool.close()
+                pool.join()
+            except BaseException:
+                pool.terminate()
+                pool.join()
+                raise
+            return dict(out)
+        except (OSError, ValueError):
+            pass
+    return dict(fn(item) for item in items)
+
+
+class Repo(unittest.TestCase):
+    @classmethod
+    def _build_base_template(cls) -> tuple[Path, Path]:
+        base_tmp = Path(tempfile.mkdtemp(prefix="cmux-main-thread-ratchet-base-"))
+        cls.addClassCleanup(shutil.rmtree, base_tmp, True)
+        env = _make_git_env(base_tmp)
+        repo = base_tmp / "repository"
+        repo.mkdir()
+        _git_in(repo, env, "init", "--quiet", "--initial-branch=feat-cmux-next")
+        _write_in(repo, f"{KIT}/Base.swift", "struct Base {}\n")
+        _commit_in(repo, env, "base")
+        _update_in(repo)
+        _commit_in(repo, env, "ratchet")
+        shutil.rmtree(repo / ".git" / "hooks", ignore_errors=True)
+        return base_tmp, repo
+
+    @staticmethod
+    def reds(text):
+        return [line for line in text.splitlines() if line.startswith("red: ")]
+
+
 class EachRuleTests(Repo):
+    @classmethod
+    def setUpClass(cls):
+        _, base_repo = cls._build_base_template()
+        global _TMPL_BASE_REPO
+        prev = _TMPL_BASE_REPO
+        _TMPL_BASE_REPO = base_repo
+        try:
+            specs = [(kind, rule) for kind in ("bad", "good") for rule in CASES]
+            cls._results = _map_fork(_run_rule_case, specs)
+        finally:
+            _TMPL_BASE_REPO = prev
+
     def test_every_rule_the_ratchet_holds_has_a_case(self):
         self.assertEqual(sorted(CASES), sorted(ratchet.RULES))
 
     def test_a_new_hit_of_each_rule_fails_with_the_fix(self):
-        for rule, (bad, _good) in CASES.items():
+        for rule in CASES:
             with self.subTest(rule):
-                self.git("reset", "--quiet", "--hard", self.base)
-                self.write(f"{KIT}/Added.swift", bad)
-                self.commit(f"adds a {rule} hit")
-                code, text = self.check()
+                code, text = self._results[("bad", rule)]
                 self.assertEqual(code, 1, text)
                 self.assertIn(f"red: {rule}: {KIT}/Added.swift: ", text)
                 self.assertIn("do instead: ", text)
                 self.assertIn(f"::error file={KIT}/Added.swift,line=", text)
 
     def test_the_right_pattern_of_each_rule_passes(self):
-        for rule, (_bad, good) in CASES.items():
+        for rule in CASES:
             with self.subTest(rule):
-                self.git("reset", "--quiet", "--hard", self.base)
-                self.write(f"{KIT}/Added.swift", good)
-                self.commit(f"adds the {rule} pattern")
-                code, text = self.check()
+                code, text = self._results[("good", rule)]
                 self.assertEqual(self.reds(text), [], text)
                 self.assertEqual(code, 0, text)
 
 
 class RatchetTests(Repo):
-    def add_debt(self):
-        self.write(f"{KIT}/Fronts.swift", CASES["quiet-write"][0])
-        self.write(f"{KIT}/Find.swift", CASES["store-scan"][0])
-        self.commit("debt")
-        self.update()
-        self.commit("ratchet the debt")
-        self.base = self.git("rev-parse", "HEAD").strip()
+    @classmethod
+    def setUpClass(cls):
+        base_tmp, base_repo = cls._build_base_template()
+        debt_repo = base_tmp / "debt_repository"
+        shutil.copytree(base_repo, debt_repo, symlinks=True)
+        env = _make_git_env(base_tmp)
+        _write_in(debt_repo, f"{KIT}/Fronts.swift", CASES["quiet-write"][0])
+        _write_in(debt_repo, f"{KIT}/Find.swift", CASES["store-scan"][0])
+        _commit_in(debt_repo, env, "debt")
+        _update_in(debt_repo)
+        _commit_in(debt_repo, env, "ratchet the debt")
+        debt_base = _git_in(debt_repo, env, "rev-parse", "HEAD").strip()
+
+        global _TMPL_BASE_REPO, _TMPL_DEBT_REPO, _TMPL_DEBT_BASE
+        prev = (_TMPL_BASE_REPO, _TMPL_DEBT_REPO, _TMPL_DEBT_BASE)
+        _TMPL_BASE_REPO, _TMPL_DEBT_REPO, _TMPL_DEBT_BASE = base_repo, debt_repo, debt_base
+        try:
+            cases = (
+                "listed_hit",
+                "lines_shifting",
+                "moved_file",
+                "second_copy",
+                "listing_new_hit",
+                "fixed_hit_stale",
+                "missing_ratchet",
+            )
+            cls._results = _map_fork(_run_ratchet_case, cases)
+        finally:
+            _TMPL_BASE_REPO, _TMPL_DEBT_REPO, _TMPL_DEBT_BASE = prev
 
     def test_a_listed_hit_passes_and_the_row_names_rule_path_and_line(self):
-        self.add_debt()
-        rows = ratchet.parse((self.repo / ratchet.RATCHET_PATH).read_text())
-        self.assertIn(("quiet-write", f"{KIT}/Fronts.swift", 5), [(r.rule, r.path, r.line) for r in rows])
-        self.assertEqual(self.check(self.base)[0], 0)
+        d = self._results["listed_hit"]
+        self.assertIn(("quiet-write", f"{KIT}/Fronts.swift", 5), d["rows"])
+        self.assertEqual(d["code"], 0)
 
     def test_lines_shifting_above_a_listed_hit_pass(self):
-        self.add_debt()
-        self.write(f"{KIT}/Fronts.swift", "// a new comment\n\n" + CASES["quiet-write"][0])
-        self.commit("shift")
-        self.assertEqual(self.check(self.base)[0], 0)
+        self.assertEqual(self._results["lines_shifting"]["code"], 0)
 
     def test_a_moved_file_keeps_its_rows(self):
-        self.add_debt()
-        (self.repo / KIT / "Moved").mkdir()
-        self.git("mv", f"{KIT}/Fronts.swift", f"{KIT}/Moved/Fronts.swift")
-        self.commit("move")
-        code, text = self.check(self.base)
-        self.assertEqual(code, 0, text)
+        d = self._results["moved_file"]
+        self.assertEqual(d["code"], 0, d["text"])
 
     def test_a_second_copy_of_a_listed_line_is_new(self):
-        self.add_debt()
-        self.write(f"{KIT}/Fronts.swift", CASES["quiet-write"][0].replace(
-            "    func rekey", "    func drop(_ old: String) { fronts.removeValue(forKey: old) }\n    func rekey"))
-        self.commit("second copy")
-        code, text = self.check(self.base)
-        self.assertEqual(code, 1, text)
-        self.assertEqual(len(self.reds(text)), 1, text)
+        d = self._results["second_copy"]
+        self.assertEqual(d["code"], 1, d["text"])
+        self.assertEqual(len(self.reds(d["text"])), 1, d["text"])
 
     def test_listing_a_new_hit_in_the_ratchet_fails_against_the_base(self):
-        self.add_debt()
-        self.write(f"{KIT}/More.swift", CASES["store-scan"][0].replace("func find", "func more"))
-        self.commit("more debt")
-        self.update()
-        self.commit("lists it")
-        code, text = self.check(self.base)
-        self.assertEqual(code, 1, text)
-        self.assertIn("store-scan grew from 1 to 2 rows over the base", text)
+        d = self._results["listing_new_hit"]
+        self.assertEqual(d["code"], 1, d["text"])
+        self.assertIn("store-scan grew from 1 to 2 rows over the base", d["text"])
 
     def test_a_fixed_hit_leaves_a_stale_row_that_only_notes_and_update_drops_it(self):
-        self.add_debt()
-        self.write(f"{KIT}/Fronts.swift", CASES["quiet-write"][1])
-        self.commit("fix")
-        code, text = self.check(self.base)
-        self.assertEqual(code, 0, text)
-        self.assertIn("stale row::quiet-write", text)
-        self.update()
-        self.commit("drop the row")
-        code, text = self.check(self.base)
-        self.assertEqual(code, 0, text)
-        self.assertNotIn("stale row", text)
+        d = self._results["fixed_hit_stale"]
+        self.assertEqual(d["code1"], 0, d["text1"])
+        self.assertIn("stale row::quiet-write", d["text1"])
+        self.assertEqual(d["code2"], 0, d["text2"])
+        self.assertNotIn("stale row", d["text2"])
 
     def test_a_missing_ratchet_fails(self):
-        self.git("rm", "--quiet", ratchet.RATCHET_PATH)
-        self.commit("drop the ratchet")
-        self.assertEqual(self.check()[0], 1)
+        self.assertEqual(self._results["missing_ratchet"]["code"], 1)
 
 
 class TreeRatchetTests(unittest.TestCase):

@@ -131,7 +131,15 @@ public final class BrowserTabModel: BrowserTabState {
 
     /// `dataStore`: the web data store the page uses (a Mac's pages use that Mac's own,
     /// `MacSignIns.dataStore(for:)`); nil: the app's default store.
+    #if DEBUG
+    /// Models made this launch, each a web view and its WebContent process (DemoFixturesOnceTests).
+    public private(set) static var made = 0
+    #endif
+
     public init(url: URL?, guardsMacAddresses: Bool = false, dataStore: WKWebsiteDataStore? = nil) {
+        #if DEBUG
+        Self.made += 1
+        #endif
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         if let dataStore { configuration.websiteDataStore = dataStore }
@@ -594,7 +602,7 @@ struct BrowserPage: UIViewRepresentable {
         // The page runs up under the top bar and fades into it through the web view's own scroll
         // edge effect: the strip of the container under the bar is the edge's element container
         // (no drawn band; Aziz, 2026-12-03), which on iOS 27 gives the edge the automatic style.
-        web.scrollView.topEdgeEffect.style = .soft
+        if #available(iOS 26, *) { web.scrollView.topEdgeEffect.style = .soft }
         context.coordinator.shelf.scrollView = web.scrollView
         context.coordinator.shelf.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
         context.coordinator.shelf.autoresizingMask = [.flexibleWidth]

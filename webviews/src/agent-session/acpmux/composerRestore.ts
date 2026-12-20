@@ -83,8 +83,16 @@ export class QueueReturns {
 
   put(chat: string, items: readonly HeldBackPrompt[]): void {
     if (!items.length) return;
-    if (this.chat === chat && this.deliver) this.deliver(items);
-    else this.waiting.set(chat, [...(this.waiting.get(chat) ?? []), ...items]);
+    if (this.chat === chat && this.deliver) {
+      this.deliver(items);
+      return;
+    }
+    let list = this.waiting.get(chat);
+    if (!list) {
+      list = [];
+      this.waiting.set(chat, list);
+    }
+    for (let i = 0; i < items.length; i += 1) list.push(items[i]!);
   }
 }
 

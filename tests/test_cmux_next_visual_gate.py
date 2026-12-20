@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import importlib.util
 import json
+import multiprocessing
 import os
 import plistlib
 import re
@@ -16,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zlib
@@ -97,25 +99,118 @@ def decode(data: bytes):
     return gate.decode_png(data)
 
 
+_FORK_CLASSES = {}
+_FORK_METHODS = []
+_FORK_RESULTS = {}
+_FORK_STARTED = False
+
+
+def _usable_cpus():
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def _fork_case(cls_name):
+    def decorator(fn):
+        _FORK_METHODS.append((cls_name, fn.__name__))
+
+        def wrapper(self):
+            if not getattr(self, "_running_in_pool", False):
+                key = (cls_name, fn.__name__)
+                if key in _FORK_RESULTS:
+                    outcome = _FORK_RESULTS[key]
+                    if outcome is None:
+                        return
+                    kind, detail = outcome
+                    if kind == "skip":
+                        self.skipTest(detail)
+                    self.fail(detail)
+            return fn(self)
+
+        wrapper.__name__ = fn.__name__
+        wrapper.__qualname__ = fn.__qualname__
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorator
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _ensure_fork_pool():
+    global _FORK_STARTED
+    if _FORK_STARTED or not _FORK_METHODS or sys.platform == "win32" or threading.active_count() != 1:
+        return
+    workers = min(len(_FORK_METHODS), _usable_cpus())
+    if workers <= 1:
+        return
+    _FORK_STARTED = True
+    try:
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            results = pool.map(_run_fork_case, _FORK_METHODS)
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        else:
+            pool.close()
+            pool.join()
+    except (OSError, ValueError):
+        return
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
+
+
 class PngTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is PngTests:
+            _ensure_fork_pool()
+
+    @_fork_case("PngTests")
     def test_every_filter_decodes_to_the_same_pixels(self):
         pixel = lambda x, y: ((x * 37 + y * 11) % 256, (x * 5) % 256, (y * 9) % 256)
         want = decode(png(13, 7, pixel, filter_type=0)).pixels
         for kind in (1, 2, 3, 4):
             self.assertEqual(decode(png(13, 7, pixel, filter_type=kind)).pixels, want, f"filter {kind}")
 
+    @_fork_case("PngTests")
     def test_rgb_and_rgba(self):
         rgb = decode(png(3, 2, lambda x, y: (10, 20, 30), channels=3))
         self.assertEqual((rgb.width, rgb.height, rgb.channels), (3, 2, 3))
         self.assertEqual(rgb.luminance(), bytes([18] * 6))
         self.assertEqual(rgb.chroma(), bytes([20] * 6))
 
+    @_fork_case("PngTests")
     def test_refuses_what_it_cannot_read(self):
         with self.assertRaises(gate.BadInput):
             decode(b"GIF89a")
 
 
 class StepsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is StepsTests:
+            _ensure_fork_pool()
+
+    @_fork_case("StepsTests")
     def test_failed_required_step_and_errors_fail_optional_is_info(self):
         result = {"steps": [{"title": "seed", "status": "ok"},
                             {"title": "ready", "status": "unavailable", "detail": "no page"},
@@ -128,6 +223,7 @@ class StepsTests(unittest.TestCase):
         self.assertIn(("fail", "capture error: dark still: no image"), levels)
         self.assertIn(("fail", "dark.png is missing"), levels)
 
+    @_fork_case("StepsTests")
     def test_all_ok_has_no_failures(self):
         found = gate.check_steps({"steps": [{"title": "a", "status": "ok"}]}, {"light.png": True, "dark.png": True})
         self.assertEqual([f for f in found if f["level"] == "fail"], [])
@@ -143,10 +239,16 @@ LIGHT_OK = {"effective": "light", "terminal_background": "#FFFFFF", "themes": "/
 
 
 class AppearanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is AppearanceTests:
+            _ensure_fork_pool()
+
     def same(self, result):
         light = decode(png(80, 40, light_ui))
         return gate.check_appearance(light, light, result)[0]
 
+    @_fork_case("AppearanceTests")
     def test_identical_stills_are_the_builds_fault_when_the_app_says_so(self):
         cases = {
             "stayed dark": appearance({"effective": "dark"}),
@@ -160,6 +262,7 @@ class AppearanceTests(unittest.TestCase):
             self.assertIn("same picture", found["message"])
             self.assertIn(words, found["message"])
 
+    @_fork_case("AppearanceTests")
     def test_identical_stills_are_host_drift_on_the_macs_own_settings(self):
         # cmux-mac-mini's shared cmux-next.json pinned a dark-only theme: every light still was dark.
         found = self.same(appearance({**LIGHT_OK, "terminal_background": "#000000"}, settings_source="host"))
@@ -167,28 +270,38 @@ class AppearanceTests(unittest.TestCase):
         self.assertIn("mini-7", found["message"])
         self.assertEqual(found["host"], "mini-7")
 
+    @_fork_case("AppearanceTests")
     def test_identical_stills_without_the_apps_word_are_not_pinned_on_the_build(self):
         # HQ pr-capture's result.json records no appearance (the 3a63d6d9 stills).
         found = self.same({"host": "cmux-mac-mini-cua", "steps": []})
         self.assertEqual(found["level"], "host")
         self.assertIn("cmux-mac-mini-cua", found["message"])
 
+    @_fork_case("AppearanceTests")
     def test_a_real_switch_passes(self):
         found = gate.check_appearance(decode(png(80, 40, light_ui)), decode(png(80, 40, dark_ui)))
         self.assertEqual(found[0]["level"], "info", found)
 
+    @_fork_case("AppearanceTests")
     def test_a_small_change_is_still_the_same_picture(self):
         # A blinking caret or a spinner frame differs; the theme did not change.
         moved = lambda x, y: (0, 0, 0) if (x, y) == (50, 20) else light_ui(x, y)
         found = gate.check_appearance(decode(png(80, 40, light_ui)), decode(png(80, 40, moved)), appearance(LIGHT_OK))
         self.assertEqual(found[0]["level"], "fail")
 
+    @_fork_case("AppearanceTests")
     def test_inverted_is_a_warning(self):
         found = gate.check_appearance(decode(png(80, 40, dark_ui)), decode(png(80, 40, light_ui)))
         self.assertEqual(found[0]["level"], "warn")
 
 
 class ScaleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is ScaleTests:
+            _ensure_fork_pool()
+
+    @_fork_case("ScaleTests")
     def test_1x_warns_2x_passes_unknown_warns(self):
         image = decode(png(110, 72, light_ui))
         self.assertEqual(gate.check_scale(image, [110, 72])[0]["level"], "warn")
@@ -196,6 +309,7 @@ class ScaleTests(unittest.TestCase):
         self.assertIn("unknown", gate.check_scale(image, None)[0]["message"])
         self.assertIn("backing scale 1x", gate.check_scale(image, [110, 72])[0]["message"])
 
+    @_fork_case("ScaleTests")
     def test_the_require_switch_turns_below_2x_into_a_failure(self):
         image = decode(png(110, 72, light_ui))
         self.assertEqual(gate.check_scale(image, [110, 72], require=True)[0]["level"], "fail")
@@ -204,25 +318,34 @@ class ScaleTests(unittest.TestCase):
 
 
 class SeamTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is SeamTests:
+            _ensure_fork_pool()
+
     def seams(self, pixel, width=120, height=80):
         image = decode(png(width, height, pixel))
         return gate.find_seams(image.luminance(), image.chroma(), width, height)
 
+    @_fork_case("SeamTests")
     def test_full_height_black_column_in_a_light_window(self):
         found = self.seams(with_seam(light_ui, 90, start=5))
         self.assertEqual([(s["axis"], s["at"], s["width"]) for s in found], [("x", 90, 1)])
         self.assertGreaterEqual(found[0]["fraction"], 0.9)
 
+    @_fork_case("SeamTests")
     def test_column_in_the_dark_still_and_a_row(self):
         self.assertEqual([s["at"] for s in self.seams(with_seam(dark_ui, 100, colour=(0, 0, 0)))], [])  # too close to the background
         self.assertEqual([s["at"] for s in self.seams(with_seam(dark_ui, 100, colour=(140, 140, 140)))], [100])
         rows = self.seams(with_seam(light_ui, 50, axis="y"))
         self.assertEqual([(s["axis"], s["at"]) for s in rows], [("y", 50)])
 
+    @_fork_case("SeamTests")
     def test_text_crossing_the_seam_does_not_break_it(self):
         found = self.seams(with_seam(light_ui, 90, gaps=set(range(30, 36))))
         self.assertEqual([s["at"] for s in found], [90])
 
+    @_fork_case("SeamTests")
     def test_two_px_seam_at_2x(self):
         def pixel(x, y):
             return (0, 0, 0) if x in (90, 91) else light_ui(x, y)
@@ -233,11 +356,13 @@ class SeamTests(unittest.TestCase):
             return (200, 0, 0) if y >= 70 and x in (90, 91) else pixel(x, y)
         self.assertEqual([(s["at"], s["width"]) for s in self.seams(covered)], [(90, 2)])
 
+    @_fork_case("SeamTests")
     def test_short_lines_edges_and_coloured_lines_are_not_seams(self):
         self.assertEqual(self.seams(with_seam(light_ui, 90, end=30)), [])               # 37% of the height
         self.assertEqual(self.seams(light_ui), [])                                       # the sidebar's edge is a step, not a line
         self.assertEqual(self.seams(with_seam(light_ui, 90, colour=(0, 120, 255))), [])  # a focus ring or accent
 
+    @_fork_case("SeamTests")
     def test_check_names_the_image(self):
         found = gate.check_seams(decode(png(120, 80, with_seam(light_ui, 90))), "light.png")
         self.assertEqual(found[0]["level"], "fail")
@@ -249,6 +374,12 @@ def obs(text, box, **extra):
 
 
 class OverlapTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is OverlapTests:
+            _ensure_fork_pool()
+
+    @_fork_case("OverlapTests")
     def test_separate_boxes_that_overlap_fail(self):
         # Like the 3a63d6d9 long-session still: a queued prompt drawn over the Environment card,
         # here read as two lines whose boxes overlap.
@@ -259,12 +390,14 @@ class OverlapTests(unittest.TestCase):
         self.assertEqual([f["level"] for f in found], ["fail"])
         self.assertIn("overlaps", found[0]["message"])
 
+    @_fork_case("OverlapTests")
     def test_neighbouring_lines_and_tiny_glyphs_pass(self):
         boxes = {"observations": [obs("Tell it what you want done.", [856, 242, 210, 14]),
                                   obs("quick things itself and hands", [858, 256, 206, 14]),
                                   obs(".", [900, 250, 3, 3])]}
         self.assertEqual(gate.check_overlaps(boxes, "light.png"), [])
 
+    @_fork_case("OverlapTests")
     def test_missing_or_malformed_boxes_are_not_judged(self):
         # The overlap check could not run: an error (the run is `unavailable`), never a pass.
         self.assertEqual(gate.check_overlaps(None, "dark.png")[0]["level"], "error")
@@ -274,6 +407,7 @@ class OverlapTests(unittest.TestCase):
         normal = [obs(f"An ordinary line of text {i}", [10, 20 * i, 200, 14]) for i in range(6)]
         return {"observations": normal + list(special)}
 
+    @_fork_case("OverlapTests")
     def test_a_tall_line_that_stays_garbled_fails(self):
         # 3a63d6d9: the Outputs card drawn over a chat message.
         bad = obs("It concatenates withutuatiosol'lladdan optionals-8", [226, 331, 408, 21],
@@ -284,6 +418,7 @@ class OverlapTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("text over text", found[0]["message"])
 
+    @_fork_case("OverlapTests")
     def test_a_tall_line_whose_reread_stacks_lines_on_each_other_fails(self):
         # A tab title under a "Terminal failed" toast reads as "Hoerminal failed".
         bad = obs("@ Hoerminal failed", [215, 6, 110, 30],
@@ -291,6 +426,7 @@ class OverlapTests(unittest.TestCase):
                                     {"text": "Terminal failed", "box": [232, 12, 90, 16]}], "misspelled": ["Hame"]})
         self.assertEqual(len(gate.check_overlaps(self.lines(bad), "light.png")), 1)
 
+    @_fork_case("OverlapTests")
     def test_two_wrapped_lines_read_as_one_pass(self):
         ok = obs("Dow now, wah the pr status ir dsthare one", [325, 119, 257, 32],
                  reread={"lines": [{"text": "Done: the tab and session cards share one", "box": [325, 119, 257, 14]},
@@ -298,6 +434,7 @@ class OverlapTests(unittest.TestCase):
                          "misspelled": []})
         self.assertEqual(gate.check_overlaps(self.lines(ok), "light.png"), [])
 
+    @_fork_case("OverlapTests")
     def test_a_word_clipped_at_a_pane_edge_and_product_names_pass(self):
         clipped = obs("paragraph. This sentence adds some width to the pa", [292, 441, 492, 23],
                       reread={"lines": [{"text": "paragraph. This sentence adds some width. This sentenc",
@@ -307,6 +444,7 @@ class OverlapTests(unittest.TestCase):
                             "misspelled": ["acpmux"]})
         self.assertEqual(gate.check_overlaps(self.lines(clipped, named), "light.png"), [])
 
+    @_fork_case("OverlapTests")
     def test_wrapped_lines_read_together_and_again_are_not_an_overlap(self):
         # 5ae65cd7: Vision ran two wrapped lines together and read the second again on its own.
         joined = obs("Dow now, wah the pr status ir dsthare one", [325, 119, 257, 32],
@@ -316,6 +454,7 @@ class OverlapTests(unittest.TestCase):
         again = obs("row now, with the PR status in color.", [332, 136, 208, 17])
         self.assertEqual(gate.check_overlaps(self.lines(joined, again), "light.png"), [])
 
+    @_fork_case("OverlapTests")
     def test_a_large_heading_with_one_jargon_word_passes(self):
         # A heading reads taller than body text; one word the spell checker lacks (and that
         # differs by host) reads the same in the reread, so it is not text over text.
@@ -327,6 +466,7 @@ class OverlapTests(unittest.TestCase):
         bare = obs("Kubernetes deployment overview", [10, 300, 320, 26], misspelled=["Kubernetes"])
         self.assertEqual(gate.check_overlaps(self.lines(bare), "light.png"), [])
 
+    @_fork_case("OverlapTests")
     def test_a_tall_line_with_two_unknown_words_fails(self):
         both = obs("Kubernetes frobnicated overview", [10, 300, 320, 26],
                    reread={"lines": [{"text": "Kubernetes frobnicated overview", "box": [10, 300, 320, 26]}],
@@ -335,6 +475,7 @@ class OverlapTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("garbled 'frobnicated'", found[0]["message"])
 
+    @_fork_case("OverlapTests")
     def test_a_garbled_line_of_normal_height_passes(self):
         # Garbled OCR alone (small text, an icon read as letters) is not evidence of overlap.
         meh = obs("Qxzvblorp frenulated nonsense", [10, 300, 200, 14], misspelled=["Qxzvblorp"])
@@ -342,6 +483,12 @@ class OverlapTests(unittest.TestCase):
 
 
 class CaptureDirTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is CaptureDirTests:
+            _ensure_fork_pool()
+
+    @_fork_case("CaptureDirTests")
     def test_end_to_end_report_and_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp:
             good, bad, drift = Path(tmp) / "good", Path(tmp) / "bad", Path(tmp) / "drift"
@@ -400,9 +547,15 @@ def run_gate(*args):
 
 
 class RobustnessTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is RobustnessTests:
+            _ensure_fork_pool()
+
     """One bad file is that state's finding; the other states are still judged, and a gate that
     could not judge is never a build failure (exit 3 or 2, which the workflow reads as unavailable)."""
 
+    @_fork_case("RobustnessTests")
     def test_missing_or_unreadable_text_boxes_leave_the_state_unjudged(self):
         # The workflow removes a failed read's output, so a missing text-boxes.json is what a failed
         # OCR leaves: the overlap check could not run, so the state is `error` and the run exits 3
@@ -423,6 +576,7 @@ class RobustnessTests(unittest.TestCase):
                                                                "window_points": [60, 40]}))
                 self.assertEqual(gate.judge(state)["verdict"], "fail", content)
 
+    @_fork_case("RobustnessTests")
     def test_a_bad_png_and_a_bad_result_are_errors_and_the_rest_are_judged(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = good_capture(Path(tmp) / "good")
@@ -451,6 +605,7 @@ class RobustnessTests(unittest.TestCase):
             self.assertEqual(gate.judge(both)["verdict"], "fail")
             self.assertEqual(run_gate(both).returncode, 1)
 
+    @_fork_case("RobustnessTests")
     def test_a_malformed_result_json_is_unjudged_never_a_pass(self):
         # result.json's schema is the capture's contract: no `steps`, a step with no or an unknown
         # status, or `errors` that is not a list leave the state unjudged (`error`, exit 3), never a pass.
@@ -479,6 +634,7 @@ class RobustnessTests(unittest.TestCase):
             (state / "result.json").unlink()
             self.assertEqual(gate.judge(state)["verdict"], "fail")
 
+    @_fork_case("RobustnessTests")
     def test_stills_of_different_sizes_are_unjudged_never_a_pass(self):
         # Light and dark of different sizes cannot be compared: a malformed capture, so the state is
         # `error` (exit 3, unavailable), never a pass enforce mode would publish as checked.
@@ -490,6 +646,7 @@ class RobustnessTests(unittest.TestCase):
             self.assertIn("not compared", " ".join(f["message"] for f in report["findings"]))
             self.assertEqual(run_gate(state).returncode, 3)
 
+    @_fork_case("RobustnessTests")
     def test_a_crash_is_exit_2_not_a_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = good_capture(Path(tmp) / "good")
@@ -497,6 +654,7 @@ class RobustnessTests(unittest.TestCase):
             self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
             self.assertIn("crashed", done.stderr)
 
+    @_fork_case("RobustnessTests")
     def test_a_state_never_captured_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             states = Path(tmp) / "states"
@@ -516,6 +674,11 @@ SCRIPT = ROOT / "scripts/ci/nightly_next_canary_mode.py"
 
 
 class ModeResolverTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is ModeResolverTests:
+            _ensure_fork_pool()
+
     """The canary's resolver, reused under the gate's own variable and issue."""
     SCRIPT = SCRIPT
     ARGS = ["--variable", "NIGHTLY_NEXT_VISUAL_GATE", "--default-enforce-after", "2026-10-28T16:00:00Z",
@@ -533,6 +696,7 @@ class ModeResolverTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(self.SCRIPT), "resolve", *self.ARGS, *extra],
                               capture_output=True, text=True, timeout=60, env={"PATH": "/usr/bin:/bin", **env})
 
+    @_fork_case("ModeResolverTests")
     def test_reads_its_own_variable_not_the_canarys(self):
         done = self.resolve("--now", "2026-10-22T00:00:00Z", NIGHTLY_NEXT_VISUAL_GATE="enforce",
                             NIGHTLY_NEXT_CANARY="off")
@@ -540,11 +704,13 @@ class ModeResolverTests(unittest.TestCase):
         self.assertIn("mode=enforce", done.stdout)
         self.assertIn("why=NIGHTLY_NEXT_VISUAL_GATE=enforce", done.stdout)
 
+    @_fork_case("ModeResolverTests")
     def test_unset_reports_until_its_own_date(self):
         done = self.resolve("--now", "2026-10-22T00:00:00Z", NIGHTLY_NEXT_CANARY="enforce")
         self.assertIn("mode=report", done.stdout)
         self.assertIn("until 2026-10-28T16:00Z", done.stdout)
 
+    @_fork_case("ModeResolverTests")
     def test_a_typo_names_the_gates_variable(self):
         done = self.resolve(NIGHTLY_NEXT_VISUAL_GATE="enforec")
         self.assertEqual(done.returncode, 2)
@@ -555,6 +721,7 @@ class ModeResolverTests(unittest.TestCase):
         return lambda _since: [(flip - day * (i + 1), f"cmux NEXT visual gate passed {i:040x}: run")
                                for i in range(count)] + list(extra)
 
+    @_fork_case("ModeResolverTests")
     def test_the_report_week_counts_only_gate_failures(self):
         mode, flip = self.mode, self.mode.parse_when("2026-10-28T16:00:00Z")
         canary_only = self.passes(3, flip, (flip - mode.REPORT_WEEK / 2, "cmux NEXT build 9 failed the canary twice"))
@@ -565,6 +732,7 @@ class ModeResolverTests(unittest.TestCase):
         self.assertEqual(got, "report")
         self.assertIn("set NIGHTLY_NEXT_VISUAL_GATE=enforce", why)
 
+    @_fork_case("ModeResolverTests")
     def test_auto_enforces_only_after_3_proven_passes(self):
         # A quiet week (the gate skipped or could not judge) is no evidence the gate works.
         mode, flip = self.mode, self.mode.parse_when("2026-10-28T16:00:00Z")
@@ -578,6 +746,7 @@ class ModeResolverTests(unittest.TestCase):
                                for i in range(5)]
         self.assertEqual(mode.resolve("", "", flip + mode.REPORT_WEEK, late, **self.OPTIONS)[0], "report")
 
+    @_fork_case("ModeResolverTests")
     def test_min_passes_counts_distinct_builds_not_comments(self):
         # A rerun of one build can record its pass three times; that is one validated build, and
         # auto must not enforce on it. Three distinct builds do meet --min-passes 3.
@@ -599,6 +768,7 @@ class ModeResolverTests(unittest.TestCase):
         got, why = mode.resolve("", "", flip + mode.REPORT_WEEK, three, **self.OPTIONS)
         self.assertEqual(got, "enforce", why)
 
+    @_fork_case("ModeResolverTests")
     def test_each_build_has_its_own_verdict(self):
         mode, flip = self.mode, self.mode.parse_when("2026-10-28T16:00:00Z")
         a, b, c = "a" * 40, "b" * 40, "c" * 40
@@ -614,6 +784,7 @@ class ModeResolverTests(unittest.TestCase):
         self.assertEqual(mode.build_verdicts(again, "cmux NEXT visual gate passed ",
                                              "cmux NEXT visual gate failed ")[b], "pass")
 
+    @_fork_case("ModeResolverTests")
     def test_only_the_workflow_writes_a_verdict(self):
         # The repo is public: anyone can comment on the record or open an issue with its title.
         mode, bad, good = self.mode, "b" * 40, "a" * 40
@@ -645,6 +816,7 @@ class ModeResolverTests(unittest.TestCase):
         self.assertEqual(verdicts, {bad: "fail", good: "pass"})
         self.assertEqual(mode.admit("enforce", bad, verdicts)[0], False)
 
+    @_fork_case("ModeResolverTests")
     def test_a_recovered_build_is_refused_only_by_its_own_failed_verdict_in_enforce(self):
         failed, passed, unknown = "f" * 40, "e" * 40, "d" * 40
         verdicts = {failed: "fail", passed: "pass"}
@@ -663,6 +835,7 @@ class ModeResolverTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("::warning", done.stdout)
 
+    @_fork_case("ModeResolverTests")
     def test_unreadable_verdicts_are_none(self):
         done = subprocess.run([sys.executable, str(self.SCRIPT), "verdicts", "--issue-title", "nightly-next visual gate",
                                "--pass-prefix", "p ", "--failure-prefix", "f "], capture_output=True, text=True,
@@ -682,6 +855,11 @@ def gate_job(status="queued", conclusion=None, runner="", marker=None, name="vis
 
 
 class AwaitGateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is AwaitGateTests:
+            _ensure_fork_pool()
+
     """visual-gate-nightly-verdict: publication waits for the Mac gate only for a bounded time."""
     mode = ModeResolverTests.mode
     QUEUE, RUN = 15 * 60, (15 + 75) * 60 + 300
@@ -690,11 +868,13 @@ class AwaitGateTests(unittest.TestCase):
     def act(self, jobs, elapsed):
         return self.mode.gate_action(self.OTHERS + jobs, "visual-gate-nightly", elapsed, self.QUEUE, self.RUN)
 
+    @_fork_case("AwaitGateTests")
     def test_queued_past_the_budget_is_unavailable_and_blocks_nothing(self):
         action, verdict, blocks, why = self.act([gate_job("queued")], self.QUEUE)
         self.assertEqual((action, verdict, blocks), ("done", "unavailable", False))
         self.assertIn("queue budget", why)
 
+    @_fork_case("AwaitGateTests")
     def test_queued_within_the_budget_and_running_wait(self):
         self.assertEqual(self.act([gate_job("queued")], self.QUEUE - 60)[0], "wait")
         self.assertEqual(self.act([gate_job("waiting")], 60)[0], "wait")
@@ -702,9 +882,11 @@ class AwaitGateTests(unittest.TestCase):
         # A runner took it but the status still says queued: started, so the queue budget is over.
         self.assertEqual(self.act([gate_job("queued", runner="mac")], self.QUEUE + 60)[0], "wait")
 
+    @_fork_case("AwaitGateTests")
     def test_a_gate_that_never_finishes_is_unavailable(self):
         self.assertEqual(self.act([gate_job("in_progress", runner="mac")], self.RUN)[1:3], ("unavailable", False))
 
+    @_fork_case("AwaitGateTests")
     def test_only_the_hold_step_blocks(self):
         self.assertEqual(self.act([gate_job("completed", "failure", "mac", marker="success")], 600)[:3],
                          ("done", "fail", True))
@@ -714,6 +896,7 @@ class AwaitGateTests(unittest.TestCase):
                 self.assertEqual(self.act([gate_job("completed", conclusion, "mac", marker=marker)], 600)[:3],
                                  ("done", conclusion, False))
 
+    @_fork_case("AwaitGateTests")
     def test_a_missing_gate_waits_briefly_then_blocks_nothing(self):
         self.assertEqual(self.act([], 60)[0], "wait")
         self.assertEqual(self.act([], self.mode.MISSING_GRACE_S)[:3], ("done", "unavailable", False))
@@ -737,6 +920,7 @@ class AwaitGateTests(unittest.TestCase):
                                       clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
         return result, looks
 
+    @_fork_case("AwaitGateTests")
     def test_the_race_a_runner_taken_after_the_pick_no_longer_holds_publication(self):
         # route-visual-gate-nightly saw the runner idle, then another job took it: the gate stays
         # queued for a day. The verdict job gives up after the queue budget, cancels nothing, and
@@ -747,6 +931,7 @@ class AwaitGateTests(unittest.TestCase):
         self.assertEqual(looks[-1], self.QUEUE)
         self.assertEqual(len(looks), 16)
 
+    @_fork_case("AwaitGateTests")
     def test_a_gate_that_starts_in_time_is_waited_for_and_its_hold_counts(self):
         def responses(now):
             if now < 10 * 60:
@@ -758,6 +943,7 @@ class AwaitGateTests(unittest.TestCase):
         self.assertEqual((verdict, blocks), ("fail", True))
         self.assertEqual(looks[-1], 50 * 60)
 
+    @_fork_case("AwaitGateTests")
     def test_the_last_look_is_on_the_budget_and_a_later_hold_counts_for_nothing(self):
         queue, hold = 5 * 60, 10 * 60
         held = [gate_job("completed", "failure", "mac", marker="success")]
@@ -803,6 +989,7 @@ class AwaitGateTests(unittest.TestCase):
         self.assertEqual((verdict, blocks), ("unavailable", False))
         self.assertEqual(looks, [hold - 10, hold])
 
+    @_fork_case("AwaitGateTests")
     def test_the_budget_runs_from_the_signed_dmg_check_by_githubs_clock(self):
         # The verdict job queued 8 min for its own Linux runner after the DMG check finished: the
         # 10 min run out 2 min after it starts, and a hold counts only if the gate finished in time.
@@ -854,6 +1041,7 @@ class AwaitGateTests(unittest.TestCase):
         self.assertEqual(self.mode.all_finished_at([dict(dmg, status="in_progress")], "Verify final"), None)
         self.assertEqual(self.mode.all_finished_at([], "Verify final"), None)
 
+    @_fork_case("AwaitGateTests")
     def test_an_unreadable_api_blocks_nothing_and_a_blip_is_retried(self):
         (verdict, blocks, why), looks = self.poll(lambda now: RuntimeError("HTTP 502"))
         self.assertEqual((verdict, blocks), ("unavailable", False))
@@ -864,6 +1052,7 @@ class AwaitGateTests(unittest.TestCase):
                                                                           marker="success")])
         self.assertEqual((verdict, blocks), ("fail", True))
 
+    @_fork_case("AwaitGateTests")
     def test_the_loop_is_bounded_even_when_the_clock_stands_still(self):
         looks = []
 
@@ -875,6 +1064,7 @@ class AwaitGateTests(unittest.TestCase):
         self.assertEqual((verdict, blocks), ("unavailable", False))
         self.assertLessEqual(len(looks), self.RUN // 60 + 10)
 
+    @_fork_case("AwaitGateTests")
     def test_the_jobs_are_read_from_this_attempt_page_by_page(self):
         urls = []
 
@@ -890,6 +1080,7 @@ class AwaitGateTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.mode.github_jobs("o/r", "token", "42", "2", get=lambda url: {"message": "Not Found"})()
 
+    @_fork_case("AwaitGateTests")
     def test_outside_enforce_the_cli_waits_for_nothing(self):
         # Only enforce runs the gate's hold step, so a report-mode verdict can never hold the build:
         # publication must not wait for the Mac gate at all (no token is read, nothing is polled).
@@ -902,6 +1093,7 @@ class AwaitGateTests(unittest.TestCase):
                 self.assertEqual(done.stdout.split(), ["verdict=report", "blocks=false"])
                 self.assertIn("::notice title=nightly-next visual gate::", done.stderr)
 
+    @_fork_case("AwaitGateTests")
     def test_a_hold_bounds_a_running_gate_past_the_signed_build(self):
         # Attempt 1 starts once the signed build is ready: a gate running then gets at most the hold,
         # a gate still queued at most the queue budget, and publication goes ahead after either.
@@ -919,6 +1111,7 @@ class AwaitGateTests(unittest.TestCase):
             self.assertEqual((verdict, blocks), ("unavailable", False))
             self.assertEqual(looks[-1], last)
 
+    @_fork_case("AwaitGateTests")
     def test_the_cli_without_a_token_blocks_nothing_and_says_so(self):
         with tempfile.TemporaryDirectory() as tmp:
             summary = Path(tmp) / "summary"
@@ -989,8 +1182,14 @@ def executable(path: Path, text: str) -> None:
 
 
 class CaptureStatesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is CaptureStatesTests:
+            _ensure_fork_pool()
+
     """capture_states.py against a fake app: the stills, the read-back appearance and the app's own settings."""
 
+    @_fork_case("CaptureStatesTests")
     def test_a_state_is_captured_with_its_own_settings_and_the_apps_word(self):
         with tempfile.TemporaryDirectory(prefix="visual-gate-test.") as tmp:
             root = Path(tmp)
@@ -1029,6 +1228,7 @@ class CaptureStatesTests(unittest.TestCase):
             self.assertIn("--showcase", launch["argv"])
             self.assertEqual(launch["showcase"], "1")
 
+    @_fork_case("CaptureStatesTests")
     def test_an_unreadable_bundle_is_each_states_error_and_every_state_runs(self):
         with tempfile.TemporaryDirectory(prefix="visual-gate-test.") as tmp:
             root = Path(tmp)
@@ -1046,6 +1246,7 @@ class CaptureStatesTests(unittest.TestCase):
                 result = json.loads((out / name / "result.json").read_text())
                 self.assertIn("Info.plist", result["errors"][0])
 
+    @_fork_case("CaptureStatesTests")
     def test_a_step_settles_on_two_matching_snapshots_with_no_hold(self):
         spec = importlib.util.spec_from_file_location("capture_states_settle", GATE / "capture_states.py")
         capture = importlib.util.module_from_spec(spec)
@@ -1079,6 +1280,7 @@ class CaptureStatesTests(unittest.TestCase):
         capture.run_step(app, {"title": "now", "rpc": {"method": "debug.fine"}, "wait": 0})
         self.assertEqual(app.reads, 0)
 
+    @_fork_case("CaptureStatesTests")
     def test_a_bad_state_file_is_refused(self):
         with tempfile.TemporaryDirectory(prefix="visual-gate-test.") as tmp:
             bad = Path(tmp) / "bad.json"
@@ -1104,6 +1306,11 @@ def runner(name, *labels, busy=False, status="online"):
 
 
 class IdleRunnerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is IdleRunnerTests:
+            _ensure_fork_pool()
+
     """The gate takes only a session (else gui) runner idle now: a queued job would hold publish-nightly."""
     media = load_media_runner()
     XCODE = "/Applications/Xcode_26.6.app"
@@ -1115,6 +1322,7 @@ class IdleRunnerTests(unittest.TestCase):
         options.update(overrides)
         return self.media.pick_idle(**options)
 
+    @_fork_case("IdleRunnerTests")
     def test_an_idle_session_runner_first_then_an_idle_gui_runner(self):
         both = [runner("a", "glaeda-std-xcode-26.6", self.GUI, self.SESSION, busy=True),
                 runner("b", "glaeda-std-xcode-26.6", self.SESSION)]
@@ -1122,6 +1330,7 @@ class IdleRunnerTests(unittest.TestCase):
         gui_only = [runner("a", "glaeda-std-xcode-26.6", self.GUI), runner("b", self.SESSION, busy=True)]
         self.assertEqual(self.pick(gui_only)[0], self.GUI)
 
+    @_fork_case("IdleRunnerTests")
     def test_nothing_idle_or_unreadable_places_nothing(self):
         busy = [runner("a", self.GUI, self.SESSION, busy=True), runner("b", self.SESSION, status="offline")]
         label, reason = self.pick(busy)
@@ -1131,6 +1340,7 @@ class IdleRunnerTests(unittest.TestCase):
         self.assertEqual(self.pick([runner("b", self.SESSION)], owned="0")[0], "")
         self.assertEqual(self.pick([runner("b", self.SESSION)], same_repo=False)[0], "")
 
+    @_fork_case("IdleRunnerTests")
     def test_the_cli_without_a_token_places_nothing(self):
         done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/cmux_next_media_runner.py"), "--same-repo", "true",
                                "--idle-now"], capture_output=True, text=True, timeout=60,
@@ -1141,11 +1351,18 @@ class IdleRunnerTests(unittest.TestCase):
 
 
 class StateFileTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is StateFileTests:
+            _ensure_fork_pool()
+
+    @_fork_case("StateFileTests")
     def test_checked_in_states_load(self):
         done = subprocess.run([sys.executable, str(GATE / "capture_states.py"), "--check", str(GATE / "states")],
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
+    @_fork_case("StateFileTests")
     def test_states_carry_nothing_private(self):
         for path in (GATE / "states").glob("*.json"):
             text = path.read_text()
@@ -1154,6 +1371,11 @@ class StateFileTests(unittest.TestCase):
 
 
 class WiringTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if cls is WiringTests:
+            _ensure_fork_pool()
+
     nightly = nightly_text()  # moved step scripts put back inline
 
     def job(self, name):
@@ -1183,6 +1405,7 @@ class WiringTests(unittest.TestCase):
             jobs[match.group(1)] = needs
         return jobs
 
+    @_fork_case("WiringTests")
     def test_sign_and_publish_jobs_never_depend_on_visual_jobs_transitively(self):
         jobs = self.jobs()
         visual = {name for name in jobs if "visual-gate" in name}
@@ -1200,6 +1423,7 @@ class WiringTests(unittest.TestCase):
                 pending.extend(jobs.get(dependency, []))
             self.assertTrue(seen.isdisjoint(visual), f"{target} transitively depends on visual jobs: {seen & visual}")
 
+    @_fork_case("WiringTests")
     def test_publish_nightly_does_not_need_visual_jobs(self):
         publish = self.job("publish-nightly")
         needs = [name.strip() for name in
@@ -1217,6 +1441,7 @@ class WiringTests(unittest.TestCase):
         self.assertNotIn("route-visual-gate-nightly.outputs.mode", own)
         self.assertNotIn("OWN_GATE_BLOCKS", publish)
 
+    @_fork_case("WiringTests")
     def test_a_gate_mode_that_cannot_be_resolved_stays_advisory(self):
         # A mode error is visible and skips visual coverage, but cannot hold the signed build.
         body = self.step_body("route-visual-gate-nightly", "Resolve the visual gate mode")
@@ -1247,6 +1472,7 @@ class WiringTests(unittest.TestCase):
         own = condition.split(" || (needs.recover-nightly-next-notarization")[0]
         self.assertNotIn("needs.route-visual-gate-nightly.outputs.mode != 'invalid'", own)
 
+    @_fork_case("WiringTests")
     def test_the_verdict_job_is_skipped_with_the_gate_and_reads_only_actions(self):
         verdict = self.job("visual-gate-nightly-verdict")
         gate = self.job("visual-gate-nightly")
@@ -1297,6 +1523,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("exit 1", hold)
         self.assertLess(verdict.index("id: await"), verdict.index("- name: Record failed advisory verdict"))
 
+    @_fork_case("WiringTests")
     def test_the_wait_is_short_on_attempt_1_and_whole_on_a_re_run(self):
         body = self.step_body("visual-gate-nightly-verdict",
                               "Wait for the visual gate, at most 10 min past the signed build")
@@ -1318,6 +1545,7 @@ class WiringTests(unittest.TestCase):
                 self.assertEqual(args[args.index("--mode"):args.index("--mode") + 2], ["--mode", "enforce"])
                 self.assertEqual(args[-len(expected):], expected)
 
+    @_fork_case("WiringTests")
     def test_the_gate_marks_the_build_it_holds_in_a_step_the_verdict_job_reads(self):
         gate = self.job("visual-gate-nightly")
         step = gate[gate.index(f"- name: {ModeResolverTests.mode.GATE_MARKER}\n"):]
@@ -1327,6 +1555,7 @@ class WiringTests(unittest.TestCase):
         report = self.job("report-visual-gate-nightly")
         self.assertNotIn("HELD:", report)
 
+    @_fork_case("WiringTests")
     def test_recovery_keeps_visual_verdicts_advisory(self):
         find = self.job("find-nightly-next-recovery")
         self.assertIn("issues: read", find)
@@ -1347,6 +1576,7 @@ class WiringTests(unittest.TestCase):
         self.assertLess(recover.index("./scripts/ci/notarize-nightly-dmg.sh"),
                         recover.index('echo "accepted=true"'))
 
+    @_fork_case("WiringTests")
     def test_every_judged_build_is_recorded(self):
         report = self.job("report-visual-gate-nightly")
         self.assertIn("needs.visual-gate-nightly.outputs.verdict == 'pass'", report)
@@ -1354,6 +1584,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("cmux NEXT visual gate failed ${process.env.SHA}", report)
         self.assertIn("const title = 'nightly-next visual gate';", report)
 
+    @_fork_case("WiringTests")
     def test_the_gate_is_placed_only_on_an_idle_runner_and_judges_every_state(self):
         route = self.job("route-visual-gate-nightly")
         self.assertIn("cmux_next_media_runner.py --same-repo true --idle-now", route)
@@ -1384,6 +1615,7 @@ class WiringTests(unittest.TestCase):
             lines.append(line[10:])
         return "\n".join(lines) + "\n"
 
+    @_fork_case("WiringTests")
     def test_every_exit_code_of_the_gate_records_a_verdict(self):
         # Actions runs `run:` under `bash -e`: a failed gate must still write its verdict, or
         # enforce marks the advisory job when it fails, but never controls publication.
@@ -1411,6 +1643,7 @@ class WiringTests(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                 self.assertEqual(out.read_text().split(), ["verdict=unavailable", "blocks=false"])
 
+    @_fork_case("WiringTests")
     def test_the_gate_uses_the_shared_mode_resolver(self):
         route = self.job("route-visual-gate-nightly")
         self.assertIn("scripts/ci/nightly_next_canary_mode.py resolve --variable NIGHTLY_NEXT_VISUAL_GATE", route)
@@ -1427,12 +1660,16 @@ class WiringTests(unittest.TestCase):
         # Never an owned label in the workflow (tests/test_ci_self_hosted_guard.sh).
         self.assertNotRegex(job, r"runs-on:[^\n]*'glaeda-")
 
+    @_fork_case("WiringTests")
     def test_the_gate_never_waits_on_the_signed_build(self):
         # It runs beside the build: its needs hold no build, sign or verify job.
         job = self.job("visual-gate-nightly")
         needs = job[job.index("needs:"):].splitlines()[0]
         for name in ("build-nightly-app", "build-sign-notarize-nightly", "verify-signed-nightly"):
             self.assertNotIn(name, needs)
+
+
+_FORK_CLASSES.update({"PngTests": PngTests, "StepsTests": StepsTests, "AppearanceTests": AppearanceTests, "ScaleTests": ScaleTests, "SeamTests": SeamTests, "OverlapTests": OverlapTests, "CaptureDirTests": CaptureDirTests, "RobustnessTests": RobustnessTests, "ModeResolverTests": ModeResolverTests, "AwaitGateTests": AwaitGateTests, "CaptureStatesTests": CaptureStatesTests, "IdleRunnerTests": IdleRunnerTests, "StateFileTests": StateFileTests, "WiringTests": WiringTests})
 
 
 if __name__ == "__main__":

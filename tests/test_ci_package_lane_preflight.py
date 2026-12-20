@@ -78,13 +78,36 @@ echo '✔ Test run with 1 test in 1 suite passed after 0.001 seconds.'
 """
 
 
+def _link_or_copy(src: str, dst: str) -> None:
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
 class PackageLanePreflightTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._ci_template_root = Path(tempfile.mkdtemp(prefix='suite-preflight-ci-'))
+        cls._ci_template = cls._ci_template_root / 'ci'
+        shutil.copytree(
+            ROOT / 'scripts/ci',
+            cls._ci_template,
+            ignore=shutil.ignore_patterns('__pycache__', '*.pyc'),
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls._ci_template_root, ignore_errors=True)
+        super().tearDownClass()
+
     def setUp(self):
         self.scratch = Path(tempfile.mkdtemp(prefix='suite-preflight-'))
         self.addCleanup(shutil.rmtree, self.scratch)
         self.repo = self.scratch / 'repo'
         (self.repo / 'scripts').mkdir(parents=True)
-        shutil.copytree(ROOT / 'scripts/ci', self.repo / 'scripts/ci')
+        shutil.copytree(self._ci_template, self.repo / 'scripts/ci', copy_function=_link_or_copy)
         package = self.repo / 'Packages/macOS/Fixture'
         package.mkdir(parents=True)
         (package / 'Package.swift').write_text('// swift-tools-version: 6.0\n')
@@ -134,7 +157,7 @@ class PackageLanePreflightTests(unittest.TestCase):
                 pass
 
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.005}, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

@@ -489,9 +489,10 @@ impl Hub {
     /// Before a prompt for a session with no running agent is recorded (`turns.rs`): its folder
     /// (`folder_ready`), then its harness, found from the folder for a folder harness
     /// (`folder_profiles.rs`). A refusal here lets the caller send it again (handoff start).
-    pub(super) async fn cold_prompt_check(&self, session: &Arc<Session>) -> Result<(), RpcError> {
+    pub(crate) async fn cold_prompt_check(&self, session: &Arc<Session>) -> Result<(), RpcError> {
         self.folder_ready(session).await?;
         let m = session.meta();
+        self.refresh_waking_model(&m).await;
         let cfg = self.config.read().await;
         super::resolve::session_profile_checked(&cfg, &m.harness, &m.cwd, m.remote_origin)?;
         Ok(())

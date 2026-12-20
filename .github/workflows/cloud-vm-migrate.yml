@@ -42,6 +42,13 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.target == 'production' && 'refs/heads/main' || github.sha }}
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &cloud-vm-migrate-sparse |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /web/
       - name: Pin migration source
         id: source
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -86,6 +93,9 @@ jobs:
         timeout-minutes: 20
         with:
           ref: ${{ needs.preflight.outputs.source_sha }}
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cloud-vm-migrate-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -140,6 +150,9 @@ jobs:
         timeout-minutes: 20
         with:
           ref: ${{ needs.preflight.outputs.source_sha }}
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *cloud-vm-migrate-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:

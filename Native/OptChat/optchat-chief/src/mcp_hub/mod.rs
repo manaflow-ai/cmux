@@ -440,9 +440,14 @@ impl McpHub {
     /// Writes this Chief's subscriptions and tasks, and each shared server
     /// record this hub changed since it last read or wrote it.
     fn save(&self) {
-        let state = self.state().clone();
-        let _ = self.inner.dir.save_own(&state);
+        // Order snapshot acquisition with the writes (state then written, as
+        // reload_shared does). Otherwise a slow save of an older snapshot can
+        // overwrite a newer tool list saved by a parallel connection.
+        let state_guard = self.state();
         let mut written = self.inner.written.lock().unwrap();
+        let state = state_guard.clone();
+        drop(state_guard);
+        let _ = self.inner.dir.save_own(&state);
         for server in &state.servers {
             let Ok(bytes) = serde_json::to_vec_pretty(server) else {
                 continue;
@@ -2970,6 +2975,42 @@ mod tests {
             Arc::new(|_| {}),
         );
         (tmp, hub)
+    }
+
+    #[test]
+    fn concurrent_saves_keep_all_discovered_tools() {
+        let (_tmp, hub) = hub();
+        let names: Vec<String> = (0..8).map(|n| format!("server_{n}")).collect();
+        hub.state().servers.extend(names.iter().map(|name| Server {
+            name: name.clone(),
+            state: "added".into(),
+            ..Server::default()
+        }));
+        hub.save();
+
+        let start = std::sync::Barrier::new(names.len());
+        std::thread::scope(|scope| {
+            for name in &names {
+                let (hub, start) = (&hub, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    {
+                        let mut state = hub.state();
+                        let server = state.server_mut(name).unwrap();
+                        server.state = "connected".into();
+                        server.tools = vec![json!({"name": "echo"})];
+                    }
+                    hub.save();
+                });
+            }
+        });
+
+        let disk = hub.inner.dir.load_servers();
+        for name in &names {
+            let server = disk.get(name).unwrap();
+            assert_eq!(server.state, "connected", "{name}");
+            assert_eq!(server.tools, vec![json!({"name": "echo"})], "{name}");
+        }
     }
 
     #[test]

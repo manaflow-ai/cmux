@@ -10,7 +10,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
+import { lineNumberAt, parseOxc, stringLikeText, walkOxc, type OxcNode } from "./oxcAst";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -67,21 +67,92 @@ export interface RawSelector {
   owner: OwnedSelector;
 }
 
-export function rawSelectors(file: string, text: string, owned: Map<string, OwnedSelector>): RawSelector[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const found: RawSelector[] = [];
-  const visit = (node: ts.Node) => {
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-      const owner = owned.get(normalizeSelector(node.text));
-      if (owner) {
-        const start = node.getStart(source);
-        found.push({ file, line: source.getLineAndCharacterOfPosition(start).line + 1, start, end: node.end, owner });
+const ASCII_CHAR_ESCAPE =
+  /\\(?:u(?:00[0-7][0-9a-fA-F]|\{0*[0-7]?[0-9a-fA-F]\})|x[0-7][0-9a-fA-F]|0?[1-7][0-7]|1[0-7][0-7]|\r?\n)/;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Sound raw-source pattern for a normalized selector `key`: matches every raw JS/TS string or
+ * template body (without character/line-continuation escapes) that `normalizeSelector()` can turn
+ * into `key`. Accounts for optional/escaped quotes in `[k="v"]` (`[k=v]`, `[k='v']`, `[k=\"v\"]`),
+ * flexible spacing around combinators (`>`, `+`, `~`), and collapsed whitespace. Strictly linear
+ * (no nested quantifiers).
+ */
+function selectorRawPattern(key: string): string {
+  let out = "";
+  let i = 0;
+  while (i < key.length) {
+    // Normalized combinator: " > ", " + ", " ~ " -> \s*[>+~]\s*
+    if (
+      key[i] === " " &&
+      i + 2 < key.length &&
+      (key[i + 1] === ">" || key[i + 1] === "+" || key[i + 1] === "~") &&
+      key[i + 2] === " "
+    ) {
+      out += `(?:\\s|\\\\[tnrfv])*${escapeRegex(key[i + 1]!)}(?:\\s|\\\\[tnrfv])*`;
+      i += 3;
+      continue;
+    }
+    // Normalized attribute selector: [name="value"] -> \[name=\\?["']?<value>\\?["']?\]
+    if (key[i] === "[") {
+      const attrMatch = /^\[([\w-]+)="([^\]"]*)"\]/.exec(key.slice(i));
+      if (attrMatch) {
+        const attrName = escapeRegex(attrMatch[1]!);
+        const attrValue = selectorRawPattern(attrMatch[2]!);
+        out += `\\[${attrName}=\\\\?["']?${attrValue}\\\\?["']?\\]`;
+        i += attrMatch[0].length;
+        continue;
       }
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
+    if (key[i] === " ") {
+      out += "(?:\\s|\\\\[tnrfv])+";
+      i += 1;
+      continue;
+    }
+    out += escapeRegex(key[i]!);
+    i += 1;
+  }
+  return out;
+}
+
+function buildSelectorHint(owned: Map<string, OwnedSelector>): RegExp | null {
+  if (owned.size === 0) return null;
+  const patterns: string[] = [];
+  for (const key of owned.keys()) {
+    if (!key) return null;
+    patterns.push(selectorRawPattern(key));
+  }
+  return new RegExp(`(?:${patterns.join("|")})|${ASCII_CHAR_ESCAPE.source}`);
+}
+
+function rawSelectorsWithHint(
+  file: string,
+  text: string,
+  owned: Map<string, OwnedSelector>,
+  hint: RegExp | null,
+): RawSelector[] {
+  if (owned.size === 0) return [];
+  if (hint !== null && !hint.test(text)) return [];
+  const source = parseOxc(file, text, "tsx");
+  const found: RawSelector[] = [];
+  walkOxc(source.program as unknown as OxcNode, (node) => {
+    const literal = stringLikeText(node);
+    if (literal !== undefined) {
+      const owner = owned.get(normalizeSelector(literal));
+      if (owner) {
+        const start = node.start;
+        found.push({ file, line: lineNumberAt(source, start), start, end: node.end, owner });
+      }
+    }
+  });
   return found;
+}
+
+export function rawSelectors(file: string, text: string, owned: Map<string, OwnedSelector>): RawSelector[] {
+  return rawSelectorsWithHint(file, text, owned, buildSelectorHint(owned));
 }
 
 export function importPath(fromFile: string, module: string): string {
@@ -91,7 +162,8 @@ export function importPath(fromFile: string, module: string): string {
 
 if (import.meta.main) {
   const owned = await ownedSelectors();
-  const found = checkedFiles().flatMap((file) => rawSelectors(file, readFileSync(file, "utf8"), owned));
+  const hint = buildSelectorHint(owned);
+  const found = checkedFiles().flatMap((file) => rawSelectorsWithHint(file, readFileSync(file, "utf8"), owned, hint));
   for (const raw of found) {
     console.error(
       `${relative(ROOT, raw.file)}:${raw.line}: ${JSON.stringify(raw.owner.value)} is ${raw.owner.name}; ` +

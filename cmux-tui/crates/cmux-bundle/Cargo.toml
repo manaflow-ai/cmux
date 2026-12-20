@@ -10,13 +10,29 @@ description = "Data bundles (RFD 0142 R7, ultra-connectivity A4/P11): BLAKE3-key
 [lints]
 workspace = true
 
+[features]
+# Default enables XChaCha20-Poly1305 + zstd chunk sealing and the sync exchange (`seal`).
+# Callers that only need content-defined chunking, pair keys, manifest wire codecs, or
+# ciphertext chunk stores (`cdc`, `key`, `manifest`, `store`) can opt out of `seal` to
+# avoid compiling `zstd-sys` (C), `zstd`, and `chacha20poly1305`.
+default = ["seal"]
+seal = ["dep:chacha20poly1305", "dep:zstd"]
+
 [dependencies]
 blake3 = "1"
-chacha20poly1305 = "0.10"
-zstd.workspace = true
+chacha20poly1305 = { version = "0.10", optional = true }
+zstd = { workspace = true, optional = true }
 
 [dev-dependencies]
 zstd = { workspace = true, features = ["zdict_builder"] }
 flate2.workspace = true
 cmux-fault = { path = "../cmux-fault" }
 tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "rt-multi-thread", "macros"] }
+
+[[example]]
+name = "lte_bench"
+required-features = ["seal"]
+
+[[example]]
+name = "msg_compress"
+required-features = ["seal"]

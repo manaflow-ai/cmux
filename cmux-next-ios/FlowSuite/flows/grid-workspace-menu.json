@@ -1,6 +1,6 @@
 {
   "id": "grid-workspace-menu",
-  "title": "The tab grid's More has the workspace's own actions under Close All Tabs: under the workspace's name, Rename…, Pin, Move to Group… and Duplicate (short titles, read in full by VoiceOver), and Close Workspace last, each only where the workspace's row offers it; Rename asks over the grid, and Close asks first, then leaves for Workspaces",
+  "title": "The tab grid's More has the workspace's own actions under its name: Rename…, Pin, Move to Group… and Duplicate (short titles, read in full by VoiceOver), each only where the workspace's row offers it, and Close Workspace last; Rename asks over the grid, and Close asks first, then leaves for Workspaces",
   "source": [
     "aziz:2026-12-15-grid-workspace-menu"
   ],

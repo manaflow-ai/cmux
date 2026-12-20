@@ -1,0 +1,125 @@
+{
+  "schema": "cmux.ui-proof-suite.v1",
+  "name": "thread-minimap-rail",
+  "title": "Thread Minimap Scroll Rail & Preview Cards",
+  "why": "Verifies the agent-pane thread minimap scroll rail, hover preview cards, filter popover, and 120 Hz scroll-synced tick layout without clipping, overlap, or forced synchronous layouts.",
+  "backend": "warm-web-daemon",
+  "capture": {
+    "fps": 120,
+    "format": "mp4",
+    "filmstrip": true,
+    "before_after": true,
+    "max_duration_s": 10
+  },
+  "budgets": {
+    "p95_frame_ms": 8.33,
+    "p99_frame_ms": 11.5,
+    "max_dropped_frames": 3,
+    "max_dropped_pct": 2.0
+  },
+  "triggers": {
+    "paths": [
+      "webviews/src/agent-session/acpmux/threadMinimap/**"
+    ],
+    "symbols": [
+      "ThreadMinimap",
+      "PreviewCard",
+      "RailShowControl",
+      "hoverWave",
+      "listOrigin",
+      "threadMinimap"
+    ],
+    "intent_keywords": [
+      "thread minimap",
+      "scroll rail",
+      "minimap rail",
+      "minimap preview",
+      "minimap filter"
+    ],
+    "routes": [
+      "agent-chat"
+    ]
+  },
+  "fixture": {
+    "id": "thread-minimap-rail-long",
+    "description": "Deterministic long-thread conversation with thread minimap scroll rail, hover preview cards, and filter menu.",
+    "seed": 12010,
+    "gallery_entry": "agent-pane.thread-minimap",
+    "host_world": {
+      "workspaces": 1,
+      "sessions": 4,
+      "transcript_turns": 120,
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    }
+  },
+  "web_shots": [
+    {
+      "name": "minimap-card-markdown",
+      "label": "Thread minimap with markdown preview card",
+      "gallery": "agent-pane.thread-minimap/card-markdown",
+      "themes": [
+        "dark",
+        "light"
+      ],
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "telemetry": true,
+      "telemetry_frames": 24
+    },
+    {
+      "name": "minimap-card-opened",
+      "label": "Thread minimap expanded preview card",
+      "gallery": "agent-pane.thread-minimap-card/opened",
+      "theme": "dark",
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    },
+    {
+      "name": "minimap-filter-menu",
+      "label": "Thread minimap filter popover menu",
+      "gallery": "agent-pane.thread-minimap-filter/menu",
+      "theme": "dark",
+      "viewport": {
+        "width": 1024,
+        "height": 720
+      },
+      "telemetry": true
+    }
+  ],
+  "steps": [
+    {
+      "name": "Open seeded thread with minimap rail",
+      "action": "ui.goto",
+      "args": {
+        "route": "agent-chat"
+      },
+      "wait_ms": 350
+    },
+    {
+      "name": "Capture thread minimap rail and preview card",
+      "shot": "minimap-card-markdown",
+      "keyframe": true
+    },
+    {
+      "name": "Capture thread minimap filter popover",
+      "shot": "minimap-filter-menu",
+      "keyframe": true
+    }
+  ],
+  "assertions": [
+    "zero_forced_sync_layout",
+    "zero_element_overlap",
+    "zero_clipped_text",
+    "frame_budget_within_target"
+  ],
+  "cleanup": []
+}

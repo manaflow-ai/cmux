@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-18",
+  "row": "app_lines",
+  "allow": 10,
+  "why": "Incognito policy enforcement must guard the existing RoomHandlers action boundary because space.newIncognito directly creates an incognito space and bypasses the browser window action.",
+  "author": "Codex",
+  "owner": "cmux-next browser policy maintainers",
+  "receipt": "Review (test_strategy): SHIP at 5fc727218c9732ff7c0cdea67cbdaff704c19d00",
+  "expiry": "2027-03-18"
+}

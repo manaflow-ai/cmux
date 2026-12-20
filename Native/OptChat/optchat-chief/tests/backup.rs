@@ -7,7 +7,40 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use optchat_chief::backup::{Backup, BackupConfig, Outcome, find_secret};
+use optchat_chief::paths::Paths;
 use optchat_chief::persist::snapshot;
+
+#[test]
+fn isolated_app_chats_stay_local_without_a_backup_choice() {
+    let root = tempfile::tempdir().unwrap();
+    let chief = root.path().join(".cmux/chief");
+    for (name, local_only) in [
+        ("isolated/sample-app", true),
+        ("isolated/sample-app/c/abcd1234", true),
+        ("isolated/untagged", true),
+        ("tags/dev", true),
+        ("tags/dev/c/abcd1234", true),
+        ("com.cmuxterm.app.debug.dev", true),
+        ("com.cmuxterm.app.debug.dev/c/abcd1234", true),
+        ("com.cmuxterm.app.nightly", false),
+        ("com.cmuxterm.app.nightly/c/abcd1234", false),
+        ("account", false),
+        ("account/c/abcd1234", false),
+    ] {
+        let paths = Paths::new(&chief.join(name));
+        let config = BackupConfig::for_home(&paths, "example");
+        assert_eq!(config.tagged, local_only, "{name}");
+        assert_eq!(config.status, paths.root.join("backup.json"));
+        if local_only {
+            let mut backup = Backup::new(BackupConfig {
+                remote: None,
+                url: None,
+                ..config
+            });
+            assert_eq!(backup.run(&paths.chat), Outcome::Off, "{name}");
+        }
+    }
+}
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")

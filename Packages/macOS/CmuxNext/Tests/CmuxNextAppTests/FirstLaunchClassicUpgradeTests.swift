@@ -1,11 +1,11 @@
 import CmuxNextCompat
+import CmuxNextControl
 @testable import CmuxNextApp
 @testable import CmuxNextOnboarding
 import Foundation
 import Testing
 
-/// An update from classic cmux (classic's save on this Mac) never opens cmux 2.0's walk, even with `--onboarding`; it
-/// is remembered as a classic upgrade whose own restore goes unasked once. New people still see the walk.
+/// Restoring a Classic session and showing its welcome can occur on separate launches.
 @MainActor @Suite(.serialized)
 struct FirstLaunchClassicUpgradeTests {
     private func withTempDefaults(_ label: String, _ body: (UserDefaults) async throws -> Void) async throws {
@@ -42,12 +42,20 @@ struct FirstLaunchClassicUpgradeTests {
         #expect(!FirstLaunchOnboarding.classicSessionExists(in: debugOnly))
         #expect(!FirstLaunchOnboarding.classicSessionExists(in: none))
         #expect(!FirstLaunchOnboarding.classicSessionExists(in: classic.appending(path: "missing")))
-        // A classic user never gets the walk, not even with --onboarding.
-        #expect(!FirstLaunchOnboarding.opensAtLaunch(.init(finished: false, shipping: true, steps: .standard, classicUser: true)))
-        #expect(!FirstLaunchOnboarding.opensAtLaunch(.init(finished: false, shipping: true, steps: .firstRun, classicUser: true)))
     }
 
-    @Test func classicUpdateSkipsTheWalkAndNewPeopleSeeIt() async throws {
+    @Test func classicGetsTheWelcomeInsteadOfTheWalk() async throws {
+        for steps in [OnboardingWindowPresenter.LaunchSteps.standard, .firstRun] {
+            try await withTempDefaults("welcome") { defaults in
+                let store = FirstLaunchOnboarding(defaults: defaults)
+                store.recordClassicUpgrade()
+                let build = LaunchIdentity(bundleID: "com.cmuxterm.app", tag: nil, socketPath: "/tmp/test.sock").build
+                #expect(FirstLaunchOnboarding.resolveAtLaunch(build: build, steps: steps, hasExistingInstall: true, defaults: defaults) == .classicWelcome)
+            }
+        }
+    }
+
+    @Test func classicUpdateWelcomesOnceAndFreshInstallOpensSetup() async throws {
         let classic = try classicSessionsFolder(["session-com.cmuxterm.app.nightly.json"])
         let empty = try classicSessionsFolder([])
         defer { [classic, empty].forEach { try? FileManager.default.removeItem(at: $0) } }
@@ -55,14 +63,17 @@ struct FirstLaunchClassicUpgradeTests {
         try await withTempDefaults("classic-upgrade") { defaults in
             var update = AppEnvironment.current([:], arguments: ["cmux"], launch: nightlyLaunch)
             update.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false, classicSessions: classic)
-            #expect(!update.immersiveOnboarding, "an update from classic goes straight to the restored work")
+            #expect(!update.immersiveOnboarding && !update.offersWorkStyle)
+            #expect(update.showsClassicWelcome && update.setupModalOnboarding)
+            FirstLaunchOnboarding(defaults: defaults).recordClassicWelcomeShown()
             #expect(update.classicUpgrade)
             #expect(FirstLaunchOnboarding(defaults: defaults).isFinished)
 
             // The next launch remembers it, even once classic's session is gone.
             var later = AppEnvironment.current([:], arguments: ["cmux"], launch: nightlyLaunch)
             later.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false, classicSessions: empty)
-            #expect(!later.immersiveOnboarding)
+            #expect(!later.immersiveOnboarding && !later.showsClassicWelcome)
+            #expect(!later.setupModalOnboarding && !later.offersWorkStyle)
             #expect(later.classicUpgrade)
 
             // Only the upgrade's own restore goes unasked: after it ran, later classic saves are asked about.
@@ -75,7 +86,7 @@ struct FirstLaunchClassicUpgradeTests {
         try await withTempDefaults("new-person") { defaults in
             var fresh = AppEnvironment.current([:], arguments: ["cmux"], launch: nightlyLaunch)
             fresh.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false, classicSessions: empty)
-            #expect(fresh.immersiveOnboarding, "a new person sees the immersive onboarding")
+            #expect(fresh.setupModalOnboarding && !fresh.showsClassicWelcome && !fresh.immersiveOnboarding)
             #expect(!fresh.classicUpgrade)
         }
         try await withTempDefaults("walked-before") { defaults in
@@ -84,6 +95,56 @@ struct FirstLaunchClassicUpgradeTests {
             var walked = AppEnvironment.current([:], arguments: ["cmux"], launch: nightlyLaunch)
             walked.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false, classicSessions: classic)
             #expect(!walked.classicUpgrade)
+        }
+    }
+
+    @Test func backgroundRestoreDoesNotConsumeWelcomeOrRepeatIt() async throws {
+        let classic = try classicSessionsFolder(["session-com.cmuxterm.app-previous.json"])
+        defer { try? FileManager.default.removeItem(at: classic) }
+        let launch = LaunchIdentity(bundleID: "com.cmuxterm.app", tag: nil, socketPath: "/tmp/upgrade.sock")
+        try await withTempDefaults("background-classic") { defaults in
+            let store = FirstLaunchOnboarding(defaults: defaults)
+            var background = AppEnvironment.current(["CMUX_NEXT_NO_ACTIVATE": "1"], arguments: ["cmux"], launch: launch)
+            background.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false, classicSessions: classic)
+            #expect(background.classicUpgrade && !background.setupModalOnboarding)
+            #expect(store.classicWelcomePending && store.classicRestorePending)
+            store.recordClassicRestored()
+            #expect(!store.classicRestorePending && store.classicWelcomePending)
+            #expect(FirstLaunchOnboarding.resolveAtLaunch(build: launch.build, steps: .standard,
+                hasExistingInstall: true, relaunchBehind: true, defaults: defaults) == .classicWelcome)
+            #expect(store.classicWelcomePending)
+
+            var foreground = AppEnvironment.current([:], arguments: ["cmux"], launch: launch)
+            foreground.openFirstLaunchOnboarding(screenReader: false, hasExistingInstall: true, defaults: defaults, isDebugBuild: false)
+            #expect(foreground.showsClassicWelcome && foreground.setupModalOnboarding)
+            #expect(!foreground.offersWorkStyle && !foreground.immersiveOnboarding)
+            store.recordClassicWelcomeShown()
+            #expect(!store.classicWelcomePending && !store.isSetupModalFinished)
+            store.recordClassicUpgrade()
+            #expect(!store.classicWelcomePending)
+            #expect(FirstLaunchOnboarding.resolveAtLaunch(build: launch.build, steps: .standard, hasExistingInstall: true, defaults: defaults) == .none)
+        }
+    }
+
+    @Test func earlierV2UpgradeGetsTheSidebarOfferWithoutReplayingTheWelcome() async throws {
+        try await withTempDefaults("already-on-v2") { defaults in
+            // The first v2 launch predates the welcome.
+            defaults.set(true, forKey: FirstLaunchOnboarding.classicUpgradeKey)
+            defaults.set(true, forKey: FirstLaunchOnboarding.finishedKey)
+            let store = FirstLaunchOnboarding(defaults: defaults)
+            let launch = LaunchIdentity(bundleID: "com.cmuxterm.app", tag: nil, socketPath: "/tmp/test.sock")
+            @MainActor func action(background: Bool = false) -> FirstLaunchOnboarding.LaunchAction {
+                FirstLaunchOnboarding.resolveAtLaunch(build: launch.build, steps: .standard,
+                    hasExistingInstall: store.hasPriorInstall(hasVersionRecord: true), noActivate: background, defaults: defaults)
+            }
+
+            #expect(action() == .none, "wait for the original restore to finish")
+            store.recordClassicRestored()
+            #expect(action(background: true) == .none)
+            #expect(action() == .sidebarNotice)
+            #expect(!store.classicWelcomePending && !store.classicRestorePending)
+            store.markSetupModalFinished()
+            #expect(action() == .none)
         }
     }
 

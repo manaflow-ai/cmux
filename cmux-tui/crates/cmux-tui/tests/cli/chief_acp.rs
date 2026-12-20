@@ -190,6 +190,52 @@ fn chief_acp_refuses_an_empty_prompt_and_a_cancel_ends_the_wait() {
 }
 
 #[test]
+fn chief_acp_keeps_sender_and_thread_per_prompt_across_cancels() {
+    let server = HeadlessServer::start("chief-acp-origin");
+    let mut home = Conn::open(&server.socket);
+    let _conversation = chief_conversation(&mut home);
+    home.request("subscribe", json!({}));
+    let mut agent = Agent::start(&server);
+    agent.call("initialize", json!({"protocolVersion": 1}));
+    let (created, _) = agent.call("session/new", json!({"cwd": "/tmp", "mcpServers": []}));
+    let session = created["result"]["sessionId"].as_str().unwrap().to_owned();
+    let legacy = "[inbox] New messages from other agents in 1 thread.\n- 1 new in Notes from Basil: done (thread topic:notes)";
+    for (text, sender, key, label) in [
+        (
+            "report",
+            json!({"name":"Basil","class":"question","threadId":"pr:7","verified":true}),
+            "agent~unverified~question~pr:7~",
+            "[from Basil (",
+        ),
+        (
+            "reply",
+            json!({"name":"Basil","sessionName":"Basil","sessionId":"s","class":"result","threadId":"pr:8","verified":true}),
+            "agent~Basil~result~pr:8~",
+            "[from Basil] reply",
+        ),
+        (legacy, Value::Null, "agent~acpmux~result~~", "[from acpmux] "),
+        ("[inbox] my own words", Value::Null, "cli-", "[inbox] my own words"),
+    ] {
+        let mut params = json!({"sessionId": session, "prompt":[{"type":"text","text":text}]});
+        if !sender.is_null() {
+            params["_meta"] = json!({"acpmux":{"sender":sender}});
+        }
+        let id = agent.send("session/prompt", params);
+        let row = home.person_message();
+        assert!(row["client_msg_id"].as_str().is_some_and(|v| v.starts_with(key)), "{row}");
+        assert!(text_of(&row).starts_with(label), "{row}");
+        writeln!(
+            agent.stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}})
+        )
+        .unwrap();
+        let (cancelled, _) = agent.answer(id);
+        assert_eq!(cancelled["result"]["stopReason"], "cancelled", "{cancelled}");
+    }
+}
+
+#[test]
 fn chief_acp_answers_a_model_probe_without_opening_the_chief() {
     // acpmux probes every ACP harness at its start (spawn, initialize, session/new, kill):
     // that must never start or wake a Chief, so session/new opens nothing, even where no

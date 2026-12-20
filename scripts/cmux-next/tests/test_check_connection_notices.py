@@ -16,7 +16,6 @@ import contextlib
 import importlib.util
 import io
 import json
-import os
 import re
 import subprocess
 import sys
@@ -1259,6 +1258,39 @@ class InputBlockedWhileConnecting(unittest.TestCase):
         out = io.StringIO()
         self.assertEqual(ccn.report_input_blocks(tree.root, as_json=True, out=out), 0)
         self.assertEqual(json.loads(out.getvalue())["findings"][0]["unit"], "Page")
+
+
+class KeyTrieRegexTest(unittest.TestCase):
+    def test_two_char_and_single_char_suffix_pairs_match_exact_keys_only(self):
+        keys = {
+            "liveLine.retrying",
+            "liveLine.retryingIn",
+            "state.retry",
+            "state.retry2",
+            "state.retry-",
+            "state.retry.",
+            "net.off",
+            "net.offline",
+        }
+        key_re, other = ccn._compile_key_regex(keys)
+        self.assertEqual(other, ())
+        self.assertIsNotNone(key_re)
+        assert key_re is not None
+        for key in keys:
+            self.assertIsNotNone(key_re.fullmatch(key), f"missed key {key!r}")
+        for bogus in ("liveLine.retryingI", "liveLine.retryingInx", "net.offl", "state.retr"):
+            self.assertIsNone(key_re.fullmatch(bogus), f"falsely matched {bogus!r}")
+        self.assertEqual(ccn._match_line_indices('let a = "liveLine.retrying"\nlet b = "liveLine.retryingI"\n', key_re), {0})
+
+    def test_every_real_repo_connection_key_matches_compiled_trie_regex(self):
+        tree = ccn.Tree(ccn.ROOT)
+        keys = ccn.connection_keys(tree, tree.files())
+        key_re, other = ccn._compile_key_regex(keys)
+        self.assertEqual(other, ())
+        self.assertIsNotNone(key_re)
+        assert key_re is not None
+        missed = [k for k in sorted(keys) if key_re.fullmatch(k) is None]
+        self.assertEqual(missed, [], f"trie regex missed real repo keys: {missed}")
 
 
 if __name__ == "__main__":
