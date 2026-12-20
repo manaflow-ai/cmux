@@ -1,0 +1,50 @@
+import CmuxMetalTranscriptCore
+
+/// What the Mac mapping (the app's `AgentPaneMetalRecords`) tells the presenter through an item's title, since a
+/// header block is laid out from its item alone:
+///
+/// - a title ending in `open` is a row the reader opened (its output, diff or folded work shows);
+/// - `hidden` is a row inside a closed fold: it lays out empty and keeps its place, so opening the fold is a replace
+///   of each row;
+/// - a title starting with `card` is one of the pane's cards (an error card, a turn's action row): its fields follow,
+///   `field`-separated.
+///
+/// Icons are the cmux icon pack's, as the pane draws them (`conversation/icons.tsx`), not SF Symbols: the host
+/// registers each pack drawing under `icon(name)` (``packIcons``).
+public enum MacAgentPaneMarks {
+    public static var open: String { "\u{1D}" }
+    public static var hidden: String { "\u{1E}" }
+    public static var card: String { "\u{1C}" }
+    public static var field: String { "\u{1F}" }
+
+    /// The pack icons the presenter draws.
+    public static var packIcons: [String] {
+        ["code", "action.copy", "text.wrap", "disclosure.collapsed", "disclosure.expanded", "disclosure.folded",
+         "action.edit", "tool.shell", "tool.read", "tool.group", "diff.file", "action.undo", "action.retry",
+         "agent.fork", "action.close", "status.failure", "media.audio", "action.more"]
+    }
+
+    /// The atlas name of pack icon `name`.
+    public static func icon(_ name: String) -> String { "cmux-icon:" + name }
+
+    static func isOpen(_ item: TranscriptItem) -> Bool { item.title.hasSuffix(open) }
+    static func isHidden(_ item: TranscriptItem) -> Bool { item.title == hidden }
+    static func isCard(_ item: TranscriptItem) -> Bool { item.title.hasPrefix(card) }
+    static func isFold(_ item: TranscriptItem) -> Bool {
+        let title = self.title(item)
+        return title.hasPrefix("Worked for ") || title.hasPrefix("Failed after ") || title.hasPrefix("Stopped after ")
+    }
+
+    /// Whether a title carries the open mark, and the title without it.
+    public static func isOpenTitle(_ title: String) -> Bool { title.hasSuffix(open) }
+    public static func plainTitle(_ title: String) -> String { isOpenTitle(title) ? String(title.dropLast()) : title }
+
+    /// The title as drawn: without the marks.
+    static func title(_ item: TranscriptItem) -> String { title(item.title) }
+    static func title(_ title: String) -> String { title.hasSuffix(open) ? String(title.dropLast()) : title }
+
+    /// A card's fields: its kind first.
+    static func fields(_ item: TranscriptItem) -> [String] {
+        plainTitle(item.title).dropFirst().split(separator: Character(field), omittingEmptySubsequences: false).map(String.init)
+    }
+}

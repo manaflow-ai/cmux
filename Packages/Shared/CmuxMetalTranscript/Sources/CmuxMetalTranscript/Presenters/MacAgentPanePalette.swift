@@ -7,20 +7,21 @@ enum MacColor: UInt8, CaseIterable {
     case text = 64, muted, activity, inlineCodeBackground, card, cardRing, codeText, codeActions, bubble, link
     case rule, strongRule, tableRule, diffAddLine, diffDeleteLine, diffAddText, diffDeleteText, diffAddCount, diffDeleteCount
     case failure, comment, string, constant, keyword, function, type, tag, imageOutline
-    case editCard, editCardRing, editBox, editAdd, editDelete
+    case editCard, editCardRing, editBox, editAdd, editDelete, controlHover, controlPressed
+    /// An error card's buttons: the primary's fill, its hover, its ink; the others' 1 px line.
+    case actionFill, actionFillHover, actionInk, controlLine
+    /// The selection fill fit to the surfaces under its ends (MacAgentPaneSelection), by surface set: bit 0 the page,
+    /// bit 1 a prompt bubble, bit 2 a card. The page alone is `ColorRole.selection`.
+    case selection2, selection3, selection4, selection5, selection6, selection7
 
     var index: ColorIndex { rawValue }
 }
 
 enum MacAgentPanePalette {
-    static func palette(dark: Bool) -> TranscriptPalette {
+    static func palette(dark: Bool, selection base: RGBA) -> TranscriptPalette {
         let page = dark ? RGBA(hex: 0x1E1E1E) : RGBA(hex: 0xFEFFFF)
-        var colors = [RGBA](repeating: RGBA(1, 0, 1), count: Int(MacColor.editDelete.rawValue) + 1)
+        var colors = [RGBA](repeating: RGBA(1, 0, 1), count: (MacColor.allCases.map { Int($0.rawValue) }.max() ?? 255) + 1)
         colors[Int(ColorRole.background.rawValue)] = page
-        // The pane's `::selection` (desktop.css: the theme's selection colour) as it lands on the page, measured off a
-        // React selection in a snapshot: opaque, under the glyphs, the text keeping its colour. Same when the window
-        // is inactive (no `:window-inactive` rule; the measured window was not key).
-        colors[Int(ColorRole.selection.rawValue)] = dark ? RGBA(hex: 0x3E6289) : RGBA(hex: 0xACD9FF)
         colors[Int(ColorRole.scrollIndicator.rawValue)] = dark ? RGBA(1, 1, 1, 0.38) : RGBA(0, 0, 0, 0.38)
         colors[Int(ColorRole.imageFill.rawValue)] = dark ? RGBA(hex: 0x272727) : RGBA(hex: 0xF4F5F5)
         let table: [MacColor: UInt32] = dark ? [
@@ -31,6 +32,8 @@ enum MacAgentPanePalette {
             .failure: 0xFF5F56, .comment: 0x979797, .string: 0x33A945, .constant: 0xCDAC08, .keyword: 0xB882D3,
             .function: 0x5799DC, .type: 0x479EC2, .tag: 0xDD7B75, .imageOutline: 0x3A3A3A,
             .editCard: 0x2A2A2A, .editCardRing: 0x434243, .editBox: 0x3F3F3F, .editAdd: 0x47B258, .editDelete: 0xE08882,
+            .controlHover: 0x2F2F2F, .controlPressed: 0x3A3A3A,
+            .actionFill: 0xFFFFFF, .actionFillHover: 0xFFFFFF, .actionInk: 0x1E1E1E, .controlLine: 0x424242,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
             .cardRing: 0xE5E6E6, .codeText: 0x191A1A, .codeActions: 0x383838, .bubble: 0xDADBDB, .link: 0x0A66D7,
@@ -39,20 +42,38 @@ enum MacAgentPanePalette {
             .failure: 0xD13930, .comment: 0x464646, .string: 0x1E832E, .constant: 0x877205, .keyword: 0x9647BF,
             .function: 0x0869CB, .type: 0x377B97, .tag: 0xCC372E, .imageOutline: 0xE0E1E1,
             .editCard: 0xF5F6F6, .editCardRing: 0xDFE0E0, .editBox: 0xE4E5E5, .editAdd: 0x1B752A, .editDelete: 0xB83129,
+            .controlHover: 0xEFF0F0, .controlPressed: 0xE0E1E1,
+            .actionFill: 0x000000, .actionFillHover: 0x000000, .actionInk: 0xFFFFFF, .controlLine: 0xD5D6D6,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
+        // The pane's `::selection`: the theme's colour fit to what the selection's ends sit on (MacAgentPaneSelection).
+        let surfaces: [MacAgentPaneSelection.RGB] = [table[.bubble], table[.card]].map { MacAgentPaneSelection.rgb($0 ?? 0) }
+        let pageRGB = MacAgentPaneSelection.RGB(r: Double(page.r), g: Double(page.g), b: Double(page.b))
+        let ink = MacAgentPaneSelection.rgb(table[.text] ?? 0)
+        let baseRGB = MacAgentPaneSelection.RGB(r: Double(base.r), g: Double(base.g), b: Double(base.b))
+        for set in 1...7 {
+            let under = [pageRGB, surfaces[0], surfaces[1]].enumerated().filter { set & (1 << $0.offset) != 0 }.map(\.element)
+            let fill = MacAgentPaneSelection.rgba(MacAgentPaneSelection.fit(base: baseRGB, alpha: Double(base.a),
+                                                                            surfaces: under, ink: ink))
+            colors[Int(selectionIndex(set))] = fill
+        }
         return TranscriptPalette(colors: colors, background: page)
     }
 
-    /// The shared highlighter's token roles in the pane's Shiki theme (`src/syntax-theme.ts`: ANSI slots).
-    static func syntax(_ role: ColorRole) -> MacColor {
+    /// The palette entry of the selection fill over surface set `set` (bit 0 page, 1 bubble, 2 card).
+    static func selectionIndex(_ set: Int) -> ColorIndex {
+        set <= 1 ? ColorRole.selection.rawValue : MacColor.selection2.rawValue + UInt8(set - 2)
+    }
+
+    /// The pane's Shiki roles (`src/syntax-theme.ts`: ANSI slots 8, 2, 3, 5, 4, 6) as palette colours.
+    static func syntax(_ role: MacAgentPaneSyntax.Role) -> MacColor {
         switch role {
-        case .keyword: return .keyword
-        case .string: return .string
         case .comment: return .comment
-        case .number: return .constant
+        case .string: return .string
+        case .constant: return .constant
+        case .keyword: return .keyword
+        case .function: return .function
         case .type: return .type
-        default: return .codeText
         }
     }
 }

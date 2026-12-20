@@ -2,6 +2,8 @@ import AppKit
 #if DEBUG || CMUX_BENCH_HOOKS
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
+import CmuxNextDesign
+import CmuxNextIcons
 import CmuxNextWakeups
 import ObjectiveC
 
@@ -18,16 +20,41 @@ final class AgentPaneMetalSide {
     let view: MetalTranscriptNSView
     /// This pane's switch: its view shows and its feed reads frames while it is on.
     private(set) var on = MetalTranscriptDebug.isEnabled
-    private var feed: AgentPaneMetalFeed?
+    private(set) var feed: AgentPaneMetalFeed?
     /// The newest seq the view has drawn (an injected record goes after it).
     private var newestSeq = 0
 
     private init?() {
-        guard let view = MetalTranscriptNSView(presenter: MacAgentPanePresenter()) else { return nil }
+        Self.registerIcons()
+        guard let view = MetalTranscriptNSView(presenter: MacAgentPanePresenter(selectionBase: Self.selectionBase))
+        else { return nil }
         self.view = view
         feed = AgentPaneMetalFeed { [weak self] change, newest in
             MainDelivery().run { self?.apply(change, newest: newest) }
         }
+    }
+
+    /// The pane draws its icons from the cmux icon pack, not SF Symbols: each one the presenter names is registered
+    /// as a named image under its atlas name (``MacAgentPaneMarks/icon(_:)``), which the atlas looks up by name.
+    private static func registerIcons() {
+        for name in MacAgentPaneMarks.packIcons where NSImage(named: MacAgentPaneMarks.icon(name)) == nil {
+            let image = NSImage.icon(IconName(name), size: 20)
+            image.isTemplate = true
+            image.setName(MacAgentPaneMarks.icon(name))
+        }
+    }
+
+    /// The theme's selection colour (`Palette.textSelection`, the page's `--cmux-text-selection`) in light and dark.
+    private static var selectionBase: (light: RGBA, dark: RGBA)? {
+        func resolved(_ name: NSAppearance.Name) -> RGBA? {
+            guard let appearance = NSAppearance(named: name) else { return nil }
+            var color: NSColor?
+            appearance.performAsCurrentDrawingAppearance { color = Palette.textSelection.usingColorSpace(.sRGB) }
+            guard let color else { return nil }
+            return RGBA(Float(color.redComponent), Float(color.greenComponent), Float(color.blueComponent), Float(color.alphaComponent))
+        }
+        guard let light = resolved(.aqua), let dark = resolved(.darkAqua) else { return nil }
+        return (light, dark)
     }
 
     /// `pane`'s side; made when `create` (on with the launch switch).
@@ -35,6 +62,10 @@ final class AgentPaneMetalSide {
         if let side = objc_getAssociatedObject(pane, &key) as? AgentPaneMetalSide { return side }
         guard create, let side = AgentPaneMetalSide() else { return nil }
         side.view.onOpenLink = { [weak pane] url in pane?.openURL(url, []) }
+        side.view.onControl = { [weak pane, weak side] item, action in
+            guard let pane, let side else { return }
+            AgentPaneMetalControls(pane: pane, view: side.view, feed: side.feed).run(action, item: item)
+        }
         objc_setAssociatedObject(pane, &key, side, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return side
     }

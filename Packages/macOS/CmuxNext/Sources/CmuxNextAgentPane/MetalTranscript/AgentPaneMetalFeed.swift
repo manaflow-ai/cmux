@@ -14,8 +14,14 @@ actor AgentPaneMetalFeed {
         case reset([TranscriptItem], images: [(String, String)])
     }
 
-    /// The frames in arrival order: one reader drains them, so batches never overtake each other.
-    private let batches: AsyncStream<(frames: [String], session: String?)>.Continuation
+    /// What the reader takes, in order: a batch of the page's frames, or the reader pressing a row's disclosure.
+    enum Input: Sendable {
+        case frames([String], session: String?)
+        case toggle(String)
+    }
+
+    /// The inputs in arrival order: one reader drains them, so batches never overtake each other.
+    private let batches: AsyncStream<Input>.Continuation
     /// A change, and the newest seq taken once it applies (an injected record goes after it, ``AgentPaneMetalInject``).
     private let apply: @Sendable (Change, Int) -> Void
     private var session: String?
@@ -27,16 +33,29 @@ actor AgentPaneMetalFeed {
 
     init(apply: @escaping @Sendable (Change, Int) -> Void) {
         self.apply = apply
-        let (stream, batches) = AsyncStream.makeStream(of: (frames: [String], session: String?).self)
+        let (stream, batches) = AsyncStream.makeStream(of: Input.self)
         self.batches = batches
         Task { [weak self] in
-            for await batch in stream { await self?.process(batch.frames, session: batch.session) }
+            for await input in stream {
+                switch input {
+                case .frames(let frames, let session): await self?.process(frames, session: session)
+                case .toggle(let id): await self?.toggle(id)
+                }
+            }
         }
     }
 
     deinit { batches.finish() }
 
-    nonisolated func take(_ frames: [String], session: String?) { batches.yield((frames: frames, session: session)) }
+    nonisolated func take(_ frames: [String], session: String?) { batches.yield(.frames(frames, session: session)) }
+
+    /// A fold, tool row or edit card `id` opens or closes, after every frame already taken.
+    nonisolated func toggle(_ id: String) { batches.yield(.toggle(id)) }
+
+    private func toggle(_ id: String) {
+        let ops = model.toggle(id)
+        if !ops.isEmpty { apply(.ops(ops), newest) }
+    }
 
     private func process(_ frames: [String], session: String?) {
         if session != self.session { reset(session) }
@@ -58,7 +77,7 @@ actor AgentPaneMetalFeed {
             }
         }
         if rebuild {
-            model = AgentPaneMetalRecords()
+            model = AgentPaneMetalRecords(opened: model.opened, harness: model.harness)
             var images: [(String, String)] = []
             for (_, record) in records.sorted(by: { $0.key < $1.key }) {
                 for case .image(let id, let data) in model.take(record) { images.append((id, data)) }
@@ -74,7 +93,7 @@ actor AgentPaneMetalFeed {
         records = [:]
         templates = [:]
         newest = 0
-        model = AgentPaneMetalRecords()
+        model = AgentPaneMetalRecords(harness: model.harness)
         apply(.reset([], images: []), 0)
     }
 
@@ -111,6 +130,7 @@ actor AgentPaneMetalFeed {
         case nil:
             // A reply to the page's `_acpmux/events` or `_acpmux/attach`: a page of the chat's records.
             let result = object["result"] as? [String: Any]
+            if let agent = result?["agent"] as? String { model.harness = agent }
             return result?["events"] as? [[String: Any]] ?? []
         default:
             return []

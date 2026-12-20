@@ -1,3 +1,4 @@
+import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 import Foundation
 
@@ -16,7 +17,16 @@ import Foundation
 ///   text; `.completed` when it hides more than thoughts, drawn with a chevron), then the turn's last reply if it ended
 ///   on one, then an `Edited <file>` card (the `.diff` item, counts from its line diff) for each completed edit |
 ///
-/// Skipped: plans, mode and command updates, permissions, notices, subagent trees, hidden rows and steers.
+/// | `turn_result` `status: failed` | the fold reads `Failed after Ns` (no chevron when it hides nothing), then the
+///   error card (``AgentPaneMetalFailure``: sentence, actions, Details, ×) and the failed turn's footer (Retry, its
+///   model menu, Fork) |
+/// | `turn_result` `status: cancelled`/`interrupted` | the fold reads `Stopped after Ns` |
+///
+/// A fold, a tool row or an edit card the reader opens (`toggle`) opens in place: a closed fold's rows stay in the
+/// list as empty stubs (``MacAgentPaneMarks``), so opening it replaces each row and the reader keeps their place.
+///
+/// Skipped: plans (acpmux drops them), mode and command updates, permission and question cards, next-step cards,
+/// compaction notes, subagent trees, attachment chips other than images, hidden rows and steers.
 nonisolated struct AgentPaneMetalRecords {
     enum Op: Sendable {
         case append(TranscriptItem)
@@ -28,12 +38,21 @@ nonisolated struct AgentPaneMetalRecords {
     }
 
     private(set) var items: [TranscriptItem] = []
+    /// Rows the reader opened (folds, tool rows, edit cards), by item id. The feed keeps them across rebuilds.
+    private(set) var opened: Set<String>
+    /// Each fold's row index and its work as drawn open (`MacAgentPaneMarks.hidden` stubs stand in while closed).
+    private var folds: [String: (row: Int, work: [TranscriptItem])] = [:]
     /// Tool call id to item index, and the call's fields merged so far.
     private var tools: [String: (index: Int, call: [String: Any])] = [:]
     /// The newest item takes text chunks of this kind and segment.
     private var streaming: (kind: TranscriptItem.Kind, segment: String?)?
     /// The running turn: its first item and its start (ms).
     private var turn: (start: Int, at: Double)?
+    /// The newest prompt's seq (a failed turn's Retry resends it) and the chat's harness id, when a record names it.
+    private var promptSeq: Int?
+    var harness: String?
+
+    init(opened: Set<String> = [], harness: String? = nil) { self.opened = opened; self.harness = harness }
 
     /// One record (`{seq, dir, kind, msg}`, acpmux `SessionEvent`): the item changes it makes.
     mutating func take(_ record: [String: Any]) -> [Op] {
@@ -44,6 +63,7 @@ nonisolated struct AgentPaneMetalRecords {
         switch update?["sessionUpdate"] as? String ?? kind {
         case "user_message" where record["dir"] as? String == "mux":
             streaming = nil
+            promptSeq = record["seq"] as? Int
             var ops: [Op] = []
             if let text = msg["text"] as? String, !text.isEmpty {
                 ops.append(add(TranscriptItem(id: "u\(seq)", role: .user, kind: .text, string: text)))
@@ -68,25 +88,41 @@ nonisolated struct AgentPaneMetalRecords {
             return []
         case "turn_result" where record["dir"] as? String == "mux":
             streaming = nil
-            return fold(at: record["at"] as? Double ?? 0)
+            return fold(at: record["at"] as? Double ?? 0, result: msg, seq: seq)
         default:
             return []
         }
     }
 
-    /// The finished turn as the React pane shows it: its work under one `Worked for` row, then its last reply.
-    private mutating func fold(at end: Double) -> [Op] {
+    /// The finished turn as the React pane shows it (TurnRows.tsx): its work under one fold row (`Worked for Ns`,
+    /// `Failed after Ns` or `Stopped after Ns`), then its last reply, an `Edited <file>` card per completed edit, and
+    /// for a failed turn the error card and its retry row.
+    private mutating func fold(at end: Double, result: [String: Any], seq: String) -> [Op] {
         guard let running = turn, running.start <= items.count else { return [] }
         turn = nil
         let work = Array(items[running.start...])
         let reply = work.last.flatMap { $0.role == .assistant && $0.kind == .text ? $0 : nil }
         let folded = reply == nil ? work : Array(work.dropLast())
-        let seconds = max(0, Int(((end - running.at) / 1000).rounded()))
+        let duration = (result["durationMs"] as? Double).map { $0 / 1000 } ?? (end - running.at) / 1000
+        let seconds = max(0, Int(duration.rounded()))
         let label = seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m \(seconds % 60)s"
-        let row = TranscriptItem(id: "fold-\(running.start)", role: .assistant, kind: .tool, title: "Worked for \(label)",
-                                 status: folded.contains { $0.kind != .thought } ? .completed : .none, text: [])
+        let status = result["status"] as? String
+        let verb = switch status {
+        case "failed": "Failed after"
+        case "cancelled", "interrupted": "Stopped after"
+        default: "Worked for"
+        }
+        let rowID = "fold-\(running.start)"
+        let hides = folded.contains { $0.kind != .thought }
+        var row = TranscriptItem(id: rowID, role: .assistant, kind: .tool, title: "\(verb) \(label)",
+                                 status: hides ? .completed : .none, text: [])
+        let open = opened.contains(rowID)
+        if open { row.title += MacAgentPaneMarks.open }
         items.removeSubrange(running.start...)
         items.append(row)
+        let shown = folded.map(mark)
+        folds[rowID] = (running.start, shown)
+        items += open ? shown : shown.map(Self.stub)
         if let reply { items.append(reply) }
         // The files the turn edited stay out of the fold, under the reply: one `Edited <file>` card each.
         for edit in folded where edit.kind == .diff && edit.status == .completed {
@@ -98,10 +134,69 @@ nonisolated struct AgentPaneMetalRecords {
             var card = edit
             card.id = "edit-\(edit.id)"
             card.title = "Edited \((path as NSString).lastPathComponent)\u{1F}+\(added)\u{1F}-\(removed)"
-            items.append(card)
+            items.append(mark(card))
+        }
+        // The reply's footer (Copy, Fork, Read aloud, More): only the chat's last reply shows it at rest, an older
+        // one keeps its room (conversation.css `acpmux-row--final-footer`).
+        let mark = MacAgentPaneMarks.card, field = MacAgentPaneMarks.field
+        for index in items.indices where items[index].id.hasPrefix("reply-footer-") {
+            items[index].title = items[index].title.replacingOccurrences(of: mark + "footer" + field, with: mark + "footer-rest" + field)
+        }
+        if let reply, status != "failed" {
+            items.append(TranscriptItem(id: "reply-footer-\(seq)", role: .assistant, kind: .tool,
+                                        title: mark + ["footer", "copy:\(reply.id)=action.copy", "fork:\(seq)=agent.fork",
+                                                       "speak:\(reply.id)=media.audio", "more:\(reply.id)=action.more"]
+                                            .joined(separator: field), text: []))
+        }
+        if status == "failed" {
+            items += AgentPaneMetalFailure.items(result, prompt: promptSeq, turn: seq,
+                                                 harness: AgentPaneMetalFailure.harnessName(harness ?? result["agent"] as? String))
+                .map { opened.contains("dismissed:" + $0.id) ? Self.stub($0) : mark($0) }
         }
         tools = [:]
         return [.rebuild]
+    }
+
+    /// `item` with the reader's open mark when they opened it.
+    private func mark(_ item: TranscriptItem) -> TranscriptItem {
+        guard opened.contains(item.id), !MacAgentPaneMarks.isOpenTitle(item.title) else { return item }
+        var marked = item
+        marked.title += MacAgentPaneMarks.open
+        return marked
+    }
+
+    /// A row of a closed fold: it keeps its place and draws nothing.
+    private static func stub(_ item: TranscriptItem) -> TranscriptItem {
+        TranscriptItem(id: item.id, role: .assistant, kind: .tool, title: MacAgentPaneMarks.hidden, text: [])
+    }
+
+    /// The reader pressed a fold, a tool row or an edit card (`toggle`): it opens or closes in place, each changed
+    /// row a replace, so the reader keeps their place.
+    mutating func toggle(_ id: String) -> [Op] {
+        // The error card's ×: the card closes for good (its place kept, as a stub).
+        if id.hasPrefix("dismissed:") {
+            opened.insert(id)
+            let cardID = String(id.dropFirst("dismissed:".count))
+            guard let index = items.firstIndex(where: { $0.id == cardID }) else { return [] }
+            items[index] = Self.stub(items[index])
+            return [.replace(index, items[index])]
+        }
+        let open = !opened.contains(id)
+        if open { opened.insert(id) } else { opened.remove(id) }
+        var ops: [Op] = []
+        if let fold = folds[id] {
+            for (offset, row) in fold.work.enumerated() where fold.row + 1 + offset < items.count {
+                let item = open ? mark(row) : Self.stub(row)
+                items[fold.row + 1 + offset] = item
+                ops.append(.replace(fold.row + 1 + offset, item))
+            }
+        }
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return ops }
+        var item = items[index]
+        item.title = MacAgentPaneMarks.plainTitle(item.title) + (open ? MacAgentPaneMarks.open : "")
+        items[index] = item
+        ops.insert(.replace(index, item), at: 0)
+        return ops
     }
 
     private mutating func add(_ item: TranscriptItem) -> Op {
@@ -136,11 +231,11 @@ nonisolated struct AgentPaneMetalRecords {
         var ops: [Op] = []
         let item = Self.toolItem(call, id: "c\(callID)")
         if let known = tools[callID] {
-            items[known.index] = item
-            ops.append(.replace(known.index, item))
+            items[known.index] = mark(item)
+            ops.append(.replace(known.index, mark(item)))
         } else {
             tools[callID] = (items.count, call)
-            ops.append(add(item))
+            ops.append(add(mark(item)))
         }
         tools[callID]?.call = call
         if item.kind == .image, let data = Self.imageData(call) { ops.append(.image(id: item.id, base64: data)) }

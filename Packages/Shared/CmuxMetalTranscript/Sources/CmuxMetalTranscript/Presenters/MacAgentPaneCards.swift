@@ -1,0 +1,125 @@
+import CmuxMetalTranscriptCore
+import CoreGraphics
+import CoreText
+import Foundation
+
+/// The pane's cards the Mac mapping sends as marked items (``MacAgentPaneMarks``): a failed turn's error card
+/// (TurnRows.tsx `TurnFailure`, conversation.css `.cv-turn-error--card`) and a turn's footer row (`TurnFooter`,
+/// `.cv-message-footer-row`). Every button is a ``PlacedControl`` whose action the host runs as the pane does.
+/// Geometry measured off the React pane (verify ff8019c6, 1x): the card 19 under its fold, 12 in, a 16 px mark, the
+/// sentence on an 18 px line, the actions 8 under it (28 tall, 8 apart, 12 px text padded 4/8), Details 8 under them.
+extension MacAgentPanePresenter {
+    func cardBlock(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
+        let fields = MacAgentPaneMarks.fields(item)
+        switch fields.first {
+        case "error": return errorCard(item, fields: fields, top: top, col: col, context: context)
+        case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true)
+        case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false)
+        default: return Self.empty
+        }
+    }
+
+    /// Fields: `error`, the sentence, the actions (`id=label=primary`, tab-separated), the raw error (Details).
+    private func errorCard(_ item: TranscriptItem, fields: [String], top: CGFloat, col: Column,
+                           context: BlockLayoutContext) -> LaidBlock {
+        let cardTop = top + 19, lead = col.left + 12, textLeft = col.left + 36
+        var glyphs: [PlacedGlyph] = [], rects: [PlacedRect] = [], icons: [PlacedIcon] = [], controls: [PlacedControl] = []
+        func line(_ string: String, font: CTFont, color: MacColor, left: CGFloat, top: CGFloat, width: CGFloat,
+                  height: CGFloat, wrap: Bool = false) -> TextLayout {
+            var builder = DisplayBuilder()
+            builder.append(string, font: font, color: color.index)
+            return TextLayoutEngine.layout(builder, fonts: context.fonts, left: left, top: top, width: width,
+                                           lineHeight: .fixed(height), wrap: wrap)
+        }
+        // The cause: the mark on the lead, the sentence clear of the × (padding-inline-end 28).
+        icons.append(PlacedIcon(rect: CGRect(x: lead, y: cardTop + 12, width: 16, height: 16),
+                                name: MacAgentPaneMarks.icon("status.failure"), color: MacColor.failure.index))
+        let cause = line(fields.count > 1 ? fields[1] : "", font: body, color: .text, left: textLeft, top: cardTop + 11,
+                         width: col.right - 28 - textLeft, height: 18, wrap: true)
+        glyphs += cause.glyphs
+        // The way out: one wrapping row of buttons.
+        var x = textLeft, y = cause.bottom + 8
+        let specs = (fields.count > 2 ? fields[2] : "").split(separator: "\t").map { $0.split(separator: "=").map(String.init) }
+        for spec in specs where spec.count == 3 {
+            let primary = spec[2] == "1"
+            let label = line(spec[1], font: caption, color: primary ? .actionInk : .text, left: 0, top: 0, width: 400, height: 18)
+            let width = ceil(label.maxLineWidth) + 18
+            if x + width > col.right - 12, x > textLeft { x = textLeft; y += 36 }
+            let frame = CGRect(x: x, y: y, width: width, height: 28)
+            rects.append(primary ? PlacedRect(rect: frame, color: MacColor.actionFill.index, radius: 6)
+                                 : PlacedRect(rect: frame, color: TranscriptPalette.clear, radius: 6, strokeWidth: 1,
+                                              strokeColor: MacColor.controlLine.index))
+            glyphs += line(spec[1], font: caption, color: primary ? .actionInk : .text, left: x + 9, top: y + 5,
+                           width: width, height: 18).glyphs
+            controls.append(PlacedControl(rect: frame, action: spec[0], label: spec[1], radius: 6,
+                                          hover: primary ? MacColor.actionFillHover.index : MacColor.controlHover.index,
+                                          pressed: primary ? MacColor.actionFillHover.index : MacColor.controlPressed.index))
+            x += width + 8
+        }
+        // Details: a disclosure; open, the raw error under it.
+        let open = MacAgentPaneMarks.isOpen(item)
+        let detailsTop = y + 36
+        let details = line("Details", font: caption, color: .muted, left: textLeft, top: detailsTop, width: 200, height: 18)
+        glyphs += details.glyphs
+        icons.append(PlacedIcon(rect: CGRect(x: textLeft + details.maxLineWidth + 4, y: detailsTop + 4, width: 10, height: 10),
+                                name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
+                                color: MacColor.muted.index))
+        controls.append(PlacedControl(rect: CGRect(x: textLeft - 2, y: detailsTop, width: details.maxLineWidth + 18, height: 18),
+                                      action: "toggle", label: "Details", radius: 4))
+        var bottom = detailsTop + 18
+        if open, fields.count > 3, !fields[3].isEmpty {
+            let raw = line(fields[3], font: code, color: .muted, left: textLeft, top: bottom + 6,
+                           width: col.right - 12 - textLeft, height: 18, wrap: true)
+            glyphs += raw.glyphs
+            bottom = raw.bottom
+        }
+        let cardBottom = bottom + 12
+        let outer = CGRect(x: col.left, y: cardTop, width: col.right - col.left, height: cardBottom - cardTop)
+        rects.insert(contentsOf: [PlacedRect(rect: outer, color: MacColor.cardRing.index, radius: 10),
+                                  PlacedRect(rect: outer.insetBy(dx: 1, dy: 1), color: MacColor.card.index, radius: 9)], at: 0)
+        // × (`cv-iconbtn--compact`, 20 px) at the card's top trailing corner, 4 in.
+        let close = CGRect(x: col.right - 24, y: cardTop + 4, width: 20, height: 20)
+        icons.append(PlacedIcon(rect: close.insetBy(dx: 4, dy: 4), name: MacAgentPaneMarks.icon("action.close"),
+                                color: MacColor.muted.index))
+        controls.append(PlacedControl(rect: close, action: "dismiss", label: "Close", radius: 6,
+                                      hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+        return LaidBlock(height: cardBottom + 11, glyphs: glyphs, rects: rects, icons: icons, lines: [], text: "",
+                         links: [], linkRanges: [], imageFrame: nil, controls: controls)
+    }
+
+    /// Fields: `action=icon` per button. 20 px compact buttons, centred 5 under the block's top (measured: 16 under an
+    /// error card, 24 under a code card); a retry's model menu is a 12 px chevron beside it. At rest only the chat's
+    /// last turn shows its row; an older turn's keeps its room (`footer-rest`; the pane shows it on hover).
+    private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool) -> LaidBlock {
+        var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
+        var x = col.left - 2
+        for button in buttons {
+            let parts = button.split(separator: "=").map(String.init)
+            guard parts.count == 2 else { continue }
+            let narrow = parts[0] == "retry-model"
+            let frame = CGRect(x: narrow ? x - 6 : x, y: top - 5, width: narrow ? 14 : 20, height: 20)
+            if visible {
+                let glyph: CGFloat = narrow ? 10 : 14
+                icons.append(PlacedIcon(rect: CGRect(x: frame.midX - glyph / 2, y: frame.midY - glyph / 2, width: glyph, height: glyph),
+                                        name: MacAgentPaneMarks.icon(parts[1]), color: MacColor.muted.index))
+                controls.append(PlacedControl(rect: frame, action: parts[0], label: Self.footerLabel(parts[0]), radius: 6,
+                                              hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
+            }
+            x = frame.maxX + (narrow ? 9 : 5)
+        }
+        return LaidBlock(height: top + 21, glyphs: [], rects: [], icons: icons, lines: [], text: "", links: [],
+                         linkRanges: [], imageFrame: nil, controls: controls)
+    }
+
+    private static func footerLabel(_ action: String) -> String {
+        switch action.split(separator: ":").first.map(String.init) ?? action {
+        case "retry": "Retry"
+        case "retry-model": "Retry with another model"
+        case "fork": "Fork"
+        case "copy": "Copy"
+        case "speak": "Read aloud"
+        case "more": "More"
+        default: action
+        }
+    }
+}
