@@ -24,12 +24,6 @@ from pathlib import Path
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 ROOT = Path(__file__).resolve().parents[1]
 COALESCE = ROOT / ".github" / "workflows" / "base-coalesce.yml"
 ARTIFACTS = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
@@ -42,7 +36,7 @@ T0 = 1_796_119_200  # the claim's second; only differences matter
 
 
 def jobs(path: Path) -> dict:
-    return _safe_load_yaml(path.read_text())["jobs"]
+    return yaml.safe_load(path.read_text())["jobs"]
 
 
 def step(job: str, name: str) -> dict:

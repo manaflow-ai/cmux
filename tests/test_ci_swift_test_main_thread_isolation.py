@@ -21,12 +21,6 @@ from unittest import mock
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import step_run  # noqa: E402
 
@@ -201,7 +195,7 @@ class Limits(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def setUp(self) -> None:
-        self.steps = _safe_load_yaml(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
+        self.steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
         for s in self.steps:  # a moved step's commands, read from its script
             if "run" in s:
                 s["run"] = step_run(s)

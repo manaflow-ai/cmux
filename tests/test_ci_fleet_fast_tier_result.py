@@ -16,6 +16,7 @@ def _safe_load_yaml(stream):
 
     return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import step_run  # noqa: E402
@@ -183,7 +184,6 @@ class Main(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def setUp(self):
-        import yaml
         self.wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next.yml").read_text())
         self.jobs = self.wf["jobs"]
 

@@ -16,6 +16,7 @@ _YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 def _safe_load_yaml(stream):
     return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("stage", ROOT / "scripts/cmux-next/release_ghostty_stage.py")
 stage = importlib.util.module_from_spec(SPEC)

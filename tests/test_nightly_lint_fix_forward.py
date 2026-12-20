@@ -30,6 +30,7 @@ def _safe_load_yaml(stream):
 
     return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 LINT_LIKE = re.compile(r"\blint\b|\bfmt\b|\bformat\b|\bstyle\b|design-token|ratchet|ui-review|bun run check:", re.I)
@@ -252,8 +253,6 @@ class WorkflowTests(unittest.TestCase):
                                 f"{ADVISORY}) or carry `# blocks-nightly: <reason>` on the line above it")
 
     def test_every_webview_checks_run_passes_the_advisory_flag(self):
-        import yaml
-
         doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         runs = [(job_id, step.get("name", "")) for job_id, job in doc["jobs"].items()
                 for step in job.get("steps", []) or []
@@ -266,8 +265,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(sites, {"check-nightly-webviews", "early-nightly-webviews", "nightly-next-one-presign"})
 
     def test_the_report_job_only_writes_issues(self):
-        import yaml
-
         doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         jobs = doc["jobs"]
         job = jobs["report-nightly-fix-forward"]

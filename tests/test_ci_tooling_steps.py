@@ -29,6 +29,7 @@ def _safe_load_yaml(stream):
 
     return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
@@ -618,7 +619,6 @@ class RealDeclarations(unittest.TestCase):
         workflow = ".github/workflows/cmux-next-guards.yml"
         declared = tooling_steps.load_declared(ROOT, workflow, "tooling-tests")
         self.assertTrue(declared, f"{tooling_steps.DECLARED} declares nothing: malformed?")
-        import yaml
         job = _safe_load_yaml((ROOT / workflow).read_text(encoding="utf-8"))["jobs"]["tooling-tests"]
         ids = {s.get("id") for s in job["steps"] if "run" in s}
         self.assertLessEqual(set(declared), ids)
@@ -682,7 +682,6 @@ class RealWorkflow(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import yaml
         cls.document = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
         cls.job = cls.document["jobs"]["tooling-tests"]
 
