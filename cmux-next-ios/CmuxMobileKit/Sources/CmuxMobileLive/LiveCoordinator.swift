@@ -129,25 +129,25 @@ public final class LiveCoordinator {
             switch error.code {
             case "timeout":
                 // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
-                .failed(String(localized: "Nobody answered on the Mac in time. Try again, then click Allow there."), canRetry: true)
+                MacAccess.failed(String(localized: "Nobody answered on the Mac in time. Try again, then click Allow there."), canRetry: true)
             case "rate_limited":
                 // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
-                .failed(String(localized: "The Mac asked about this \(CmuxMobileDevice.name) a moment ago. Wait a minute, then try again."), canRetry: true)
+                MacAccess.failed(String(localized: "The Mac asked about this \(CmuxMobileDevice.name) a moment ago. Wait a minute, then try again."), canRetry: true)
             case "busy":
-                .failed(String(localized: "The Mac is already asking about this \(CmuxMobileDevice.name). Look for cmux on your Mac."), canRetry: true)
+                MacAccess.failed(String(localized: "The Mac is already asking about this \(CmuxMobileDevice.name). Look for cmux on your Mac."), canRetry: true)
             case "unavailable":
                 // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
-                .failed(String(localized: "The Mac isn't ready to pair yet. Try again in a moment."), canRetry: true)
+                MacAccess.failed(String(localized: "The Mac isn't ready to pair yet. Try again in a moment."), canRetry: true)
             // The same proof fails again on any link: only removing the Mac in Settings helps.
             case "mac_identity_changed":
-                .failed(LinkPairing.identityChanged, canRetry: false)
+                MacAccess.failed(LinkPairing.identityChanged, canRetry: false)
             // Asking again on this link can't change these (`LinkPairing.retryDelay`): another
             // host answered, or the exchange was malformed. No Try Again.
             case "bad_mac_proof", "wrong_mac", "bad_request", "unpaired":
-                .failed(String(localized: "This Mac didn't prove it's yours, so this \(CmuxMobileDevice.name) won't connect to it. Check that cmux is up to date on your Mac."),
-                        canRetry: false)
+                MacAccess.failed(String(localized: "This Mac didn't prove it's yours, so this \(CmuxMobileDevice.name) won't connect to it. Check that cmux is up to date on your Mac."),
+                                 canRetry: false)
             default:
-                .failed(error.errorDescription ?? LinkPairing.pairingFailed, canRetry: true)
+                MacAccess.failed(error.errorDescription ?? LinkPairing.pairingFailed, canRetry: true)
             }
         }
     }
