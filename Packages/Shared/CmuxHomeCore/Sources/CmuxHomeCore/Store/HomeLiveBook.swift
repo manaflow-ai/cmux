@@ -103,6 +103,9 @@ struct HomeLiveBook {
             let id: String
             let text: String
             var place: UInt64?
+            // After release, ordering among unplaced steps can no
+            // longer be recovered from the new snapshot alone.
+            var earlier: Set<String>?
         }
         var newerTalkFrame: Frame?
 
@@ -111,6 +114,7 @@ struct HomeLiveBook {
                   (step.place ?? .max) >= (lastTalkRow?.place ?? 0) else { return }
             // Match talk(in:) even when two steps finish out of order.
             if let current = newerTalkFrame, current.id != id {
+                if step.place == current.place, current.earlier?.contains(id) == true { return }
                 let incoming = (step.place ?? .max, order.firstIndex(of: id) ?? order.count)
                 let prior = (current.place ?? .max, order.firstIndex(of: current.id) ?? -1)
                 guard incoming > prior else { return }
@@ -179,6 +183,10 @@ struct HomeLiveBook {
                 run.lastThought = entry.steps.last { !$0.isTalk }?.text ?? old?.lastThought
                 // Ended steps the owner freed, and steps seeded from rows, keep the text this client holds.
                 let listed = Set(entry.steps.map(\.step))
+                if let old, let frame = old.newerTalkFrame, frame.earlier == nil,
+                   !listed.contains(frame.id), !run.done.contains(frame.id) {
+                    run.newerTalkFrame?.earlier = Set(old.order.prefix { $0 != frame.id })
+                }
                 for id in old?.order ?? [] where run.done.contains(id) || (old?.steps[id]?.fromRow == true && !listed.contains(id)) {
                     guard let kept = old?.steps[id] else { continue }
                     run.steps[id] = kept
@@ -356,8 +364,8 @@ struct HomeLiveBook {
         }
         // A released partial can rule out an older row. It cannot
         // prove completion before its confirming row comes back.
-        if let frame = run.newerTalkFrame, run.steps[frame.id] == nil { return false }
-        guard let answer = talk(in: run).last.flatMap(Self.replyText) else { return false }
+        if let frame = run.newerTalkFrame, run.steps[frame.id]?.fromRow != false { return false }
+        guard let answer = (run.newerTalkFrame?.text ?? talk(in: run).last).flatMap(Self.replyText) else { return false }
         return answer == "NO_REPLY" || run.sentReply?.containsFinal(answer) == true
     }
 
