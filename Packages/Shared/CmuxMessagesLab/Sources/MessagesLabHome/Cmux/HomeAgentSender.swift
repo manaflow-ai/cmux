@@ -83,15 +83,10 @@ struct HomeAgentSender: Hashable {
     /// body, mention offsets or history. A typed header is insufficient.
     private static func isLegacyInbox(_ item: TranscriptItem) -> Bool {
         guard legacyKey(item), let original = legacyText(item) else { return false }
-        // A Cloud relay may have wrapped the generated envelope in
-        // a single display label before it lost its routing key.
-        let body: String
-        if isThreadLabel(original), let split = original.range(of: "] ") {
-            body = String(original.suffix(from: split.upperBound))
-        } else {
-            body = original
-        }
-        let text = strippingAttribution(body)
+        // A labelled Cloud or explicit thread send already took the
+        // CLI path. The local non-threaded path retained its agent key,
+        // so a leading label there is part of the person's paste.
+        let text = strippingAttribution(original)
         guard let breakAt = text.firstIndex(of: "\n") else { return false }
         let first = text.prefix(upTo: breakAt)
         let rest = text.suffix(from: text.index(after: breakAt))
@@ -238,9 +233,10 @@ struct HomeAgentSender: Hashable {
         let pieces = String(label).components(separatedBy: separator)
         return pieces.count <= 2 && pieces.allSatisfy { part in
             !part.isEmpty && part.unicodeScalars.count <= 48 &&
-                !part.contains(where: { "[]›".contains($0) }) &&
-                part.rangeOfCharacter(from: .controlCharacters) == nil &&
-                part.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") == part
+                part.unicodeScalars.allSatisfy { scalar in
+                    scalar.properties.generalCategory != .control && !"[]›".unicodeScalars.contains(scalar) &&
+                        (!scalar.properties.isWhitespace || scalar == " ")
+                } && !part.hasPrefix(" ") && !part.hasSuffix(" ") && !part.contains("  ")
         }
     }
 
