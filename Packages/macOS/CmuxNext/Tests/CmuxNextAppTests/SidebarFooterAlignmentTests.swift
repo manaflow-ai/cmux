@@ -4,12 +4,7 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 
-/// Leo 2026-10-20 (sidebar-footer.png): the account row and the Search button sat too high and off
-/// each other's line, the magnifying glass floating above the avatar's center. The footer is one
-/// line: the account chip, its avatar and the Search button share one center, and the line's
-/// taller control ends `SidebarStyle.bottomInset` (#22663's 8 pt) above the window's bottom edge,
-/// at every density. Leo 2026-10-21: the avatar is as big as its square allows and the Search
-/// button sits right after it, its lens on the avatar's center.
+/// The footer's avatar and plus share a center line at every density.
 @MainActor @Suite(.serialized, .closesItsWindows) struct SidebarFooterAlignmentTests {
     struct Harness {
         let sidebar: SidebarView
@@ -53,7 +48,7 @@ import Testing
         [Case(density: density, width: 240), Case(density: density, width: 120)]
     }
 
-    @Test(arguments: cases) func theAccountAndSearchShareOneLineAboveTheBottomMargin(_ c: Case) async throws {
+    @Test(arguments: cases) func theAccountAndPlusShareOneLineAboveTheBottomMargin(_ c: Case) async throws {
         let saved = DesignSettings.shared.sidebarSections.density
         DesignSettings.shared.sidebarSections.density = c.density
         defer { DesignSettings.shared.sidebarSections.density = saved }
@@ -63,15 +58,10 @@ import Testing
         control.layoutSubtreeIfNeeded()
         let chip = h.frame(of: control)
         let circle = h.sidebar.convert(control.avatarView.circleFrame, from: control.avatarView)
-        let search = h.frame(of: h.sidebar.searchButton)
-        try #require(!h.sidebar.searchButton.isHidden, "the search button shows")
+        let search = h.frame(of: h.sidebar.createButton)
+        try #require(!h.sidebar.createButton.isHidden, "the Create button shows")
 
-        // One center line: the chip, its avatar and the magnifying glass's lens, which rides a
-        // device pixel above the Search button's middle (Leo 2026-10-21: "move the magnifying glass
-        // a bit lower").
-        let lens = search.midY - h.sidebar.footerBand.searchLensDrop
-        #expect(h.sidebar.footerBand.searchLensDrop > 0, "the button sits under the line by its lens")
-        #expect(abs(lens - circle.midY) <= 0.25, "search's lens \(lens) off the avatar's center \(circle)")
+        #expect(abs(search.midY - circle.midY) <= 0.25, "plus off the avatar's center \(circle)")
         #expect(abs(circle.midY - chip.midY) <= 0.25, "the avatar \(circle) off the chip's center \(chip)")
         if control.titleFrame.height > 0 {
             let title = h.sidebar.convert(control.titleFrame, from: control)
@@ -80,7 +70,7 @@ import Testing
 
         // The avatar is the sidebar's icon box (16 pt at compact), as before #23757 (Lawrence
         // 2026-10-21: "bottom footer thing too big, revert to old icon sizes"), centered in its
-        // square. The Search button holds the row's right end (Lawrence 2026-10-27: "move the bottom-left
+        // square. The Create button holds the row's right end (Lawrence 2026-10-27: "move the bottom-left
         // search thing to the right side", f004cef0aa9) on the list rows' trailing column, clear of the
         // resize band (#27954: it no longer mirrors the avatar's inset), and never covers the avatar's
         // square when the row is too narrow for both.
@@ -101,7 +91,7 @@ import Testing
     }
 
     /// Compact footer is one slim row: the pinned line is the sidebar row's height with no extra
-    /// padding under it (the Search button is the row's height too), so the whole bottom stack
+    /// padding under it (the Create button is the row's height too), so the whole bottom stack
     /// from the list's edge to the window's bottom is the row plus the margin.
     @Test(arguments: cases) func theFooterIsOneRowWithNoPaddingUnderIt(_ c: Case) async throws {
         let saved = DesignSettings.shared.sidebarSections.density
@@ -117,7 +107,7 @@ import Testing
         // issue keeps the target's other tests readable meanwhile; once the margin and line change land,
         // no issue is recorded, Swift Testing fails "known issue was not recorded", and this wrapper goes.
         withKnownIssue("the footer line and its 4 pt margin are not built yet (2c7da92698d)") {
-            // Half a point of slack for the lens drop (one device pixel).
+            // Half a point of slack for pixel snapping.
             #expect(line.height <= rowHeight + 0.5, "footer line \(line.height) pt is taller than the row \(rowHeight) pt")
             let reserve = h.sidebar.bounds.maxY - line.minY
             // The margin is the 4 pt grid step (Metrics.space2 at compact), was 8 pt (space4).

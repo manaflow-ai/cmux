@@ -2,7 +2,22 @@ public import CmuxNextActions
 public import CmuxNextDaemon
 import CmuxNextCompat
 
+extension DaemonError {
+    /// The failures that only an explicit reconnect retries for a link-following service: an
+    /// incompatible daemon answers the same until someone updates it.
+    nonisolated static func needsExplicitReconnect(_ failure: DaemonError?) -> Bool {
+        switch failure {
+        case .unsupportedProtocol?, .appTooOld?, .missingCapabilities?: true
+        default: false
+        }
+    }
+}
+
 extension DaemonService {
+    /// Existing shells keep their socket during carrier recovery. A new
+    /// creation must not queue on that socket and steal focus when it returns.
+    public var creationConnection: DaemonConnection? { carrierRedialing() ? nil : connection }
+
     /// Whether commands reach the daemon now: a connection whose link is up. `connection`
     /// alone stays set while a dropped link retries (a Cloud VM paused after it connected),
     /// and is nil only until the first connect, so it misses a drop. It reads the store's flag, never the

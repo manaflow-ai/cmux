@@ -1,0 +1,4 @@
+{
+  "agent": "settable",
+  "why": "This changes which sidebar footer control appears. Choosing a style never connects to a host or creates a workspace."
+}

@@ -135,6 +135,10 @@ pub fn new_workspace(
     local_window: bool,
     window_daemon: bool,
 ) -> NewWorkspace {
+    // The named host owns this request even if its connection just vanished.
+    if machine == Some(false) {
+        return NewWorkspace::Nothing;
+    }
     if machine.is_none() && !group && local_window {
         return NewWorkspace::NewTab;
     }
@@ -145,7 +149,7 @@ pub fn new_workspace(
     } else {
         NewWorkspaceDaemon::Default
     };
-    if on == NewWorkspaceDaemon::Default && (machine.is_some() || !local_window) {
+    if on == NewWorkspaceDaemon::Default && !local_window {
         return NewWorkspace::Nothing;
     }
     NewWorkspace::Create { on }

@@ -112,10 +112,12 @@ enum RemoteGroupHandlers {
     /// when the machine stops connecting.
     static func markWhenNamed(_ session: SSHMachineSession, name: String? = nil, doc: SidebarDocument) {
         let daemon = session.daemon, groupName = name
+        session.isMarkingHostGroup = true
         // task-owner: ends when the daemon names its session or the machine stops connecting
         Task { @MainActor in
-            for await (name, status) in ObservationStream({ (daemon.store.registryID, session.linkStatus) }) {
-                if let registryID = name {
+            defer { session.isMarkingHostGroup = false }
+            for await (name, status, ready) in ObservationStream({ (daemon.store.registryID, session.linkStatus, doc.isActive) }) {
+                if let registryID = name, ready {
                     mark(session: registryID, name: groupName, doc: doc)
                     return
                 }

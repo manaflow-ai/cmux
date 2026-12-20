@@ -45,7 +45,7 @@ enum WorkspaceVerbHandlers {
                   let daemon = context.services.machines.daemon(machine: machine) else {
                 throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
             }
-            guard daemon.connection != nil else { throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected) }
+            guard daemon.creationConnection != nil else { throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected) }
             newWorkspace(on: daemon, invocation, context)
         })
 
@@ -141,7 +141,10 @@ enum WorkspaceVerbHandlers {
         spawn.placesFromCurrent = fromCurrent
         spawn.opensNewTabPage = newTabPage
         spawn.firstChat = firstChat
-        let daemon = anchor.flatMap { context.services.machines.daemon(forWorkspace: $0.id) }
+        let daemon = anchor.flatMap { context.services.machines.daemon(holding: $0) }
+        if let anchor, !anchor.isAnyHome, daemon?.creationConnection == nil {
+            throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected)
+        }
         context.services.registry.track(Task {
             do {
                 _ = try await windows.createWorkspace(spawn, on: daemon, into: target)

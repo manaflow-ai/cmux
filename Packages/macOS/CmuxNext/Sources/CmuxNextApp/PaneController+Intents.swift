@@ -146,7 +146,7 @@ extension PaneController {
         }
         let startCwd = cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon)
         let workspace = services.workspaceKey(of: pane)
-        guard let connection = daemon.connection else {
+        guard let connection = daemon.creationConnection else {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
             return
         }

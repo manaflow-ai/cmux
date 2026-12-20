@@ -49,7 +49,7 @@ private nonisolated struct SidebarSplashPayload: Encodable, Sendable {
 
 extension SidebarView {
     /// Captures exact laid-out frames of the sidebar's titlebar controls, Chief/Home row, first
-    /// workspace row, footer avatar, and footer search button as JSON for `SplashSidebarMetrics`.
+    /// workspace row, footer avatar, and footer Create button as JSON for `SplashSidebarMetrics`.
     public func splashGeometryJSON(
         dividerX contentMinX: CGFloat,
         toggleFrame: CGRect?,
@@ -67,7 +67,7 @@ extension SidebarView {
         let plusCenterY = winH - plusRect.midY
         let plusSvgSize = Metrics.addGlyphExtent * 24.0 / 14.0
 
-        let searchRect = searchButton.convert(searchButton.bounds, to: nil)
+        let searchRect = createButton.convert(createButton.bounds, to: nil)
         let searchSvgSize = CGFloat.iconRowSize(forLabelPointSize: Metrics.iconSize)
 
         let avatarDiameterDefault = SidebarStyle.avatarDiameter

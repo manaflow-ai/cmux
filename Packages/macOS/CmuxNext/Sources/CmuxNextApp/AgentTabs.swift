@@ -142,7 +142,7 @@ final class AgentTabStore {
     var bindScoped: @MainActor (_ key: AgentTabKey, _ surface: SurfaceID, _ expected: String?, _ session: String, _ harness: String?) async
         -> (outcome: AgentSessionBindOutcome, sequence: UInt64?) = { _, _, _, _, _ in (.taken, nil) }
     /// Whether `daemon` is connected now: a disconnected owner refuses changes, nothing queues.
-    var reachable: @MainActor (DaemonService) -> Bool = { $0.connection != nil }
+    var reachable: @MainActor (DaemonService) -> Bool = { $0.creationConnection != nil }
     /// Tab `key`'s daemon: where its workspace's agent folder is saved and where the store answers
     /// where its new chats start (cx-9aps). Nil while the tab is not found.
     var daemonForTab: @MainActor (_ key: String) -> DaemonService? = { _ in nil }

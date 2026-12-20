@@ -1,36 +1,56 @@
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
+import CmuxNextDaemon
+@testable import CmuxNextPalette
 import CmuxNextTestSupport
-import Foundation
 import Testing
 
-/// The sidebar footer's Search button opens the same centered palette as Cmd-P, not a small
-/// popup above the button (Lawrence, 2026-10-25): `palette.open {scope: search}` centers the panel
-/// over the window whether or not the window shows the button.
-@MainActor @Suite(.serialized, .closesItsWindows)
+/// Exercise both surviving entry points against a window with a searchable tab.
+@MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct SidebarSearchOpensCenteredTests {
-    @Test func pressingSearchCentersThePanelOverTheWindow() throws {
-        _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current([:]))
-        AppActions.bind(services)
-        let controller = try #require(services.windows.openWindow(workspaces: ["search-ws"], frame: CGRect(x: 200, y: 200, width: 1200, height: 760)))
-        let window = try #require(controller.window)
-        var palettePanel: NSWindow?
-        defer {
-            services.palette.hide()
-            // `hide()` fades the panel out and orders it out, kept for the next open: close it.
-            palettePanel?.close()
-            controller.teardown()
-            window.close()
+    @Test(arguments: [false, true])
+    func searchAllWindowsOpensCentered(viaPalette: Bool) async throws {
+        try await PasswordManagerRouteTests.withApp { services, _ in
+            let window = try #require(services.windows.active?.window)
+            let palette = services.palette, registry = services.registry
+            palette.bindRegistryActions()
+            // A package test can run without a display. Give its host a real
+            // center inside the palette's fallback desktop instead of asking
+            // AppKit to center the window on a nonexistent screen.
+            let size = PaletteLayout.windowSize(palette.model.experiments)
+            let desktop = NSScreen.main?.visibleFrame ?? NSRect(origin: .zero, size: size)
+            let width = max(960, size.width), height = max(640, size.height)
+            let centerX = min(desktop.midX, desktop.maxX - size.width / 2)
+            let centerY = min(desktop.midY, desktop.maxY - size.height / 2)
+            window.orderFront(nil)
+            window.setFrame(NSRect(x: centerX - width / 2, y: centerY - height / 2,
+                                   width: width, height: height), display: false)
+            try await PasswordManagerRouteTests.until({ !PasswordManagerRouteTests.tabs(services).isEmpty })
+            if viaPalette {
+                try #require(registry.perform("commandPalette", invocation: ActionInvocation(origin: .user)))
+                await palette.model.settle()
+                palette.model.send(.setQuery(GlobalSearchStrings.title))
+                await palette.model.settle()
+                let row = try #require(palette.model.rows.first { $0.item.actionID == "globalSearch" })
+                palette.model.activate(rowID: row.id)
+            } else {
+                let event = try #require(NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [.option, .command], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: "f",
+                    charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3
+                ))
+                let action = try #require(registry.resolveShortcut(for: event)?.id)
+                try #require(action == "globalSearch")
+                try #require(registry.perform(action, invocation: ActionInvocation(origin: .user)))
+            }
+            try await PasswordManagerRouteTests.until({
+                palette.model.currentPageID == GlobalSearchPage.pageID && palette.visiblePanel != nil
+            }, report: { "Expected Search All Windows, got \(palette.model.currentPageID ?? "no page")" })
+            let panel = try #require(palette.visiblePanel)
+            let host = window.frame, result = panel.frame
+            #expect(abs(result.midX - host.midX) <= 1, "panel \(result), host \(host), desktop \(desktop)")
+            #expect(result.maxY > host.maxY - host.height / 3, "panel \(result), host \(host)")
         }
-        window.orderFront(nil)
-        // The footer button's own handler, the path a click takes.
-        let sidebar = controller.sidebar.container.sidebarView
-        sidebar.onSearch?(sidebar)
-        let panel = try #require(services.palette.visiblePanel, "pressing Search opened no palette")
-        palettePanel = panel
-        #expect(abs(panel.frame.midX - window.frame.midX) <= 1, "panel \(panel.frame) is not centered over \(window.frame)")
-        #expect(panel.frame.maxY > window.frame.maxY - window.frame.height / 3, "panel \(panel.frame) does not reach the upper third of \(window.frame)")
     }
 }

@@ -85,11 +85,12 @@ fn a_new_workspace_goes_to_the_named_machine_else_the_windows() {
         new_workspace(Some(true), false, true, true),
         NewWorkspace::Create { on: NewWorkspaceDaemon::Machine }
     );
-    // A machine named but not found falls back to the window's daemon.
-    assert_eq!(
-        new_workspace(Some(false), false, false, true),
-        NewWorkspace::Create { on: NewWorkspaceDaemon::Window }
-    );
+    // Losing the target never changes the destination to the active window.
+    for local in [false, true] {
+        for group in [false, true] {
+            assert_eq!(new_workspace(Some(false), group, local, true), NewWorkspace::Nothing);
+        }
+    }
     // A group in a local window: the window's machine.
     assert_eq!(
         new_workspace(None, true, true, true),

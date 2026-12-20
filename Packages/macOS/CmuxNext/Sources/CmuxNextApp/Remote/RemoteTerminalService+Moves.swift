@@ -107,17 +107,10 @@ extension RemoteTerminalService {
                       splitting direction: SplitDirection? = nil, name tabName: String? = nil, command: String? = nil,
                       ratio: Double? = nil, keepFocus: Bool = false, typing: String? = nil, placed: (@MainActor (SurfaceID) -> Void)? = nil,
                       finished: (@MainActor (SurfaceID?) -> Void)? = nil) -> ActionWorkFailure? {
-        // Only the tab's session stores the reference; the terminal's session
-        // needs no new capability.
         guard home.supports(DaemonCapability.remoteTerminalTabs.rawValue) else {
             return ActionWorkFailure(RemoteStrings.needsRemoteTerminalTabs)
         }
-        guard let machineConnection = machine.connection, let homeConnection = home.connection,
-              let session = machine.identity?.sessionID else { return ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) }
         let name = sessionName(of: machine)
-        let paneHandle = pane.handle
-        let detached = machine.supports(DaemonCapability.detachedTerminals.rawValue)
-        let existing = machine.store.workspaces.first { $0.key != nil }?.key
         let controller = services.paneController(for: pane)
         let targetSize: CellSize? = if let direction {
             controller.flatMap { paneProjectedSplitTerminalSize($0, axis: direction == .right ? .horizontal : .vertical, ratio: ratio ?? 0.5) }
@@ -125,45 +118,13 @@ extension RemoteTerminalService {
         } else {
             controller?.newTerminalSize ?? servicesSinglePaneTerminalSize(services)
         }
-        services.registry.track(Task { [weak self] in
-            var createdSurface: SurfaceID?; defer { finished?(createdSurface) }
-            do {
-                let terminal: TerminalID
-                let resource: ResourceID?
-                if detached {
-                    let created = try await machineConnection.createDetachedTerminal(cwd: cwd, size: targetSize)
-                    (terminal, resource) = (created.terminalID, created.terminalResourceID)
-                } else {
-                    var key = existing
-                    var scratch: WorkspaceKey?
-                    if key == nil {
-                        let created = try await machineConnection.createWorkspace(name: name)
-                        (key, scratch) = (created.key, created.key)
-                    }
-                    guard let key else { return ActionWorkFailure("open terminal on machine: no workspace") }
-                    (terminal, resource) = try await machineConnection.createUnplacedTerminal(in: key, cwd: cwd, size: targetSize)
-                    if let scratch { _ = try? await machineConnection.closeWorkspace(scratch) }
-                }
-                let ref = RemoteTerminalRef(sessionID: session, terminalID: terminal, sessionName: name)
-                if let resource { self?.remember(ref, resource: resource) }
-                let created = try await homeConnection.newRemoteTerminalTab(ref, in: paneHandle, title: RemoteStrings.terminalOn(name))
-                if let tabName { try await homeConnection.renameTab(created.surface, to: tabName) }
-                // Placed by moving the new tab to a split of its pane (move-tab-to-split): no local seed shell.
-                if let direction {
-                    _ = try await homeConnection.moveTabToSplit(created.surface, pane: paneHandle, edge: direction == .right ? .right : .bottom,
-                                                                ratio: ratio, keepFocus: keepFocus)
-                }
-                createdSurface = created.surface; placed?(created.surface)
-                // The terminal exists and is placed; a command that cannot be typed is reported, not rolled back.
-                if let text = command.map({ $0 + "\n" }) ?? typing, !text.isEmpty {
-                    guard let resource else { return ActionWorkFailure(RemoteStrings.machineHasNoTerminal) }
-                    try await machineConnection.writeTerminal(resource, text: text)
-                }
-                return nil
-            } catch {
-                return ActionWorkFailure("open terminal on machine", error)
-            }
-        })
+        guard let work = RemoteTerminalCreation.start(
+            on: machine, in: pane.handle, home: home, name: name, cwd: cwd, size: targetSize, direction: direction,
+            tabName: tabName, title: RemoteStrings.terminalOn(name), command: command, typing: typing,
+            ratio: ratio, keepFocus: keepFocus, missingTerminal: RemoteStrings.machineHasNoTerminal,
+            remember: { [weak self] in self?.remember($0, resource: $1) }, placed: placed, finished: finished
+        ) else { return ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) }
+        services.registry.track(work)
         return nil
     }
 

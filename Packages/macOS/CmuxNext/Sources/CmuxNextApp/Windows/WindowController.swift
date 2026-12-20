@@ -16,6 +16,7 @@ import CmuxNextLayout
 import CmuxNextAppCore
 import CmuxNextOnboarding
 import CmuxNextSettings
+import CmuxNextSidebarActions
 
 /// One window: sidebar, titlebar, and the content of the workspace it shows.
 /// Which workspace that is, plus frame and sidebar width, persist in the
@@ -103,15 +104,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         let sidebar = SidebarBridge(services: services, state: state)
         self.sidebar = sidebar; DebugTimings.markLaunch("window.sidebar_bridge_made") // startup-tti: window.make_start to window.sidebar_made split
         SidebarProfileControl(services: services, state: state).install(model: sidebar.model, sidebar: sidebar.container.sidebarView); DebugTimings.markLaunch("window.profile_control_made")
-        // The footer's Search button opens the Command Palette (Lawrence 2026-11-23: "we need some mechanism to
-        // educate user about cmd shift p"): the press runs the same action as the shortcut, and the tooltip
-        // shows its bound key (plans/cmux-next/sidebar-search.md).
-        sidebar.container.sidebarView.onSearch = { [weak registry = services.registry] _ in
-            _ = registry?.perform("commandPalette", invocation: ActionInvocation(origin: .user))
-        }
-        sidebar.container.sidebarView.followSearchShortcut { [registry = services.registry] in
-            registry.shortcutDisplay(for: "commandPalette")
-        }
+        services.registry.installSidebarFooter(in: sidebar.container.sidebarView)
         DebugTimings.markLaunch("window.sidebar_made"); root = WindowRootView(sidebar: sidebar.container, activeLook: services.activeLook) // startup-tti sub-marks
         services.wallpaperBadge.add(root.backdropView) // a live wallpaper's badge shows the signed-in account
         // The static toggle runs the same action as the shortcut, palette and menu (R68).

@@ -499,7 +499,7 @@ enum AgentHandlers {
             guard let own = QuitAgents.environment(context.services) else { throw ActionFailure(message: MiscHandlerStrings.forkTerminalAgents) }
             environment = own
         }
-        let connection = try context.requireConnection()
+        guard let connection = context.daemon.creationConnection else { throw ActionFailure(message: MiscHandlerStrings.daemonOffline) }
         let handle = pane.pane.handle
         let rowHeight = pane.workspace?.layoutModel.newRowHeight(below: pane.layoutPaneID) ?? 1000
         let targetSize = paneForkTerminalSize(pane, destination: TerminalForkPlacement(destination), rowHeight: rowHeight)

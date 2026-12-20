@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sidebar.plus.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace Search with a creation menu. Compact shows labels and shortcuts. Full adds icons."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "検索を作成メニューに置き換えます。コンパクトでは名前とショートカットを、フルではアイコンも表示します。"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "استبدل البحث بقائمة إنشاء. يعرض الوضع المضغوط الأسماء والاختصارات، ويضيف الوضع الكامل الأيقونات."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zamijenite pretragu menijem za kreiranje. Sažeti prikaz sadrži nazive i prečice, a puni dodaje ikone."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erstat Søg med en menu til oprettelse. Kompakt viser navne og genveje. Fuld tilføjer ikoner."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ersetzt die Suche durch ein Menü zum Erstellen. Kompakt zeigt Namen und Kurzbefehle. Vollständig zeigt zusätzlich Symbole."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sustituye Buscar por un menú de creación. La vista compacta muestra nombres y atajos. La completa añade iconos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Remplace la recherche par un menu de création. Le mode compact affiche les intitulés et raccourcis. Le mode complet ajoute les icônes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sostituisce Cerca con un menu di creazione. La vista compatta mostra nomi e scorciatoie. Quella completa aggiunge le icone."
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ជំនួសការស្វែងរកដោយម៉ឺនុយបង្កើត។ ទម្រង់បង្រួមបង្ហាញឈ្មោះ និងផ្លូវកាត់។ ទម្រង់ពេញបន្ថែមរូបតំណាង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "검색을 만들기 메뉴로 바꿉니다. 간결한 보기에는 이름과 단축키가 표시되며 전체 보기에는 아이콘도 표시됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erstatt Søk med en meny for oppretting. Kompakt viser navn og snarveier. Full legger til ikoner."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zastępuje wyszukiwanie menu tworzenia. Widok kompaktowy pokazuje nazwy i skróty. Pełny dodaje ikony."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Substitui a busca por um menu de criação. A versão compacta mostra nomes e atalhos. A completa inclui ícones."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Заменяет поиск меню создания. Компактный вид показывает названия и сочетания клавиш. Полный добавляет значки."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "แทนที่การค้นหาด้วยเมนูสร้าง แบบย่อแสดงชื่อและปุ่มลัด แบบเต็มเพิ่มไอคอน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ara yerine oluşturma menüsünü gösterir. Kompakt görünümde adlar ve kısayollar, tam görünümde ayrıca simgeler gösterilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Замінює пошук меню створення. Стислий вигляд показує назви й клавіатурні скорочення. Повний додає значки."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Thay Tìm kiếm bằng menu tạo. Chế độ thu gọn hiển thị tên và phím tắt. Chế độ đầy đủ thêm biểu tượng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "将搜索替换为新建菜单。紧凑模式显示名称和快捷键，完整模式还显示图标。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "以新增選單取代搜尋。精簡模式顯示名稱和快速鍵，完整模式也會顯示圖示。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
