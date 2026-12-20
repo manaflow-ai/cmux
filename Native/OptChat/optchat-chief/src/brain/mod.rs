@@ -908,6 +908,7 @@ enum Source {
     /// The note that resumes a turn a host stop cut (`HostState::resumes`),
     /// with the cut messages' full text for the turn's prompt.
     Resume {
+        answers: Vec<String>,
         remote: bool,
         requires_approval: bool,
         cut: Vec<String>,
@@ -1559,6 +1560,7 @@ impl Brain {
                     remote: resume.remote,
                     requires_approval: resume.requires_approval,
                     cut: resume.messages,
+                    answers: resume.answers,
                 },
                 images: Vec::new(),
                 conversation: resume.conversation,

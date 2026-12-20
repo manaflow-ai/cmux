@@ -146,13 +146,22 @@ impl Brain {
     /// Messages the person retracted, or whose turn the owner stopped
     /// (chief.stop: the person asked for the silence), need no reply.
     pub(super) fn reply_not_needed(&mut self, ids: &[String]) {
+        let waiting = self.state.relay_waiters.len();
+        self.state.relay_waiters.retain(|id| !ids.contains(id));
+        self.acknowledged(ids);
+        if self.state.relay_waiters.len() != waiting {
+            self.save();
+        }
+    }
+
+    /// A tapback clears the human reminder, but an ACP client still
+    /// needs an answer ID to know the report's turn has ended.
+    pub(super) fn acknowledged(&mut self, ids: &[String]) {
         let before = self.state.awaiting.len();
         self.state.awaiting.retain(|a| !ids.contains(&a.id));
         // Nor does a turn carry it on (a start that stalled carried it).
         self.state.carry_answers.retain(|id| !ids.contains(id));
-        let waiting = self.state.relay_waiters.len();
-        self.state.relay_waiters.retain(|id| !ids.contains(id));
-        if self.state.awaiting.len() != before || self.state.relay_waiters.len() != waiting {
+        if self.state.awaiting.len() != before {
             self.save();
         }
     }

@@ -383,9 +383,11 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 r.remote |= remote;
                 r.requires_approval |= requires_approval;
                 r.messages.extend(cut);
+                super::turns::add_answers(&mut r.answers, turn.answers.clone());
             }
             None => state.resumes.push(Resume {
                 conversation: side,
+                answers: turn.answers.clone(),
                 remote,
                 requires_approval,
                 messages: cut,

@@ -233,3 +233,70 @@ fn stopping_a_relay_never_creates_a_later_synthetic_owner_reply() {
     assert!(h.brain.awaiting_replies().is_empty());
     assert!(h.owner.lock().unwrap().sends().is_empty());
 }
+
+#[test]
+fn a_reaction_to_one_report_does_not_strand_its_transport_waiter() {
+    use optchat_chief::brain::Input;
+    let mut h = Harness::new(no_reply());
+    let a = hold_report(&mut h);
+    let b = report(&mut h, "agent~Fern~fyi~~another");
+    h.agents.wait_steers(1);
+    while !h.brain.state().relay_waiters.contains(&b) {
+        h.poll_step();
+    }
+    let line = h.chat.logged_id(&format!("{CONV}#1")).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::React {
+        id: line,
+        reaction: "ack".into(),
+        reply: tx,
+    });
+    rx.try_recv()
+        .unwrap()
+        .expect("acknowledges the first message");
+    h.agents.hold(false);
+    h.settle_posts();
+    assert_eq!(markers(&h), vec![(vec![a, b], None, None)]);
+    assert!(h.brain.state().relay_waiters.is_empty());
+}
+
+#[test]
+fn an_upstream_retry_then_silence_closes_the_original_relay() {
+    use std::time::{Duration, Instant};
+    let quiet = no_reply();
+    let mut h = Harness::new(Box::new(move |n, blocks| {
+        if n == 0 {
+            vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":"Checking."}}),
+                ),
+            ]
+        } else {
+            quiet(n, blocks)
+        }
+    }));
+    h.brain
+        .set_upstream_resume_backoff(vec![Duration::from_millis(10)]);
+    h.agents.inner.lock().unwrap().answer_error =
+        Some("API Error: 502 upstream request failed. This is a server-side issue".into());
+    h.connect();
+    let id = report(&mut h, "agent~Basil~fyi~~retry");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(Instant::now() < deadline);
+        if let Ok(input) = h.rx.recv_timeout(Duration::from_millis(20)) {
+            h.brain.step(input);
+        } else if let Some(at) = h.brain.next_timer() {
+            if at <= Instant::now() {
+                h.brain.on_timer();
+            }
+        } else if h.brain.is_idle() {
+            break;
+        }
+    }
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
+    assert_eq!(markers(&h), vec![(vec![id], None, None)]);
+    assert!(h.brain.state().relay_waiters.is_empty());
+}

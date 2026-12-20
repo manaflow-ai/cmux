@@ -967,6 +967,9 @@ pub struct Item {
 /// A cut turn to run again (`HostState::resumes`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
+    /// Answer IDs belong to this conversation even across a retry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<String>,
     /// The side conversation (None: the main one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,

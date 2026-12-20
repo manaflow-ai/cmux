@@ -2411,6 +2411,7 @@ impl Brain {
                     remote: resume.remote,
                     requires_approval: resume.requires_approval,
                     cut: resume.messages,
+                    answers: resume.answers,
                 },
                 images: Vec::new(),
                 conversation: resume.conversation,
@@ -2515,6 +2516,7 @@ pub(super) fn item(queued: &Queued) -> Item {
             remote,
             requires_approval,
             cut,
+            ..
         } => Item {
             conversation: queued.conversation.clone(),
             remote: *remote,
@@ -2619,6 +2621,7 @@ impl Brain {
                 Source::Message { id, .. } if !id.is_empty() => {
                     add_answers(&mut answers, vec![id.clone()]);
                 }
+                Source::Resume { answers: prior, .. } => add_answers(&mut answers, prior.clone()),
                 Source::Spawn(r) => {
                     if let Some(record) = self.state.spawns.get(&r.spawn) {
                         // A subagent told during a later turn answers that
