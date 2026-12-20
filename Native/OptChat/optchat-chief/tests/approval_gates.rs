@@ -1165,6 +1165,33 @@ fn deliver_from_agent(h: &mut Harness, sender: &str, text: &str) {
 }
 
 #[test]
+fn a_restricted_orphan_still_holds_the_spawn_floor_after_stop_and_link_loss() {
+    let mut h = harness(None, false, started());
+    h.agents.hold(true);
+    deliver_from_agent(&mut h, "lane-a", "check a long task");
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    assert_eq!(h.brain.spawn_policy(), Some("ask"));
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    let ended = loop {
+        match h.rx.recv_timeout(WAIT).unwrap() {
+            input @ Input::TurnEnded { .. } => break input,
+            input => h.brain.step(input),
+        }
+    };
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.brain.step(ended);
+    assert!(!h.brain.state().orphans.is_empty());
+    assert!(h.brain.state().resumes.is_empty());
+    assert_eq!(h.brain.spawn_policy(), Some("ask"));
+}
+
+#[test]
 fn another_agents_message_through_the_cli_is_that_agents_and_takes_the_ask_floor() {
     // Gap 1 (chief-acpmux-gaps.md): a lane's `cmux chief -p` posts as the
     // owner, so it ran under the owner's approve-all and read as the owner.
