@@ -31,7 +31,7 @@ pub const OWNER_KEY: &str = "CMUX_CHIEF_OWNER_SOCKET";
 #[cfg(unix)]
 pub(crate) fn publish_owner(root: &Path, owner: &Path) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
-    use std::os::unix::fs::{MetadataExt, symlink};
+    use std::os::unix::fs::MetadataExt;
     let private = std::fs::symlink_metadata(root)?;
     if !private.is_dir() || private.mode() & 0o077 != 0 {
         return Err(Error::new(
@@ -58,7 +58,7 @@ pub(crate) fn publish_owner(root: &Path, owner: &Path) -> std::io::Result<()> {
         }
     }
     let temp = root.join(format!("owner.sock.{}.tmp", std::process::id()));
-    symlink(owner, &temp)?;
+    std::os::unix::fs::symlink(owner, &temp)?;
     if let Err(e) = std::fs::rename(&temp, &link) {
         let _ = std::fs::remove_file(&temp);
         return Err(e);

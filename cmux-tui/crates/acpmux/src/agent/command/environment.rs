@@ -45,3 +45,32 @@ pub(in crate::agent) fn command_env_with(
     }
     env.into_iter().collect()
 }
+
+/// The profile's env with its `${keychain:…}` and `${env:…}` references
+/// resolved (`config::profiles`). The secret store is asked only when a
+/// value holds a reference; the lookup blocks, so a multi-thread runtime
+/// moves it off its worker first.
+pub(crate) fn resolved_profile_env(
+    profile: &HarnessProfile,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut env = profile.env.clone();
+    if !crate::config::profiles::has_env_refs(&env) {
+        return Ok(env);
+    }
+    let resolve = |env: &mut std::collections::BTreeMap<String, String>| {
+        crate::config::profiles::resolve_env_refs(
+            env,
+            &crate::login_env::reference_var,
+            &crate::config::profiles::keychain_lookup,
+        )
+    };
+    let multi_thread = tokio::runtime::Handle::try_current()
+        .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+    let result = if multi_thread {
+        tokio::task::block_in_place(|| resolve(&mut env))
+    } else {
+        resolve(&mut env)
+    };
+    result.map_err(|e| anyhow!(e))?;
+    Ok(env)
+}
