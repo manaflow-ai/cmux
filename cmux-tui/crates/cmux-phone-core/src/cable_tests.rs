@@ -102,8 +102,52 @@ fn home_is_the_button_and_the_app_switcher_the_bottom_edge_swipe_that_rests() {
     let all = touches(&switcher);
     assert!(all.iter().all(|t| t.3 == Edge::Bottom));
     let rest = &switcher.steps[switcher.steps.len() - 2];
-    assert_eq!(rest.after_ms, APP_SWITCH_PAUSE_MS);
+    assert_eq!(rest.after_ms, APP_SWITCH_HOLD_MOVE_MS);
     assert!(matches!(rest.event, Event::Touch { phase: Phase::Move, .. }));
+}
+
+/// The 16 Plus on iOS 27.2 over Cable: a 250 ms flick to y 0.45 that rested 600 ms went Home 6 of
+/// 6; a slow drag to about y 0.6 then held opened the switcher. A still hold (one move, then no
+/// event until the lift) went Home once the helper had sent any other drag, so the hold is moves
+/// that wobble in place. The switcher plan drags up slowly, ends held around 0.6 or lower on the
+/// screen, keeps the finger reporting while it holds, and lifts where it held.
+#[test]
+fn the_app_switcher_drags_up_slowly_to_about_0_6_and_holds_before_lifting() {
+    let switcher =
+        plan(&input(json!({"kind": "button", "button": "app-switch"})), SCREEN, Layout::Us)
+            .unwrap();
+    let all = touches(&switcher);
+    let steps = &switcher.steps;
+    assert_eq!(all.len(), steps.len());
+    assert!(all.iter().all(|t| t.3 == Edge::Bottom), "{all:?}");
+    // Down at the bottom edge's middle; up last.
+    assert_eq!(all[0].2, Phase::Down);
+    assert!((all[0].0 - 0.5).abs() < 1e-9 && all[0].1 > 0.99, "{:?}", all[0]);
+    assert_eq!(all.last().unwrap().2, Phase::Up);
+    assert!(all[1..all.len() - 1].iter().all(|t| t.2 == Phase::Move));
+    // Never above 0.55 of the screen (the flick's 0.45 went Home).
+    assert!(all.iter().all(|t| t.1 >= 0.55), "{all:?}");
+
+    // The drag: from the down to the first point within 0.01 of where it lifts.
+    let top = all.last().unwrap().1;
+    let reached = all.iter().position(|t| (t.1 - top).abs() < 0.01).unwrap();
+    let ys: Vec<f64> = all[..=reached].iter().map(|t| t.1).collect();
+    assert!(ys.windows(2).all(|w| w[1] < w[0] && w[0] - w[1] <= 0.05), "slow and upward: {ys:?}");
+    let drag_ms: u32 = steps[..reached].iter().map(|s| s.after_ms).sum();
+    assert!(drag_ms >= 300, "the drag takes {drag_ms} ms");
+
+    // The hold: at least 600 ms at the top, every gap short (no still finger), barely moving.
+    let hold = &steps[reached..steps.len() - 1];
+    let hold_ms: u32 = hold.iter().map(|s| s.after_ms).sum();
+    assert!(hold_ms >= 600, "holds {hold_ms} ms");
+    assert!(hold.iter().all(|s| s.after_ms <= 100), "{hold:?}");
+    assert!(hold.len() >= 6, "{} hold events", hold.len());
+    assert!(all[reached..].iter().all(|t| (t.1 - top).abs() <= 0.005), "{all:?}");
+    let (_, last_hold_y, ..) = all[all.len() - 2];
+    assert!((last_hold_y - top).abs() <= 0.005);
+
+    let total: u32 = steps.iter().map(|s| s.after_ms).sum();
+    assert_eq!((steps.len(), total), (29, 996));
 }
 
 #[test]

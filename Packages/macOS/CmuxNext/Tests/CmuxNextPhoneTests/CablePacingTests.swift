@@ -43,8 +43,8 @@ struct CablePacingTests {
         #expect(run.end == 93)
     }
 
-    /// The app-switcher plan (a 16 ms down, 10 moves of 24 ms, 8 holds of 50 ms, the up) at 31 ms an event lasts its
-    /// 656 ms plan plus the last event, not 656 + 20 * 31 = 1276 ms.
+    /// A switcher-shaped plan from the pacing measurement (a 16 ms down, 10 moves of 24 ms, 8 holds of 50 ms, the up)
+    /// at 31 ms an event lasts its 656 ms plan plus the last event, not 656 + 20 * 31 = 1276 ms.
     @Test func theAppSwitcherPlanLastsItsPlan() {
         let waits = [16.0] + Array(repeating: 24.0, count: 10) + Array(repeating: 50.0, count: 8) + [0]
         let run = replay(waits: waits, costs: Array(repeating: 31, count: 20))

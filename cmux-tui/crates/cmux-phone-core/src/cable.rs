@@ -42,11 +42,24 @@ pub const KEY_MS: u32 = 8;
 pub const BUTTON_MS: u32 = 80;
 /// Text longer than this many characters is pasted, not typed key by key.
 pub const PASTE_AFTER: usize = 200;
-/// After Command-V, before the app restores the phone's pasteboard: the paste reads it when the
-/// key goes down, and this leaves the text field its turn.
+/// After Command-V: the paste reads the phone's pasteboard when the key goes down, and this leaves
+/// the text field its turn. The pasteboard keeps the pasted text afterwards (an "Allow Paste"
+/// question can hold the paste until someone answers it, so the app never restores the old one).
 pub const PASTE_SETTLE_MS: u32 = 300;
-/// The app switcher: the bottom-edge swipe rests this long at the top before lifting.
-pub const APP_SWITCH_PAUSE_MS: u32 = 600;
+/// The app switcher (the 16 Plus on iOS 27.2 over Cable): a slow drag up from the bottom edge to
+/// [`APP_SWITCH_TOP`], [`APP_SWITCH_MOVES`] moves [`APP_SWITCH_MOVE_MS`] apart, then held there
+/// [`APP_SWITCH_HOLD_MOVES`] moves [`APP_SWITCH_HOLD_MOVE_MS`] apart that wobble by
+/// [`APP_SWITCH_WOBBLE`] (a finger's tremor), then the lift. A fast flick to 0.45 that rested
+/// 600 ms went Home 6 of 6; a still hold (one move, then nothing until the lift) opened the
+/// switcher as a helper's first gesture but went Home once the helper had sent any other drag;
+/// the wobbling hold opened it 9 of 9 there.
+pub const APP_SWITCH_TOP: f64 = 0.6;
+pub const APP_SWITCH_MOVES: u32 = 16;
+pub const APP_SWITCH_MOVE_MS: u32 = 20;
+pub const APP_SWITCH_HOLD_MOVES: u32 = 11;
+pub const APP_SWITCH_HOLD_MOVE_MS: u32 = 60;
+/// Of the screen's height (about 2 points on a phone).
+pub const APP_SWITCH_WOBBLE: f64 = 0.002;
 
 /// HID consumer page and its button usages (CoreDevice's `sendCustomButton`).
 pub const CONSUMER_PAGE: u16 = 0x0C;
@@ -191,25 +204,21 @@ impl Planner {
         self.push(Event::Button { page: CONSUMER_PAGE, usage, down: false }, 0);
     }
 
-    /// The bottom edge's swipe up (Home; `pause_ms` at the top: the app switcher).
-    fn home_indicator_swipe(&mut self, pause_ms: u32) -> Result<(), OutsideScreen> {
+    /// The app switcher: down at the bottom edge's middle, a slow drag up to [`APP_SWITCH_TOP`],
+    /// the hold (moves that wobble in place), then the lift (every event `edge: bottom`).
+    fn app_switcher_swipe(&mut self) -> Result<(), OutsideScreen> {
         let (width, height) = self.screen;
-        let from = (width / 2.0, height);
-        let to = (width / 2.0, height * 0.45);
-        let mut touches = input::swipe(self.screen, from, to, 0.25)?;
-        if pause_ms > 0 {
-            // Rest at the top before lifting: a move in place, then the lift `pause_ms` later.
-            if let Some(last) = touches.pop() {
-                let rest = Touch { phase: TouchPhase::Moved, ..last };
-                touches.push(rest);
-                touches.push(Touch {
-                    offset_micros: last.offset_micros + i64::from(pause_ms) * 1000,
-                    ..last
-                });
-            }
+        let x = width / 2.0;
+        self.touch((x, height), Phase::Down, Edge::Bottom, 16)?;
+        for step in 1..=APP_SWITCH_MOVES {
+            let y = 1.0 - (1.0 - APP_SWITCH_TOP) * f64::from(step) / f64::from(APP_SWITCH_MOVES);
+            self.touch((x, height * y), Phase::Move, Edge::Bottom, APP_SWITCH_MOVE_MS)?;
         }
-        self.touches(&touches, Edge::Bottom);
-        Ok(())
+        for step in 1..=APP_SWITCH_HOLD_MOVES {
+            let y = APP_SWITCH_TOP + APP_SWITCH_WOBBLE * f64::from(step % 2);
+            self.touch((x, height * y), Phase::Move, Edge::Bottom, APP_SWITCH_HOLD_MOVE_MS)?;
+        }
+        self.touch((x, height * APP_SWITCH_TOP), Phase::Up, Edge::Bottom, 0)
     }
 
     fn type_text(&mut self, text: &str) -> Option<String> {
@@ -292,7 +301,7 @@ pub fn plan(input: &HidInput, screen: (f64, f64), layout: Layout) -> Result<Plan
         }
         HidInput::Button { button } => match button.as_str() {
             "home" => planner.button(HOME, BUTTON_MS),
-            "app-switch" => planner.home_indicator_swipe(APP_SWITCH_PAUSE_MS)?,
+            "app-switch" => planner.app_switcher_swipe()?,
             "lock" => planner.button(POWER, BUTTON_MS),
             "volume-up" => planner.button(VOLUME_UP, BUTTON_MS),
             "volume-down" => planner.button(VOLUME_DOWN, BUTTON_MS),
