@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50669439986",
+  "recorded_at": "2026-12-20T19:39:10Z",
+  "reason": "cmux-tui e12c27b47bbb changes the image's cmux-tui (pinned e5d775a74c04)",
+  "dry_run": false,
+  "cmux_tui": "e12c27b47bbbf24cdc881fb3e81eff9466c37ca0",
+  "fixes": [
+    {
+      "sha": "c1cc3b688f26562b219b1140f0447d3ab5a8ea95",
+      "mergedAt": "2026-12-20T19:02:37Z",
+      "subject": "build(diff-sidecar,cmux-cloud-client,cmux-next-ios,cmux-hop-relay,cmux-projection): gate codegen/nfs/server stacks and trim unused default deps (#87289)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T19:39:10Z",
+    "snapshot_id": "sh-07244398fef5419abbde6ae0d0eb0d41",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50669439986): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "be3404a1bfc1ff433afd669d1da8a890230b1beb",
+    "image": "cloud-native-auto-e12c27b4-50669439986-1",
+    "revision": "ci-50669439986-1",
+    "at": "2026-12-20T19:39:10Z"
+  },
+  "rolled_back": false
+}
