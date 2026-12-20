@@ -721,7 +721,7 @@
 .onb-progress {
   width: 50%;
   height: var(--ds-space-1);
-  margin-bottom: var(--ds-space-2);
+  margin: 0 auto var(--ds-space-2);
   overflow: hidden;
   border-radius: var(--ds-radius-full, 999px);
   background: var(--ds-color-hover);

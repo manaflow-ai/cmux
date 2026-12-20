@@ -101,27 +101,33 @@ const EVAL_FOLDERS = new Set(["eval", "evals", "evaluation", "evaluations"]);
 /** A folder that makes everything under it documentation. */
 const DOC_FOLDERS = new Set(["doc", "docs"]);
 
-const GENERATED_SUFFIXES = [
-  ".pb.go",
-  ".pb.cc",
-  ".pb.h",
-  ".pbxproj",
-  "_pb2.py",
-  "_pb2_grpc.py",
-  ".g.dart",
-  ".g.cs",
-  ".freezed.dart",
-  ".min.js",
-  ".min.css",
-  ".js.map",
-  ".css.map",
-  ".snap",
-  // Translation catalogs: Xcode and `scripts/localize-changes` write them, and 21 locales of one
-  // string would otherwise swamp the code beside it.
-  ".xcstrings",
-  ".strings",
-  ".stringsdict",
-];
+const FOLDER_GENERATED = 1;
+const FOLDER_EVAL = 2;
+const FOLDER_MOCK = 4;
+const FOLDER_TEST = 8;
+const FOLDER_DOC = 16;
+
+const FOLDER_BITS: ReadonlyMap<string, number> = new Map<string, number>([
+  ...[...GENERATED_FOLDERS].map((name): [string, number] => [name, FOLDER_GENERATED]),
+  ...[...EVAL_FOLDERS].map((name): [string, number] => [name, FOLDER_EVAL]),
+  ...[...MOCK_FOLDERS].map((name): [string, number] => [name, FOLDER_MOCK]),
+  ...[...TEST_FOLDERS].map((name): [string, number] => [name, FOLDER_TEST]),
+  ...[...DOC_FOLDERS].map((name): [string, number] => [name, FOLDER_DOC]),
+]);
+
+// Translation catalogs (`.xcstrings`, `.strings`, `.stringsdict`) are included so 21 locales of
+// one string never swamp the code beside it.
+const GENERATED_SUFFIX_RE =
+  /(?:\.pb\.(?:go|cc|h)|\.pbxproj|_pb2(?:_grpc)?\.py|\.(?:g|freezed)\.dart|\.g\.cs|\.min\.(?:js|css)|\.(?:js|css)\.map|\.snap|\.xcstrings|\.strings(?:dict)?)$/;
+
+const KIND_RANK: Readonly<Record<FileKind, number>> = {
+  code: 0,
+  tests: 1,
+  mocks: 2,
+  docs: 3,
+  evals: 4,
+  generated: 5,
+};
 
 // A name matches a kind two ways: around a delimiter (`foo.test.ts`, `test_foo.py`, `foo-mock.ts`)
 // and at a camel-case boundary (`AgentPaneTests.swift`, `MockHomeSource.swift`). Neither matches a
@@ -148,15 +154,21 @@ const MOCK_CAMEL = /^(?:Mock|Fixture|Stub|Fake)[A-Z0-9]|[a-z0-9](?:Mocks?|Fixtur
 const EVAL_DELIMITED = /(?:^|[.\-_])(?:eval|evals)(?:$|[.\-_])/i;
 const EVAL_CAMEL = /[a-z0-9]Evals?$/;
 
-function segments(path: string): string[] {
-  return path.split("/").filter((part) => part.length > 0 && part !== ".");
-}
-
-/** The file name without its last extension, and the lowercased extension (no dot). */
-function split(name: string): { stem: string; extension: string } {
-  const dot = name.lastIndexOf(".");
-  if (dot <= 0) return { stem: name, extension: "" };
-  return { stem: name.slice(0, dot), extension: name.slice(dot + 1).toLowerCase() };
+function scanFolderBits(path: string, limit: number): number {
+  let bits = 0;
+  let pos = 0;
+  while (pos < limit) {
+    const slash = path.indexOf("/", pos);
+    const end = slash < 0 || slash > limit ? limit : slash;
+    const len = end - pos;
+    if (len > 0 && !(len === 1 && path.charCodeAt(pos) === 46)) {
+      const bit = FOLDER_BITS.get(path.slice(pos, end).toLowerCase());
+      if (bit !== undefined) bits |= bit;
+    }
+    if (slash < 0 || slash >= limit) break;
+    pos = slash + 1;
+  }
+  return bits;
 }
 
 /**
@@ -165,24 +177,44 @@ function split(name: string): { stem: string; extension: string } {
  */
 export function fileKind(path: string, declaredGenerated?: ReadonlySet<string>): FileKind {
   if (declaredGenerated?.has(path)) return "generated";
-  const parts = segments(path);
-  const name = parts[parts.length - 1] ?? "";
-  const lower = name.toLowerCase();
-  const folders = parts.slice(0, -1).map((part) => part.toLowerCase());
-  const { stem, extension } = split(name);
-  const has = (folder: ReadonlySet<string>) => folders.some((part) => folder.has(part));
 
-  const prose = PROSE_EXTENSIONS.has(extension);
+  let nameStart = 0;
+  let nameEnd = 0;
+  let folderLimit = 0;
+  let pos = path.length;
+  while (pos > 0) {
+    while (pos > 0 && path.charCodeAt(pos - 1) === 47) pos -= 1;
+    if (pos === 0) break;
+    const slash = path.lastIndexOf("/", pos - 1);
+    const start = slash + 1;
+    if (pos - start === 1 && path.charCodeAt(start) === 46) {
+      pos = slash;
+      continue;
+    }
+    nameStart = start;
+    nameEnd = pos;
+    folderLimit = slash > 0 ? slash : 0;
+    break;
+  }
+
+  const name = nameEnd > nameStart ? path.slice(nameStart, nameEnd) : "";
+  const lower = name.toLowerCase();
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  const prose = extension.length > 0 && PROSE_EXTENSIONS.has(extension);
 
   if (LOCKFILES.has(lower)) return "generated";
-  if (GENERATED_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return "generated";
+  if (dot >= 0 && GENERATED_SUFFIX_RE.test(lower)) return "generated";
   // A document titled for its subject is still a document: the four hand-written
   // `Resources/**/GENERATED.md` in this repo explain which script writes that directory, and a
   // person reads them. `api.generated.md` keeps its delimited suffix and stays generated, as does
   // any prose in a generated tree.
   if (!(prose && GENERATED_TITLE.test(stem)) && (GENERATED_DELIMITED.test(stem) || GENERATED_CAMEL.test(stem)))
     return "generated";
-  if (has(GENERATED_FOLDERS)) return "generated";
+
+  const folderBits = folderLimit > 0 ? scanFolderBits(path, folderLimit) : 0;
+  if ((folderBits & FOLDER_GENERATED) !== 0) return "generated";
 
   // Prose is documentation wherever it sits: `plans/mermaid-EVAL.md` is a plan, not an eval.
   if (prose) return "docs";
@@ -194,16 +226,16 @@ export function fileKind(path: string, declaredGenerated?: ReadonlySet<string>):
   if (MOCK_DELIMITED.test(stem) || MOCK_CAMEL.test(stem)) return "mocks";
 
   // Among folders the narrower one wins: everything under `Tests/Fixtures/` is a fixture.
-  if (has(EVAL_FOLDERS)) return "evals";
-  if (has(MOCK_FOLDERS)) return "mocks";
-  if (has(TEST_FOLDERS)) return "tests";
+  if ((folderBits & FOLDER_EVAL) !== 0) return "evals";
+  if ((folderBits & FOLDER_MOCK) !== 0) return "mocks";
+  if ((folderBits & FOLDER_TEST) !== 0) return "tests";
 
-  if (DOC_EXTENSIONS.has(extension)) return "docs";
+  if (extension.length > 0 && DOC_EXTENSIONS.has(extension)) return "docs";
   // The whole name, never the stem: `LICENSE` and `CHANGELOG` are documents, but `changelog.ts`,
   // `security.ts` and `changes.css` are the code that serves them. A document with an extension
   // is already caught above, because its extension is prose or `.txt`.
   if (DOC_NAMES.has(lower)) return "docs";
-  if (has(DOC_FOLDERS)) return "docs";
+  if ((folderBits & FOLDER_DOC) !== 0) return "docs";
 
   return "code";
 }
@@ -218,15 +250,28 @@ export function orderByKind<T>(
   pathOf: (item: T) => string,
   declaredGenerated?: ReadonlySet<string>,
 ): readonly T[] {
-  if (items.length < 2) return items;
-  const ranked = items.map((item, index) => ({
-    item,
-    index,
-    rank: FILE_KINDS.indexOf(fileKind(pathOf(item), declaredGenerated)),
-  }));
-  if (ranked.every((entry) => entry.rank === ranked[0]!.rank)) return items;
-  ranked.sort((left, right) => left.rank - right.rank || left.index - right.index);
-  return ranked.map((entry) => entry.item);
+  const count = items.length;
+  if (count < 2) return items;
+  const firstRank = KIND_RANK[fileKind(pathOf(items[0]!), declaredGenerated)];
+  let buckets: [T[], T[], T[], T[], T[], T[]] | null = null;
+  for (let i = 1; i < count; i += 1) {
+    const item = items[i]!;
+    const rank = KIND_RANK[fileKind(pathOf(item), declaredGenerated)];
+    if (buckets === null) {
+      if (rank === firstRank) continue;
+      buckets = [[], [], [], [], [], []];
+      const firstBucket = buckets[firstRank]!;
+      for (let j = 0; j < i; j += 1) firstBucket.push(items[j]!);
+    }
+    buckets[rank]!.push(item);
+  }
+  if (buckets === null) return items;
+  const out: T[] = [];
+  for (let rank = 0; rank < 6; rank += 1) {
+    const bucket = buckets[rank]!;
+    for (let i = 0; i < bucket.length; i += 1) out.push(bucket[i]!);
+  }
+  return out;
 }
 
 /**
@@ -234,16 +279,29 @@ export function orderByKind<T>(
  * `declaredGenerated` is the host's generated list, as in ``fileKind``.
  */
 export function kindTotals(files: readonly ChangedFile[], declaredGenerated?: ReadonlySet<string>): KindTotal[] {
-  const totals = new Map<FileKind, { files: number; additions: number; deletions: number }>();
-  for (const file of files) {
-    const kind = fileKind(file.path, declaredGenerated);
-    const total = totals.get(kind) ?? { files: 0, additions: 0, deletions: 0 };
-    total.files += 1;
-    total.additions += file.additions ?? 0;
-    total.deletions += file.deletions ?? 0;
-    totals.set(kind, total);
+  const counts = [0, 0, 0, 0, 0, 0];
+  const additions = [0, 0, 0, 0, 0, 0];
+  const deletions = [0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]!;
+    const rank = KIND_RANK[fileKind(file.path, declaredGenerated)];
+    counts[rank] = counts[rank]! + 1;
+    additions[rank] = additions[rank]! + (file.additions ?? 0);
+    deletions[rank] = deletions[rank]! + (file.deletions ?? 0);
   }
-  return FILE_KINDS.filter((kind) => totals.has(kind)).map((kind) => ({ kind, ...totals.get(kind)! }));
+  const out: KindTotal[] = [];
+  for (let rank = 0; rank < 6; rank += 1) {
+    const count = counts[rank]!;
+    if (count > 0) {
+      out.push({
+        kind: FILE_KINDS[rank]!,
+        files: count,
+        additions: additions[rank]!,
+        deletions: deletions[rank]!,
+      });
+    }
+  }
+  return out;
 }
 
 /**

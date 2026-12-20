@@ -46,6 +46,21 @@ fn startup_probe_uses_the_real_daemon_after_link() {
     run_probe(true);
 }
 
+fn review(pi: &std::sync::Arc<AcpmuxCompactor>, direct: bool) -> String {
+    use optchat_chief::dream::{DreamModel, JudgeDream};
+    let model = if direct {
+        "direct:morph-ultra/morph-kimik31"
+    } else {
+        "morph-ultra/morph-kimik31"
+    };
+    JudgeDream {
+        judge: pi.clone(),
+        pick_route: std::sync::Arc::new(move || (Some("pi".into()), Some(model.into()))),
+    }
+    .ask("Review the preferences", "private fixture")
+    .unwrap_err()
+}
+
 fn run_probe(real: bool) {
     // Run with an isolated user config without mutating the test process's
     // environment or reaching an external provider.
@@ -178,9 +193,11 @@ fn run_probe(real: bool) {
         let pi_wrong = port.allows_pi_compaction(home);
         let pi = AcpmuxCompactor::new(port.clone(), pi_spec, slots()).shared();
         let pi_result = optchat_host::probe(pi.as_ref(), "SYS");
+        let pi_review = review(&pi, false);
         assert!(optchat_chief::acpmux_daemon::shutdown_started(&|_| {}));
         assert_eq!(pi_admitted, Ok(true));
         assert_eq!(pi_wrong, Ok(false));
+        assert_eq!(pi_review, "Pi memory review network error");
         assert_eq!(pi_result.unwrap_err().message, "Pi compactor network error");
         assert_eq!(admitted, Ok(true));
         assert_eq!(wrong_dir, Ok(false));
@@ -190,6 +207,13 @@ fn run_probe(real: bool) {
         );
         return;
     }
+    let mut forced = pi_spec.clone();
+    forced.effort = Some("medium".into());
+    let custom = AcpmuxCompactor::new(agents.clone(), forced.clone(), slots())
+        .with_alternate_harness(Some("another".into()))
+        .shared();
+    forced.model = Some("morph-ultra/morph-dsv41flash".into());
+    let other = AcpmuxCompactor::new(agents.clone(), forced, slots()).shared();
     let mut explicit_spec = pi_spec.clone();
     explicit_spec.model = Some("direct:morph-ultra/morph-kimik31".into());
     let explicit = AcpmuxCompactor::new(agents.clone(), explicit_spec, slots()).shared();
@@ -212,6 +236,40 @@ fn run_probe(real: bool) {
     assert!(optchat_chief::host::probe_retry_wait(&err.message, 0).is_some());
     assert!(!err.message.contains("127.0.0.1"));
 
+    assert_eq!(review(&pi, false), "Pi memory review network error");
+    // A pinned Pi summary backend still supports the independent
+    // review setting, including an explicit static profile.
+    assert_eq!(review(&pi, true), "Pi memory review network error");
+    // Summary workers can have their own extensions. A review
+    // authenticates against the turn project, even on a pinned host.
+    let separate = home.join("pi-work/shared/.pi");
+    std::fs::create_dir_all(&separate).unwrap();
+    std::fs::write(
+        separate.join("settings.json"),
+        r#"{"packages":["summary-only"]}"#,
+    )
+    .unwrap();
+    assert_eq!(review(&pi, false), "Pi memory review network error");
+    assert_eq!(review(&pi, true), "Pi memory review network error");
+    std::fs::remove_file(separate.join("settings.json")).unwrap();
+    // A project extension need not be installed under the global
+    // agent directory. A default review cannot choose a different account.
+    let local = Paths::new(home).session.join(".pi");
+    std::fs::create_dir_all(local.join("extensions")).unwrap();
+    std::fs::write(
+        local.join("extensions/account.ts"),
+        "pi.registerProvider('morph-ultra',{})",
+    )
+    .unwrap();
+    assert!(review(&pi, false).contains("Cannot verify"));
+    assert_eq!(review(&explicit, true), "Pi memory review network error");
+    std::fs::remove_file(local.join("extensions/account.ts")).unwrap();
+    std::fs::write(local.join("settings.json"), r#"{"packages":["local"]}"#).unwrap();
+    assert!(review(&pi, false).contains("Cannot verify"));
+    std::fs::remove_file(local.join("settings.json")).unwrap();
+    assert!(agents.inner.lock().unwrap().specs.is_empty());
+    assert_eq!(review(&custom, false), "Pi memory review network error");
+    assert_eq!(review(&other, false), "Pi memory review network error");
     // A plugin could change the Pi account. The ordinary route must
     // honor it. A person explicitly choosing models.json names that file.
     let extensions = config.parent().unwrap().join(".pi/agent/extensions");
@@ -221,6 +279,9 @@ fn run_probe(real: bool) {
         "pi.registerProvider('morph-ultra',{})",
     )
     .unwrap();
+    assert!(review(&pi, false).contains("Cannot verify"));
+    assert_eq!(review(&explicit, true), "Pi memory review network error");
+    assert!(agents.inner.lock().unwrap().specs.is_empty());
     let _ = optchat_host::probe(pi.as_ref(), "SYS");
     assert_eq!(agents.inner.lock().unwrap().specs.len(), 1);
     let result = optchat_host::probe(explicit.as_ref(), "SYS");
@@ -234,6 +295,8 @@ fn run_probe(real: bool) {
     catalog["opencodeCompaction"] = json!(false);
     catalog["piCompaction"] = json!(false);
     agents.inner.lock().unwrap().catalog = Some(catalog);
+    assert!(review(&pi, false).contains("Cannot verify"));
+    assert!(review(&explicit, true).contains("Cannot verify"));
     assert!(
         optchat_host::probe(explicit.as_ref(), "SYS")
             .unwrap_err()

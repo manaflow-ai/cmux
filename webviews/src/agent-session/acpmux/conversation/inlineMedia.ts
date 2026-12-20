@@ -25,16 +25,34 @@ export type ThumbItem = { src: string; alt: string; label?: string };
 const IMAGE_TOKEN =
   /\s*(?:((?:\*\*|__)?[A-Za-z0-9][A-Za-z0-9'’-]*(?: [A-Za-z0-9'’-]+){0,2}(?:\*\*|__)?:(?:\*\*|__)?)\s+)?(?:(!?)\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|(\S+))\s*/y;
 
+const SVG_EXT_RE = /\.svg$/i;
+const HTTPS_PREFIX_RE = /^https:\/\//i;
+const HTTPS_SCHEME_RE = /^https:/i;
+const LOCAL_PREFIX_RE = /^(?:file:\/\/|~\/|\.{0,2}\/)/i;
+const LINE_SUFFIX_RE = /:\d+(?::\d+)?$/;
+const LABEL_CLEAN_RE = /\*\*|__|:/g;
+const INLINE_MEDIA_HINT = /\.(?:png|jpe?g|gif|webp|svg|mp4|m4v|mov|webm)(?![A-Za-z0-9])/i;
+
 /// Whether `path` (no line suffix) is a local file the reply draws inline: a raster image or an SVG
 /// (the host rebuilds an SVG without script before the page sees it), or a video.
 function isInlinePath(path: string): boolean {
   if (isTemplatePath(path) || isDeniedPath(path)) return false;
-  return isImagePath(path) || /\.svg$/i.test(path) || mediaKind(path) === "video";
+  return isImagePath(path) || SVG_EXT_RE.test(path) || mediaKind(path) === "video";
 }
 
 /// Whether `url` is an https image or video address drawn inline (by its path's extension).
 export function isInlineUrl(url: string): boolean {
   if (isImageUrl(url)) return true;
+  let start = 0;
+  while (start < url.length && url.charCodeAt(start) <= 32) start += 1;
+  if (
+    !HTTPS_SCHEME_RE.test(start > 0 ? url.slice(start) : url) &&
+    !url.includes("\t") &&
+    !url.includes("\n") &&
+    !url.includes("\r")
+  ) {
+    return false;
+  }
   try {
     const parsed = new URL(url);
     return (
@@ -48,9 +66,9 @@ export function isInlineUrl(url: string): boolean {
 /// The source a bare token draws as: an absolute, home or `./` path or `file://` URL of an image or
 /// video, or an https image or video address. Anything else (a word, a deny-listed path) is undefined.
 export function bareImageSource(token: string): string | undefined {
-  if (/^https:\/\//i.test(token)) return isInlineUrl(token) ? token : undefined;
+  if (HTTPS_PREFIX_RE.test(token)) return isInlineUrl(token) ? token : undefined;
   // A `:12` line suffix names a line of a file to read, not a picture to look at.
-  if (!/^(?:file:\/\/|~\/|\.{0,2}\/)/i.test(token) || /:\d+(?::\d+)?$/.test(token)) return undefined;
+  if (!LOCAL_PREFIX_RE.test(token) || LINE_SUFFIX_RE.test(token)) return undefined;
   const path = linkPath(token);
   return path && isInlinePath(path) ? token : undefined;
 }
@@ -60,23 +78,31 @@ export function bareImageSource(token: string): string | undefined {
 export function imageOnlyItems(text: string): ThumbItem[] | undefined {
   if (!text.includes("/") && !text.includes("](")) return undefined;
   const items: ThumbItem[] = [];
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    IMAGE_TOKEN.lastIndex = 0;
-    let at = 0;
-    while (at < line.length) {
-      IMAGE_TOKEN.lastIndex = at;
-      const match = IMAGE_TOKEN.exec(line);
-      if (!match || match[0].length === 0) return undefined;
-      const label = match[1]?.replace(/\*\*|__|:/g, "").trim() || undefined;
-      // A Markdown image draws whatever it names (ReplyImage decides); a plain link only when its
-      // target is an image or a video, else the paragraph is prose.
-      const target = match[4];
-      const src = target !== undefined ? (match[2] ? target : bareImageSource(target)) : bareImageSource(match[5]!);
-      if (!src) return undefined;
-      items.push({ src, alt: match[3] || label || "", ...(label ? { label } : {}) });
-      at = IMAGE_TOKEN.lastIndex;
+  const len = text.length;
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    const line = text.slice(start, end);
+    if (line.trim()) {
+      IMAGE_TOKEN.lastIndex = 0;
+      let at = 0;
+      while (at < line.length) {
+        IMAGE_TOKEN.lastIndex = at;
+        const match = IMAGE_TOKEN.exec(line);
+        if (!match || match[0].length === 0) return undefined;
+        const label = match[1]?.replace(LABEL_CLEAN_RE, "").trim() || undefined;
+        // A Markdown image draws whatever it names (ReplyImage decides); a plain link only when its
+        // target is an image or a video, else the paragraph is prose.
+        const target = match[4];
+        const src = target !== undefined ? (match[2] ? target : bareImageSource(target)) : bareImageSource(match[5]!);
+        if (!src) return undefined;
+        items.push({ src, alt: match[3] || label || "", ...(label ? { label } : {}) });
+        at = IMAGE_TOKEN.lastIndex;
+      }
     }
+    if (nl < 0) break;
+    start = nl + 1;
   }
   return items.length ? items : undefined;
 }
@@ -90,27 +116,34 @@ const MARKDOWN_LINK = /(!?)\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
 /// command.
 export function proseImages(text: string): ThumbItem[] {
   if (!text.includes("/")) return [];
+  if (!INLINE_MEDIA_HINT.test(text) && !text.includes("%")) return [];
   const found: Array<{ at: number; item: ThumbItem }> = [];
   // Code spans and link targets are read on their own, then blanked so the prose scan skips them.
-  let prose = text.replace(CODE_SPAN, (span, _ticks: string, inner: string, at: number) => {
-    const path = codePath(inner);
-    // `src/app.ts:12` names a line of a file: a reference, not something to look at.
-    if (path && !/:\d+(?::\d+)?$/.test(inner.trim()) && isInlinePath(path))
-      found.push({ at, item: { src: path, alt: "" } });
-    return " ".repeat(span.length);
-  });
-  prose = prose.replace(MARKDOWN_LINK, (link, bang: string, label: string, target: string, at: number) => {
-    if (!bang) {
-      const src = bareImageSource(target);
-      if (src) found.push({ at, item: { src, alt: label } });
-    }
-    return " ".repeat(link.length);
-  });
+  let prose = text.includes("`")
+    ? text.replace(CODE_SPAN, (span, _ticks: string, inner: string, at: number) => {
+        const path = codePath(inner);
+        // `src/app.ts:12` names a line of a file: a reference, not something to look at.
+        if (path && !LINE_SUFFIX_RE.test(inner.trim()) && isInlinePath(path))
+          found.push({ at, item: { src: path, alt: "" } });
+        return " ".repeat(span.length);
+      })
+    : text;
+  if (prose.includes("](")) {
+    prose = prose.replace(MARKDOWN_LINK, (link, bang: string, label: string, target: string, at: number) => {
+      if (!bang) {
+        const src = bareImageSource(target);
+        if (src) found.push({ at, item: { src, alt: label } });
+      }
+      return " ".repeat(link.length);
+    });
+  }
   for (const link of textLinks(prose)) {
     if (link.line !== undefined) continue;
     const src = link.kind === "url" ? (isInlineUrl(link.value) ? link.value : undefined) : inlinePathOf(link.path);
     if (src) found.push({ at: link.start, item: { src, alt: "" } });
   }
+  if (found.length === 0) return [];
+  if (found.length === 1) return [found[0]!.item];
   found.sort((a, b) => a.at - b.at);
   const out: ThumbItem[] = [];
   const seen = new Set<string>();

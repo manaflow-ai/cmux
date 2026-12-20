@@ -37,6 +37,7 @@ fn trusted_carrier_scope_admits_only_loopback_and_private_peers() {
     }
 }
 
+#[cfg(feature = "direct-ws-server")]
 #[tokio::test]
 async fn trusted_carrier_off_loopback_needs_the_explicit_opt_in() {
     let state = tempdir().unwrap();

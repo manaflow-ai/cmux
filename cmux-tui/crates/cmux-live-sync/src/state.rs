@@ -1,5 +1,5 @@
 //! What each side keeps outside the synced folder: the synced revision (cmux-sync's
-//! content-addressed [`Revision`], head written after the revision so a crash keeps the old one)
+//! content-addressed `Revision`, head written after the revision so a crash keeps the old one)
 //! and the bytes of synced text files, the base a three-way merge needs.
 
 use std::collections::BTreeSet;

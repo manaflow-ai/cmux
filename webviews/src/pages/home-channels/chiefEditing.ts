@@ -84,11 +84,13 @@ export function gestureFields(before: HomeChief | undefined, save: ChiefSave): R
   return fields;
 }
 
-/** The engine fields that differ from the Chief's (the editor sends only those). */
+/** Switching harnesses clears omitted options. Keep explicit selections even if both providers offer them. */
 export function engineChange(before: HomeChief | undefined, engine: HomeChiefEngine): Partial<HomeChiefEngine> {
   const change: Partial<HomeChiefEngine> = {};
-  for (const key of ["harness", "model", "effort"] as const)
-    if ((before?.engine?.[key] ?? "") !== engine[key]) change[key] = engine[key];
+  const switched = (before?.engine?.harness ?? "") !== engine.harness;
+  for (const key of ["harness", "model", "effort"] as const) {
+    if ((before?.engine?.[key] ?? "") !== engine[key] || (switched && engine[key])) change[key] = engine[key];
+  }
   return change;
 }
 

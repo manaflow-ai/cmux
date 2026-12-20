@@ -54,6 +54,7 @@ dependencies = [
  "cmux-file-lock",
  "cmux-forum-hosted",
  "cmux-git",
+ "cmux-home-rules",
  "cmux-host",
  "cmux-host-budget",
  "cmux-hub-host",
@@ -72,6 +73,7 @@ dependencies = [
  "cmux-presence",
  "cmux-process",
  "cmux-pty",
+ "cmux-redact",
  "cmux-relay",
  "cmux-remote",
  "cmux-remote-protocol",
@@ -3149,8 +3151,14 @@ dependencies = [
 name = "cmux-redact"
 version = "0.1.0"
 dependencies = [
- "acpmux",
+ "aho-corasick",
+ "base64 0.22.1",
+ "cmux-embed",
+ "memchr",
+ "regex",
+ "serde",
  "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]

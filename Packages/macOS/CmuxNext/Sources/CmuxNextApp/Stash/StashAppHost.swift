@@ -1,12 +1,11 @@
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import CmuxNextStash
 
 /// The App's side of Stash (CmuxNextStash): this Mac's daemon, the windows and the pages.
 @MainActor
 final class StashAppHost: StashHost {
     private weak var services: AppServices?
-    let localDaemon: DaemonService
+    let localDaemon: any DaemonServiceEndpoint
 
     init(_ services: AppServices) {
         self.services = services
@@ -26,6 +25,6 @@ final class StashAppHost: StashHost {
 
     func showRestored(_ reopened: StateResourceClient.ReopenedItem, asWorkspace: Bool) {
         guard let services else { return }
-        DaemonClosedHistory.show(reopened, kind: asWorkspace ? .workspace : .tab, daemon: localDaemon, services: services)
+        DaemonClosedHistory.show(reopened, kind: asWorkspace ? .workspace : .tab, daemon: services.daemon, services: services)
     }
 }

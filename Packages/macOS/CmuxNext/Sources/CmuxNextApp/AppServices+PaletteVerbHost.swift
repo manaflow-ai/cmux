@@ -2,6 +2,7 @@ import CmuxNextActions
 import CmuxNextAppTry
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups
 import Foundation
@@ -18,5 +19,5 @@ extension AppServices: PaletteVerbHost {
     func paletteResourcePath(of pane: PaneModel) -> PaneResourcePath? { resourcePath(of: pane) }
     func paletteResetLibrary(_ cli: URL) async throws { _ = try await SettingsCustomizeLibrary.reset(cli: cli, settingsFile: settings?.file.url) }
     func paletteMessage(_ error: any Error) -> String { (error as? PageError)?.message ?? (error as? ActionFailure)?.message ?? error.localizedDescription }
-    func paletteToast(_ message: String, duration: Duration) { CLIRowToast(id: "palette-verb", category: "palette-verb").show(message, in: windows.active?.window, duration: duration) }
+    func paletteToast(_ message: String, duration: Duration) { CLIRowToast(id: "palette-verb", category: "palette-verb") { _ = CmuxToastCenter.shared.show(CmuxToast(id: $0, message: $1, duration: $2), in: $3) }.show(message, in: windows.active?.window, duration: duration) }
 }

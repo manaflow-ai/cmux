@@ -462,6 +462,14 @@ final class FakeDaemon: @unchecked Sendable {
                     messages[index]["reactions"] = reactions
                     rev += 1
                     return [ok(["rev": rev, "replayed": false, "change": ["kind": "message-updated", "message": messages[index]]])]
+                case "read_cursor.set":
+                    // The owner keeps the phone's cursor: the next connection's summary carries it.
+                    let seq = op["seq"] as? Int ?? messages.count
+                    var cursors = conversations[0]["read_cursors"] as? [String: Any] ?? [:]
+                    cursors["user_local"] = max(cursors["user_local"] as? Int ?? 0, seq)
+                    conversations[0]["read_cursors"] = cursors
+                    rev += 1
+                    return [ok(["rev": rev, "replayed": false, "change": ["kind": "read-cursor", "participant": "user_local", "seq": seq]])]
                 default:
                     rev += 1
                     return [ok(["rev": rev, "replayed": false, "change": ["kind": "read-cursor", "participant": "user_local", "seq": messages.count]])]

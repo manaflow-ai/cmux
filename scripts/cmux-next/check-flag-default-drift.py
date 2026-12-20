@@ -17,10 +17,12 @@ Usage: check-flag-default-drift.py [ROOT]   (exit 1 and one line per mismatch)
 """
 from __future__ import annotations
 
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
+import threading
 
 EXTS = (".swift", ".rs")
 NAME = r"[A-Z][A-Z0-9_]{5,}"
@@ -160,24 +162,17 @@ def check_text(path: str, text: str) -> list[str]:
     return _scan_code(path, text)[0]
 
 
-def main(argv: list[str]) -> int:
-    root = argv[1] if len(argv) > 1 else os.getcwd()
-    grep = subprocess.run(
-        [
-            "git", "-c", "core.quotePath=false", "-C", root, "grep", "-alF",
-            "-e", "=0", "-e", "=1",
-            "-e", '"0"', "-e", '"1"', "-e", '"true"', "-e", '"false"',
-            "--", "plans/*.json", "*.md", *[f"*{e}" for e in EXTS],
-        ],
-        capture_output=True, text=True,
-    )
-    if grep.returncode not in (0, 1):
-        raise subprocess.CalledProcessError(grep.returncode, grep.args, grep.stdout, grep.stderr)
-    tracked = grep.stdout.splitlines()
-    found, defaults, texts = [], {}, {}
-    for rel in sorted(set(tracked)):
-        if not rel:
-            continue
+_DRIFT_ROOT = ""
+
+
+def _scan_drift_chunk(
+    chunk: list[str],
+) -> tuple[list[str], dict[str, set[str]], list[tuple[str, list[tuple[int, str]]]]]:
+    root = _DRIFT_ROOT
+    found: list[str] = []
+    defaults: dict[str, set[str]] = {}
+    eq_docs: list[tuple[str, list[tuple[int, str]]]] = []
+    for rel in chunk:
         try:
             with open(os.path.join(root, rel), "rb") as f:
                 raw = f.read()
@@ -195,13 +190,98 @@ def main(argv: list[str]) -> int:
         if "\r" in text:
             text = text.replace("\r\n", "\n").replace("\r", "\n")
         if has_eq_flag:
-            texts[rel] = text
+            eq_lines = [(i, line) for i, line in enumerate(text.split("\n")) if "=0" in line or "=1" in line]
+            if eq_lines:
+                eq_docs.append((rel, eq_lines))
         if has_code:
             file_found, file_defaults = _scan_code(rel, text)
-            found += file_found
+            if file_found:
+                found.extend(file_found)
             for name, d in file_defaults.items():
                 defaults.setdefault(name, set()).update(d)
-    found += check_named(defaults, texts)
+    return found, defaults, eq_docs
+
+
+def _check_named_lines(
+    defaults: dict[str, set[str]],
+    eq_docs: list[tuple[str, list[tuple[int, str]]]],
+) -> list[str]:
+    single = {name: next(iter(d)) for name, d in defaults.items() if len(d) == 1}
+    if not single:
+        return []
+    single_names = set(single)
+    on_res: dict[str, re.Pattern[str]] = {}
+    off_res: dict[str, re.Pattern[str]] = {}
+    found: list[str] = []
+    for path, eq_lines in eq_docs:
+        for i, line in eq_lines:
+            matched_names = set(NAME_RE.findall(line)) & single_names
+            if not matched_names:
+                continue
+            for name in sorted(matched_names):
+                on_re = on_res.get(name)
+                if on_re is None:
+                    n = re.escape(name)
+                    on_re = on_res[name] = re.compile(
+                        rf"(?:on|enabled|runs) unless `?{n}=0|{n}=0`? (?:turns|switches|keeps) (?:it |\w+ )?off",
+                        re.I,
+                    )
+                    off_res[name] = re.compile(
+                        rf"(?:off|disabled) unless `?{n}=1|{n}=1`? (?:turns|switches) (?:it |\w+ )?on|opt in with `?{n}=1",
+                        re.I,
+                    )
+                if on_re.search(line) and "on" != single[name]:
+                    found.append(f"{path}:{i + 1}: says {name} is on by default, but the code reads it {single[name]} "
+                                 f"when unset")
+                if off_res[name].search(line) and "off" != single[name]:
+                    found.append(f"{path}:{i + 1}: says {name} is off by default, but the code reads it {single[name]} "
+                                 f"when unset")
+    return found
+
+
+def main(argv: list[str]) -> int:
+    global _DRIFT_ROOT
+    root = argv[1] if len(argv) > 1 else os.getcwd()
+    listed = subprocess.run(
+        [
+            "git", "-c", "core.quotePath=false", "-C", root, "ls-files", "-z",
+            "--", "plans/*.json", "*.md", *[f"*{e}" for e in EXTS],
+        ],
+        capture_output=True, check=True, timeout=60,
+    )
+    tracked = sorted({p for p in listed.stdout.decode("utf-8", "surrogateescape").split("\0") if p})
+    found: list[str] = []
+    defaults: dict[str, set[str]] = {}
+    eq_docs: list[tuple[str, list[tuple[int, str]]]] = []
+
+    workers = min(os.cpu_count() or 1, 8)
+    _DRIFT_ROOT = root
+    try:
+        if (
+            len(tracked) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_drift_chunk", None) is _scan_drift_chunk
+        ):
+            chunk_size = max(64, (len(tracked) + workers * 4 - 1) // (workers * 4))
+            chunks = [tracked[i:i + chunk_size] for i in range(0, len(tracked), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    parts = pool.map(_scan_drift_chunk, chunks)
+            except (OSError, ValueError):
+                parts = [_scan_drift_chunk(tracked)]
+        else:
+            parts = [_scan_drift_chunk(tracked)]
+    finally:
+        _DRIFT_ROOT = ""
+
+    for p_found, p_defaults, p_docs in parts:
+        found.extend(p_found)
+        for name, d in p_defaults.items():
+            defaults.setdefault(name, set()).update(d)
+        eq_docs.extend(p_docs)
+    found += _check_named_lines(defaults, eq_docs)
     for line in found:
         print(line)
     if found:
