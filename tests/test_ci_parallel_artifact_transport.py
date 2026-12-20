@@ -9,7 +9,6 @@ must leave the canonical actions/download-artifact step enabled.
 import hashlib
 import importlib.util
 import io
-import json
 import lzma
 import os
 import sys

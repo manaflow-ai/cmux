@@ -11,7 +11,6 @@ for any other reason must not be handed off.
 import json
 import os
 from pathlib import Path
-import re
 import functools
 import subprocess
 import tempfile
