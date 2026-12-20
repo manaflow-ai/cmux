@@ -342,6 +342,7 @@ impl Brain {
                     id: message.id.clone(),
                     remote,
                     requires_approval: !owner_msg && !lifts_floor,
+                    report: sender.is_some(),
                     relay,
                 },
             );

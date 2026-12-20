@@ -2451,6 +2451,7 @@ impl Brain {
                 }
                 Some(k) => {
                     self.queue[k] = Queued {
+                        arrival: self.queue[k].arrival,
                         text,
                         source,
                         images: Vec::new(),

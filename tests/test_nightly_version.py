@@ -217,11 +217,14 @@ def feed_server(body, drops, truncate=False):
             self.end_headers()
             self.wfile.write(data)
 
+        def address_string(self):
+            return self.client_address[0]
+
         def log_message(self, *args):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}/appcast.xml", state
 
 

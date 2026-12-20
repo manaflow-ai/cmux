@@ -7,29 +7,53 @@ license.workspace = true
 publish.workspace = true
 description = "The machine's vault egress proxy: agents hold cmux-secret://NAME placeholders, and this local HTTPS proxy puts the real value into request headers only on connections to the hosts that secret allows."
 
+[features]
+default = ["proxy"]
+# Local HTTPS MITM proxy, ephemeral CA, and model-request hold/retry runtime.
+# Callers that only need secret placeholder/policy/host-pattern matching (`substitute`) disable
+# default features to skip `hyper`, `rustls`, `rcgen`, `x509-parser`, `tokio`, and `serde_json`.
+proxy = [
+    "dep:bytes",
+    "dep:cmux-scope",
+    "dep:http",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:rcgen",
+    "dep:rustls",
+    "dep:rustls-native-certs",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:time",
+    "dep:tokio",
+    "dep:tokio-rustls",
+    "dep:tracing",
+    "dep:x509-parser",
+]
+
 [dependencies]
 base64 = "0.22"
-bytes.workspace = true
+bytes = { workspace = true, optional = true }
 # Owns an intercepted connection's tasks: its upstream connection and held requests.
-cmux-scope.workspace = true
-http.workspace = true
-http-body-util.workspace = true
-hyper.workspace = true
-hyper-util = { workspace = true, features = ["service", "tokio"] }
+cmux-scope = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+hyper-util = { workspace = true, features = ["service", "tokio"], optional = true }
 # The CA (kept by the daemon for the next one) and per-host leaf certificates (memory only).
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"], optional = true }
 # Reads the CA certificate the daemon kept (its subject, key and end).
-x509-parser = { version = "0.18", default-features = false }
-rustls.workspace = true
+x509-parser = { version = "0.18", default-features = false, optional = true }
+rustls = { workspace = true, optional = true }
 # Upstream servers are verified against the OS trust store.
-rustls-native-certs = "0.8"
+rustls-native-certs = { version = "0.8", optional = true }
 # Whether a held model request is a stream (`"stream": true`), and its SSE error events.
-serde.workspace = true
-serde_json.workspace = true
-time = { workspace = true, features = ["std"] }
-tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time", "macros"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-tracing = "0.1"
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+time = { workspace = true, features = ["std"], optional = true }
+tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time", "macros"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+tracing = { version = "0.1", optional = true }
 zeroize.workspace = true
 
 [dev-dependencies]
@@ -38,3 +62,15 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 
 [lints]
 workspace = true
+
+[[test]]
+name = "egress"
+required-features = ["proxy"]
+
+[[test]]
+name = "hold"
+required-features = ["proxy"]
+
+[[test]]
+name = "logs"
+required-features = ["proxy"]
