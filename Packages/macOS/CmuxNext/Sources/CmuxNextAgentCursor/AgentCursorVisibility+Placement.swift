@@ -1,5 +1,5 @@
-public import CmuxNextAgentCursor
-import CoreGraphics
+public import CmuxNextAgentCursorVisibility
+public import CoreGraphics
 
 extension AgentCursorVisibility {
     /// What the cursor host of `window` draws (`AgentCursorTargetResolving`),
