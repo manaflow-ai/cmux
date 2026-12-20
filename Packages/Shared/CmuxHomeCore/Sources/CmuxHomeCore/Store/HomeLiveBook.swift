@@ -108,8 +108,13 @@ struct HomeLiveBook {
 
         mutating func streamed(_ id: String) {
             guard let step = steps[id], step.isTalk, !step.fromRow,
-                  (step.place ?? .max) >= (lastTalkRow?.place ?? 0),
-                  newerTalkFrame?.id == id || (step.place ?? .max) >= (newerTalkFrame?.place ?? 0) else { return }
+                  (step.place ?? .max) >= (lastTalkRow?.place ?? 0) else { return }
+            // Match talk(in:) even when two steps finish out of order.
+            if let current = newerTalkFrame, current.id != id {
+                let incoming = (step.place ?? .max, order.firstIndex(of: id) ?? order.count)
+                let prior = (current.place ?? .max, order.firstIndex(of: current.id) ?? -1)
+                guard incoming > prior else { return }
+            }
             newerTalkFrame = Frame(id: id, text: step.text, place: step.place)
         }
         var sentReply: SentReply?
@@ -187,8 +192,8 @@ struct HomeLiveBook {
                     } else {
                         run.steps[step.step] = fresh
                     }
-                    if old?.steps[step.step] != run.steps[step.step] { run.streamed(step.step) }
                     if !run.order.contains(step.step) { run.order.append(step.step) }
+                    if old?.steps[step.step] != run.steps[step.step] { run.streamed(step.step) }
                 }
                 next[key] = run
             }
@@ -349,7 +354,10 @@ struct HomeLiveBook {
         if run.newerTalkFrame == nil, let row = run.lastTalkRow {
             return row.silent || row.replyText.flatMap { run.sentReply?.containsFinal($0) } == true
         }
-        guard let answer = (run.newerTalkFrame?.text ?? talk(in: run).last).flatMap(Self.replyText) else { return false }
+        // A released partial can rule out an older row. It cannot
+        // prove completion before its confirming row comes back.
+        if let frame = run.newerTalkFrame, run.steps[frame.id] == nil { return false }
+        guard let answer = talk(in: run).last.flatMap(Self.replyText) else { return false }
         return answer == "NO_REPLY" || run.sentReply?.containsFinal(answer) == true
     }
 
