@@ -109,3 +109,82 @@ fn a_mixed_completion_group_cannot_split_at_a_private_background_end() {
         verify_private(h);
     }
 }
+
+#[test]
+fn a_previous_assignments_server_cannot_report_to_the_next_waiting_chat() {
+    let script: Script = Box::new(|turn, blocks| {
+        let text = serde_json::to_string(blocks).unwrap();
+        if turn == 2 && text.contains("ALDER") {
+            return vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"optchat-tell:a1:1"}}),
+                other("running"),
+                answer("Home server is ready."),
+                json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+            ];
+        }
+        if text.contains("BASALT") {
+            let mut work = process("running");
+            work["msg"]["process"]["toolCallId"] = json!("callA");
+            return vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"optchat-tell:a1:2"}}),
+                work,
+                answer("Red and green are still running on the fleet; I report when they end."),
+                json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+            ];
+        }
+        no_reply()(turn, blocks)
+    });
+    let (mut h, _, second) = queued_pair(script);
+    resume(&mut h);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    assert_eq!(
+        h.brain.state().sub("a1").unwrap().1.answers,
+        vec![second.clone()]
+    );
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert!(sub.waiting(), "{sub:?}");
+    let mut preview = other("running");
+    preview["msg"]["process"]["preview"] = json!({"port":8888});
+    h.agents.append_events(
+        "child",
+        vec![
+            preview,
+            notify("other", "callB"),
+            other("exited"),
+            start("b", "task_notification", "callB"),
+            answer("private report B"),
+            end("b"),
+        ],
+    );
+    h = reload_after_wake(h);
+    release(&mut h);
+    let text = serde_json::to_string(&h.owner.lock().unwrap().run_steps).unwrap();
+    assert!(!text.contains("private report B"), "{text}");
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert!(sub.waiting(), "{sub:?}");
+    assert_eq!(sub.background, ["child/bwait1"]);
+    assert_eq!(sub.answers, vec![second]);
+    h.agents.append_events(
+        "child",
+        vec![
+            process("exited"),
+            start("a", "task_notification", "callA"),
+            answer("owned result A"),
+            end("a"),
+        ],
+    );
+    h = reload_after_wake(h);
+    release(&mut h);
+    let owner = h.owner.lock().unwrap();
+    assert!(
+        owner.run_steps.iter().any(|(chat, _, step)| chat == SIDE
+            && serde_json::to_string(step)
+                .unwrap()
+                .contains("owned result A")),
+        "{:?}",
+        owner.run_steps
+    );
+}

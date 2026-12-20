@@ -255,11 +255,7 @@ pub(in super::super) fn assignment_events(
                             && (active || background == Some(true)));
                     if running && !owned && !sub.other_processes.iter().any(|other| other == key) {
                         sub.other_processes.push(key.to_owned());
-                        let excess = sub
-                            .other_processes
-                            .len()
-                            .saturating_sub(2 * BACKGROUND_KEPT);
-                        sub.other_processes.drain(..excess);
+                        SubRecord::bound_process_history(&mut sub.other_processes);
                     }
                     if !running {
                         Notifications::observe(&mut notifications.exits, owned);

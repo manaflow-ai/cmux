@@ -717,7 +717,7 @@ pub(super) fn is_notice(msg: &serde_json::Map<String, Value>) -> bool {
 }
 
 /// The most background work a subagent record keeps (a leak never grows it).
-const BACKGROUND_KEPT: usize = 64;
+const BACKGROUND_KEPT: usize = crate::state::SubRecord::BACKGROUND_KEPT;
 
 /// A subagent's background work still pending after `events`, from `pending` (what was pending
 /// before them): the harness's background shells and monitors (acpmux `process_update`, Claude

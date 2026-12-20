@@ -1576,7 +1576,6 @@ impl Brain {
                 projection.commit(sub, last_end.max(consumed.unwrap_or(0)));
             } else {
                 sub.report_tasks.clear();
-                sub.other_processes.clear();
                 sub.report_group = None;
             }
         }

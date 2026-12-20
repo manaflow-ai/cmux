@@ -921,6 +921,12 @@ impl SubRecord {
             .count()
     }
 
+    pub(crate) fn bound_process_history(processes: &mut Vec<String>) {
+        let excess = processes.len().saturating_sub(2 * Self::BACKGROUND_KEPT);
+        processes.drain(..excess);
+    }
+    pub(crate) const BACKGROUND_KEPT: usize = 64;
+
     pub(crate) fn begin_assignment(&mut self, assignment: QueuedAssignment) {
         self.preserve_result();
         if self.stopped && self.report.is_some() {
@@ -928,10 +934,19 @@ impl SubRecord {
         }
         self.stopped = false;
         self.continuation_result = None;
-        self.waiting_wakes.clear();
-        self.report_tasks.clear();
-        self.other_processes.clear();
-        self.report_group = None;
+        // A new assignment can reuse the same session while an earlier
+        // server still runs. Its preview, exit and task notice stay with
+        // the old work. A same-chat continuation still owns its waits.
+        let same_work = self.report_run.as_ref().is_some_and(|run| {
+            run == &assignment.run || (run.0 == assignment.run.0 && self.continuing())
+        });
+        if !same_work {
+            self.waiting_wakes.clear();
+            self.report_tasks.clear();
+            self.other_processes.append(&mut self.background);
+            Self::bound_process_history(&mut self.other_processes);
+            self.report_group = None;
+        }
         self.answers = assignment.answers;
         self.report_run = Some(assignment.run);
     }
