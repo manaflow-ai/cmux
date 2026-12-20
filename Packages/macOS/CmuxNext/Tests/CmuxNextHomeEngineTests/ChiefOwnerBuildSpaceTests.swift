@@ -1,3 +1,4 @@
+import CmuxNextDaemon
 @testable import CmuxNextHomeEngine
 import Foundation
 import Testing
@@ -62,6 +63,27 @@ import Testing
         #expect(await differs(nil))
         await ChiefConversationOwner.recordBuildSpace(home: home, environment: env, pid: 8, generation: "two")
         #expect(!(await differs(nil, pid: 8, generation: "two")))
+    }
+
+    @Test @MainActor func reconnectChecksOnlyTheNewPrivateOwnerEvenWhenAWakeSupersedesItsHandshake() async throws {
+        let initial = DaemonIdentity(pid: 7, generation: "one")
+        let changed = DaemonIdentity(pid: 7, generation: "two")
+        let replacement = DaemonIdentity(pid: 8, generation: "two")
+        for shared in [false, true] {
+            let home = try Self.home(shared ? ChiefHome.nightlyBundleID : "com.cmuxterm.app.debug.my-tag")
+            let (wakes, feed) = AsyncStream<ChiefConversationOwner.OwnerWake>.makeStream()
+            feed.yield(.init(owner: initial, event: nil))
+            feed.yield(.init(owner: changed, event: nil))
+            feed.yield(.init(owner: changed, event: nil))
+            feed.yield(.init(owner: replacement, event: .client(name: "client-detached", payload: .null)))
+            feed.finish()
+            var checks: [DaemonIdentity] = []
+            await ChiefConversationOwner.monitorRestarts(home: home, initial: initial, restart: nil, wakes: wakes) {
+                checks.append($0)
+                return nil
+            }
+            #expect(checks == (shared ? [] : [changed, replacement]))
+        }
     }
 
     @Test func nightlysSharedHomeIsNeverRestartedForASpace() async throws {

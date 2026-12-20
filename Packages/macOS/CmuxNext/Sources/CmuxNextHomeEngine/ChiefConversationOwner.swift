@@ -176,41 +176,45 @@ public final class ChiefConversationOwner {
             // idle; a busy one (a Chief turn, an open `cmux chief` chat, another app or page) on a later owner event.
             // An owner an update replaced hands off to this build first (its successor starts with the
             // install key too, so no second restart is needed).
-            let restart: IdleOwnerRestart?
-            if let replaced = await Self.restartIfReplaced(launcher: launcher, connection: connection,
-                                                           identity: identity, logger: logger) {
-                restart = replaced
-            } else if let otherSpace = await Self.restartIfOtherSpace(home: self.home, environment: environment,
-                                                                      debugTunablesFile: debugTunablesFile, launcher: launcher,
-                                                                      connection: connection, identity: identity, logger: logger) {
-                restart = otherSpace
-            } else {
-                restart = await Self.restartIfUnverified(home: self.home, launcher: launcher, connection: connection,
-                                                         identity: identity, logger: logger)
+            let checkOwner: @MainActor (DaemonIdentity) async -> IdleOwnerRestart? = { owner in
+                if let replaced = await Self.restartIfReplaced(launcher: launcher, connection: connection,
+                                                              identity: owner, logger: logger) {
+                    return replaced
+                }
+                if let otherSpace = await Self.restartIfOtherSpace(home: home, environment: environment,
+                                                                  debugTunablesFile: debugTunablesFile, launcher: launcher,
+                                                                  connection: connection, identity: owner, logger: logger) {
+                    return otherSpace
+                }
+                return await Self.restartIfUnverified(home: home, launcher: launcher, connection: connection,
+                                                      identity: owner, logger: logger)
             }
+            let restart = await checkOwner(identity)
             DaemonLaunchTimings.shared.mark("chief_owner.restart_checked")
             if let prepare = self.prepare { await prepare(connection) }
             DaemonLaunchTimings.shared.mark("chief_owner.prepared")
             self.attach(connection, identity: identity)
-            // The waiting restart probes off this loop, so Home's events never wait for it; the newest
-            // busy-ending event is enough (each one probes the owner afresh).
-            let restartFeed = restart.map { restart in
-                let (events, feed) = AsyncStream<DaemonEvent>.makeStream(bufferingPolicy: .bufferingNewest(1))
-                // task-owner: this run task; ends when the feed finishes below or the restart is decided
-                Task {
-                    for await event in events {
-                        if await restart.note(event) != .waiting { break }
-                    }
-                }
-                return feed
+            // Always attach immediately. A probe may need replies from this very event loop.
+            // Each wake carries the latest owner, even if it supersedes a reconnect in the buffer.
+            let (wakes, feed) = AsyncStream<OwnerWake>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            // task-owner: this run task finishes the feed and cancels the consumer when the connection ends.
+            let monitor = Task {
+                await Self.monitorRestarts(home: home, initial: identity, restart: restart, wakes: wakes, check: checkOwner)
             }
+            var current = identity
             do {
                 for try await envelope in connection.events {
-                    if IdleOwnerRestart.mayEndBusy(envelope.event) { restartFeed?.yield(envelope.event) }
+                    if case let .connected(next, _) = envelope.event {
+                        current = next
+                        feed.yield(OwnerWake(owner: next, event: nil))
+                    } else if IdleOwnerRestart.mayEndBusy(envelope.event) {
+                        feed.yield(OwnerWake(owner: current, event: envelope.event))
+                    }
                     self.handle(envelope.event, connection: connection)
                 }
             } catch {}
-            restartFeed?.finish()
+            feed.finish()
+            monitor.cancel()
             self.connection = nil
         }
     }

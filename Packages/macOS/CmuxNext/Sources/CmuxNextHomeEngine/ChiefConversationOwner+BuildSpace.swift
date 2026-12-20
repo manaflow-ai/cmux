@@ -4,6 +4,36 @@ import Foundation
 import os
 
 extension ChiefConversationOwner {
+    struct OwnerWake: Sendable {
+        let owner: DaemonIdentity
+        let event: DaemonEvent?
+    }
+
+    nonisolated static func sameProcess(_ a: DaemonIdentity, _ b: DaemonIdentity) -> Bool {
+        a.pid == b.pid && a.generation == b.generation
+    }
+
+    /// Repeated handshakes from one process need no disk read. A new owner may
+    /// have started outside the app, with no build settings or install key.
+    static func monitorRestarts(home: ChiefHome, initial: DaemonIdentity, restart: IdleOwnerRestart?,
+                                wakes: AsyncStream<OwnerWake>,
+                                check: @MainActor (DaemonIdentity) async -> IdleOwnerRestart?) async {
+        var observed = initial
+        var pending = restart
+        for await wake in wakes {
+            guard !Task.isCancelled else { return }
+            if !sameProcess(observed, wake.owner) {
+                observed = wake.owner
+                pending = nil
+                if mayRestartForInstallKey(home: home) {
+                    pending = await check(observed)
+                }
+            } else if let event = wake.event, let waiting = pending, await waiting.note(event) != .waiting {
+                pending = nil
+            }
+        }
+    }
+
     /// The cloud build space the Chief owner was started with (`CMUX_BUILD_SPACE`, "" for nightly and stable), kept
     /// beside its state: `tui/build-space`. The owner's process environment is its own, so this file is how a later
     /// launch of the same build learns which space a running owner calls the cloud in.
@@ -69,7 +99,8 @@ extension ChiefConversationOwner {
         guard await ownerInOtherSpace(home: home, environment: environment, pid: identity.pid, generation: identity.generation,
                                       debugTunablesFile: debugTunablesFile) else { return nil }
         let restart = IdleOwnerRestart(probe: OwnerIdleProbe(connection)) {
-            guard await connection.identity?.pid == identity.pid else { return false }
+            guard !Task.isCancelled, let current = await connection.identity,
+                  Self.sameProcess(current, identity) else { return false }
             let started = await launcher.handOffForBuildSpace(identity: identity, using: connection)
             logger.info("chief owner \(identity.pid) has different build settings, restart: \(started ? "started" : "refused", privacy: .public)")
             return started
