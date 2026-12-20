@@ -1295,13 +1295,27 @@ function sameBackgroundTurn(a: AcpmuxBackgroundTurn | undefined, b: AcpmuxBackgr
   }
   const ca = a.cause;
   const cb = b.cause;
-  if (ca === cb) return true;
-  if (!ca || !cb) return false;
+  if (ca !== cb) {
+    if (
+      !ca ||
+      !cb ||
+      ca.kind !== cb.kind ||
+      ca.status !== cb.status ||
+      ca.weight !== cb.weight ||
+      ca.origin !== cb.origin ||
+      ca.summary !== cb.summary
+    ) {
+      return false;
+    }
+  }
+  const sa = a.source;
+  const sb = b.source;
+  if (sa === sb) return true;
+  if (!sa || !sb) return false;
   return (
-    ca.kind === cb.kind &&
-    ca.status === cb.status &&
-    ca.weight === cb.weight &&
-    ca.origin === cb.origin &&
-    ca.summary === cb.summary
+    sa.command === sb.command &&
+    sa.description === sb.description &&
+    sa.ownerId === sb.ownerId &&
+    sa.ownerTitle === sb.ownerTitle
   );
 }

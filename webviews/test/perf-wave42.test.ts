@@ -113,6 +113,65 @@ describe("Wave 42: direct/orderedRows", () => {
     expect(rows.get("r1")).toBe(oldSame);
     expect(rows.get("r2")).toBe(freshDiffCause);
     expect(rows.get("r3")).toBe(freshExtraNull);
+
+    // Adding or mutating background.source replaces the row rather than keeping the stale object
+    const oldWithSource = {
+      id: "r4",
+      kind: "assistant",
+      at: 400,
+      version: 2,
+      text: "hello",
+      background: {
+        ...baseBg,
+        source: { command: "bun test", description: "run tests", ownerId: "sub-1", ownerTitle: "Tester" },
+      },
+    } as unknown as AcpmuxRow;
+    const oldNoSource = {
+      id: "r5",
+      kind: "assistant",
+      at: 500,
+      version: 2,
+      text: "hello",
+      background: { ...baseBg },
+    } as unknown as AcpmuxRow;
+    const freshSameSource = {
+      ...oldWithSource,
+      background: {
+        ...baseBg,
+        cause: { ...baseBg.cause },
+        source: { command: "bun test", description: "run tests", ownerId: "sub-1", ownerTitle: "Tester" },
+      },
+    } as unknown as AcpmuxRow;
+    const freshDiffSource = {
+      ...oldWithSource,
+      id: "r6",
+      background: {
+        ...baseBg,
+        source: { command: "bun test", description: "run tests", ownerId: "sub-1", ownerTitle: "Renamed" },
+      },
+    } as unknown as AcpmuxRow;
+    const oldDiffSourceBase = { ...oldWithSource, id: "r6" } as unknown as AcpmuxRow;
+    const freshAddedSource = {
+      ...oldNoSource,
+      background: {
+        ...baseBg,
+        source: { command: "git status" },
+      },
+    } as unknown as AcpmuxRow;
+    const sourceRows = new OrderedRows();
+    sourceRows.set("r4", freshSameSource);
+    sourceRows.set("r5", freshAddedSource);
+    sourceRows.set("r6", freshDiffSource);
+    sourceRows.keepSame(
+      new Map([
+        ["r4", oldWithSource],
+        ["r5", oldNoSource],
+        ["r6", oldDiffSourceBase],
+      ]),
+    );
+    expect(sourceRows.get("r4")).toBe(oldWithSource);
+    expect(sourceRows.get("r5")).toBe(freshAddedSource);
+    expect(sourceRows.get("r6")).toBe(freshDiffSource);
   });
 
   test("adoptFrames + O(1) releaseFrame keeps reverse index synchronized across set/clear", () => {
