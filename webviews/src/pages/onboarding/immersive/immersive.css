@@ -2605,38 +2605,7 @@ html.cmux-immersive cmux-live-note {
   color: var(--imm-white);
 }
 
-.imm-finale-sub {
-  margin: 8px 0 0;
-  font-size: 15px;
-  font-weight: 400;
-  line-height: 1.45;
-  color: rgba(255, 255, 255, 0.74);
-  opacity: 0;
-  transform: translateY(6px);
-  filter: blur(5px);
-  transition:
-    opacity 340ms cubic-bezier(0.19, 1, 0.22, 1) 60ms,
-    transform 360ms cubic-bezier(0.19, 1, 0.22, 1) 60ms,
-    filter 340ms cubic-bezier(0.19, 1, 0.22, 1) 60ms;
-}
-
-.imm-finale-copy[data-revealed="true"] .imm-finale-sub {
-  opacity: 1;
-  transform: translateY(0);
-  filter: blur(0px);
-}
-
-.imm-finale-footer {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 26px;
-  padding-bottom: 0;
-  transition: opacity var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out), transform var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
-}
-
-.imm-finale[data-launching="true"] .imm-finale-copy,
-.imm-finale[data-launching="true"] .imm-finale-footer {
+.imm-finale[data-launching="true"] .imm-finale-copy {
   opacity: 0;
   transform: translateY(6px);
   filter: blur(4px);
@@ -2701,8 +2670,6 @@ html.cmux-immersive cmux-live-note {
   .imm-prompt-char,
   .imm-prompt-caret,
   .imm-finale-copy,
-  .imm-finale-sub,
-  .imm-finale-footer,
   .imm-splash-vessel,
   .imm-splash-vessel-inner,
   .imm-splash-footer,

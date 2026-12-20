@@ -131,7 +131,7 @@ export function LeftChrome({
 }) {
   const postDemoStages = resolveActiveStages(state).filter((step) => step.stageIndex !== 0 && step.stageIndex !== 1);
   const postDemoIdx = postDemoStages.findIndex((step) => step.stageIndex === state.stageIndex);
-  const canGoBack = postDemoIdx > 0;
+  const canGoBack = state.stageIndex !== 6 && postDemoIdx > 0;
   const backLabel = tr(strings, "onboarding.button.back", "Back");
   return (
     <div className="imm-left-controls">

@@ -2184,14 +2184,7 @@ function WelcomeCardStage({
 
         <div className="imm-finale-copy" data-revealed={captionRevealed}>
           <h1 className="imm-finale-title">{tr(strings, "onboarding.imm.finale.title", "Welcome to cmux")}</h1>
-          <p className="imm-finale-sub">
-            {tr(strings, "onboarding.imm.finale.sub", "You're all set. Start your first agent session.")}
-          </p>
         </div>
-      </div>
-
-      <div className="imm-bottom-cta imm-finale-footer" style={{ paddingBottom: 8 }}>
-        <StepDots state={state} send={send} />
       </div>
     </div>
   );

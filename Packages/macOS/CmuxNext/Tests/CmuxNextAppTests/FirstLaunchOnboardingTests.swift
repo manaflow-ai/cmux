@@ -202,6 +202,7 @@ struct FirstLaunchOnboardingTests {
             #expect(FirstLaunchOnboarding(defaults: defaults).isDemoFinished)
             #expect(!FirstLaunchOnboarding(defaults: defaults).isSetupModalFinished)
             #expect(services.onboarding.immersiveFinishedThisLaunch)
+            #expect(services.onboarding.setupModalController == nil)
             await services.onboarding.untilImmersiveOnboardingFinished()
         }
     }
@@ -527,11 +528,13 @@ struct FirstLaunchOnboardingTests {
         #expect(bloomed == 1)
         overlay.dismiss(animated: false)
 
-        // Beat 4 Next stays gated after workspace reveal until spotlight finishes, and Tour advances past Agents straight to Permissions.
+        // The last beat stays gated until the spotlight finishes, then goes straight to the outro.
         let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours)
         let state = ImmersiveOnboardingState(model: model, host: nil)
-        #expect(!state.activeStages.contains(.agents))
-        #expect(state.nextActiveStage(after: .tour) == .permissions)
+        #expect(state.activeStages == [.splash, .tour, .welcomeCard])
+        state.updateFeatureFlags(.init(pricingWall: true, mobileQR: true))
+        #expect(state.nextActiveStage(after: .tour) == .welcomeCard)
+        #expect(state.previousActiveStage(before: .welcomeCard) == .tour)
         state.goTo(stage: .tour, beat: .jumpBack)
         #expect(!state.isBeat4WorkspaceRevealed)
         #expect(!state.tourBeatInteractiveComplete)
@@ -541,6 +544,16 @@ struct FirstLaunchOnboardingTests {
         state.completeJumpBackSpotlight()
         #expect(state.tourBeatInteractiveComplete)
         #expect(!state.isCurrentBeatGated)
+        state.advance()
+        #expect(state.stage == .welcomeCard)
+        #expect(state.model.importer.phase == .idle)
+        state.goBack()
+        #expect(state.stage == .welcomeCard)
+        var finished: Bool?
+        state.onRequestClose = { finished = $0 }
+        #expect(finished == nil)
+        state.advance()
+        #expect(finished == true)
         state.cancelInFlightWork()
     }
 

@@ -196,10 +196,10 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case "beginTourFromSplash":
             state.beginTourFromSplash()
         case "goTo":
-            if let stageName = params["stage"]?.stringValue, let stage = ImmersiveStage(name: stageName) {
+            if let stageName = params["stage"]?.stringValue, let stage = ImmersiveStage(name: stageName), state.isStageEnabled(stage) {
                 let beat = params["beat"]?.intValue.flatMap(TourBeat.init(rawValue:))
                 state.goTo(stage: stage, beat: beat)
-            } else if let idx = params["stageIndex"]?.intValue, let stage = ImmersiveStage(rawValue: idx) {
+            } else if let idx = params["stageIndex"]?.intValue, let stage = ImmersiveStage(rawValue: idx), state.isStageEnabled(stage) {
                 let beat = params["beat"]?.intValue.flatMap(TourBeat.init(rawValue:))
                 state.goTo(stage: stage, beat: beat)
             }
