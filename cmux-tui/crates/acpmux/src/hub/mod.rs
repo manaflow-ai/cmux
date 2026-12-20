@@ -181,6 +181,7 @@ mod harness_sandbox;
 mod harness_view;
 mod harness_watch;
 mod health_view;
+mod new_chat_trio;
 // What appending a held tool output snapshot costs, small chat and god chat (manual, `--ignored`).
 #[cfg(test)]
 mod held_append_bench;

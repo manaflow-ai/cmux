@@ -8,9 +8,17 @@
 // A lookup inside a function Playwright runs in the page (page.evaluate, waitForFunction,
 // addInitScript) cannot see an import: pass the constant in as the function's argument.
 import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
+import type * as ts from "typescript";
+
+const require = createRequire(import.meta.url);
+let tsModule: typeof import("typescript") | undefined;
+function getTs(): typeof import("typescript") {
+  tsModule ??= require("typescript") as typeof import("typescript");
+  return tsModule;
+}
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -67,21 +75,60 @@ export interface RawSelector {
   owner: OwnedSelector;
 }
 
-export function rawSelectors(file: string, text: string, owned: Map<string, OwnedSelector>): RawSelector[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const ASCII_CHAR_ESCAPE =
+  /\\(?:u(?:00[0-7][0-9a-fA-F]|\{0*[0-7]?[0-9a-fA-F]\})|x[0-7][0-9a-fA-F]|0?[1-7][0-7]|1[0-7][0-7]|\r?\n)/;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Sound raw-source pre-filter derived from `owned`: normalizeSelector() never alters characters inside
+ * contiguous `[\w-]+` tokens, so any string matching a selector in `owned` must contain that selector's
+ * longest `[\w-]+` token verbatim (unless decoded from a character/line-continuation escape).
+ */
+function buildSelectorHint(owned: Map<string, OwnedSelector>): RegExp | null {
+  const anchors = new Set<string>();
+  for (const key of owned.keys()) {
+    const tokens = key.match(/[\w-]+/g);
+    if (!tokens || tokens.length === 0) return null;
+    let longest = tokens[0]!;
+    for (const token of tokens) {
+      if (token.length > longest.length) longest = token;
+    }
+    anchors.add(escapeRegex(longest));
+  }
+  if (anchors.size === 0) return null;
+  return new RegExp(`(?:${[...anchors].join("|")})|${ASCII_CHAR_ESCAPE.source}`);
+}
+
+function rawSelectorsWithHint(
+  file: string,
+  text: string,
+  owned: Map<string, OwnedSelector>,
+  hint: RegExp | null,
+): RawSelector[] {
+  if (owned.size === 0) return [];
+  if (hint !== null && !hint.test(text)) return [];
+  const tsRuntime = getTs();
+  const source = tsRuntime.createSourceFile(file, text, tsRuntime.ScriptTarget.Latest, false, tsRuntime.ScriptKind.TSX);
   const found: RawSelector[] = [];
   const visit = (node: ts.Node) => {
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    if (tsRuntime.isStringLiteral(node) || tsRuntime.isNoSubstitutionTemplateLiteral(node)) {
       const owner = owned.get(normalizeSelector(node.text));
       if (owner) {
         const start = node.getStart(source);
         found.push({ file, line: source.getLineAndCharacterOfPosition(start).line + 1, start, end: node.end, owner });
       }
     }
-    ts.forEachChild(node, visit);
+    tsRuntime.forEachChild(node, visit);
   };
   visit(source);
   return found;
+}
+
+export function rawSelectors(file: string, text: string, owned: Map<string, OwnedSelector>): RawSelector[] {
+  return rawSelectorsWithHint(file, text, owned, buildSelectorHint(owned));
 }
 
 export function importPath(fromFile: string, module: string): string {
@@ -91,7 +138,8 @@ export function importPath(fromFile: string, module: string): string {
 
 if (import.meta.main) {
   const owned = await ownedSelectors();
-  const found = checkedFiles().flatMap((file) => rawSelectors(file, readFileSync(file, "utf8"), owned));
+  const hint = buildSelectorHint(owned);
+  const found = checkedFiles().flatMap((file) => rawSelectorsWithHint(file, readFileSync(file, "utf8"), owned, hint));
   for (const raw of found) {
     console.error(
       `${relative(ROOT, raw.file)}:${raw.line}: ${JSON.stringify(raw.owner.value)} is ${raw.owner.name}; ` +

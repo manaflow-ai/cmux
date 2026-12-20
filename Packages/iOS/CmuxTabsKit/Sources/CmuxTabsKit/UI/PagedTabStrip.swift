@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxAgentBrands
 import SwiftUI
 import UIKit
 
@@ -999,9 +1000,16 @@ struct NewTabChipMenu: ViewModifier {
                 if index > 0 { Divider().padding(.leading, 16 + iconColumn + 14) }
                 Button { onPick(option) } label: {
                     HStack(spacing: 14) {
-                        Image(tabsSymbol: option.systemImage)
-                            .font(.body)
-                            .frame(width: iconColumn)
+                        Group {
+                            if option.agents.isEmpty {
+                                Image(tabsSymbol: option.systemImage).font(.body)
+                            } else {
+                                // Wider than the column: it overhangs it evenly into the row's
+                                // margins, so the titles stay aligned with the other rows'.
+                                AgentTrioMark(agents: option.agents, size: (iconColumn * 0.55).rounded())
+                            }
+                        }
+                        .frame(width: iconColumn)
                         Text(option.title)
                             .font(.body)
                             .multilineTextAlignment(.leading)

@@ -116,7 +116,17 @@ public nonisolated struct OmniboxQuickIndex: Sendable {
 
         /// The prefixes of its words up to `OmniboxQuickIndex.shortLength` characters (`shortLists` keys).
         var shortPrefixes: Set<String> {
-            Set(words.flatMap { word in (1...OmniboxQuickIndex.shortLength).map { String(word.prefix($0)) } })
+            var result: Set<String> = []
+            result.reserveCapacity(words.count * OmniboxQuickIndex.shortLength)
+            for word in words {
+                var end = word.startIndex
+                for _ in 0..<OmniboxQuickIndex.shortLength {
+                    guard end < word.endIndex else { break }
+                    end = word.index(after: end)
+                    result.insert(String(word[..<end]))
+                }
+            }
+            return result
         }
     }
 
@@ -209,11 +219,15 @@ public nonisolated struct OmniboxQuickIndex: Sendable {
     public mutating func upsert(_ row: OmniboxHistoryRow, now: Date) {
         let entry = Self.entry(row)
         if let id = ids[entry.key] {
-            unlinkWords(of: id)
-            guard admits(row, now: now) else { return drop(id, key: entry.key) }
+            guard admits(row, now: now) else { unlinkWords(of: id); return drop(id, key: entry.key) }
+            let old = entries[Int(id)]
             entries[Int(id)] = entry
             fixed[Int(id)] = entry.fixed
-            linkWords(of: id)
+            guard let old else { return linkWords(of: id) }
+            let sameWords = old.words == entry.words && old.hostWord == entry.hostWord && old.anyWordLeads == entry.anyWordLeads
+            if sameWords, old.fixed == entry.fixed, old.urlWord == entry.urlWord, old.titleWords == entry.titleWords { return }
+            unlink(id: id, entry: old, words: !sameWords)
+            link(id: id, entry: entry, words: !sameWords)
             return
         }
         guard admits(row, now: now) else { return }
@@ -278,18 +292,32 @@ public nonisolated struct OmniboxQuickIndex: Sendable {
 
     private mutating func linkWords(of id: Int32) {
         guard let entry = entries[Int(id)] else { return }
-        for word in entry.words {
-            let index = lowerBound(word)
-            words.insert(word, at: index)
-            wordEntries.insert(id, at: index)
-            wordStartsHost.insert(entry.leads(word), at: index)
+        link(id: id, entry: entry, words: true)
+    }
+
+    private mutating func link(id: Int32, entry: Entry, words includeWords: Bool) {
+        if includeWords {
+            for word in entry.words {
+                let index = lowerBound(word)
+                words.insert(word, at: index)
+                wordEntries.insert(id, at: index)
+                wordStartsHost.insert(entry.leads(word), at: index)
+            }
         }
         for prefix in entry.shortPrefixes {
-            let item = ShortItem(id: id, key: entry.fixed + entry.cap(prefix))
-            var list = shortLists[prefix] ?? []
-            list.insert(item, at: Self.slot(of: item, in: list))
-            shortLists[prefix] = list
+            Self.insert(ShortItem(id: id, key: entry.fixed + entry.cap(prefix)), into: &shortLists[prefix, default: []])
         }
+    }
+
+    private static func insert(_ item: ShortItem, into list: inout [ShortItem]) {
+        list.insert(item, at: slot(of: item, in: list))
+    }
+
+    private static func remove(id: Int32, key: Double, from list: inout [ShortItem]) -> Bool {
+        let index = slot(of: ShortItem(id: id, key: key), in: list)
+        if list.indices.contains(index), list[index].id == id { list.remove(at: index) }
+        else if let found = list.firstIndex(where: { $0.id == id }) { list.remove(at: found) }
+        return list.isEmpty
     }
 
     /// Where `item` goes (or is) in a short list.
@@ -304,27 +332,29 @@ public nonisolated struct OmniboxQuickIndex: Sendable {
 
     private mutating func unlinkWords(of id: Int32) {
         guard let entry = entries[Int(id)] else { return }
-        for word in entry.words {
-            var index = lowerBound(word)
-            while index < words.count, words[index] == word {
-                if wordEntries[index] == id {
-                    words.remove(at: index)
-                    wordEntries.remove(at: index)
-                    wordStartsHost.remove(at: index)
-                    break
+        unlink(id: id, entry: entry, words: true)
+    }
+
+    private mutating func unlink(id: Int32, entry: Entry, words includeWords: Bool) {
+        if includeWords {
+            for word in entry.words {
+                var index = lowerBound(word)
+                while index < words.count, words[index] == word {
+                    if wordEntries[index] == id {
+                        words.remove(at: index)
+                        wordEntries.remove(at: index)
+                        wordStartsHost.remove(at: index)
+                        break
+                    }
+                    index += 1
                 }
-                index += 1
             }
         }
         for prefix in entry.shortPrefixes {
-            guard var list = shortLists[prefix] else { continue }
-            let slot = Self.slot(of: ShortItem(id: id, key: entry.fixed + entry.cap(prefix)), in: list)
-            if list.indices.contains(slot), list[slot].id == id {
-                list.remove(at: slot)
-            } else if let found = list.firstIndex(where: { $0.id == id }) {
-                list.remove(at: found)
+            guard let index = shortLists.index(forKey: prefix) else { continue }
+            if Self.remove(id: id, key: entry.fixed + entry.cap(prefix), from: &shortLists.values[index]) {
+                shortLists.remove(at: index)
             }
-            shortLists[prefix] = list.isEmpty ? nil : list
         }
     }
 

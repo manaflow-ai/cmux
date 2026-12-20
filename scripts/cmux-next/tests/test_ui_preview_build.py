@@ -61,5 +61,48 @@ class StaleBuildTrees(unittest.TestCase):
         self.assertEqual(flags[flags.index("-debug-info-format") + 1], "none")
 
 
+
+class WorkspaceArtifactHealing(unittest.TestCase):
+    def test_prunes_missing_and_corrupt_xcframeworks_while_keeping_intact_and_out(self) -> None:
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp)
+            build = package(tmp, "out/Products/Debug")
+            ok_xcf = build / "artifacts/sparkle/Sparkle/Sparkle.xcframework"
+            ok_xcf.mkdir(parents=True)
+            (ok_xcf / "Info.plist").write_text("<plist/>", encoding="utf-8")
+            missing_xcf = build / "artifacts/cmuxnext/CCmuxAppFFI/CCmuxAppFFI.xcframework"
+            corrupt_xcf = build / "artifacts/cmuxghosttykit/GhosttyNextKit/GhosttyNextKit.xcframework"
+            corrupt_xcf.mkdir(parents=True)  # empty dir: no Info.plist
+            ws = build / "workspace-state.json"
+            ws.write_text(json.dumps({
+                "object": {
+                    "artifacts": [
+                        {"targetName": "Sparkle", "kind": {"xcframework": {}}, "path": str(ok_xcf)},
+                        {"targetName": "CCmuxAppFFI", "kind": {"xcframework": {}}, "path": str(missing_xcf)},
+                        {"targetName": "GhosttyNextKit", "kind": {"xcframework": {}}, "path": str(corrupt_xcf)},
+                    ]
+                },
+                "version": 6,
+            }), encoding="utf-8")
+
+            pruned = upw.prune_missing_workspace_artifacts(pkg)
+            self.assertEqual(pruned, ["CCmuxAppFFI", "GhosttyNextKit"])
+            self.assertFalse(corrupt_xcf.exists())
+            self.assertTrue((build / "out/Products/Debug").is_dir())
+            updated = json.loads(ws.read_text(encoding="utf-8"))
+            self.assertEqual([a["targetName"] for a in updated["object"]["artifacts"]], ["Sparkle"])
+            # Idempotent once pruned
+            self.assertEqual(upw.prune_missing_workspace_artifacts(pkg), [])
+
+    def test_handles_missing_or_invalid_workspace_state_safely(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp)
+            self.assertEqual(upw.prune_missing_workspace_artifacts(pkg), [])
+            ws = pkg / ".build" / "workspace-state.json"
+            ws.parent.mkdir(parents=True)
+            ws.write_text("not json", encoding="utf-8")
+            self.assertEqual(upw.prune_missing_workspace_artifacts(pkg), [])
+
 if __name__ == "__main__":
     unittest.main()

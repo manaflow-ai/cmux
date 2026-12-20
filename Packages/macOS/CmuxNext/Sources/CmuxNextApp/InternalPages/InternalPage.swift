@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextIcons
 import CmuxNextPages
+import CmuxNextTabs
 
 typealias InternalPageID = CmuxNextPages.InternalPageID
 typealias LocalPageTab = CmuxNextPages.LocalPageTab
@@ -43,6 +44,8 @@ protocol InternalPageProvider: AnyObject {
     /// A native bar shown above tab `key`'s view (the Markdown omnibar),
     /// asked once right after ``makeView(for:in:)``. Default: none.
     func makeTopBar(for key: String) -> NSView?
+    /// Tab `key`'s own icon, in place of the page's (an any-content pane's helper app). Default: none.
+    func tabImage(for key: String) -> TabImage?
 }
 
 extension InternalPageProvider {
@@ -55,4 +58,5 @@ extension InternalPageProvider {
     func title(forRoute route: String) -> String? { nil }
     func title(forRoute route: String, local: Bool) -> String? { title(forRoute: route) } // `local`: the route is this Mac's daemon's
     func makeTopBar(for key: String) -> NSView? { nil }
+    func tabImage(for key: String) -> TabImage? { nil }
 }
