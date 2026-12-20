@@ -120,6 +120,8 @@ public final class ClassicMigrationRunState<Host> {
     public let progress: (@MainActor (ClassicImportProgress) -> Void)?
     private var handledCount = 0
 
+    nonisolated deinit {}
+
     public init(client: ClassicImportClient, outcome: ClassicMigrationOutcome, mode: ClassicImportMode, plan: ClassicMigrationPlan,
                 groups: [String: WorkspaceGroupID], hosts: [String: Host],
                 parksBackgroundTerminals: Bool? = nil,
