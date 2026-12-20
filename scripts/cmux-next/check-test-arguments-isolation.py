@@ -31,9 +31,11 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import multiprocessing
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -279,7 +281,7 @@ def scopes_of(code: str, default_main: bool) -> tuple[Scope, list[Scope]]:
         want = 0 if owner is top else depth_before(owner.start) + 1
         if depth_before(m.start()) != want:
             continue  # a local inside a function body
-        if owner is top or re.search(r"\b(static|class)\b", mods):
+        if owner is top or _STATIC_CLASS_RE.search(mods):
             # A member of an extension belongs to its type.
             target = owner
             if owner is not top:
@@ -290,6 +292,9 @@ def scopes_of(code: str, default_main: bool) -> tuple[Scope, list[Scope]]:
     return top, types
 
 
+_STATIC_CLASS_RE = re.compile(r"\b(?:static|class)\b")
+_TEST_ARGS_CODE_RE = re.compile(r"@Test\s*\([^)]*\barguments\s*:", re.S)
+_ARGS_IN_INNER_RE = re.compile(r"\barguments\s*:")
 ARGS_HINT = re.compile(r"@Test\s*\([^)]*?\barguments\s*:", re.S)
 _ARGS_COLON_BYTES = re.compile(rb"\barguments\s*:")
 
@@ -313,7 +318,7 @@ def check_file(path: Path, rel: str, default_main: bool, raw_bytes: bytes | None
     if not ARGS_HINT.search(raw):
         return []
     code = strip_comments_and_strings(raw)
-    if not re.search(r"@Test\s*\([^)]*\barguments\s*:", code, re.S):
+    if not _TEST_ARGS_CODE_RE.search(code):
         return []
     top, types = scopes_of(code, default_main)
     by_name: dict[str, list[Scope]] = {}
@@ -324,7 +329,7 @@ def check_file(path: Path, rel: str, default_main: bool, raw_bytes: bytes | None
         open_at = m.end() - 1
         close = matching(code, open_at, "()")
         inner = code[open_at + 1: close]
-        a = re.search(r"\barguments\s*:", inner)
+        a = _ARGS_IN_INNER_RE.search(inner)
         if not a:
             continue
         expr_start = open_at + 1 + a.end()
@@ -362,6 +367,17 @@ def check_file(path: Path, rel: str, default_main: bool, raw_bytes: bytes | None
     return hits
 
 
+def _check_file_worker(item: tuple[Path, str, bool]) -> list[str]:
+    f, rel, default_main = item
+    try:
+        raw_bytes = f.read_bytes()
+    except OSError:
+        return []
+    if not _may_have_test_args(raw_bytes):
+        return []
+    return check_file(f, rel, default_main, raw_bytes=raw_bytes)
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", type=Path, default=ROOT)
@@ -375,20 +391,47 @@ def main(argv: list[str]) -> int:
     files = [f if f.is_absolute() else root / f for f in args.files] if args.files else discovered_tests
     hits: list[str] = []
     from_args = bool(args.files)
+    root_str = str(root)
+    root_prefix = root_str.rstrip(os.sep) + os.sep
+    dir_real_cache: dict[str, str] = {}
+    work: list[tuple[Path, str, bool]] = []
     for f in files:
         if from_args and (f.suffix != ".swift" or not f.is_file()):
             continue
-        try:
-            raw_bytes = f.read_bytes()
-        except OSError:
-            continue
-        if not _may_have_test_args(raw_bytes):
-            continue
-        rf = f.resolve()
-        if str(rf).startswith(v5_dirs):
+        f_str = str(f)
+        if not from_args and not os.path.islink(f_str):
+            parent_str = os.path.dirname(f_str)
+            real_parent = dir_real_cache.get(parent_str)
+            if real_parent is None:
+                real_parent = os.path.realpath(parent_str)
+                dir_real_cache[parent_str] = real_parent
+            rf_str = os.path.join(real_parent, os.path.basename(f_str))
+        else:
+            rf_str = os.path.realpath(f_str)
+        if rf_str.startswith(v5_dirs):
             continue  # Swift 5 mode: a warning there, and the target compiles
-        default_main = str(rf).startswith(main_dirs)
-        hits += check_file(f, str(rf.relative_to(root)) if root in rf.parents else str(f), default_main, raw_bytes=raw_bytes)
+        default_main = rf_str.startswith(main_dirs)
+        rel = rf_str[len(root_prefix):] if rf_str.startswith(root_prefix) else f_str
+        work.append((f, rel, default_main))
+    if (
+        len(work) >= 64
+        and sys.modules.get(__name__) is not None
+        and len(threading.enumerate()) == 1
+    ):
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
+            try:
+                ctx = multiprocessing.get_context("fork")
+                chunk = max(16, min(64, len(work) // (workers * 4)))
+                with ctx.Pool(processes=workers) as pool:
+                    for batch in pool.map(_check_file_worker, work, chunksize=chunk):
+                        if batch:
+                            hits.extend(batch)
+                work = []
+            except (OSError, ValueError):
+                pass
+    for item in work:
+        hits.extend(_check_file_worker(item))
     for h in hits:
         print(h)
     if hits:

@@ -9,6 +9,8 @@ import { afterAll, beforeAll, expect, test, beforeEach } from "bun:test";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
+import { hasStreamingReply } from "./followUpMode";
+import type { AcpmuxRow } from "./model";
 import { HOLD_KINDS } from "./rows/holdKinds";
 import { resetChatRowsReceiver, listenForChatRows } from "./rows/receiver";
 import type { Lanes } from "./schedule";
@@ -788,6 +790,253 @@ test("a switch's start survives a selection that moved while session/new was out
     expect(asked.some((ask) => ask.method === "_acpmux/kill")).toBe(false);
   } finally {
     release();
+    client.close?.();
+    resetChatRowsReceiver();
+  }
+});
+
+test("step-boundary usage_update on a hold clears streaming on open store rows and resumes on late chunks", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const { mockSessions } = await import("./mockFixture");
+  const { setNativeHost } = await import("./native");
+  (await import("./rows/chatSource")).resetChatRowsState("on");
+  const a = mockSessions[0]!.sessionId;
+  const sids = new Map<string, string>();
+  setNativeHost(async (method, params) => {
+    if (method !== "chat.rows.open") return null;
+    sids.set(String(params.chat), String(params.sid));
+    return { sid: params.sid };
+  });
+  class Held extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const hooks = this as unknown as Hooks;
+      const answer = hooks.answer.bind(this);
+      hooks.answer = async (method, params) => {
+        if (method !== "_acpmux/attach" || params.hold !== true) return answer(method, params);
+        const page = (await answer(method, { sessionId: params.sessionId })) as any;
+        return { session: page.session, lastSeq: page.lastSeq, presence: {}, readThrough: null, hold: true };
+      };
+    }
+  }
+  let socket: any;
+  let rows: AcpmuxRow[] = [];
+  const client = await AcpmuxDirectClient.connect(
+    { ...mockHost, sessionId: a },
+    (snapshot) => {
+      rows = snapshot.rows as AcpmuxRow[];
+    },
+    undefined,
+    () => (socket = new Held()) as unknown as WebSocket,
+  );
+  let batch = 0;
+  const feed = (changes: string[]) =>
+    (globalThis as { cmuxChatRows?: { receive(event: unknown): void } }).cmuxChatRows!.receive({
+      batch: (batch += 1),
+      changes,
+    });
+  try {
+    await settle(() => sids.has(a) && socket !== undefined);
+    const sid = sids.get(a)!;
+    feed([
+      JSON.stringify({
+        kind: "chatWindow",
+        replaces: true,
+        window: {
+          sid,
+          cursor: 1,
+          edition: 1,
+          hasBefore: false,
+          hasAfter: false,
+          rows: [
+            { id: 1, rev: 1, kind: "user", turn: 1, at: 1797725000, open: false, body: { text: "Run waves" }, est: 1 },
+          ],
+          open: [
+            {
+              row: {
+                id: 2,
+                rev: 1,
+                kind: "text",
+                turn: 1,
+                at: 1797725001,
+                open: true,
+                body: { text: "Launching Wave 60B." },
+                est: 1,
+              },
+            },
+          ],
+        },
+      }),
+    ]);
+    await settle(() => rows.some((row) => row.id === "row-2"));
+    expect(hasStreamingReply(rows)).toBe(true);
+    expect(rows.find((row) => row.id === "row-2")?.streaming).toBe(true);
+
+    // Antigravity turnUsage clears streaming on the open store assistant row.
+    socket.emit(
+      a,
+      {
+        update: {
+          sessionUpdate: "usage_update",
+          used: 12000,
+          size: 1000000,
+          _meta: { antigravity: { turnUsage: { inputTokens: 12000, outputTokens: 250 } } },
+        },
+      },
+      1797725002000,
+    );
+    await settle(() => rows.find((row) => row.id === "row-2")?.streaming === false);
+    expect(hasStreamingReply(rows)).toBe(false);
+
+    // Unchanged renders keep referential identity on the settled row.
+    const settledRow = rows.find((row) => row.id === "row-2");
+    client.snapshot();
+    expect(rows.find((row) => row.id === "row-2")).toBe(settledRow);
+
+    // A late text op growing the row resumes streaming: true.
+    feed([
+      JSON.stringify({
+        kind: "chatOp",
+        sid,
+        replay: false,
+        op: { op: "text", seq: 2, rowId: 2, text: " Wave 60B reported back." },
+      }),
+    ]);
+    await settle(() => rows.find((row) => row.id === "row-2")?.streaming === true);
+    expect(hasStreamingReply(rows)).toBe(true);
+    expect(rows.find((row) => row.id === "row-2")?.text).toBe("Launching Wave 60B. Wave 60B reported back.");
+
+    // Call-scoped usage_update (_meta.acpmux.call) also clears streaming.
+    socket.emit(
+      a,
+      {
+        update: {
+          sessionUpdate: "usage_update",
+          used: 15000,
+          size: 1000000,
+          _meta: { acpmux: { call: true } },
+        },
+      },
+      1797725004000,
+    );
+    await settle(() => rows.find((row) => row.id === "row-2")?.streaming === false);
+    expect(hasStreamingReply(rows)).toBe(false);
+  } finally {
+    client.close?.();
+    resetChatRowsReceiver();
+  }
+});
+
+test("step-boundary usage_update arriving on hold before the first store window settles matching open rows", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const { mockSessions } = await import("./mockFixture");
+  const { setNativeHost } = await import("./native");
+  (await import("./rows/chatSource")).resetChatRowsState("on");
+  const a = mockSessions[0]!.sessionId;
+  const sids = new Map<string, string>();
+  const asked: { method: string; params: any }[] = [];
+  setNativeHost(async (method, params) => {
+    if (method !== "chat.rows.open") return null;
+    sids.set(String(params.chat), String(params.sid));
+    return { sid: params.sid };
+  });
+  class Held extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const hooks = this as unknown as Hooks;
+      const answer = hooks.answer.bind(this);
+      hooks.answer = async (method, params) => {
+        asked.push({ method, params });
+        if (method !== "_acpmux/attach" || params.hold !== true) return answer(method, params);
+        const page = (await answer(method, { sessionId: params.sessionId })) as any;
+        return { session: page.session, lastSeq: page.lastSeq, presence: {}, readThrough: null, hold: true };
+      };
+    }
+  }
+  let socket: any;
+  let rows: AcpmuxRow[] = [];
+  const client = await AcpmuxDirectClient.connect(
+    { ...mockHost, sessionId: a },
+    (snapshot) => {
+      rows = snapshot.rows as AcpmuxRow[];
+    },
+    undefined,
+    () => (socket = new Held()) as unknown as WebSocket,
+  );
+  let batch = 0;
+  const feed = (changes: string[]) =>
+    (globalThis as { cmuxChatRows?: { receive(event: unknown): void } }).cmuxChatRows!.receive({
+      batch: (batch += 1),
+      changes,
+    });
+  try {
+    await settle(() => sids.has(a) && asked.some((ask) => ask.method === "_acpmux/attach" && ask.params.hold === true));
+    const sid = sids.get(a)!;
+
+    // usage_update arrives on the hold BEFORE the first chatWindow arrives.
+    socket.emit(
+      a,
+      {
+        update: {
+          sessionUpdate: "usage_update",
+          used: 11000,
+          size: 1000000,
+          _meta: { antigravity: { turnUsage: { inputTokens: 11000, outputTokens: 200 } } },
+        },
+      },
+      1797725005000,
+    );
+    await settle(() => (client as any).pendingStoreUsageAt === 1797725005000);
+
+    // First store window arrives with an open row created before the usage_update.
+    feed([
+      JSON.stringify({
+        kind: "chatWindow",
+        replaces: true,
+        window: {
+          sid,
+          cursor: 1,
+          edition: 1,
+          hasBefore: false,
+          hasAfter: false,
+          rows: [
+            { id: 1, rev: 1, kind: "user", turn: 1, at: 1797725000, open: false, body: { text: "Run waves" }, est: 1 },
+          ],
+          open: [
+            {
+              row: {
+                id: 2,
+                rev: 1,
+                kind: "text",
+                turn: 1,
+                at: 1797725001,
+                open: true,
+                body: { text: "Waiting on subagents." },
+                est: 1,
+              },
+            },
+          ],
+        },
+      }),
+    ]);
+    await settle(() => rows.some((row) => row.id === "row-2"));
+    expect(rows.find((row) => row.id === "row-2")?.streaming).toBe(false);
+    expect(hasStreamingReply(rows)).toBe(false);
+
+    // Late chunk still resumes streaming: true.
+    feed([
+      JSON.stringify({
+        kind: "chatOp",
+        sid,
+        replay: false,
+        op: { op: "text", seq: 2, rowId: 2, text: " Done." },
+      }),
+    ]);
+    await settle(() => rows.find((row) => row.id === "row-2")?.streaming === true);
+    expect(hasStreamingReply(rows)).toBe(true);
+  } finally {
     client.close?.();
     resetChatRowsReceiver();
   }

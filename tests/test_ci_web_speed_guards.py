@@ -29,6 +29,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -158,7 +165,7 @@ class ChangedTestsSparseRoutingTests(unittest.TestCase):
 class CiWebSpeedGuardTests(unittest.TestCase):
     def setUp(self) -> None:
         self.text = (WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")
-        self.doc = yaml.safe_load(self.text)
+        self.doc = _safe_load_yaml(self.text)
 
     def test_pr_scoped_rules_regex_skips_unrelated_unit_tests_but_keeps_all_real_inputs(self) -> None:
         shard_steps = self.doc["jobs"]["react-apps-check-shard"]["steps"]
@@ -219,7 +226,7 @@ class CiWebSpeedGuardTests(unittest.TestCase):
 
 class CompilePreflightAndCompileTsSparseTests(unittest.TestCase):
     def test_compile_preflight_sparse_covers_web_bundle_key_inputs(self) -> None:
-        doc = yaml.safe_load((WORKFLOWS / "cmux-next-compile-preflight.yml").read_text(encoding="utf-8"))
+        doc = _safe_load_yaml((WORKFLOWS / "cmux-next-compile-preflight.yml").read_text(encoding="utf-8"))
         steps = doc["jobs"]["web"]["steps"]
         checkouts = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
         self.assertEqual(len(checkouts), 2)
@@ -242,7 +249,7 @@ class CompilePreflightAndCompileTsSparseTests(unittest.TestCase):
             self.assertTrue(_sparse_matches(pats, sample), f"web-bundle-key input {entry!r} not in &web-bundle-sparse")
 
     def test_compile_ts_sparse_covers_all_ts_workspaces_and_extra_inputs(self) -> None:
-        doc = yaml.safe_load((WORKFLOWS / "cmux-next-fast-gates.yml").read_text(encoding="utf-8"))
+        doc = _safe_load_yaml((WORKFLOWS / "cmux-next-fast-gates.yml").read_text(encoding="utf-8"))
         steps = doc["jobs"]["compile-ts"]["steps"]
         co = next(s for s in steps if s.get("name") == "Checkout")
         pool = next(s for s in steps if s.get("name") == "Pool mirror: checkout")

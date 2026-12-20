@@ -502,8 +502,9 @@ def cmd_for_paths(argv: list[str]) -> int:
         results = relevance.run_benches(plan, a.timeout, repeats=a.repeats, baseline_docs=docs,
                                         base_root=base_root if docs is not None and a.base_ref else None)
     finally:
+        repo_root = _base_repo_root(relevance)
         for tmp in made:
-            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=relevance.ROOT, capture_output=True)
+            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=repo_root, capture_output=True, timeout=60)
     return _report_runs(results, a.markdown, a.json)
 
 
@@ -574,6 +575,13 @@ def _prepare_webviews_base(base: Path, dirs: list[str]) -> str:
     return f"webviews base install: {why}" if why else ""
 
 
+def _base_repo_root(relevance) -> Path:
+    import os
+
+    override = os.environ.get("CMUX_BENCH_REPO_ROOT", "").strip()
+    return Path(override) if override else relevance.ROOT
+
+
 def _base_worktree(ref: str, dirs: list[str]) -> tuple[str | None, str]:
     """A detached sparse worktree of REF (only DIRS, cone mode) in a fresh temp directory, or None and why
     (fail open). Webview package worktrees install from their own lockfile and generate their own
@@ -583,14 +591,15 @@ def _base_worktree(ref: str, dirs: list[str]) -> tuple[str | None, str]:
 
     from benchlib import relevance
 
+    repo_root = _base_repo_root(relevance)
     tmp = tempfile.mkdtemp(prefix="cmux-bench-base-")
     steps = (["worktree", "add", "--detach", "--no-checkout", "--quiet", tmp, ref],
              ["-C", tmp, "sparse-checkout", "set", "--cone", *dirs],
              ["-C", tmp, "checkout", "--quiet", "--detach"])
     for args in steps:
-        res = subprocess.run(["git", *args], cwd=relevance.ROOT, capture_output=True, text=True, timeout=600)
+        res = subprocess.run(["git", *args], cwd=repo_root, capture_output=True, text=True, timeout=600)
         if res.returncode != 0:
-            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=relevance.ROOT, capture_output=True)
+            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=repo_root, capture_output=True, timeout=60)
             shutil.rmtree(tmp, ignore_errors=True)
             return None, (res.stderr.strip().splitlines() or [f"exit {res.returncode}"])[-1][:200]
     base_path = Path(tmp)
@@ -598,13 +607,13 @@ def _base_worktree(ref: str, dirs: list[str]) -> tuple[str | None, str]:
     if webviews:
         why = _prepare_webviews_base(base_path, dirs)
         if why:
-            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=relevance.ROOT, capture_output=True)
+            subprocess.run(["git", "worktree", "remove", "--force", tmp], cwd=repo_root, capture_output=True, timeout=60)
             shutil.rmtree(tmp, ignore_errors=True)
             return None, why
     for sub in ("", *dirs):
         if webviews and sub in ("", "webviews"):
             continue
-        src_nm = (relevance.ROOT / sub / "node_modules") if sub else (relevance.ROOT / "node_modules")
+        src_nm = (repo_root / sub / "node_modules") if sub else (repo_root / "node_modules")
         dst_dir = (base_path / sub) if sub else base_path
         dst_nm = dst_dir / "node_modules"
         if src_nm.is_dir() and dst_dir.is_dir() and not dst_nm.exists():

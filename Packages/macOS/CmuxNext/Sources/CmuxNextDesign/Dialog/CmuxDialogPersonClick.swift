@@ -1,4 +1,5 @@
 public import AppKit
+internal import os
 
 /// SECURITY: the Allow of a consent prompt that only the person at this Mac may answer (the join
 /// consent sheet, the cookie import panel). As macOS's own privacy prompts take no posted input, the
@@ -71,7 +72,7 @@ public final class CmuxDialogPersonClick {
         case .leftMouseDown:
             personDown = nil
             if isPersonEvent(event), let control = allows().first(where: { $0.isEnabled && Self.hit($0, event) }) {
-                if settled(event) { personDown = (event: event, allow: control) }
+                if settled(event) { personDown = (event: event, allow: control) } else { logUnsettled(event) }
                 // Only the person's own: another process's clicks never hold the person's Allow off.
                 lastDown = event.timestamp
             } else if isPersonEvent(event), allows().contains(where: \.isEnabled) {
@@ -107,6 +108,17 @@ public final class CmuxDialogPersonClick {
         guard activationDelay > 0 else { return true }
         guard let shownAt, down.timestamp >= shownAt + activationDelay else { return false }
         return lastDown.map { down.timestamp >= $0 + activationDelay } ?? true
+    }
+
+    private static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "person-click")
+
+    /// A person's click on Allow not taken for coming too soon: how soon, so a prompt that seems slow to answer can be
+    /// told from one whose clicks were dropped (no event content is logged).
+    private func logUnsettled(_ down: NSEvent) {
+        let delay = Int(activationDelay * 1000)
+        guard let shownAt else { return Self.log.notice("a person's click on Allow came before the prompt said it showed: not taken") }
+        let since = down.timestamp - max(shownAt, lastDown ?? 0)
+        Self.log.notice("a person's click on Allow came \(Int(since * 1000), privacy: .public) ms after the prompt showed or their previous click (under \(delay, privacy: .public) ms): not taken")
     }
 
     private func endClick(_ up: NSEvent, allows: [NSControl], in windowNumber: Int) -> NSControl? {

@@ -172,9 +172,8 @@ for entry in "${headers_in[@]}"; do
   printf 'module %s {\n    header "%s"\n    export *\n}\n' "$module" "$(basename "$header")" > "$headers/$module/module.modulemap"
 done
 
-rm -rf "$out_root/slices"
-mkdir -p "$out_root/slices" "$out_root/macos"
-dylibs=() libs=()
+mkdir -p "$out_root/macos"
+built_static_libs=() built_natives=()
 sha256_stdin() {
   if command -v shasum >/dev/null 2>&1; then
     shasum -a 256 | awk '{print $1}'
@@ -309,6 +308,51 @@ for target in "${targets[@]}"; do
       fi
     fi
   fi
+  built_static_libs+=("$static_lib")
+  built_natives+=("$native")
+done
+
+xcframework="$out_root/CCmuxAppFFI.xcframework"
+lib="$out_root/macos/$dylib_name"
+dsym="$out_root/macos/$dylib_name.dSYM"
+xcframework_stamp_file="$out_root/CCmuxAppFFI.xcframework.stamp"
+xcframework_stamp="$(
+  {
+    printf 'v1\ndeploy=%s\ntargets=%s\nfeatures=%s\nscript=%s\nexports=%s\n' \
+      "$MACOSX_DEPLOYMENT_TARGET" \
+      "${targets[*]}" \
+      "${CMUX_APP_FFI_FEATURES:-}" \
+      "$(hash_file_or_absent "${BASH_SOURCE[0]}")" \
+      "$(hash_file_or_absent "$exports")"
+    for entry in "${headers_in[@]}"; do
+      header="${entry%%:*}"; module="${entry##*:}"
+      printf 'header=%s:%s:%s\n' "$module" "$(basename "$header")" "$(hash_file_or_absent "$header")"
+    done
+    i=0
+    for target in "${targets[@]}"; do
+      printf 'slice=%s:%s:%s\n' "$target" "$(hash_file_or_absent "${built_static_libs[$i]}")" "${built_natives[$i]}"
+      i=$((i + 1))
+    done
+  } | sha256_stdin
+)"
+
+if [[ -f "$xcframework/Info.plist" && -f "$lib" && -f "$out_root/macos/$lib_name" && -d "$dsym" \
+      && -f "$xcframework_stamp_file" && "$(cat "$xcframework_stamp_file" 2>/dev/null || true)" == "$xcframework_stamp" ]] \
+  && find "$xcframework" -name "$dylib_name" -type f 2>/dev/null | grep -q .; then
+  echo "==> reused $xcframework (all FFI inputs unchanged)" >&2
+  printf 'built %s\n' "$xcframework"
+  exit 0
+fi
+
+rm -f "$xcframework_stamp_file"
+rm -rf "$out_root/slices"
+mkdir -p "$out_root/slices"
+dylibs=() libs=()
+i=0
+for target in "${targets[@]}"; do
+  static_lib="${built_static_libs[$i]}"
+  native="${built_natives[$i]}"
+  i=$((i + 1))
   # clang links libSystem itself (-lSystem, -lc and -lm are in it).
   native_libs=()
   for one in $native; do case "$one" in -lSystem|-lc|-lm) ;; *) native_libs+=("$one") ;; esac; done
@@ -319,7 +363,7 @@ for target in "${targets[@]}"; do
   # xcframework) for the Linux cross-compile parity check, which builds the same
   # object (scripts/ci/macos-cross.sh ffi).
   clang -target "$arch-apple-macos$MACOSX_DEPLOYMENT_TARGET" -r -nostdlib \
-    -Wl,-force_load,"$CARGO_TARGET_DIR/$target/release/$lib_name" \
+    -Wl,-force_load,"$static_lib" \
     -Wl,-exported_symbols_list,"$exports" -o "$work/$target.o"
   libtool -static -o "$out_root/slices/$target.a" "$work/$target.o"
   libs+=("$out_root/slices/$target.a")
@@ -330,7 +374,6 @@ for target in "${targets[@]}"; do
     "$work/$target.o" "${native_libs[@]}" -o "$out_root/slices/$target.dylib"
   dylibs+=("$out_root/slices/$target.dylib")
 done
-lib="$out_root/macos/$dylib_name"
 if ((${#dylibs[@]} == 1)); then
   cp -f "${dylibs[0]}" "$lib"
   cp -f "${libs[0]}" "$out_root/macos/$lib_name"
@@ -343,12 +386,13 @@ fi
 # own code. The strip drops the linker's ad hoc signature, and an arm64 Mach-O
 # without one does not load, so it is signed ad hoc again; the release signer
 # (scripts/sign-cmux-bundle.sh) signs it with the app's identity.
-dsym="$out_root/macos/$dylib_name.dSYM"
 rm -rf "$dsym"
 dsymutil "$lib" -o "$dsym"
 strip -x "$lib"
 codesign --force --sign - --timestamp=none "$lib"
-rm -rf "$out_root/CCmuxAppFFI.xcframework"
+rm -rf "$xcframework"
 xcodebuild -create-xcframework -library "$lib" -headers "$headers" -debug-symbols "$dsym" \
-  -output "$out_root/CCmuxAppFFI.xcframework" >/dev/null
-printf 'built %s\n' "$out_root/CCmuxAppFFI.xcframework"
+  -output "$xcframework" >/dev/null
+stamp_tmp="${xcframework_stamp_file}.tmp.$$.${RANDOM:-0}"
+printf '%s\n' "$xcframework_stamp" > "$stamp_tmp" && mv -f "$stamp_tmp" "$xcframework_stamp_file"
+printf 'built %s\n' "$xcframework"

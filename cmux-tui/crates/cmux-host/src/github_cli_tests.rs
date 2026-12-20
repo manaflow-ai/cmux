@@ -335,6 +335,7 @@ fn the_git_operation_comes_from_the_nearest_git_command_line() {
     assert_eq!(op(&["git", "lfs", "migrate"]), Some(GitOp::Unknown));
 }
 
+#[cfg(feature = "daemon")]
 #[test]
 fn the_ask_timeout_outlasts_the_agents_queue_and_one_mint() {
     let one_mint = Duration::from_secs(120);

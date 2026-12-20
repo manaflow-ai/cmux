@@ -318,10 +318,10 @@ fn meta(
             )
         })
         .transpose()?;
-    // A sandboxed app or a peer on another machine is an agent, whatever it
-    // declares.
+    // A sandboxed app, a peer on another machine or a helper app is an
+    // agent, whatever it declares.
     let origin = match actor {
-        Actor::App { .. } | Actor::Peer { .. } => Origin::Mcp,
+        Actor::App { .. } | Actor::Peer { .. } | Actor::Helper { .. } => Origin::Mcp,
         _ => Origin::parse(fields.get("origin").and_then(Value::as_str)),
     };
     Ok(WriteMeta { origin, idempotency_key: key, if_revision })

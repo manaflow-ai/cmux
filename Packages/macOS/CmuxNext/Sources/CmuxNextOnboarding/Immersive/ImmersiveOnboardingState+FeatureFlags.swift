@@ -102,21 +102,17 @@ public extension ImmersiveOnboardingState {
 
     func isStageEnabled(_ stage: ImmersiveStage) -> Bool {
         switch stage {
-        case .agents: false // Configure Your Agents is handled after onboarding
-        case .mobileQR: featureFlags.mobileQR
-        case .pricingWall: featureFlags.pricingWall
-        default: true
+        case .splash, .tour, .welcomeCard: true
+        case .agents, .permissions, .mobileQR, .importData, .personalize, .pricingWall: false
         }
     }
 
-    /// Ordered onboarding stages currently enabled by runtime feature flags.
+    /// Setup runs in the workspace after the outro. Older stages keep their IDs for explicit previews.
     var activeStages: [ImmersiveStage] { ImmersiveStage.presentationOrder.filter(isStageEnabled) }
 
-    /// Updates runtime feature flags and steps off a gated stage cleanly if it was disabled live.
+    /// Runtime changes must not insert a setup page into a running tour.
     func updateFeatureFlags(_ updated: OnboardingFeatureFlags) {
         featureFlags = updated
-        guard !isStageEnabled(stage) else { return }
-        goTo(stage: nextActiveStage(after: stage) ?? .welcomeCard, playSound: false)
     }
 
     func nextActiveStage(after current: ImmersiveStage) -> ImmersiveStage? {

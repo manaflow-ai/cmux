@@ -5,6 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
+import {
+  computeCheckCacheSalt,
+  createCheckDiskCache,
+  resolveCompilerCheckCacheDir,
+} from "./reactCompilerCheckCache.mjs";
 import { compilerSkips } from "./reactCompilerSkips.mjs";
 import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
@@ -217,30 +222,65 @@ function resolveWorkerCount(workersOption) {
     if (Number.isFinite(parsed) && parsed >= 1) return parsed;
   }
   const parallelism = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
-  return Math.max(1, Math.min(parallelism, 4));
+  return Math.max(1, Math.min(parallelism, 8));
+}
+
+const CACHE_NAMESPACE = "check-compiler-bails-v1";
+const CACHE_SALT_INPUTS = [
+  "scripts/check-compiler-bails.mjs",
+  "scripts/reactCompilerSkips.mjs",
+  "scripts/reactCompilerCheckCache.mjs",
+  "reactCompiler.mjs",
+  "package.json",
+  "bun.lock",
+];
+/** @type {string | null | undefined} */
+let cachedSalt;
+function getCacheSalt() {
+  if (cachedSalt === undefined) {
+    cachedSalt = computeCheckCacheSalt(CACHE_NAMESPACE, root, CACHE_SALT_INPUTS, [REACT_COMPILER_TARGET]);
+  }
+  return cachedSalt;
 }
 
 /**
  * Runs `findBails` over a batch of `{ file, source }` items, fast-skipping non-JSX files without
- * React signals and using a worker-thread pool when the candidate count warrants parallelism.
+ * React signals, reusing content-addressed cached findings when `cacheDir` is provided, and using
+ * a worker-thread pool when the uncached candidate count warrants parallelism.
  * @param {Array<{ file: string, source: string }>} items
- * @param {{ workers?: number, createWorker?: () => any }} [options]
+ * @param {{ workers?: number, createWorker?: () => any, cacheDir?: string | null }} [options]
  * @returns {Promise<string[][]>}
  */
-export async function findBailsBatch(items, { workers, createWorker } = {}) {
+export async function findBailsBatch(items, { workers, createWorker, cacheDir = null } = {}) {
   /** @type {string[][]} */
   const results = Array.from({ length: items.length }, () => []);
-  /** @type {Array<{ index: number, file: string, source: string }>} */
+  const diskCache = cacheDir
+    ? createCheckDiskCache({ cacheDir, namespace: CACHE_NAMESPACE, salt: getCacheSalt() })
+    : null;
+  /** @type {Array<{ index: number, rel: string, file: string, source: string }>} */
   const candidates = [];
   for (let index = 0; index < items.length; index += 1) {
     const { file, source } = items[index];
-    if (!shouldSkipBailCheck(file, source)) candidates.push({ index, file, source });
+    if (shouldSkipBailCheck(file, source)) continue;
+    const rel = path.relative(root, file).split(path.sep).join("/");
+    if (diskCache) {
+      const hit = diskCache.read(rel, source);
+      if (hit !== null) {
+        results[index] = hit;
+        continue;
+      }
+    }
+    candidates.push({ index, rel, file, source });
   }
   if (!candidates.length) return results;
 
   const maxWorkers = Math.min(resolveWorkerCount(workers), candidates.length);
   if (maxWorkers <= 1 || candidates.length <= 4) {
-    for (const item of candidates) results[item.index] = findBails(item.file, item.source);
+    for (const item of candidates) {
+      const findings = findBails(item.file, item.source);
+      results[item.index] = findings;
+      diskCache?.write(item.rel, item.source, findings);
+    }
     return results;
   }
 
@@ -251,7 +291,11 @@ export async function findBailsBatch(items, { workers, createWorker } = {}) {
     babelPath = req.resolve("@babel/core");
     compilerPath = req.resolve("babel-plugin-react-compiler");
   } catch {
-    for (const item of candidates) results[item.index] = findBails(item.file, item.source);
+    for (const item of candidates) {
+      const findings = findBails(item.file, item.source);
+      results[item.index] = findings;
+      diskCache?.write(item.rel, item.source, findings);
+    }
     return results;
   }
 
@@ -304,7 +348,9 @@ export async function findBailsBatch(items, { workers, createWorker } = {}) {
               reject(err);
               return;
             }
-            results[current.index] = formatSkips(current.file, msg.events);
+            const findings = formatSkips(current.file, msg.events);
+            results[current.index] = findings;
+            diskCache?.write(current.rel, current.source, findings);
             completed.add(current.index);
             dispatchNext();
           });
@@ -330,7 +376,9 @@ export async function findBailsBatch(items, { workers, createWorker } = {}) {
 
   for (const item of candidates) {
     if (!completed.has(item.index)) {
-      results[item.index] = findBails(item.file, item.source);
+      const findings = findBails(item.file, item.source);
+      results[item.index] = findings;
+      diskCache?.write(item.rel, item.source, findings);
     }
   }
   return results;
@@ -390,6 +438,7 @@ function isSource(name) {
 const GLOBAL_INPUTS = [
   "scripts/check-compiler-bails.mjs",
   "scripts/reactCompilerSkips.mjs",
+  "scripts/reactCompilerCheckCache.mjs",
   "scripts/compiler-bails-baseline.tsv",
   "reactCompiler.mjs",
   "package.json",
@@ -441,7 +490,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 
   /** @type {Map<string, string[]>} */
   const found = new Map();
-  const batch = await findBailsBatch(files);
+  const batch = await findBailsBatch(files, { cacheDir: resolveCompilerCheckCacheDir() });
   for (let index = 0; index < files.length; index += 1) {
     if (batch[index].length) found.set(files[index].rel, batch[index]);
   }

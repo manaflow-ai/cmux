@@ -338,6 +338,7 @@ pub(super) fn fresh(mux: &Mux, client: u64, fd: Option<RawFd>) -> bool {
 
 /// The connection `client` is gone or served here for good.
 pub(super) fn forget(mux: &Mux, client: u64) {
+    mux.forget_helper_connection(client);
     let Some(path) = mux.bound_socket_path.get() else { return };
     if let Some(handover) = entry(path) {
         lock(&handover.fresh).remove(&client);

@@ -163,4 +163,5 @@ test("the Chief's picker panel offers no model list, refresh or account", async 
   expect(text).not.toContain("Refresh");
   expect(text).not.toContain("Account");
   expect(text).not.toContain("CLI login");
+  expect(dom.window.document.querySelector(".acpmux-cols-profile-foot")).toBeNull();
 });

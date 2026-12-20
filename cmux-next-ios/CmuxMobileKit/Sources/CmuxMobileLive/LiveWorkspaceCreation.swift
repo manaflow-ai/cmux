@@ -39,6 +39,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// Every whole catalog this Mac answered (``agentCatalog(on:)``: New Task, a chat's agent picker,
     /// a new chat's picker): the coordinator keeps the last one, so a new chat's picker shows it at once.
     var catalogRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
+    /// Every catalog the Mac answers, models or not: its New Agent Chat trio (`NewChatTrios`).
+    var trioRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
     /// Each Mac's newest catalog this connection read (``agentCatalog(on:models:)``), which carries what
     /// its New Tab picked last (acpmux `lastPicks`): New Agent Chat's plain tap opens in its last started
     /// folder (``options(on:)``) and a start fills what nobody picked from it (``macsLastCatalog(_:)``).
@@ -553,6 +555,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         let catalog = AgentCatalog(harnesses: harnesses, models: models)
         lastCatalogs[macID] = catalog
         if models != nil { catalogRead?(macID, catalog) }
+        // Every answer carries the New Agent Chat trio, with or without models.
+        trioRead?(macID, catalog)
         return catalog
     }
 

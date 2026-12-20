@@ -966,11 +966,17 @@ def parallel_map(fn, items):
     items = list(items)
     workers = _worker_count(len(items))
     if workers > 1:
+        pool = None
         try:
-            with multiprocessing.get_context("fork").Pool(workers) as pool:
-                return pool.map(fn, items, chunksize=max(1, len(items) // (workers * 8)))
+            pool = multiprocessing.get_context("fork").Pool(workers)
+            result = pool.map(fn, items, chunksize=max(8, len(items) // (workers * 4)))
+            pool.close()
+            pool.join()
+            return result
         except Exception:  # noqa: BLE001 - a pool that cannot start: the serial scan below answers, or raises the same
-            pass
+            if pool is not None:
+                pool.terminate()
+                pool.join()
     return [fn(item) for item in items]
 
 
@@ -1273,16 +1279,35 @@ def rust_test_modules(paths):
     return files, folders
 
 
+def _under_any_folder(norm, folders):
+    if not folders:
+        return False
+    parent = os.path.dirname(norm)
+    while parent:
+        if parent in folders:
+            return True
+        up = os.path.dirname(parent)
+        if up == parent:
+            return False
+        parent = up
+    return False
+
+
 def scan_rust(repo, scan, exported):
     crates = os.path.join(repo, "cmux-tui/crates")
+    crates_prefix = crates.rstrip(os.sep) + os.sep
     skipped_dirs = {"target", "tests", "benches", "examples", "node_modules", "fixtures"}
-    paths = [p for p in tracked_files(repo, crates, exported)
-             if in_scope("rust", os.path.relpath(p, crates).split(os.sep)[0])]
+    paths = []
+    for p in tracked_files(repo, crates, exported):
+        rel_c = p[len(crates_prefix):] if p.startswith(crates_prefix) else os.path.relpath(p, crates)
+        if in_scope("rust", rel_c.split(os.sep, 1)[0]):
+            paths.append(p)
     test_files, test_folders = rust_test_modules(paths)
     items = []
     for path in paths:
         dirpath, name = os.path.split(path)
-        parts = os.path.relpath(dirpath, crates).split(os.sep)
+        rel_dir = dirpath[len(crates_prefix):] if dirpath.startswith(crates_prefix) else os.path.relpath(dirpath, crates)
+        parts = rel_dir.split(os.sep)
         if skipped_dirs.intersection(parts) or os.sep + "src" not in dirpath or not os.path.isfile(path):
             continue
         if not name.endswith(".rs") or name in ("tests.rs",) or name.endswith("_tests.rs") or name.endswith("_test.rs"):
@@ -1290,9 +1315,9 @@ def scan_rust(repo, scan, exported):
         # rust_test_modules normalises its targets, so compare the normalised path: with a relative
         # `--repo .` the scanned paths start with `./` and a `#[path]` test module never matched.
         norm = os.path.normpath(path)
-        if norm in test_files or any(norm.startswith(folder + os.sep) for folder in test_folders):
+        if norm in test_files or _under_any_folder(norm, test_folders):
             continue
-        items.append((path, os.path.relpath(path, crates).split(os.sep)[0]))  # the path, the crate
+        items.append((path, parts[0]))  # the path, the crate
     for events in parallel_map(_rust_file_events, items):
         replay(scan, events)
 

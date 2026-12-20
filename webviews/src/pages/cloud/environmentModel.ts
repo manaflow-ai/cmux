@@ -127,11 +127,43 @@ export function secretDelivery(row: Pick<SecretDraft, "hosts" | "header">): Pick
 }
 /** True when an existing secret's hosts or header differ from what the platform has: saving sends a
  *  `set_secrets` entry without a value, which keeps the sealed value and changes only where it goes. */
+function sameStringArray(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameSecretHeader(a: SecretHeader | undefined, b: SecretHeader | undefined): boolean {
+  return a === b || (!!a && !!b && a.name === b.name && a.format === b.format);
+}
+
+function sameEnvVars(draft: readonly VariableDraft[], stored: readonly EnvironmentVariable[]): boolean {
+  if (draft.length !== stored.length) return false;
+  for (let i = 0; i < draft.length; i += 1) {
+    if (draft[i]!.name !== stored[i]!.name || draft[i]!.value !== stored[i]!.value) return false;
+  }
+  return true;
+}
+
+function sameEnvFiles(draft: readonly EnvironmentFile[], stored: readonly EnvironmentFile[]): boolean {
+  if (draft.length !== stored.length) return false;
+  for (let i = 0; i < draft.length; i += 1) {
+    if (draft[i]!.path !== stored[i]!.path || draft[i]!.content !== stored[i]!.content) return false;
+  }
+  return true;
+}
+
+function sameNetwork(a: CloudEnvironment["network"], b: CloudEnvironment["network"]): boolean {
+  return a.mode === b.mode && a.package_managers === b.package_managers && sameStringArray(a.domains, b.domains);
+}
+
 export function secretDeliveryChanged(row: SecretDraft, stored: EnvironmentSecret): boolean {
-  return (
-    JSON.stringify(secretDelivery(row)) !==
-    JSON.stringify(secretDelivery({ hosts: stored.hosts?.join(", "), header: stored.header }))
-  );
+  const next = secretDelivery(row);
+  const prev = secretDelivery({ hosts: stored.hosts?.join(", "), header: stored.header });
+  return !sameStringArray(next.hosts, prev.hosts) || !sameSecretHeader(next.header, prev.header);
 }
 
 /** The environment as the editor keeps it: each secret's name, time and delivery only, so a value a server
@@ -244,29 +276,30 @@ export function environmentPatch(original: CloudEnvironment, draft: EnvironmentD
   if (nextRef !== prevRef) patch.ref = nextRef;
   if (draft.script !== original.setup_script) patch.setup_script = draft.script;
   // Rows' ids are the editor's own: never compared, never sent.
-  const variables = draft.variables.map(({ name, value }) => ({ name, value }));
-  if (JSON.stringify(variables) !== JSON.stringify(original.env_vars)) patch.env_vars = variables;
-  if (draft.files !== undefined) {
-    const nextFiles = draft.files.map((file) => ({
+  if (!sameEnvVars(draft.variables, original.env_vars)) {
+    patch.env_vars = draft.variables.map(({ name, value }) => ({ name, value }));
+  }
+  if (draft.files !== undefined && !sameEnvFiles(draft.files, original.files ?? [])) {
+    patch.files = draft.files.map((file) => ({
       path: file.path,
       ...(file.content !== undefined ? { content: file.content } : {}),
     }));
-    const prevFiles = (original.files ?? []).map((file) => ({
-      path: file.path,
-      ...(file.content !== undefined ? { content: file.content } : {}),
-    }));
-    if (JSON.stringify(nextFiles) !== JSON.stringify(prevFiles)) patch.files = nextFiles;
   }
   const network = {
     ...draft.network,
     domains: [...new Set(draft.network.domains.map((domain) => domain.trim()).filter(Boolean))],
   };
-  if (JSON.stringify(network) !== JSON.stringify(original.network)) patch.network = network;
+  if (!sameNetwork(network, original.network)) patch.network = network;
   // An entry only for a secret whose value, hosts or header changed; each states its delivery in full.
+  const storedSecrets = new Map<string, EnvironmentSecret>();
+  for (let i = 0; i < original.secrets.length; i += 1) {
+    const secret = original.secrets[i]!;
+    if (!storedSecrets.has(secret.name)) storedSecrets.set(secret.name, secret);
+  }
   const set = draft.secrets
     .filter((row) => {
       if (row.value !== "") return true;
-      const stored = original.secrets.find((secret) => secret.name === row.name);
+      const stored = storedSecrets.get(row.name);
       return stored !== undefined && secretDeliveryChanged(row, stored);
     })
     .map((row): SecretWrite => ({

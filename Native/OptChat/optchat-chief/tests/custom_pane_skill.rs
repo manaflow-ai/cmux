@@ -20,7 +20,7 @@ fn the_custom_pane_skill_ships_to_every_chief() {
         .expect("cmux-custom-pane loads");
     assert_eq!(
         skill.description,
-        "Build the user a custom pane in cmux, a small web app of their own (a dashboard, board, tracker or panel) that reads and drives cmux through cmux.call, opened beside the chat with hot reload; also edit one or submit it to the cmux App Store for review. Use when the user asks for a pane, panel, widget, dashboard or app inside cmux."
+        "Build the user a custom pane in cmux, a small web app of their own (a dashboard, board, tracker or panel) that reads and drives cmux through cmux.call, opened beside the chat with hot reload; also edit one or submit it to the cmux App Store for review. Use when the user asks for a pane, panel, widget, dashboard or web app inside cmux; a native macOS app (SwiftUI or AppKit) in a pane is cmux-native-pane instead."
     );
 
     let text = std::fs::read_to_string(&skill.path).unwrap();

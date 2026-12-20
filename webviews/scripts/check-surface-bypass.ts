@@ -1,7 +1,18 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
+import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import {
+  createLineIndex,
+  forEachOxcChild,
+  parseOxc,
+  runInBoundedWorkers,
+  type OxcNode,
+  type Wave26WorkerData,
+} from "./oxcAstWalk";
+
+const JSX_BYPASS_HINT = /<(?:\s*button\b|\s*\/[/*])|(?:^|[\s"'}/])title(?=\s*(?:=|[/>{]|\/[/*])|\s+[^\s<])|\\u/;
+const CSS_BYPASS_HINT = /(?:--surface-|\.ui-surface|backdrop-filter|box-shadow|\/\*)/i;
 import { shrinkVerdict, splitShrink } from "./ratchet-shrink.mjs";
 
 /**
@@ -63,22 +74,28 @@ export function isThemeFile(file: string): boolean {
 
 /** Raw `<button` elements and `title=` attributes on intrinsic elements in one TSX source. */
 export function findJsxBypasses(file: string, text: string): Finding[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  if (!JSX_BYPASS_HINT.test(text)) return [];
+  const parsed = parseOxc(file, text, "tsx");
+  const lineIndex = createLineIndex(text);
   const out: Finding[] = [];
-  const line = (node: ts.Node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-  const visit = (node: ts.Node) => {
-    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-      const tag = node.tagName;
-      if (ts.isIdentifier(tag) && /^[a-z]/.test(tag.text)) {
-        if (tag.text === "button") out.push({ file, line: line(node), kind: "raw-button" });
-        for (const attribute of node.attributes.properties)
-          if (ts.isJsxAttribute(attribute) && ts.isIdentifier(attribute.name) && attribute.name.text === "title")
-            out.push({ file, line: line(attribute), kind: "title-attribute" });
+  const visit = (node: OxcNode) => {
+    if (node.type === "JSXOpeningElement") {
+      const tag = node.name as OxcNode;
+      if (tag.type === "JSXIdentifier" && /^[a-z]/.test(tag.name as string)) {
+        if (tag.name === "button") out.push({ file, line: lineIndex.lineOf1(node.start), kind: "raw-button" });
+        for (const attribute of node.attributes as OxcNode[]) {
+          if (attribute.type === "JSXAttribute") {
+            const attrName = attribute.name as OxcNode;
+            if (attrName.type === "JSXIdentifier" && attrName.name === "title") {
+              out.push({ file, line: lineIndex.lineOf1(attribute.start), kind: "title-attribute" });
+            }
+          }
+        }
       }
     }
-    ts.forEachChild(node, visit);
+    forEachOxcChild(node, visit);
   };
-  visit(source);
+  visit(parsed.program as unknown as OxcNode);
   return out;
 }
 
@@ -89,16 +106,37 @@ interface Rule {
   decls: { prop: string; value: string; line: number }[];
 }
 
+function isCssWhitespace(code: number, ch: string): boolean {
+  if (code <= 32) return code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11;
+  if (code < 127) return false;
+  return /\s/.test(ch);
+}
+
 /** Every rule that has declarations of its own, nesting and at-rules included; comments and strings are skipped. */
 export function parseRules(text: string): Rule[] {
   const rules: Rule[] = [];
   const stack: Rule[] = [];
-  let buf = "";
+  const parts: string[] = [];
+  const len = text.length;
+  let chunkStart = 0;
+  let hasNonWs = false;
   let line = 1;
   let bufLine = 1;
-  const flush = () => {
-    const decl = buf.trim();
-    buf = "";
+  const takeBuf = (end: number): string => {
+    let result: string;
+    if (parts.length === 0) {
+      result = text.slice(chunkStart, end);
+    } else {
+      if (end > chunkStart) parts.push(text.slice(chunkStart, end));
+      result = parts.join("");
+      parts.length = 0;
+    }
+    chunkStart = end + 1;
+    hasNonWs = false;
+    return result;
+  };
+  const flush = (end: number) => {
+    const decl = takeBuf(end).trim();
     const colon = decl.indexOf(":");
     const rule = stack.at(-1);
     if (rule && colon > 0)
@@ -108,38 +146,45 @@ export function parseRules(text: string): Rule[] {
         line: bufLine,
       });
   };
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    if (ch === "/" && text[i + 1] === "*") {
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 47 && text.charCodeAt(i + 1) === 42) {
+      if (i > chunkStart) parts.push(text.slice(chunkStart, i));
       const end = text.indexOf("*/", i + 2);
-      const comment = text.slice(i, end < 0 ? text.length : end + 2);
-      line += comment.split("\n").length - 1;
-      i += comment.length - 1;
+      const stop = end < 0 ? len : end + 2;
+      let nl = text.indexOf("\n", i + 2);
+      while (nl !== -1 && nl < stop) {
+        line++;
+        nl = text.indexOf("\n", nl + 1);
+      }
+      i = stop - 1;
+      chunkStart = stop;
       continue;
     }
-    if (ch === '"' || ch === "'") {
-      const end = text.indexOf(ch, i + 1);
-      const quoted = text.slice(i, end < 0 ? text.length : end + 1);
-      if (!buf.trim()) bufLine = line;
-      buf += quoted;
-      i += quoted.length - 1;
+    if (code === 34 || code === 39) {
+      const end = text.indexOf(code === 34 ? '"' : "'", i + 1);
+      if (!hasNonWs) {
+        bufLine = line;
+        hasNonWs = true;
+      }
+      i = end < 0 ? len - 1 : end;
       continue;
     }
-    if (ch === "\n") line++;
-    if (ch === "{") {
-      const selector = buf.trim().replace(/\s+/g, " ");
+    if (code === 10) line++;
+    if (code === 123) {
+      const selector = takeBuf(i).trim().replace(/\s+/g, " ");
       const keyframes = /^@(?:-webkit-)?(?:keyframes|font-face)/.test(selector) || (stack.at(-1)?.keyframes ?? false);
       const rule: Rule = { selector, line: bufLine, keyframes, decls: [] };
-      buf = "";
       rules.push(rule);
       stack.push(rule);
-    } else if (ch === "}") {
-      flush();
+    } else if (code === 125) {
+      flush(i);
       stack.pop();
-    } else if (ch === ";") flush();
-    else {
-      if (!buf.trim()) bufLine = line;
-      buf += ch;
+    } else if (code === 59) {
+      flush(i);
+    } else if (!hasNonWs) {
+      bufLine = line;
+      if (!isCssWhitespace(code, text[i]!)) hasNonWs = true;
     }
   }
   return rules;
@@ -149,6 +194,7 @@ const SURFACE_VAR = /--surface-[a-z][\w]*-[\w-]+/i;
 
 /** Own-shell and surface-override findings in one stylesheet. */
 export function findCssBypasses(file: string, text: string): Finding[] {
+  if (!CSS_BYPASS_HINT.test(text)) return [];
   const out: Finding[] = [];
   const theme = isThemeFile(file);
   for (const rule of parseRules(text)) {
@@ -186,15 +232,34 @@ function walk(dir: string, accept: (name: string) => boolean): string[] {
 }
 
 /** Every finding under `src` (relative paths use `/`), exempt files left out. */
-export function findBypasses(src: string = SRC): Finding[] {
-  const out: Finding[] = [];
+function collectBypassTargets(src: string): { path: string; file: string }[] {
+  const targets: { path: string; file: string }[] = [];
   for (const path of walk(src, (name) => /\.(?:tsx|css)$/.test(name))) {
     const file = relative(src, path).split("\\").join("/");
-    if (exempt(file)) continue;
+    if (!exempt(file)) targets.push({ path, file });
+  }
+  return targets;
+}
+
+function scanBypassSlice(targets: { path: string; file: string }[]): Finding[] {
+  const out: Finding[] = [];
+  for (const { path, file } of targets) {
     const text = readFileSync(path, "utf8");
     out.push(...(file.endsWith(".css") ? findCssBypasses(file, text) : findJsxBypasses(file, text)));
   }
   return out;
+}
+
+export function findBypasses(src: string = SRC): Finding[] {
+  return scanBypassSlice(collectBypassTargets(src));
+}
+
+export async function findBypassesAsync(src: string = SRC): Promise<Finding[]> {
+  const targets = collectBypassTargets(src);
+  const chunks = await runInBoundedWorkers("surface-bypass", fileURLToPath(import.meta.url), targets, (slice) =>
+    scanBypassSlice(slice),
+  );
+  return chunks.flat();
 }
 
 export function counts(findings: Finding[]): Map<string, number> {
@@ -257,8 +322,14 @@ function writeBaseline(current: Map<string, number>, previous: Map<string, numbe
   writeFileSync(BASELINE, `${rows.join("\n")}\n`);
 }
 
-if (import.meta.main) {
-  const findings = findBypasses();
+if (
+  !isMainThread &&
+  (workerData as Wave26WorkerData<{ path: string; file: string }> | null)?.__wave26Worker === "surface-bypass"
+) {
+  const { items } = workerData as Wave26WorkerData<{ path: string; file: string }>;
+  parentPort!.postMessage(scanBypassSlice(items));
+} else if (isMainThread && import.meta.main) {
+  const findings = await findBypassesAsync();
   const current = counts(findings);
   const baseline = loadBaseline();
   const totals = (map: Map<string, number>) => {

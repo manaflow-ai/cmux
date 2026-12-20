@@ -31,6 +31,7 @@
 
 mod morph;
 pub(crate) use morph::DirectModels;
+pub use morph::ReviewAccount;
 pub(crate) use morph::configured_models;
 pub(crate) use morph::opencode_turn_models;
 
@@ -129,6 +130,8 @@ pub struct CompactorSpec {
     /// Where the slot working directories live (`<work>/slot-<k>`): outside
     /// the home, so no CLAUDE.md of a parent directory loads.
     pub work: PathBuf,
+    /// Actual turn working directory for Pi project account checks.
+    pub turn_session: PathBuf,
     /// Claude Code configuration directories a node's transcript may land
     /// in (under `projects/`), each cleaned when the node ends: the
     /// compactor's own `CLAUDE_CONFIG_DIR`, and the user's Claude home,
@@ -1118,13 +1121,23 @@ impl AcpmuxCompactor {
         // (harness_gate), checked before a slot is taken.
         let admitted = self.admit(node)?;
         let overridden = self.node_override(node);
-        let model = sanitize_model_for_family(
-            self.spec.family,
-            overridden
-                .as_ref()
-                .and_then(|ov| sanitize_model_for_family(self.spec.family, ov.model.clone()))
-                .or_else(|| self.model()),
-        );
+        // An unselected Pi review means the adapter's own default.
+        // A model or effort pinned for summaries (including a direct
+        // HTTP selector) is not a default for a deny-all review.
+        let pi_review = overridden.as_ref().is_some_and(|ov| {
+            matches!(
+                ov.purpose,
+                crate::brain::reaction_wake::JudgePurpose::MemoryReview
+            ) && ov.harness.as_deref().unwrap_or(&self.spec.harness) == "pi"
+        });
+        let chosen = overridden
+            .as_ref()
+            .and_then(|ov| sanitize_model_for_family(self.spec.family, ov.model.clone()));
+        let model = if pi_review {
+            chosen
+        } else {
+            sanitize_model_for_family(self.spec.family, chosen.or_else(|| self.model()))
+        };
         self.work.fetch_add(1, Ordering::SeqCst);
         self.reap_warm();
         let route = overridden
@@ -1169,10 +1182,12 @@ impl AcpmuxCompactor {
                     Acquired::Slot(k) => k,
                     Acquired::Warm(_) => unreachable!(),
                 };
-                let effort = overridden
-                    .as_ref()
-                    .and_then(|ov| ov.effort.clone())
-                    .or_else(|| self.spec.effort.clone());
+                let effort = overridden.as_ref().and_then(|ov| ov.effort.clone());
+                let effort = if pi_review {
+                    effort
+                } else {
+                    effort.or_else(|| self.spec.effort.clone())
+                };
                 let name = self.session_name(node);
                 match self.start(
                     slot,
@@ -2130,11 +2145,25 @@ impl crate::brain::reaction_wake::ReactionJudge for AcpmuxCompactor {
         self.judge_for(ask, crate::brain::reaction_wake::JudgePurpose::Reaction)
     }
 
+    fn review_if_current(
+        &self,
+        ask: &crate::brain::reaction_wake::JudgeAsk,
+        account: &crate::compactor::ReviewAccount,
+        current: &dyn Fn() -> bool,
+    ) -> Result<(String, Option<f64>), String> {
+        let purpose = crate::brain::reaction_wake::JudgePurpose::MemoryReview;
+        self.pi_memory_review(ask, purpose, Some(current), account)
+            .unwrap_or_else(|| Err("A verified Pi memory review account is required.".into()))
+    }
+
     fn judge_for(
         &self,
         ask: &crate::brain::reaction_wake::JudgeAsk,
         purpose: crate::brain::reaction_wake::JudgePurpose,
     ) -> Result<(String, Option<f64>), String> {
+        if let Some(result) = self.pi_memory_review(ask, purpose, None, &ReviewAccount::default()) {
+            return result;
+        }
         if let Some(h) = ask.harness.as_deref() {
             let mine = self.harness();
             let catalog = self.port.harness_catalog().unwrap_or(Value::Null);
@@ -2717,6 +2746,7 @@ pub fn compactor_spec(
 ) -> CompactorSpec {
     CompactorSpec {
         work: compactor_work(home),
+        turn_session: paths.session.clone(),
         transcript_dirs: vec![paths.compactor_config.clone(), user_claude_home()],
         preset: format!("optchat-compact-{}", home_id(home)),
         name: format!("optchat-compact-{}", home_id(home)),

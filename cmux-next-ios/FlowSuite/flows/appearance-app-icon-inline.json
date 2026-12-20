@@ -1,0 +1,18 @@
+{
+  "id": "appearance-app-icon-inline",
+  "title": "Settings > Appearance holds the app icon picker: an App Icon section (no Home Screen title) with the eight icons in a card like Theme's and the footer under them, no row that pushes a page of its own, and a tap on an icon picks it there",
+  "source": ["regression:appearance-app-icon-inline"],
+  "kit": [
+    "CmuxMobileSettingsTests/SettingsSearchIndexTests"
+  ],
+  "ui": ["AppearanceAppIconInlineUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/AppIconSection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/AppIconChoice.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/AppearanceCards.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsSectionPages.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsSearch.swift",
+    "cmux-next-ios/UITests/AppearanceAppIconInlineUITests.swift"
+  ]
+}
