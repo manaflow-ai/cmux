@@ -24,28 +24,24 @@ import UIKit
         Dictionary(uniqueKeysWithValues: Self.menus.map { ($0, MenuBuildProbe.count($0)) })
     }
 
-    /// The list with its inline composer open on the mock Macs, its agents loaded.
+    /// The inline composer, open (as a tap opens it: its menus drawn), on the mock Macs; its agents load.
     private func openComposer() throws -> (AppStore, WorkspaceCreator, UIWindow) {
         let store = AppStore.mock()
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
-        let controller = UIHostingController(rootView: NavigationStack {
-            WorkspacesList(store: store, creator: creator, open: { _ in })
-        })
+        try #require(creator.taskMac(for: creator.taskDraft) != nil, "the mock has no Mac that takes tasks")
+        let composer = InlineTaskComposer(creator: creator, sameNames: MacNameDisambiguation(creator.availableMacs),
+                                          composeOpen: false, expanded: .constant(true))
+        let controller = UIHostingController(rootView: composer)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = controller
         window.makeKeyAndVisible()
-        settle(1.0)
-        InlineComposerDemo.post(.open)
-        settle(1.0)
+        settle(1.5)
         return (store, creator, window)
     }
 
     @Test func typingAndAgentsAtWorkDoNotRebuildItsMenus() throws {
         let (store, creator, window) = try openComposer()
-        defer {
-            InlineComposerDemo.post(.close)
-            window.isHidden = true
-        }
+        defer { window.isHidden = true }
         let before = counts()
         for (name, count) in before {
             try #require(count > 0, "the open composer never built its \(name) menu")
@@ -68,10 +64,7 @@ import UIKit
     /// What a menu shows still updates it: picking another agent rebuilds the model menu.
     @Test func aPickRebuildsTheModelMenu() throws {
         let (_, creator, window) = try openComposer()
-        defer {
-            InlineComposerDemo.post(.close)
-            window.isHidden = true
-        }
+        defer { window.isHidden = true }
         let built = MenuBuildProbe.count("inline.agent")
         try #require(built > 0, "the open composer never built its model menu")
         creator.taskDraft.picks = [TaskAgentPick(harness: "codex", name: "Codex", family: "codex")]
