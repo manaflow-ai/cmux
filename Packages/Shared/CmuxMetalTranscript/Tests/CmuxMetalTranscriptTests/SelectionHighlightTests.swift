@@ -53,12 +53,15 @@ struct SelectionHighlightTests {
         let surface = view.surface
         let visible = surface.viewport.frame().blocks
         let last = try #require(visible.last)
+        // The selection's quads: the square fills a build with no selection does not draw (a bubble's fill is one too).
         func fills(from first: Int) -> [SIMD4<Float>] {
             let end = TranscriptPosition(block: last.index, index: (last.block.text as NSString).length)
             let selection = TranscriptSelection(anchor: TranscriptPosition(block: first, index: 0), focus: end)
+            surface.renderer.build(visible, document: surface.document, overlay: .init(), scale: 1, width: 800)
+            let unselected = surface.renderer.instances.filter { $0.kind == 2 }.map(\.color)
             surface.renderer.build(visible, document: surface.document, overlay: .init(selection: selection), scale: 1,
                                    width: 800)
-            return surface.renderer.instances.filter { $0.kind == 2 }.map(\.color)
+            return surface.renderer.instances.filter { $0.kind == 2 && !unselected.contains($0.color) }.map(\.color)
         }
         func near(_ fill: SIMD4<Float>, _ hex: UInt32) -> Bool {
             let want = RGBA(hex: hex)
