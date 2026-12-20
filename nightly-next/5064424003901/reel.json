@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "build": "5064424003901",
+  "notes": "notes/5064424003901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87341,
+      "title": "perf(tests): speed up 8 slow repo-owned CI test suites (Wave 32)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87336,
+      "title": "perf(webviews): optimize bookmarks drag/move ops, cloudMachines equality, fuzzyFilter, and mentionItems",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87334,
+      "title": "perf(webviews): optimize newtab card selection, passwords filtering/grouping, history day grouping, and session usage diffing",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87335,
+      "title": "fix(tests): apply adversarial review fixes for Wave 31",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87323,
+      "title": "perf(rust): wave 27 — trim cmux-vm/cmux-install-import defaults and layer 4 cmux-tui crates",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87323/hv-2f7d5093dae3-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87324,
+      "title": "perf(webviews): eliminate quadratic scans across model catalog, picker ranking, curated sections, and retry model menus (wave 35)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87324/hv-160d4c15da69-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87329,
+      "title": "perf(webviews): index emoji search, hoist files search, cache settings places, and eliminate cloud model scans",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87329/hv-bfcfe74f17cc-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86054,
+      "title": "cu-driver-eval: let the harness send Apple events to Safari in the guest",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87319,
+      "title": "feat(ci): wire warm-web-daemon fast UI-proof path into cmux-next-hot-verify",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87331,
+      "title": "perf(tests): speed up 6 slow repo-owned CI test suites (Wave 31)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87208,
+      "title": "ci: route Rust workspace gates through the existing gate pool",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87328,
+      "title": "fix(ci): clear relocated SwiftPM ModuleCache/PCH in build-linux-ffi.sh",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
