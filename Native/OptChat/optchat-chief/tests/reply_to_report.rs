@@ -16,7 +16,7 @@ use optchat_chief::acpmux::AgentEvent;
 use optchat_chief::brain::Input;
 use optchat_chief::subagents::{Spawner, SubagentSettings};
 use optchat_chief::tools::{Orchestrator, SendCall};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 const REPORT: &str = "Landed the sidebar fix.";
 
@@ -28,12 +28,12 @@ fn script() -> Script {
         let text = serde_json::to_string(blocks).unwrap_or_default();
         if text.contains("REPORT-TASK") {
             return vec![
-                json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
+                serde_json::json!({"dir": "mux", "kind": "turn_started", "msg": {}}),
                 update(
                     "agent_message_chunk",
-                    json!({"content": {"type": "text", "text": REPORT}}),
+                    serde_json::json!({"content": {"type": "text", "text": REPORT}}),
                 ),
-                json!({"dir": "mux", "kind": "turn_end", "msg": {}}),
+                serde_json::json!({"dir": "mux", "kind": "turn_end", "msg": {}}),
             ];
         }
         default(turn, blocks)
@@ -106,7 +106,7 @@ fn sub_session(h: &Harness) -> Option<String> {
 }
 
 fn idle(session: &str) -> cmux_chief::acp::SessionSummary {
-    serde_json::from_value(json!({
+    serde_json::from_value(serde_json::json!({
         "sessionId": session, "name": "a1", "status": "idle", "harness": "claude",
     }))
     .unwrap()
@@ -140,7 +140,10 @@ fn report_line(h: &mut Harness) -> u64 {
             h.brain.step(input);
             continue;
         }
-        if !idle_sent && let Some(session) = sub_session(h) {
+        if idle_sent {
+            continue;
+        }
+        if let Some(session) = sub_session(h) {
             idle_sent = true;
             h.brain
                 .step(Input::from(AgentEvent::SessionChanged(idle(&session))));
