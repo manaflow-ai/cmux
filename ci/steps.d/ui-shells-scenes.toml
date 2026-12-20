@@ -1,0 +1,23 @@
+# Verify every UI preview scene has a host and every host product is built.
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/cmux-next-ui-shells.yml
+# (the `scenes` job) so the step-table linux job and land gates run it directly.
+[step.ui-shells-scenes]
+job = "linux"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "UI shells scenes match the tables"
+about = "check-ui-shell-scenes.py, test_check_ui_shell_scenes.py, and test_ui_gallery_scenes.py"
+inputs = [
+  "ci/steps.d/ui-shells-scenes.toml",
+  "Prototypes/UiLayerHost/**",
+  "scripts/cmux-next/check-ui-shell-scenes.py",
+  "scripts/cmux-next/ui-preview-worker.py",
+  "scripts/ci/ui-shell-shoot.sh",
+  "tests/test_check_ui_shell_scenes.py",
+  "tests/test_ui_gallery_scenes.py",
+  "scripts/ci/new_red_only.sh",
+]
+run = '''
+scripts/ci/new_red_only.sh ui-shells-scenes -- bash -euo pipefail -c 'python3 scripts/cmux-next/check-ui-shell-scenes.py && python3 tests/test_check_ui_shell_scenes.py && python3 tests/test_ui_gallery_scenes.py'
+'''

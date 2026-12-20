@@ -1,12 +1,15 @@
 // l10n-allow-file: gallery fixtures (sample drafts and chats), not shipped UI.
 // Send's menu (composer/SendMenu.tsx): a right-click or a long press on the composer's Send lists
 // the ways the typed draft can go, each with the key that sends it that way from the prompt. The
-// whole pane draws it, so the rows come from the chat's own state: Queue for later only while a
-// turn runs that Send would steer, Send in side chat only where `/side` can fork the chat. Compare
-// the row looks with experiment `send-menu-look` (shortcut text, key caps, icons).
+// whole pane draws it, so the rows come from the chat's own state: Queue for later while a turn
+// runs that Send would steer, Steer now while a turn runs that Send would queue, Send in side chat
+// only where `/side` can fork the chat, plus the Queue Follow-Ups on Return toggle while a turn
+// runs on a steering-capable agent. Compare the row looks with experiment `send-menu-look`
+// (shortcut text, key caps, icons).
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
-import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
+import { assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
+import type { FollowUpMode } from "../followUpMode";
 import type { AcpmuxSnapshot } from "../model";
 import { sendMenuLook } from "./sendMenuLook.experiment";
 
@@ -22,10 +25,10 @@ const finished = [
 const working = [
   ...finished,
   user("Now add a test for it", 1),
-  assistant("Writing the test…", 0.5, { streaming: true }),
+  row("activity", 0.5, { items: [tool("Running retry tests", "execute", "in_progress")] }),
 ];
 
-/** A turn runs, for an agent that takes Return into it (Send steers, ⌘Return queues). */
+/** A turn runs, for an agent that steers mid-turn. */
 function running(): AcpmuxSnapshot {
   const snapshot = chat(working, { isWorking: true });
   return { ...snapshot, summary: { ...snapshot.summary!, steering: true } };
@@ -33,7 +36,20 @@ function running(): AcpmuxSnapshot {
 
 const menuOpen = (ctx: PlayContext) => ctx.waitFor(() => ctx.document.querySelector('[role="menu"]'));
 
+function setGalleryFollowUpMode(ctx: PlayContext, followUpMode: FollowUpMode) {
+  const view = ctx.document.defaultView as (Window & { cmuxAcpmuxComposer?: (value: unknown) => void }) | null;
+  view?.cmuxAcpmuxComposer?.({ followUpMode });
+}
+
 async function rightClickSend(ctx: PlayContext) {
+  setGalleryFollowUpMode(ctx, "steer");
+  await ctx.waitFor(() => ctx.document.querySelector(SEND.selector));
+  await ctx.contextMenu(SEND);
+  await menuOpen(ctx);
+}
+
+async function rightClickSendQueueMode(ctx: PlayContext) {
+  setGalleryFollowUpMode(ctx, "queue");
   await ctx.waitFor(() => ctx.document.querySelector(SEND.selector));
   await ctx.contextMenu(SEND);
   await menuOpen(ctx);
@@ -52,12 +68,17 @@ export default agentPaneEntry({
   area: "Agent pane",
   height: 420,
   widths: { narrow: 400, normal: 760, wide: 760 },
-  keywords: ["send", "queue", "fork", "side chat", "right-click", "long press", "shortcut"],
+  keywords: ["send", "queue", "steer", "follow-up", "fork", "side chat", "right-click", "long press", "shortcut"],
   covers: ["agent-session/acpmux/composer/SendMenu.tsx#SendMenu"],
   variants: {
     "turn-running": variant(
-      "Right-click on Send mid-turn: Send ↩ (steers), Queue for later ⌘↩, Send in side chat.",
+      "Right-click on Send mid-turn (steer mode): Send ↩ (steers), Queue for later ⌘↩, Send in side chat, plus Queue Follow-Ups on Return.",
       running(),
+    ),
+    "turn-running-queue-mode": variant(
+      "Right-click on Send mid-turn (queue mode): Send ↩ (queues), Steer now ⌘↩, Send in side chat, plus checked Queue Follow-Ups on Return.",
+      running(),
+      rightClickSendQueueMode,
     ),
     idle: variant(
       "Right-click on Send after a turn: Send ↩ and Send in side chat. Queue for later would only send, so it has no row.",
@@ -71,6 +92,7 @@ export default agentPaneEntry({
       "A press held on Send for half a second opens the same menu; letting go sends nothing.",
       running(),
       async (ctx) => {
+        setGalleryFollowUpMode(ctx, "steer");
         await ctx.waitFor(() => ctx.document.querySelector(SEND.selector));
         await ctx.pointer.down(SEND);
         await menuOpen(ctx);

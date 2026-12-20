@@ -13,6 +13,12 @@ import unittest
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 NEEDS = re.compile(
     r"(?<![\w-])(?:web-ota-pointer\.py|web-pieces-file\.py|web-pieces-publish\.sh"
@@ -47,7 +53,7 @@ def jobs_missing_the_step(root=ROOT):
     missing = []
     for path in sorted(glob.glob(os.path.join(root, ".github/workflows/*.yml"))):
         with open(path) as handle:
-            doc = yaml.safe_load(handle) or {}
+            doc = _safe_load_yaml(handle) or {}
         for name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue

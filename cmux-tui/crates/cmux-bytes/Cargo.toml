@@ -17,7 +17,7 @@ path = "src/bin/cmux-bytes.rs"
 [dependencies]
 base64.workspace = true
 blake3 = "1"
-cmux-cas.workspace = true
+cmux-cas = { path = "../cmux-cas", default-features = false }
 flate2.workspace = true
 libc.workspace = true
 zstd = { workspace = true, features = ["zdict_builder"] }

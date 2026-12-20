@@ -768,14 +768,14 @@ export function startOnboardingReplay(
       version: 1,
       at: at - 4800,
       kind: "user",
-      text: "Add dark mode tokens to the dashboard and run tests.",
+      text: "Add dark mode to the dashboard.",
     };
     const splashTurn1Reply: AcpmuxRow = {
       id: "onb-splash-reply-1",
       version: 1,
       at: at - 3600,
       kind: "assistant",
-      text: "Updated `theme.css` and `Header.tsx` — **18/18 tests** pass.",
+      text: "Updated `theme.css`. All 18 tests pass.",
       streaming: false,
       textComplete: true,
     };
@@ -784,27 +784,18 @@ export function startOnboardingReplay(
       version: 1,
       at: at - 1200,
       kind: "user",
-      text: "@browser-use verify dark mode on localhost:5173",
+      text: "@browser-use Check the charts.",
     };
     const splashFollowUpReply: AcpmuxRow = {
       id: "onb-splash-cu-summary",
       version: 1,
       at: at - 500,
       kind: "assistant",
-      text: "Verified `localhost:5173` — KPI contrast (**16.4:1 AAA**) and the 24h traffic chart pass.",
+      text: "The chart labels are clear in both themes.",
       streaming: false,
       textComplete: true,
     };
-    const splashFollowUpEnd: AcpmuxRow = {
-      id: "onb-splash-cu-end",
-      version: 1,
-      at: at - 300,
-      kind: "turnSummary",
-      status: "completed",
-      durationMs: 5200,
-      toolCount: 1,
-    } as AcpmuxRow;
-    emit([splashTurn1User, splashTurn1Reply, splashFollowUpUser, splashFollowUpReply, splashFollowUpEnd], false);
+    emit([splashTurn1User, splashTurn1Reply, splashFollowUpUser, splashFollowUpReply], false);
     const scrollToTop = () => {
       if (cancelled) return;
       if (placeTranscript?.("onb-splash-user-1")) return;

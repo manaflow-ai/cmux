@@ -19,7 +19,7 @@ pub const BIND_UNANSWERED_FILE: &str = "/var/lib/cmux/bind-unanswered.json";
 /// cmux assigned, and acpmux does not trust it for any decision (#26227).
 /// The Cloud backend writes it at create, the devbox's cmux-vm-kind-sync
 /// writes the kind it fetched, and a team enroll records `team`. The owner
-/// write here ([`super::client::record_owner_kind`]) never replaces an
+/// write here (`super::client::record_owner_kind`) never replaces an
 /// existing record.
 pub const VM_KIND_FILE: &str = "/etc/cmux/vm-kind";
 pub const STATE_DIR: &str = "/var/lib/cmux";
