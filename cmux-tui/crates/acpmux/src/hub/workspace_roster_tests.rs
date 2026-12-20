@@ -150,3 +150,39 @@ fn workspace_roster_shows_only_current_peer_state() {
     assert!(rows[0].get("lane_state").is_none());
     assert!(rows[0].get("model").is_none());
 }
+
+#[test]
+fn working_lane_does_not_hide_a_settled_quota_failure_or_shift_its_reset() {
+    let row = json!({
+        "status": "ready", "turn": null, "queued": 0, "pendingPermissions": 0,
+        "retry": null, "starting": false, "bgTasksRunning": 0,
+        "lane": {"state":"working", "since":90000, "error":null},
+        "lastTurn": {"status":"failed", "endedAt":1000,
+            "errorText":"Individual quota reached. Resets in 1h2m3s."}
+    });
+    let fields = serde_json::to_value(details(&row)).unwrap();
+    assert_eq!(fields["lane_state"], "working");
+    assert_eq!(fields["lane_since"], 90000);
+    assert_eq!(fields["failed_turn_at"], 1000);
+    assert_eq!(fields["failure"], "quota");
+    assert_eq!(fields["resets_at"], 3_724_000);
+    for (key, value) in [
+        ("status", json!("running")),
+        ("turn", json!({"startedAt": 2000})),
+        ("queued", json!(1)),
+        ("pendingPermissions", json!(1)),
+        ("retry", json!({})),
+        ("retryDeciding", json!(true)),
+        ("starting", json!(true)),
+        ("capacityWait", json!({})),
+        ("bgTasksRunning", json!(1)),
+        ("subsessionsWaiting", json!(1)),
+        ("lastTurn", json!({"status":"failed","endedAt":1000,"recoveredAt":2000})),
+    ] {
+        let mut busy = row.clone();
+        busy[key] = value;
+        let fields = serde_json::to_value(details(&busy)).unwrap();
+        assert!(fields.get("failed_turn_at").is_none(), "{key}");
+        assert!(fields.get("failure").is_none(), "{key}");
+    }
+}

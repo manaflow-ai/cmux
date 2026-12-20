@@ -224,3 +224,18 @@ fn who_reports_partial_results_only_for_chats_that_could_match() -> Result<()> {
     assert!(result.contains("Skipped"));
     Ok(())
 }
+
+#[test]
+fn who_failed_includes_a_settled_failure_with_a_working_lane() -> Result<()> {
+    let cli = Cli::try_parse_from(["cmux", "who", "--failed"])?;
+    let Some(Command::Who(args)) = cli.command else { bail!("expected who") };
+    let mut answer = json!({"sessions":[
+        {"session":"stopped", "lane_state":"working", "failed_turn_at":1000, "failure":"quota"},
+        {"session":"active", "lane_state":"working"}
+    ]});
+    args.filter(&mut answer);
+    assert_eq!(answer["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(answer["sessions"][0]["session"], "stopped");
+    assert!(text(&answer).contains("last_turn=failed"));
+    Ok(())
+}
