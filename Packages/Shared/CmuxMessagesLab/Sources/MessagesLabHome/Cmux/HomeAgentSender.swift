@@ -225,18 +225,24 @@ struct HomeAgentSender: Hashable {
     }
 
     private static func isThreadLabel(_ text: String) -> Bool {
-        guard text.hasPrefix("[from "), let split = text.range(of: "] ") else { return false }
-        let label = text.prefix(upTo: split.lowerBound).dropFirst(6)
+        let scalars = text.unicodeScalars
+        guard scalars.starts(with: "[from ".unicodeScalars),
+              let split = text.range(of: "] ", options: .literal) else { return false }
+        let label = String(scalars.prefix(upTo: split.lowerBound).dropFirst(6))
         if !label.isEmpty, label.utf8.count <= 64,
            label.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "_-.:/@".contains($0)) }),
            label.contains(where: { $0 != "-" }) { return true }
-        let pieces = String(label).components(separatedBy: separator)
+        let pieces = label.components(separatedBy: separator)
         return pieces.count <= 2 && pieces.allSatisfy { part in
-            !part.isEmpty && part.unicodeScalars.count <= 48 &&
-                part.unicodeScalars.allSatisfy { scalar in
-                    scalar.properties.generalCategory != .control && !"[]›".unicodeScalars.contains(scalar) &&
-                        (!scalar.properties.isWhitespace || scalar == " ")
-                } && !part.hasPrefix(" ") && !part.hasSuffix(" ") && !part.contains("  ")
+            // Rust collapses spaces before truncating to 48 scalars.
+            // Truncation can leave a single final space at that boundary.
+            let chars = part.unicodeScalars
+            guard !chars.isEmpty, chars.count <= 48, chars.first != " ",
+                  chars.last != " " || chars.count == 48, !part.contains("  ") else { return false }
+            return chars.allSatisfy { scalar in
+                scalar.properties.generalCategory != .control && !"[]›".unicodeScalars.contains(scalar) &&
+                    (!scalar.properties.isWhitespace || scalar == " ")
+            }
         }
     }
 

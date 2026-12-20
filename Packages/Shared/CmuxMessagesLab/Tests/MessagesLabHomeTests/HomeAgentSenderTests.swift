@@ -202,7 +202,8 @@ import Testing
         let labelled = "[from Basil] " + notice
         let local = Self.item(1, key: key, text: labelled)
         #expect(HomeAgentSender(local, me: G.me) == nil)
-        for text in [labelled, "[from Basil] on task", "[from QA 👩‍💻] done"] {
+        let truncated = "[from " + String(repeating: "a", count: 47) + "  › host] done"
+        for text in [labelled, "[from Basil] on task", "[from QA 👩‍💻] done", truncated] {
             var cloud = Self.item(2, key: key, text: text)
             cloud.committedInCloud = true
             let sender = HomeAgentSender(cloud, me: G.me)
@@ -233,11 +234,13 @@ import Testing
         #expect(HomeDiff.plan(old: [cached], new: [row], oldSummary: summary, newSummary: summary,
                               aliases: [:], me: G.me).rebuild)
         #expect(HomeAgentSender(row, me: G.me)?.label == "CLI")
+        row.parts = [.text("[from " + String(repeating: "a", count: 47) + "  › host] done")]
+        #expect(HomeAgentSender(row, me: G.me)?.label == "CLI")
         row.parts = [.text("[from QA 👩‍💻] done")]
         #expect(HomeAgentSender(row, me: G.me)?.label == "CLI")
         row.parts = [.text("[from " + String(repeating: "q", count: 64) + "] on task")]
         #expect(HomeAgentSender(row, me: G.me)?.label == "CLI")
-        for bad in ["[from ] hi", "[from A\nB] hi", "[from Basil]no space", "[from [Fake] hi", "I wrote [from Basil] on task"] {
+        for bad in ["[from Basil ] hi", "[from ] hi", "[from A\nB] hi", "[from Basil]no space", "[from [Fake] hi", "I wrote [from Basil] on task"] {
             row.parts = [.text(bad)]
             #expect(HomeAgentSender(row, me: G.me) == nil)
         }
