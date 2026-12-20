@@ -264,13 +264,25 @@ struct MetalTranscriptTests {
         #expect(laid.text == "Step on more")
         let line = try #require(laid.lines.first)
         let chip = try #require(laid.rects.first { $0.color == ColorRole.inlineCodeBackground.rawValue }).rect
-        // A space as this line lays it: the one after the chip, whose advance carries no padding.
-        func offset(_ index: Int) -> CGFloat { line.origin.x + CTLineGetOffsetForStringIndex(line.line, index, nil) }
-        let space = offset(8) - offset(7)
-        let spaceBefore = offset(4), spaceAfter = offset(7)
-        #expect(space > 0)
-        #expect(chip.minX >= spaceBefore + space - 0.5, "chip \(chip) over the space before it at \(spaceBefore), a space \(space)")
-        #expect(chip.maxX <= spaceAfter + 0.5, "chip \(chip) over the space after it at \(spaceAfter)")
+        // Where each character's glyph is drawn and how far it advances, as the line lays it.
+        var glyphs: [Int: (x: CGFloat, advance: CGFloat)] = [:]
+        for run in (CTLineGetGlyphRuns(line.line) as? [CTRun]) ?? [] {
+            let count = CTRunGetGlyphCount(run)
+            var positions = [CGPoint](repeating: .zero, count: count), advances = [CGSize](repeating: .zero, count: count)
+            var indices = [CFIndex](repeating: 0, count: count)
+            CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+            CTRunGetAdvances(run, CFRange(location: 0, length: count), &advances)
+            CTRunGetStringIndices(run, CFRange(location: 0, length: count), &indices)
+            for i in 0..<count { glyphs[indices[i]] = (line.origin.x + positions[i].x, advances[i].width) }
+        }
+        let spaceBefore = try #require(glyphs[4]), code = try #require(glyphs[5]), last = try #require(glyphs[6])
+        let spaceAfter = try #require(glyphs[7])
+        // The space before keeps a space's width (the one after, which carries no padding), and the code text has room.
+        let spaceEnd = spaceBefore.x + spaceAfter.advance
+        #expect(chip.minX >= spaceEnd - 0.5, "chip \(chip) over the space before it, which ends at \(spaceEnd)")
+        #expect(chip.minX <= code.x - 2, "chip \(chip) gives the code at \(code.x) no room before it")
+        #expect(chip.maxX >= last.x + last.advance - 0.5, "chip \(chip) gives the code no room after it")
+        #expect(chip.maxX <= spaceAfter.x + 0.5, "chip \(chip) over the space after it at \(spaceAfter.x)")
     }
 
     /// Emphasis follows the web pane's inline rules (markdownModel.ts INLINE_RE): a single `*` or `_` is italic only
