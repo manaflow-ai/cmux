@@ -320,9 +320,7 @@ final class WindowManager {
                 if let pane, let tab { controller.state.selection.select(tab, in: pane) }; select(id, in: controller.state); controller.showWorkspace(requested: id)
             } else if !startsInWorkspace, landing == .home(why: "unknownWorkspace") { controller.state.watchRestore(); WindowRules().landHomeWhenReady({ [weak self, weak controller] in .init(window: front, active: self?.active?.state.id, windowOpen: self?.registry.value.window(front)?.isOpen == true, homeReady: self?.services.home.homeWorkspace != nil, moved: controller?.state.awayFromRestore ?? true, movedSinceRestore: controller?.state.restoreWatch?.left ?? true) }) { [weak self] in if let self, let state = self.controller(for: $0)?.state { AppActions.showHome(self.services, in: state) } } } // Home once listed (`launch::pending_home`), in the saved front window
         }
-        if restoreClosed.windows.isEmpty, startsInWorkspace {
-            launchWorkspace.landOnWorkspace()
-        }
+        if restoreClosed.windows.isEmpty, startsInWorkspace { launchWorkspace.landOnWorkspace() }
         // Classic cmux's session, then another install's import offer, come once after restore: the restored registry never overwrites where workspaces land.
         let onboarding = AppOnboardingServices(owner: services.onboarding)
         let isFirstRun = firstWorkspace != nil && document.windows.isEmpty // Meet Chief decides before Home's welcome:
@@ -333,13 +331,8 @@ final class WindowManager {
             Task {
                 let showSetup = services.environment.setupModalOnboarding
                 let route = showSetup ? nil : services.onboarding.firstRunRoute(isFirstRun: isFirstRun)
-                // An upgrade from Classic must show the NEXT welcome as soon as the
-                // first window exists. Migration can take several seconds before its
-                // first determinate progress update, so waiting for it here makes the
-                // welcome look like it failed to launch. The modal is intentionally
-                // limited to the Classic upgrade gate by `showsClassicWelcome`, and
-                // the fallback below remains for launches
-                // whose first-window callback was missed.
+                // If the first-window callback missed the Classic welcome, show it
+                // before migration. The first progress update can take several seconds.
                 if showSetup, services.environment.showsClassicWelcome, !presentedClassicWelcome {
                     services.onboarding.showSetupModal(upgradingClassic: true)
                     if services.onboarding.setupModalController?.isPresented == true {
@@ -514,6 +507,13 @@ final class WindowManager {
         services.onboarding.showSetupModal(in: window, upgradingClassic: true)
     }
 
+    /// Prepare the first workspace off screen. The dedicated tour restores it on exit.
+    private func waitsForLaunchTour(_ id: String) -> Bool {
+        guard startsInWorkspace, services.environment.immersiveOnboarding,
+              let demo = services.onboarding.immersiveDedicatedWindowID, id != demo else { return false }
+        return !services.onboarding.immersiveFinishedThisLaunch && services.onboarding.immersiveController?.isPresented == true
+    }
+
     /// Orders a new window in without taking focus under no-activate.
     func present(_ controller: WindowController) {
         defer { if controller.state.id == launchWindowID { launchFrameGuard.notePresented(controller.window) } }
@@ -524,7 +524,7 @@ final class WindowManager {
         if services.environment.relaunchBehind == nil { presentClassicWelcomeIfNeeded(in: controller) }
         let restacks = restacking.remove(controller.state.id) != nil
         if ordersWindowsIn, let window = controller.window, controller.state.id == services.onboarding.immersiveDedicatedWindowID, services.onboarding.immersiveController?.adoptDedicatedWindowBeforePresent(window) == true { onPresent?(controller); return }; if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true { onPresent?(controller); return enterRestoredFullScreens() }
-        if ordersWindowsIn, let window = controller.window,
+        if ordersWindowsIn, !waitsForLaunchTour(controller.state.id), let window = controller.window,
            !(restacks && WindowActivation.restack(window, in: registry.value.recency.map { self.controller(for: $0)?.window })) {
             // A restored window shown alone comes forward without key; the order keeps its saved place.
             let kept = keepsOrder; DebugTimings.markLaunch("window.present.show_start")
@@ -536,8 +536,7 @@ final class WindowManager {
         enterRestoredFullScreens()
     }
 
-    /// Brings a window forward (not key and no activation under
-    /// `CMUX_NEXT_NO_ACTIVATE=1`).
+    /// With `CMUX_NEXT_NO_ACTIVATE=1`, bring the window forward without making it key.
     /// An action run without view-change permission brings nothing forward.
     func bringToFront(_ controller: WindowController, intent: WindowActivation.Intent = .raise) {
         guard ActionRunScope.viewChangeAllowed() else { return }
@@ -545,7 +544,7 @@ final class WindowManager {
             awaitingContent[controller.state.id] = true
             return
         }
-        guard ordersWindowsIn, let window = controller.window else { return }
+        guard ordersWindowsIn, !waitsForLaunchTour(controller.state.id), let window = controller.window else { return }
         WindowActivation.show(window, intent)
     }
 
