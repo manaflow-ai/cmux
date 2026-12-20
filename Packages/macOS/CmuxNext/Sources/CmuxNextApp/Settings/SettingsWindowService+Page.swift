@@ -86,6 +86,7 @@ extension SettingsWindowService {
             },
             // Computer Use Setup (Agents): the helper's grants, the same state as the palette action.
             section("computer_use") { ["computer_use": $0.services.onboarding.computerUseSetup.pageJSON] },
+            section("read_grants") { ["read_grants": $0.services.readGrantAsk.settingsJSON] }, // Devices > Folder Access
             section("iphone") { ["iphone": $0.services.iphone.pageJSON] },
             // Settings > Mobile's "Allow Everything Your iPhone Needs": the Files & Folders grants, read without prompting.
             section("phone_access") { ["phone_access": PhoneAccessPageRoute.json($0.services.agentPermissions.phoneAccess.pageCard())] },

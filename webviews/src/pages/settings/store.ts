@@ -887,6 +887,14 @@ export class SettingsStore {
     await this.refreshHost();
   }
 
+  /** Settings > Devices > Folder Access: removes a read grant, so that machine asks again; returns the refusal, else null. */
+  async revokeReadGrant(id: string): Promise<string | null> {
+    const reply = await this.request("cmux.settings.read_grants.revoke", { id });
+    await this.refreshHost();
+    if (!reply.ok) return userMessage(reply.error, SETTINGS_SENTENCES);
+    return reply.value.error || null;
+  }
+
   /** Settings > Mobile: answers a phone's pairing request, then re-reads the lists. */
   async answerPair(id: string, allow: boolean): Promise<void> {
     await this.request("cmux.settings.mobile.answer_pair", { id, allow });

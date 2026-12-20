@@ -41,9 +41,9 @@ public final class ReadGrantAskPanel: CmuxFloatingDialogPanel {
     func dispatch(_ event: NSEvent, _ body: () -> Void) {
         if dispatching == 0 { actionInDispatch = false }
         dispatching += 1
-        let taken = personClick.dispatch(event, allow: { [content] in content.allow }, in: windowNumber, body)
+        let control = personClick.dispatch(event, allows: { [content] in content.allows }, in: windowNumber, body)
         dispatching -= 1
-        guard taken else {
+        guard let control else {
             if let up = refusedClickOnAllow(event) {
                 model?.allowRefused(why: isPersonEvent(up) ? "a click that began elsewhere, or too soon after the card showed"
                                                             : "a click that is not the HID system's own input (posted by a process or a remote driver)")
@@ -52,8 +52,9 @@ public final class ReadGrantAskPanel: CmuxFloatingDialogPanel {
             }
             return
         }
+        let scope: ReadGrantScope = control === content.allowAll ? .all : .folder
         // task-owner: one answer per click; the card hides at once and the write ends on its own
-        Task { [weak model] in await model?.answer(allow: true) }
+        Task { [weak model] in await model?.answer(allow: true, scope: scope) }
     }
 
     private var dispatching = 0
@@ -61,8 +62,9 @@ public final class ReadGrantAskPanel: CmuxFloatingDialogPanel {
 
     private func refusedClickOnAllow(_ event: NSEvent) -> NSEvent? {
         let up = event.type == .leftMouseDown ? eventInHand() : event
-        guard let up, up.type == .leftMouseUp, up.windowNumber == windowNumber, let allow = content.allow, allow.isEnabled else { return nil }
-        return allow.bounds.contains(allow.convert(up.locationInWindow, from: nil)) ? up : nil
+        guard let up, up.type == .leftMouseUp, up.windowNumber == windowNumber else { return nil }
+        let hit = content.allows.contains { $0.isEnabled && $0.bounds.contains($0.convert(up.locationInWindow, from: nil)) }
+        return hit ? up : nil
     }
 
     /// Allow's action outside any click of this card grants nothing, and the card says why.
@@ -81,11 +83,14 @@ public final class ReadGrantAskPanel: CmuxFloatingDialogPanel {
 }
 
 /// The card's content: who asks for which folder (or which call), what Allow does, Not now (Escape) and
-/// Allow (person-only, no key).
+/// Always Allow This Folder (person-only, no key); on a read ask, Allow All Reads (person-only) when acpmux takes it.
 @MainActor
 public final class ReadGrantAskView: CmuxDialogHostView {
     weak var model: ReadGrantAskModel?
     var allow: NSControl? { card?.buttonView("allow") }
+    var allowAll: NSControl? { card?.buttonView("allowAll") }
+    /// Every button that allows: only the person's own click on one answers.
+    var allows: [NSControl] { [allow, allowAll].compactMap { $0 } }
 
     public init(model: ReadGrantAskModel) {
         self.model = model
@@ -96,20 +101,24 @@ public final class ReadGrantAskView: CmuxDialogHostView {
 
     func rebuild() {
         guard let model, let ask = model.ask else { return }
+        var buttons = [CmuxDialogButton(id: "deny", title: ReadGrantAskStrings.notNow, role: .cancel)]
+        // Leo, 2026-12-13: "there should be a \"these are whitelisted files/folders and you dont have to keep asking\"".
+        if ask.kind == .read, model.allowsAll {
+            buttons.append(CmuxDialogButton(id: "allowAll", title: ReadGrantAskStrings.allowAll, role: .normal, personOnly: true))
+        }
+        buttons.append(CmuxDialogButton(id: "allow", title: ask.kind == .read ? ReadGrantAskStrings.allow : ReadGrantAskStrings.allowOnce,
+                                        role: .default, personOnly: true))
         let spec = CmuxDialogSpec(
             title: ReadGrantAskStrings.title(ask),
-            lines: ReadGrantAskStrings.lines(ask),
-            buttons: [
-                CmuxDialogButton(id: "deny", title: ReadGrantAskStrings.notNow, role: .cancel),
-                CmuxDialogButton(id: "allow", title: ask.kind == .read ? ReadGrantAskStrings.allow : ReadGrantAskStrings.allowOnce,
-                                 role: .default, personOnly: true),
-            ],
+            lines: ReadGrantAskStrings.lines(ask, allowsAll: model.allowsAll),
+            buttons: buttons,
             identifier: "cmux.readGrantAsk.card", error: model.askError)
         let card = draw(spec) { [weak self] id in
             if id == "deny" { self?.denyPressed() }
-            if id == "allow" { (self?.window as? ReadGrantAskPanel)?.allowActionPressed() }
+            if id == "allow" || id == "allowAll" { (self?.window as? ReadGrantAskPanel)?.allowActionPressed() }
         }
         card.buttonView("allow")?.setAccessibilityIdentifier("cmux.readGrantAsk.allow")
+        card.buttonView("allowAll")?.setAccessibilityIdentifier("cmux.readGrantAsk.allowAll")
         card.buttonView("deny")?.setAccessibilityIdentifier("cmux.readGrantAsk.deny")
         card.setButtonsEnabled(model.writing != true)
     }

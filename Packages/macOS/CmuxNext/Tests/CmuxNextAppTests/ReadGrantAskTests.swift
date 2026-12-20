@@ -5,10 +5,16 @@ import Testing
 
 /// The read grant card: acpmux's oldest pending ask shows; Allow needs the device owner before anything is
 /// sent; Not now sends a deny and never shows that ask again; a key or program press of Allow sends nothing.
+/// Always Allow This Folder and Allow All Reads send their scope; Settings' list follows the grants and Remove revokes.
 @MainActor @Suite(.serialized) struct ReadGrantAskTests {
     @MainActor final class Fake {
         var asks: [ReadGrantAsk]? = []
         var answers: [(String, Bool)] = []
+        var scopes: [ReadGrantScope] = []
+        var grants: [ReadGrantEntry] = []
+        var allowsAll = false
+        var revoked: [String] = []
+        var reasons: [ReadGrantScope] = []
         var takes = true
         var confirm: JoinConsentConfirm = .confirmed
         var confirms = 0
@@ -16,14 +22,21 @@ import Testing
 
         func model() -> ReadGrantAskModel {
             let model = ReadGrantAskModel(services: ReadGrantAskServices(
-                asks: { [unowned self] in asks },
-                answer: { [unowned self] id, allow in
+                read: { [unowned self] in asks.map { ReadGrantsRead(asks: $0, grants: grants, allowsAll: allowsAll) } },
+                answer: { [unowned self] id, allow, scope in
                     answers.append((id, allow))
+                    scopes.append(scope)
                     if takes { asks?.removeAll { $0.id == id } }
                     return takes
                 },
-                confirmOwner: { [unowned self] _ in
+                revoke: { [unowned self] id in
+                    revoked.append(id)
+                    grants.removeAll { $0.id == id }
+                    return takes
+                },
+                confirmOwner: { [unowned self] _, scope in
                     confirms += 1
+                    reasons.append(scope)
                     return confirm
                 }))
             model.present = { [unowned self] in shown.append($0) }
@@ -107,5 +120,42 @@ import Testing
         #expect(model.askError == JoinConsentStrings.personOnly)
         #expect(fake.answers.isEmpty)
         #expect(fake.confirms == 0)
+    }
+
+    @Test func allowAllReadsSendsTheAllScopeOnlyWhereAcpmuxTakesIt() async {
+        let fake = Fake()
+        fake.asks = [Self.read("a", at: 10)]
+        let model = fake.model()
+        await model.refresh()
+        #expect(model.allowsAll == false)
+        #expect(!ReadGrantAskStrings.lines(model.ask!).joined().contains(ReadGrantAskStrings.allowAll))
+        fake.allowsAll = true
+        await model.refresh()
+        #expect(model.allowsAll)
+        #expect(ReadGrantAskStrings.lines(model.ask!, allowsAll: true).joined().contains(ReadGrantAskStrings.allowAll))
+        #expect(await model.answer(allow: true, scope: .all) == nil)
+        #expect(fake.scopes == [.all])
+        #expect(fake.reasons == [.all])
+        fake.asks = [Self.read("b", at: 20)]
+        await model.refresh()
+        #expect(await model.answer(allow: true) == nil)
+        #expect(fake.scopes == [.all, .folder])
+    }
+
+    @Test func theGrantsListFollowsAcpmuxAndRemoveRevokes() async {
+        let fake = Fake()
+        fake.grants = [ReadGrantEntry(id: "g1", machine: "vm-1", name: "cloud-a", folder: "/Users/p/Projects/app", all: false),
+                       ReadGrantEntry(id: "g2", machine: "vm-2", name: nil, folder: "/", all: true)]
+        let model = fake.model()
+        await model.refresh()
+        #expect(model.grants.map(\.id) == ["g1", "g2"])
+        #expect(model.grants.map(\.who) == ["cloud-a", "vm-2"])
+        #expect(await model.revoke("g1"))
+        #expect(fake.revoked == ["g1"])
+        #expect(model.grants.map(\.id) == ["g2"])
+        #expect(fake.confirms == 0)
+        #expect(ReadGrantEntry.parse(["id": "g3", "machine": "vm-3", "folder": "/", "all": true])?.all == true)
+        #expect(ReadGrantEntry.parse(["id": "g3", "machine": "vm-3", "folder": "/x"])?.all == false)
+        #expect(ReadGrantEntry.parse(["id": "g3"]) == nil)
     }
 }
