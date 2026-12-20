@@ -41,6 +41,23 @@ pub(super) fn restore_chief(
 ) -> Result<(), RpcError> {
     p.env.remove(crate::config::chief_builtins::APP_ROUTE);
     p.env.remove(crate::config::chief_builtins::COMPACTOR);
+    // Bind before crossing the process boundary. The durable host
+    // deliberately does not inherit the daemon environment.
+    if !meta.remote_origin
+        && discovered
+        && meta.harness == crate::config::CHIEF_PROFILE
+        && profile.family.as_deref() == Some(crate::config::CHIEF_FAMILY)
+        && profile.argv == p.argv
+        && meta.preset.is_none()
+    {
+        let inbox = meta.session_env.contains_key("CMUX_CHIEF_PARTICIPANT")
+            || meta.tags.contains_key("cmux.chief.inbox");
+        if let Some(root) =
+            crate::config::chief_builtins::relay_home(inbox).map_err(RpcError::invalid_params)?
+        {
+            p.env.insert("CMUX_CHIEF_HOME".into(), root.display().to_string());
+        }
+    }
     if !meta.remote_origin
         && let Some(name) = &meta.preset
     {
@@ -148,6 +165,48 @@ pub(super) async fn prepare_chief_route(
             return Err(RpcError::invalid_params("Chief Cloud bridge arguments changed"));
         }
         cloud::prepare_bridge(&mut p.env, bundled).await.map_err(RpcError::invalid_params)?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn the_local_chief_relay_keeps_only_its_daemons_bound_home() -> anyhow::Result<()> {
+    const FLAG: &str = "ACPMUX_TEST_RELAY_HOME";
+    if std::env::var_os(FLAG).is_none() {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("profile a");
+        std::fs::create_dir_all(&root)?;
+        let result = std::process::Command::new(std::env::current_exe()?)
+            .args(["the_local_chief_relay_keeps_only_its_daemons_bound_home", "--nocapture"])
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env(FLAG, &root)
+            .env("ACPMUX_CHIEF_MUX_HOME", &root)
+            .env("CMUX_CHIEF_HOME", dir.path().join("other"))
+            .env("CMUX_CHIEF_OWNER_SOCKET", "/other.sock")
+            .output()?;
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        return Ok(());
+    }
+    let root = std::env::var(FLAG)?;
+    let mut found = std::collections::BTreeMap::new();
+    crate::config::add_chief(&mut found, Some(("/bin/cmux-tui".into(), true)), &|_| true);
+    let profile = &found[crate::config::CHIEF_PROFILE];
+    let mut meta: SessionMeta = serde_json::from_value(json!({
+        "schema":crate::store::META_SCHEMA,"id":"relay","name":"chief","harness":"chief",
+        "cwd":"/tmp","status":"idle","createdAt":1,"updatedAt":1
+    }))?;
+    meta.family = Some("chief".into());
+    for (discovered, remote) in [(true, false), (true, true), (false, false)] {
+        meta.remote_origin = remote;
+        let mut p = profile.clone();
+        restore_chief(&meta, &mut p, profile, discovered, str::to_owned)
+            .map_err(|error| anyhow::anyhow!(error.message))?;
+        assert_eq!(p.env.get("CMUX_CHIEF_HOME"), (discovered && !remote).then_some(&root));
+        assert!(!p.env.contains_key("CMUX_CHIEF_OWNER_SOCKET"));
+        assert!(!p.env.contains_key(crate::config::chief_builtins::APP_ROUTE));
     }
     Ok(())
 }

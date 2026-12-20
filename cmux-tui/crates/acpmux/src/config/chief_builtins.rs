@@ -248,6 +248,21 @@ fn chief_home() -> Option<PathBuf> {
     None
 }
 
+/// The built-in inbox relay connects to the same profile as its daemon,
+/// even if a different bundle restored the daemon. Only pass its home,
+/// never the permission marker or credentials of a Chief turn.
+#[cfg(unix)]
+pub(crate) fn relay_home(required: bool) -> Result<Option<PathBuf>, String> {
+    if let Some(root) = chief_home() {
+        handoff::check_owner()?;
+        return Ok(Some(root));
+    }
+    if required || std::env::var_os(CHIEF_MUX_HOME_ENV).is_some() {
+        return Err("The Chief inbox lost its home. Reconnect the Chief to resume delivery.".into());
+    }
+    Ok(None)
+}
+
 /// A launch-only marker. Never accept this from a profile or a client.
 pub(crate) const APP_ROUTE: &str = "ACPMUX_INTERNAL_CHIEF_APP_ROUTE";
 pub(crate) const COMPACTOR: &str = "ACPMUX_INTERNAL_CHIEF_COMPACTOR";
