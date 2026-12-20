@@ -22,6 +22,7 @@ import importlib.util
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 ENGLISH = re.compile(
@@ -83,7 +84,59 @@ def load_test_modules():
 
 
 _JP_NEEDLE_B = "を更新".encode("utf-8")
+_CAP_NEEDLE_RE_B = re.compile(rb"update|upgrade|" + _JP_NEEDLE_B, re.IGNORECASE)
+_CAP_LINE_RE = re.compile(r"update|upgrade|を更新", re.IGNORECASE)
 _CFG_TEST_MOD = re.compile(r"\s*mod \w+ \{")
+
+
+def _violations_in_bytes(rel_str: str, raw_b: bytes) -> list[str]:
+    decoded = raw_b.decode("utf-8", errors="replace")
+    if "\r" in decoded:
+        decoded = decoded.replace("\r\n", "\n").replace("\r", "\n")
+    lines = decoded.splitlines()
+    found: list[str] = []
+    line_search = _CAP_LINE_RE.search
+    for number, line in enumerate(lines, 1):
+        # A trailing `#[cfg(test)] mod … {` holds the file's tests.
+        if line.strip() == "#[cfg(test)]" and number < len(lines) and _CFG_TEST_MOD.match(lines[number]):
+            break
+        if line.lstrip().startswith("//"):
+            continue
+        # A literal may continue on the next line (a trailing `\`).
+        text = line + (lines[number] if number < len(lines) and line.rstrip().endswith("\\") else "")
+        if line_search(text) is None:
+            continue
+        literals = " ".join(STRING.findall(text)) or (
+            line if line.rstrip().endswith('"') or line.lstrip().startswith(('"', "cmux,")) else ""
+        )
+        if not (ENGLISH.search(literals) or JAPANESE.search(literals)):
+            continue
+        if any(rel_str == allowed and snippet in text for allowed, snippet in ALLOWED):
+            continue
+        found.append(f"{rel_str}:{number}: {line.strip()}")
+    return found
+
+
+def _scan_cap_chunk(
+    items: list[tuple[str, str, bool, bool]],
+) -> tuple[set[str], set[str], list[tuple[str, str, list[str]]]]:
+    rtm = load_test_modules()
+    local_tm = rtm.TestModules()
+    cands: list[tuple[str, str, list[str]]] = []
+    needle_search = _CAP_NEEDLE_RE_B.search
+    for full, rel_str, is_test, track_mod in items:
+        try:
+            with open(full, "rb") as handle:
+                raw_b = handle.read()
+        except OSError:
+            continue
+        if track_mod:
+            local_tm.add_file(full, raw_b)
+        if not is_test and needle_search(raw_b) is not None:
+            hits = _violations_in_bytes(rel_str, raw_b)
+            if hits:
+                cands.append((rel_str, full, hits))
+    return local_tm.files, local_tm.folders, cands
 
 
 def violations(root: Path) -> list[str]:
@@ -95,14 +148,15 @@ def violations(root: Path) -> list[str]:
     test_modules = rtm.TestModules()
     root_str = str(root)
     prefix = root_str.rstrip(os.sep) + os.sep
-    candidates: list[tuple[str, str, bytes]] = []
+    plen = len(prefix)
+    work: list[tuple[str, str, bool, bool]] = []
     for dirpath, dirnames, filenames in os.walk(str(crates)):
         dirnames[:] = [d for d in dirnames if d != "target"]
         for name in filenames:
             if not name.endswith(".rs"):
                 continue
             full = os.path.join(dirpath, name)
-            rel_str = full[len(prefix):] if full.startswith(prefix) else str(Path(full).relative_to(root))
+            rel_str = full[plen:] if full.startswith(prefix) else str(Path(full).relative_to(root))
             rel_parts = rel_str.split(os.sep)
             is_test = (
                 "tests" in rel_parts
@@ -113,41 +167,44 @@ def violations(root: Path) -> list[str]:
             if rtm.is_test_name(name):
                 test_modules.add_file(full, b"")
                 continue
-            try:
-                with open(full, "rb") as handle:
-                    raw_b = handle.read()
-            except OSError:
-                continue
-            # Match rust_test_modules.scan(): ignore hidden/skipped dirs for module graph registration.
-            if not any(p in rtm.SKIP_DIRS or p.startswith(".") for p in rel_parts[:-1]):
-                test_modules.add_file(full, raw_b)
-            if is_test:
-                continue
-            low_b = raw_b.lower()
-            if b"update" in low_b or b"upgrade" in low_b or _JP_NEEDLE_B in raw_b:
-                candidates.append((rel_str, full, raw_b))
+            track_mod = not any(p in rtm.SKIP_DIRS or p.startswith(".") for p in rel_parts[:-1])
+            work.append((full, rel_str, is_test, track_mod))
+
+    candidates: list[tuple[str, str, list[str]]] = []
+    workers = min(os.cpu_count() or 1, 8)
+    if (
+        len(work) >= 256
+        and workers >= 2
+        and threading.active_count() == 1
+        and getattr(sys.modules.get(__name__), "_scan_cap_chunk", None) is _scan_cap_chunk
+    ):
+        try:
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+
+            chunk_size = max(128, (len(work) + workers * 2 - 1) // (workers * 2))
+            chunks = [work[i:i + chunk_size] for i in range(0, len(work), chunk_size)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for files, folders, cands in pool.map(_scan_cap_chunk, chunks):
+                    test_modules.files.update(files)
+                    for folder in folders:
+                        test_modules._add_folder(folder)
+                    candidates.extend(cands)
+            work = []
+        except (OSError, ValueError):
+            pass
+    if work:
+        files, folders, cands = _scan_cap_chunk(work)
+        test_modules.files.update(files)
+        for folder in folders:
+            test_modules._add_folder(folder)
+        candidates.extend(cands)
+
     candidates.sort(key=lambda item: item[0])
-    for rel_str, full, raw_b in candidates:
+    for _rel_str, full, hits in candidates:
         if test_modules.contains(full):
             continue
-        decoded = raw_b.decode("utf-8", errors="replace")
-        if "\r" in decoded:
-            decoded = decoded.replace("\r\n", "\n").replace("\r", "\n")
-        lines = decoded.splitlines()
-        for number, line in enumerate(lines, 1):
-            # A trailing `#[cfg(test)] mod … {` holds the file's tests.
-            if line.strip() == "#[cfg(test)]" and number < len(lines) and _CFG_TEST_MOD.match(lines[number]):
-                break
-            if line.lstrip().startswith("//"):
-                continue
-            # A literal may continue on the next line (a trailing `\`).
-            text = line + (lines[number] if number < len(lines) and line.rstrip().endswith("\\") else "")
-            literals = " ".join(STRING.findall(text)) or (line if line.rstrip().endswith('"') or line.lstrip().startswith(('"', "cmux,")) else "")
-            if not (ENGLISH.search(literals) or JAPANESE.search(literals)):
-                continue
-            if any(rel_str == allowed and snippet in text for allowed, snippet in ALLOWED):
-                continue
-            found.append(f"{rel_str}:{number}: {line.strip()}")
+        found.extend(hits)
     return found
 
 
