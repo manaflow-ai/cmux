@@ -187,13 +187,68 @@ impl OpenWork {
 
     pub(super) fn promote_steers(&mut self, owner: &str) {
         self.future_prompts.clear();
-        for write in self.early_writes.drain(..).filter(|w| w.owner == owner) {
-            let key = write.id.to_string();
-            if write.extension {
-                self.extension_steers.insert(key.clone());
+        for write in std::mem::take(&mut self.early_writes).into_iter().filter(|w| w.owner == owner)
+        {
+            self.adopt_write(write);
+        }
+    }
+
+    fn adopt_write(&mut self, write: EarlyWrite) {
+        let key = write.id.to_string();
+        if write.extension {
+            self.extension_steers.insert(key.clone());
+        }
+        self.steer_prompts.insert(key, write.prompt);
+        self.steers.push((write.id, write.answer));
+    }
+
+    /// A native steer can name a predecessor when its family check
+    /// straddled a carry. It reached the current wire. Only an actual
+    /// carry answer followed by a previously unseen turn can instead
+    /// name the successor. Resolve this on the read worker, after the
+    /// checkpoint copy: a later replay can still include turn_result.
+    pub(super) fn resolve_early_owners(&mut self, hub: &Hub, session: &Session) {
+        if self.early_writes.is_empty() {
+            return;
+        }
+        let Some((started, _, ..)) = self.turn.as_ref() else { return };
+        let mut candidates = std::collections::HashSet::new();
+        if self
+            .prompt_response
+            .iter()
+            .chain(self.steers.iter().filter_map(|(_, answer)| answer.as_ref()))
+            .any(|answer| crate::hub::carried_turn::carried(&response_result(answer)).is_some())
+        {
+            candidates.extend(
+                self.early_writes.iter().map(|w| w.owner.clone()).filter(|s| !s.is_empty()),
+            );
+            // Only this narrow publication gap requires an older ID
+            // lookup. Ordinary adoptions still use just the checkpoint.
+            let result = hub.store.scan_back(
+                &session.id,
+                0,
+                *started,
+                &|dir, kind| dir != b"mux" || kind != b"turn_started",
+                &mut |e| {
+                    if e.dir == "mux"
+                        && e.kind == "turn_started"
+                        && let Some(id) = e.msg["turnId"].as_str()
+                    {
+                        candidates.remove(id);
+                    }
+                    !candidates.is_empty()
+                },
+            );
+            if result.is_err() || candidates.len() != 1 {
+                candidates.clear();
             }
-            self.steer_prompts.insert(key, write.prompt);
-            self.steers.push((write.id, write.answer));
+        }
+        for write in std::mem::take(&mut self.early_writes) {
+            if candidates.contains(&write.owner) {
+                self.early_writes.push(write);
+            } else {
+                self.adopt_write(write);
+            }
         }
     }
 
