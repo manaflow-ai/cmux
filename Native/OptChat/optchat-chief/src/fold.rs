@@ -824,8 +824,7 @@ impl TurnFold {
                                 // Only split the exact marker across distinct
                                 // message ids. Never strip text from an item.
                                 let quiet_item = self.talk_message.is_some()
-                                    && crate::membership::is_no_reply(&self.talk)
-                                    && !text.trim().is_empty();
+                                    && crate::membership::is_no_reply(&self.talk);
                                 if quiet_item
                                     || self.steer_read.is_some_and(|count| {
                                         count > 0

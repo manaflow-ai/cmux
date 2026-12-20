@@ -224,3 +224,13 @@ fn a_silent_marker_in_a_single_message_is_literal_text() {
     fold.apply(&token(3, "a", " is a literal."));
     assert_eq!(finish(&mut fold), "NO_REPLY is a literal.");
 }
+
+#[test]
+fn a_silent_opencode_item_ends_even_if_the_next_item_starts_with_space() {
+    let mut fold = TurnFold::new();
+    fold.apply(&receipt(1, "steer_read"));
+    fold.apply(&token(2, "a", "NO_REPLY"));
+    fold.apply(&token(3, "b", "\n"));
+    fold.apply(&token(4, "b", "TORREY-890"));
+    assert_eq!(finish(&mut fold).trim(), "TORREY-890");
+}

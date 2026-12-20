@@ -1181,3 +1181,114 @@ fn a_gap_process_cannot_guess_the_reply_to_after_losing_its_cause() {
     observed_bracket(&mut h, "s1", "ended", "NO_REPLY");
     assert_eq!(posted(&h, "Ambiguous."), 0);
 }
+
+#[test]
+fn a_gap_process_journal_restores_the_recipient_inside_an_open_report() {
+    let h = process_before_next_start(true);
+    h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"build"}}})]);
+    let mut h = restart_at(h, false);
+    let line = h
+        .log()
+        .iter()
+        .enumerate()
+        .find(|(i, (_, s))| s == "one" && h.chat.logged_key(*i as u64).is_some())
+        .unwrap()
+        .0 as u64;
+    let caller = spawner(&h).for_turn_session("s1").unwrap();
+    run(&mut h, move || caller.reply(line, "Delayed.")).unwrap();
+    observed_bracket(&mut h, "s1", "ended", "NO_REPLY");
+    reported(&mut h, "Delayed.");
+}
+
+#[test]
+fn a_gap_process_recovery_does_not_relog_our_own_queued_message() {
+    let h = queued_reuse();
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"user_message","msg":{"promptId":"other","text":"Visible intervening context 167"}}),
+        serde_json::json!({"dir":"mux","kind":"user_message","msg":{"promptId":key,"text":"Chief own queued prompt 167"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Finished."}})),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
+    ]);
+    let h = restart_at(h, true);
+    assert!(
+        h.log()
+            .iter()
+            .any(|(_, s)| s.contains("Visible intervening context 167"))
+    );
+    assert!(
+        !h.log()
+            .iter()
+            .any(|(_, s)| s.contains("Chief own queued prompt 167"))
+    );
+}
+
+#[test]
+fn a_gap_process_preserves_the_admitted_prefix_after_the_second_receipt() {
+    let mut h = queued_reuse();
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.append_events("s1",vec![
+        process_from("background","running"),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"The first half "}}))
+    ]);
+    let deadline = std::time::Instant::now() + WAIT;
+    while !h.brain.state().earlier_work.contains_key("s1")
+        || h.brain.state().pending_reuse.contains_key("s1")
+    {
+        assert!(std::time::Instant::now() < deadline, "admission missing");
+        tick(&mut h);
+    }
+    h.agents.append_events("s1",vec![
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"and the second half."}})),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
+    ]);
+    let mut h = restart_at(h, true);
+    h.settle_posts();
+    const JOINED: &str = "The first half and the second half.";
+    // Host recovery adopts the old turn into memory and runs one
+    // continuation (E23). Check what that model actually read, then
+    // check the delivery of its own answer to the original question.
+    assert_eq!(logged(&h, "talk", JOINED).len(), 1);
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 1);
+    let request = texts(&inner.prompts[0]).join("\n");
+    assert_eq!(
+        request.matches(JOINED).count(),
+        1,
+        "{}",
+        request
+            .lines()
+            .filter(|s| s.contains("half"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    drop(inner);
+    let owner = h.owner.lock().unwrap();
+    let two = owner
+        .messages
+        .iter()
+        .find(|m| {
+            m.parts
+                .iter()
+                .any(|part| matches!(part,Part::Text{text,..} if text=="two"))
+        })
+        .unwrap();
+    let replies: Vec<_> = owner
+        .ops
+        .iter()
+        .filter_map(|(_, op)| match op {
+            Op::MessageSend { answers, parts, .. } if answers.contains(&two.id) => Some(parts),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replies.len(), 1);
+    assert!(
+        replies[0]
+            .iter()
+            .any(|part| matches!(part,Part::Text{text,..} if text=="answer 0"))
+    );
+}

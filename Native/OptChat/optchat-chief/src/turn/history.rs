@@ -238,7 +238,8 @@ pub fn adopt_orphan(
 /// The report reader can precede the foreground journal boundary.
 /// Advancing either cursor must not confer rights over the other.
 #[derive(Default, Clone, Copy)]
-pub(crate) struct Replay {
+pub(crate) struct Replay<'a> {
+    pub prompt: Option<&'a str>,
     pub following: Option<u64>,
     pub admitted_at: Option<u64>,
 }
@@ -363,7 +364,7 @@ pub(crate) fn adopt_with_reports(
     agents: &dyn AgentPort,
     chat: &OptChat,
     orphan: &Orphan,
-    replay_scope: Replay,
+    replay_scope: Replay<'_>,
     observed: Option<SessionStatus>,
     revisions: &mut HashMap<String, (u64, String)>,
     log: &dyn Fn(&str),
@@ -543,7 +544,7 @@ fn recover(
     agents: &dyn AgentPort,
     chat: &OptChat,
     orphan: &Orphan,
-    replay_scope: Replay,
+    replay_scope: Replay<'_>,
     observed: Option<SessionStatus>,
     revisions: &mut HashMap<String, (u64, String)>,
     log: &dyn Fn(&str),
@@ -835,7 +836,7 @@ fn fold_orphan(
     agents: &dyn AgentPort,
     chat: &OptChat,
     orphan: &Orphan,
-    replay_scope: Replay,
+    replay_scope: Replay<'_>,
     log: &dyn Fn(&str),
 ) -> Result<(u64, bool), String> {
     let after = orphan
@@ -897,7 +898,13 @@ fn fold_orphan(
                     .is_some_and(|start| event.seq < start)
                 {
                     if event.valid && event.seq > fold.seq() {
-                        if event.seq > after {
+                        let ours = replay_scope.prompt.is_some_and(|prompt| {
+                            event.dir == "mux"
+                                && event.kind == "user_message"
+                                && event.msg.get("promptId").and_then(|p| p.as_str())
+                                    == Some(prompt)
+                        });
+                        if event.seq > after && !ours {
                             between.record(event, &mut entries);
                         }
                         fold.observe_before_start(event);

@@ -891,8 +891,11 @@ impl Brain {
         // busy until its end arrives. Do not replace a newer live event.
         if caught_up && let Some((start, seq, _)) = &started {
             let at = self.background_live.entry(session.to_owned()).or_default();
+            // The clone is committed only after the full bracket.
+            // Restore authority on the live reader, leaving its cursor
+            // before this start so another reconnect can still replay it.
             if *seq >= *at
-                && let Some(r) = &mut current
+                && let Some(r) = self.state.moved_reports.get_mut(session)
             {
                 r.live_origin = start
                     .get("cause")

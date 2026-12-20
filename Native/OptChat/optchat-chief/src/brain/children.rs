@@ -706,7 +706,16 @@ impl Brain {
             let admitted_at = admission
                 .as_ref()
                 .ok()
-                .and_then(|(_, at)| at.as_ref().map(|v| v.admitted_at));
+                .and_then(|(_, at)| at.as_ref().map(|v| v.admitted_at))
+                // Progress can commit the new prompt before a crash.
+                // Its receipt retires the pending prompt, while a moved
+                // command still needs the older process cursor.
+                .or_else(|| {
+                    self.state
+                        .earlier_work
+                        .get(&orphan.session)
+                        .map(|saved| saved.admitted_at)
+                });
             let mut from_journal = None;
             let adoption = match (stop, admission) {
                 (Err(e), _) if !e.contains("no session matches") => Err((e, None)),
@@ -720,6 +729,11 @@ impl Brain {
                         &self.chat,
                         &orphan,
                         crate::turn::Replay {
+                            prompt: self
+                                .state
+                                .pending_reuse
+                                .get(&orphan.session)
+                                .map(|(id, _)| id.as_str()),
                             following: existing,
                             admitted_at,
                         },
