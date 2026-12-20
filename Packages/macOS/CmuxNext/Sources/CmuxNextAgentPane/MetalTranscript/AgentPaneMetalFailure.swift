@@ -6,8 +6,8 @@ import Foundation
 /// `failureCopy.ts`), as Mac presenter cards (``MacAgentPaneMarks``): DEBUG prototype, `CMUX_METAL_TRANSCRIPT=1`.
 ///
 /// The sentence and the way out follow `failureKind` and `failureRecovery` for the kinds a local chat meets most:
-/// a refused credential (401/403, unauthorized, forbidden, authentication, OAuth: Sign in again, Use an API key,
-/// Retry, Switch model), rate limits and capacity (Retry, Switch model), an unreachable server and a full context
+/// a refused credential (401/403, unauthorized, forbidden, authentication, OAuth: Switch model, Use an API key; the
+/// page's Sign in again and Retry come with a login command the records do not name), rate limits and capacity (Retry, Switch model), an unreachable server and a full context
 /// (Compact, Retry); anything else is the generic sentence with Retry. The rest of the classifier (Cloud sign-in,
 /// proxies, credits, trust, team caps, typed error codes) is not ported: those draw the generic card.
 nonisolated enum AgentPaneMetalFailure {
@@ -34,8 +34,9 @@ nonisolated enum AgentPaneMetalFailure {
             actions = [("retry", "Retry", true), ("switch-model", "Switch model", false)]
         } else if auth {
             sentence = "The provider refused \(harness)’s credentials (\(status ?? "401"))."
-            actions = [("sign-in", "Sign in again", true), ("api-key", "Use an API key", false),
-                       ("retry", "Retry", false), ("switch-model", "Switch model", false)]
+            // TurnRows.tsx: with no login to run (`reauthenticate`, from the harness catalog's login command, which
+            // no record carries) Switch model leads, Use an API key beside it, and no Retry (it would fail the same).
+            actions = [("switch-model", "Switch model", true), ("api-key", "Use an API key", false)]
         } else {
             sentence = text.isEmpty ? "The turn failed" : "\(harness) ran into a problem and stopped."
             actions = [("retry", "Retry", true)]
@@ -58,8 +59,8 @@ nonisolated enum AgentPaneMetalFailure {
     /// A harness's name as the pane writes it in a failure (NativeNewTabAgentRows' names).
     static func harnessName(_ id: String?) -> String {
         switch id?.lowercased() {
-        case "claude", "claude-code": "Claude Code"
-        case "codex": "Codex"
+        case let id? where id.hasPrefix("claude"): "Claude Code"
+        case let id? where id.hasPrefix("codex"): "Codex"
         case "opencode": "OpenCode"
         case "gemini": "Gemini CLI"
         case let other?: other.prefix(1).uppercased() + other.dropFirst()

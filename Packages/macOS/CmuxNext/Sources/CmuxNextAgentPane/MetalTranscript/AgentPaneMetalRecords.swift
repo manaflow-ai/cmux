@@ -61,6 +61,10 @@ nonisolated struct AgentPaneMetalRecords {
         let msg = record["msg"] as? [String: Any] ?? [:]
         let update = (msg["params"] as? [String: Any])?["update"] as? [String: Any]
         switch update?["sessionUpdate"] as? String ?? kind {
+        case "created":
+            // The chat's harness (the page's `summary.harness`): a failure card names it.
+            if let named = msg["harness"] as? String { harness = named }
+            return []
         case "user_message" where record["dir"] as? String == "mux":
             streaming = nil
             promptSeq = record["seq"] as? Int
@@ -115,6 +119,14 @@ nonisolated struct AgentPaneMetalRecords {
         }
         let rowID = "fold-\(running.start)"
         let hides = folded.contains { $0.kind != .thought }
+        // A turn that did nothing to show (no reply, no calls) draws no "Worked for" (turns.ts: the row stands over
+        // work, a reply, or a failed or stopped turn's time); its thoughts stay as they were.
+        if reply == nil, !hides, status != "failed", status != "cancelled", status != "interrupted" {
+            tools = [:]
+            let room = TranscriptItem(id: "end-\(seq)", role: .assistant, kind: .tool, title: MacAgentPaneMarks.card + "end", text: [])
+            let ops: [Op] = (endFooter().map { [$0] } ?? []) + [add(room)]
+            return ops
+        }
         var row = TranscriptItem(id: rowID, role: .assistant, kind: .tool, title: "\(verb) \(label)",
                                  status: hides ? .completed : .none, text: [])
         let open = opened.contains(rowID)

@@ -111,7 +111,8 @@ final class AgentPaneMetalSide {
     static func feed(_ pane: AgentPaneView, _ frames: [String]) {
         guard !frames.isEmpty, let side = side(of: pane, create: MetalTranscriptDebug.isEnabled), side.on else { return }
         side.seed(pane)
-        side.feed?.take(frames, session: pane.model.sessionId)
+        let session = pane.model.sessionId
+        side.feed?.take(frames, session: session, harness: session.flatMap { pane.model.transport.sessions.harness(of: $0) })
     }
 
     /// Turns the switch on or off in every pane on screen. On, each pane's page loads again (keeping its draft) so

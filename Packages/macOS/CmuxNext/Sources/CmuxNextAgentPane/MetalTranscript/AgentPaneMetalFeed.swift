@@ -14,9 +14,10 @@ actor AgentPaneMetalFeed {
         case reset([TranscriptItem], images: [(String, String)])
     }
 
-    /// What the reader takes, in order: a batch of the page's frames, or the reader pressing a row's disclosure.
+    /// What the reader takes, in order: a batch of the page's frames (with the chat's harness id, when the transport
+    /// knows it), or the reader pressing a row's disclosure.
     enum Input: Sendable {
-        case frames([String], session: String?)
+        case frames([String], session: String?, harness: String?)
         case toggle(String)
     }
 
@@ -40,7 +41,8 @@ actor AgentPaneMetalFeed {
         Task { [weak self] in
             for await input in stream {
                 switch input {
-                case .frames(let frames, let session): await self?.process(frames, session: session)
+                case .frames(let frames, let session, let harness):
+                    await self?.process(frames, session: session, harness: harness)
                 case .toggle(let id): await self?.flip(id)
                 }
             }
@@ -49,7 +51,9 @@ actor AgentPaneMetalFeed {
 
     deinit { batches.finish() }
 
-    nonisolated func take(_ frames: [String], session: String?) { batches.yield(.frames(frames, session: session)) }
+    nonisolated func take(_ frames: [String], session: String?, harness: String? = nil) {
+        batches.yield(.frames(frames, session: session, harness: harness))
+    }
 
     /// A fold, tool row or edit card `id` opens or closes, after every frame already taken.
     nonisolated func toggle(_ id: String) { batches.yield(.toggle(id)) }
@@ -59,8 +63,10 @@ actor AgentPaneMetalFeed {
         if !ops.isEmpty { apply(.ops(ops), newest) }
     }
 
-    private func process(_ frames: [String], session: String?) {
+    private func process(_ frames: [String], session: String?, harness: String?) {
         if session != self.session { reset(session) }
+        // The chat's harness as the page names it (`summary.harness`), for a failure card's words.
+        if let harness { model.harness = harness }
         var ops: [AgentPaneMetalRecords.Op] = []
         var rebuild = false
         for frame in frames {
