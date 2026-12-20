@@ -46,6 +46,7 @@ impl Acpmux {
         client: Arc<RpcClient>,
         stop_if_idle: bool,
         interrupt_text: bool,
+        stop_prompt: bool,
         resume: bool,
         profiles: Arc<super::profiles::Profiles>,
     ) {
@@ -63,6 +64,7 @@ impl Acpmux {
             profiles,
             stop_if_idle,
             interrupt_text,
+            stop_prompt,
             resume,
             listening: Default::default(),
             stopped_during_recovery: Default::default(),

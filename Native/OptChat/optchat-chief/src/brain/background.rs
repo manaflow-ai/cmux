@@ -48,6 +48,16 @@ pub struct Reports {
     /// origin to the exact bracket before authorizing a tool.
     #[serde(skip)]
     live_origin: Option<(u64, String)>,
+    /// Ownership read before an open bracket is valid only for this
+    /// tool and bracket. The journal cursor still precedes the bracket.
+    #[serde(skip)]
+    live_owned: Option<(u64, String)>,
+    #[serde(default)]
+    scope: crate::fold::PromptScope,
+    #[serde(default)]
+    owned_tools: BTreeSet<String>,
+    #[serde(default)]
+    agent_tasks: crate::fold::AgentTasks,
     pub(super) after: u64,
     /// An unanswered permission may precede a published report. On a
     /// restart reread just its receipts, without posting the report twice.
@@ -121,6 +131,47 @@ impl Reports {
         self.failures = self.failures.saturating_add(1);
     }
 
+    fn bind(&mut self, task: &str, tool: &str) {
+        self.task_tools
+            .entry(task.to_owned())
+            .and_modify(|known| {
+                if known.as_deref() != Some(tool) {
+                    *known = None;
+                }
+            })
+            .or_insert_with(|| Some(tool.to_owned()));
+    }
+
+    fn observe_tool(&mut self, tool: &str, seq: u64) {
+        let Some(old) = &self.earlier else {
+            return;
+        };
+        if seq >= old.admitted_at
+            && self.scope.root.is_none_or(|root| root == old.admitted_at)
+            && !self.scope.closed
+            && !self.seen.contains(tool)
+        {
+            self.owned_tools.insert(tool.to_owned());
+        }
+    }
+
+    fn agent(&mut self, event: &AcpmuxEvent) {
+        if let Some((tool, seq)) = self.agent_tasks.moved(event) {
+            if let Some(task) = event
+                .msg
+                .get("task_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                self.bind(task, &tool);
+            }
+            self.observe_tool(&tool, seq);
+            if self.seen.insert(tool.clone()) {
+                self.pending.insert(tool);
+            }
+        }
+    }
+
     fn process(&mut self, event: &AcpmuxEvent) {
         let Some(p) = event.msg.get("process") else {
             return;
@@ -132,15 +183,9 @@ impl Reports {
             return;
         };
         if let Some(task) = p["taskId"].as_str().filter(|v| !v.is_empty()) {
-            self.task_tools
-                .entry(task.to_owned())
-                .and_modify(|known| {
-                    if known.as_deref() != Some(tool) {
-                        *known = None;
-                    }
-                })
-                .or_insert_with(|| Some(tool.to_owned()));
+            self.bind(task, tool);
         }
+        self.observe_tool(tool, event.seq);
         if self.seen.insert(tool.to_owned()) {
             self.pending.insert(tool.to_owned());
         } else if !self.pending.contains(tool) {
@@ -412,7 +457,13 @@ impl Brain {
                         .as_ref()
                         .filter(|(at, tool)| *at == start && !tool.is_empty())
                         .ok_or_else(denied)?;
-                    if !old.tools.contains(tool) && !r.seen.contains(tool) {
+                    if !old.tools.contains(tool)
+                        && !r.owned_tools.contains(tool)
+                        && !r
+                            .live_owned
+                            .as_ref()
+                            .is_some_and(|(at, id)| *at == start && id == tool)
+                    {
                         // An unknown id is never authority to answer
                         // the later request on this shared session.
                         return Err(denied());
@@ -793,12 +844,13 @@ impl Brain {
                 continue;
             }
             if let Some(r) = &mut current {
-                if r.earlier.is_some()
-                    && let Some(tool) = TurnFold::background_agent(event)
-                    && r.seen.insert(tool.to_owned())
+                if r.earlier
+                    .as_ref()
+                    .is_some_and(|old| event.seq >= old.admitted_at)
                 {
-                    r.pending.insert(tool.to_owned());
+                    r.scope.observe(event);
                 }
+                r.agent(event);
                 match (event.dir.as_str(), event.kind.as_str()) {
                     ("mux", "process_update") => r.process(event),
                     ("in", "claude.system.task_notification") => r.notification(event),
@@ -919,6 +971,11 @@ impl Brain {
                     .and_then(|v| v.get("origin"))
                     .and_then(Value::as_str)
                     .map(|tool| (*seq, tool.to_owned()));
+                r.live_owned = r.live_origin.clone().filter(|(_, tool)| {
+                    current
+                        .as_ref()
+                        .is_some_and(|r| r.owned_tools.contains(tool))
+                });
             }
             *at = (*at).max(*seq);
         }

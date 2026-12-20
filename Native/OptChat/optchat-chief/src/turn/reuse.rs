@@ -77,10 +77,14 @@ fn closed_reports(events: &[AcpmuxEvent], after: u64) -> Option<bool> {
     let mut ordinary = false;
     let mut open = false;
     let mut closed = false;
-    for e in events
-        .iter()
-        .filter(|e| e.valid && e.seq > after && e.dir == "mux")
-    {
+    let mut agents = crate::fold::AgentTasks::default();
+    for e in events.iter().filter(|e| e.valid && e.seq > after) {
+        if agents.moved(e).is_some() {
+            return None;
+        }
+        if e.dir != "mux" {
+            continue;
+        }
         match e.kind.as_str() {
             "user_message" | "turn_started" if !open => ordinary = true,
             "turn_end" | "turn_error" if !open => ordinary = false,
@@ -206,13 +210,11 @@ pub(super) fn before_start(
         gap.log.finish(out);
         // Send on the same channel before progress clears the old
         // receipt. The journal recovers this boundary if we crash.
-        if !fold.earlier_tools.is_empty() {
-            let _ = gap.owner.reports.send(crate::brain::Input::EarlierWork {
-                session: gap.owner.kept.session.clone(),
-                start: event.seq,
-                tools: std::mem::take(&mut fold.earlier_tools),
-            });
-        }
+        let _ = gap.owner.reports.send(crate::brain::Input::EarlierWork {
+            session: gap.owner.kept.session.clone(),
+            start: event.seq,
+            tools: std::mem::take(&mut fold.earlier_tools),
+        });
         if gap.bracket.is_some() {
             fold.background_after.get_or_insert(gap.after);
         }

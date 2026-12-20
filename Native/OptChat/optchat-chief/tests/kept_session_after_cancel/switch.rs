@@ -1141,6 +1141,10 @@ fn process_before_next_start(restart: bool) -> Harness {
 }
 
 fn earlier_tasks(restart: bool, extra: Option<Value>) -> Harness {
+    earlier_tasks_and_report(restart, extra, None)
+}
+
+fn earlier_tasks_and_report(restart: bool, extra: Option<Value>, report: Option<Value>) -> Harness {
     let mut h = queued_reuse();
     let mut new_process = process_from("background", "running");
     new_process["msg"]["process"]["toolCallId"] = serde_json::json!("fresh");
@@ -1161,6 +1165,9 @@ fn earlier_tasks(restart: bool, extra: Option<Value>) -> Harness {
         update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"New answer 267."}})),
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
     ]);
+    if let Some(report) = report {
+        h.agents.append_events("s1", vec![report]);
+    }
     h.agents.hold(false);
     if restart {
         h = restart_at(h, true);
@@ -1266,21 +1273,7 @@ fn a_gap_process_recovery_does_not_relog_our_own_queued_message() {
 
 #[test]
 fn a_gap_process_preserves_the_admitted_prefix_after_the_second_receipt() {
-    let mut h = queued_reuse();
-    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
-    h.agents.append_events("s1",vec![
-        process_from("background","running"),
-        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
-        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
-        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"The first half "}}))
-    ]);
-    let deadline = std::time::Instant::now() + WAIT;
-    while !h.brain.state().earlier_work.contains_key("s1")
-        || h.brain.state().pending_reuse.contains_key("s1")
-    {
-        assert!(std::time::Instant::now() < deadline, "admission missing");
-        tick(&mut h);
-    }
+    let mut h = admitted_prompt();
     h.agents.append_events("s1",vec![
         update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"and the second half."}})),
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
@@ -1361,11 +1354,32 @@ fn a_gap_process_agent_alone_keeps_its_question_after_restart() {
 }
 
 fn only_earlier_agent(restart: bool) {
+    agent_moved(restart, false)
+}
+
+#[test]
+fn a_gap_process_claude_agent_moves_by_task_id_alone() {
+    agent_moved(false, true)
+}
+
+#[test]
+fn a_gap_process_claude_agent_moves_by_task_id_across_restart() {
+    agent_moved(true, true)
+}
+
+fn agent_moved(restart: bool, by_task: bool) {
     let mut h = queued_reuse();
     h.agents.inner.lock().unwrap().conditional_busy = true;
     let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
     h.agents.append_events("s1",vec![
-        serde_json::json!({"dir":"in","kind":"claude.system.task_started","msg":{"task_type":"local_agent","tool_use_id":"agent-old","task_id":"old","is_backgrounded":true}}),
+        serde_json::json!({"dir":"in","kind":"claude.system.task_started","msg":{"task_type":"local_agent","tool_use_id":"agent-old","task_id":"old","is_backgrounded":!by_task}}),
+    ]);
+    if by_task {
+        h.agents.append_events("s1",vec![
+            serde_json::json!({"dir":"in","kind":"claude.system.task_updated","msg":{"task_id":"old","patch":{"is_backgrounded":true}}}),
+        ]);
+    }
+    h.agents.append_events("s1",vec![
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
         serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
         update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"No new commands."}})),
@@ -1410,6 +1424,101 @@ fn a_gap_process_unknown_origin_cannot_select_the_new_question() {
     assert_eq!(posted(&h, "No such origin."), 0);
 }
 
+fn admitted_prompt() -> Harness {
+    let mut h = queued_reuse();
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.append_events("s1",vec![
+        process_from("background","running"),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"The first half "}}))
+    ]);
+    let deadline = std::time::Instant::now() + WAIT;
+    while !h.brain.state().earlier_work.contains_key("s1")
+        || h.brain.state().pending_reuse.contains_key("s1")
+    {
+        assert!(std::time::Instant::now() < deadline, "admission missing");
+        tick(&mut h);
+    }
+    h
+}
+
+#[test]
+fn a_gap_process_new_task_replies_before_the_first_clean_checkpoint() {
+    let report = serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"fresh"}}});
+    let mut h = earlier_tasks_and_report(true, None, Some(report));
+    let line = h
+        .log()
+        .iter()
+        .enumerate()
+        .find(|(i, (_, s))| s == "two" && h.chat.logged_key(*i as u64).is_some())
+        .unwrap()
+        .0 as u64;
+    let caller = spawner(&h).for_turn_session("s1").unwrap();
+    run(&mut h, move || caller.reply(line, "Current result.")).unwrap();
+    observed_bracket(&mut h, "s1", "ended", "NO_REPLY");
+    reported(&mut h, "Current result.");
+}
+
+fn followed_by_other(h: Harness) -> Harness {
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"another","turnId":"unrelated"}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Unrelated draft."}}))
+    ]);
+    let mut h = reopen(h, false);
+    h.agents.inner.lock().unwrap().conditional_busy = false;
+    h.connect();
+    assert!(!h.agents.inner.lock().unwrap().history_reads.is_empty());
+    h
+}
+
+#[test]
+fn a_gap_process_stop_after_admission_never_stops_the_next_prompt() {
+    let mut h = followed_by_other(admitted_prompt());
+    let (reply, _) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    next_untouched(&mut h);
+}
+
+#[test]
+fn a_gap_process_correction_after_admission_never_interrupts_the_next_prompt() {
+    let mut h = followed_by_other(admitted_prompt());
+    h.say("user_local", "correction");
+    next_untouched(&mut h);
+    let deadline = std::time::Instant::now() + WAIT;
+    while h.agents.inner.lock().unwrap().prompt_sessions.is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "correction did not start"
+        );
+        tick(&mut h);
+    }
+    next_untouched(&mut h);
+}
+
+fn next_untouched(h: &mut Harness) {
+    let deadline = std::time::Instant::now() + WAIT;
+    while h.brain.state().orphans.iter().any(|o| o.session == "s1") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still blocked on another prompt"
+        );
+        tick(h);
+    }
+    let inner = h.agents.inner.lock().unwrap();
+    assert!(
+        inner.cancels.is_empty() && inner.ended.is_empty(),
+        "cancel={:?} end={:?}",
+        inner.cancels,
+        inner.ended
+    );
+    assert!(!inner.prompt_sessions.iter().any(|id| id == "s1"));
+    drop(inner);
+    assert_eq!(posted(h, "Unrelated draft."), 0);
+    assert!(!h.log().iter().any(|(_, s)| s.contains("Unrelated draft.")));
+}
+
 #[test]
 fn a_gap_process_passive_recovery_never_interrupts_the_next_prompt() {
     let h = queued_reuse();
@@ -1425,14 +1534,44 @@ fn a_gap_process_passive_recovery_never_interrupts_the_next_prompt() {
     let mut h = reopen(h, false);
     h.agents.inner.lock().unwrap().conditional_busy = false;
     h.connect();
-    let until = std::time::Instant::now() + Duration::from_millis(250);
-    while std::time::Instant::now() < until {
-        tick(&mut h);
-    }
     let inner = h.agents.inner.lock().unwrap();
+    assert!(!inner.history_reads.is_empty());
     assert!(inner.cancels.is_empty() && inner.ended.is_empty());
     assert!(inner.prompts.is_empty());
     assert!(h.brain.state().orphans.iter().any(|o| o.session == "s1"));
     drop(inner);
     assert_eq!(posted(&h, "Unrelated draft."), 0);
+}
+
+#[test]
+fn a_gap_process_a_different_prompts_tool_cannot_reply_to_our_question() {
+    let mut h = process_before_next_start(true);
+    let mut third = process_from("background", "running");
+    third["msg"]["process"]["toolCallId"] = serde_json::json!("third");
+    third["msg"]["process"]["taskId"] = serde_json::json!("b3");
+    third["msg"]["process"]["id"] = serde_json::json!("s1/b3");
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"unrelated","turnId":"t3"}}),
+        third,
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"t3"}}),
+        serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"third"}}}),
+        serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended"}})
+    ]);
+    h = restart_at(h, false);
+    h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"third"}}})]);
+    h = restart_at(h, false);
+    let line = h
+        .log()
+        .iter()
+        .enumerate()
+        .find(|(i, (_, s))| s == "two" && h.chat.logged_key(*i as u64).is_some())
+        .unwrap()
+        .0 as u64;
+    let caller = spawner(&h).for_turn_session("s1").unwrap();
+    let sent = run(&mut h, move || {
+        caller.reply(line, "Unrelated background reply.")
+    });
+    assert!(sent.is_err(), "{sent:?}");
+    observed_bracket(&mut h, "s1", "ended", "NO_REPLY");
+    assert_eq!(posted(&h, "Unrelated background reply."), 0);
 }

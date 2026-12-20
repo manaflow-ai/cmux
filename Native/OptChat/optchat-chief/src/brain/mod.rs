@@ -2301,8 +2301,9 @@ impl Brain {
                     && self.state.pending_reuse.contains_key(&session)
                 {
                     self.state.earlier_work.insert(
-                        session,
+                        session.clone(),
                         crate::state::EarlierWork {
+                            prompt: self.state.pending_reuse[&session].0.clone(),
                             admitted_at: start,
                             delivered_through: old.after,
                             tools,

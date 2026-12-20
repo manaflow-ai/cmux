@@ -540,6 +540,12 @@ pub trait AgentPort: Send + Sync {
         self.cancel(session)
     }
 
+    /// A reused prompt can have ended while its session remains live.
+    /// Older daemons must never receive an unguarded session Stop here.
+    fn stop_admitted(&self, _session: &str, _prompt: &str) -> Result<(), String> {
+        Err("acpmux does not support stopping a single running prompt".into())
+    }
+
     /// An empty ACP response can predate host adoption. Retry a Stop
     /// after an actual busy result, never just for a slow journal read.
     fn rearm_recovery_stop(&self, _session: &str) {}
@@ -806,6 +812,7 @@ struct ActiveClient {
     rpc: Arc<RpcClient>,
     stop_if_idle: bool,
     interrupt_text: bool,
+    stop_prompt: bool,
     resume: bool,
     listening: std::collections::HashSet<String>,
     stopped_during_recovery: std::collections::HashSet<String>,
@@ -1268,18 +1275,26 @@ impl Acpmux {
                 builtin_presets(&init),
                 has_feature(&init, "stopIfIdle"),
                 has_feature(&init, "cancelTextAtRevision"),
+                has_feature(&init, "cancelRunningPrompt"),
                 has_feature(&init, "sessionResume"),
             ))
         })();
         match result {
-            Ok((list, builtins, stop_if_idle, interrupt_text, resume)) => {
+            Ok((list, builtins, stop_if_idle, interrupt_text, stop_prompt, resume)) => {
                 self.builtins
                     .store(builtins, std::sync::atomic::Ordering::SeqCst);
                 self.install_presets(&client, log, builtins, None);
                 for row in &list {
                     profiles.observe(row, true);
                 }
-                self.link_up(client, stop_if_idle, interrupt_text, resume, profiles);
+                self.link_up(
+                    client,
+                    stop_if_idle,
+                    interrupt_text,
+                    stop_prompt,
+                    resume,
+                    profiles,
+                );
                 log(&format!("acpmux connected at {}", self.socket.display()));
                 sink(AgentEvent::Up(list));
                 Ok(closed_rx)
@@ -2397,6 +2412,29 @@ impl AgentPort for Acpmux {
         {
             link.stopped_during_recovery.remove(session);
         }
+    }
+
+    fn stop_admitted(&self, session: &str, prompt: &str) -> Result<(), String> {
+        self.recovery.forget_catalog(session);
+        let client = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|l| l.stop_prompt && !l.rpc.is_closed())
+            .map(|l| l.rpc.clone())
+            .ok_or("the current acpmux link cannot stop a single running prompt")?;
+        let result = client
+            .request_within(
+                "session/cancel",
+                json!({"sessionId":session,"_meta":{"acpmux":{"ifRunningPromptId":prompt}}}),
+                Duration::from_secs(1),
+            )
+            .map_err(|e| format!("stop prompt: {e}"))?;
+        if result["accepted"] != true {
+            return Err("acpmux did not acknowledge the prompt guard".into());
+        }
+        Ok(())
     }
 
     fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {

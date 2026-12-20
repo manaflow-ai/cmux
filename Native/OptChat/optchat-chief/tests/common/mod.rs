@@ -1540,6 +1540,26 @@ impl AgentPort for FakeAgents {
         }
     }
 
+    fn stop_admitted(&self, session: &str, prompt: &str) -> Result<(), String> {
+        let hit = self
+            .inner
+            .lock()
+            .unwrap()
+            .events
+            .get(session)
+            .and_then(|events| {
+                events.iter().rev().find(|e| {
+                    e.dir == "mux"
+                        && matches!(e.kind.as_str(), "turn_started" | "turn_end" | "turn_error")
+                })
+            })
+            .is_some_and(|event| event.kind == "turn_started" && event.msg["promptId"] == prompt);
+        if hit {
+            return self.cancel_for_recovery(session);
+        }
+        Ok(())
+    }
+
     fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
         let ignored = self.inner.lock().unwrap().ignore_cancels > 0;
         self.cancel(session)?;

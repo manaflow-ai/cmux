@@ -332,6 +332,10 @@ impl AgentPort for PlacedPort {
     fn cancel(&self, session: &str) -> Result<(), String> {
         self.port(session).cancel(session)
     }
+    fn stop_admitted(&self, session: &str, prompt: &str) -> Result<(), String> {
+        self.port(session).stop_admitted(session, prompt)
+    }
+
     fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
         self.port(session).cancel_for_recovery(session)
     }

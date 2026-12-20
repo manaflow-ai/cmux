@@ -11,7 +11,9 @@ use cmux_chief::acp::AcpmuxEvent;
 use optchat_core::Kind;
 use serde_json::Value;
 
+mod admitted;
 mod pi;
+pub(crate) use admitted::{AgentTasks, PromptScope};
 mod terminal;
 
 /// A Claude Bash task started by the model has the same reporting
@@ -148,6 +150,8 @@ pub struct TurnFold {
     pub(crate) earlier_tools: std::collections::BTreeSet<String>,
     /// Most recent foreground start observed by the passive recovery probe.
     pub(crate) probed_prompt: Option<(u64, String)>,
+    pub(crate) scope: PromptScope,
+    pub(crate) agents: AgentTasks,
     /// Current queue state while recovering an unacknowledged prompt.
     pub(crate) queued_stop: Option<QueuedStop>,
     last_seq: u64,
@@ -516,7 +520,9 @@ impl TurnFold {
                 .and_then(|p| p.get("toolCallId")),
             // Claude agents have task records instead of the shell's
             // process_update. They can also move after their first start.
-            ("in", "claude.system.task_started" | "claude.system.task_updated") => {
+            ("in", "claude.system.task_started" | "claude.system.task_updated")
+                if AgentTasks::may_be_agent(event) =>
+            {
                 event.msg.get("tool_use_id")
             }
             _ => None,
@@ -528,13 +534,7 @@ impl TurnFold {
 
     pub(crate) fn observe_before_start(&mut self, event: &AcpmuxEvent) {
         self.observe_earlier_process(event);
-        if Self::background_agent(event).is_some() {
-            // The previous prompt can leave a Claude agent running
-            // without ever starting a shell. Preserve its reader too.
-            self.background_after
-                .get_or_insert(event.seq.saturating_sub(1));
-            self.moved_after.get_or_insert(event.seq.saturating_sub(1));
-        }
+        self.observe_agent(event);
         if event.dir == "mux" && event.kind == "process_update" {
             self.apply(event);
             return;
@@ -543,20 +543,14 @@ impl TurnFold {
         self.last_seq = event.seq;
     }
 
-    pub(crate) fn background_agent(event: &AcpmuxEvent) -> Option<&str> {
-        let background = match (event.dir.as_str(), event.kind.as_str()) {
-            ("in", "claude.system.task_started") => event.msg.get("is_backgrounded"),
-            ("in", "claude.system.task_updated") => event.msg.get("patch")?.get("is_backgrounded"),
-            _ => return None,
-        };
-        if background.and_then(Value::as_bool) != Some(true) {
-            return None;
+    fn observe_agent(&mut self, event: &AcpmuxEvent) {
+        if let Some((_, start)) = self.agents.moved(event) {
+            // Replay the binding too. Claude can move the task by id
+            // alone and omit the originating tool on its completion.
+            let after = start.saturating_sub(1);
+            self.background_after = Some(self.background_after.map_or(after, |v| v.min(after)));
+            self.moved_after = Some(self.moved_after.map_or(after, |v| v.min(after)));
         }
-        event
-            .msg
-            .get("tool_use_id")?
-            .as_str()
-            .filter(|s| !s.is_empty())
     }
 
     /// Record session-level permission state without replaying tool effects.
@@ -653,6 +647,9 @@ impl TurnFold {
         }
         self.observe_ask(event);
         let mut out = Vec::new();
+        if !self.follow_background {
+            self.observe_agent(event);
+        }
         if !self.follow_background
             && event.dir == "mux"
             && event.kind == "process_update"

@@ -266,6 +266,7 @@ mod tests {
             RpcClient::over(a, |_| {}).unwrap(),
             true,
             true,
+            true,
             false,
             Default::default(),
         );
@@ -275,6 +276,7 @@ mod tests {
         port.link_up(
             RpcClient::over(b, |_| {}).unwrap(),
             false,
+            true,
             true,
             false,
             Default::default(),
@@ -293,6 +295,7 @@ mod tests {
         let profiles = Arc::new(super::super::profiles::Profiles::default());
         port.link_up(
             RpcClient::over(a, |_| {}).unwrap(),
+            true,
             true,
             true,
             false,
@@ -366,6 +369,7 @@ mod tests {
             rpc: rpc.clone(),
             stop_if_idle: true,
             interrupt_text: true,
+            stop_prompt: true,
             resume: false,
             listening: Default::default(),
             stopped_during_recovery: Default::default(),
@@ -419,6 +423,7 @@ mod tests {
             rpc: rpc.clone(),
             stop_if_idle: true,
             interrupt_text: true,
+            stop_prompt: true,
             resume: false,
             listening: Default::default(),
             stopped_during_recovery: Default::default(),

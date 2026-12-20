@@ -195,8 +195,10 @@ fn check_work(
 ) -> Result<bool, String> {
     agents.recovery_pages(session, fold.seq(), pass, fold, &mut |fold, page| {
         for event in page {
-            if event.valid && event.dir == "mux" && event.kind == "turn_started" {
+            if fold.scope.observe(event) {
+                let scope = std::mem::take(&mut fold.scope);
                 fold.next_history_turn(event.seq.saturating_sub(1));
+                fold.scope = scope;
                 fold.probed_prompt = event
                     .msg
                     .get("promptId")
@@ -249,6 +251,17 @@ pub(crate) struct Replay<'a> {
     pub passive: bool,
     pub following: Option<u64>,
     pub admitted_at: Option<u64>,
+}
+
+impl Replay<'_> {
+    fn owns(&self, check: &TurnFold) -> bool {
+        self.admitted_at.is_none_or(|seq| {
+            check
+                .probed_prompt
+                .as_ref()
+                .is_some_and(|(at, _)| *at == seq)
+        })
+    }
 }
 
 pub(crate) struct Follow {
@@ -340,6 +353,7 @@ pub(crate) fn pending_admission(
     let earlier = events
         .admitted_at
         .map(|admitted_at| crate::state::EarlierWork {
+            prompt: prompt.to_owned(),
             admitted_at,
             delivered_through: delivered.unwrap_or(after),
             tools: events.earlier_tools,
@@ -379,7 +393,12 @@ pub(crate) fn adopt_with_reports(
 ) -> Result<Adoption, (String, Option<SessionStatus>)> {
     // The owner might have pressed Stop just before a restart. Deliver it
     // before reading the journal, even if the journal is still unavailable.
-    let unconfirmed = orphan.owner_stopped && agents.cancel_for_recovery(&orphan.session).is_err();
+    let unconfirmed = orphan.owner_stopped
+        && match replay_scope.prompt {
+            Some(prompt) => agents.stop_admitted(&orphan.session, prompt),
+            None => agents.cancel_for_recovery(&orphan.session),
+        }
+        .is_err();
     // A session can disappear at any RPC, including the final check
     // after a successful read. Publish the saved fallback exactly once.
     match recover(agents, chat, orphan, replay_scope, observed, revisions, log) {
@@ -565,7 +584,30 @@ fn recover(
     // of an empty tail, even if the last saved command has a preview.
     // Only a confirmed missing session can publish that fallback.
     let following = replay_scope.following;
-    let (revision, working) = fold_orphan(agents, chat, orphan, replay_scope, log)?;
+    let (revision, working, replaced) = fold_orphan(agents, chat, orphan, replay_scope, log)?;
+    if replaced {
+        // Another agent has already been admitted. Its text, permissions
+        // and session lifetime do not belong to the recovered prompt.
+        if !orphan.owner_stopped {
+            verify_saved_answer(agents, chat, &orphan.session, false, revisions, log)?;
+        }
+        publish_saved(chat, &orphan.session, Some(revision))?;
+        let moved = chat
+            .state(&crate::state::moved_key(&orphan.session))
+            .map_err(|e| e.to_string())?
+            .map(|s| s.parse::<u64>().map_err(|e| e.to_string()))
+            .transpose()?;
+        return Ok(Adoption::Done(
+            following
+                .into_iter()
+                .chain(moved)
+                .min()
+                .map(|after| Follow {
+                    after,
+                    ordinary: false,
+                }),
+        ));
+    }
     if working && was_running && !orphan.owner_stopped {
         return Ok(Adoption::Running);
     }
@@ -640,7 +682,7 @@ fn recover(
                 return Ok(Adoption::Running);
             }
             if was_running && check.ended().is_none() {
-                if replay_scope.passive {
+                if replay_scope.passive || !replay_scope.owns(&check) {
                     return Ok(Adoption::Running);
                 }
                 let interrupted = agents.interrupt_text(&orphan.session, revision);
@@ -662,6 +704,22 @@ fn recover(
         if was_running {
             if replay_scope.passive {
                 return Ok(Adoption::Running);
+            }
+            if replay_scope.admitted_at.is_some() {
+                let mut check = verified.take().unwrap_or_default();
+                if check.seq() == 0 {
+                    let active =
+                        check_work(agents, &orphan.session, &mut check, HistoryPass::Check);
+                    recheck()?;
+                    if active? {
+                        return Ok(Adoption::Running);
+                    }
+                }
+                if check.seq() != revision || !replay_scope.owns(&check) || check.ended().is_some()
+                {
+                    return Ok(Adoption::Running);
+                }
+                verified = Some(check);
             }
             let interrupted = agents.interrupt_text(&orphan.session, revision);
             recheck()?;
@@ -852,7 +910,7 @@ fn fold_orphan(
     orphan: &Orphan,
     replay_scope: Replay<'_>,
     log: &dyn Fn(&str),
-) -> Result<(u64, bool), String> {
+) -> Result<(u64, bool, bool), String> {
     let after = orphan
         .after
         .max(crate::state::folded(chat, &orphan.session));
@@ -866,6 +924,12 @@ fn fold_orphan(
         .chain(pending.moved)
         .chain(pending.background)
         .chain(replay_scope.following.filter(|v| *v <= after))
+        .chain(
+            replay_scope
+                .admitted_at
+                .filter(|v| *v <= after)
+                .map(|v| v.saturating_sub(1)),
+        )
         .min();
     let mut fold = TurnFold::after(replay.unwrap_or(after));
     if let Some(value) = chat
@@ -927,6 +991,12 @@ fn fold_orphan(
                 }
                 if Some(event.seq) == replay_scope.admitted_at {
                     between.finish(&mut entries);
+                }
+                if let Some(admitted) = replay_scope.admitted_at {
+                    fold.scope.observe(event);
+                    if fold.scope.root.is_some_and(|start| start > admitted) {
+                        break;
+                    }
                 }
                 if event.seq <= after {
                     if replay.is_some() {
@@ -994,5 +1064,8 @@ fn fold_orphan(
     if !entries.is_empty() || !cursors.is_empty() {
         append_folded(chat, &orphan.session, &entries, fold.seq(), cursors, log)?;
     }
-    Ok((fold.seq(), working))
+    let replaced = replay_scope
+        .admitted_at
+        .is_some_and(|at| fold.scope.root.is_some_and(|seq| seq > at));
+    Ok((fold.seq(), working, replaced))
 }

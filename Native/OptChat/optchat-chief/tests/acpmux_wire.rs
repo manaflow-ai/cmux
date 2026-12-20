@@ -302,6 +302,14 @@ fn serve_with_history(
                                 );
                             }
                         }
+                        "initialize" if unknown.contains(&"prompt-stop") => {
+                            send(reply(
+                                json!({"_meta":{"acpmux":{"features":["cancelRunningPrompt"]}}}),
+                            ));
+                        }
+                        "session/cancel" if unknown.contains(&"prompt-stop") => {
+                            send(reply(json!({"accepted":true})));
+                        }
                         "initialize" if unknown.contains(&"text-only") => {
                             send(reply(
                                 json!({"_meta":{"acpmux":{"features":["stopIfIdle","cancelTextAtRevision"]}}}),
@@ -3327,6 +3335,42 @@ fn an_adopted_session_on_an_older_daemon_must_not_receive_a_blind_purge() {
             .all(|r| r["method"] != "_acpmux/kill")
     );
     assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318");
+}
+
+#[test]
+fn an_adopted_stop_never_cancels_the_whole_session_for_a_reused_prompt() {
+    for (features, enabled) in [
+        (&["prompt-stop"][..], true),
+        (&["text-only"][..], false),
+        (&["guarded-close"][..], false),
+        (&[][..], false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("link.sock");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        serve_with(
+            UnixListener::bind(&socket).unwrap(),
+            calls.clone(),
+            false,
+            features,
+        );
+        let port = Acpmux::new(socket, None, Vec::new());
+        connect(&port);
+        assert_eq!(port.stop_admitted("adopted", "owner-31").is_ok(), enabled);
+        let calls = calls.lock().unwrap();
+        let cancels: Vec<_> = calls
+            .iter()
+            .filter(|c| c["method"] == "session/cancel")
+            .collect();
+        assert_eq!(cancels.len(), usize::from(enabled));
+        if let Some(req) = cancels.first() {
+            assert_eq!(
+                req["params"],
+                json!({"sessionId":"adopted","_meta":{"acpmux":{"ifRunningPromptId":"owner-31"}}})
+            );
+        }
+        assert!(!calls.iter().any(|c| c["method"] == "_acpmux/kill"));
+    }
 }
 
 #[test]

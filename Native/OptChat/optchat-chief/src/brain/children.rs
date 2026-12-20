@@ -631,9 +631,6 @@ impl Brain {
                 Ok(Some(s)) if pending || passive || (busy(s) && force) => {
                     let fold = prior.get_or_insert_with(Default::default);
                     crate::turn::busy_tool(&*self.agents, &orphan.session, fold).map(|working| {
-                        if pending {
-                            self.refuse_missed_asks(&orphan.session, fold.open_asks());
-                        }
                         let complete = fold.ended().is_some()
                             && fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
                                 queued
@@ -641,6 +638,22 @@ impl Brain {
                                     .is_some_and(|(key, after)| key == id && seq > after)
                                     || earlier == Some(*seq)
                             });
+                        let changed = fold.probed_prompt.as_ref().is_some_and(|(seq, id)| {
+                            earlier.is_some_and(|admitted| *seq > admitted)
+                                || queued
+                                    .as_ref()
+                                    .is_some_and(|(key, after)| seq > after && key != id)
+                        });
+                        if changed {
+                            // Neither the next agent’s permission nor its
+                            // running command should block our correction.
+                            // Admission and the bounded replay verify the
+                            // boundary again before releasing the orphan.
+                            return !force && !fold.scope.closed;
+                        }
+                        if pending {
+                            self.refuse_missed_asks(&orphan.session, fold.open_asks());
+                        }
                         pending || working || (passive && !complete)
                     })
                 }
@@ -751,7 +764,13 @@ impl Brain {
                                 .state
                                 .pending_reuse
                                 .get(&orphan.session)
-                                .map(|(id, _)| id.as_str()),
+                                .map(|(id, _)| id.as_str())
+                                .or_else(|| {
+                                    self.state
+                                        .earlier_work
+                                        .get(&orphan.session)
+                                        .map(|s| s.prompt.as_str())
+                                }),
                             following: existing,
                             admitted_at,
                         },
@@ -883,6 +902,11 @@ impl Brain {
                     let reading = e == crate::acpmux::READING;
                     if reading {
                         self.force_orphan_read |= force;
+                        // Reading a later journal page can span dispatches.
+                        // Resume the probe as well as the transcript fold.
+                        if let Some(previous) = prior {
+                            self.adopted_tools.insert(orphan.session.clone(), previous);
+                        }
                     } else {
                         (self.log)(&format!("orphan turn session {}: {e}", orphan.session));
                     }
