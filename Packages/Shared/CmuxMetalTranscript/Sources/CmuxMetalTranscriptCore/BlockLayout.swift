@@ -108,6 +108,13 @@ public final class LaidBlock: @unchecked Sendable {
         return max(line.range.location, min(index, line.range.location + line.range.length))
     }
 
+    /// Whether `point` is over a line's text (the I-beam shows there; the arrow over padding and card chrome).
+    public func isText(at point: CGPoint) -> Bool {
+        guard let line = lines.first(where: { point.y >= $0.top && point.y < $0.bottom }) else { return false }
+        let width = CTLineGetTypographicBounds(line.line, nil, nil, nil)
+        return point.x >= line.origin.x && point.x <= line.origin.x + width
+    }
+
     /// The link under `point`, if any.
     public func link(at point: CGPoint) -> String? {
         guard !linkRanges.isEmpty else { return nil }

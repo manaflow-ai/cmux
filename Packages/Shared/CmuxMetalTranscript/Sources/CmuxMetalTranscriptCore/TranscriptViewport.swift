@@ -171,55 +171,17 @@ public final class TranscriptViewport {
         return laid.link(at: hit.local)
     }
 
+    /// Whether `point` is over text (hover: a block not laid out yet counts as text, and is not laid out for it).
+    public func isText(at point: CGPoint) -> Bool {
+        guard let hit = hit(point) else { return false }
+        guard let laid = document.cachedBlock(hit.index) else { return true }
+        return laid.isText(at: hit.local)
+    }
+
     public func position(at point: CGPoint) -> TranscriptPosition? {
         guard let hit = hit(point) else { return nil }
         let laid = document.laidBlock(hit.index).block
         return TranscriptPosition(block: hit.index, index: laid.index(at: hit.local))
-    }
-}
-
-/// A place in the transcript: a block and a UTF-16 index into its display text.
-public struct TranscriptPosition: Comparable, Sendable {
-    public var block: Int
-    public var index: Int
-    public init(block: Int, index: Int) { self.block = block; self.index = index }
-    public static func < (a: Self, b: Self) -> Bool { a.block != b.block ? a.block < b.block : a.index < b.index }
-}
-
-/// A selection across blocks: what is highlighted, and what copy writes.
-public struct TranscriptSelection: Sendable {
-    public var anchor: TranscriptPosition
-    public var focus: TranscriptPosition
-    public init(anchor: TranscriptPosition, focus: TranscriptPosition) { self.anchor = anchor; self.focus = focus }
-
-    public var lower: TranscriptPosition { min(anchor, focus) }
-    public var upper: TranscriptPosition { max(anchor, focus) }
-    public var isEmpty: Bool { anchor == focus }
-
-    /// The UTF-16 range selected inside `block` (nil when the block is outside the selection).
-    public func range(in block: Int, length: Int) -> (Int, Int)? {
-        let lower = lower, upper = upper
-        guard block >= lower.block, block <= upper.block else { return nil }
-        let from = block == lower.block ? lower.index : 0
-        let to = block == upper.block ? upper.index : length
-        return from < to || block != upper.block ? (from, max(from, to)) : nil
-    }
-
-    /// The selected text: blocks joined by newlines (a blank line between items).
-    public func text(in document: TranscriptDocument) -> String {
-        let lower = lower, upper = upper
-        var out = ""
-        var previousItem: Int32?
-        for block in lower.block...upper.block {
-            let text = document.displayText(block) as NSString
-            let from = block == lower.block ? min(lower.index, text.length) : 0
-            let to = block == upper.block ? min(upper.index, text.length) : text.length
-            let item = document.blocks[block].item
-            if let previousItem { out += previousItem == item ? "\n" : "\n\n" }
-            previousItem = item
-            if to > from { out += text.substring(with: NSRange(location: from, length: to - from)) }
-        }
-        return out
     }
 }
 

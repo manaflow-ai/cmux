@@ -325,6 +325,11 @@ public final class TranscriptDocument {
 
     public func firstBlock(ofItem item: Int) -> Int { itemStarts[item] }
 
+    /// The blocks of item `item`.
+    public func itemRange(ofItem item: Int) -> Range<Int> {
+        itemStarts[item]..<(item + 1 < itemStarts.count ? itemStarts[item + 1] : blocks.count)
+    }
+
     /// A block's display text without keeping its layout (copy over blocks never shown).
     public func displayText(_ index: Int) -> String {
         if let laid = cache[index] { return laid.text }

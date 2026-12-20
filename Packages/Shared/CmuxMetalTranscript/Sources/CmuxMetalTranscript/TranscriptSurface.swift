@@ -60,6 +60,10 @@ public final class TranscriptSurface {
 
     public func appendText(_ text: [UInt8]) {
         document.appendText(text)
+        // The tail rescan can end with fewer blocks than a selection reached into.
+        if let current = selection, current.upper.block >= document.blockCount {
+            selection = current.clamped(blockCount: document.blockCount)
+        }
         viewport.contentChanged()
         needsDraw = true
     }
@@ -68,7 +72,12 @@ public final class TranscriptSurface {
         let anchor = viewport.anchorBlock
         let before = document.totalHeight
         let firstBlock = document.firstBlock(ofItem: index)
+        let oldBlocks = document.itemRange(ofItem: index)
         document.replaceItem(at: index, with: item)
+        // Keep a selection on its text: blocks after the edit move by the change in the item's block count.
+        if let current = selection {
+            selection = current.replacingBlocks(oldBlocks, with: document.itemRange(ofItem: index).count)
+        }
         if firstBlock < anchor { viewport.applyHeightChange(block: firstBlock, delta: document.totalHeight - before, anchor: anchor) }
         viewport.contentChanged()
         needsDraw = true
@@ -145,7 +154,7 @@ public final class TranscriptSurface {
         return selection.text(in: document)
     }
 
-    /// Selects the whole block under `point` (a long press on the phone, a triple click on the Mac).
+    /// Selects the whole block under `point` (a long press on the phone).
     public func selectBlock(at point: CGPoint) {
         guard let hit = viewport.hit(point) else { return }
         let laid = document.laidBlock(hit.index).block
@@ -153,18 +162,90 @@ public final class TranscriptSurface {
                                         focus: TranscriptPosition(block: hit.index, index: (laid.text as NSString).length))
     }
 
-    /// Selects the word under `point` (a double click).
+    /// Selects the word under `point` (a double click, a right click outside the selection).
     public func selectWord(at point: CGPoint) {
         guard let position = viewport.position(at: point) else { return }
-        let text = document.laidBlock(position.block).block.text as NSString
-        guard text.length > 0 else { return }
-        var range = NSRange(location: 0, length: 0)
-        let index = min(position.index, text.length - 1)
-        text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byWords) { _, wordRange, _, stop in
-            if NSLocationInRange(index, wordRange) { range = wordRange; stop.pointee = true }
+        let word = document.unit(at: position, .word)
+        selection = TranscriptSelection(anchor: word.lower, focus: word.upper)
+    }
+
+    /// The word under `point`, for Look Up.
+    public func word(at point: CGPoint) -> String? {
+        guard let position = viewport.position(at: point) else { return nil }
+        let word = document.unit(at: position, .word)
+        let text = TranscriptSelection(anchor: word.lower, focus: word.upper).text(in: document)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
+    public func selectAll() {
+        let count = document.blockCount
+        guard count > 0 else { return }
+        selection = TranscriptSelection(anchor: TranscriptPosition(block: 0, index: 0),
+                                        focus: TranscriptPosition(block: count - 1, index: .max))
+    }
+
+    // MARK: Press-and-drag selection
+
+    private var drag: TranscriptSelectionDrag?
+    private var followedBeforeDrag = false
+    private var autoscrolledDuringDrag = false
+
+    public var isSelecting: Bool { drag != nil }
+
+    /// A press at `point`: one click starts a caret (no highlight until the drag moves), two a word, three a
+    /// paragraph. `extending` (shift) grows the current selection from its anchor instead. While the press is
+    /// held the transcript stops following a streaming reply, so the text under the pointer stays put.
+    public func beginSelection(at point: CGPoint, granularity: TranscriptSelectionGranularity, extending: Bool) {
+        guard let position = viewport.position(at: point) else { return }
+        if extending, let current = selection {
+            drag = TranscriptSelectionDrag(extending: current, granularity)
+        } else {
+            drag = TranscriptSelectionDrag(at: position, granularity, in: document)
         }
-        if range.length == 0 { range = NSRange(location: index, length: 1) }
-        selection = TranscriptSelection(anchor: TranscriptPosition(block: position.block, index: range.location),
-                                        focus: TranscriptPosition(block: position.block, index: NSMaxRange(range)))
+        followedBeforeDrag = viewport.followsBottom
+        autoscrolledDuringDrag = false
+        viewport.followsBottom = false
+        if let drag {
+            let next = drag.selection(to: position, in: document)
+            selection = next.isEmpty ? nil : next
+        }
+    }
+
+    /// The pointer moved to `point` while pressed (a point past an edge selects to that edge's row).
+    public func extendSelection(to point: CGPoint) {
+        guard let drag else { return }
+        let clampedPoint = CGPoint(x: point.x, y: min(max(0, point.y), CGFloat(viewport.height) - 0.5))
+        guard let position = viewport.position(at: clampedPoint) else { return }
+        let next = drag.selection(to: position, in: document)
+        selection = next.isEmpty ? nil : next
+    }
+
+    /// The press ended. A reader who was following the bottom follows it again, unless the drag scrolled them
+    /// away from it.
+    public func endSelection() {
+        guard drag != nil else { return }
+        drag = nil
+        viewport.followsBottom = autoscrolledDuringDrag ? viewport.isAtBottom : followedBeforeDrag
+        if viewport.followsBottom { viewport.contentChanged() }
+        needsDraw = true
+    }
+
+    /// One frame of autoscroll while the pointer is held at `point` past the top or bottom edge: the further
+    /// past, the faster (up to about a screen a second), as a browser does. Returns whether it scrolled.
+    @discardableResult
+    public func autoscroll(pointer point: CGPoint, frameSeconds: Double) -> Bool {
+        guard drag != nil else { return false }
+        let height = viewport.height
+        let past = point.y < 0 ? Double(point.y) : point.y > CGFloat(height) ? Double(point.y) - height : 0
+        guard past != 0 else { return false }
+        let pointsPerSecond = min(height * 1.5, 120 + abs(past) * 18)
+        let before = viewport.offset
+        viewport.setOffset(before + (past < 0 ? -1 : 1) * pointsPerSecond * frameSeconds, byReader: false)
+        guard viewport.offset != before else { return false }
+        autoscrolledDuringDrag = true
+        lastScroll = CACurrentMediaTime()
+        extendSelection(to: point)
+        needsDraw = true
+        return true
     }
 }
