@@ -12,7 +12,10 @@ extension MacAgentPanePresenter {
     /// A turn's footer (Copy, Fork, Read aloud, More) is the pane's buttons, not the conversation: React's copy
     /// never takes it, and VoiceOver reads its buttons, not a row (the verifier on cfda91f: a copy across two
     /// replies fell back to page copy and dropped their links, and the row's label read out its control ids).
+    /// A row hidden in a closed fold draws nothing, so it is never read or copied either (the verifier's empty
+    /// "Agent: Tool call, , completed." item was one of these zero-height stubs).
     public func isChrome(_ item: TranscriptItem) -> Bool {
+        if MacAgentPaneMarks.isHidden(item) { return true }
         guard item.kind == .tool, MacAgentPaneMarks.plainTitle(item.title).hasPrefix(MacAgentPaneMarks.card) else { return false }
         return MacAgentPaneMarks.fields(item).first?.hasPrefix("footer") ?? false
     }
@@ -101,10 +104,13 @@ extension MacAgentPanePresenter {
     /// Fields: `action=icon` per button. 20 px compact buttons, centred 5 under the block's top (measured: 16 under an
     /// error card, 24 under a code card); a retry's model menu is a 12 px chevron beside it. At rest only the chat's
     /// last turn shows its row; an older turn's keeps its room (`footer-rest`; the pane shows it on hover).
+    /// A `pad` field: the row follows a reply's last paragraph, which keeps no room of its own below (a code card keeps
+    /// 19); React's row sits 24 under either (measured at 2x), and an older turn's next prompt 74 under it.
     private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool, bottom: CGFloat) -> LaidBlock {
+        let top = top + (buttons.first == "pad" ? 19 : 0)
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []
         var x = col.left - 2
-        for button in buttons {
+        for button in buttons where button != "pad" {
             let parts = button.split(separator: "=").map(String.init)
             guard parts.count == 2 else { continue }
             let narrow = parts[0] == "retry-model"

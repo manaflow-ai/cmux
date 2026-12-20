@@ -15,7 +15,7 @@ enum MacAgentPaneSyntax {
         -> [(Range<Int>, Role)] {
         guard language != .plain else { return [] }
         let keywords = Self.keywords(language), constants = Self.constants(language)
-        let operators = Self.operators, rustPrimitives = Self.rustPrimitives
+        let operators = Self.operators, rustPrimitives = Self.rustPrimitives, pythonBuiltins = Self.pythonBuiltins
         var out: [(Range<Int>, Role)] = []
         var i = range.lowerBound
         let end = range.upperBound
@@ -59,7 +59,10 @@ enum MacAgentPaneSyntax {
                 } else if keywords.contains(word) {
                     out.append((i..<j, .keyword))
                     declares = Self.declares(word)
-                } else if next < end, bytes[next] == ascii("(") || (language == .rust && bytes[next] == ascii("!")) {
+                } else if next < end, bytes[next] == ascii("(") || (language == .rust && bytes[next] == ascii("!")),
+                          language != .python || (pythonBuiltins.contains(word) && (i == range.lowerBound || bytes[i - 1] != ascii("."))) {
+                    // Python's grammar scopes a call `meta.function-call.generic` (no colour); only a builtin called
+                    // bare is `support.function.builtin` (the verifier on cfda91f4: `measure`, `push`, `len`, `new`).
                     out.append((i..<j, .function))
                 } else if language == .rust, rustPrimitives.contains(word) {
                     out.append((i..<j, .type))
@@ -138,6 +141,13 @@ enum MacAgentPaneSyntax {
     private static var rustPrimitives: Set<String> { [
         "bool", "char", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "str", "u8", "u16", "u32", "u64",
         "u128", "usize",
+    ] }
+
+    private static var pythonBuiltins: Set<String> { [
+        "abs", "all", "any", "bool", "bytes", "callable", "chr", "dict", "dir", "enumerate", "filter", "float", "format",
+        "getattr", "hasattr", "hash", "int", "isinstance", "issubclass", "iter", "len", "list", "map", "max", "min",
+        "next", "open", "ord", "print", "range", "repr", "reversed", "round", "set", "setattr", "sorted", "str", "sum",
+        "super", "tuple", "type", "zip",
     ] }
 
     private static var operators: Set<UInt8> { Set("=+-*/%&|^!<>?~".utf8) }
