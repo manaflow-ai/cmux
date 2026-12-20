@@ -2,7 +2,7 @@ import { useContext } from "react";
 import { experimentArm, isArm } from "../../experiments/experiment";
 import { useExperimentSwitch } from "../../experiments/switches";
 import { composerV2Look, type ComposerV2Look } from "./composerV2.experiment";
-import { type ComposerLook, useComposerLook } from "./composerLook";
+import { type ComposerLook, isPickedLook, useComposerLook } from "./composerLook";
 import { OnNewTab } from "./newTabComposer";
 
 /// The composer refresh's look, read once per page: arms are installed before the page loads
@@ -22,13 +22,13 @@ function resolveLook(): { arm: ComposerV2Look; armed: boolean } {
 /// The composer refresh's arm while it is on (Settings > Advanced > Experiments > Composer Refresh, `experiments.composerV2`, or a
 /// gallery stage that arms composer-v2-look), else undefined. ComposerBox.tsx writes it as
 /// `data-composer-v2` on `.acpmux-composer-box`; composerV2.css draws each look.
-/// Studio's look (Settings' `agentPane.composerLook` "studio", composerLook.ts) is the person's own
-/// pick, so it stands over the refresh: the refresh draws nothing while it is the look.
+/// Studio's and the Claude Code app's looks (Settings' `agentPane.composerLook`, composerLook.ts) are the person's own
+/// picks, so they stand over the refresh: the refresh draws nothing while one is the look.
 export function useComposerV2(): ComposerV2Look | undefined {
   const on = useExperimentSwitch("composerV2");
-  const studio = useComposerLook() === "studio";
+  const picked = isPickedLook(useComposerLook());
   const look = resolveLook();
-  return (on || look.armed) && !studio ? look.arm : undefined;
+  return (on || look.armed) && !picked ? look.arm : undefined;
 }
 
 /// The composer's look with the refresh on: Codex's in-box row, which holds the chip row and the
