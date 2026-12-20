@@ -12,9 +12,9 @@
 //! value, keeps one, or sends anything anywhere: the fingerprint is a hash
 //! per host.
 //!
-//! - [`fingerprint`]: a database's per-host hashes (access times excluded; SQLite reading requires `full`);
+//! - [`mod@fingerprint`]: a database's per-host hashes (access times excluded; SQLite reading requires `full`);
 //! - `newer` (`full`): the cookies the cmux profile holds newer than a source's (never overwritten);
-//! - [`diff`]: the domains that differ between two fingerprints;
+//! - [`mod@diff`]: the domains that differ between two fingerprints;
 //! - [`baseline`]: the last imported fingerprint, saved per source;
 //! - [`schedule`]: the debounce and minimum interval, on an injected clock;
 //! - `engine` (`full`): what a scan reports, and the watching thread (`watch`:
