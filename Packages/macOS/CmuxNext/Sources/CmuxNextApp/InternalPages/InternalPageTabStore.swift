@@ -230,11 +230,9 @@ final class InternalPageTabStore {
     func openStoreTab(_ page: InternalPageID, in pane: PaneController, window: WindowController,
                       focus: Bool, key given: String? = nil,
                       created onCreated: (@MainActor (SurfaceID) -> Void)? = nil,
-                      failed onFailed: (@MainActor ((any Error)?) -> Void)? = nil,
-                      requiresSurface: Bool = false, splitRight: Bool = false) -> InternalPageView? {
+                      failed onFailed: (@MainActor ((any Error)?) -> Void)? = nil, requiresSurface: Bool = false, splitRight: Bool = false) -> InternalPageView? {
         openStoreTab(page, in: pane.pane, of: pane.daemon, services: pane.services, controller: pane, window: window,
-                     focus: focus, key: given, created: onCreated, failed: onFailed,
-                     requiresSurface: requiresSurface, splitRight: splitRight)
+                     focus: focus, key: given, created: onCreated, failed: onFailed, requiresSurface: requiresSurface, splitRight: splitRight)
     }
 
     /// ``openStoreTab(_:in:window:focus:key:created:)`` in model pane `model` of `daemon`. With no
@@ -244,15 +242,12 @@ final class InternalPageTabStore {
     func openStoreTab(_ page: InternalPageID, in model: PaneModel, of daemon: DaemonService, services: AppServices,
                       controller pane: PaneController?, window: WindowController, focus: Bool, key given: String? = nil,
                       created onCreated: (@MainActor (SurfaceID) -> Void)? = nil,
-                      failed onFailed: (@MainActor ((any Error)?) -> Void)? = nil,
-                      requiresSurface: Bool = false, splitRight: Bool = false) -> InternalPageView? {
+                      failed onFailed: (@MainActor ((any Error)?) -> Void)? = nil, requiresSurface: Bool = false, splitRight: Bool = false) -> InternalPageView? {
         let store = daemon.store
         let homePlacement = HomeDockOpens.opensBeside(model, services: services)
         // Home's dock alone (taking tabs or not), no caller's placement: made in its new column right of it in one commit, shown in this turn (as a link, #33548).
-        let explicitSplit = splitRight && onCreated == nil && pane != nil
-            && [DaemonCapability.conversationTabSplit, .splitClientKeys].allSatisfy { daemon.supports($0.rawValue) }
-        let splits = explicitSplit || (onCreated == nil && pane != nil && ActionRunScope.viewChangeAllowed() && store.isLonePinnedDock(model.handle)
-            && [DaemonCapability.conversationTabSplit, .pinnedDockAlone, .splitClientKeys].allSatisfy { daemon.supports($0.rawValue) })
+        let explicitSplit = splitRight && onCreated == nil && pane != nil && [DaemonCapability.conversationTabSplit, .splitClientKeys].allSatisfy { daemon.supports($0.rawValue) }
+        let splits = explicitSplit || (onCreated == nil && pane != nil && ActionRunScope.viewChangeAllowed() && store.isLonePinnedDock(model.handle) && [DaemonCapability.conversationTabSplit, .pinnedDockAlone, .splitClientKeys].allSatisfy { daemon.supports($0.rawValue) })
         // A foreground page in Home is selected by its destination placement, never while its
         // provisional tab still belongs to the dock: that would release OutboundTab too early.
         let selectHere = focus && !homePlacement
