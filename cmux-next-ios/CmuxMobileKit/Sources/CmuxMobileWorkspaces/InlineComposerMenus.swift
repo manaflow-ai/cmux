@@ -280,57 +280,58 @@ struct InlineComposerPlaceMenus: View, Equatable {
     }
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                if !model.macs.isEmpty, let mac = model.mac {
-                    Menu {
-                        #if DEBUG
-                        let _ = MenuBuildProbe.built("\(probe).mac")
-                        #endif
-                        Picker("Mac", selection: Binding(get: { mac.id }, set: { actions.chooseMac($0) })) {
-                            ForEach(model.macs, id: \.id) { option in // visible-only: a menu's rows (the team's Macs), drawn by the system menu
-                                Text(option.name).tag(option.id)
-                            }
+        #if DEBUG
+        let _ = MenuBuildProbe.built("\(probe).place")
+        #endif
+        // A plain row, not a horizontal scroll view: chips truncate their names instead.
+        HStack(spacing: 8) {
+            if !model.macs.isEmpty, let mac = model.mac {
+                Menu {
+                    #if DEBUG
+                    let _ = MenuBuildProbe.built("\(probe).mac")
+                    #endif
+                    Picker("Mac", selection: Binding(get: { mac.id }, set: { actions.chooseMac($0) })) {
+                        ForEach(model.macs, id: \.id) { option in // visible-only: a menu's rows (the team's Macs), drawn by the system menu
+                            Text(option.name).tag(option.id)
                         }
-                    } label: {
-                        InlineComposerChip(title: mac.name, systemImage: "laptopcomputer")
                     }
-                    .accessibilityLabel("Mac, \(mac.name)")
-                    .accessibilityIdentifier("workspaces.inlineComposer.mac")
+                } label: {
+                    InlineComposerChip(title: mac.name, systemImage: "laptopcomputer")
                 }
-                if model.mac != nil {
-                    let name = model.folder.map(WorkspaceComposeButton.folderName)
-                    // The Mac's recent folders, and Browse Folders… for any other one: its Use This
-                    // Folder button hands the folder back here (`MacFolderPrompts.choose`).
-                    Menu {
-                        #if DEBUG
-                        let _ = MenuBuildProbe.built("\(probe).folder")
-                        #endif
-                        if !model.folders.isEmpty {
-                            Picker("Folder", selection: Binding(get: { model.folder ?? "" }, set: { actions.chooseFolder($0) })) {
-                                ForEach(model.folders, id: \.self) { path in // visible-only: a menu's rows (the Mac's recent folders), drawn by the system menu
-                                    Text(WorkspaceComposeButton.folderName(path)).tag(path)
-                                }
-                            }
-                        }
-                        if model.browses {
-                            Divider()
-                            Button("Browse Folders…", systemImage: "folder.badge.plus") { actions.browse() }
-                                .accessibilityIdentifier("workspaces.inlineComposer.browseFolders")
-                        }
-                    } label: {
-                        InlineComposerChip(title: name ?? "Choose a folder", systemImage: "folder")
-                    }
-                    .menuOrder(.fixed)
-                    .disabled(model.folders.isEmpty && !model.browses)
-                    .accessibilityLabel("Folder, \(name ?? "none")")
-                    .accessibilityIdentifier("workspaces.inlineComposer.folder")
-                }
+                .accessibilityLabel("Mac, \(mac.name)")
+                .accessibilityIdentifier("workspaces.inlineComposer.mac")
             }
-            .padding(.horizontal, 4)
+            if model.mac != nil {
+                let name = model.folder.map(WorkspaceComposeButton.folderName)
+                // The Mac's recent folders, and Browse Folders… for any other one: its Use This
+                // Folder button hands the folder back here (`MacFolderPrompts.choose`).
+                Menu {
+                    #if DEBUG
+                    let _ = MenuBuildProbe.built("\(probe).folder")
+                    #endif
+                    if !model.folders.isEmpty {
+                        Picker("Folder", selection: Binding(get: { model.folder ?? "" }, set: { actions.chooseFolder($0) })) {
+                            ForEach(model.folders, id: \.self) { path in // visible-only: a menu's rows (the Mac's recent folders), drawn by the system menu
+                                Text(WorkspaceComposeButton.folderName(path)).tag(path)
+                            }
+                        }
+                    }
+                    if model.browses {
+                        Divider()
+                        Button("Browse Folders…", systemImage: "folder.badge.plus") { actions.browse() }
+                            .accessibilityIdentifier("workspaces.inlineComposer.browseFolders")
+                    }
+                } label: {
+                    InlineComposerChip(title: name ?? "Choose a folder", systemImage: "folder")
+                }
+                .menuOrder(.fixed)
+                .disabled(model.folders.isEmpty && !model.browses)
+                .accessibilityLabel("Folder, \(name ?? "none")")
+                .accessibilityIdentifier("workspaces.inlineComposer.folder")
+            }
         }
-        .scrollIndicators(.hidden)
-        .scrollClipDisabled()
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

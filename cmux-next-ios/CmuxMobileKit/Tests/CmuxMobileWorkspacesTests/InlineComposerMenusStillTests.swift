@@ -45,6 +45,7 @@ import UIKit
         let (store, creator, window) = try openComposer()
         defer { window.isHidden = true }
         let before = counts(creator)
+        let placeBefore = MenuBuildProbe.count("\(InlineTaskComposer.probe(creator)).place")
         for (name, count) in before {
             try #require(count > 0, "the open composer never built its \(name) menu")
         }
@@ -61,9 +62,11 @@ import UIKit
         settle()
         #expect(creator.taskFolder(for: creator.taskDraft, on: mac) == folder,
                 "the task's folder moved with the Mac's activity while the composer was open")
+        // The Mac and folder row's own runs, to tell a rebuilt row from a menu rebuilt under it.
+        let place = MenuBuildProbe.count("\(InlineTaskComposer.probe(creator)).place") - placeBefore
         for (name, count) in counts(creator) {
             #expect(count == before[name],
-                    "\(name) was built \(count - before[name, default: 0]) more times over 20 letters typed and 20 publishes of agents at work")
+                    "\(name) was built \(count - before[name, default: 0]) more times over 20 letters typed and 20 publishes of agents at work (the Mac and folder row ran \(place) more times)")
         }
     }
 
