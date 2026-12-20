@@ -153,6 +153,7 @@ printf 'compiled bytes' > "$1/product"
         if root is None:
             self.helper = self._exec_helper
         return source, spec
+
     def run_execution(self, mode='producer', **environment):
         source, spec = self.execution_fixture(**environment)
         return self.run_hook(source=source, EXECUTION_MODE=mode, AMBIENT_ONLY='must not reach producer',

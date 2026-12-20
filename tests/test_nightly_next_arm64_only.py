@@ -10,12 +10,12 @@ can publish the thin pair by default and include universal on request.
 import concurrent.futures
 import json
 import os
-import shutil
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
-import sys
 from pathlib import Path
 
 from test_ci_nightly_push_throttle import NEXT_ENV, run_decide
@@ -271,8 +271,14 @@ def _run_compile_commands_in(root: Path, outputs):
             script = textwrap.dedent(body_step.split("        run: |\n", 1)[1])
         else:
             script = body_step.split("        run: ", 1)[1].strip()
-        env = {**os.environ, **build_env(body.split("    steps:", 1)[0], outputs),
+        home = root / "home"
+        home.mkdir(exist_ok=True)
+        base_env = {k: v for k, v in os.environ.items()
+                    if k not in ("RUNNER_NAME", "RUNNER_TRACKING_ID", "GITHUB_JOB")}
+        env = {**base_env, **build_env(body.split("    steps:", 1)[0], outputs),
                **build_env(body_step, outputs),
+               "HOME": str(home), "TMPDIR": str(root),
+               "CMUX_XCODEBUILD_STALL_DIR": str(root / "xcodebuild-stall"),
                "PATH": str(root / "bin") + ":/usr/bin:/bin",
                "CAPTURE": str(capture), "RUNNER_TEMP": str(root),
                "GITHUB_ENV": str(root / "github-env"), "GITHUB_STEP_SUMMARY": str(root / "summary"),
@@ -280,7 +286,7 @@ def _run_compile_commands_in(root: Path, outputs):
                "DECIDE_COLD_CACHE_DISABLE": "",  # needs.decide.outputs.cold_cache: not a cold measurement run
                "IMPORT_VARIANT": "full", "SWIFT_IMPORT_FLAGS": "", "EMPTY_BROWSER_SOURCES": "false"}
         done = subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, timeout=60)
         if done.returncode:
             # Name the step and show what it printed: a bare CalledProcessError hides which line of the workflow drifted.
             raise SystemExit(f"{owner} / {name}: exit {done.returncode}\n--- stdout\n{done.stdout[-4000:]}\n--- stderr\n{done.stderr[-4000:]}")
@@ -289,7 +295,7 @@ def _run_compile_commands_in(root: Path, outputs):
             subprocess.run(["/usr/bin/python3", "scripts/ci/background_build.py", "join", "--state",
                             str(root / "nightly-helper-builds"),
                             name],
-                           cwd=root, env=env, capture_output=True, text=True, check=True)
+                           cwd=root, env=env, capture_output=True, text=True, check=True, timeout=60)
     return {path.name: path.read_text() for path in capture.iterdir()}
 
 
