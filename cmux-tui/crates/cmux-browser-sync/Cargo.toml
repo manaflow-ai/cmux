@@ -34,3 +34,7 @@ zeroize = { workspace = true, optional = true }
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 rustls.workspace = true
 tokio.workspace = true
+
+[[test]]
+name = "tabs_envelope"
+required-features = ["e2e"]
