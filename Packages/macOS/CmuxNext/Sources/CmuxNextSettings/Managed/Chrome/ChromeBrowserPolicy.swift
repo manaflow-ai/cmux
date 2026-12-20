@@ -2,7 +2,8 @@ import Foundation
 
 /// The Chrome policy enum values that cmux must apply to app-owned browser
 /// surfaces as well as Chromium's native UI.
-public enum ChromeBrowserPolicy {
+public struct ChromeBrowserPolicy {
+    public init() {}
     public static func developerToolsDisabled(_ policy: [String: JSONValue]) -> Bool {
         // DeveloperToolsAvailability = 1 means disallowed. Unknown values are
         // ignored, matching Chrome's policy validation.
