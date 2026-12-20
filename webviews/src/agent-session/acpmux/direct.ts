@@ -15280,6 +15280,64 @@ export class AcpmuxDirectClient {
   async setChatRoute(sessionId: string, routeId: string | null): Promise<unknown> {
     return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
   }
+  /// Hands a started chat off to another account in one step via `acp.session.fork` (`routeId` /
+  /// `switchAccount: true`), carrying the transcript over and opening the forked chat in this pane.
+  async forkToAccount(sessionId: string, routeId: string | null): Promise<string> {
+    // l10n-allow: composer's promise only; never shown.
+    if (!sessionId) throw new Error("chat cannot fork");
+    // l10n-allow: as above.
+    if (this.forking) throw new Error("a fork is already running");
+    this.forking = true;
+    this.forkCancelled = false;
+    const generation = this.selectionGeneration;
+    const cancelToken = crypto.randomUUID();
+    this.forkPendingSince = Date.now();
+    this.forkPendingSwitch = true;
+    this.forkPendingFrom = sessionId;
+    this.forkCancelToken = cancelToken;
+    this.emit();
+    try {
+      const result = await this.request(FORK_OP, {
+        sessionId,
+        live: true,
+        switchAccount: true,
+        ...(routeId ? { routeId } : {}),
+        ...this.forkRequestId(),
+        cancelToken,
+      });
+      if (this.forkCancelled) {
+        if (result?.sessionId) this.takeBackFork(String(result.sessionId));
+        // l10n-allow: composer's promise only; never shown.
+        throw new Error("fork cancelled");
+      }
+      const forked = typeof result?.sessionId === "string" ? result.sessionId : "";
+      // l10n-allow: as above.
+      if (!forked) throw new Error("the fork made no chat");
+      if (generation !== this.selectionGeneration) {
+        this.takeBackFork(forked);
+        // l10n-allow: as above.
+        throw new Error("another chat was opened");
+      }
+      this.handOverForkTail(sessionId, result, true);
+      this.forking = false;
+      this.forkPendingFrom = undefined;
+      this.forkCancelToken = undefined;
+      await this.select(forked);
+      // l10n-allow: as above.
+      if (this.selectedSessionId !== forked) throw new Error("the fork did not open");
+      return forked;
+    } finally {
+      this.forking = false;
+      this.forkCancelled = false;
+      this.forkPendingSwitch = false;
+      this.forkPendingFrom = undefined;
+      this.forkCancelToken = undefined;
+      if (this.forkPendingSince !== undefined) {
+        this.forkPendingSince = undefined;
+        this.emit();
+      }
+    }
+  }
   /// Makes `routeId` the route every new chat of `family` starts on (`_acpmux/route/default.set`
   /// `family:<family>`, the binding Settings > Accounts shows as the family's default), or clears
   /// the family binding when `routeId` is null.

@@ -2395,7 +2395,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const setChatRoute = useCallback(async (sessionId: string, routeId: string | null) => {
     const client = directClient.current;
     if (!client) throw new Error("acpmux.notConnected");
-    await client.setChatRoute(sessionId, routeId);
+    try {
+      await client.setChatRoute(sessionId, routeId);
+    } catch (error) {
+      const data = (error as { data?: { reason?: unknown } } | null | undefined)?.data;
+      const reason = typeof data?.reason === "string" ? data.reason : undefined;
+      const message = error instanceof Error ? error.message : String(error ?? "");
+      if (reason !== "route.account_home_mismatch" && !message.includes("belongs to another account")) {
+        throw error;
+      }
+      await client.forkToAccount(sessionId, routeId);
+    }
   }, []);
   const { routeChanging, routeAuthPending, settleRoute, switchRoute } = useRouteAuthSwitch(
     setChatRoute,

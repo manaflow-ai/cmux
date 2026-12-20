@@ -108,7 +108,57 @@ fn builtin_routes() -> Vec<Route> {
         },
         path: PathBuf::new(),
     };
-    vec![codex_login]
+    let claude_login = Route {
+        id: CLAUDE_LOGIN_ROUTE_ID.into(),
+        file: RouteFile {
+            credential_instance: None,
+            name: Some("Claude Code login".into()),
+            kind: RouteKind::DirectSubscription,
+            families: vec!["claude".into()],
+            anthropic_base_url: None,
+            openai_base_url: None,
+            auth: None,
+            secret: None,
+            claude_token_expires_at: None,
+            cloud_enabled: None,
+            headers: BTreeMap::new(),
+            health_url: None,
+            fallback: vec![],
+            auto_fallback: false,
+            notes: Some("built in: the Claude Code CLI's own signed-in login".into()),
+            account_home: None,
+            shadow_of: None,
+            disabled: false,
+            provider: None,
+        },
+        path: PathBuf::new(),
+    };
+    let antigravity_login = Route {
+        id: ANTIGRAVITY_LOGIN_ROUTE_ID.into(),
+        file: RouteFile {
+            credential_instance: None,
+            name: Some("Antigravity".into()),
+            kind: RouteKind::DirectSubscription,
+            families: vec!["antigravity".into()],
+            anthropic_base_url: None,
+            openai_base_url: None,
+            auth: None,
+            secret: None,
+            claude_token_expires_at: None,
+            cloud_enabled: None,
+            headers: BTreeMap::new(),
+            health_url: None,
+            fallback: vec![],
+            auto_fallback: false,
+            notes: Some("built in: the Antigravity CLI's own signed-in login".into()),
+            account_home: None,
+            shadow_of: None,
+            disabled: false,
+            provider: None,
+        },
+        path: PathBuf::new(),
+    };
+    vec![codex_login, claude_login, antigravity_login]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -426,6 +476,7 @@ pub(crate) fn is_anthropic_family(family: &str) -> bool {
 #[derive(Debug, PartialEq)]
 pub enum RouteError {
     BadParams(String),
+    AccountHomeMismatch(String),
     Exists(String),
     NotFound(String),
     SecretInline(String),
@@ -438,6 +489,7 @@ impl RouteError {
     pub fn message(&self) -> &str {
         match self {
             Self::BadParams(m)
+            | Self::AccountHomeMismatch(m)
             | Self::Exists(m)
             | Self::NotFound(m)
             | Self::SecretInline(m)
@@ -458,6 +510,7 @@ impl RouteError {
             Self::Unavailable(_) => Some("route.unavailable"),
             Self::ChatgptAppServerRequired => Some("chatgpt.app_server_required"),
             Self::BadParams(_) => Some("route.invalid"),
+            Self::AccountHomeMismatch(_) => Some("route.account_home_mismatch"),
             Self::Failed(_) => None,
         }
     }

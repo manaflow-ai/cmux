@@ -388,10 +388,62 @@ async fn a_chat_on_a_second_claude_account_keeps_that_account() {
         .err("_acpmux/chat/route.set", json!({"sessionId": before, "routeId": "claude-work"}))
         .await;
     assert!(refused["message"].as_str().unwrap_or("").contains("another account"), "{refused}");
+    assert_eq!(refused["data"]["reason"], "route.account_home_mismatch", "{refused}");
     assert_eq!(
         local.env_of(&chat, "CLAUDE_CONFIG_DIR").await,
         format!("CLAUDE_CONFIG_DIR={}", work.display())
     );
+
+    // Add a second isolated account home and make it the family default.
+    let alt = root.join("claude-alt");
+    local
+        .ok(
+            "_acpmux/route/add",
+            json!({
+                "id": "claude-alt",
+                "kind": "direct-subscription",
+                "families": ["claude"],
+                "accountHome": alt,
+            }),
+        )
+        .await;
+    local
+        .ok("_acpmux/route/default.set", json!({"scope": "family:claude", "routeId": "claude-alt"}))
+        .await;
+
+    // route/list for `fork` (pinned to `work`, no explicit chat binding) must still report `claude-work`, not the new family default `claude-alt`.
+    let listed = local.ok("_acpmux/route/list", json!({"sessionId": fork})).await;
+    assert_eq!(listed["active"]["routeId"], "claude-work", "{listed}");
+    // route/list for `before` (started in the built-in CLI login) must report active: null, not `claude-alt`.
+    let listed_before = local.ok("_acpmux/route/list", json!({"sessionId": before})).await;
+    assert!(listed_before["active"].is_null(), "{listed_before}");
+
+    // Single-step baton handoff via live fork moves `chat` onto `claude-alt` in one step.
+    let handed_off = local
+        .ok("acp.session.fork", json!({"sessionId": chat, "live": true, "routeId": "claude-alt"}))
+        .await;
+    let handed_id = handed_off["sessionId"].as_str().unwrap().to_owned();
+    // First turn carries the rehydrated parent transcript; next turn verifies the live account env.
+    let first_reply = local.env_of(&handed_id, "CLAUDE_CONFIG_DIR").await;
+    assert!(first_reply.contains("</restored_transcript>"), "{first_reply}");
+    assert_eq!(
+        local.env_of(&handed_id, "CLAUDE_CONFIG_DIR").await,
+        format!("CLAUDE_CONFIG_DIR={}", alt.display())
+    );
+    let listed_handed = local.ok("_acpmux/route/list", json!({"sessionId": handed_id})).await;
+    assert_eq!(listed_handed["active"]["routeId"], "claude-alt", "{listed_handed}");
+
+    // Single-step baton handoff back to the built-in CLI login (`switchAccount: true` with no routeId).
+    let back = local
+        .ok(
+            "acp.session.fork",
+            json!({"sessionId": handed_id, "live": true, "switchAccount": true}),
+        )
+        .await;
+    let back_id = back["sessionId"].as_str().unwrap().to_owned();
+    let back_first = local.env_of(&back_id, "CLAUDE_CONFIG_DIR").await;
+    assert!(back_first.contains("</restored_transcript>"), "{back_first}");
+    assert_eq!(local.env_of(&back_id, "CLAUDE_CONFIG_DIR").await, "CLAUDE_CONFIG_DIR=");
 
     let _ = std::fs::remove_dir_all(&root);
 }

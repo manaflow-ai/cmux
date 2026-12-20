@@ -54,6 +54,10 @@ pub struct Retarget {
     /// The model the fork runs, on that harness or the chat's own (`fork_model.rs`): as the
     /// harness lists it, `HARNESS/MODEL` as `-m` spells it too, else the fork is refused.
     pub model: Option<String>,
+    /// An explicit target account route for a baton-handoff fork (`Some(Some(route_id))` for a
+    /// named route, `Some(None)` for the family's built-in CLI login). Starts fresh on that
+    /// account and rehydrates the parent transcript, clearing the parent's `chat_store`.
+    pub route: Option<Option<String>>,
     /// A remote device (the Web, or a peer forwarding for it) asked: the new harness starts as a
     /// chat that device starts would (`session/new`), remote-origin and in a reviewed asking
     /// mode the server settles (`remote_guard.rs` `settle_web_session_mode`), never in this
@@ -380,10 +384,12 @@ impl Hub {
             start.model.take().map(|model| Retarget {
                 harness: String::new(),
                 model: Some(model),
+                route: None,
                 remote: parent_meta.remote_origin,
                 person: false,
             })
         });
+        let account_route = retarget.as_ref().and_then(|r| r.route.clone());
         // Onto another harness: its agent starts from the chat's transcript (`Made::Fresh`).
         let (target, own_model) = match retarget {
             Some(r) if before.is_none() && !empty && through.is_none() => {
@@ -396,6 +402,70 @@ impl Hub {
             }
             None => (None, None),
         };
+        // Validate an explicit baton-handoff account route upfront before creating anything.
+        let resolved_handoff_route: Option<(std::path::PathBuf, Option<String>)> =
+            if let Some(route_choice) = account_route.clone() {
+                let (dir, state, target_family, target_profile) = {
+                    let cfg = self.config.read().await;
+                    let (dir, state) = crate::routes::places(&cfg);
+                    let (harness_name, profile) = match &target {
+                        Some(t) => (t.agent.clone(), Some(t.profile.clone())),
+                        None => (
+                            parent_meta.harness.clone(),
+                            super::resolve::session_profile(
+                                &cfg,
+                                &parent_meta.harness,
+                                &cwd,
+                                parent_meta.remote_origin,
+                            )
+                            .ok(),
+                        ),
+                    };
+                    let family = profile
+                        .as_ref()
+                        .map(|p| crate::config::derive_family(&harness_name, p))
+                        .unwrap_or_else(|| {
+                            parent_meta.family.clone().unwrap_or_else(|| harness_name.clone())
+                        });
+                    (dir, state, family, profile)
+                };
+                let effective_id = match route_choice {
+                    Some(id) => Some(id),
+                    None => match target_family.as_str() {
+                        "codex" => Some(crate::routes::CODEX_LOGIN_ROUTE_ID.to_owned()),
+                        "claude" => Some(crate::routes::CLAUDE_LOGIN_ROUTE_ID.to_owned()),
+                        "antigravity" => Some(crate::routes::ANTIGRAVITY_LOGIN_ROUTE_ID.to_owned()),
+                        _ => None,
+                    },
+                };
+                if let Some(ref id) = effective_id {
+                    let found = crate::routes::find(dir.as_deref(), id)
+                        .map_err(|e| super::route_error(&e))?;
+                    if found.file.disabled {
+                        return Err(super::route_error(&crate::routes::RouteError::BadParams(
+                            format!(
+                                "{} is turned off: turn it on before switching to it",
+                                found.id
+                            ),
+                        )));
+                    }
+                    found
+                        .check_local_harness(target_profile.as_ref())
+                        .map_err(|e| super::route_error(&e))?;
+                    let state2 = state.clone();
+                    let fam2 = target_family.clone();
+                    tokio::task::spawn_blocking(move || {
+                        crate::routes::env_for(&found, &fam2, &state2)
+                    })
+                    .await
+                    .map_err(|e| RpcError::internal(e.to_string()))?
+                    .map_err(|e| super::route_error(&e))?;
+                }
+                Some((state, effective_id))
+            } else {
+                None
+            };
+        let account_handoff = resolved_handoff_route.is_some();
         // These forks do not carry the source's model connection. Refuse before copying
         // history that the new agent would otherwise replay on the machine's default.
         if !empty
@@ -508,6 +578,7 @@ impl Hub {
         if !empty
             && !subagent
             && target.is_none()
+            && !account_handoff
             && is_claude
             && cut.is_none()
             && parent_meta.turn_count == 0
@@ -639,8 +710,8 @@ impl Hub {
             };
             sub_copy = Some(copy);
             made
-        } else if target.is_some() {
-            // No agent resumes another harness's conversation: the new one reads the chat's.
+        } else if target.is_some() || account_handoff {
+            // Another harness or account home: start fresh on the target and rehydrate the transcript.
             rules_at_copy = Some(session.read_meta(rules_of));
             Made::Fresh
         } else if let Some(through) = cut {
@@ -1228,6 +1299,12 @@ impl Hub {
             meta.preset_mode_approval = None;
             meta.harness_cost_usd = None;
         }
+        // A baton handoff onto another account starts in the target account's home, never the parent's.
+        if account_handoff {
+            meta.chat_store = None;
+            meta.usage_limits = None;
+            meta.harness_cost_usd = None;
+        }
         // A model change on the chat's own harness that takes its model at spawn: its first start.
         if let Some(own) = own_model.as_ref().filter(|o| o.spawn) {
             meta.model_request = Some(own.model.clone());
@@ -1249,6 +1326,11 @@ impl Hub {
                 })
             });
         meta.owner_credential = carried.is_some();
+        if let Some((ref state, ref route_id)) = resolved_handoff_route {
+            let binding = format!("chat:{id}");
+            crate::routes::set_binding(state, &binding, route_id.as_deref())
+                .map_err(|e| super::route_error(&e))?;
+        }
         let new = self.make_session(meta);
         *new.credential.lock().unwrap_or_else(|e| e.into_inner()) = carried;
         self.keep_held_credential(&new);
@@ -1274,6 +1356,11 @@ impl Hub {
                     format!(
                         "this chat was forked from {} chat {} ({}) when the person switched to you; the conversation so far is below, and the earlier replies are {}'s, not yours; carry on from where it ended; tool state was not restored",
                         parent_meta.harness, parent_meta.name, session.id, parent_meta.harness
+                    )
+                } else if account_handoff {
+                    format!(
+                        "this chat was handed off from another account of {} (chat {}, {}); the conversation so far is below and the earlier replies are yours; carry on from where it ended; tool state was not restored",
+                        parent_meta.harness, parent_meta.name, session.id
                     )
                 } else {
                     // Its own harness, whose agent could not fork the chat itself (#50089).

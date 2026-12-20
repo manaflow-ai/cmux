@@ -125,9 +125,28 @@ pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, R
             "_meta.acpmux.model must be one model id (ASCII letters, digits and ._-/:@[]+, not starting with -, or a DeepSeek model pair)",
         ));
     }
-    // A model with no harness starts the fork on that model of the chat's own harness
-    // (`fork_subagent::ForkStart`), not a switch.
-    Ok(harness.map(|harness| crate::hub::Retarget { harness, model, remote: false, person: false }))
+    let route_id = text("routeId")?;
+    let switch_account =
+        params.pointer("/_meta/acpmux/switchAccount").and_then(Value::as_bool).unwrap_or(false);
+    let route = if let Some(id) = route_id {
+        Some(Some(id))
+    } else if switch_account {
+        Some(None)
+    } else {
+        None
+    };
+    // A model with no harness and no account handoff starts the fork on that model of the chat's
+    // own harness (`fork_subagent::ForkStart`), not a switch.
+    if harness.is_none() && route.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(crate::hub::Retarget {
+        harness: harness.unwrap_or_default(),
+        model,
+        route,
+        remote: false,
+        person: false,
+    }))
 }
 
 /// The earlier turn a `session/fork` from `acp.session.fork` forks through.
@@ -169,7 +188,7 @@ fn carried_meta(params: &Value) -> serde_json::Map<String, Value> {
 /// The `acp.session.fork` fields a live fork alone takes, carried into `session/fork`'s
 /// `_meta.acpmux`: a switch onto another harness or model, the start mode, and the subagent to
 /// fork (`hub/fork_subagent.rs`).
-const LIVE_ONLY: [&str; 4] = ["harness", "model", "mode", "subagentId"];
+const LIVE_ONLY: [&str; 6] = ["harness", "model", "mode", "subagentId", "routeId", "switchAccount"];
 
 /// A fork request's top-level `name` beside a chat id (`sessionId`, `session`) as
 /// `_meta.acpmux.name`, unless that is set: forwarded to a peer, a top-level `name` is dropped as
@@ -286,7 +305,10 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
         mux.extend(cancel_token(params));
         // A pick of another harness's model, sent (`hub/fork.rs` `Retarget`).
         for key in LIVE_ONLY {
-            if let Some(value) = params.get(key).filter(|v| v.is_string()) {
+            if let Some(value) = params
+                .get(key)
+                .filter(|v| v.is_string() || (key == "switchAccount" && v.is_boolean()))
+            {
                 mux.insert(key.into(), value.clone());
             }
         }
