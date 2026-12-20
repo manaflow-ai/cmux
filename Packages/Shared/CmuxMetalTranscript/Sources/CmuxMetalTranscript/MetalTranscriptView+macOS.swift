@@ -9,7 +9,7 @@ import QuartzCore
 public final class MetalTranscriptNSView: NSView {
     public let surface: TranscriptSurface
     public var onOpenLink: ((URL) -> Void)?
-    private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+    private let metalLayer = CAMetalLayer()
     private var link: CADisplayLink?
     private var idleTicks = 0
     // Pointer state (MetalTranscriptView+macOSInput.swift).
@@ -46,7 +46,7 @@ public final class MetalTranscriptNSView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    override public func makeBackingLayer() -> CALayer { CAMetalLayer() }
+    override public func makeBackingLayer() -> CALayer { metalLayer }
     override public var isFlipped: Bool { true }
     override public var acceptsFirstResponder: Bool { true }
     override public var isOpaque: Bool { true }
@@ -177,7 +177,7 @@ private func symbolImage(_ name: String, _ size: CGSize, _ scale: CGFloat) -> CG
     let pixels = CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
     var rect = CGRect(origin: .zero, size: pixels)
     guard let context = CGContext(data: nil, width: Int(pixels.width), height: Int(pixels.height), bitsPerComponent: 8,
-                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                       | CGBitmapInfo.byteOrder32Little.rawValue),
           let image = symbol.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }

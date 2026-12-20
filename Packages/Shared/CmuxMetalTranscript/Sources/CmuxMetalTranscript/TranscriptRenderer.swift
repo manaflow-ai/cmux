@@ -46,7 +46,7 @@ final class TranscriptRenderer {
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = library.makeFunction(name: "transcript_vertex")
             descriptor.fragmentFunction = library.makeFunction(name: "transcript_fragment")
-            let attachment = descriptor.colorAttachments[0]!
+            guard let attachment = descriptor.colorAttachments[0] else { return nil }
             attachment.pixelFormat = .bgra8Unorm
             attachment.isBlendingEnabled = true
             attachment.rgbBlendOperation = .add
@@ -59,10 +59,12 @@ final class TranscriptRenderer {
         } catch {
             return nil
         }
-        atlas = GlyphAtlas(device: device, fonts: fonts, scale: scale)
         let emptyDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 1, height: 1,
                                                                        mipmapped: false)
-        emptyTexture = device.makeTexture(descriptor: emptyDescriptor)!
+        guard let atlas = GlyphAtlas(device: device, fonts: fonts, scale: scale),
+              let emptyTexture = device.makeTexture(descriptor: emptyDescriptor) else { return nil }
+        self.atlas = atlas
+        self.emptyTexture = emptyTexture
         textureLoader = MTKTextureLoader(device: device)
     }
 
@@ -112,10 +114,13 @@ final class TranscriptRenderer {
             inFlight.signal()
             return false
         }
-        let buffer = instanceBuffer(count: instances.count)
+        guard let buffer = instanceBuffer(count: instances.count) else {
+            inFlight.signal()
+            return false
+        }
         if !instances.isEmpty {
             instances.withUnsafeBytes { raw in
-                buffer.contents().copyMemory(from: raw.baseAddress!, byteCount: raw.count)
+                if let base = raw.baseAddress { buffer.contents().copyMemory(from: base, byteCount: raw.count) }
             }
         }
         let pass = MTLRenderPassDescriptor()
@@ -177,17 +182,22 @@ final class TranscriptRenderer {
         return true
     }
 
-    private func instanceBuffer(count: Int) -> MTLBuffer {
+    /// The next of three instance buffers, grown to hold `count` quads (nil when the device has no memory left:
+    /// the frame is skipped).
+    private func instanceBuffer(count: Int) -> MTLBuffer? {
         let bytes = max(1, count) * MemoryLayout<QuadInstance>.stride
         if buffers.count < 3 {
-            let buffer = device.makeBuffer(length: max(bytes, 256 * 1024), options: .storageModeShared)!
+            guard let buffer = device.makeBuffer(length: max(bytes, 256 * 1024), options: .storageModeShared) else {
+                return nil
+            }
             buffers.append(buffer)
             bufferIndex = buffers.count - 1
             return buffer
         }
         bufferIndex = (bufferIndex + 1) % buffers.count
         if buffers[bufferIndex].length < bytes {
-            buffers[bufferIndex] = device.makeBuffer(length: bytes * 2, options: .storageModeShared)!
+            guard let grown = device.makeBuffer(length: bytes * 2, options: .storageModeShared) else { return nil }
+            buffers[bufferIndex] = grown
         }
         return buffers[bufferIndex]
     }
