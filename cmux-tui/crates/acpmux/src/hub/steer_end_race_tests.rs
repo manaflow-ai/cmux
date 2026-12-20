@@ -350,6 +350,37 @@ async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool, yield_first: 
                 .iter()
                 .any(|r| r.dir == "out" && r.msg.to_string().contains("ordinary follow-up"))
         );
+        let (prompt_id, queued_turn) = {
+            let q = session.queue.lock().unwrap();
+            let row = q.iter().next().unwrap();
+            (row.prompt_id.clone(), row.turn_id.clone())
+        };
+        let before = session.cancels.load(std::sync::atomic::Ordering::SeqCst);
+        let edit = json!({"op":"send_now","sessionId":session.id,"promptId":prompt_id});
+        hub.queue_edit(&session, &edit, crate::hub::Control::Local, false, None).await.unwrap();
+        tokio::time::timeout(WAIT, async {
+            loop {
+                if session.cancels.load(std::sync::atomic::Ordering::SeqCst) != before
+                    || session
+                        .queue
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|q| q.prompt_id == prompt_id && q.turn_id != queued_turn)
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("Send now did not settle");
+        assert_eq!(
+            session.cancels.load(std::sync::atomic::Ordering::SeqCst),
+            before,
+            "Send now escalated to a Stop"
+        );
+        assert!(!session.clicked_steer(&prompt_id), "stale Send now");
         Hub::confirm_text_yield(&session, &old, true).unwrap();
         drop(claim);
         pending

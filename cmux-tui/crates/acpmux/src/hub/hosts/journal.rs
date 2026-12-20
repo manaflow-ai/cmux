@@ -782,9 +782,7 @@ impl WorkFold {
                     });
                 work.stopped |= !work.yielded;
             }
-            ("out", method::SESSION_PROMPT | crate::protocol::SESSION_STEERING)
-                if current && work.turn.is_some() =>
-            {
+            ("out", method::SESSION_PROMPT | crate::protocol::SESSION_STEERING) if current => {
                 let id = e.msg.get("id").cloned();
                 // A steer into the running turn is not the turn's prompt: its
                 // answer (Claude Code's `steered`) does not end the turn.
@@ -792,16 +790,24 @@ impl WorkFold {
                     e.msg.pointer("/params/_meta/steer").and_then(Value::as_bool) == Some(true);
                 let extension = e.kind == crate::protocol::SESSION_STEERING;
                 if extension || steer {
-                    if extension && let Some(id) = &id {
-                        work.extension_steers.insert(id.to_string());
-                    }
+                    // A copy to the child can finish after turn_result.
+                    // Its refusal still belongs to the accepted steer.
                     let prompt = e.msg.pointer("/params/_meta/promptId").and_then(Value::as_str);
                     if let (Some(id), Some(prompt)) = (&id, prompt) {
-                        work.steer_prompts.insert(id.to_string(), prompt.to_owned());
                         work.pending_steer(id, prompt, !extension);
                     }
-                    work.steers.extend(id.map(|id| (id, None)));
-                } else {
+                    if work.turn.is_some()
+                        && let Some(id) = id
+                    {
+                        if extension {
+                            work.extension_steers.insert(id.to_string());
+                        }
+                        if let Some(prompt) = prompt {
+                            work.steer_prompts.insert(id.to_string(), prompt.to_owned());
+                        }
+                        work.steers.push((id, None));
+                    }
+                } else if work.turn.is_some() {
                     work.prompt_request = id;
                     // A carried turn's steers may go in before its prompt.
                     if !work.turn_carried {

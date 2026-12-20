@@ -251,3 +251,64 @@ async fn a_native_steer_refusal_survives_a_yielded_result_before_fallback_admiss
         }
     }
 }
+
+#[tokio::test]
+async fn a_native_steer_refusal_can_be_written_after_the_turn_already_closed() {
+    let mut log = hosted_log_of(0, 0);
+    log.end_turn(0);
+    log.push(
+        "out",
+        "session/prompt",
+        json!({"jsonrpc":"2.0","id":78,"method":"session/prompt",
+        "params":{"sessionId":"own","_meta":{"steer":true,"promptId":"late-native"}}}),
+        true,
+    );
+    log.push("in","response",json!({"jsonrpc":"2.0","id":78,"error":{"code":-32602,"message":crate::claude_stdio::STEER_NO_TURN}}),true);
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let work = hub.open_work(&session, "inc");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(work.turn.is_none());
+    assert!(
+        work.late_steers.get("78").is_some_and(|r| r.1 == "late-native" && r.2.is_some() && r.3)
+    );
+}
+
+#[tokio::test]
+async fn a_native_steer_refusal_is_rebuilt_from_the_log_across_v8() {
+    let mut log = hosted_log_of(0, 0);
+    log.push(
+        "out",
+        "session/prompt",
+        json!({"jsonrpc":"2.0","id":78,"method":"session/prompt",
+        "params":{"sessionId":"own","_meta":{"steer":true,"promptId":"upgrade-native"}}}),
+        true,
+    );
+    log.end_turn(0);
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    hub.recovery_work(&session, "inc", u64::MAX);
+    let bytes = hub.store.adoption_checkpoint("chat0").unwrap();
+    let mut point: Value = serde_json::from_slice(&bytes).unwrap();
+    // Version 8 retained only extension request IDs.
+    point["v"] = json!(8);
+    let work = point["folds"]["work"]["work"].as_object_mut().unwrap();
+    let requests = work.remove("late_steers").expect("checkpointed requests");
+    assert_eq!(requests["78"][1], "upgrade-native");
+    work.insert("late_extensions".into(), json!({}));
+    hub.store.save_adoption_checkpoint("chat0", serde_json::to_vec(&point).unwrap()).unwrap();
+    let inputs = hub.fold_inputs(&session);
+    assert!(
+        hub.adoption_checkpoint(&session, "inc", &inputs).is_none(),
+        "a version 8 checkpoint lost the native prompt"
+    );
+    log.push("in","response",json!({"jsonrpc":"2.0","id":78,"error":{"code":-32602,"message":crate::claude_stdio::STEER_NO_TURN}}),true);
+    hub.store.append("chat0", log.records.last().unwrap()).unwrap();
+    let work = hub.open_work(&session, "inc");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        work.late_steers.get("78").is_some_and(|r| r.1 == "upgrade-native" && r.2.is_some() && r.3)
+    );
+}

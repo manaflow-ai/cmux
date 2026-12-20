@@ -322,8 +322,21 @@ impl Hub {
             let opts = PromptOptions { prompt_id: Some(prompt_id), on_accepted: None, ..opts };
             // Boxed: the steer's future stays out of this one, which every prompt's caller holds
             // on its stack (a debug build's test thread has little room).
-            return Box::pin(self.steer_turn(session, blocks, client, &turn_id, opts, &mut accept))
+            let target = super::steer_end::SteerTarget { turn_id: &turn_id, delivery: correction };
+            return Box::pin(self.steer_turn(session, blocks, client, target, opts, &mut accept))
                 .await;
+        }
+        // A yield in flight already owns this transition. Send now
+        // still queues once, but must not escalate into a session-wide
+        // Stop or leave the click armed on the requeued row.
+        let yielding = steer && running.is_some() && correction.is_none();
+        if yielding {
+            session
+                .steer_now
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .step
+                .remove(&prompt_id);
         }
         drop(correction);
         // An automatic continuation runs only while its chat still ends on the cut turn.
@@ -464,6 +477,7 @@ impl Hub {
             // agent's message stop a review box's review, or go ahead of the person's prompt that
             // waits (`inbox.rs`).
             interrupt: opts.interrupt
+                && !yielding
                 && !capped
                 && !rate_held
                 && !review_held

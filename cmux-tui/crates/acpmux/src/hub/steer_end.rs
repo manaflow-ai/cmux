@@ -313,6 +313,11 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     }
 }
 
+pub(super) struct SteerTarget<'a> {
+    pub(super) turn_id: &'a str,
+    pub(super) delivery: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
+}
+
 impl Hub {
     /// Sends a prompt into the running turn `turn_id` of an agent that steers. The turn may end
     /// between the check and the agent: without `steer_only` the prompt then becomes the next one.
@@ -321,10 +326,11 @@ impl Hub {
         session: &Arc<Session>,
         blocks: Vec<Value>,
         client: &str,
-        turn_id: &str,
+        target: SteerTarget<'_>,
         opts: PromptOptions,
         accept: &mut impl FnMut(Value),
     ) -> Result<Value, RpcError> {
+        let SteerTarget { turn_id, mut delivery } = target;
         let (control, trust_gate) = (opts.control, opts.trust_gate);
         // A Stop from here on ends the turn this steer is for: it is not written (below).
         let cancels = session.cancels.load(std::sync::atomic::Ordering::SeqCst);
@@ -560,6 +566,13 @@ impl Hub {
         };
         // Told once the steer is handed to the agent: a held or refused one never is.
         let written = tokio::sync::Notify::new();
+        // Claude carries the correction until its echo. Antigravity
+        // holds the replacing request until the answer ends. After a
+        // confirmed write the host owns both of these transitions.
+        // Other wires can still refuse an unread correction.
+        let release_on_write = delivery.is_some()
+            && (child.runs_claude_translator()
+                || session.read_meta(|m| answers_earlier_prompt_early(m.agent_info.as_ref())));
         let answer = agent_prompt_hook(
             session,
             &child,
@@ -568,9 +581,12 @@ impl Hub {
             true,
             bound || inbox_notice,
             fence.as_ref(),
-            inbox_notice,
+            inbox_notice || release_on_write,
             Some(&held as &(dyn Fn() -> bool + Send + Sync)),
             || {
+                if release_on_write {
+                    drop(delivery.take());
+                }
                 written.notify_one();
                 if inbox_notice {
                     self.inbox_prompt_written(session, &prompt_id);
