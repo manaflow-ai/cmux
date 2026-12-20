@@ -139,6 +139,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         case .edit: edit(block, item, row, &out)
         case .actions: actions(block, item, row, &out)
         case .file: fileChip(block, item, row, &out)
+        case .working: working(block, item, row, &out)
         }
         return out.finish()
     }
@@ -162,6 +163,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         case .files: return block.kind == .toolHeader ? gap + 48 : (block.kind == .toolLine ? 44 : 0)
         case .actions: return block.kind == .toolHeader ? gap + 44 : 0
         case .file: return block.kind == .toolHeader ? gap + 56 : 0
+        case .working: return block.kind == .toolHeader ? gap + 28 : 0
         case .edit:
             if block.kind == .toolHeader { return gap + 44 }
             return Double(monoLine) + (block.flags.contains(.lastInItem) ? 16 : 0)
@@ -207,8 +209,15 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         mutating func add(_ layout: TextLayout, selectable: Bool = true) {
             glyphs += layout.glyphs
             rects += layout.rects
-            // Links are underlined, as UIKit's `ChatInlineText` draws them.
-            for (range, _) in layout.linkRanges {
+            // Links are underlined, as UIKit's `ChatInlineText` draws them, and so is inline code that names a file
+            // (UIKit links it: `MarkdownFilePath`).
+            var underlined = layout.linkRanges.map(\.0)
+            let string = layout.string
+            string.enumerateAttribute(PhoneChatPresenter.inlineCodeKey, in: NSRange(location: 0, length: string.length)) { value, range, _ in
+                guard value != nil, PhoneChatPresenter.isFilePath((string.string as NSString).substring(with: range)) else { return }
+                underlined.append(range)
+            }
+            for range in underlined {
                 for line in layout.lines {
                     let start = max(range.location, line.range.location)
                     let end = min(range.location + range.length, line.range.location + line.range.length)
@@ -644,6 +653,27 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
     private let codeCapHeight: CGFloat = 480
     private var codePitch: CGFloat { monoLine + codeSize * 0.46 }
 
+    /// The inline-code attribute the core's builder sets (`TranscriptAttribute.inlineCode`).
+    static let inlineCodeKey = NSAttributedString.Key("cmux.inlineCode")
+    private static let filePathPattern = try? NSRegularExpression(
+        pattern: #"^(?:~|\.{1,2})?/?(?:[A-Za-z0-9_.@+\-]+/)*[A-Za-z0-9_@+\-][A-Za-z0-9_.@+\-]*\.([A-Za-z][A-Za-z0-9]{0,7})(?::\d+(?::\d+)?)?$"#)
+    private static let fileExtensions: Set<String> = [
+        "swift", "rs", "zig", "c", "h", "m", "mm", "cpp", "hpp", "go", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "sh", "zsh",
+        "toml", "json", "yml", "yaml", "css", "scss", "sql", "rb", "java", "kt", "md", "markdown", "txt", "log", "csv", "html", "htm",
+        "svg", "png", "jpg", "jpeg", "gif", "heic", "webp", "mp4", "mov", "m4v", "webm", "m4a", "mp3", "wav", "pdf", "docx", "xlsx",
+        "pptx", "pages", "numbers", "keynote", "rtf", "xml", "plist", "lock", "diff", "patch", "proto", "graphql", "vue", "svelte",
+    ]
+
+    /// UIKit's `MarkdownFilePath` test: a path with a known extension (a bare `name.ext` only when it cannot be code).
+    static func isFilePath(_ text: String) -> Bool {
+        guard text.count <= 300, !text.contains("://"), let pattern = filePathPattern,
+              let match = pattern.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)),
+              match.range(at: 1).location != NSNotFound else { return false }
+        let ext = (text as NSString).substring(with: match.range(at: 1)).lowercased()
+        let ambiguous: Set<String> = ["log", "json", "m", "h", "c", "rs", "go", "py", "js", "ts", "css", "lock", "xml"]
+        return text.contains("/") || (fileExtensions.contains(ext) && !ambiguous.contains(ext))
+    }
+
     /// The line a capped fence ends with: `codeFoot` then `total kept`.
     public static let codeFoot = "\u{1F}show-all "
 
@@ -928,6 +958,32 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         out.height = top + height
     }
 
+    /// UIKit's working line (`ChatRowView` `.working`): a 22 pt thinking indicator, 8 pt, the label in body
+    /// (secondary), 6 pt, the elapsed time in footnote digits (tertiary); at least 28 pt tall.
+    private func working(_ block: Block, _ item: TranscriptItem, _ row: PhoneChatRowID, _ out: inout Out) {
+        guard block.kind == .toolHeader else { out.height = 0; return }
+        let parts = item.title.components(separatedBy: "\t")
+        let top = row.gap, height: CGFloat = 28
+        for i in 0..<3 {
+            let d: CGFloat = 5
+            out.back.append(PlacedRect(rect: CGRect(x: out.left + 2 + CGFloat(i) * 7.5, y: top + (height - d) / 2, width: d, height: d),
+                                       color: Color.tertiary, radius: Float(d / 2)))
+        }
+        var b = DisplayBuilder()
+        let label = parts.first ?? "Working"
+        if parts.count > 1, !parts[1].isEmpty {
+            append(&b, label, body, Color.secondary, gap: 6)
+            let digits = UIFont.monospacedDigitSystemFont(ofSize: CTFontGetSize(footnote), weight: .regular) as CTFont
+            b.append(parts[1], font: digits, color: Color.tertiary)
+        } else {
+            b.append(label, font: body, color: Color.secondary)
+        }
+        let layout = TextLayoutEngine.layout(b, fonts: out.context.fonts, left: out.left + 30, top: top, width: out.width - 30,
+                                             lineHeight: .fixed(height), wrap: false)
+        out.add(layout)
+        out.height = top + height
+    }
+
     // MARK: An edit: one card per file
 
     /// The card's header (44 pt: pencil or new-file glyph, "Edited", the file's name in SF Mono, the counts, the open
@@ -1019,6 +1075,8 @@ public struct PhoneChatRowID: Sendable {
         case actions
         /// A prompt's file: a trailing chip (title `name\tsize`).
         case file
+        /// "Working": the thinking dots, the label in body, its elapsed time (title `label\t· 12s`).
+        case working
     }
 
     public static let separator: Character = "\u{1F}"

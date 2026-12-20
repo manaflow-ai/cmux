@@ -35,6 +35,8 @@ enum MetalChatRows {
         case row(ChatRow.Kind, Double)
         case message(String, Double)
         case image(String, Int, Double)
+        /// A row whose words change with the clock (the working line's elapsed time).
+        case timed(ChatRow.Kind, String, Double)
     }
 
     struct Entry {
@@ -102,6 +104,8 @@ enum MetalChatRows {
                     } else {
                         emit(row.id, .row(row.kind, row.gap)) { item(row, gap: row.gap) }
                     }
+                case .working(_, let since):
+                    emit(row.id, .timed(row.kind, elapsed(since) ?? "", row.gap)) { item(row, gap: row.gap) }
                 default:
                     emit(row.id, .row(row.kind, row.gap)) { item(row, gap: row.gap) }
                 }
@@ -134,6 +138,11 @@ enum MetalChatRows {
                             text: String = "") -> TranscriptItem {
         TranscriptItem(id: PhoneChatRowID(rowID: row.id, style: style, symbol: symbol, gap: gap, flags: flags).id,
                        role: role, kind: kind, title: title, status: status, string: text)
+    }
+
+    /// The working line's time, as `WorkingLabel` shows it ("· 12s" from 5 s on).
+    static func elapsed(_ since: Date?) -> String? {
+        since.flatMap { WorkingLabel.elapsedText(since: $0, at: Date()) }
     }
 
     private static func line(_ r: ChatRow, _ title: String, _ symbol: String, gap: Double,
@@ -195,8 +204,8 @@ enum MetalChatRows {
             return row(r, .answer, "", gap: gap, kind: .text, text: question.items.map(\.prompt).joined(separator: "\n\n"))
         case .subagents(let ids):
             return line(r, ids.count == 1 ? "Started a subagent" : "Started \(ids.count) subagents", "person.2", gap: gap)
-        case .working(let label, _):
-            return line(r, label, "ellipsis", gap: gap, status: .running)
+        case .working(let label, let since):
+            return row(r, .working, "\(label)\t\(elapsed(since) ?? "")", gap: gap, status: .running)
         case .editedFiles(let changes):
             let count = changes.files.count
             let files = changes.files.map { file in

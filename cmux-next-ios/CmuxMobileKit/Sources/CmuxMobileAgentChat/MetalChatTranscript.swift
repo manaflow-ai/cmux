@@ -81,6 +81,7 @@ final class MetalChatTranscript {
     private weak var container: UIView?
     private var restsOnStack = false
     private var restInset: CGFloat?
+    private var tickScheduled = false
     private var trailingGap: CGFloat = 24
 
     /// Where the UIKit list's content rests: `inset` above the controller view's bottom (the composer stack's top
@@ -156,6 +157,17 @@ final class MetalChatTranscript {
             if let restInset { rest(bottom: restInset) }
         }
         apply(items)
+        // The working line's time moves each second while it shows one.
+        let ticking = built.contains { $0.rows.contains { if case .working(_, .some) = $0.kind { true } else { false } } }
+        if ticking, !tickScheduled {
+            tickScheduled = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                self.tickScheduled = false
+                self.reload()
+            }
+        }
         images.load(turns: turns, itemIDs: imageIDs, into: view, source: store.source)
     }
 
