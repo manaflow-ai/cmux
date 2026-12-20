@@ -4126,8 +4126,13 @@ def planned_flow(changed) -> str | None:
         return None
     if flow:
         return flow["name"]
-    _, _, hw_selected = select_host_world_suite(changed)
-    return hw_selected["name"] if hw_selected else None
+    mod, suite, hw_selected = select_host_world_suite(changed)
+    if suite is not None and hw_selected is not None:
+        compiled = mod.suite_to_flow(suite, {"steps": suite.get("steps") or [], "cleanup": suite.get("cleanup") or [],
+                                             "env": {}})
+        if not mod.unsupported_native_actions([*(compiled.get("steps") or []), *(compiled.get("cleanup") or [])]):
+            return hw_selected["name"]
+    return None
 
 
 def planned_flow_steps(name: str | None) -> list:
@@ -4240,6 +4245,14 @@ def _compile_host_world_suite(mod, suite: dict, selected_entry: dict, kit, scrat
     }
     raw_steps = list(compiled.get("steps") or [])
     cleanup = list(compiled.get("cleanup") or [])
+    unsupported = mod.unsupported_native_actions([*raw_steps, *cleanup]) if hasattr(mod, "unsupported_native_actions") else []
+    if unsupported:
+        reason = ", ".join(unsupported)
+        info["name"], info["matched_paths"] = suite_name, matched_paths
+        info["steps_source"] = (f"generic walk: host-world suite {suite_name} uses conceptual actions "
+                                f"not supported natively ({reason})")
+        info["host_world_skipped"] = f"conceptual actions not supported natively ({reason})"
+        return None, load_steps(None, kit), info
     if kit is None:
         kit_kinds = sorted({
             *(compiled.get("kit_step_kinds") or []),
