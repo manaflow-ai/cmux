@@ -31,7 +31,9 @@ printf '\033]7577;%s\033\\' "$out" > /dev/tty
 
 /// A program that reports its own resume command (all its arguments, its
 /// directory) and then waits; resumed, it prints its arguments again.
-/// `RESUMABLE_EXIT=1` exits after the report instead of waiting.
+/// `RESUMABLE_EXIT=N` exits N seconds after the report instead of waiting
+/// (an owner must live when its report is read: a gone pid the pane never
+/// had is rejected).
 const RESUMABLE: &str = r#"#!/bin/sh
 printf 'resumed-7577:'
 for a in "$@"; do printf '[%s]' "$a"; done
@@ -41,7 +43,7 @@ if [ -n "$OSC7577_TOKEN" ]; then
   cwd=$(printf '%s' "$(pwd -P)" | base64 | tr -d '\n')
   osc7577-report ok "pid=$$:time=$(date +%s):argv=$args:cwd=$cwd"
 fi
-[ -n "$RESUMABLE_EXIT" ] && exit 0
+[ -n "$RESUMABLE_EXIT" ] && { sleep "$RESUMABLE_EXIT"; exit 0; }
 exec sleep 600
 "#;
 
@@ -69,6 +71,8 @@ fn resume_harness(name: &str, settings: Option<&str>, own_token: Option<&str>) -
     write_tool(&bin_dir, "fake-agent-cli", FAKE_AGENT_CLI);
     let path = std::env::var("PATH").unwrap_or_default();
     harness.extra_env.extend([
+        ("XDG_STATE_HOME".to_string(), harness.dir.join("xdg-state").display().to_string()),
+        ("XDG_CONFIG_HOME".to_string(), harness.dir.join("xdg-config").display().to_string()),
         ("CMUX_SESSIONS_DIR".to_string(), harness.dir.join("ledger").display().to_string()),
         ("CMUX_NEXT_CONFIG_FILE".to_string(), config.display().to_string()),
         ("PATH".to_string(), format!("{}:{path}", bin_dir.display())),
@@ -108,6 +112,19 @@ fn new_pane(harness: &RecoveryHarness, name: &str) -> Pane {
     // The shell is up and its integration marked a prompt.
     wait_for_screen(&harness.socket, surface, "");
     Pane { terminal_id, incarnation, surface }
+}
+
+/// The pane's screen through whatever surface it has now. Killing a pane's
+/// shell and then its host respawns it twice (the shell's exit, then the
+/// host's loss), each time with a new surface, so a surface read after the
+/// first respawn can be gone by the next read.
+fn pane_screen(harness: &RecoveryHarness, terminal_id: &str) -> String {
+    let surface = new_surface_of(harness, terminal_id);
+    let response = request_response(
+        &harness.socket,
+        serde_json::json!({"cmd":"read-screen","surface":surface}),
+    );
+    response["data"]["text"].as_str().unwrap_or_default().to_string()
 }
 
 fn screen(harness: &RecoveryHarness, surface: u64) -> String {
@@ -234,8 +251,8 @@ fn the_report_helper_reproduces_the_specification_vectors() {
 }
 
 /// 1. Each pane gets its own token from the protocol's alphabet, never the
-/// daemon's inherited one, and the token is in no socket reply and no state
-/// file other than the registry.
+///    daemon's inherited one, and the token is in no socket reply and no state
+///    file other than the registry.
 #[test]
 fn each_pane_gets_its_own_private_token() {
     let _exclusive = exclusive_process_test();
@@ -316,9 +333,9 @@ fn valid_reports_become_records_and_clear_removes_them() {
 }
 
 /// 3. Ignored reports (bad or missing mac, mac not last, stale or missing
-/// time, a time earlier than the last accepted one) leave the record alone;
-/// rejected ones (relative argv[0], argv with clear, relative cwd, an unknown
-/// `need`) remove the owner's record.
+///    time, a time earlier than the last accepted one) leave the record alone;
+///    rejected ones (relative argv[0], argv with clear, relative cwd, an unknown
+///    `need`) remove the owner's record.
 #[test]
 fn ignored_reports_change_nothing_and_rejected_ones_remove_the_owner_record() {
     let _exclusive = exclusive_process_test();
@@ -335,7 +352,7 @@ fn ignored_reports_change_nothing_and_rejected_ones_remove_the_owner_record() {
     for (mode, body) in [
         ("badmac", other.clone()),
         ("nomac", other.clone()),
-        ("macfirst", other.clone()),
+        ("macfirst", other),
         ("ok", format!("pid=$$:time=1000000000:argv={}", b64("other"))),
         ("ok", format!("pid=$$:argv={}", b64("other"))),
         ("ok", format!("pid=$$:time=$(($(date +%s) - 5)):argv={}", b64("other"))),
@@ -356,7 +373,7 @@ fn ignored_reports_change_nothing_and_rejected_ones_remove_the_owner_record() {
         format!("pid=$$:time=$(date +%s):argv={}:need=later", b64("nvim")),
         format!("pid=$$:time=$(date +%s):argv={}:argv={}", b64("nvim"), b64("vim")),
         format!("pid=$$:time=$(date +%s):argv={}", b64("-rf")),
-        format!("pid=$$:time=$(date +%s):argv=bnZpbQ="),
+        "pid=$$:time=$(date +%s):argv=bnZpbQ=".to_string(),
     ] {
         keep();
         report(&harness, &pane, "ok", &body);
@@ -375,7 +392,7 @@ fn ignored_reports_change_nothing_and_rejected_ones_remove_the_owner_record() {
 }
 
 /// 4. A report for a process outside the pane (not its first process or a
-/// descendant) is rejected.
+///    descendant) is rejected.
 #[test]
 fn a_report_for_a_process_outside_the_pane_is_rejected() {
     let _exclusive = exclusive_process_test();
@@ -390,8 +407,71 @@ fn a_report_for_a_process_outside_the_pane_is_rejected() {
     assert!(held.iter().all(|record| record["owner_pid"] != 1), "pid 1 was accepted: {held:?}");
 }
 
+/// 4b. A program in one tab cannot make a record for another tab: a report
+///     naming another tab's process is rejected (not in this pane), and a
+///     report signed with another tab's token is ignored (its mac does not
+///     match this pane's token), so neither tab holds a record from it.
+#[test]
+fn another_tabs_process_or_token_cannot_make_a_record() {
+    let _exclusive = exclusive_process_test();
+    let harness = resume_harness("osc7577-cross-tab", None, None);
+    let a = new_pane(&harness, "tab-a");
+    let b = new_pane(&harness, "tab-b");
+    let b_pid: u64 =
+        shell_value(&harness, b.surface, "pid", "$$").parse().expect("tab B's shell pid");
+    let b_token = shell_value(&harness, b.surface, "tok", "$OSC7577_TOKEN");
+    let evil = b64("evil");
+    report(&harness, &a, "ok", &format!("pid={b_pid}:time=$(date +%s):argv={evil}"));
+    send_line(
+        &harness.socket,
+        a.surface,
+        &format!(
+            "OSC7577_TOKEN={b_token} osc7577-report ok \"pid=$$:time=$(date +%s):argv={evil}\"; echo stolen-token-done"
+        ),
+    );
+    wait_for_screen(&harness.socket, a.surface, "stolen-token-done\n");
+    // Reports apply in output order: once this one is kept, both earlier
+    // ones were judged.
+    report(&harness, &a, "ok", &now_body(&["marker"]));
+    let held = wait_records(&harness, &a.terminal_id, "the marker was not kept", |held| {
+        held.iter().any(|record| argv_of(record) == ["marker"])
+    });
+    assert!(held.iter().all(|record| argv_of(record) != ["evil"]), "tab A took it: {held:?}");
+    assert!(
+        held.iter().all(|record| record["owner_pid"].as_u64() != Some(b_pid)),
+        "tab B's process owns a record of tab A: {held:?}"
+    );
+    assert!(records(&harness, &b.terminal_id).is_empty(), "tab B got a record from tab A");
+}
+
+/// 4c. A stale pid (a process that is gone and never owned a record of the
+///     pane) cannot own a record: the report is rejected, and the pane's
+///     other records stay.
+#[test]
+fn a_report_for_a_gone_process_the_pane_never_had_is_rejected() {
+    let _exclusive = exclusive_process_test();
+    let harness = resume_harness("osc7577-stale-pid", None, None);
+    let pane = new_pane(&harness, "stale");
+    report(&harness, &pane, "ok", &now_body(&["nvim"]));
+    wait_records(&harness, &pane.terminal_id, "the shell's report was not kept", |held| {
+        held.len() == 1
+    });
+    let gone = shell_value(&harness, pane.surface, "gone", "$(sh -c 'echo $$')");
+    report(&harness, &pane, "ok", &format!("pid={gone}:time=$(date +%s):argv={}", b64("stale")));
+    report(&harness, &pane, "ok", &now_body(&["after"]));
+    let held = wait_records(&harness, &pane.terminal_id, "the later report was not kept", |held| {
+        held.iter().any(|record| argv_of(record) == ["after"])
+    });
+    assert_eq!(held.len(), 1, "a stale pid owns a record: {held:?}");
+    assert!(
+        daemon_stderr(&harness).contains("program resume report rejected (owner is gone)"),
+        "{}",
+        daemon_stderr(&harness)
+    );
+}
+
 /// 5. Records survive a daemon kill; the restarted daemon still verifies the
-/// living pane's reports.
+///    living pane's reports.
 #[test]
 fn records_survive_a_daemon_kill_and_the_pane_keeps_reporting() {
     let _exclusive = exclusive_process_test();
@@ -530,8 +610,8 @@ fn respawn_prefills(harness: &RecoveryHarness, terminal_id: &str) -> Vec<String>
 }
 
 /// 6. A program that reported resumes after its shell and host die: as the
-/// new shell's foreground job, each argument unchanged (`$(reboot)` and
-/// `a; b` stay text, an empty one stays), in its reported directory.
+///    new shell's foreground job, each argument unchanged (`$(reboot)` and
+///    `a; b` stay text, an empty one stays), in its reported directory.
 #[test]
 fn a_reported_program_resumes_after_a_crash_with_its_arguments_intact() {
     let _exclusive = exclusive_process_test();
@@ -551,11 +631,10 @@ fn a_reported_program_resumes_after_a_crash_with_its_arguments_intact() {
     assert_eq!(argv_of(&held[0]), ["resumable", "x y", "$(reboot)", "a; b", ""]);
     kill_pane_shell_and_host(&harness, &pane.terminal_id);
     wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
-    let surface = new_surface_of(&harness, &pane.terminal_id);
     let expected = format!("resumed-7577:[x y][$(reboot)][a; b][] cwd={}", work.display());
     let deadline = Instant::now() + test_timeout(Duration::from_secs(20));
     loop {
-        let text = screen(&harness, surface);
+        let text = pane_screen(&harness, &pane.terminal_id);
         let after = text.rsplit_once("session restored").map(|(_, tail)| tail).unwrap_or_default();
         let compact = |s: &str| s.split_whitespace().collect::<String>();
         if compact(after).contains(&compact(&expected)) {
@@ -584,6 +663,9 @@ fn a_reported_program_resumes_after_a_crash_with_its_arguments_intact() {
     wait_ledger(&harness, "resumable", "a typed resume line", |line| {
         line["event"] == "resume" && line["outcome"] == "typed" && line["kind"] == "program"
     });
+    // A crash can respawn the pane twice (the shell's exit, then the host's
+    // loss), each with a new surface: send to the one the pane has now.
+    let surface = new_surface_of(&harness, &pane.terminal_id);
     request(&harness.socket, serde_json::json!({"cmd":"send","surface":surface,"text":"\u{3}"}));
     wait_ledger(&harness, "resumable", "a resume_exit line", |line| {
         line["event"] == "resume_exit" && line["ran_ms"].as_u64().is_some()
@@ -621,7 +703,7 @@ fn wait_ledger(
 }
 
 /// 7. A record whose reported directory is gone is not resumed, and a resume
-/// that failed is not tried at the next restart.
+///    that failed is not tried at the next restart.
 #[test]
 fn a_gone_directory_is_not_resumed_and_a_failed_resume_is_not_retried() {
     let _exclusive = exclusive_process_test();
@@ -634,9 +716,8 @@ fn a_gone_directory_is_not_resumed_and_a_failed_resume_is_not_retried() {
     fs::remove_dir_all(&gone).unwrap();
     kill_pane_shell_and_host(&harness, &pane.terminal_id);
     let second = wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
-    let surface = new_surface_of(&harness, &pane.terminal_id);
     std::thread::sleep(Duration::from_secs(2));
-    let text = screen(&harness, surface);
+    let text = pane_screen(&harness, &pane.terminal_id);
     let after = text.rsplit_once("session restored").map(|(_, tail)| tail).unwrap_or_default();
     assert!(!after.contains("resumed-7577:[once]"), "a gone directory resumed: {text}");
     kill_pane_shell_and_host(&harness, &pane.terminal_id);
@@ -648,17 +729,23 @@ fn a_gone_directory_is_not_resumed_and_a_failed_resume_is_not_retried() {
 }
 
 /// 8. An owner that exits on its own, and a pane the person closes, leave no
-/// record.
+///    record.
 #[test]
 fn an_owner_that_exits_and_a_closed_pane_leave_no_record() {
     let _exclusive = exclusive_process_test();
     let harness = resume_harness("osc7577-lifetime", None, None);
     let pane = new_pane(&harness, "lifetime");
-    send_line(&harness.socket, pane.surface, "RESUMABLE_EXIT=1 resumable done");
+    send_line(&harness.socket, pane.surface, "RESUMABLE_EXIT=2 resumable done");
     wait_records(&harness, &pane.terminal_id, "resumable did not report", |held| held.len() == 1);
-    std::thread::sleep(Duration::from_millis(2500));
-    send_line(&harness.socket, pane.surface, "true");
-    wait_records(&harness, &pane.terminal_id, "an exited owner kept its record", <[_]>::is_empty);
+    // The owner exits 2 s after its report; a prompt more than the 2 s exit
+    // grace after that drops its record. A prompt each half second until
+    // one does (a loaded runner reads a prompt late).
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
+    while !records(&harness, &pane.terminal_id).is_empty() {
+        assert!(Instant::now() < deadline, "an exited owner kept its record");
+        send_line(&harness.socket, pane.surface, "true");
+        std::thread::sleep(Duration::from_millis(500));
+    }
 
     report(&harness, &pane, "ok", &now_body(&["nvim"]));
     wait_records(&harness, &pane.terminal_id, "not kept", |held| held.len() == 1);
@@ -683,7 +770,7 @@ fn an_owner_that_exits_and_a_closed_pane_leave_no_record() {
 }
 
 /// 9. With `sessions.resumeAgents` off nothing runs; the marker line names
-/// the command.
+///    the command.
 #[test]
 fn with_program_resume_off_nothing_runs() {
     let _exclusive = exclusive_process_test();
@@ -694,12 +781,279 @@ fn with_program_resume_off_nothing_runs() {
     wait_records(&harness, &pane.terminal_id, "resumable did not report", |held| held.len() == 1);
     kill_pane_shell_and_host(&harness, &pane.terminal_id);
     wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
-    let surface = new_surface_of(&harness, &pane.terminal_id);
-    wait_for_screen(&harness.socket, surface, "resume with resumable off-case");
+    // Through the pane's current surface on every read: the shell's exit and
+    // the host's loss each respawn it with a new surface.
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(10));
+    while !pane_screen(&harness, &pane.terminal_id).contains("resume with resumable off-case") {
+        assert!(Instant::now() < deadline, "the restore did not say it skipped the resume");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     std::thread::sleep(Duration::from_secs(1));
-    let text = screen(&harness, surface);
+    let text = pane_screen(&harness, &pane.terminal_id);
     let after = text.rsplit_once("session restored").map(|(_, tail)| tail).unwrap_or_default();
     assert!(!after.contains("resumed-7577:[off-case]"), "it ran: {text}");
+}
+
+/// The public terminal id of `pane` (what the hooks name it by).
+fn public_id_of(harness: &RecoveryHarness, pane: &Pane) -> String {
+    let tree = request(&harness.socket, serde_json::json!({"cmd":"list-workspaces"}));
+    tree["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(first_tab)
+        .find(|tab| tab["terminal_id"] == pane.terminal_id)
+        .and_then(|tab| tab["terminal_resource_id"].as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| panic!("no public id for {}: {tree}", pane.terminal_id))
+}
+
+/// 10. One resume per agent: when the agent's hooks resume it after a crash
+///     (its relaunch record), the OSC 7577 record of the same pane (the agent
+///     reporting through its hooks) is taken as resumed too, so a later
+///     restart never runs it as a second resume of the same session.
+#[test]
+fn an_agent_resumed_by_its_hooks_is_not_resumed_again_by_its_report() {
+    let _exclusive = exclusive_process_test();
+    let harness = resume_harness("osc7577-unify", None, None);
+    write_tool(
+        &harness.dir.join("resume-bin"),
+        "claude",
+        "#!/bin/sh\necho \"resumed:$*\"\nsleep 600\n",
+    );
+    let pane = new_pane(&harness, "unify");
+    // The agent's start hook reports its resume over OSC 7577 ...
+    report(&harness, &pane, "ok", &now_body(&["claude", "--resume", "abc-123"]));
+    wait_records(&harness, &pane.terminal_id, "the agent's report was not kept", |held| {
+        held.len() == 1
+    });
+    // ... and its journal event keeps the relaunch record.
+    let public_id = public_id_of(&harness, &pane);
+    let mut hook = Command::new(bin())
+        .args(["__agent-hook", "claude", "SessionStart"])
+        .env("CMUX_TUI_SOCKET", &harness.socket)
+        .env("CMUX_TUI_TERMINAL_ID", &public_id)
+        .env("CMUX_SESSIONS_DIR", harness.dir.join("ledger"))
+        .env_remove("OSC7577_TOKEN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn the agent hook");
+    hook.stdin
+        .take()
+        .expect("hook stdin")
+        .write_all(b"{\"session_id\":\"abc-123\"}\n")
+        .expect("write the hook payload");
+    assert!(hook.wait().expect("wait for the hook").success());
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(10));
+    loop {
+        let agents = request(&harness.socket, serde_json::json!({"cmd":"list-agents"}));
+        let claimed = agents["agents"].as_array().into_iter().flatten().any(|agent| {
+            agent["surface"].as_u64() == Some(pane.surface) && agent["agent"] == "claude"
+        });
+        if claimed {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the hook never reached the terminal: {agents}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    kill_pane_shell_and_host(&harness, &pane.terminal_id);
+    let second = wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(20));
+    loop {
+        let compact =
+            pane_screen(&harness, &pane.terminal_id).split_whitespace().collect::<String>();
+        if compact.rsplit_once("resumed:").is_some_and(|(_, args)| args.contains("--resumeabc-123"))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the agent did not resume: {}\nprefilled {:?}",
+            pane_screen(&harness, &pane.terminal_id),
+            respawn_prefills(&harness, &pane.terminal_id)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        respawn_prefills(&harness, &pane.terminal_id).last().map(String::as_str),
+        Some("harness")
+    );
+    // The agent's own resume ran: its OSC 7577 record is the same resume,
+    // marked as such and not left active for the next restart.
+    wait_records(&harness, &pane.terminal_id, "the report stayed active", |held| {
+        held.len() == 1 && held[0]["state"] == "resuming"
+    });
+
+    kill_pane_shell_and_host(&harness, &pane.terminal_id);
+    wait_for_new_incarnation(&harness, &pane.terminal_id, &second);
+    wait_records(&harness, &pane.terminal_id, "the superseded record was kept", <[_]>::is_empty);
+    let prefills = respawn_prefills(&harness, &pane.terminal_id);
+    assert!(!prefills.iter().any(|kind| kind == "program"), "resumed twice: {prefills:?}");
+}
+
+/// 10b. The real start hook, run the way Claude Code runs it: in a new
+///      session, with no controlling terminal (`/dev/tty` cannot be opened).
+///      The agent starts through cmux's `claude` wrapper, which names the
+///      pane's terminal for its hooks; the report still reaches the pane and
+///      becomes the agent's record.
+#[test]
+fn a_start_hook_without_a_terminal_still_reports_for_its_agent() {
+    let _exclusive = exclusive_process_test();
+    if !Command::new("python3").arg("--version").output().is_ok_and(|out| out.status.success()) {
+        eprintln!("skipped: this test needs python3 on PATH (the stand-in agent)");
+        return;
+    }
+    let harness = resume_harness("osc7577-detached-hook", None, None);
+    let pane = new_pane(&harness, "detached");
+    // The stand-in Claude (a process that is not a shell, as the hook's
+    // agent lookup wants) starts its hook with setsid(2), then keeps running.
+    let agent_bin = harness.dir.join("agent-bin");
+    fs::create_dir_all(&agent_bin).unwrap();
+    write_tool(
+        &agent_bin,
+        "claude",
+        &format!(
+            "#!/usr/bin/env python3\n\
+             import subprocess, time\n\
+             hook = subprocess.Popen([{hook:?}, '__agent-hook', 'claude', 'SessionStart'],\n\
+             \x20   stdin=subprocess.PIPE, start_new_session=True)\n\
+             hook.communicate(b'{{\"session_id\":\"detached-1\"}}\\n')\n\
+             print('hook', 'exit', hook.returncode, flush=True)\n\
+             time.sleep(600)\n",
+            hook = bin(),
+        ),
+    );
+    send_line(
+        &harness.socket,
+        pane.surface,
+        &format!(
+            "PATH='{}':\"$PATH\" CMUX_SESSIONS_DIR='{}' '{}' agent claude-wrapper",
+            agent_bin.display(),
+            harness.dir.join("ledger").display(),
+            bin()
+        ),
+    );
+    wait_for_screen(&harness.socket, pane.surface, "hook exit 0");
+    let held = wait_records(
+        &harness,
+        &pane.terminal_id,
+        "the detached hook's report was not kept",
+        |held| held.len() == 1,
+    );
+    let argv = argv_of(&held[0]);
+    assert_eq!(
+        argv.iter().take(3).map(String::as_str).collect::<Vec<_>>(),
+        ["claude", "--resume", "detached-1"],
+        "{argv:?}"
+    );
+}
+
+/// 11. Neovim, with cmux's plugin (found through the integrated shell's
+///     `XDG_DATA_DIRS`): it reports `nvim -S <session>` for its own pid with
+///     its directory, keeps the session current, comes back after a crash
+///     with the same buffers and reports again, and clears its record when
+///     the person quits.
+#[test]
+fn neovim_reports_resumes_after_a_crash_and_clears_on_quit() {
+    let _exclusive = exclusive_process_test();
+    // The Linux cmux-tui job installs Neovim; a host without it skips, loudly.
+    if !Command::new("nvim").arg("--version").output().is_ok_and(|out| out.status.success()) {
+        eprintln!("skipped: this test needs Neovim (0.9 or later) on PATH");
+        return;
+    }
+    let mut harness = resume_harness("osc7577-nvim", None, None);
+    let pane = new_pane(&harness, "nvim");
+    let work = fs::canonicalize(&harness.dir).unwrap().join("project");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(work.join("first.txt"), "first-buffer-marker\n").unwrap();
+    fs::write(work.join("second.txt"), "second-buffer-marker\n").unwrap();
+    fs::create_dir_all(harness.dir.join("xdg-config/nvim")).unwrap();
+    fs::write(harness.dir.join("xdg-config/nvim/init.lua"), "vim.o.swapfile = false\n").unwrap();
+    let shell_pid: u64 =
+        shell_value(&harness, pane.surface, "pid", "$$").parse().expect("shell pid");
+    send_line(&harness.socket, pane.surface, &format!("cd '{}' && nvim first.txt", work.display()));
+    wait_for_screen(&harness.socket, pane.surface, "first-buffer-marker");
+    let held =
+        wait_records(&harness, &pane.terminal_id, "Neovim did not report", |held| held.len() == 1);
+    let argv = argv_of(&held[0]);
+    let state = fs::canonicalize(harness.dir.join("xdg-state")).unwrap();
+    assert_eq!(argv.first().map(String::as_str), Some("nvim"), "{argv:?}");
+    assert_eq!(argv.get(1).map(String::as_str), Some("-S"), "{argv:?}");
+    let session = PathBuf::from(argv.get(2).expect("a session file"));
+    assert!(
+        session.starts_with(state.join("nvim/cmux-resume"))
+            || session.starts_with(harness.dir.join("xdg-state/nvim/cmux-resume")),
+        "the session is not in Neovim's state directory: {session:?}"
+    );
+    assert_eq!(held[0]["cwd"].as_str(), Some(work.display().to_string().as_str()));
+    let nvim_pid = held[0]["owner_pid"].as_u64().expect("owner pid");
+    assert_ne!(shell_pid, nvim_pid, "the record's owner is the shell, not Neovim");
+    // A second buffer, in a split: the session follows.
+    send_line(&harness.socket, pane.surface, "\u{1b}:vsplit second.txt");
+    wait_for_screen(&harness.socket, pane.surface, "second-buffer-marker");
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(10));
+    while !fs::read_to_string(&session).unwrap_or_default().contains("second.txt") {
+        assert!(Instant::now() < deadline, "the session never named second.txt");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // The whole crash: the daemon and every host die, a new daemon restores.
+    // One restore: killing only the pane's shell and host respawns it twice,
+    // and a second respawn before the slow-starting Neovim reports takes its
+    // resume as failed (dropped, never retried, as the specification asks).
+    let hosts = load_terminal_host_records(&harness.host_root()).unwrap_or_default();
+    harness.sigkill();
+    for (_, record) in &hosts {
+        // SAFETY: each record PID is a terminal host this harness started.
+        unsafe { libc::kill(record.host_pid as libc::pid_t, libc::SIGKILL) };
+    }
+    harness.restart();
+    wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
+    // The resumed Neovim reports again, for its own new pid and the same
+    // session file.
+    let held =
+        wait_records(&harness, &pane.terminal_id, "the resumed Neovim did not report", |held| {
+            held.len() == 1
+                && held[0]["state"] == "active"
+                && held[0]["owner_pid"].as_u64() != Some(nvim_pid)
+        });
+    assert_eq!(argv_of(&held[0]), argv, "the resumed Neovim changed its session file");
+    assert_eq!(
+        respawn_prefills(&harness, &pane.terminal_id).last().map(String::as_str),
+        Some("program")
+    );
+    // Ask the resumed Neovim itself which files it has open. Its full-screen
+    // UI covers the restore banner, and the restored screen still shows the
+    // old Neovim's text, so the screen alone proves nothing.
+    let surface = new_surface_of(&harness, &pane.terminal_id);
+    send_line(
+        &harness.socket,
+        surface,
+        "\u{1b}:echo 'open=' . join(sort(map(getbufinfo({'buflisted':1}), {_, b -> fnamemodify(b.name, ':t')})), ',') . ' windows=' . winnr('$')",
+    );
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(20));
+    loop {
+        let text = pane_screen(&harness, &pane.terminal_id);
+        if text.contains("open=first.txt,second.txt windows=2") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Neovim did not come back with both buffers in a split (prefilled {:?}): {text}\ndaemon: {}",
+            respawn_prefills(&harness, &pane.terminal_id),
+            daemon_stderr(&harness)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // A quit the person asks for clears the record and removes the session.
+    let surface = new_surface_of(&harness, &pane.terminal_id);
+    send_line(&harness.socket, surface, "\u{1b}:qa!");
+    wait_records(&harness, &pane.terminal_id, "the quit kept the record", <[_]>::is_empty);
+    assert!(!session.exists(), "the quit kept the session file");
 }
 
 /// Every tab of every workspace, in order, with what identifies it: the
@@ -734,9 +1088,9 @@ fn layout(harness: &RecoveryHarness) -> Vec<serde_json::Value> {
 }
 
 /// 10. Crash and reboot recovery resumes a session in its ORIGINAL tab: the
-/// daemon and every host die (a crash, then a reboot), and after the next
-/// start the same tab (id, name, pane, position) runs its own resume
-/// command; no tab or workspace is added beside it.
+///     daemon and every host die (a crash, then a reboot), and after the next
+///     start the same tab (id, name, pane, position) runs its own resume
+///     command; no tab or workspace is added beside it.
 #[test]
 fn a_crash_resumes_the_program_in_its_original_tab_and_adds_no_tab() {
     let _exclusive = exclusive_process_test();
@@ -762,10 +1116,9 @@ fn a_crash_resumes_the_program_in_its_original_tab_and_adds_no_tab() {
     }
     harness.restart();
     wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
-    let surface = new_surface_of(&harness, &pane.terminal_id);
     let deadline = Instant::now() + test_timeout(Duration::from_secs(20));
     loop {
-        let text = screen(&harness, surface);
+        let text = pane_screen(&harness, &pane.terminal_id);
         let after = text.rsplit_once("session restored").map(|(_, tail)| tail).unwrap_or_default();
         if after.contains("resumed-7577:[in-place]") {
             break;

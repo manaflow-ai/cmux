@@ -173,6 +173,11 @@ pub enum Input {
     /// The compactor's start-up probe: Err with the text the user must
     /// hear (the compactor cannot build a node), Ok when it built one.
     CompactorStatus(Result<(), String>),
+    /// A startup check whose route may already have been superseded.
+    StartupProbe(Result<(), String>),
+    /// Read current state on the brain thread. Delayed notifications
+    /// cannot restore a superseded profile's notice.
+    SummaryProgress,
     /// The turn loop's view of stuck lines (`stuck_notice`): Some with the
     /// notice for a line that cannot be built as things stand; None when no
     /// such line is left, which retracts only a notice this posted, never
@@ -213,10 +218,20 @@ pub enum Input {
         made: Option<crate::action_lifetime::Made>,
         /// It starts under the goal (goal.rs).
         goal: bool,
+        /// Its first prompt (view and task) and that prompt's id, kept until
+        /// its session shows it (`Brain::confirm_brief`).
+        brief: Option<crate::state::Brief>,
     },
     /// A subagent's first prompt (view and task) is sent: its inbox follows.
     SubagentPrompted {
         id: String,
+    },
+    /// The answer of a subagent's first prompt `prompt_id` was lost with its
+    /// acpmux link (`TurnSignal::Lost`): whether the prompt arrived is read
+    /// from its session, and it goes again if not (`Brain::brief_lost`).
+    SubagentPromptLost {
+        id: String,
+        prompt_id: String,
     },
     /// A subagent's task turn started at acpmux: `turn_started` after the
     /// echo of its task prompt `prompt_id` (`Spawner::forward_answer`).
@@ -719,6 +734,8 @@ pub struct Settings {
     /// The codex turn preset (`optchat-chief-codex-<home id>`), when a codex
     /// harness exists: a turn on codex starts with it.
     pub codex_preset: Option<String>,
+    /// The default model in the installed private Codex profile, for display only.
+    pub codex_default_model: Option<String>,
     /// The non-Claude, non-Codex turn preset (`optchat-chief-other-<home id>`),
     /// when another non-brain harness exists: a turn on gemini, opencode,
     /// antigravity, pi, etc. starts with it instead of falling back to the
@@ -939,6 +956,8 @@ pub struct Brain {
     queue: VecDeque<Queued>,
     phase: Phase,
     agents_up: bool,
+    /// The new link can be ready before the old worker reports its cut.
+    reconnected_during_turn: bool,
     sessions: HashMap<String, SessionSummary>,
     /// Turn sessions left by a host that stopped mid-turn before it knew
     /// their id, removed by name once acpmux is up.
@@ -962,8 +981,8 @@ pub struct Brain {
     length_refused_send: Option<crate::tools::SendCall>,
     /// Subagents whose landed report this turn saw, with what landed
     /// (landed_told.rs): `sleep` and `stop` are refused once until a post
-    /// of the turn names them.
-    turn_landed: Vec<(String, String)>,
+    /// of the turn names them or their work (`wakes::Landed`).
+    turn_landed: Vec<(String, wakes::Landed)>,
     /// The words the turn posted (`send`, `reply`), to see whom it named.
     turn_posts: String,
     /// This turn was refused once for a landed report it had not told.
@@ -982,6 +1001,9 @@ pub struct Brain {
     /// The steer on its way into the running turn (`steer.rs`), and the
     /// last steer's number.
     steering: Vec<steer::Steering>,
+    /// Codex can answer the original prompt before it acknowledges a
+    /// correction. Keep both answer IDs in one reply even in that order.
+    deferred_turn_end: Option<(String, Box<TurnOutcome>)>,
     /// The turn (its key) a written but unread steer was taken back from
     /// (`steer.rs`): its session is not kept (turns.rs `keep_turn_session`).
     steer_left: Option<String>,
@@ -1000,6 +1022,11 @@ pub struct Brain {
     /// Turn sessions that are not kept but still run moved work: followed
     /// until their background turn ends, then ended (`background.rs`).
     draining: Vec<background::Draining>,
+    /// The followed session (kept or draining) that runs a turn Claude Code
+    /// started on its own now (`background.rs`): `stop` ends that turn.
+    background_live: Option<String>,
+    /// That turn was ended by the Chief's `stop`: its end posts nothing.
+    background_stopped: Option<String>,
     steer_seq: u64,
     /// A draft could not be published (logged once).
     draft_failed: bool,
@@ -1129,6 +1156,10 @@ pub struct Brain {
     /// The harness the compactor runs on now (`None` for the direct Messages API route): it
     /// follows the turns' harness (compactor_follow.rs).
     compactor_harness: Option<CompactorHarness>,
+    auxiliary_harness: Option<CompactorHarness>,
+    /// Harnesses the host prepared for selectable, deny-all memory sessions.
+    compactor_options: Option<Vec<String>>,
+    summary_route: Option<crate::compactor_follow::Pick>,
     /// The compactor fault shown now came from a stuck line
     /// (`compactor_stuck`).
     stuck_fault: bool,
@@ -1271,6 +1302,8 @@ pub struct Brain {
     /// While set, an adopted turn session still runs and no turn starts; at
     /// this time it is folded and ended anyway (`children::adopt_orphans`).
     orphan_wait: Option<Instant>,
+    /// Retry failed adoption without shortening a busy session’s grace period.
+    orphan_retry: Option<Instant>,
     /// When a turn an upstream error cut may run again (None: now).
     resume_at: Option<Instant>,
     /// The waits before such a turn runs again (`turns::UPSTREAM_RESUME_BACKOFF`).
@@ -1343,6 +1376,7 @@ impl Brain {
             queue: VecDeque::new(),
             phase: Phase::Idle,
             agents_up: false,
+            reconnected_during_turn: false,
             sessions: HashMap::new(),
             stale_sessions,
             outbox_timer: None,
@@ -1362,12 +1396,15 @@ impl Brain {
             owner_stopped: false,
             interrupt: Arc::new(crate::turn::Interrupt::new()),
             steering: Vec::new(),
+            deferred_turn_end: None,
             steer_left: None,
             withdrawing: None,
             backgrounded: None,
             waiting_tool: None,
             moved: None,
             draining: Vec::new(),
+            background_live: None,
+            background_stopped: None,
             steer_seq: 0,
             draft_failed: false,
             run_failed: false,
@@ -1437,6 +1474,9 @@ impl Brain {
             settle_status: None,
             compactor_messages: false,
             compactor_harness: None,
+            auxiliary_harness: None,
+            compactor_options: None,
+            summary_route: None,
             stuck_fault: false,
             probe_fault: false,
             turn_clock: None,
@@ -1480,6 +1520,7 @@ impl Brain {
             refused_in_row: 0,
             resume_at: None,
             orphan_wait: None,
+            orphan_retry: None,
             upstream_backoff: turns::UPSTREAM_RESUME_BACKOFF.to_vec(),
             network_poll: crate::auto_resume::NETWORK_POLL,
             handoff_at: None,
@@ -1561,6 +1602,23 @@ impl Brain {
     /// The compactor's harness, read when a fault needs it (it follows the turns' harness).
     pub fn with_compactor_route(mut self, harness: Option<CompactorHarness>) -> Brain {
         self.compactor_harness = harness;
+        self
+    }
+
+    pub(crate) fn with_auxiliary_route(mut self, harness: Option<CompactorHarness>) -> Brain {
+        self.auxiliary_harness = harness;
+        self
+    }
+
+    pub fn with_summary_route(mut self, pick: Option<crate::compactor_follow::Pick>) -> Brain {
+        self.summary_route = pick;
+        self
+    }
+
+    /// None denotes an externally pinned route. Some(empty) still allows
+    /// clearing a saved route when no eligible harness remains.
+    pub fn with_compactor_options(mut self, options: impl Into<Option<Vec<String>>>) -> Brain {
+        self.compactor_options = options.into();
         self
     }
 
@@ -1791,6 +1849,7 @@ impl Brain {
             self.outbox_timer,
             self.resume_at,
             self.orphan_wait,
+            self.orphan_retry,
             self.handoff_at,
             self.steer_due.as_ref().map(|(at, _)| *at),
             self.reaction_wake.due(),
@@ -1946,12 +2005,44 @@ impl Brain {
             }
             Input::Draft(draft) => self.turn_draft(&draft),
             Input::Run(update) => self.turn_run(*update),
-            Input::Steered { id, result } => self.steered(id, result),
+            Input::Steered { id, result } => {
+                self.steered(id, result);
+                self.release_turn_end();
+            }
             Input::SteersWithdrawn { key, all } => self.steers_withdrawn(&key, all),
             Input::SteerBackgrounded { key, moved } => self.steer_backgrounded(&key, moved),
-            Input::TurnEnded { key, outcome } => self.turn_ended(&key, *outcome),
+            Input::TurnEnded { key, outcome } => {
+                if self.steering.iter().any(|s| s.key == key) {
+                    // The normal answer and the receipt use separate waiters on
+                    // every adapter. Bound this final wait even if a child dies.
+                    self.steer_due = Some((Instant::now() + steer::STEER_DEADLINE, key.clone()));
+                    self.deferred_turn_end = Some((key, outcome));
+                } else {
+                    self.turn_ended(&key, *outcome);
+                }
+            }
             Input::Notice { key, text } => self.notice(key, text),
             Input::CompactorStatus(status) => self.compactor_status(status),
+            Input::StartupProbe(status) => {
+                if self.chat.needs_compactor_probe() {
+                    self.compactor_status(status);
+                }
+            }
+            Input::SummaryProgress => {
+                let snapshot = self.chat.status();
+                let notice = turns::stuck_notice_for(
+                    &snapshot,
+                    self.turn_harness(),
+                    self.compactor_harness().as_deref(),
+                );
+                if notice.is_some() {
+                    self.compactor_stuck(notice);
+                } else if self.chat.summaries_verified() {
+                    self.compactor_status(Ok(()));
+                } else if !snapshot.stuck.is_empty() || snapshot.recovered {
+                    self.compactor_stuck(None);
+                }
+            }
             Input::CompactorStuck(notice) => self.compactor_stuck(notice),
             Input::SpawnRegister {
                 tasks,
@@ -2009,7 +2100,9 @@ impl Brain {
                 harness,
                 made,
                 goal,
-            } => self.sub_started(&id, session_id, policy, harness, made, goal),
+                brief,
+            } => self.sub_started(&id, session_id, policy, harness, made, goal, brief),
+            Input::SubagentPromptLost { id, prompt_id } => self.brief_lost(&id, &prompt_id),
             Input::SubagentPrompted { id } => {
                 self.sub_prompted(&id);
                 self.stop_if_cancelled(&id);
@@ -2282,8 +2375,12 @@ impl Brain {
     /// Whether a turn can start now: the memory writes, and the engine's
     /// owner is connected (the native engine needs no acpmux).
     fn ready(&self) -> bool {
+        // A completed subagent may wake us during Up before the old
+        // sessions have been adopted. Check the durable list both before
+        // settling and when consuming the queue, including across retries.
         self.fatal.is_none()
-            && (self.agents_up || matches!(self.settings.engine, Engine::Native(_)))
+            && self.state.orphans.is_empty()
+            && (matches!(self.settings.engine, Engine::Native(_)) || self.agents_up)
     }
 
     /// Posts a notice once, now or as soon as the conversation is known.
@@ -2456,6 +2553,12 @@ impl Brain {
             (self.log)("an adopted turn session ran past its wait; folding and ending it");
             self.adopt_orphans(true);
             self.maybe_start_turn();
+        } else if self.orphan_retry.is_some_and(|at| at <= now) {
+            self.orphan_retry = None;
+            if self.agents_up {
+                self.adopt_orphans(false);
+                self.maybe_start_turn();
+            }
         }
     }
 
@@ -2468,7 +2571,11 @@ impl Brain {
     /// A handoff was asked and no turn runs (none in flight, no adopted turn
     /// session it waits for): the brain stops. True when it stopped.
     pub(super) fn handoff_if_idle(&mut self) -> bool {
-        if self.handoff_at.is_none() || self.phase != Phase::Idle || self.orphan_wait.is_some() {
+        if self.handoff_at.is_none()
+            || self.phase != Phase::Idle
+            || self.orphan_wait.is_some()
+            || !self.steering.is_empty()
+        {
             return false;
         }
         if self.fatal.is_none() {
@@ -2691,9 +2798,9 @@ impl Brain {
         };
         let wakes = item.wakes();
         let owner = item.is_owner_message();
-        // A person's message for the running wake run lifts its cost limit
-        // (memory.rs): the person is answered whatever the run cost.
-        if owner && same {
+        // A native wake that a person joins lifts its cost limit. On acpmux
+        // the person starts a fresh turn with their own budget instead.
+        if owner && same && !self.uses_acpmux_turn() {
             self.lift_wake_budget();
         }
         self.queue.push_back(item);
@@ -2745,9 +2852,23 @@ impl Brain {
         self.side_of(turn.conversation.as_deref())
     }
 
+    /// The active turn can be a direct fallback while the configured engine
+    /// is still acpmux. Direct turns take input at a tool boundary.
+    fn uses_acpmux_turn(&self) -> bool {
+        !self.turn_gateway_fallback && matches!(self.settings.engine, Engine::Acpmux)
+    }
+
+    /// Moving an item from the queue into an unacknowledged request must
+    /// not advance a read cursor or discharge a reply obligation.
+    fn unread_inputs(&self) -> impl Iterator<Item = &Queued> {
+        self.queue
+            .iter()
+            .chain(self.steering.iter().flat_map(|s| &s.items))
+    }
+
     /// Whether a human message of `conversation` (None: main) is queued.
     fn queued_messages_of(&self, conversation: Option<&str>) -> bool {
-        self.queue.iter().any(|q| {
+        self.unread_inputs().any(|q| {
             q.conversation.as_deref() == conversation && matches!(q.source, Source::Message { .. })
         })
     }

@@ -1,0 +1,82 @@
+#if os(iOS) && DEBUG
+import CmuxMobileModel
+import CmuxMobileSupport
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+@testable import CmuxMobileWorkspaces
+
+/// Aziz, 2026-12-18: menus make him "chase" their options. The Workspaces list's inline task
+/// composer re-runs on each letter typed, and its folder chip listed the Mac's recent folders,
+/// which agents at work reorder several times a second; its attach, model, effort, Mac and folder
+/// menus were built inline in it, so each letter and each publish rebuilt them under the finger.
+/// They are built again now only when what they show changes (`InlineComposerMenus`).
+@MainActor
+@Suite(.serialized) struct InlineComposerMenusStillTests {
+    private static let menus = ["inline.attach", "inline.agent", "inline.folder"]
+
+    private func settle(_ seconds: TimeInterval = 0.4) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    private func counts() -> [String: Int] {
+        Dictionary(uniqueKeysWithValues: Self.menus.map { ($0, MenuBuildProbe.count($0)) })
+    }
+
+    /// The list with its inline composer open on the mock Macs, its agents loaded.
+    private func openComposer() throws -> (AppStore, WorkspaceCreator, UIWindow) {
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let controller = UIHostingController(rootView: NavigationStack {
+            WorkspacesList(store: store, creator: creator, open: { _ in })
+        })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        settle(1.0)
+        InlineComposerDemo.post(.open)
+        settle(1.0)
+        return (store, creator, window)
+    }
+
+    @Test func typingAndAgentsAtWorkDoNotRebuildItsMenus() throws {
+        let (store, creator, window) = try openComposer()
+        defer {
+            InlineComposerDemo.post(.close)
+            window.isHidden = true
+        }
+        let before = counts()
+        for (name, count) in before {
+            try #require(count > 0, "the open composer never built its \(name) menu")
+        }
+        let mac = try #require(store.workspace(id: "ws-web")?.macID)
+        for tick in 1 ... 20 {
+            creator.taskDraft.prompt += "x"
+            var row = try #require(store.workspace(id: tick % 2 == 0 ? "ws-web" : "ws-ghostty"))
+            row.lastActivityAt = Date().addingTimeInterval(Double(tick))
+            store.updateWorkspaces(macID: mac, rows: [row])
+            settle(0.05)
+        }
+        settle()
+        for (name, count) in counts() {
+            #expect(count == before[name],
+                    "\(name) was built \(count - before[name, default: 0]) more times over 20 letters typed and 20 publishes of agents at work")
+        }
+    }
+
+    /// What a menu shows still updates it: picking another agent rebuilds the model menu.
+    @Test func aPickRebuildsTheModelMenu() throws {
+        let (_, creator, window) = try openComposer()
+        defer {
+            InlineComposerDemo.post(.close)
+            window.isHidden = true
+        }
+        let built = MenuBuildProbe.count("inline.agent")
+        try #require(built > 0, "the open composer never built its model menu")
+        creator.taskDraft.picks = [TaskAgentPick(harness: "codex", name: "Codex", family: "codex")]
+        settle()
+        #expect(MenuBuildProbe.count("inline.agent") > built, "the pick changed the chip and the model menu was not built again")
+    }
+}
+#endif

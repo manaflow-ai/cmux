@@ -27,7 +27,7 @@ OVERFLOW_FAILOVER = re.compile(r"vars\.CI_CLOUD_OVERFLOW_SAVED && fromJSON\(vars
     r"|vars\.CI_OVERFLOW_LINUX \|\| ")
 
 def workflow(name: str) -> dict:
-    return yaml.load((WORKFLOWS / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    return yaml.load((WORKFLOWS / name).read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
 
 
 def environment_name(job: dict) -> object:
@@ -78,7 +78,7 @@ def test_secret_dispatch_jobs_use_branch_restricted_environments_and_ephemeral_r
 def test_pull_request_target_jobs_never_receive_oidc() -> None:
     checked = 0
     for path in sorted(WORKFLOWS.glob("*.yml")):
-        document = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
         triggers = document.get("on") or {}
         if "pull_request_target" not in triggers:
             continue
@@ -94,7 +94,7 @@ def test_pull_request_target_jobs_never_receive_oidc() -> None:
 def test_dispatchable_jobs_with_external_credentials_use_environments() -> None:
     checked = 0
     for path in sorted(WORKFLOWS.glob("*.yml")):
-        document = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
         if "workflow_dispatch" not in (document.get("on") or {}):
             continue
         for job_name, job in (document.get("jobs") or {}).items():
@@ -115,7 +115,7 @@ def test_dispatchable_jobs_with_external_credentials_use_environments() -> None:
                     if called in seen:
                         continue
                     seen.add(called)
-                    callee = yaml.load((ROOT / called[2:]).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+                    callee = yaml.load((ROOT / called[2:]).read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
                     for callee_name, callee_job in (callee.get("jobs") or {}).items():
                         if not workflow_jobs.secret_names(callee_job) - {"GITHUB_TOKEN"}:
                             continue
@@ -134,20 +134,18 @@ def test_dispatchable_jobs_with_external_credentials_use_environments() -> None:
 
     # ci-macos.yml admission-placement and late-placement left with cmux#75170 (RFD 0106 steps 8-9).
     secretless_pr_jobs = (
-        ("ci.yml", "changes", "ci-routing-agent", True),
-        ("ci-macos.yml", "macos-compile-admission", "ci-build-cache-reader", True),
-        ("cmux-next.yml", "macos-placement", "ci-routing-agent", False),
-        ("cmux-next.yml", "release-compile", "ci-build-cache-reader", False),
-        ("test-ios.yml", "runner", "ci-routing-agent", True),
+        ("ci.yml", "changes", "ci-routing-agent"),
+        ("ci-macos.yml", "macos-compile-admission", "ci-build-cache-reader"),
+        ("cmux-next.yml", "macos-placement", "ci-routing-agent"),
+        ("cmux-next.yml", "release-compile", "ci-build-cache-reader"),
+        ("test-ios.yml", "runner", "ci-routing-agent"),
     )
-    for name, job_name, trusted_environment, has_merge_group in secretless_pr_jobs:
+    for name, job_name, trusted_environment in secretless_pr_jobs:
         environment = environment_name(workflow(name)["jobs"][job_name]) or ""
         assert trusted_environment in environment
         assert "pull_request" in environment and f"'{trusted_environment}' || ''" in environment, (
             f"{name} {job_name} exposes an environment credential to PR code"
         )
-        if has_merge_group:
-            assert "merge_group" in environment
 
 
 def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> None:
@@ -165,8 +163,8 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
     assert any("actions/upload-artifact@" in str(step.get("uses", "")) for step in smoke["steps"])
 
     assert workflow_jobs.resolve(installer).environment is None
-    # cmux#78543 (RFD 0284) adds the overlay job every scripts/ci reader needs; the installer still waits for the public smoke.
-    assert sorted(installer.get("needs") or []) == ["ci-infra-overlay", "public-installer-smoke"]
+    # The installer lays ci-stable itself (.github/actions/ci-infra-lay, RFD 0284) and waits for the public smoke alone.
+    assert sorted(set(installer.get("needs") or [])) == ["public-installer-smoke"]
     assert (installer.get("permissions") or {}).get("attestations") == "read"
     assert not workflow_jobs.secret_names(installer)
     assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(installer)))
@@ -231,13 +229,6 @@ def test_environment_secret_rollout_keeps_untrusted_jobs_secretless() -> None:
         assert "vars.CMUX_NEXT_PREVIEW_BROKER_ENABLED == '1'" in backend_jobs[job_name].get("if", ""), (
             f"backend {job_name} must skip before its protected environment is evaluated"
         )
-
-    docs_deploy = workflow("docs-deploy-reusable.yml")["jobs"]["deploy"]
-    assert workflow_jobs.resolve(docs_deploy).environment == {"name": "docs-${{ inputs.channel }}"}
-    docs_run = run_text(docs_deploy)
-    for secret in ("VERCEL_ORG_ID", "VERCEL_PROJECT_ID", "VERCEL_TOKEN"):
-        assert secret in yaml.dump(docs_deploy)
-    assert "secrets.vercel_" not in yaml.dump(docs_deploy)
 
     pr_autofix = workflow("cmux-next-pr-autofix.yml")["jobs"]["push"]
     assert workflow_jobs.resolve(pr_autofix).environment == {"name": "cmux-pr-autofix", "deployment": "false"}

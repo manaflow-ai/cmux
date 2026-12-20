@@ -182,17 +182,11 @@ class IOSSimRuntimeTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("no iPad Air 11-inch (M3); available iPad types: iPad Pro 11-inch (M5), iPad mini (A17 Pro)", p.stderr)
 
-    def test_the_sim_step_builds_iphone_only_for_every_app_review_ipad(self):
-        # On App Review's iPads the app runs in compatibility mode, as every App Store build is
-        # iPhone-only: the step must build TARGETED_DEVICE_FAMILY=1 for each of them.
+    def test_the_sim_step_uses_project_device_families_on_every_app_review_ipad(self):
+        # The shared CI script must let the app target declare its device families. An override
+        # here would make review iPads exercise a different binary from the shipping target.
         script = SCRIPT.read_text()
-        case = re.search(r'case "\$device_name" in\n\s*(.+?)\) family_settings=\(TARGETED_DEVICE_FAMILY=1\)', script)
-        self.assertIsNotNone(case)
-        patterns = [s.strip().strip('"').rstrip("*").rstrip('"') for s in case.group(1).split("|")]
-        sys.path.insert(0, str(HELPER.parent))
-        import ios_sim_runtime
-        for name in ios_sim_runtime.IPAD_REVIEW:
-            self.assertTrue(any(name.startswith(prefix) for prefix in patterns), (name, patterns))
+        self.assertNotRegex(script, r"\bTARGETED_DEVICE_FAMILY\s*=")
 
     def test_ipad_13_without_one_fails_with_the_ipads_it_has(self):
         p = run(FLEET, "23F77", ["--device", "ipad-13"])
@@ -210,11 +204,18 @@ class IOSSimRuntimeTest(unittest.TestCase):
         gate = (ROOT / "cmux-next-ios/scripts/app_review_pick_simulator.py").read_text()
         self.assertIn('"ipad": ' + json.dumps(list(ios_sim_runtime.IPAD_REVIEW)), gate)
 
-    def test_step_script_builds_iphone_only_on_the_13_inch_ipad(self):
-        text = SCRIPT.read_text()
-        self.assertIn('"iPad Pro 13-inch"* | "iPad Air 13-inch"* | "iPad Air 11-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1)', text)
-        for array in ("build_settings+=", "ui_prebuild_args+=", "    ${family_settings[@]+"):
-            self.assertIn(array, text)
+    def test_review_devices_run_the_native_app_and_extensions(self):
+        project = (ROOT / "cmux-next-ios/project.yml").read_text()
+        families = re.findall(r'^        TARGETED_DEVICE_FAMILY: "([^"]+)"', project, re.MULTILINE)
+        self.assertEqual(families, ["1,2"] * 4)
+        self.assertIn("UISupportedInterfaceOrientations~ipad:", project)
+        workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
+        commands = "\n".join(line for line in workflow.splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotRegex(commands, r"\bTARGETED_DEVICE_FAMILY\s*=")
+
+    def test_step_script_does_not_override_the_app_device_family(self):
+        # The app project owns TARGETED_DEVICE_FAMILY. The simulator step only selects a device.
+        self.assertNotRegex(SCRIPT.read_text(), r"\bTARGETED_DEVICE_FAMILY\s*=")
 
     def test_an_ipad_mini_stands_in_for_an_unfolded_foldable(self):
         for want in ("iPad mini (A17 Pro)", "iPad-mini-A17-Pro"):
@@ -309,10 +310,17 @@ class IOSSimRuntimeTest(unittest.TestCase):
     def test_step_script_names_the_primary_display_for_screens_and_recordings(self):
         text = SCRIPT.read_text()
         self.assertIn("(primary)", text)
-        # Every screenshot and recording goes through the wrapper, or passes sim_display itself.
-        for line in text.splitlines():
+        # A background recorder needs the flag computed in the foreground so SIGINT reaches xcrun.
+        # Accept the saved flag only for the same simulator and device set, immediately after lookup.
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
             if "xcrun simctl" in line and ("screenshot" in line or "recordVideo" in line):
-                self.assertTrue("sim_display" in line or "--display" in line or "$probe" in line, line)
+                if 'recordVideo ${rec_display:+"$rec_display"}' in line:
+                    self.assertIn('xcrun simctl --set "$sims" io "$udid" recordVideo', line)
+                    self.assertGreater(index, 0)
+                    self.assertEqual(lines[index - 1].strip(), 'rec_display="$(sim_display "$udid" "$sims")"')
+                else:
+                    self.assertTrue("sim_display" in line or "--display" in line or "$probe" in line, line)
 
     def test_step_script_selects_through_the_helper(self):
         text = SCRIPT.read_text()

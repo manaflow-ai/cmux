@@ -31,7 +31,7 @@ const MAX_LANE_TOKEN_BYTES: usize = 128;
 const ACTIVE_CIRCUIT_STORAGE_KEY: &str = "active-circuit-v1";
 const RELEASE_RETRY_MS: u64 = 5_000;
 
-/// The slot lease a closing circuit socket leaves unjoined, as `(slot, circuit)`: the socket joined (its
+/// The slot lease a closing circuit socket leaves unjoined, as `(slot object, circuit)`: the socket joined (its
 /// ticket verified, so its `relay` names the slot) but the circuit never reached `Ready`, and no other
 /// socket on the circuit has joined. Before this, only a `Ready` circuit's close told the slot, so an
 /// opener that joined and gave up (its daemon's join failed: a 429, a rejected operation, a WebSocket
@@ -46,7 +46,7 @@ fn unjoined_lease_to_release(
     }
     let relay = closing.relay.as_ref()?;
     let circuit = relay.circuit.clone()?;
-    Some((relay.slot.clone(), circuit))
+    Some((crate::placement::slot_object_name(&relay.slot, closing.home.as_deref()), circuit))
 }
 
 fn has_live_ready_pair(
@@ -84,6 +84,8 @@ struct JoinRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ActiveCircuit {
+    /// The name of the slot object holding the lease (`crate::placement::slot_object_name`); a
+    /// lease stored before slots had homes holds the slot's name, the object it was taken in.
     slot: String,
     circuit: CircuitId,
     releasing: bool,
@@ -239,6 +241,7 @@ impl RelayCircuit {
         })
     }
 
+    /// Tell the slot object named `slot` (`crate::placement::slot_object_name`) about `circuit`.
     async fn notify_slot(&self, slot: &str, circuit: &CircuitId, event: &str) -> Result<()> {
         let namespace = self.env.durable_object("RELAY_SLOTS")?;
         let stub = namespace.id_from_name(slot)?.get_stub()?;
@@ -407,6 +410,7 @@ impl RelayCircuit {
         }
 
         attachment.relay = Some(relay.clone());
+        attachment.home = claims.home.clone().filter(|home| crate::placement::is_region(home));
         attachment.phase = CircuitPhase::Joined;
         attachment.generation = request.generation;
         attachment.expires_at = claims.expires_at_unix;
@@ -418,7 +422,7 @@ impl RelayCircuit {
             self.matching_peer(socket, &attachment, &relay, false)
         {
             let active = ActiveCircuit {
-                slot: request.slot.clone(),
+                slot: crate::placement::slot_object_name(&request.slot, attachment.home.as_deref()),
                 circuit: request.circuit.clone(),
                 releasing: false,
                 renew_at_ms: self.now_ms().saturating_add(ACTIVE_CIRCUIT_RENEW_MS),

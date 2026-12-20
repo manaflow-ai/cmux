@@ -499,13 +499,48 @@ async fn workflow_schema_second_mismatch_is_terminal_without_third_prompt() {
     cleanup(hub, run).await;
 }
 
+// Broadcasts are hub-wide; a matching event from another child is not evidence
+// that this fixture's worker started.
+fn workflow_fixture_chunk(expected: &str, actual: &str, kind: &str) -> bool {
+    expected == actual && kind == "agent_message_chunk"
+}
+
+#[test]
+fn workflow_fixture_chunk_is_session_scoped() {
+    assert!(workflow_fixture_chunk("child", "child", "agent_message_chunk"));
+    assert!(!workflow_fixture_chunk("child", "other", "agent_message_chunk"));
+    assert!(!workflow_fixture_chunk("child", "child", "turn_result"));
+}
+
 #[tokio::test]
 async fn workflow_pause_resume_replaces_harness_and_restores_cancelled_prompt_state() {
     let (hub, run, child) = activity_chat();
+    let Child::Agent { session_id, .. } = &child.child else { unreachable!() };
+    let started = std::time::Instant::now();
+    // This test creates every identity. Emit only fixed metadata; never include
+    // messages, policy values, raw errors or fixture process environment.
+    // Times describe observations in this test process, not remote event times.
+    let checkpoint = |stage: &str, generation: u64, seq: Option<u64>| {
+        eprintln!(
+            "WORKFLOW_FIXTURE_TRACE {}",
+            json!({
+                "version": 1,
+                "runId": run.id,
+                "activityId": child.id,
+                "sessionId": session_id,
+                "generation": generation,
+                "stage": stage,
+                "observedElapsedMs": started.elapsed().as_millis() as u64,
+                "sessionEventSeq": seq,
+            })
+        );
+    };
+    checkpoint("registered", run.generation, None);
     let mut events = hub.subscribe();
     let worker_hub = hub.clone();
     let worker_run = run.clone();
     let worker_child = child.clone();
+    checkpoint("submitted", run.generation, None);
     let worker = tokio::spawn(async move {
         worker_hub
             .workflow_execute(
@@ -517,33 +552,43 @@ async fn workflow_pause_resume_replaces_harness_and_restores_cancelled_prompt_st
             )
             .await
     });
-    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    let working_seq = tokio::time::timeout(std::time::Duration::from_secs(15), async {
         loop {
-            let event = events.recv().await.unwrap();
-            if event.record.kind == "agent_message_chunk" {
-                break;
+            let event = events.recv().await.expect("workflow fixture event stream");
+            if workflow_fixture_chunk(session_id, &event.session_id, &event.record.kind) {
+                break event.record.seq;
             }
         }
     })
     .await
-    .unwrap();
+    .expect("workflow fixture child never produced its first message");
+    checkpoint("worker_message_observed", run.generation, Some(working_seq));
+    checkpoint("pause_requested", run.generation, None);
     let paused = hub.workflow_pause(&run.id, "owner").await.unwrap();
     assert_eq!(paused.state, crate::workflow_runs::State::Paused);
+    checkpoint("pause_completed", paused.generation, None);
     assert!(worker.await.unwrap().is_err(), "paused generation cannot save a late outcome");
-    let Child::Agent { session_id, .. } = &child.child else { unreachable!() };
-    let mut cancelled = false;
+    let mut cancelled = None;
     hub.store
         .scan_strict(session_id, 0, &mut |event| {
-            cancelled |= event.kind == "turn_result"
-                && event.msg.get("stopReason").and_then(Value::as_str) == Some("cancelled");
+            if event.kind == "turn_result"
+                && event.msg.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+            {
+                cancelled = Some(event.seq);
+            }
             true
         })
         .unwrap();
-    assert!(cancelled, "the fixture must acknowledge the real cancellation");
+    let cancelled_seq = cancelled.expect("the fixture must acknowledge the real cancellation");
+    assert!(cancelled_seq > working_seq, "cancellation must follow the observed message");
+    checkpoint("cancel_ack_observed", run.generation, Some(cancelled_seq));
+    checkpoint("restart_requested", paused.generation, None);
     let restarted = hub
         .restart_harnesses(None, Some(&std::collections::BTreeSet::from([session_id.clone()])))
         .await;
     assert_eq!(restarted.now, 1, "the process replacement must complete before resume");
+    checkpoint("restart_completed", paused.generation, None);
+    checkpoint("resume_requested", paused.generation, None);
     let resumed = hub.workflow_runs.store().resume(&run.id, "owner", false).unwrap();
     let saved = hub
         .workflow_runs
@@ -551,6 +596,7 @@ async fn workflow_pause_resume_replaces_harness_and_restores_cancelled_prompt_st
         .activity(&run.id, resumed.generation, "owner", &child.id)
         .unwrap()
         .unwrap();
+    checkpoint("resume_admitted", resumed.generation, None);
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(15),
         hub.workflow_execute(
@@ -566,6 +612,20 @@ async fn workflow_pause_resume_replaces_harness_and_restores_cancelled_prompt_st
     .unwrap();
     assert_eq!(result, json!("{\"ok\":true}"));
     assert_eq!(turns(&hub, &child), 2, "same session, one cancelled and one resumed turn");
+    let mut finished = None;
+    hub.store
+        .scan_strict(session_id, cancelled_seq, &mut |event| {
+            if event.kind == "turn_result"
+                && event.msg.get("stopReason").and_then(Value::as_str) == Some("end_turn")
+            {
+                finished = Some(event.seq);
+            }
+            true
+        })
+        .unwrap();
+    let finished_seq = finished.expect("resumed turn must have a terminal event");
+    assert!(finished_seq > cancelled_seq);
+    checkpoint("finish_observed", resumed.generation, Some(finished_seq));
     cleanup(hub, resumed).await;
 }
 

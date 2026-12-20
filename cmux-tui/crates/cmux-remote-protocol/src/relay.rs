@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// several encrypted remote frames into one WebSocket message.
 pub const MAX_RELAY_BATCH_BYTES: usize = 1024 * 1024;
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(all(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RelayRole {
@@ -14,7 +14,7 @@ pub enum RelayRole {
     Client,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(all(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RelayPermission {
@@ -23,19 +23,19 @@ pub enum RelayPermission {
     Join,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(all(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct CircuitId(pub String);
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(all(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct LaneToken(pub String);
 
 /// Canonical scope carried by HMAC relay tickets. Provider authorization is
 /// deliberately separate from daemon/device authentication.
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(all(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayTicketClaims {
     pub version: u8,
@@ -67,6 +67,12 @@ pub struct RelayTicketClaims {
     /// is signed and why both ends of one deploy always agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
+    /// The region of the slot object that minted this Join ticket: a slot whose daemon registered
+    /// from a region is served by an object named for that region, placed there
+    /// (`relays/cloudflare-do` placement.rs), and the circuit reports its lease to that object.
+    /// Absent on the wire, and from the signing payload, when None, like `region`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }
 
 impl RelayTicketClaims {
@@ -125,7 +131,7 @@ impl RelayTicketClaims {
     }
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(all(test, feature = "schema"), derive(schemars::JsonSchema))]
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum RelayControl {
@@ -366,6 +372,7 @@ mod grant_tests {
             expires_at_unix: 1_300,
             grant: grant.map(str::to_owned),
             region: None,
+            home: None,
         }
     }
 
@@ -450,6 +457,7 @@ mod region_lockstep_tests {
             expires_at_unix: 1_300,
             grant: None,
             region: region.map(str::to_owned),
+            home: None,
         }
     }
 

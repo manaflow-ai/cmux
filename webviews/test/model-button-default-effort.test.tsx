@@ -119,7 +119,7 @@ async function mount(chat: Chat) {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
   const acpmux = [
     ...BUNDLED_MODEL_CATALOG.harnesses.map((harness) => ({

@@ -44,7 +44,7 @@ REPIN_WORKFLOW = ROOT / ".github/workflows/app-ffi-repin.yml"
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 from cmux_next_step_text import inline_steps  # noqa: E402
-from test_seed_derived_data import evaluate  # noqa: E402
+from gha_expr_eval import evaluate  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -2619,4 +2619,11 @@ class PlacementNeverGatesThePublish(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # `--shard I/N` (tests/unittest_shard.py): the lane runner fans this file out under --jobs > 1. Whole it is
+    # 139 cases (about 120 s alone, 320 s recorded, 464 s beside other tests), the longest single command in
+    # python-tests-reading-changes: on 12-13 it hit the budget grace in every sampled pr pipeline / linux run,
+    # was killed (exit 124) and left the step without a verdict. Each case builds its own temporary directory.
+    _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")
+    unittest_shard = importlib.util.module_from_spec(_shard_spec)
+    _shard_spec.loader.exec_module(unittest_shard)
+    unittest_shard.main()

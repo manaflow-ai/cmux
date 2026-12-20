@@ -1,6 +1,7 @@
 #if DEBUG && os(iOS)
 import CmuxMobileChief
 import CmuxMobileDesign
+import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileTerminal
 import CmuxMobileWorkspaces
@@ -21,8 +22,10 @@ import SwiftUI
 /// - `cloud`: a Cloud machine's connect wait (A, the screen's, with the two
 ///   variants it was picked from), its failure with the cause, and Cloud chats
 ///   with no Mac to reach them through;
+/// - `cloudkept`: a Cloud machine opened again, drawing the chats this run last listed while its channel opens;
 /// - `cloudmachines`: Settings → Cloud → Cloud Machines with fixed machines, plan and snapshots.
 /// - `theme-mocha`, `theme-solarized`, `theme-wallpaper`: the chrome under a Mac's theme (`MacThemeGallery`).
+/// - `trio`: New Agent Chat's trio mark at every size, for no to three agents, light and dark (`AgentTrioGallery`).
 /// - `reconnect`: a list riding out a dropped or quiet connection to the Mac with its rows kept
 ///   (Leo 2026-11-21: no "didn't answer in time"): A, the line the Chats list shows
 ///   (`ListStatusRow`), in its three states, then the variants it was picked from, B and C.
@@ -52,6 +55,8 @@ public struct RecoveryGalleryRoot: View {
                 cards
             case "cloud":
                 cloud
+            case "cloudkept":
+                cloudKept
             case "home":
                 home
             case "signedout":
@@ -62,6 +67,8 @@ public struct RecoveryGalleryRoot: View {
                 reconnect
             case "theme-mocha", "theme-solarized", "theme-wallpaper":
                 MacThemeGallery(variant: scene)
+            case "trio":
+                AgentTrioGallery()
             default:
                 states
             }
@@ -142,6 +149,20 @@ public struct RecoveryGalleryRoot: View {
         .background(CmuxMobileTheme.standard.colors.bg.color)
     }
 
+    /// A Cloud machine opened again (the production ``CloudMachineChatsScreen``): its chats as this
+    /// run last listed them (``CloudChatsMemory``), drawn while its channel opens, here one that
+    /// never answers. Before, the screen read "Connecting to atlas-dev through Aziz's Mac Studio…".
+    private var cloudKept: some View {
+        let machine = CloudChatMachine(machineID: "gallery-vm", teamID: "gallery-team", name: "atlas-dev")
+        CloudChatsMemory.shared.keepGalleryChats(at: CloudChatLocation(macID: "gallery-mac", machine: machine))
+        return NavigationStack {
+            CloudMachineChatsScreen(connect: {
+                try await Task.sleep(for: .seconds(3600))
+                throw CancellationError()
+            }, macID: "gallery-mac", machine: machine, macName: "Aziz's Mac Studio", preferredSession: nil)
+        }
+    }
+
     /// A (picked): a quiet line at the top of the list, the same place and type as "Updating…",
     /// so a blip reads as the list refreshing, not as a problem; rows stay tappable.
     /// B: a floating glass pill over the bottom of the list (motion over content; covers the
@@ -179,7 +200,7 @@ public struct RecoveryGalleryRoot: View {
                             Text("Reconnecting…").font(.footnote.weight(.medium))
                         }
                         .padding(.horizontal, 14).padding(.vertical, 8)
-                        .glassEffect(.regular, in: .capsule)
+                        .cmuxMobileGlassEffect(.regular, in: .capsule)
                         .padding(.bottom, 12)
                     }
                 galleryLabel("C · top bar, rows dimmed")
@@ -218,7 +239,7 @@ public struct RecoveryGalleryRoot: View {
                 RetryButton {}
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
-            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 18))
             Spacer()
         }
         .padding(.top, 80)

@@ -1,6 +1,5 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 public import CmuxNextSettings
 public import Foundation
 import os
@@ -63,7 +62,7 @@ public final class CloudHostReplicaFollower {
 
     /// Follows the setting, the account and the local daemon connection.
     /// `account`: the signed-in user's id while Cloud may be called, else nil.
-    public func follow(_ settings: SettingsController, local: DaemonService, account: @escaping @MainActor () -> String?) {
+    public func follow(_ settings: SettingsController, local: any DaemonServiceEndpoint, account: @escaping @MainActor () -> String?) {
         observation?.cancel()
         // task-owner: lives as long as the settings controller; event-driven (Observation)
         observation = Task { [weak self] in

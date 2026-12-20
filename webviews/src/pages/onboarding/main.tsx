@@ -2,10 +2,12 @@ import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { UiProvider, languageDirection } from "../../ui/UiProvider";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createPageClient } from "../shared/pageClient";
 import { renderLocalized } from "../shared/localizedRoot";
 import { createStrings, type Strings, type StringTable } from "../shared/i18n";
-import { ImmersiveOnboardingRoot, type ImmersivePayload } from "./immersive/ImmersiveOnboarding";
+import { ImmersiveSplashEntry } from "./immersive/ImmersiveSplashEntry";
+import type { ImmersivePayload } from "./immersive/ImmersiveOnboarding";
 import "../../ui/ui.css";
 import "../shared/pageBase.css";
 import "./styles.css";
@@ -32,13 +34,37 @@ async function onboardingClient() {
 
 const root = document.getElementById("root");
 if (root && document.documentElement.dataset.cmuxPage === "onboarding") {
+  // Register before the first await. The native paint probe must wait for
+  // setup's dynamic import and, on a Classic upgrade, the three previews.
+  let ready!: () => void;
+  void holdFirstPaint(
+    new Promise<void>((resolve) => {
+      ready = resolve;
+    }),
+    2500,
+  );
   const client = await onboardingClient();
   const probe = client ? await client.call("cmux.onboarding.state", {}).catch(() => null) : null;
-  if (client && probe && typeof probe === "object" && (probe as { immersive?: boolean }).immersive === true) {
+  const isSetup =
+    client && probe && typeof probe === "object" && (probe as { setupModal?: boolean }).setupModal === true;
+  if (!isSetup) ready();
+  if (client && isSetup) {
+    const [{ SetupModalApp }, table] = await Promise.all([import("./setupModal/SetupModalApp"), loadStrings()]);
+    renderLocalized(createRoot(root), table, (strings) => (
+      <UiProvider container={root} dir="ltr">
+        <SetupModalApp
+          strings={strings}
+          client={client}
+          initial={probe as import("./setupModal/types").SetupModalPayload}
+          onReady={ready}
+        />
+      </UiProvider>
+    ));
+  } else if (client && probe && typeof probe === "object" && (probe as { immersive?: boolean }).immersive === true) {
     const reactRoot = createRoot(root);
     const drawImmersive = (strings: Strings) => (
       <UiProvider container={root} dir={languageDirection(strings.language)}>
-        <ImmersiveOnboardingRoot client={client} initial={probe as ImmersivePayload} strings={strings} />
+        <ImmersiveSplashEntry client={client} initial={probe as ImmersivePayload} strings={strings} />
       </UiProvider>
     );
     if (shipped?.en) {

@@ -15,6 +15,7 @@ import {
   cloudVmBillingGrants,
   cloudVmLeases,
   cloudVmNetworks,
+  cloudVmTeamNetworkCidrs,
   cloudVmObservedDestroyCleanups,
   cloudVmAccessGrants,
   cloudVmAccessGrantSessions,
@@ -111,6 +112,7 @@ export type CloudVmAccessLeaseRow = CloudVmLeaseRow & {
 };
 export type CloudVmSessionRow = typeof cloudVmSessions.$inferSelect;
 export type CloudVmNetworkRow = typeof cloudVmNetworks.$inferSelect;
+export type CloudVmTeamNetworkCidrRow = typeof cloudVmTeamNetworkCidrs.$inferSelect;
 export type CloudVmAccessGrantRow = typeof cloudVmAccessGrants.$inferSelect;
 export type CloudVmAccessGrantSessionRow = typeof cloudVmAccessGrantSessions.$inferSelect;
 export type CloudVmTunnelRow = typeof cloudVmTunnels.$inferSelect;
@@ -308,6 +310,12 @@ export type VmRepositoryShape = Partial<VmHealthRepositoryMethods> & {
     readonly cidr?: string | null;
     readonly cidrV6?: string | null;
   }) => Effect.Effect<CloudVmNetworkRow, VmDatabaseError>;
+  /** Reserve one collision-free production team CIDR before provider create. */
+  readonly reserveTeamNetworkCidr?: (input: {
+    readonly teamId: string;
+    readonly provider: ProviderId;
+    readonly candidates: readonly string[];
+  }) => Effect.Effect<string, VmDatabaseError>;
   readonly deleteNetwork?: (id: string) => Effect.Effect<void, VmDatabaseError>;
   readonly findAccessGrant?: (input: {
     readonly userId: string;
@@ -1791,6 +1799,10 @@ function networkUpsertLockKey(input: { readonly userId: string; readonly provide
   return `network:${input.provider}:${input.userId}`;
 }
 
+function teamNetworkCidrLockKey(provider: ProviderId): string {
+  return `team-network-cidr:${provider}`;
+}
+
 /**
  * A personal Freestyle network nothing has used since `idleBefore`. Only a
  * destroyed machine row counts as gone (a failed row may still hold a
@@ -1940,6 +1952,37 @@ export const vmRepositoryLiveShape: VmRepositoryShape = {
           .returning();
         if (!row) throw new Error("upsertNetwork returned no row");
         return row;
+      });
+    }),
+
+  reserveTeamNetworkCidr: (input) =>
+    dbEffect("reserveTeamNetworkCidr", async () => {
+      const db = cloudDb();
+      return db.transaction(async (tx) => {
+        // Every allocator for one provider takes the same transaction lock, so
+        // a candidate check and insert are one serialized operation.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${teamNetworkCidrLockKey(input.provider)}, 0))`);
+        const [existing] = await tx
+          .select({ cidr: cloudVmTeamNetworkCidrs.cidr })
+          .from(cloudVmTeamNetworkCidrs)
+          .where(and(
+            eq(cloudVmTeamNetworkCidrs.teamId, input.teamId),
+            eq(cloudVmTeamNetworkCidrs.provider, input.provider),
+          ))
+          .limit(1);
+        if (existing) return existing.cidr;
+
+        for (const cidr of input.candidates) {
+          const [reserved] = await tx
+            .insert(cloudVmTeamNetworkCidrs)
+            .values({ teamId: input.teamId, provider: input.provider, cidr })
+            .onConflictDoNothing({
+              target: [cloudVmTeamNetworkCidrs.provider, cloudVmTeamNetworkCidrs.cidr],
+            })
+            .returning({ cidr: cloudVmTeamNetworkCidrs.cidr });
+          if (reserved) return reserved.cidr;
+        }
+        throw new Error(`team network CIDR pool exhausted for provider ${input.provider}`);
       });
     }),
 

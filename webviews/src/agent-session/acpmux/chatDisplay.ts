@@ -37,6 +37,12 @@ import {
   highContrastLookValues,
   type HighContrastChatVariable,
 } from "./highContrastLook.experiment";
+import {
+  resolveTranscriptColorArm,
+  transcriptColorAttribute,
+  transcriptColorLook,
+  type TranscriptColorArm,
+} from "./transcriptColor.experiment";
 import { threadMinimapLayout } from "./threadMinimap/layout.experiment";
 import {
   CHAT_UI_FONT_KEY,
@@ -190,7 +196,7 @@ const RETIRED_FULL_MAP = "full";
 /// Settings > Updates > Show Feature Tips (featureTips.tsx), off unless true. Sent with the chat's keys
 /// (Swift AgentPaneDisplaySetting.followedAppPaths). Not in ChatDisplay.
 export const FEATURE_TIPS_KEY = "updates.showFeatureTips";
-/// The AutoCloud feature flag (autoCloudLab.ts, Labs, default off): off, AutoCloud / moved-chat controls are gated for launch.
+/// The legacy AutoCloud Labs key, retained in the display payload for older hosts.
 export { LABS_AUTO_CLOUD_KEY };
 /// cmux-next.json only: command rules and presets naming background commands in the running tray
 /// (session-info/commandLabelSettings.ts; Swift CommandLabelsSetting). Not in ChatDisplay.
@@ -585,7 +591,7 @@ let unreadBanner: UnreadBannerMode = "off";
 let threadMinimapArm: ThreadMinimapArm | null = null;
 let chatDetail: ChatDetail = "normal";
 let featureTipsOn = false;
-let autoCloudLab = false;
+let autoCloudLab = true;
 let commandLabels = "null";
 /// Session Info sections the person turned off (session-info/shownSections.ts); none by default.
 const NO_HIDDEN_SECTIONS: readonly PickableSessionInfoSection[] = [];
@@ -602,6 +608,7 @@ let picked = "[]";
 /// Whether a `display` value has come (host's or the page's own change); until then picks are unknown and modules keep the page's copy.
 let received = false;
 let highContrastArm: keyof typeof highContrastLook.arms = "off";
+let transcriptColorArm: TranscriptColorArm = "off";
 /// The faces value last applied (CHAT_FONT_FACES_KEY), by its cheap key (chatFontFacesKey).
 let appliedFacesKey = "";
 const listeners = new Set<() => void>();
@@ -611,6 +618,7 @@ export function applyChatDisplay(
   root: HTMLElement,
   display: ChatDisplay,
   look: keyof typeof highContrastLook.arms = highContrastArm,
+  semanticColor: TranscriptColorArm = transcriptColorArm,
 ): void {
   for (const [name, value] of Object.entries(chatDisplayVariables(display))) {
     if (value === null) root.style.removeProperty(name);
@@ -622,9 +630,11 @@ export function applyChatDisplay(
   }
   // The look's choices the stylesheet draws by selector (data-transcript-*); none for cmux. A style-only root (a test shim) has no attributes.
   if (typeof root.setAttribute !== "function") return;
+  const effectiveSemanticColor: TranscriptColorArm = look === "high" ? "off" : semanticColor;
   for (const [name, value] of Object.entries({
     ...transcriptLookAttributes(display.transcriptLook),
     ...chatPartAttributes(display),
+    "data-transcript-color": transcriptColorAttribute(effectiveSemanticColor),
   })) {
     if (value === null) root.removeAttribute(name);
     else root.setAttribute(name, value);
@@ -709,6 +719,7 @@ function showChatDisplay(values: Values): void {
   configureKeyStyle(raw);
   const readingValues = readingLookValues(raw, experimentArm(readingLook));
   const nextHighContrastArm = experimentArm(highContrastLook);
+  const nextTranscriptColorArm = resolveTranscriptColorArm(raw, experimentArm(transcriptColorLook));
   const next = resolveChatDisplay(highContrastLookValues(readingValues, nextHighContrastArm));
   const minimap = raw[CHAT_MINIMAP_KEY] === true;
   const renderPipeline = raw["experiments.chat_render_pipeline"] === true;
@@ -736,7 +747,9 @@ function showChatDisplay(values: Values): void {
   const threadMinimap = resolveThreadMinimapArm(raw);
   const detail = defaultDetailOf(raw);
   const tips = raw[FEATURE_TIPS_KEY] === true;
-  const lab = raw[LABS_AUTO_CLOUD_KEY] === true;
+  // AutoCloud is shipped with Cloud. Keep the legacy Labs key in the payload for older hosts,
+  // but do not let its absence hide the normal placement controls.
+  const lab = true;
   const labels = JSON.stringify(raw[COMMAND_LABELS_KEY] ?? null);
   const hiddenSections = hiddenSessionInfoSections(raw);
   const sameHiddenSections = hiddenSections.join(",") === sessionInfoHidden.join(",");
@@ -753,7 +766,7 @@ function showChatDisplay(values: Values): void {
   const first = !received;
   received = true;
   const same = JSON.stringify(next) === JSON.stringify(current);
-  const sameLook = nextHighContrastArm === highContrastArm;
+  const sameLook = nextHighContrastArm === highContrastArm && nextTranscriptColorArm === transcriptColorArm;
   // A font pack's faces (chatFontFaces.ts): a new map replaces the declared faces; once loaded the estimate measures them (measure stacks change), and a new look makes the transcript re-measure every row, like a bundled face load below.
   // An unchanged map (same key; a host push brings a new object each time) applies nothing.
   const rawFaces = raw[CHAT_FONT_FACES_KEY];
@@ -823,18 +836,21 @@ function showChatDisplay(values: Values): void {
   chatDetail = detail;
   if (first || detailChanged) for (const listener of detailListeners) listener(detail);
   featureTipsOn = tips;
-  autoCloudLab = lab;
-  setAutoCloudLab(lab);
+  autoCloudLab = true;
+  setAutoCloudLab(true);
   if (same) {
     // The faces changed what the measure stacks name until they load.
     if (facesChanged) current = { ...current };
     highContrastArm = nextHighContrastArm;
-    if (typeof document !== "undefined") applyChatDisplay(document.documentElement, current, nextHighContrastArm);
+    transcriptColorArm = nextTranscriptColorArm;
+    if (typeof document !== "undefined")
+      applyChatDisplay(document.documentElement, current, nextHighContrastArm, nextTranscriptColorArm);
     for (const listener of listeners) listener();
     return;
   }
   current = next;
   highContrastArm = nextHighContrastArm;
+  transcriptColorArm = nextTranscriptColorArm;
   // A bundled face loads after this event: then the estimate measures it (its measure stack changes), and a new look (same values) makes the transcript re-measure every row, offscreen too (App.tsx `measuredLook`).
   const uiFont = next.uiFont;
   loadChatUiFont(uiFont, () => {
@@ -842,7 +858,8 @@ function showChatDisplay(values: Values): void {
     current = { ...current };
     for (const listener of listeners) listener();
   });
-  if (typeof document !== "undefined") applyChatDisplay(document.documentElement, next, nextHighContrastArm);
+  if (typeof document !== "undefined")
+    applyChatDisplay(document.documentElement, next, nextHighContrastArm, nextTranscriptColorArm);
   for (const listener of listeners) listener();
 }
 
@@ -975,7 +992,7 @@ export const useDefaultPresentation = (): Presentation =>
   useSyncExternalStore(subscribe, presentationSnapshot, presentationSnapshot);
 const featureTipsSnapshot = () => featureTipsOn;
 const autoCloudLabSnapshot = () => autoCloudLab;
-/// Whether the AutoCloud feature flag (LABS_AUTO_CLOUD_KEY, default off) is on: off, no Auto / AutoCloud place is offered anywhere.
+/// Whether AutoCloud placement controls are available in this chat page.
 export const useAutoCloudLab = (): boolean =>
   useSyncExternalStore(subscribe, autoCloudLabSnapshot, autoCloudLabSnapshot);
 const renderPipelineSnapshot = () => renderPipelineOn;

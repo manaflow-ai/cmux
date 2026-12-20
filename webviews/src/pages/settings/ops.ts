@@ -238,6 +238,9 @@ export type DevicesJoinState = {
 };
 
 /** Lists the host shows beside schema rows; `rooms` is null when spaces are unsupported. */
+/** A browser.siteEngines site that opens in WebKit (host `browser_webkit_sites`). */
+export type WebKitRuleSite = { site: string; built_in: boolean };
+
 export type HostLists = {
   /** Existing Debug preference, forwarded unchanged for the picker placement fallback. */
   harness_placement?: string;
@@ -247,6 +250,9 @@ export type HostLists = {
   machines: HostListRow[];
   browser_profiles: BrowserProfile[];
   profile_colors: Array<{ name: string; swatch: string; fill: string }>;
+  /** Settings > Browser > Sites Moved to WebKit: the browser.siteEngines sites the router sends to
+   * WebKit, listed read-only above the person's own; `built_in` marks a default. */
+  browser_webkit_sites?: WebKitRuleSite[];
   /**
    * Theme levels of the active window (`room`, `workspace`) with each theme; a level's
    * theme overrides appearance.theme there (P4). `config` is the Ghostty config's own theme colors,
@@ -271,6 +277,8 @@ export type HostLists = {
   computer_use?: ComputerUseState | null;
   /** Settings > Mobile: iPhone host status, space and phones; text localized by host. */
   iphone?: IPhoneHostState | null;
+  /** Settings > Mobile: the macOS grants the iPhone needs, given up front on this Mac; text localized by host. */
+  phone_access?: PhoneAccessState | null;
   /** Settings > Server: per-server status, version, Restart Recommended, socket, tailnet address; host-localized. */
   server?: ServerHostState | null;
   /** Settings > Devices (plans/cmux-next/add-device-DESIGN.md): every device, app-localized text. */
@@ -394,6 +402,30 @@ export type IPhoneHostState = {
   standby?: IPhoneStandbyState;
 };
 
+/**
+ * Settings > Mobile's "Allow Everything Your iPhone Needs" (`PhoneAccessPageRoute.json` in the app): the
+ * Files & Folders grants the phone's folder browser, uploads and previews need, read without prompting.
+ */
+export type PhoneAccessState = {
+  title: string;
+  help: string;
+  rows: PhoneAccessRow[];
+};
+
+export type PhoneAccessRow = {
+  /** The grant's wire name (`desktop_folder`, `documents_folder`, ...): `cmux.settings.phone_access.grant`'s `kind`. */
+  kind: string;
+  title: string;
+  /** Why the phone needs it. */
+  detail: string;
+  /** `granted`, `denied`, `not_determined` or `unknown` (macOS cannot be asked: check System Settings). */
+  status: string;
+  status_text: string;
+  /** `ask` raises macOS's prompt on this Mac; `open_settings` opens Files & Folders; null once granted. */
+  action: "ask" | "open_settings" | null;
+  action_title: string | null;
+};
+
 /** `IPhoneHostStandby.page` in the app: the Mobile card's standby and sleep lines. */
 export type IPhoneStandbyState = {
   title: string;
@@ -460,6 +492,19 @@ export type PreviousBuild = {
   action: string;
   detail: string;
   build_label: string;
+  refusal: string | null;
+};
+
+/**
+ * Updates > App Update's Switch to cmux Classic (`cmux.settings.app_update.classic`, read when the card shows):
+ * cmux NEXT took Classic's place, and this row puts Classic's last release back. Text is the host's;
+ * `refusal` is why it would not run (null: it would). Null when this app did not replace Classic.
+ */
+export type ClassicSwitch = {
+  version: string;
+  title: string;
+  detail: string;
+  action: string;
   refusal: string | null;
 };
 
@@ -589,7 +634,16 @@ export type AccountsTeamDetails = {
   error: string | null;
   facts: Array<{ label: string; value: string }>;
   membersTitle: string;
-  members: Array<{ id: string; name: string; detail: string | null; role: string; you: string | null }>;
+  /** `avatar` is an inline `data:image/...` URL once loaded; `initials` its fallback (older hosts send neither). */
+  members: Array<{
+    id: string;
+    name: string;
+    detail: string | null;
+    role: string;
+    you: string | null;
+    avatar?: string | null;
+    initials?: string | null;
+  }>;
   /** Pending invitations; null unless admin. */
   invitationsTitle: string | null;
   invitations: Array<{ id: string; email: string; role: string; expires: string | null }> | null;
@@ -668,7 +722,15 @@ export type GitHubConnectionState = {
     canDisconnect: boolean;
     /** An active connection: Reconfigure opens its installation's GitHub page. */
     canReconfigure?: boolean;
+    /** The installation is active (not pending, suspended or failed); absent from an older host. */
+    active?: boolean;
   }>;
+  /**
+   * One row per GitHub identity (github.com and the login, any case): the App's installation and gh's
+   * login for the same account joined by the host (GitHubConnections+Identities.swift). Absent from an
+   * older host, which sends the two lists apart.
+   */
+  identities?: GitHubIdentity[];
   /** Sign In button title while signed out of cmux; null or absent otherwise. */
   signIn?: string | null;
   /** Optional personal GitHub CLI login shown below the App connection. */
@@ -676,6 +738,17 @@ export type GitHubConnectionState = {
   cliSignInDetail?: string;
   /** With `signIn`: the line under the button ("Signs in to cmux.com"). */
   signInBackend?: string | null;
+};
+
+/** One GitHub identity and what it grants: gh's login on this Mac (`cli`), the cmux GitHub App (`app`). */
+export type GitHubIdentity = {
+  /** `github.com/<login>`, lowercased. */
+  id: string;
+  login: string;
+  /** gh's active login, signed in. */
+  default: boolean;
+  cli: AccountRowWire | null;
+  app: GitHubConnectionState["connections"][number] | null;
 };
 
 /** One agent's team key: never the key, only whether set and its summary. */
@@ -975,6 +1048,8 @@ export type ModelConnection = {
   canServeCloud?: boolean;
   cloudFamilies?: string[];
   launchHarness?: string | null;
+  /** acpmux: it runs Particle's inference (`byo_endpoint::is_particle`); hidden while Particle's release gate is closed. */
+  particle?: boolean;
   /** True for a saved key checkable against its provider's standard endpoint. */
   canCheckAccess?: boolean;
   /** Unix seconds for a Claude token captured on this Mac. */
@@ -1200,6 +1275,8 @@ export type AgentHarnessRow = {
   unavailable?: string;
   probeError?: string;
   sourcePath?: string;
+  /** acpmux: it runs Particle's inference (`byo_endpoint::is_particle`); hidden while Particle's release gate is closed. */
+  particle?: boolean;
 };
 
 export type AgentDoctorStep = {
@@ -2892,6 +2969,8 @@ export type SettingsOps = {
   "cmux.settings.machines.vm_host": [{ id: string; on: boolean }, { error?: string }];
   /** Native: Settings > Devices' consent switch of this joined Mac (Screen sharing, Control, Your other Macs); on: person's gesture only. */
   "cmux.settings.devices.join_consent": [{ surface: JoinConsentSurface; on: boolean }, { error?: string }];
+  /** Native: Settings > Mobile's Allow or Open System Settings on one grant the iPhone needs (person's gesture only). */
+  "cmux.settings.phone_access.grant": [{ kind: string }, Record<string, never>];
   /** Native: allow iPhone connections again after the owner removed this Mac (person's gesture only). */
   "cmux.settings.mobile.allow_again": [Record<string, never>, Record<string, never>];
   /** Native: Settings > Server's Restart…: opens the host's confirm, never restarts itself (person's gesture only). */
@@ -2906,6 +2985,10 @@ export type SettingsOps = {
   "cmux.settings.app_update.previous": [Record<string, never>, PreviousBuild | null];
   /** Native: Go Back: restarts once into the kept build via the one rollback path (person's gesture only). */
   "cmux.settings.app_update.rollback": [{ build: string }, Record<string, never>];
+  /** Native: Switch to cmux Classic row, read on demand (null: this app did not replace Classic). */
+  "cmux.settings.app_update.classic": [Record<string, never>, ClassicSwitch | null];
+  /** Native: Switch to Classic: asks in a native dialog, then replaces the app and quits (person's gesture only). */
+  "cmux.settings.app_update.switch_classic": [Record<string, never>, { cancelled?: boolean }];
   /** Native: Updates > Web UI's Check Now (updates.web.check); host lists follow. */
   "cmux.settings.web_updates.check": [Record<string, never>, Record<string, never>];
   /** Native: Updates > Web UI's Roll Back (updates.web.rollback), from the next safe point. */

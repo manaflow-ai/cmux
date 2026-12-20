@@ -809,7 +809,7 @@ fn try_code(
         object.insert(TRY_UNTIL.to_owned(), json!(until_ms));
     }
     human.push_str(&format!(
-        "  trying it on: off by itself in {}\n  cmux customize library on {name}    keep it\n",
+        "  trying it on: off by itself in {}\n  cmux customize keep                  keep it\n  cmux customize revert                put back what was under it\n",
         cmux_customize::library::expire::minutes(duration_ms)
     ));
     Ok(render::Answer::Library { json, human })
@@ -901,13 +901,18 @@ pub(super) fn execute(
                 .transpose()?;
             Answer::TriedOn(customize.try_on(profile.as_ref(), duration_ms, origin, now_ms)?)
         }
-        Request::Keep => Answer::Settled(customize.keep()?.into_iter().collect(), "keep"),
+        Request::Keep => Answer::Settled(
+            customize.keep()?.into_iter().collect(),
+            customize.library_keep_try(origin, now_ms)?,
+            "keep",
+        ),
         Request::Revert => Answer::Settled(
             settled.into_iter().chain(customize.revert_try_on(origin, now_ms)?).collect(),
+            customize.library_revert_try(origin, now_ms)?,
             "revert",
         ),
         Request::Go { pr } => go::go(customize, pr)?,
-        Request::Settle { .. } => Answer::Settled(settled, "settle"),
+        Request::Settle { .. } => Answer::Settled(settled, Vec::new(), "settle"),
         Request::Profiles => Answer::Profiles(customize.profiles()?),
         Request::Recipes { open } => recipes(customize, open, chat)?,
         Request::Library(request) => library::execute(customize, request, origin, now_ms)?,

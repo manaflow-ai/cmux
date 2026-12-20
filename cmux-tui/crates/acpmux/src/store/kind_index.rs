@@ -36,6 +36,10 @@
 
 use super::*;
 
+#[path = "kind_index_sealed.rs"]
+mod sealed;
+pub(super) use sealed::SEAL_PER_PASS;
+
 /// The kinds a chat's log load reads (`hub/queue.rs` `QUEUE_KINDS`, `hub/inbox.rs` `INBOX_KINDS`
 /// and `hub/transfer_authority.rs` `TRANSFER_KINDS`, which a test keeps within these, `hub/log_load.rs` `mark_unknown_outcome` and
 /// `hub/message_events.rs`): a scan for these only reads the copies. A copy made for another list
@@ -176,12 +180,12 @@ pub(crate) fn names_subagent(line: &[u8]) -> bool {
             kind,
             b"tool_call" | b"tool_call_update" | b"tool_call.replay" | b"tool_call_update.replay"
         )
-    }) && (super::SPAWN_AGENT.in_line(line) || super::SUBAGENT_OBJECT.in_line(line))
+    }) && super::line_names_subagent(line)
 }
 
 /// The folder of a chat's copies, beside its `events`.
 pub const DIR: &str = "events-index";
-const SCHEMA: &str = "acpmux.kind-index.v6";
+const SCHEMA: &str = "acpmux.kind-index.v7";
 
 /// A copy's first line, its header, padded with spaces to this many bytes and a newline, so an
 /// addition writes it again in place ([`LocalStore::append_kind_index`]).
@@ -215,6 +219,14 @@ struct Header {
     lines_len: u64,
     lines_hash: u64,
     seal: u64,
+    /// A compressed copy's chunk table, its length in bytes right after the header
+    /// (`store/kind_index_sealed.rs`); none in a plain copy, whose header stays as it was.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    table: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Header {
@@ -231,6 +243,7 @@ impl Header {
             lines_len,
             lines_hash,
             seal: seal(id, len, kinds, parsed, lines_len, lines_hash),
+            table: 0,
         }
     }
 
@@ -262,7 +275,12 @@ pub fn carry_copy(copy: &Path, segment: &Path, to: &Path) -> Result<bool> {
     let Some(end) = bytes.iter().position(|b| *b == b'\n') else { return Ok(false) };
     let Some(head) = bytes.get(..end) else { return Ok(false) };
     let Ok(header) = serde_json::from_slice::<Header>(head) else { return Ok(false) };
-    let mut lines = bytes.split_off(end.saturating_add(1));
+    let mut lines = if header.schema == sealed::SCHEMA_ZST {
+        let Some(lines) = sealed::lines_of(&bytes, &header) else { return Ok(false) };
+        lines
+    } else {
+        bytes.split_off(end.saturating_add(1))
+    };
     lines.truncate(usize::try_from(header.lines_len)?);
     let file = (header.dev, header.ino, header.born_ns);
     let whole = lines.len() as u64 == header.lines_len
@@ -272,7 +290,7 @@ pub fn carry_copy(copy: &Path, segment: &Path, to: &Path) -> Result<bool> {
         && lines.last().is_none_or(|b| *b == b'\n');
     let stamp = Stamp::of(&crate::config::private_state_file(segment)?)?;
     if !whole
-        || header.schema != SCHEMA
+        || (header.schema != SCHEMA && header.schema != sealed::SCHEMA_ZST)
         || header.kinds != kinds()
         || stamp.id.2 == 0
         || stamp.len < header.len
@@ -317,6 +335,9 @@ thread_local! {
     pub(super) static HASHED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Bytes of copies this thread read ([`LocalStore::read_kind_index`]).
     pub(super) static COPY_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Copies of cold segments this thread writes plain, as a store did before they were kept
+    /// compressed (`store/kind_index_sealed.rs`): an older store's folder, for a test.
+    pub(super) static COLD_COPIES_PLAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The most copies [`Checked`] remembers; past it, it forgets them all (each is then hashed
@@ -431,7 +452,7 @@ pub(super) struct Copied {
 /// and where its lines are in it, `start..start + lines_len`; `len`: the bytes of the segment they
 /// cover.
 pub(super) struct Window {
-    file: std::fs::File,
+    file: Source,
     start: u64,
     lines_len: u64,
     len: u64,
@@ -453,6 +474,30 @@ impl std::io::Read for Window {
 impl std::io::Seek for Window {
     fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
         self.file.seek(to)
+    }
+}
+
+/// What a [`Window`] reads: a plain copy's file, or a compressed copy's lines as if plain.
+enum Source {
+    Plain(std::fs::File),
+    Sealed(Box<sealed::Lines>),
+}
+
+impl std::io::Read for Source {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(file) => file.read(buf),
+            Self::Sealed(lines) => lines.read(buf),
+        }
+    }
+}
+
+impl std::io::Seek for Source {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        match self {
+            Self::Plain(file) => file.seek(to),
+            Self::Sealed(lines) => lines.seek(to),
+        }
     }
 }
 
@@ -611,12 +656,8 @@ impl Scan<'_> {
         {
             return Ok(true);
         }
-        let rec = match parse_record(line) {
-            Ok(rec) => rec,
-            Err(e) if self.strict => {
-                anyhow::bail!("{}: a record could not be read: {e}", path.display())
-            }
-            Err(_) => return Ok(true),
+        let Some(rec) = blob_offload::parse_kind_scan_line(path, line, self.strict)? else {
+            return Ok(true);
         };
         Ok(!(call || self.kinds.contains(&rec.kind.as_str())) || visit(rec))
     }
@@ -641,27 +682,28 @@ impl LocalStore {
         mode: ReadBackMode,
     ) -> Result<()> {
         let done = std::cell::Cell::new(false);
+        let blobs = blob_offload::ScanBackBlobs::new(self.dir(id));
         // The kinds of a segment read whole, noted for the next read back (`store/segment_kinds.rs`).
         let noting = std::cell::RefCell::new(None::<super::segment_kinds::Noting>);
         // One line, newest first: false once the read is over (`visit` stopped, or `after`).
         let mut line = |line: &[u8]| {
-            if let Some(noting) = noting.borrow_mut().as_mut() {
-                noting.line(record_dir(line), record_kind(line));
+            let (seq, dir, kind) = super::log_line::line_head_parts(line);
+            if let Some(n) = noting.borrow_mut().as_mut() {
+                n.line(dir, kind);
             }
-            match record_seq(line) {
-                Some(seq) if seq >= before => return true,
-                Some(seq) if seq <= after => {
-                    done.set(true);
-                    return false;
-                }
-                _ => {}
+            if seq.is_some_and(|s| s >= before) {
+                return true;
             }
-            if let (Some(dir), Some(kind)) = (record_dir(line), record_kind(line))
-                && (skip(dir, kind) || may_match.is_some_and(|may| !may(line, dir, kind)))
+            if seq.is_some_and(|s| s <= after) {
+                done.set(true);
+                return false;
+            }
+            if let (Some(d), Some(k)) = (dir, kind)
+                && (skip(d, k) || may_match.is_some_and(|may| !may(line, d, k)))
             {
                 return true;
             }
-            let Ok(rec) = parse_record(line) else { return true };
+            let Some(rec) = blobs.parse(line, &done) else { return !done.get() };
             if rec.seq >= before {
                 return true;
             }
@@ -749,10 +791,10 @@ impl LocalStore {
                 }
             }
             if done.get() {
-                return Ok(());
+                return blobs.finish();
             }
         }
-        Ok(())
+        blobs.finish()
     }
 
     /// Segment `index`'s copy for an indexed read back, made or brought up to date first when the
@@ -1154,6 +1196,7 @@ impl LocalStore {
         let header: Header = serde_json::from_slice(head.get(..end)?).ok()?;
         let file_of = (header.dev, header.ino, header.born_ns);
         let start = end as u64 + 1;
+        let compressed = header.schema == sealed::SCHEMA_ZST;
         let now = Check {
             file: file_id(&file, &meta),
             len: meta.len(),
@@ -1161,12 +1204,12 @@ impl LocalStore {
             lines_len: header.lines_len,
             lines_hash: header.lines_hash,
         };
-        let same = header.schema == SCHEMA
+        let same = (header.schema == SCHEMA || compressed)
             && header.kinds == kinds()
             && segment.id.2 != 0
             && file_of == segment.id
             && segment.len >= header.len
-            && now.len >= start.saturating_add(header.lines_len)
+            && (compressed || now.len >= start.saturating_add(header.lines_len))
             && seal(
                 file_of,
                 header.len,
@@ -1176,7 +1219,16 @@ impl LocalStore {
                 header.lines_hash,
             ) == header.seal
             && self.kind_index_checks.carried_exact(id, index, now);
-        same.then_some(Window {
+        if !same {
+            return None;
+        }
+        // A compressed copy's lines are read as if plain, from the same place.
+        let file = if compressed {
+            Source::Sealed(Box::new(sealed::Lines::open(file, head, &header)?))
+        } else {
+            Source::Plain(file)
+        };
+        Some(Window {
             file,
             start,
             lines_len: header.lines_len,
@@ -1203,7 +1255,8 @@ impl LocalStore {
         let end = head.iter().position(|b| *b == b'\n')?;
         let header: Header = serde_json::from_slice(head.get(..end)?).ok()?;
         let file_of = (header.dev, header.ino, header.born_ns);
-        let same = header.schema == SCHEMA
+        let compressed = header.schema == sealed::SCHEMA_ZST;
+        let same = (header.schema == SCHEMA || compressed)
             && header.kinds == kinds()
             && segment.id.2 != 0
             && file_of == segment.id
@@ -1213,13 +1266,22 @@ impl LocalStore {
             COPY_BYTES.with(|n| n.set(n.get() + head.len() as u64));
             return None;
         }
-        // Bytes past the lines the header covers are an addition a crash cut before its header.
-        let want = header.lines_len.min(now.len.saturating_sub(end as u64 + 1));
-        let mut lines = Vec::with_capacity(usize::try_from(want).ok()?);
-        lines.extend_from_slice(head.get(end.saturating_add(1)..).unwrap_or_default());
-        lines.truncate(usize::try_from(want).ok()?);
-        let rest = want.saturating_sub(lines.len() as u64);
-        (&mut file).take(rest).read_to_end(&mut lines).ok()?;
+        let lines = if compressed {
+            // A compressed copy, read whole and decoded: the lines the plain copy held.
+            let mut bytes = head;
+            file.read_to_end(&mut bytes).ok()?;
+            sealed::lines_of(&bytes, &header)?
+        } else {
+            // Bytes past the lines the header covers are an addition a crash cut before its
+            // header.
+            let want = header.lines_len.min(now.len.saturating_sub(end as u64 + 1));
+            let mut lines = Vec::with_capacity(usize::try_from(want).ok()?);
+            lines.extend_from_slice(head.get(end.saturating_add(1)..).unwrap_or_default());
+            lines.truncate(usize::try_from(want).ok()?);
+            let rest = want.saturating_sub(lines.len() as u64);
+            (&mut file).take(rest).read_to_end(&mut lines).ok()?;
+            lines
+        };
         #[cfg(test)]
         COPY_BYTES.with(|n| n.set(n.get() + (end + 1 + lines.len()) as u64));
         let whole = same
@@ -1274,8 +1336,19 @@ impl LocalStore {
             lines.len() as u64,
             fnv_on(FNV_START, lines),
         );
-        let mut out = header.line().ok_or_else(|| anyhow::anyhow!("kind index header too long"))?;
-        out.extend_from_slice(lines);
+        // A cold segment's copy is never added to: it is kept compressed
+        // (`store/kind_index_sealed.rs`).
+        let compress = dev == COLD_DEV;
+        #[cfg(test)]
+        let compress = compress && !COLD_COPIES_PLAIN.with(std::cell::Cell::get);
+        let out = if compress {
+            sealed::encode((dev, ino, born_ns), len, parsed, lines)?
+        } else {
+            let mut out =
+                header.line().ok_or_else(|| anyhow::anyhow!("kind index header too long"))?;
+            out.extend_from_slice(lines);
+            out
+        };
         let path = self.kind_index_path(id, index);
         crate::config::write_atomic_unsynced(&path, &out)?;
         // The copy as written, for the caller to place its lines against ([`Check`]); None when it

@@ -16,7 +16,8 @@ public struct MacFolderListing: Decodable, Equatable, Sendable {
         /// newer Mac sends opens on a tap, and the Mac answers that tap.
         public enum Lock: String, Decodable, Sendable {
             /// A folder macOS protects (Desktop, Documents, Downloads, iCloud Drive, other disks):
-            /// open only while cmux on the Mac has Full Disk Access.
+            /// open only while cmux on the Mac has Full Disk Access or, from a Mac that says so
+            /// (`locked_service`), that folder's own Files & Folders grant.
             case privacy
         }
 
@@ -26,18 +27,29 @@ public struct MacFolderListing: Decodable, Equatable, Sendable {
         public var modifiedMs: Int64?
         public var hidden: Bool
         public var locked: Lock?
+        /// A locked folder's protected kind (`documents`, `desktop`, ...; hostd `locked_kind`).
+        /// Nil from a Mac before per-folder grants.
+        public var lockedKind: String?
+        /// The TCC service whose own grant (Files & Folders) opens a locked folder (hostd
+        /// `locked_service`); nil when only Full Disk Access does, or from an older Mac.
+        public var lockedService: String?
         public var id: String { name }
 
-        public init(name: String, kind: Kind, size: Int64? = nil, modifiedMs: Int64? = nil, hidden: Bool = false, locked: Lock? = nil) {
+        public init(name: String, kind: Kind, size: Int64? = nil, modifiedMs: Int64? = nil, hidden: Bool = false, locked: Lock? = nil,
+                    lockedKind: String? = nil, lockedService: String? = nil) {
             self.name = name
             self.kind = kind
             self.size = size
             self.modifiedMs = modifiedMs
             self.hidden = hidden
             self.locked = locked
+            self.lockedKind = lockedKind
+            self.lockedService = lockedService
         }
 
-        enum CodingKeys: String, CodingKey { case name, kind, size, modifiedMs = "modified_ms", hidden, locked }
+        enum CodingKeys: String, CodingKey {
+            case name, kind, size, modifiedMs = "modified_ms", hidden, locked, lockedKind = "locked_kind", lockedService = "locked_service"
+        }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -47,6 +59,16 @@ public struct MacFolderListing: Decodable, Equatable, Sendable {
             modifiedMs = try c.decodeIfPresent(Int64.self, forKey: .modifiedMs)
             hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
             locked = try c.decodeIfPresent(String.self, forKey: .locked).flatMap(Lock.init(rawValue:))
+            lockedKind = try? c.decodeIfPresent(String.self, forKey: .lockedKind)
+            lockedService = try? c.decodeIfPresent(String.self, forKey: .lockedService)
+        }
+
+        /// What the person allows on the Mac to open this locked item: its own Files & Folders
+        /// switch when the Mac named one (`locked_service`), else Full Disk Access (all an older
+        /// Mac opens it with). Nil when it isn't locked.
+        public var privacyAccess: MacPrivacyAccess? {
+            guard locked == .privacy else { return nil }
+            return lockedService == nil ? .fullDisk : .filesAndFolders(kind: lockedKind)
         }
 
         /// Whether tapping it opens it: a folder or file macOS doesn't keep from cmux.
@@ -64,17 +86,22 @@ public struct MacFolderListing: Decodable, Equatable, Sendable {
     public var entries: [Entry]
     /// More items than one answer carries.
     public var truncated: Bool
+    /// Each protected kind and whether it opens now (Full Disk Access or its own grant; hostd
+    /// `grants`). Empty from a Mac before per-folder grants.
+    public var grants: [String: Bool]
 
-    public init(path: String, parent: String?, home: String, fullDisk: Bool, entries: [Entry], truncated: Bool = false) {
+    public init(path: String, parent: String?, home: String, fullDisk: Bool, entries: [Entry], truncated: Bool = false,
+                grants: [String: Bool] = [:]) {
         self.path = path
         self.parent = parent
         self.home = home
         self.fullDisk = fullDisk
         self.entries = entries
         self.truncated = truncated
+        self.grants = grants
     }
 
-    enum CodingKeys: String, CodingKey { case path, parent, home, fullDisk = "full_disk", entries, truncated }
+    enum CodingKeys: String, CodingKey { case path, parent, home, fullDisk = "full_disk", entries, truncated, grants }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -84,6 +111,7 @@ public struct MacFolderListing: Decodable, Equatable, Sendable {
         fullDisk = try c.decodeIfPresent(Bool.self, forKey: .fullDisk) ?? false
         entries = try c.decodeIfPresent([Entry].self, forKey: .entries) ?? []
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+        grants = (try? c.decodeIfPresent([String: Bool].self, forKey: .grants)) ?? [:]
     }
 
     /// The path as the person reads it: `~/…` under the Mac's home folder.
@@ -130,20 +158,24 @@ public struct MacFolderStatus: Decodable, Equatable, Sendable {
     public var granted: Bool
     public var home: String
     public var fullDisk: Bool
+    /// Each protected kind and whether it opens now (hostd `grants`); empty from an older Mac.
+    public var grants: [String: Bool]
 
-    public init(granted: Bool, home: String = "", fullDisk: Bool = false) {
+    public init(granted: Bool, home: String = "", fullDisk: Bool = false, grants: [String: Bool] = [:]) {
         self.granted = granted
         self.home = home
         self.fullDisk = fullDisk
+        self.grants = grants
     }
 
-    enum CodingKeys: String, CodingKey { case granted, home, fullDisk = "full_disk" }
+    enum CodingKeys: String, CodingKey { case granted, home, fullDisk = "full_disk", grants }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         granted = try c.decodeIfPresent(Bool.self, forKey: .granted) ?? false
         home = try c.decodeIfPresent(String.self, forKey: .home) ?? ""
         fullDisk = try c.decodeIfPresent(Bool.self, forKey: .fullDisk) ?? false
+        grants = (try? c.decodeIfPresent([String: Bool].self, forKey: .grants)) ?? [:]
     }
 }
 
@@ -189,14 +221,23 @@ public struct MacFolderError: Error, Equatable, Sendable {
     /// other refusal shows as the Mac words it.
     public var code: String
     public var message: String
+    /// For a `privacy` refusal whose folder is known: the setting that opens it.
+    public var access: MacPrivacyAccess?
 
-    public init(code: String, message: String) {
+    public init(code: String, message: String, access: MacPrivacyAccess? = nil) {
         self.code = code
         self.message = message
+        self.access = access
     }
 
-    /// The person's sentence for a close code from Mac `macName`.
-    public static func from(code: String, reason: String, macName: String) -> MacFolderError {
+    /// The person's sentence for a close code from Mac `macName`. `path` is the folder the phone
+    /// asked for: a `privacy` refusal names the grant that opens it (that folder's own Files &
+    /// Folders switch, else Full Disk Access) when the path says which folder it is.
+    public static func from(code: String, reason: String, macName: String, path: String? = nil) -> MacFolderError {
+        if code == "privacy", let kind = path.flatMap(MacPrivacyAccess.folderKind(ofPath:)) {
+            let access = MacPrivacyAccess.access(kind: kind)
+            return MacFolderError(code: code, message: access.title(macName: macName) + ". " + access.settingsPath, access: access)
+        }
         let message: String = switch code {
         case "off": String(localized: "Let iPhones Browse Folders is off on \(macName). Turn it on in cmux Settings > Mobile on that Mac.")
         case "unknown_service": String(localized: "Update cmux on \(macName) to browse its folders from this iPhone.")
@@ -278,7 +319,7 @@ public final class MacFolderBrowsing {
         access.onChoiceChanged { [weak self] macID, choice in self?.choiceChanged(macID, to: choice) }
     }
 
-    /// A Mac's choice left Allow (Don't Allow or Default, in Settings), or Allow for
+    /// A Mac's choice left Allow (Don't Allow or Ask First, in Settings), or Allow for
     /// every Mac ended: each Mac it covered takes this iPhone's grant back, so its list of allowed
     /// iPhones says what the person chose. Best effort: a Mac out of reach keeps the grant until its
     /// switch or Remove iPhone clears it, and this iPhone still never lists its folders without Allow.

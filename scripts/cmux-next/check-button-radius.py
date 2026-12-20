@@ -66,6 +66,10 @@ STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 
 
 def swift_findings(rel, text):
+    if "Radius" not in text:
+        return []
+    if "Button" not in os.path.basename(rel) and "Button" not in text and "button" not in text:
+        return []
     is_button_file = "Button" in os.path.basename(rel) or bool(BUTTON_TYPE.search(text))
     out = []
     for number, raw in enumerate(text.splitlines(), 1):
@@ -112,6 +116,8 @@ def subject_is_button(selector):
 
 
 def css_findings(text):
+    if "border" not in text or "-radius" not in text:
+        return []
     out = []
     # Keep the allow comments' positions: mark the lines that carry one, then drop comments.
     allowed = {text.count("\n", 0, m.start()) + 1 for m in ALLOW_CSS.finditer(text)}
@@ -167,6 +173,8 @@ TSX_PASS = re.compile(r"^rounded-(?:control|none|\[var\(--ds-radius-control\)\]|
 
 
 def tsx_findings(text):
+    if "<button" not in text or "rounded" not in text:
+        return []
     out = []
     for match in TSX_BUTTON.finditer(text):
         classes = next(group for group in match.groups() if group is not None)
@@ -199,12 +207,33 @@ def main(argv):
     for rel, path in walk(root, SWIFT_ROOT, (".swift",)):
         if rel in SKIP:
             continue
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            findings += [(rel, n, what) for n, what in swift_findings(rel, handle.read())]
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if b"Radius" not in raw:
+            continue
+        if "Button" not in os.path.basename(rel) and b"Button" not in raw and b"button" not in raw:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        findings += [(rel, n, what) for n, what in swift_findings(rel, text)]
     for rel, path in walk(root, WEB_ROOT, (".css", ".tsx")):
-        with open(path, encoding="utf-8", errors="replace") as handle:
-            text = handle.read()
-        found = css_findings(text) if rel.endswith(".css") else tsx_findings(text)
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if rel.endswith(".css"):
+            if b"border" not in raw or b"-radius" not in raw:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            found = css_findings(text)
+        else:
+            if b"<button" not in raw or b"rounded" not in raw:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            found = tsx_findings(text)
         findings += [(rel, n, what) for n, what in found]
     if findings:
         for rel, number, what in findings:

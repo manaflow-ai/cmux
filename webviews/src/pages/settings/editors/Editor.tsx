@@ -10,6 +10,8 @@ import { ChatRootsEditor } from "./ChatRootsEditor";
 import { FolderListEditor } from "./FolderListEditor";
 import { HostListEditor } from "./HostListEditor";
 import { MenuEditor } from "./MenuEditor";
+import { WORK_STYLE_KEY } from "./menuChoices";
+import { WorkStyleEditor } from "./WorkStyleEditor";
 import { NumberEditor } from "./NumberEditor";
 import { DiscreteNumberEditor } from "./DiscreteNumberEditor";
 import { ZoomEditor } from "./ZoomEditor";
@@ -29,6 +31,7 @@ import { SearchTemplateEditor } from "./SearchTemplateEditor";
 import { UrlEditor } from "./UrlEditor";
 import { CloudGitHubAuthModeEditor, CloudGitHubLoginEditor } from "../components/CloudGitHubRows";
 import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../components/cloudGitHubSync";
+import { WebKitSitesEditor, WEBKIT_SITES_KEY } from "./WebKitSitesEditor";
 import { InterfaceThemeEditor, ThemeFileButtonEditor, TransparencyThumbsEditor } from "./Phase1Editors";
 import type { EditorProps } from "./types";
 import { ACCENT_KEY, LIQUID_GLASS_KEY, MODE_KEY } from "./editorFaceKind";
@@ -44,13 +47,13 @@ export function Editor(props: EditorProps): ReactNode {
       if (row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY) return <CloudGitHubLoginEditor {...props} />;
       return <ToggleEditor {...props} />;
     case "choice":
+      if (row.key === WORK_STYLE_KEY) return <WorkStyleEditor {...props} />;
       // The accent is a swatch popup like the Theme section's, wherever it shows.
       if (row.key === ACCENT_KEY) return <AccentRowEditor {...props} />;
       if (row.key === MODE_KEY) return <InterfaceThemeEditor {...props} />;
       if (row.key === DEFAULT_MACHINE_SIZE_KEY) return <DefaultMachineSizeEditor {...props} />;
       if (row.key === CLOUD_GITHUB_AUTH_MODE_KEY) return <CloudGitHubAuthModeEditor {...props} />;
-      // Every choice is a menu (Lucas 2026-11-12, after segments read as "containers inside
-      // containers" in the cards): one control shape for every row, as Aside's settings draw it.
+      // Choices without a custom editor use the standard menu.
       return <MenuEditor {...props} />;
     case "choice_or_number":
       return <ChoiceOrNumberEditor {...props} />;
@@ -82,6 +85,8 @@ export function Editor(props: EditorProps): ReactNode {
         <UrlEditor {...props} />
       );
     case "host_list":
+      // Sites Moved to WebKit lists the router's built-in WebKit sites above the person's own.
+      if (row.key === WEBKIT_SITES_KEY) return <WebKitSitesEditor {...props} />;
       return <HostListEditor {...props} />;
     case "folder_list":
       return row.key === "agents.chats.roots" ? <ChatRootsEditor {...props} /> : <FolderListEditor {...props} />;

@@ -12,14 +12,13 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "sidebar.home.add",
         group: GROUP,
-        // Show Chief: the Chief item back in the sidebar, from the palette and the sidebar's empty space while it is
-        // hidden (Leo 2026-12-10: "should you be able to right click the sidebar to add chief back? yes, right?").
+        // The sidebar menu offers exactly one of Add and Remove according to the current layout.
         title: t("SidebarSectionActions", "action.sidebar.home.add", "Show Chief"),
         keywords: &["chief", "home", "sidebar", "section", "add", "pin", "show"],
         category: "sidebar",
         symbol: "house",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "view", 99)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "view", 108).label(t("SidebarSectionActions", "action.sidebar.home.add.sidebar", "Add Chief to Sidebar"))], ..SurfacePlan::DEFAULT },
         cli_name: "sidebar add-home",
         ..Action::DEFAULT
     },
@@ -30,8 +29,8 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["chief", "home", "sidebar", "section", "remove", "unpin", "hide"],
         category: "sidebar",
         symbol: "house.slash",
-        surfaces: PALETTE | KEYBOARD,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("familyMember"), ..SurfacePlan::DEFAULT },
+        surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sidebarBackground", "view", 107).label(t("SidebarSectionActions", "action.sidebar.home.remove.sidebar", "Remove Chief from Sidebar"))], ..SurfacePlan::DEFAULT },
         cli_name: "sidebar remove-home",
         ..Action::DEFAULT
     },
@@ -671,7 +670,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["sidebar", "workspace", "compact", "one line", "tabs"],
         category: "sidebar",
         symbol: "rectangle.grid.1x2",
-        surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
+        surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "action sidebar-compact-list-toggle",
         ..Action::DEFAULT
@@ -683,8 +682,8 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["sidebar", "edit", "arrange", "reorder", "move", "remove", "add", "items", "wiggle", "home screen"],
         category: "sidebar",
         symbol: "square.and.pencil",
-        surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "view", 100)], ..SurfacePlan::DEFAULT },
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         cli_name: "action sidebar-edit",
         ..Action::DEFAULT
     },

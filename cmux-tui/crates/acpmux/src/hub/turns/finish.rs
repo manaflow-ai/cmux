@@ -49,6 +49,18 @@ impl Hub {
             *session.stopping.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(n.next.turn_id.clone());
         }
+        {
+            let mut delivered = session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner());
+            if delivered.as_ref().is_some_and(|d| d.turn_id == turn_id) {
+                if let Some(n) = carried_next {
+                    if let Some(d) = delivered.as_mut() {
+                        d.turn_id = n.next.turn_id.clone();
+                    }
+                } else {
+                    *delivered = None;
+                }
+            }
+        }
         if take_if_turn(&session.stop_restart, turn_id) && result.is_err() {
             result = Ok(super::cancel::forced_answer(true));
         }
@@ -103,6 +115,9 @@ impl Hub {
                 self.save_meta(session);
             }
         }
+        // What the turn added to Claude's transcript is the chat's too, past
+        // Claude's retention (claude_keep.rs), however the turn ended.
+        self.keep_claude_transcript(session);
         // Its to-do call ids still held go with it, however the turn ends or is handed off
         // (`todo_tools.rs`): a late result passes through as any other tool's.
         crate::todo_tools::forget(&session.id);
@@ -123,6 +138,21 @@ impl Hub {
             return result;
         }
         // acpmux ended a turn whose model said nothing for `stalledTurnEndMs`: it failed.
+        // Its agent's own `cancelled` answer to the stall's cancel ends it the same way, whichever
+        // of the two came first (`Session::stalled_cut`).
+        let cut = {
+            let mut cut = session.stalled_cut.lock().unwrap_or_else(|e| e.into_inner());
+            if cut.as_ref().is_some_and(|(t, _)| t == turn_id) { cut.take() } else { None }
+        };
+        if let (Some((_, ms)), Ok(answer)) = (cut, result.as_mut())
+            && answer["stopReason"] == "cancelled"
+            && answer.pointer("/_meta/acpmux/stalledMs").is_none()
+            && let Some(fields) = answer.as_object_mut()
+            && let Some(meta) = fields.entry("_meta").or_insert_with(|| json!({})).as_object_mut()
+            && let Some(acpmux) = meta.entry("acpmux").or_insert_with(|| json!({})).as_object_mut()
+        {
+            acpmux.insert("stalledMs".into(), json!(ms));
+        }
         let stalled = result.as_ref().ok().and_then(Self::stalled_error);
         if let Some(e) = stalled {
             result = Err(e);
@@ -455,6 +485,7 @@ impl Hub {
                     // What the turn spent, where its harness says, for a goal's token budget:
                     // its input as reported (the cache's reads in it, for an ACP harness that
                     // counts them there) and its output (`turn_usage::as_reported`).
+                    self.emit_antigravity_turn_signals(session, v);
                     let (usage, spent) = super::turn_usage::turn_usage(session, v);
                     if let Some(o) = msg.as_object_mut() {
                         o.extend(self.turn_error_fields(session, None));
@@ -618,6 +649,7 @@ impl Hub {
         self.settle_view_at_turn_end(session);
         // Where the next daemon's adoption of its host reads the log from (`hosts/checkpoint.rs`).
         self.checkpoint_at_turn_end(session, child);
+        self.advance_restore_point_at_turn_end(session);
         self.send_offer_result(session);
         self.lane_turn_ended(session, true, turn);
         self.inbox_turn_ended(session, true);
@@ -744,6 +776,12 @@ impl Hub {
         // It no longer reads `stopping`: a Stop that came while its agent started (`cancel.rs`)
         // ends it as stopped, also when the start then failed.
         let was_stopping = take_if_turn(&session.stopping, turn_id);
+        {
+            let mut delivered = session.cancel_delivered.lock().unwrap_or_else(|e| e.into_inner());
+            if delivered.as_ref().is_some_and(|d| d.turn_id == turn_id) {
+                *delivered = None;
+            }
+        }
         // The prompt behind it waits for no turn now (`queue_turn`).
         session.queue_moved.notify_waiters();
         // The agent messages that joined it never reached the agent either: back unheld, unless

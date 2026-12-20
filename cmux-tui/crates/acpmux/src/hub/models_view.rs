@@ -22,7 +22,9 @@
 //! Without a catalog entry the harness keeps today's lists.
 
 use super::*;
-use crate::catalog::{Catalog, CatalogHarness, CatalogService, HarnessModel};
+use crate::catalog::{
+    Catalog, CatalogHarness, CatalogService, HarnessModel, is_specialized_variant, release_line,
+};
 use crate::config::HarnessKind;
 use crate::live_models::LiveModel;
 use cmux_json::JsonSet as _;
@@ -71,8 +73,10 @@ fn curated_json(model: &HarnessModel, catalog: &Catalog) -> Value {
     v
 }
 
-/// A reported model, with the catalog's metadata when `models` describes its id.
+/// A reported model, with the catalog's metadata when `models` describes its id. A name that is
+/// only the id's slug reads by the catalog's name for that slug ([`slug_name`]).
 fn reported_json((id, name): &(String, String), catalog: &Catalog) -> Value {
+    let name = slug_name(id, name, catalog).unwrap_or(name.as_str());
     let mut v = json!({"id": id, "name": name, "curated": false});
     if let (Some(out), Some(Ok(Value::Object(extra)))) =
         (v.as_object_mut(), catalog.models.get(id).map(serde_json::to_value))
@@ -84,6 +88,23 @@ fn reported_json((id, name): &(String, String), catalog: &Catalog) -> Value {
         }
     }
     v
+}
+
+/// The catalog's name for a model an agent names by its bare slug: Cursor reports
+/// `claude-opus-5-5[context=300k,effort=medium,fast=false]` named "claude-opus-5-5"
+/// (cursor-agent 2026.12.10). Only when the name is the id less a `[...]` variant, and some
+/// `<provider>/<slug>` in the catalog's models names it; a first-party key (one `/`) wins.
+fn slug_name<'a>(id: &str, name: &str, catalog: &'a Catalog) -> Option<&'a str> {
+    let slug = id.split_once('[').map_or(id, |(base, _)| base);
+    if name != slug || slug.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    let mut found = catalog
+        .models
+        .iter()
+        .filter(|(key, _)| key.rsplit_once('/').is_some_and(|(_, last)| last == slug));
+    let first = found.clone().find(|(key, _)| key.matches('/').count() == 1);
+    first.or_else(|| found.next()).map(|(_, info)| info.name.as_str()).filter(|n| !n.is_empty())
 }
 
 /// The reasoning levels the agent's model list names on each row that declares
@@ -188,7 +209,11 @@ fn offered(
     // A newer release of a family it already runs shows even when this CLI predates it.
     let newer = if picks { newer_than_menu(curated, catalog, reported) } else { Vec::new() };
     for model in &curated.models {
-        if !picks || lists(reported, model) || newer.contains(&model.id) {
+        if picks {
+            if lists(reported, model) || newer.contains(&model.id) {
+                out.push(curated_row(model, catalog, reported));
+            }
+        } else if !is_specialized_variant(model, curated, catalog) {
             out.push(curated_row(model, catalog, reported));
         }
     }
@@ -269,20 +294,6 @@ fn newer_than_menu(
         .collect()
 }
 
-/// A model id without its version: "gpt-6.1-sol" and "gpt-6.2-sol" are both "gpt-sol". A newer
-/// release continues a line the menu lists, so a variant the feed files under the same family and
-/// dates later is not one: "gpt-6.1-sol-healthcare" (models.dev, 2026-11-24, family gpt-sol) is
-/// line "gpt-sol-healthcare", and an older Codex that lists GPT-6.1 Sol does not get it leading
-/// its menu as the newest Sol.
-fn release_line(id: &str) -> String {
-    let id = id.rsplit('/').next().unwrap_or(id);
-    let parts: Vec<&str> = id
-        .split('-')
-        .filter(|part| !part.chars().all(|c| c.is_ascii_digit() || c == '.'))
-        .collect();
-    parts.join("-")
-}
-
 /// Preserve the harness's own picker order independently of the catalog's metadata order.
 /// An alias maps to the release row in `models`; repeated ids never add a second menu row.
 fn picker_models(reported: &[(String, String)], models: &[Value]) -> Vec<String> {
@@ -316,6 +327,18 @@ fn current(reported: &[(String, String)], live: Option<&[LiveModel]>) -> Vec<(St
     reported.iter().filter(|(id, _)| !upgraded(id)).cloned().collect()
 }
 
+// A client reading local provider settings cannot distinguish a missing
+// model from one deliberately hidden by this daemon. Never publish the
+// disabled IDs or backend errors. When any exclusions apply, only the
+// daemon's own list is authoritative.
+fn allows_profile_models(
+    name: &str,
+    disabled: &[String],
+    refused: &std::collections::HashMap<(String, String), String>,
+) -> bool {
+    name == "opencode" && disabled.is_empty() && !refused.keys().any(|(harness, _)| harness == name)
+}
+
 /// The harness-level catalog fields a picker shows.
 fn harness_catalog_json(curated: &CatalogHarness) -> Value {
     let mut v = json!({"id": curated.id, "name": curated.name, "brand": curated.brand, "families": curated.families, "modelSource": curated.model_source});
@@ -334,7 +357,9 @@ impl Hub {
         self.open_kept_list_probes();
         let cfg = self.config.read().await;
         let refused = self.refused_models.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let probe_errors = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        // The base's store: a failed probe bars update-only Codex models whether or not it is
+        // being retried (only the picker's status reads the retry overlay).
+        let probe_errors = self.probe_failures_raw();
         let catalog = self.catalog.current();
         let health = self.health.rows();
         let mut out = Vec::new();
@@ -371,28 +396,53 @@ impl Hub {
             // A live model (including an explicit profile declaration) always wins over
             // a release note. A newer bundle alone cannot prove account access.
             let mut added = Vec::new();
-            if live.is_some()
+            if let Some(live) = &live
                 && !probe_errors.contains_key(name)
                 && profile.models.is_empty()
                 && crate::codex_app_server::is_profile_launch(&profile.argv)
                 && let Some(row) = health.iter().find(|r| r.id == *name && r.outdated)
                 && let (Some(new), Some(version)) = (&row.new_codex_models, &row.latest)
             {
+                let reason = format!(
+                    "Included in Codex {version}. Update Codex to check availability for this account."
+                );
                 for (id, display) in new {
-                    if !models.iter().any(|m| {
+                    let existing = models.iter_mut().find(|m| {
                         m["id"].as_str() == Some(id)
                             || m["aliases"]
                                 .as_array()
                                 .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(id)))
-                    }) {
-                        models.push(json!({"id": id, "name": display, "curated": false, "codexUpdateVersion": version,
-                            "unavailable": format!("Included in Codex {version}. Update Codex to check availability for this account.")}));
+                    });
+                    let live_has = live.iter().any(|m| {
+                        m.id == *id
+                            || existing.as_deref().is_some_and(|e| {
+                                e["id"].as_str() == Some(m.id.as_str())
+                                    || e["aliases"].as_array().is_some_and(|a| {
+                                        a.iter().any(|v| v.as_str() == Some(m.id.as_str()))
+                                    })
+                            })
+                    });
+                    if live_has {
+                        continue;
+                    }
+                    if let Some(existing) = existing {
+                        existing.set("codexUpdateVersion", json!(version));
+                        existing.set("unavailable", json!(reason));
+                    } else {
+                        models.push(json!({
+                            "id": id,
+                            "name": display,
+                            "curated": false,
+                            "codexUpdateVersion": version,
+                            "unavailable": reason,
+                        }));
                         added.push(id.clone());
                     }
                 }
             }
             if let Some(acp) = &acp {
                 add_variant_efforts(&mut models, &acp.efforts);
+                super::meta_fast::add_fast(&mut models, &acp.fast);
             }
             if super::muse_effort::native(&profile.argv) {
                 super::muse_effort::catalog(&mut models);
@@ -420,10 +470,25 @@ impl Hub {
                 };
             let mut entry = json!({"harness": name, "kind": profile.kind, "isDefault": cfg.default_harness.as_deref() == Some(name), "models": models});
             if let Some(top) = top {
+                if !top.is_empty() && allows_profile_models(name, disabled, &refused) {
+                    entry.set("allowProfileModels", json!(true));
+                }
                 entry.set("topModels", json!(top));
             }
-            if let Some(reason) = probe_errors.get(name) {
+            let (probe_error, confirmed, checking) = self.probe_view(name);
+            if let Some(reason) = probe_error {
+                // A sign-in the agent's login clears: the picker offers that login.
+                if crate::recovery::probe_wants_sign_in(&reason) {
+                    entry.set("probeSignIn", json!(true));
+                }
                 entry.set("probeError", json!(reason));
+                if confirmed {
+                    // A chat start was refused (sign-in): it stands until an answer, never checking.
+                    entry.set("probeErrorConfirmed", json!(true));
+                }
+            } else if checking {
+                // A failed probe is being retried (`probe_retry.rs`): unknown, not unavailable.
+                entry.set("probeChecking", json!(true));
             }
             if let Some(curated) = &curated {
                 entry.set("catalog", harness_catalog_json(curated));

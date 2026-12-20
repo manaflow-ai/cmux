@@ -51,4 +51,18 @@ describe("factorSharedCss", () => {
       factorSharedCss([".shared{background:url(font.woff2)}.one{}", ".shared{background:url(font.woff2)}.two{}"]),
     ).toThrow("relative URL");
   });
+
+  test("rolls back a mid-rule common prefix to the previous complete top-level node", () => {
+    const styles = [".shared{color:red}.same-prefix{color:blue}", ".shared{color:red}.same-prefix{color:green}"];
+    const { shared, remainders } = factorSharedCss(styles);
+    expect(shared).toBe(".shared{color:red}");
+    expect(remainders).toEqual([".same-prefix{color:blue}", ".same-prefix{color:green}"]);
+  });
+
+  test("handles a non-delimited EOF at-rule matching a longer stylesheet prefix", () => {
+    const styles = [".shared{color:red}@layer foo", ".shared{color:red}@layer foo.bar{}"];
+    const { shared, remainders } = factorSharedCss(styles);
+    expect(shared).toBe(".shared{color:red}");
+    expect(remainders).toEqual(["@layer foo", "@layer foo.bar{}"]);
+  });
 });

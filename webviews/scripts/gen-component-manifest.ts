@@ -74,7 +74,9 @@ const firstSentence = (s: string) => {
 function galleryEntries(): (Entry & { covers: string[] })[] {
   const out: (Entry & { covers: string[] })[] = [];
   for (const file of walk(SRC).filter((f) => /\.gallery\.tsx$/.test(f))) {
-    const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
+    const text = readFileSync(file, "utf8");
+    if (!text.includes("componentEntry")) continue;
+    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
     const visit = (node: ts.Node) => {
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "componentEntry") {
         const arg = node.arguments[0];
@@ -121,21 +123,53 @@ function readEntry(o: ts.ObjectLiteralExpression, file: string, sf: ts.SourceFil
   };
 }
 
-function build(): Component[] {
-  const files = [...walk(UI), ...walk(KIT)].filter((f) => isSource(f) || f === join(KIT, "index.ts"));
-  const config = ts.getParsedCommandLineOfConfigFile(
-    join(ROOT, "tsconfig.json"),
-    {},
+let cachedCompilerOptions: ts.CompilerOptions | undefined;
+function compilerOptions(): ts.CompilerOptions {
+  if (cachedCompilerOptions) return cachedCompilerOptions;
+  const configPath = join(ROOT, "tsconfig.json");
+  const read = ts.readConfigFile(configPath, ts.sys.readFile);
+  if (read.error) {
+    throw new Error(ts.flattenDiagnosticMessageText(read.error.messageText, "\n"));
+  }
+  const parsed = ts.parseJsonConfigFileContent(
+    read.config,
     {
       ...ts.sys,
-      onUnRecoverableConfigFileDiagnostic: (d) => {
-        throw new Error(ts.flattenDiagnosticMessageText(d.messageText, "\n"));
-      },
+      // Only compilerOptions are needed; `build()` passes the explicit UI/kit root file list.
+      readDirectory: () => [],
     },
+    ROOT,
+    { noEmit: true },
+    configPath,
   );
-  const program = ts.createProgram(files, { ...config!.options, noEmit: true });
+  cachedCompilerOptions = { ...parsed.options, noEmit: true };
+  return cachedCompilerOptions;
+}
+
+type BuildContext = { host?: ts.CompilerHost; program?: ts.Program };
+
+function build(ctx?: BuildContext): Component[] {
+  const files = [...walk(UI), ...walk(KIT)].filter((f) => isSource(f) || f === join(KIT, "index.ts"));
+  const options = compilerOptions();
+  const host = ctx?.host ?? ts.createCompilerHost(options);
+  const program = ts.createProgram(files, options, host, ctx?.program);
+  if (ctx) {
+    ctx.host = host;
+    ctx.program = program;
+  }
   const checker = program.getTypeChecker();
   const entries = galleryEntries();
+  const entriesByCover = new Map<string, (Entry & { covers: string[] })[]>();
+  for (const entry of entries) {
+    for (const cover of new Set(entry.covers)) {
+      let bucket = entriesByCover.get(cover);
+      if (!bucket) {
+        bucket = [];
+        entriesByCover.set(cover, bucket);
+      }
+      bucket.push(entry);
+    }
+  }
   const isOwn = (f: string) => !f.includes("/node_modules/");
 
   const kitBarrel = program.getSourceFile(join(KIT, "index.ts"))!;
@@ -147,6 +181,7 @@ function build(): Component[] {
   }
 
   const found = new Map<string, Component>();
+  const foundNames = new Set<string>();
   const add = (decl: ts.Node, sym: ts.Symbol, name: string) => {
     const sf = decl.getSourceFile();
     const file = rel(sf.fileName);
@@ -208,8 +243,9 @@ function build(): Component[] {
       ts.forEachChild(n, scan);
     };
     scan(stmt);
-    const covering = entries.filter((e) => e.covers.includes(`${file}#${name}`));
+    const covering = entriesByCover.get(`${file}#${name}`) ?? [];
     const explicit = status && typeof status.comment === "string" ? status.comment.trim() : "";
+    foundNames.add(name);
     found.set(`${file}#${name}`, {
       name,
       file,
@@ -236,10 +272,14 @@ function build(): Component[] {
     }
   }
   // Barrel re-exports that live outside src/ui and src/kit (Icon, Spinner) are listed from where they are defined.
+  let kitExportSymbols: Map<string, ts.Symbol> | undefined;
   for (const name of kitNames) {
-    if (![...found.values()].some((c) => c.name === name) && /^[A-Z]/.test(name)) {
-      const mod = checker.getSymbolAtLocation(kitBarrel)!;
-      const ex = checker.getExportsOfModule(mod).find((s) => s.name === name);
+    if (!foundNames.has(name) && /^[A-Z]/.test(name)) {
+      if (!kitExportSymbols) {
+        const mod = checker.getSymbolAtLocation(kitBarrel)!;
+        kitExportSymbols = new Map(checker.getExportsOfModule(mod).map((s) => [s.name, s]));
+      }
+      const ex = kitExportSymbols.get(name);
       let real = ex;
       if (real && real.flags & ts.SymbolFlags.Alias) real = checker.getAliasedSymbol(real);
       const d = real?.declarations?.[0];
@@ -263,7 +303,8 @@ function build(): Component[] {
       ts.forEachChild(n, scan);
     };
     scan(stmt);
-    const covering = entries.filter((e) => e.covers.includes(`${file}#${name}`));
+    const covering = entriesByCover.get(`${file}#${name}`) ?? [];
+    foundNames.add(name);
     found.set(`${file}#${name}`, {
       name,
       file,
@@ -349,8 +390,8 @@ function page(c: Component): string {
   return out.join("\n") + "\n";
 }
 
-function render(): Map<string, string> {
-  const all = build();
+function render(ctx?: BuildContext): Map<string, string> {
+  const all = build(ctx);
   const files = new Map<string, string>();
   const names = new Map<Component, string>(all.map((c) => [c, pageName(c, all)]));
   files.set(
@@ -382,11 +423,14 @@ function render(): Map<string, string> {
   return files;
 }
 
-const files = render();
+const buildContext: BuildContext = {};
+const files = render(buildContext);
 if (process.argv.includes("--check")) {
   // The outputs are gitignored (no committed generated files), so there is nothing on disk to compare:
-  // the check is that the source still generates, and generates the same bytes twice.
-  const again = render();
+  // the check is that the source still generates, and generates the same bytes twice. Reusing the
+  // compiler host and parsed SourceFiles via `ts.createProgram(..., oldProgram)` keeps a fresh
+  // type-checker and full render pass while avoiding re-parsing unchanged library `.d.ts` files.
+  const again = render(buildContext);
   const problems: string[] = [];
   for (const [f, text] of files) if (again.get(f) !== text) problems.push(`${rel(f)} differs between two runs`);
   if (![...files.keys()].some((f) => f.startsWith(DOCS))) problems.push("no component was found");

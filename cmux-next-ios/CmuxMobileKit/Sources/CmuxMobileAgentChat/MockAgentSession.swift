@@ -2,6 +2,7 @@
 #if DEBUG
 import CmuxAgentQuestion
 import CmuxMobileModel
+import CmuxMobileTransport
 import Foundation
 
 /// An offline `AgentSessionSource` that streams a realistic Claude Code style
@@ -12,6 +13,9 @@ import Foundation
 @MainActor
 public final class MockAgentSession: AgentSessionSource {
     public let summary: AgentSessionSummary
+    /// The demo Mac's `upload` service (`CMUX_MOBILE_DEMO_UPLOAD_BPS`, `CMUX_MOBILE_DEMO_ATTACH`):
+    /// the app's own upload over an in-process link at that rate (``ThrottledUploadLink``).
+    public var attachmentUploader: AttachmentUploads.Uploader? = DemoUploadPlan.uploaderFromEnvironment()
     let sleep: @Sendable (Duration) async throws -> Void
     private var continuation: AsyncStream<AgentSessionEvent>.Continuation?
     private var running: Task<Void, Never>?

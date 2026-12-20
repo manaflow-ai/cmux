@@ -128,8 +128,19 @@ function statementOf(node: ts.Node): ts.Node {
   return at;
 }
 
+const ASCII_UNICODE_ESCAPE = /\\u(?:00[0-7][0-9a-fA-F]|\{0*[0-7]?[0-9a-fA-F]\})/;
+
+function mayHaveFixedWait(text: string): boolean {
+  if (ASCII_UNICODE_ESCAPE.test(text)) return true;
+  if (/\bwaitForTimeout\b/.test(text)) return true;
+  if (/\bBun\b/.test(text) && /\bsleep(?:Sync)?\b/.test(text)) return true;
+  if (/\bsetTimeout\b/.test(text) && /\bPromise\b/.test(text)) return true;
+  return false;
+}
+
 /** Each unmarked fixed wait in a test source, as `file:line`. */
 export function findFixedWaits(file: string, text: string): string[] {
+  if (!mayHaveFixedWait(text)) return [];
   const source = ts.createSourceFile(
     file,
     text,
@@ -137,9 +148,10 @@ export function findFixedWaits(file: string, text: string): string[] {
     true,
     file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
-  const lines = text.split("\n");
+  let lines: string[] | undefined;
   const line = (position: number) => source.getLineAndCharacterOfPosition(position).line;
   const marked = (node: ts.Node) => {
+    lines ??= text.split("\n");
     const statement = statementOf(node);
     const first = line(statement.getStart(source));
     // The comment block just above may wrap: its marker can open any of its lines.
@@ -174,40 +186,44 @@ export function findFixedWaits(file: string, text: string): string[] {
     ts.forEachChild(node, visit);
   };
   visit(source);
-  // A use of a helper: a call, or the helper passed or returned as a value (`act(settle)`,
-  // `return { open }`), which something then calls with no arguments.
-  const waitingUse = (node: ts.Node): string | undefined => {
-    if (!ts.isIdentifier(node)) return undefined;
-    const helper = helpers.get(node.text);
-    const parent = node.parent;
-    if (!helper || isDeclarationName(node)) return undefined;
-    if (ts.isPropertyAccessExpression(parent) && parent.name === node) return undefined;
-    if (ts.isPropertyAssignment(parent) && parent.name === node) return undefined;
-    if (ts.isTypeQueryNode(parent)) return undefined;
-    const zeroAt = helper.zeroDefaultAt;
-    if (zeroAt === undefined) return node.text;
-    const call = ts.isCallExpression(parent) && parent.expression === node ? parent : undefined;
-    const argument = call?.arguments[zeroAt];
-    return argument !== undefined && !isZero(argument) ? node.text : undefined;
-  };
-  for (let known = -1; known !== helpers.size;) {
-    known = helpers.size;
-    const promote = (node: ts.Node) => {
-      const used = waitingUse(node);
-      const named = used && enclosingNamed(node);
-      if (named && named.name !== used && !helpers.has(named.name) && !marked(node)) place(node as ts.Identifier, null);
-      ts.forEachChild(node, promote);
-    };
-    promote(source);
-  }
-  // Every unmarked wait counts, and every unmarked use of a helper outside its own body.
+  if (helpers.size === 0 && waits.length === 0) return [];
   const counted = new Set<ts.Node>(waits);
-  const count = (node: ts.Node) => {
-    const used = waitingUse(node);
-    if (used && enclosingNamed(node)?.name !== used && !marked(node)) counted.add(node);
-    ts.forEachChild(node, count);
-  };
-  count(source);
+  if (helpers.size > 0) {
+    // A use of a helper: a call, or the helper passed or returned as a value (`act(settle)`,
+    // `return { open }`), which something then calls with no arguments.
+    const waitingUse = (node: ts.Node): string | undefined => {
+      if (!ts.isIdentifier(node)) return undefined;
+      const helper = helpers.get(node.text);
+      const parent = node.parent;
+      if (!helper || isDeclarationName(node)) return undefined;
+      if (ts.isPropertyAccessExpression(parent) && parent.name === node) return undefined;
+      if (ts.isPropertyAssignment(parent) && parent.name === node) return undefined;
+      if (ts.isTypeQueryNode(parent)) return undefined;
+      const zeroAt = helper.zeroDefaultAt;
+      if (zeroAt === undefined) return node.text;
+      const call = ts.isCallExpression(parent) && parent.expression === node ? parent : undefined;
+      const argument = call?.arguments[zeroAt];
+      return argument !== undefined && !isZero(argument) ? node.text : undefined;
+    };
+    for (let known = -1; known !== helpers.size;) {
+      known = helpers.size;
+      const promote = (node: ts.Node) => {
+        const used = waitingUse(node);
+        const named = used && enclosingNamed(node);
+        if (named && named.name !== used && !helpers.has(named.name) && !marked(node))
+          place(node as ts.Identifier, null);
+        ts.forEachChild(node, promote);
+      };
+      promote(source);
+    }
+    // Every unmarked wait counts, and every unmarked use of a helper outside its own body.
+    const count = (node: ts.Node) => {
+      const used = waitingUse(node);
+      if (used && enclosingNamed(node)?.name !== used && !marked(node)) counted.add(node);
+      ts.forEachChild(node, count);
+    };
+    count(source);
+  }
   const name = path.relative(root, file);
   return [...counted]
     .map((node) => line(node.getStart(source)))

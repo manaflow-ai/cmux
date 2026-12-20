@@ -29,6 +29,8 @@ use tokio::sync::mpsc;
 /// listener, which `$FAKE_DIR/approve` stands for here. `$FAKE_DIR/no-listener`
 /// leaves the browser out (a CLI with no listener).
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
+# A terminal-only Claude launcher refuses the daemon unless asked to exec the CLI.
+[ "$SR2_CLAUDE_WRAPPED" = 1 ] || exit 69
 if [ "$1 $2 $3" = "auth status --json" ]; then
   if [ -f "$CLAUDE_CONFIG_DIR/.credentials.json" ]; then
     printf '{"loggedIn":true,"authMethod":"claude.ai"}\n'
@@ -74,6 +76,7 @@ const FAKE_CODEX: &str = r#"#!/bin/sh
 for v in OPENAI_API_KEY OPENAI_BASE_URL CODEX_API_KEY DISPLAY; do
   eval "x=\${$v-}"; [ -z "$x" ] || { echo "leaked $v" >&2; exit 65; }
 done
+[ -z "${SR2_CLAUDE_WRAPPED-}" ] || exit 69
 [ -d "$CODEX_HOME" ] || exit 66
 case "$*" in
   "login --device-auth")
@@ -103,6 +106,13 @@ done
 [ -d "$GROK_HOME" ] || exit 68
 case "$*" in
   "login --device-auth"|"login --device-code")
+    if [ -f "$(dirname "$GROK_HOME")/grok-unified" ]; then
+      # The unified grok 2.0.15's own words (stderr, no terminal): Cursor's page and no code.
+      printf 'Open this URL in a browser to sign in:\n\n  https://cursor.com/api/auth/login?redirect_uri=%%2FloginDeepControl%%3Fchallenge%%3Dfixture%%26surface%%3Dgrok-build&force_authkit=1\n\nWaiting for the sign-in to finish...\n' >&2
+      sleep 1
+      printf '{"cursor::session":{"auth_mode":"m","key":"k","refresh_token":"r"}}' > "$GROK_HOME/auth.json"
+      exit 0
+    fi
     # grok 1.0.77's own words on Linux.
     printf 'To sign in, open this URL in your browser:\n  https://accounts.x.ai/oauth2/device?user_code=WDJB-MJHT\nConfirm this code in your browser:\n  WDJB-MJHT\n\033[90mOnly continue with a code you requested. Don'"'"'t share it with anyone.\033[0m\nWaiting for authorization...\n'
     sleep 1
@@ -486,6 +496,29 @@ async fn gemini_and_grok_login_over_the_wire() {
     // A remote WebSocket page never runs one.
     let (mut web, _) = C::new(hub.clone(), Origin::Web).await;
     web.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "grok"})).await.unwrap_err();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The unified Grok CLI (2.x) signs in on Cursor's page with no code and keeps a
+/// `cursor::session`: Settings > Models > SuperGrok used to wait out the link and fail.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unified_grok_login_over_the_wire() {
+    let d = dir("grok-unified");
+    let hub = hub(&d);
+    std::fs::write(d.join("grok-unified"), "").unwrap();
+    let (mut c, _) = C::new(hub.clone(), Origin::Local).await;
+    let s = c.call(method::MUX_AGENT_LOGIN_START, json!({"agent": "grok"})).await.unwrap();
+    assert_eq!(
+        s["url"],
+        "https://cursor.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fchallenge%3Dfixture%26surface%3Dgrok-build&force_authkit=1"
+    );
+    assert!(s.get("userCode").is_none_or(Value::is_null), "{s}");
+    assert_eq!(s["needsCode"], false);
+    let r = c.call(method::MUX_AGENT_LOGIN_FINISH, json!({"loginId": s["loginId"]})).await.unwrap();
+    assert_eq!(r, json!({"signedIn": true, "restarted": false, "agent": "grok"}));
+    let state = c.call(method::MUX_CONNECTIONS, json!({})).await.unwrap();
+    assert_native_connection(&state, "grok");
     let _ = std::fs::remove_dir_all(&d);
 }
 

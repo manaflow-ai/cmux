@@ -27,14 +27,15 @@ import { MATCH_LIMIT, type FindRange, type FindTarget } from "./editorFind";
 import { DARK_THEME, LIGHT_THEME, SyntaxEngine, editorThemes } from "./syntax";
 import { analyzeText, LineEndings, lineEndingLabel } from "./textCodec";
 import {
-  MONACO_THEME_VARIABLES,
   isLargeFile,
   modelOptions,
   monacoOptions,
+  resolveEditorChromeColors,
   settingsForLanguage,
   type EditorSettings,
 } from "./settings";
-import { cssColorToHex } from "./colors";
+import { DEFAULT_OPAQUE_DARK_HEX, DEFAULT_OPAQUE_LIGHT_HEX, cssColorToHex } from "./colors";
+import { installStickyScrollClip } from "./stickyScrollClip";
 import type { VimHandle } from "./vimMode";
 import { markScrolling, onScrollerStyleChange, scrollerStyle } from "../../scrollers";
 
@@ -341,6 +342,9 @@ export class MonacoView implements CodeView {
       theme: this.themeName(),
     } as monaco.editor.IStandaloneEditorConstructionOptions);
     this.disposables.push(
+      // Hide scrolled lines and gutter numbers behind the sticky header via clip-path instead of
+      // painting an opaque slab, so wallpaper/glass backdrops stay seamless through sticky scroll.
+      { dispose: installStickyScrollClip(this.editor.getContainerDomNode()) },
       monaco.editor.registerLinkOpener({
         open: (uri) => {
           this.callbacks.openLink(uri.toString(true));
@@ -528,13 +532,15 @@ export class MonacoView implements CodeView {
    * `--cmux-editor-*` properties (so theme.css changes the editor too). Token rules come from Shiki.
    */
   private defineChromeThemes(): void {
-    const chrome: Record<string, string> = {};
     const style = getComputedStyle(this.container);
-    for (const [variable, keys] of MONACO_THEME_VARIABLES) {
-      const color = cssColorToHex(style.getPropertyValue(variable), this.container);
-      if (color) for (const key of keys) chrome[key] = color;
-    }
-    this.chrome = chrome;
+    const dark = this.themeName() === DARK_THEME;
+    const fallbackSurface =
+      cssColorToHex("var(--cmux-surface-solid, var(--cmux-app-content, Canvas))", this.container) ??
+      (dark ? DEFAULT_OPAQUE_DARK_HEX : DEFAULT_OPAQUE_LIGHT_HEX);
+    this.chrome = resolveEditorChromeColors(
+      (variable) => cssColorToHex(style.getPropertyValue(variable), this.container),
+      fallbackSurface,
+    );
   }
   private chrome: Record<string, string> = {};
 

@@ -227,6 +227,9 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     private var sendLaterHeight: CGFloat { sendLaterDate == nil ? 0 : SendLaterChipView.height + 10 }
 
     private(set) var fieldHeight: CGFloat = ConversationTheme.composerMinHeight
+    /// The draft is taller than the tallest field: it scrolls inside it. (The text view scrolls at
+    /// every height, `ComposerTextView`; this says whether there is anything to scroll to.)
+    private(set) var textOverflows = false
     /// The text width the draft was last measured at.
     private var measurement = ComposerFieldMeasurement()
     /// Messages' photo shelf: 155 pt previews inset 6 pt, then a 1 pt divider.
@@ -384,7 +387,6 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         textView.backgroundColor = .clear
         textView.textContainerInset = UIEdgeInsets(top: verticalPadding, left: 0, bottom: verticalPadding, right: 0)
         textView.textContainer.lineFragmentPadding = 0
-        textView.isScrollEnabled = false
         textView.delegate = self
         // The keyboard's Return starts a new line (as in Messages); a hardware
         // keyboard's Return sends and Shift- or Option-Return starts a new line.
@@ -552,7 +554,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         // The full-width shelf and link card, the Send Later chip and
         // scrolled text reach the rounded corners; only then does the glass
         // clip (it costs an offscreen pass each frame behind it moves).
-        let reachesCorners = !attachments.isEmpty || linkPreview.preview != nil || sendLaterDate != nil || textView.isScrollEnabled
+        let reachesCorners = !attachments.isEmpty || linkPreview.preview != nil || sendLaterDate != nil || textOverflows
         if #available(iOS 26.0, *) {
             let clips = ConversationGlassClipping.clipsToBounds(liquidGlass: true, contentReachesCorners: reachesCorners)
             if fieldGlass.clipsToBounds != clips { fieldGlass.clipsToBounds = clips }
@@ -931,7 +933,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         natural += linkPreview.height(forFieldWidth: fieldWidth)
         natural += sendLaterHeight
         let height = min(natural, maximumFieldHeight)
-        textView.isScrollEnabled = natural > maximumFieldHeight
+        textOverflows = natural > maximumFieldHeight
         guard height != fieldHeight else { return }
         fieldHeight = height
         guard !animated else {
@@ -947,9 +949,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             self.layoutIfNeeded()
         }
         delegate?.composerDidChangeHeight(self)
-        if textView.isScrollEnabled {
-            textView.scrollRangeToVisible(textView.selectedRange)
-        }
+        textView.followCaret(overflows: textOverflows)
     }
 
     // MARK: Attachments
@@ -1161,7 +1161,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         let width = max(1, fieldGlass.bounds.width - fieldTextInset - sendSize.width - 10)
         _ = width
         fieldHeight = ConversationTheme.composerMinHeight + sendLaterHeight
-        textView.isScrollEnabled = false
+        textOverflows = false
         guard previous != fieldHeight else {
             delegate?.composerDidChangeText(self)
             return
@@ -1213,7 +1213,7 @@ final class ComposerLinePitch: NSObject, NSLayoutManagerDelegate {
     }
 }
 
-final class ComposerTextView: UITextView {
+final class ComposerTextView: ComposerScrollingTextView {
     /// The layout manager's delegate (it holds it weakly).
     let linePitch = ComposerLinePitch()
 
@@ -1259,7 +1259,8 @@ final class ComposerTextView: UITextView {
 
     @objc private func hardwareLineBreak() {
         insertText("\n")
-        scrollRangeToVisible(selectedRange)
+        // The edit already measured the draft (`updateHeight`); only a draft past the field scrolls.
+        if textOverflows { scrollRangeToVisible(selectedRange) }
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -1279,8 +1280,47 @@ final class ComposerTextView: UITextView {
     override func toggleItalics(_ sender: Any?) { toggle(.italic) }
     override func toggleUnderline(_ sender: Any?) { toggle(.underline) }
 
+    /// Scrolling stays on at every height, so the text container is as tall as the text and TextKit
+    /// lays out every line whatever the frame is now. With scrolling off, UIKit sized the container
+    /// to the frame: a line laid out before the frame grew to hold it did not fit, and it stayed
+    /// undrawn (with the caret on it) after the field grew a line (iOS 26, a draft that wrapped under
+    /// an attachment). While the text fits, the view is held at its top, so the offset the
+    /// keyboard's own caret scroll set in a frame that had not grown yet never shows. No scroll
+    /// indicator shows at any height (`ComposerScrollingTextView`).
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        isScrollEnabled = true
+        alwaysBounceVertical = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The text is taller than the view: the part past its edge is scrolled to, never cut.
+    var textOverflows: Bool { contentSize.height > bounds.height + 0.5 }
+
+    /// After an edit or a new height: a draft taller than the field (`overflows`) keeps the caret
+    /// line in view; one that fits stays at its top.
+    func followCaret(overflows: Bool) {
+        if overflows {
+            scrollRangeToVisible(selectedRange)
+        } else {
+            pinToTop()
+        }
+    }
+
+    private func pinToTop() {
+        let top = -adjustedContentInset.top
+        if contentOffset.y != top { contentOffset.y = top }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        let overflows = textOverflows
+        if !overflows { pinToTop() }
+        // A drag scrolls the draft only when there is more of it: otherwise the drag goes on to the
+        // views under the field (the transcript's keyboard drag), as with scrolling off.
+        if panGestureRecognizer.isEnabled != overflows { panGestureRecognizer.isEnabled = overflows }
         refreshEffects()
     }
 

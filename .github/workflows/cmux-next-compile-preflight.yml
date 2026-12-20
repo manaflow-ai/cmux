@@ -98,19 +98,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    # Only web consumes this overlay. Skip its runner when routing excludes the build,
-    # including on PRs that call this reusable workflow on every tier.
-    if: ${{ inputs.web != 'false' || inputs.force_web }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-compile-preflight
-      public: true
-
   web:
     name: web bundle build
     # id-token: the CAS upload step mints an OIDC token (ACTIONS_ID_TOKEN_REQUEST_URL below); job-scoped.
@@ -128,7 +119,7 @@ jobs:
     timeout-minutes: 12
     outputs:
       key: ${{ steps.web-bundle-key.outputs.key }}
-      transport: ${{ steps.artifact-transport.outputs.transport }}
+      transport: ${{ steps.r2-upload.outputs.failure_kind == 'infrastructure' && 'github' || steps.artifact-transport.outputs.transport }}
       artifact: ${{ steps.artifact-name.outputs.name }}
     env:
       GH_HTTP_DEADLINE_S: "660"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -136,15 +127,52 @@ jobs:
       CMUX_WEB_BUN_VERSION: "1.4.4"
       # publish false (pr-router.yml when no job reads the bundles): the live base is the one build, so the root
       # checkout is the source and the web-source worktree is not written (see that step).
-      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && format('{0}/web-source', github.workspace) || github.workspace }}
-    needs: ci-infra-overlay
+      # A forced build of the event SHA with no live-base validation neither moves nor overlays the root.
+      # Use that checkout directly. A different ref always gets its own checkout.
+      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && (inputs.source_ref != github.sha || inputs.validate_live_base || !inputs.force_web) && format('{0}/web-source', github.workspace) || github.workspace }}
     steps:
       # The merge commit (pull_request's default ref) and its first parent, the base it merged onto.
+      # Blobless sparse checkout of web bundle inputs (~31% of repo files, skipping Swift/Rust/iOS/docs/vendor)
+      # cuts checkout from 55-71 s to ~15 s and speeds up the web-source worktree. A step below verifies
+      # web-bundle-key.py --inputs and expands the sparse set if a PR adds a new cross-directory import.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 6
         with:
           fetch-depth: 2
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &web-bundle-sparse |
+            /*
+            !/*/
+            /.github/actions/ci-infra-lay/
+            /.github/actions/cache-restore/
+            /.github/actions/r2-artifact/
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/crates/acpmux/spec/
+            /cmux-tui/crates/cmux-pane-protocol/spec/
+            /cmux-tui/rust-toolchain.toml
+            /cmux-tui/frontends/web/bun.lock
+            /webviews/
+            /scripts/
+            /schemas/
+            /web/data/
+            /web/services/
+            /web/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
+            /config/
+            /clients/
+            /examples/
+            /Resources/markdown-viewer/
+            /release-notes/
+            /Packages/Shared/
+            /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
+            /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /first-party-apps/
+            /design/icons/neko-candidates/
+            /Native/OptChat/optchat-chief/inspector/
+            /tests/test_webviews_no_duplicate_import_names.py
 
       # The job-level web input skips changes whose paths cannot reach a bundle before allocating a runner.
       # The caller is independent of the general tier/carry route: unknown diffs and possible web inputs still
@@ -154,11 +182,9 @@ jobs:
       # reset finishes, because laying it over tracked scripts/ci first makes Git refuse the detach.
       - name: Stage the ci-stable overlay outside the checkout for the live-base reset
         if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/ci-infra-overlay
+          path: "${{ runner.temp }}/ci-infra-overlay"
       # pr-router.yml passes source_ref: github.sha, the merge commit the checkout above already holds, so the
       # answer the touched step below reads from web-source is this tree's. Asking it here skips a second checkout of
       # the same commit on a head that reaches no web bundle: 11-18 s of a 32-61 s no-op run (jobs 140780388922,
@@ -167,8 +193,11 @@ jobs:
         id: touched-early
         if: github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web
         run: |
+          # The lay step soft-fails (RFD 0284) when ci-infra/stable does not resolve; read the checkout's own copy then.
+          preflight="$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py"
+          [ -f "$preflight" ] || preflight="$PWD/$(printf 'scripts/%s/compile_preflight.py' ci)"
           if git rev-parse -q --verify HEAD^2 >/dev/null; then
-            python3 -I "$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py" web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+            python3 -I "$preflight" web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
           fi
 
       # Keep the current transport/manifest code at the workspace root when building an older base.
@@ -193,6 +222,10 @@ jobs:
             exit 1
           fi
           git worktree prune
+          if [ "$WEB_SOURCE_ROOT" = "$GITHUB_WORKSPACE" ]; then
+            echo "Using the verified root checkout for the fixed web bundle"
+            exit 0
+          fi
           git worktree add --force --detach web-source "$SOURCE_REF"
 
       - name: Checkout the requested bundle source
@@ -204,14 +237,15 @@ jobs:
           path: web-source
           fetch-depth: 2
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *web-bundle-sparse
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && (inputs.source_ref == '' || inputs.validate_live_base) && steps.touched-early.outputs.web != 'false'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: web-source/scripts/ci
+          path: "web-source/scripts/ci"
       # Leo, 2026-11-27: "shouldn't a build check fail beforehand fast like fast-fail is useful ci all stuff".
       # cmux#51044 passed this job at 06:36Z and landed at 07:03Z, then broke feat-cmux-next: the merge commit above was
       # GitHub's, built on base 2dae74e007e (05:23Z), 73 min and two web PRs (#46544, #60849: the second
@@ -236,10 +270,8 @@ jobs:
       # The root is clean after merge-live-base. Restore the stable helper for the remaining steps that read scripts/ci.
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web && steps.touched-early.outputs.web != 'false'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
 
       - name: Does this change reach a web bundle
@@ -277,6 +309,39 @@ jobs:
       - name: Fast fail - no webviews import names a binding twice
         if: steps.touched.outputs.web == 'true'
         run: python3 -I tests/test_webviews_no_duplicate_import_names.py
+
+      # Guarantee every web-bundle-key.py --inputs path is materialized even if a PR adds a new
+      # cross-directory import outside &web-bundle-sparse (mirrors cmux-next-web-bundle-publish.yml).
+      - name: Ensure all web bundle inputs are materialized
+        if: steps.touched.outputs.web == 'true'
+        run: |
+          set -euo pipefail
+          expand_tree() {
+            local dir="$1"
+            [ -d "$dir" ] || return 0
+            local before="" pass inputs missing now
+            for pass in 1 2 3 4; do
+              mapfile -t inputs < <(python3 "$dir/scripts/cmux-next/web-bundle-key.py" "$dir" --inputs 2>/dev/null)
+              [ "${#inputs[@]}" -gt 0 ] || return 0
+              missing="$(git -C "$dir" ls-files -t -- "${inputs[@]}" | grep -c '^S ' || true)"
+              now="$(printf '%s\n' "${inputs[@]}")"
+              if [ "$missing" = 0 ] && { [ "$pass" = 1 ] || [ "$now" = "$before" ]; }; then
+                return 0
+              fi
+              printf '%s\n' "${inputs[@]}" | python3 -c 'import sys
+          for line in sys.stdin:
+              p = line.strip().removeprefix(":(glob)")
+              if p:
+                  print("/" + p)
+                  if not any(c in p for c in "*?["):
+                      print("/" + p + ".*")' | git -C "$dir" sparse-checkout add --stdin
+              before="$now"
+            done
+          }
+          expand_tree "$WEB_SOURCE_ROOT"
+          if [ "$WEB_SOURCE_ROOT" != "$GITHUB_WORKSPACE" ]; then
+            expand_tree "$GITHUB_WORKSPACE"
+          fi
 
       - name: Source key of the web bundles
         id: web-bundle-key
@@ -394,6 +459,13 @@ jobs:
       # web-bundles job already run. A pool runner keeps its own Bun cache across jobs, and this job unpacked the
       # 1.1 GB archive over it anyway: 30 s median of a 205 s build job (27 builds sampled 11-27 05:30-11:36Z), about
       # 220 of the job's 2,041 runner-min in those 6 h. bun install fetches only what a warm cache lacks.
+      - name: Use the VM runner guest Bun cache
+        id: fsr-bun-cache
+        timeout-minutes: 2
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true') && startsWith(runner.name, 'fsr-')
+        working-directory: .
+        run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
+
       - name: Is this runner's own Bun package cache warm
         id: bun-warm
         timeout-minutes: 1
@@ -411,7 +483,7 @@ jobs:
       # Restore only: a pull request never writes the shared Bun cache (cmux-next.yml's web-bundles job saves it on
       # the base branches).
       - name: Restore the webviews Bun package cache
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true') && steps.bun-warm.outputs.warm != 'true'
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true') && steps.fsr-bun-cache.outputs.hit != 'true' && steps.bun-warm.outputs.warm != 'true'
         timeout-minutes: 3
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -483,7 +555,7 @@ jobs:
         run: python3 -I scripts/ci/compile_preflight.py web-artifact write "$RUNNER_TEMP/web-bundles-out" "$KEY"
 
       # Run-scoped artifacts never write the trusted base-branch cache. Forks without an Actions identity
-      # use GitHub; a failed R2 upload with an identity is an error, not a silent second transport.
+      # use GitHub; an exhausted R2 store outage falls back to GitHub, while artifact errors remain fatal.
       - name: Select the run artifact transport
         id: artifact-transport
         if: steps.touched.outputs.web == 'true' && inputs.publish
@@ -498,6 +570,7 @@ jobs:
         if: steps.touched.outputs.web == 'true' && inputs.publish
         run: echo "name=${{ inputs.artifact_prefix || 'pr-web-bundles' }}-${{ steps.web-bundle-key.outputs.key }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - name: Publish this run's web bundles to R2
+        id: r2-upload
         if: steps.artifact-transport.outputs.transport == 'r2'
         uses: ./.github/actions/r2-artifact/upload
         with:
@@ -507,7 +580,7 @@ jobs:
           include-hidden-files: true
           retention-days: 3  # retention-class: report
       - name: Publish this run's web bundles without a fleet identity
-        if: steps.artifact-transport.outputs.transport == 'github'
+        if: steps.artifact-transport.outputs.transport == 'github' || steps.r2-upload.outputs.failure_kind == 'infrastructure'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.artifact-name.outputs.name }}

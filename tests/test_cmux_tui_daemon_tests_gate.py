@@ -55,7 +55,7 @@ MAC_ONLY_TESTS = ("no_keychain", "remote_sandbox", "remote_sandbox_canary", "idl
 
 
 def jobs() -> dict:
-    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+    return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
 
 
 def sole_runs_on(job: dict) -> str:
@@ -265,6 +265,21 @@ class DaemonTestsDiskFloorTests(unittest.TestCase):
         self.assertLess(floor, names.index("Cache cargo build"))
         self.assertLess(floor, names.index("Restore the cargo build from the CI cache bucket"))
         self.assertIn("cmux-tui-test-target.sh floor", step(jobs()["cmux-next-daemon-tests"], names[floor])["run"])
+
+    def test_rust_cache_is_only_the_fallback_for_a_bucket_miss(self) -> None:
+        # It ran first on every run, failed its own unpack and was set aside by the bucket's hit: 1.5 min a run.
+        daemon = jobs()["cmux-next-daemon-tests"]
+        names = [s.get("name") for s in daemon["steps"]]
+        r2 = names.index("Restore the cargo build from the CI cache bucket")
+        probe = next(i for i, s in enumerate(daemon["steps"]) if s.get("id") == "r2-target")
+        cache = names.index("Cache cargo build")
+        self.assertLess(r2, probe)
+        self.assertLess(probe, cache)
+        # Any fingerprint, not only a workspace crate's: a partial bucket save already holds the third-party
+        # crates rust-cache would bring (job 151104840387).
+        self.assertIn('compgen -G "cmux-tui/target/debug/.fingerprint/*"', daemon["steps"][probe]["run"])
+        self.assertNotIn("acpmux-*", daemon["steps"][probe]["run"])
+        self.assertIn("steps.r2-target.outputs.hit != 'true'", daemon["steps"][cache]["if"])
 
 
 

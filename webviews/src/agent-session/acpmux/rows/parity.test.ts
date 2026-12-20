@@ -145,6 +145,11 @@ const DRAWN_FROM: readonly {
     from: ["id"],
     why: "a turn's fold carries the prompt row it folds whole (conversation/turns.ts), named by its id",
   },
+  {
+    field: "worked.foldEmpty",
+    from: ["row:permissionRecord"],
+    why: "v1's fold holds the answered ask's record (parity t9, perm3); the store has no such row yet, so its fold holds nothing and draws no chevron (conversation/turns.ts `foldEmpty`)",
+  },
 ];
 
 /// v1's snapshot of a corpus log: its records replayed through the direct client to the end.

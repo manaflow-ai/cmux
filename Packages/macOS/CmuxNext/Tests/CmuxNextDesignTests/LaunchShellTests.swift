@@ -42,6 +42,9 @@ struct LaunchShellTests {
         let stage0 = LaunchShellWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), title: "stage 0")
         let real = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
                             backing: .buffered, defer: false)
+        // A window closed by hand must not release itself too: `close()` would free it, then ARC's release
+        // over-frees it in the autorelease pool (signal 11, cmux-next swift test shard 6, run 49412285673).
+        real.isReleasedWhenClosed = false
         defer { stage0.close(); real.close() }
         let moved = try #require(LaunchShellReplay.event(try key("é", window: stage0), to: real))
         #expect(moved.windowNumber == real.windowNumber)
@@ -59,6 +62,7 @@ struct LaunchShellTests {
         let stage0 = LaunchShellWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), title: "stage 0")
         let other = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
                              backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
         defer { stage0.close(); other.close() }
         #expect(LaunchShell.handsKey(from: stage0, keyWindow: stage0))
         #expect(LaunchShell.handsKey(from: stage0, keyWindow: nil))
@@ -146,6 +150,7 @@ struct LaunchShellTests {
             backing: .buffered,
             defer: false
         )
+        real.isReleasedWhenClosed = false
         defer { real.close() }
         #expect(!real.isVisible)
         #expect(!shell.willPresent(real))
@@ -185,6 +190,27 @@ struct LaunchShellTests {
         let shell = LaunchShell.prepare(support: support, build: "build+2", showsWindow: false, mark: { _ in })
         #expect(shell.layoutCache?.restoredFrame(for: "w-fs") == nil)
         #expect(shell.launchFrame == nil)
+    }
+
+    /// When stage 0 is already dismissed or swapped before a content wait expires, its timers are
+    /// cancelled and no stale swap runs afterwards.
+    @Test func dismissCancelsPendingTimersCleanly() async {
+        _ = NSApplication.shared
+        let marks = LaunchShellMarks()
+        let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-dismiss-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let shell = LaunchShell.prepare(support: support, build: "build+1", showsWindow: true, mark: { marks.append($0) })
+        shell.content.bare = { frame, _ in NSView(frame: frame) }
+        shell.content.bareReady = { _ in }
+        shell.show(title: "cmux")
+        #expect(shell.window != nil)
+        let real = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        real.isReleasedWhenClosed = false
+        defer { real.orderOut(nil); real.close() }
+        shell.presented(real)
+        shell.dismiss(swappedTo: real)
+        #expect(shell.window == nil)
+        #expect(marks.all.contains { $0.hasPrefix("launch_shell.swapped") })
     }
 }
 

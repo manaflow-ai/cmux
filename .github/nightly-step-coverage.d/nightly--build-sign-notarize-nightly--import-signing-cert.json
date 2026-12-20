@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-sign-notarize-nightly",
+  "step": "Import signing cert",
+  "nightly_only": "imports Developer ID signing certificate"
+}

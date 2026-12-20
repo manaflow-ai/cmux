@@ -69,6 +69,9 @@ struct WorkspaceRowLayoutWatcherTests {
         generation = settings.loadCount + 1
         try Data(#"{}"#.utf8).write(to: file, options: .atomic)
         await settings.waitForLoad(atLeast: generation)
+        // One atomic save can reach the watcher as two events (the rename and the write), so the count can pass
+        // `generation` on the first save's second load: wait for the removal's load itself.
+        for _ in 0..<300 where design.sidebarSections.workspaceRow != .defaults { try await Task.sleep(for: .milliseconds(10)) }
         #expect(design.sidebarSections.workspaceRow == .defaults)
     }
 }

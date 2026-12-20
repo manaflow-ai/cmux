@@ -12,14 +12,14 @@
       "rows": [
         {
           "key": "tabs.newTabTemplate",
-          "note": "Which New Tab page template shows (the page's dots also set it). NewTabTemplate is hand-written: it keeps the retired composer, cards, default, threads and console cases, which load as Minimal. Those four pages are templates a person builds now (Leo 2026-11-18: \"The templates should be like the customixastikms api you can build them i don't think they should ship as is\"): skills/cmux-customization/templates/newtab-*, picked with tabs.newTabApp.",
+          "note": "The person's work style (the first run's Make cmux Yours asks it; Settings > General > Workflow): GUI (minimal, the default: Cmd-T and Cmd-N open the New Tab page) or Terminals (terminal: Cmd-T opens a terminal, Cmd-N a workspace with a terminal); the first run words them Agents First and Terminal First. NewTabTemplate is hand-written: it keeps the retired composer, cards, default, threads, console and classic cases, which load as Minimal. Classic (the Terminal | Browser | Agent page) left with its style dots (Lucas 2026-12-16: \"just have terminals and agents\"). The four other pages are templates a person builds now: skills/cmux-customization/templates/newtab-*, picked with tabs.newTabApp.",
           "title": {
-            "key": "settings.tabs.newTabTemplate",
-            "text": "New Tab Template"
+            "key": "settings.tabs.workStyle",
+            "text": "Work Style"
           },
           "help": {
-            "key": "settings.tabs.newTabTemplate.help",
-            "text": "The layout of the New Tab page. Terminal opens a terminal instead."
+            "key": "settings.tabs.workStyle.help",
+            "text": "Choose whether ⌘N opens a New Tab page with a composer or a terminal."
           },
           "kind": "choice",
           "swift_owner": "NewTabTemplate",
@@ -31,37 +31,35 @@
             {
               "value": "minimal",
               "title": {
-                "key": "settings.choice.newTabTemplateMinimal",
-                "text": "Minimal"
-              }
-            },
-            {
-              "value": "classic",
-              "title": {
-                "key": "settings.choice.newTabTemplateClassic",
-                "text": "Classic"
+                "key": "settings.choice.workStyleGUI",
+                "text": "GUI"
               }
             },
             {
               "value": "terminal",
               "title": {
-                "key": "settings.choice.newTabTemplateTerminal",
-                "text": "Terminal"
+                "key": "settings.choice.workStyleTerminals",
+                "text": "Terminals"
               }
             }
           ],
           "default": "minimal",
           "keywords": [
-            "new tab",
-            "template",
-            "layout",
-            "page",
-            "minimal",
-            "greeting",
+            "work style",
+            "workflow",
+            "gui",
+            "terminals",
+            "agents first",
+            "terminal first",
+            "agent",
             "terminal",
-            "classic",
-            "search",
-            "ask"
+            "new tab",
+            "cmd-n",
+            "new workspace",
+            "cmd-t",
+            "template",
+            "minimal",
+            "classic"
           ]
         },
         {
@@ -126,7 +124,7 @@
         {
           "key": "tabs.newTabClock.show",
           "name": "show",
-          "note": "The New Tab clock (webviews newtab/NewTabClock.tsx): a large stylized time over the composer, as the iOS 26 Lock Screen draws it, in the font, weight and color below (Leo 2026-11-16: an aesthetic time thing like the iOS home screen customizer). It never replaces or covers the composer. Off by default until Leo picks the default. Read by the web page only.",
+          "note": "The New Tab clock (webviews newtab/NewTabClock.tsx): a large stylized time over the composer, as the iOS 26 Lock Screen draws it, in the font, weight and color below (Leo 2026-11-16: an aesthetic time thing like the iOS home screen customizer). It never replaces or covers the composer. Off by default. Read by the web page only.",
           "title": {
             "key": "settings.tabs.newTabClock.show",
             "text": "Clock on New Tab"

@@ -67,6 +67,7 @@ members = [
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
+    "crates/cmux-install-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
@@ -78,6 +79,7 @@ members = [
     "crates/cmux-browser-grants",
     "crates/cmux-intent",
     "crates/cmux-local-url",
+    "crates/cmux-app-surface",
     "crates/cmux-journal",
     "crates/cmux-session-pack",
     "crates/cmux-cas",
@@ -176,6 +178,8 @@ members = [
     "crates/cmux-motion",
     "crates/cmux-interactivity",
     "crates/cmux-wallpaper",
+    "crates/cmux-wallpaper-manifest",
+    "crates/cmux-wallpaper-signature",
     "crates/cmux-config",
     "crates/cmux-home-rules",
     "crates/cmux-customize",
@@ -236,6 +240,7 @@ members = [
     "crates/cmux-palette-ranker",
     "crates/cmux-keymap",
     "crates/cmux-terminal-find",
+    "crates/cmux-startup-timings",
     "crates/cmux-palette-eval",
     "crates/cmux-backdrop-gen",
     "crates/cmux-action-catalog",
@@ -289,6 +294,7 @@ default-members = [
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
+    "crates/cmux-install-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
@@ -300,6 +306,7 @@ default-members = [
     "crates/cmux-browser-grants",
     "crates/cmux-intent",
     "crates/cmux-local-url",
+    "crates/cmux-app-surface",
     "crates/cmux-journal",
     "crates/cmux-api-compat",
     "crates/cmux-tui-remote-access",
@@ -375,6 +382,8 @@ default-members = [
     "crates/cmux-motion",
     "crates/cmux-interactivity",
     "crates/cmux-wallpaper",
+    "crates/cmux-wallpaper-manifest",
+    "crates/cmux-wallpaper-signature",
     "crates/cmux-config",
     "crates/cmux-home-rules",
     "crates/cmux-customize",
@@ -431,6 +440,7 @@ default-members = [
     "crates/cmux-palette-ranker",
     "crates/cmux-keymap",
     "crates/cmux-terminal-find",
+    "crates/cmux-startup-timings",
     "crates/cmux-palette-eval",
     "crates/cmux-action-catalog",
     "crates/cmux-host-budget",
@@ -525,6 +535,7 @@ cmux-migrate = { path = "crates/cmux-migrate" }
 cmux-browser-import = { path = "crates/cmux-browser-import" }
 cmux-browser-sync = { path = "crates/cmux-browser-sync" }
 cmux-classic-import = { path = "crates/cmux-classic-import" }
+cmux-install-import = { path = "crates/cmux-install-import" }
 cmux-presence = { path = "crates/cmux-presence" }
 cmux-feed-core = { path = "crates/cmux-feed-core" }
 cmux-layout-reducer = { path = "crates/cmux-layout-reducer" }
@@ -554,6 +565,7 @@ cmux-chat-index = { path = "crates/cmux-chat-index" }
 cmux-palette-ranker = { path = "crates/cmux-palette-ranker" }
 cmux-keymap = { path = "crates/cmux-keymap" }
 cmux-terminal-find = { path = "crates/cmux-terminal-find" }
+cmux-startup-timings = { path = "crates/cmux-startup-timings" }
 cmux-theme-tokens = { path = "crates/cmux-theme-tokens" }
 cmux-theme-pack = { path = "crates/cmux-theme-pack" }
 cmux-image-linear = { path = "crates/cmux-image-linear" }
@@ -793,12 +805,16 @@ terminput-crossterm = { path = "vendor/terminput-crossterm" }
 # RFC 6928's 10 segments (vendor/smoltcp/CMUX_PATCH.md).
 smoltcp = { path = "vendor/smoltcp" }
 
-# Thin LTO with one codegen unit (Leo, 2026-11-14: "yes"). Every NEXT nightly
-# waits on this build, so its time is merge-to-feed time. Built natively on one
-# fleet Mac (aarch64-apple-darwin), thin took 653 s against fat's 871 s (-25%);
-# the stripped binary grew 116.5 -> 133.3 MB (xz 34.61 -> 36.28 MB) and CLI p50
-# went ~4.93 -> ~5.20 ms. #27830 measured thin with 16 codegen units on x86_64
-# at +24% size; the package overrides below keep one unit per heavy crate.
+# Thin LTO with 16 codegen units is the release default. Every NEXT nightly
+# waits on this build, so its time is merge-to-feed time. The explicit acpmux
+# sweep fell from 867 s at one unit to 288 s at 16 units, while the runtime
+# turn overhead stayed within measurement spread; the package overrides below
+# keep one unit for crates where that tradeoff is still worthwhile.
+# Prior one-unit measurement, built natively on one fleet Mac
+# (aarch64-apple-darwin): thin took 653 s against fat's 871 s (-25%); the
+# stripped binary grew 116.5 -> 133.3 MB (xz 34.61 -> 36.28 MB) and CLI p50
+# went ~4.93 -> ~5.20 ms. #27830 measured thin with 16 codegen units on
+# x86_64 at +24% size.
 # cmux-tui-build-package.yml's `lto: fat` input means "this profile"; its
 # `lto: thin` is the machine channel's LTO-off build.
 #
@@ -817,7 +833,7 @@ smoltcp = { path = "vendor/smoltcp" }
 [profile.release]
 opt-level = "z"
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 
 # Proc-macro and build-script dylibs keep their symbols: Rust before 1.98 strips a
 # Mach-O without padding its LINKEDIT string pool to 8 bytes (rust-lang/rust#157750),
@@ -1053,9 +1069,6 @@ opt-level = 0
 [profile.dev.package."find-msvc-tools"]
 opt-level = 0
 
-[profile.dev.package."fs_extra"]
-opt-level = 0
-
 [profile.dev.package."futures-macro"]
 opt-level = 0
 
@@ -1071,7 +1084,7 @@ opt-level = 0
 [profile.dev.package."iroh-metrics-derive"]
 opt-level = 0
 
-[profile.dev.package."itertools@0.13.0"]
+[profile.dev.package."itertools@0.13"]
 opt-level = 0
 
 [profile.dev.package."jobserver"]
@@ -1131,7 +1144,7 @@ opt-level = 0
 [profile.dev.package."rustversion"]
 opt-level = 0
 
-[profile.dev.package."schemars@0.8.22"]
+[profile.dev.package."schemars@0.8"]
 opt-level = 0
 
 [profile.dev.package."schemars_derive"]
@@ -1158,7 +1171,7 @@ opt-level = 0
 [profile.dev.package."strum_macros"]
 opt-level = 0
 
-[profile.dev.package."syn@3.0.6"]
+[profile.dev.package."syn@3.0"]
 opt-level = 0
 
 [profile.dev.package."synstructure"]
@@ -1173,10 +1186,10 @@ opt-level = 0
 [profile.dev.package."tokio-macros"]
 opt-level = 0
 
-[profile.dev.package."toml_datetime@1.1.1+spec-1.1.0"]
+[profile.dev.package."toml_datetime@1.1"]
 opt-level = 0
 
-[profile.dev.package."toml_edit@0.25.13+spec-1.1.0"]
+[profile.dev.package."toml_edit@0.25"]
 opt-level = 0
 
 [profile.dev.package."toml_parser"]
@@ -1213,9 +1226,6 @@ opt-level = 0
 opt-level = 0
 
 [profile.dev.package."wasm-bindgen-macro-support"]
-opt-level = 0
-
-[profile.dev.package."winnow@1.0.4"]
 opt-level = 0
 
 [profile.dev.package."yoke-derive"]
@@ -1255,7 +1265,7 @@ debug = false
 
 # Keep syn@2 and libsqlite3-sys lightly optimized so source-scan and 1.6M-row
 # SQLite compaction tests stay well within nextest timeouts. Version-qualify
-# syn@2 so it does not collide with the inherited [profile.dev.package."syn@3.0.6"].
+# syn@2 so it does not collide with the inherited [profile.dev.package."syn@3.0"].
 [profile.fast-test.package."syn@2"]
 opt-level = 1
 

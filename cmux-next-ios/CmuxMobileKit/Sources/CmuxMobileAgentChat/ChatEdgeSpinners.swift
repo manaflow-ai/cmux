@@ -1,5 +1,7 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxSpinner
+import SwiftUI
 import UIKit
 
 /// The transcript's two paging spinners: one at the top edge of its rows while older turns are
@@ -55,8 +57,136 @@ final class ChatEdgeSpinners {
 
     private let top = State()
     private let bottom = State()
+
+    /// Space under the top edge's line: the session line's own (`ChatNativeLayout`).
+    static let noteBelow: CGFloat = 20
+    /// Space between the screen's top toast and the line.
+    static let noteUnderToast: CGFloat = 8
+    /// Space over the screen's top toast (`BannerHost`'s own).
+    static let toastTop: CGFloat = 8
+    /// Space over the line: the room the screen's top toast takes at the list's top rest
+    /// (``toastTop``, the toast `toast` tall, ``noteUnderToast``). The line shows only with no
+    /// link, which is when the toast reads "Connecting to {Mac}…": at the top rest the toast lay
+    /// exactly over the line (a pair, 2026-12-14). Kept whether or not the toast is up (it waits
+    /// out the link's grace, and can be dismissed), so the toast coming or going moves no row.
+    static func noteAbove(toast: CGFloat) -> CGFloat { toastTop + max(36, toast.rounded(.up)) + noteUnderToast }
+
+    /// How tall the screen's top toast is while it reads `line` with Retry, `width` wide at text
+    /// size `category`: the toast's own view (`ConnectionBanner`), laid out off screen. A fixed
+    /// 36 pt was wrong at the larger sizes, where it wraps and puts Retry on a row of its own (a
+    /// pair, 2026-12-14: three rows, over the line).
+    static func toastHeight(_ line: String, width: CGFloat, category: UIContentSizeCategory) -> CGFloat {
+        let key = "\(line)|\(width)|\(category.rawValue)"
+        if let known = toastHeights[key] { return known }
+        let state = ConnectionBannerState.page(line, spinner: true, id: "agentChat.connectionLine", action: (title: nil, id: "agentChat.retry"))
+        let host = UIHostingController(rootView: ConnectionBanner(state, retry: {}).dynamicTypeSize(DynamicTypeSize(category) ?? .large))
+        host.safeAreaRegions = []
+        let height = host.sizeThatFits(in: CGSize(width: max(width, 100), height: .greatestFiniteMagnitude)).height.rounded(.up)
+        if toastHeights.count > 16 { toastHeights = [:] }
+        toastHeights[key] = height
+        return height
+    }
+
+    private static var toastHeights: [String: CGFloat] = [:]
+    /// Space left and right of the line.
+    static let noteMargin: CGFloat = 24
+    /// The top edge's line while older turns are on a Mac that cannot be reached
+    /// (`AgentChatStore.olderNeedsMac`): the session line's type and colour, no spinner. A plain
+    /// view over the list's content, as the spinners are.
+    private let note = UILabel()
+
+    /// The room the line `text` takes over the first row's gap in a list `width` wide, under a
+    /// top toast `toast` tall: ``noteAbove(toast:)``, its lines, ``noteBelow``.
+    func noteRoom(_ text: String, width: CGFloat, toast: CGFloat) -> CGFloat {
+        Self.noteAbove(toast: toast) + noteHeight(text, width: width) + Self.noteBelow
+    }
+
+    /// The line's height: its words in its type at the text size said (``setNoteSize(_:)``), not
+    /// the label's own measure. A label that follows the text size takes its type from its traits,
+    /// which UIKit updates only before its next layout: measured through it, the room came out
+    /// one text size behind (the fleet, 2026-12-14: the line 47 pt tall in room for 16).
+    private func noteHeight(_ text: String, width: CGFloat) -> CGFloat {
+        if note.text != text { note.text = text }
+        if note.font != noteFont { note.font = noteFont }
+        let box = CGSize(width: max(0, width - 2 * Self.noteMargin), height: .greatestFiniteMagnitude)
+        return (text as NSString).boundingRect(with: box, options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                               attributes: [.font: noteFont], context: nil).height.rounded(.up)
+    }
+
+    /// The line's type: the session line's, at the transcript's text size.
+    private var noteFont = UIFont.preferredFont(forTextStyle: .footnote)
+
+    /// The transcript's text size is `category`: the line is measured and drawn at it from now.
+    func setNoteSize(_ category: UIContentSizeCategory) {
+        noteFont = .preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+    }
+
+    /// The line's frame in the list's content, when drawn.
+    var noteFrame: CGRect? { note.isHidden ? nil : note.frame }
+
+    /// Draws `text` ending ``noteBelow`` over `rowsTop` (where the first row's gap starts), or
+    /// nothing (nil).
+    func setNote(_ text: String?, rowsTop: CGFloat, in list: UIScrollView) {
+        guard let text else {
+            if !note.isHidden { note.isHidden = true }
+            return
+        }
+        let width = list.bounds.width
+        let height = noteHeight(text, width: width)
+        if note.superview !== list { list.addSubview(note) }
+        let frame = CGRect(x: Self.noteMargin, y: (rowsTop - Self.noteBelow - height).rounded(),
+                           width: max(0, width - 2 * Self.noteMargin), height: height)
+        UIView.performWithoutAnimation {
+            if note.frame != frame { note.frame = frame }
+            if note.isHidden { note.isHidden = false }
+        }
+    }
     /// Called when a wait on this phone reaches ``diskDelay``: the list places the spinners again.
     var onDelay: (() -> Void)?
+
+    /// The top edge's "Load earlier messages" control: older turns can come and nothing is reading
+    /// them (after Jump to top, which reads nothing above the reader, or after a page that failed
+    /// while the reader rested at the top). Without it the block above the rows stayed empty and
+    /// nothing loaded until the reader dragged (T113). In the spinner's place, never with it.
+    private lazy var loadEarlier: UIButton = {
+        var config = UIButton.Configuration.plain()
+        config.title = String(localized: "mobile.agentChat.loadEarlier", bundle: .module)
+        config.baseForegroundColor = .secondaryLabel
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = UIFont.preferredFont(forTextStyle: .footnote)
+            return outgoing
+        }
+        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onLoadEarlier?() })
+        button.accessibilityIdentifier = "agentChat.loadEarlier"
+        button.layer.zPosition = 1
+        button.isHidden = true
+        return button
+    }()
+    /// The control was tapped: the list asks the store for the page before its first turn.
+    var onLoadEarlier: (() -> Void)?
+
+    /// The control's frame in the list's content, when drawn (tests).
+    var loadEarlierFrame: CGRect? { loadEarlier.isHidden || loadEarlier.superview == nil ? nil : loadEarlier.frame }
+
+    /// Draws the control centred on `center` (the list's content coordinates), or nothing (nil).
+    func setLoadEarlier(center: CGPoint?, in list: UIScrollView) {
+        guard let center else {
+            if !loadEarlier.isHidden { loadEarlier.isHidden = true }
+            return
+        }
+        if loadEarlier.superview !== list { list.addSubview(loadEarlier) }
+        let width = max(0, list.bounds.width - 2 * Self.noteMargin)
+        let height = max(44, loadEarlier.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height.rounded(.up))
+        let frame = CGRect(x: Self.noteMargin, y: (center.y - height / 2).rounded(), width: width, height: height)
+        UIView.performWithoutAnimation {
+            if loadEarlier.frame != frame { loadEarlier.frame = frame }
+            if loadEarlier.isHidden { loadEarlier.isHidden = false }
+        }
+    }
+
+    /// Lets the list's owner tap the control as a finger would (tests).
+    func tapLoadEarlier() { onLoadEarlier?() }
 
     init() {
         for state in [top, bottom] {
@@ -64,6 +194,15 @@ final class ChatEdgeSpinners {
             state.view.color = .tertiaryLabel
             state.view.layer.zPosition = 1
         }
+        // Its type is set with its room (`noteHeight`), not by the label from its own traits.
+        note.font = noteFont
+        note.adjustsFontForContentSizeCategory = false
+        note.textColor = .tertiaryLabel
+        note.textAlignment = .center
+        note.numberOfLines = 0
+        note.isUserInteractionEnabled = false
+        note.isHidden = true
+        note.accessibilityIdentifier = "agentChat.olderNeedsMac"
     }
 
     /// Whether either spinner is drawn.

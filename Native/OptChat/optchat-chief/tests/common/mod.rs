@@ -602,7 +602,7 @@ pub struct Agents {
     pub prompt_sets: Vec<(String, String)>,
     /// Each turn's prompt blocks.
     pub prompts: Vec<Vec<Value>>,
-    /// Every `probe_models` request, in order.
+    /// Every harness requested for discovery on a catalog read, in order.
     pub probed: Vec<String>,
     pub prompt_ids: Vec<String>,
     pub events: BTreeMap<String, Vec<AcpmuxEvent>>,
@@ -701,6 +701,8 @@ pub struct Agents {
     pub failed_steers: usize,
     /// Steers are answered only when the turn ends (codex-acp).
     pub steer_at_end: bool,
+    /// The write succeeds but the adapter replies that the turn has ended.
+    pub steer_refused: bool,
     /// `withdraw_steer` drops an unread steer (Claude Code's
     /// `cancel_async_message`); else it answers false, as an agent that
     /// cannot take one back.
@@ -714,6 +716,12 @@ pub struct Agents {
     pub backgrounded: Vec<String>,
     /// The running call moved to the background: waiting steers are read.
     pub moved: bool,
+    /// `background_work` holds its answer, after it moved the call, until
+    /// `answer_background`: acpmux's answer can come after the turn it moved
+    /// has ended, and the test says when.
+    pub background_answer_held: bool,
+    /// `background_work` calls that answered.
+    pub background_answers: usize,
     /// Turns whose prompt was answered.
     pub answered_turns: usize,
     /// Each prompt's session id, in prompt order.
@@ -783,6 +791,7 @@ impl FakeAgents {
         }
         inner.steers.push((session.to_owned(), blocks));
         inner.steer_ids.push((prompt_id.to_owned(), now));
+        let refused = inner.steer_refused;
         let at_end = inner.steer_at_end;
         let turn = inner.answered_turns;
         // acpmux echoes the steer (a mux `user_message`) to the turn.
@@ -796,10 +805,13 @@ impl FakeAgents {
         self.changed.notify_all();
         let me = self.me.upgrade().expect("alive");
         Ok(Box::new(move || {
-            // codex-acp answers a steer only when the turn ends.
+            // Some adapters answer a steer only when the turn ends.
             let mut inner = me.inner.lock().unwrap();
             while at_end && inner.answered_turns == turn && !inner.moved {
                 inner = me.changed.wait(inner).unwrap();
+            }
+            if refused {
+                return Err("steer: no running turn".into());
             }
             Ok(())
         }))
@@ -820,6 +832,12 @@ impl FakeAgents {
     /// timed out).
     pub fn hold(&self, on: bool) {
         self.inner.lock().unwrap().hold = on;
+        self.changed.notify_all();
+    }
+
+    /// Lets a held `background_work` answer.
+    pub fn answer_background(&self) {
+        self.inner.lock().unwrap().background_answer_held = false;
         self.changed.notify_all();
     }
 
@@ -1133,9 +1151,26 @@ impl AgentPort for FakeAgents {
             .collect())
     }
 
-    fn probe_models(&self, harness: &str) -> Result<(), String> {
-        self.inner.lock().unwrap().probed.push(harness.to_owned());
-        Ok(())
+    fn model_catalog(
+        &self,
+        _harness: &str,
+        probe: &[String],
+    ) -> Result<optchat_chief::acpmux::ModelCatalog, String> {
+        self.inner.lock().unwrap().probed.extend_from_slice(probe);
+        Ok(Default::default())
+    }
+
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        Ok(self.harness_catalog()?["piCompaction"] == json!(home))
+    }
+
+    fn allows_opencode_compaction(
+        &self,
+        _home: &Path,
+        dir: &Path,
+        _data: &Path,
+    ) -> Result<bool, String> {
+        Ok(self.harness_catalog()?["opencodeCompaction"] == json!(dir))
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {
@@ -1294,6 +1329,14 @@ impl AgentPort for FakeAgents {
         inner.backgrounded.push(session.to_owned());
         let moved = inner.backgrounds;
         inner.moved |= moved;
+        self.changed.notify_all();
+        let deadline = std::time::Instant::now() + WAIT;
+        while inner.background_answer_held {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "the held move answer was never let go");
+            inner = self.changed.wait_timeout(inner, left).unwrap().0;
+        }
+        inner.background_answers += 1;
         drop(inner);
         self.changed.notify_all();
         Ok(moved)
@@ -1374,6 +1417,7 @@ pub fn settings(dir: &Path) -> Settings {
         engine_file: None,
         families: Default::default(),
         codex_preset: None,
+        codex_default_model: None,
         other_preset: None,
         brains: Default::default(),
         settings_file: dir.join("settings.json"),

@@ -18,11 +18,21 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
@@ -38,6 +48,10 @@ VARS = {"CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-only-m4pro"}
 # Labels only the nightly-only and signing runners serve: their admission hook takes protected refs alone, so an
 # rc-dry/** job routed there is refused at runner-preflight (run 48602701934, 2026-12-10).
 NIGHTLY_ONLY = re.compile(r"glaeda-nightly-only|mac-nightly|trusted-next-signing|CI_NIGHTLY_ONLY_RUNNER")
+# An rc/<name> branch is admin-only, and the nightly-only admission takes an rc/* push or dispatch of that ref's own
+# nightly.yml (cmux-ci scripts/glaeda-nightly-only-admit, rc_nightly_push), so #84044 keeps rc/* control jobs there.
+# A signing runner still refuses it and a dry run has nothing to sign, so no job of an rc/<name> dry lane may route to one.
+SIGNING_ONLY = re.compile(r"trusted-next-signing")
 SIGNING_STEP = re.compile(r"notari[sz]|staple|developer id|signing (identity|certificate)|import .*certificate", re.I)
 HARNESS = r"""
 const path = require('path');
@@ -242,7 +256,7 @@ class Evaluator:
 
 def strip_expr(value) -> str:
     text = str(value).strip()
-    m = re.fullmatch(r"\$\{\{(.*)\}\}", text, re.S)
+    m = gh_expressions.STRIPPED.fullmatch(text)
     return m.group(1) if m else text
 
 
@@ -250,15 +264,16 @@ STATUS_FN = re.compile(r"\b(always|cancelled|failure|success)\s*\(")
 
 
 def decide_step_env() -> dict:
-    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
     for step in doc["jobs"]["decide"].get("steps") or []:
         if step.get("id") == "decide":
             return step.get("env") or {}
     return {}
 
 
-def decide_outputs(ref: str = REF, rc_dry: str = "") -> dict:
+def decide_outputs(ref: str = REF, rc_dry: str = "", **env_overrides) -> dict:
     env = {k: v for k, v in os.environ.items() if k != "RC_DRY"}
+    env.update(env_overrides)
     if rc_dry:
         env["RC_DRY"] = rc_dry
     with tempfile.TemporaryDirectory() as tmp:
@@ -271,8 +286,21 @@ def decide_outputs(ref: str = REF, rc_dry: str = "") -> dict:
     return result
 
 
-def analyse(ref: str = REF, rc_dry: str = "") -> tuple[dict, dict, dict]:
-    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+def prepare_pin(jobs, ref, inputs):
+    step = next(s for s in jobs["decide"]["steps"] if s.get("id") == "prepare")
+    if not Evaluator(lambda key: inputs[key.removeprefix("inputs.")]).evaluate(step["if"]):
+        return ""
+    assert strip_expr(step["env"]["DISPATCH"]).strip() == "toJSON(inputs)"
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp) / "output"
+        subprocess.run(["bash", "-e", "-c", step["run"]], check=True, capture_output=True, timeout=5,
+                       env={**os.environ, "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": ref,
+                            "GITHUB_SHA": "a" * 40, "GITHUB_OUTPUT": str(output), "DISPATCH": json.dumps(inputs)})
+        return output.read_text().strip().removeprefix("pin=")
+
+
+def analyse(ref: str = REF, rc_dry: str = "", variants: str = "auto"):
+    doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
     jobs = doc["jobs"]
     trigger = doc.get("on", doc.get(True))
     inputs = {k: v.get("default", "" if v.get("type") != "boolean" else False)
@@ -280,7 +308,18 @@ def analyse(ref: str = REF, rc_dry: str = "") -> tuple[dict, dict, dict]:
     if rc_dry:
         assert "rc_dry" in inputs, "nightly.yml has no rc_dry dispatch input"
         inputs["rc_dry"] = rc_dry
-    decide = decide_outputs(ref, rc_dry)
+    inputs["variants"] = variants
+    job = jobs["decide"]
+    pin = prepare_pin(jobs, ref, inputs)
+    context = {"steps.prepare.outputs.pin": pin, "github.event_name": "workflow_dispatch",
+               "github.event.inputs.force": "false", **{f"inputs.{k}": v for k, v in inputs.items()}}
+    env = next(s["env"] for s in job["steps"] if s.get("id") == "decide")
+    evaluate = Evaluator(context.__getitem__).evaluate
+    decide = decide_outputs(ref, **{k: evaluate(strip_expr(env[k])) for k in ("RC_DRY", "FORCE_BUILD", "RC_VARIANTS", "RC_PREPARE_SHA")})
+    context.update({f"steps.decide.outputs.{k}": v for k, v in decide.items()})
+    context.update({"steps.app-input-digest.outputs.skip_unchanged": "false", "steps.saved-data.outcome": "skipped"})
+    for key in ("should_publish", "no_publish", "should_build", "optional_variants", "rc_prepare"):
+        decide[key] = evaluate(strip_expr(job["outputs"][key]))
     off: dict[str, bool] = {}
 
     def make_lookup(job_name):
@@ -331,6 +370,8 @@ def analyse(ref: str = REF, rc_dry: str = "") -> tuple[dict, dict, dict]:
 class RcDryRunPublishesNothing(unittest.TestCase):
     REF = REF
     RC_DRY = ""
+    # The labels whose admission refuses this ref: every nightly-only label for rc-dry/** and an rc_dry input.
+    REFUSING_LABELS = NIGHTLY_ONLY
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -391,10 +432,10 @@ class RcDryRunPublishesNothing(unittest.TestCase):
             if not NIGHTLY_ONLY.search(text):
                 continue  # names no nightly-only label and reads no variable that does
             value = Evaluator(self.lookup_for(name)).evaluate(strip_expr(runs_on)) if isinstance(runs_on, str) else U
-            if not isinstance(value, str) or NIGHTLY_ONLY.search(value):
+            if not isinstance(value, str) or self.REFUSING_LABELS.search(value):
                 bad.append(f"{name}: {value!r}")
-        self.assertEqual(bad, [], "on rc-dry/** these jobs can land on a nightly-only runner, whose admission refuses "
-                                  "the ref; lead their runs-on with the RC_DRY_POOL clause")
+        self.assertEqual(bad, [], f"on {self.REF} these jobs can land on a runner whose admission refuses the ref "
+                                  "(or on an unknown one); lead their runs-on with the RC_DRY_POOL clause")
 
     def test_no_signing_step_runs(self) -> None:
         running = []
@@ -424,17 +465,24 @@ class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
     RC_DRY = "intel"
 
     def test_decide_step_passes_the_input(self) -> None:
-        self.assertEqual(str(decide_step_env().get("RC_DRY", "")).replace(" ", ""), "${{inputs.rc_dry}}")
+        context = {"inputs.rc_dry": "intel", "steps.prepare.outputs.pin": ""}
+        self.assertEqual(Evaluator(context.get).evaluate(strip_expr(decide_step_env()["RC_DRY"])), "intel")
 
     def test_cmux_tui_artifacts_reads_the_input_wherever_it_reads_rc_dry_refs(self) -> None:
         # The dry run's cmux-tui tree must build x86_64 too: every rc-dry/ ref test there also takes rc_dry=intel.
         path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        doc = _safe_load_yaml(path.read_text(encoding="utf-8"))
         self.assertIn("rc_dry", (doc.get("on", doc.get(True))["workflow_dispatch"].get("inputs") or {}))
         bare = [n for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-                if ("'refs/heads/rc-dry/'" in line and "inputs.rc_dry == 'intel'" not in line)
+                if ("'refs/heads/rc-dry/'" in line and not re.search(r"inputs\.rc_dry (?:==|!=) 'intel'", line))
                 or ("refs/heads/rc-dry/*" in line and "RC_DRY" not in line)]
         self.assertEqual(bare, [], "these cmux-tui-artifacts.yml lines read rc-dry/ refs but not the rc_dry input")
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcDryInputOnPinnedBranchPublishesNothing(RcDryRunPublishesNothing):
+    REF = "refs/heads/lane/intel-rc-dry-proof"
+    RC_DRY = "intel"
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
@@ -442,10 +490,28 @@ class RcTestLanePublishesNothing(RcDryRunPublishesNothing):
     """An rc/<name> that is not a version (rc/tui-reuse-x86-64-only, a test lane merged up from feat-cmux-next) publishes
     nothing: only rc/vX.Y.Z publishes the RC channel (run 48807410905, 2026-12-11, could have replaced 2.0.1's feed)."""
     REF = "refs/heads/rc/tui-reuse-x86-64-only"
+    REFUSING_LABELS = SIGNING_ONLY
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcVersionLookingTestLanePublishesNothing(RcDryRunPublishesNothing):
+    """A non-semver rc/v* lane is still a dry test lane, not a publishing RC branch."""
+    REF = "refs/heads/rc/vtest"
+    REFUSING_LABELS = SIGNING_ONLY
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class RcVersionBranchStillPublishes(unittest.TestCase):
+    def test_intel_dry_input_takes_precedence_over_a_publishing_ref(self) -> None:
+        for branch in ("main", "nightly-next", "rc/v2.0.1"):
+            with self.subTest(branch=branch):
+                out = decide_outputs(f"refs/heads/{branch}", "intel")
+                self.assertEqual(out["track"], "rc")
+                self.assertEqual(out["rc_dry_run"], "true")
+                self.assertEqual(out["should_publish"], "false")
+                self.assertEqual(out["environment"], "")
+                self.assertIn("x86_64", json.loads(out["variants"]))
+
     def test_rc_version_branches_publish_the_rc_channel(self) -> None:
         for ref in ("refs/heads/rc/v2.0.1", "refs/heads/rc/v2.1.0-beta.1"):
             with self.subTest(ref=ref):
@@ -455,10 +521,288 @@ class RcVersionBranchStillPublishes(unittest.TestCase):
                 self.assertEqual(out["environment"], "release")
 
 
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcPreparation(unittest.TestCase):
+    REF = "refs/heads/rc/v2.0.1"
+    PIN = "a" * 40
+    TREE_PUBLICATION_STEPS = ("Prefetch the cmux-tui client while the tree publishes", "Mint dispatch token")
+
+    def test_pinned_rc_signs_and_verifies_without_publication(self):
+        jobs, off, decision, lookup = analyse(self.REF, "prepare:" + self.PIN, "all")
+        self.assertEqual(decision["rc_prepare"], self.PIN)
+        self.assertEqual(strip_expr(decide_step_env()["RC_PREPARE_SHA"]).strip(), "steps.prepare.outputs.pin")
+        self.assertEqual(decision["should_build"], "true")
+        self.assertEqual(decision["should_publish"], "false")
+        self.assertEqual(decision["no_publish"], "true")
+        self.assertEqual(decision["environment"], "release")
+        self.assertEqual(decision["optional_variants"], "")
+        self.assertCountEqual(json.loads(decision["variants"]), ["arm64", "x86_64", "universal"])
+        signer = "build-sign-notarize-nightly"
+        verifier = "verify-final-dmg-nightly"
+        for name in ("build-nightly-app", "prepare-nightly-variant-primary", signer, "verify-signed-nightly", verifier):
+            self.assertFalse(off.get(name), name)
+        # Keep this a closed set. Even a new writer with an innocuous name must be unreachable.
+        allowed = {
+            "runner-preflight", "nightly-handoff-gate", "decide", "pick-nightly-build-runner",
+            "resolve-nightly-ghostty-cli-helper", "build-nightly-ghostty-cli-helper", "build-nightly-inputs",
+            "build-nightly-app", "build-nightly-remote-daemon",
+            "resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
+            "pack-nightly-dmg-kit", signer, "verify-signed-nightly", verifier, "await-nightly-tree-marker",
+            "nightly-shipping-summary",
+        }
+        self.assertEqual(set(jobs) - set(off) - allowed, set())
+        for name, job in jobs.items():
+            if off.get(name):
+                continue
+            for step in job.get("steps", []):
+                title = step.get("name", "")
+                if "Sentry" in title or (PUBLISH_STEP.search(title) and not NOT_A_PUBLISH_STEP.search(title)):
+                    self.assertIs(truthy(Evaluator(lookup(name)).evaluate(strip_expr(step.get("if", "true")))),
+                                  False, (name, title))
+        for name, step_id in ((signer, "notarize-nightly"), (signer, "upload-nightly-variant-artifacts"),
+                              (verifier, "upload-tested-dmg-digests")):
+            step = next(s for s in jobs[name]["steps"] if s.get("id") == step_id)
+            self.assertIsNot(truthy(Evaluator(lookup(name)).evaluate(strip_expr(step["if"]))), False, step_id)
+            if "with" in step:
+                self.assertIn("github.sha", step["with"]["name"])
+                self.assertIn("github.run_attempt", step["with"]["name"])
+
+    def test_preparation_cannot_request_a_tree_publication(self):
+        jobs, _, _, lookup = analyse(self.REF, "prepare:" + self.PIN, "all")
+        name = "build-nightly-app"
+        evaluate = Evaluator(lookup(name)).evaluate
+        steps = jobs[name]["steps"]
+        for title in self.TREE_PUBLICATION_STEPS:
+            step = next(s for s in steps if s.get("name") == title)
+            self.assertIs(truthy(evaluate(strip_expr(step["if"]))), False, title)
+        bundle = next(s for s in steps if s.get("id") == "install_client")
+        self.assertIsNot(truthy(evaluate(strip_expr(bundle["if"]))), False)
+
+    def test_a_run_without_preparation_can_still_request_a_tree_publication(self):
+        # The guard is keyed on rc_prepare alone: a nightly that prepares nothing keeps both steps.
+        jobs, _, _, lookup = analyse(self.REF, "", "all")
+        name = "build-nightly-app"
+        evaluate = Evaluator(lookup(name)).evaluate
+        steps = jobs[name]["steps"]
+        for title in self.TREE_PUBLICATION_STEPS:
+            step = next(s for s in steps if s.get("name") == title)
+            self.assertIsNot(truthy(evaluate(strip_expr(step["if"]))), False, title)
+
+    def test_bundle_keeps_exact_reads_and_local_builds_but_fails_on_missing_inputs(self):
+        for pin in (self.PIN, ""):
+            jobs, _, _, _ = analyse(self.REF, "prepare:" + pin if pin else "", "all")
+            name = "build-nightly-app"
+            steps = jobs[name]["steps"]
+            bundle = next(s for s in steps if s.get("id") == "install_client")
+            context = {"env.NIGHTLY_TREE_MATCH": "on", "needs.decide.outputs.rc_prepare": pin}
+            evaluate = Evaluator(context.__getitem__).evaluate
+            env = bundle["env"]
+            self.assertEqual(evaluate(strip_expr(env["CMUX_TUI_TREE_CLIENT_FALLBACK"])), "off")
+            context["env.NIGHTLY_TREE_MATCH"] = "off"
+            self.assertIn("app-bundle-cmux-tui-client.sh", bundle["run"])
+            self.assertFalse(bundle.get("continue-on-error", False))
+            for key, default in (("SELF_REQUEST_WAIT_SECONDS", ""), ("BUNDLE_WAIT_BUDGET_SECONDS", ""),
+                                 ("LIVE_PRODUCER_BUDGET_SECONDS", ""), ("BUNDLE_FALLBACK_SEARCH_SECONDS", "120"),
+                                 ("CLIENT_FALLBACK", "on")):
+                expected = ("off" if key == "CLIENT_FALLBACK" else "0") if pin else default
+                self.assertEqual(evaluate(strip_expr(env["CMUX_TUI_TREE_" + key])), expected, key)
+        report = next(s for s in steps if s.get("name") == "Report missing RC preparation tree")
+        self.assertIn("steps.install_client.outcome == 'failure'", report["if"])
+        error = subprocess.run(["bash", "-e", "-c", report["run"]], env={"RC_PIN": self.PIN, "TREE_KEY": "b" * 40},
+                               text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(error.returncode, 0)
+        self.assertIn("b" * 40, error.stderr)
+        self.assertIn(self.PIN, error.stderr)
+
+    def test_verifier_retry_downloads_each_signers_original_attempt(self):
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
+        signer = jobs["build-sign-notarize-nightly"]
+        verify = jobs["verify-final-dmg-nightly"]["steps"]
+        upload = next(s["with"]["name"] for s in signer["steps"] if s.get("id") == "upload-nightly-variant-artifacts")
+        ranged = next(s["env"]["ARTIFACT"] for s in verify if s.get("id") == "fetch-final-dmg")
+        download = next(s["with"]["name"] for s in verify if s.get("name") == "Download final DMG")
+        alias = next(s for s in signer["steps"] if s.get("id") == "rc-dmg-alias")
+        for variant, attempt in (("arm64", "1"), ("x86_64", "2"), ("universal", "1")):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                controls = root / ".nightly-signing-control/scripts"
+                controls.mkdir(parents=True)
+                (controls / "nightly").symlink_to(ROOT / "scripts/nightly")
+                for suffix in ("", "-123"):
+                    (root / f"cmux-rc-macos-{variant}{suffix}.dmg").write_bytes(b"fixture")
+                output = root / "output"
+                subprocess.run(["bash", "-e", "-c", alias["run"]], cwd=tmp, check=True, timeout=5,
+                               env={**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_RUN_ATTEMPT": attempt,
+                                    "CHANNEL_DMG_PREFIX": "cmux-rc-macos", "NIGHTLY_VARIANT": variant, "NIGHTLY_BUILD": "123"})
+                context = {f"steps.rc-dmg-alias.outputs.{k}": v for k, v in
+                           (line.split("=", 1) for line in output.read_text().splitlines())}
+                producer = Evaluator(context.__getitem__).evaluate(strip_expr(signer["outputs"][variant]))
+                context.update({"github.sha": self.PIN, "matrix.variant": variant, "github.run_attempt": attempt,
+                                "needs.decide.outputs.rc_prepare": self.PIN,
+                                f"needs.build-sign-notarize-nightly.outputs.{variant}": producer})
+
+                def render(template):
+                    def replace(match):
+                        expression = match[1].replace("[matrix.variant]", "." + variant)
+                        return Evaluator(context.__getitem__).evaluate(expression)
+                    return gh_expressions.EXPRESSION.sub(replace, template)
+
+                original = render(upload)
+                self.assertEqual(original, f"cmux-nightly-variant-{variant}-{self.PIN}-{attempt}")
+                context["github.run_attempt"] = "3"
+                self.assertEqual(render(ranged), original)
+                self.assertEqual(render(download), original)
+                context["needs.decide.outputs.rc_prepare"] = ""
+                self.assertEqual(render(download), f"cmux-nightly-variant-{variant}")
+
+    def test_resolver_must_build_the_pinned_commit(self):
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
+        step = next(s for s in jobs["resolve-nightly-cmux-tui-client"]["steps"] if s.get("id") == "build")
+        pin = Evaluator({"needs.decide.outputs.rc_prepare": self.PIN}.get).evaluate(strip_expr(step["env"]["RC_PIN"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            for source, choice in (("", "arm64"), (self.PIN, "arm64"), ("b" * 40, "arm64"), ("", "all")):
+                output = Path(tmp) / ("output-" + source + choice)
+                result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=ROOT, timeout=5, capture_output=True,
+                                        env={**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": os.devnull,
+                                             "TIP_SHA": self.PIN, "SOURCE_COMMIT": source, "RC_PIN": pin,
+                                             "RC_SELECTION": choice, "RC_MATRIX": '["arm64"]',
+                                             "SHOULD_PUBLISH": "false", "FORCE_BUILD": "true"})
+                if (source and source != self.PIN) or choice == "all":
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("build_sha=" + self.PIN, output.read_text().splitlines())
+
+    def test_invalid_pin_ref_and_mixed_modes_fail(self):
+        jobs = _safe_load_yaml(WORKFLOW.read_text())["jobs"]
+        for ref, options in ((self.REF, {"rc_dry": "prepare:" + "b" * 40}), (self.REF, {"rc_dry": "prepare:"}),
+                             (REF, {}), ("refs/heads/main", {}), (self.REF, {"build_only": True}),
+                             (self.REF, {"fast": True}), (self.REF, {"probe_mode": "github-token"}),
+                             (self.REF, {"variants": "auto"}), (self.REF, {"variants": "split"})):
+            with self.subTest(ref=ref, options=options), self.assertRaises(subprocess.CalledProcessError):
+                prepare_pin(jobs, ref, {"rc_dry": "prepare:" + self.PIN, "variants": "all", **options})
+
+    def test_normal_rc_can_still_publish_all_variants(self):
+        _, off, decision, _ = analyse(self.REF, variants="all")
+        self.assertEqual(decision["should_publish"], "true")
+        self.assertEqual(decision["no_publish"], "false")
+        self.assertCountEqual(json.loads(decision["variants"]), ["arm64", "x86_64", "universal"])
+        for name in ("build-sign-notarize-nightly", "verify-final-dmg-nightly", "publish-nightly"):
+            self.assertFalse(off.get(name), name)
+
+
+class RcRunnerDependencies(unittest.TestCase):
+    def test_dry_run_vetoes_publication_even_when_the_decision_helper_allows_it(self) -> None:
+        jobs = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        condition = strip_expr(jobs["decide"]["outputs"]["should_publish"])
+        for dry, dry_output, unchanged, expected in (
+            ("intel", "false", "false", "false"),
+            ("", "true", "false", "false"),
+            ("", "false", "true", "false"),
+            ("", "false", "false", "true"),
+        ):
+            with self.subTest(dry=dry, dry_output=dry_output, unchanged=unchanged):
+                context = {"inputs.rc_dry": dry, "steps.decide.outputs.rc_dry_run": dry_output,
+                           "steps.app-input-digest.outputs.skip_unchanged": unchanged,
+                           "steps.decide.outputs.should_publish": "true"}
+                self.assertEqual(Evaluator(context.__getitem__).evaluate(condition), expected)
+
+    def test_dry_dispatch_cannot_enter_an_alternate_publication_mode(self) -> None:
+        jobs = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        for name, branch, option, value in (
+            ("promote-nightly-next", "main", "promote_nightly_next_sha", "a" * 40),
+            ("probe-nightly-tag-permission", "feat-cmux-next", "probe_mode", "github-token"),
+            ("published-build", "nightly-next", "nightly_next_post_publish", "123"),
+            ("restore-historical-notes", "nightly-next", "nightly_next_restore_notes", "123"),
+        ):
+            context = {"github.ref": f"refs/heads/{branch}", "github.event_name": "workflow_dispatch",
+                       "github.repository": "manaflow-ai/cmux", "inputs.verify_xcode_27_2": False,
+                       "inputs.nightly_next_restore_notes": "", f"inputs.{option}": value,
+                       "needs.decide.outputs.should_publish": "false"}
+            for dry in ("", "intel", "prepare:" + "a" * 40):
+                with self.subTest(job=name, dry=dry):
+                    context["inputs.rc_dry"] = dry
+                    for job in (name, "runner-preflight", "decide"):
+                        actual = Evaluator(lambda key: context.get(key, "")).evaluate(strip_expr(jobs[job]["if"]))
+                        self.assertIs(actual, not dry if job == name else bool(dry), job)
+
+    def test_dry_refs_cannot_probe_tag_writes(self) -> None:
+        jobs = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        condition = strip_expr(jobs["probe-nightly-tag-permission"]["if"])
+        for branch in ("rc-dry/intel", "rc/dry/test", "rc/tui-reuse-x86-64-only"):
+            context = {"github.ref": f"refs/heads/{branch}", "github.event_name": "workflow_dispatch",
+                       "inputs.probe_mode": "github-token"}
+            self.assertIs(Evaluator(lambda key: context.get(key, "")).evaluate(condition), False, branch)
+
+    def test_every_runner_reading_the_decision_depends_on_decide(self) -> None:
+        jobs = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        for name, job in jobs.items():
+            runner = job.get("runs-on") or job.get("with", {}).get("runs-on")
+            if "needs.decide.outputs.rc_dry_run" in str(runner):
+                needs = job.get("needs", [])
+                self.assertIn("decide", [needs] if isinstance(needs, str) else needs, name)
+
+
 class RcTuiDispatchConcurrencyTests(unittest.TestCase):
+    def test_dry_tree_build_never_advances_a_channel(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        jobs = _safe_load_yaml(path.read_text(encoding="utf-8"))["jobs"]
+        gates = {name: jobs[name]["if"] for name in (
+            "request-team-signed-tree", "keep-feat-channel", "point-feat-channel", "point-windows-channel",
+            "mark-tree-commits", "point-mac-live-channel", "publish-try-mac-live", "request-nightly-next",
+        )}
+        for job, step_name in (("publish-tree", "Mark this commit's tree as ready for nightly-next"),
+                               ("publish-tree-tested", "Point the feat-cmux-next channel at this tree")):
+            gates[step_name] = next(step["if"] for step in jobs[job]["steps"] if step.get("name") == step_name)
+        for branch, event, dry in (("feat-cmux-next", "workflow_dispatch", "intel"),
+                                   ("lane/example", "workflow_dispatch", "intel"),
+                                   ("rc-dry/intel-check", "workflow_dispatch", ""),
+                                   ("rc-dry/intel-check", "push", ""), ("rc/dry/test", "push", ""),
+                                   ("rc/tui-reuse-x86-64-only", "push", ""), ("rc/v2-test", "workflow_dispatch", ""),
+                                   ("rc/v2.0.1", "workflow_dispatch", "intel")):
+            context = {"github.ref": f"refs/heads/{branch}", "github.event_name": event, "inputs.rc_dry": dry,
+                       "needs.tree-preflight.outputs.rc_version_ref": "true" if branch == "rc/v2.0.1" else "",
+                       "github.repository": "manaflow-ai/cmux"}
+            for name, condition in gates.items():
+                with self.subTest(branch=branch, event=event, gate=name):
+                    self.assertIs(Evaluator(lambda key: context.get(key, U)).evaluate(strip_expr(condition)), False)
+
+    def test_rc_channel_gates_follow_the_versioned_branch_decision(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        jobs = _safe_load_yaml(path.read_text(encoding="utf-8"))["jobs"]
+        preflight = jobs["tree-preflight"]
+        self.assertEqual(preflight["outputs"]["rc_version_ref"], "${{ steps.rc-version.outputs.versioned }}")
+        script = next(step["run"] for step in preflight["steps"] if step.get("id") == "rc-version")
+        for branch in ("rc/v2.0.1", "rc/v2.1.0-beta.1", "rc/v2-test", "rc/dry/test", "rc/test"):
+            ref = f"refs/heads/{branch}"
+            with self.subTest(branch=branch), tempfile.NamedTemporaryFile() as output:
+                subprocess.run(["bash", "-euc", script], check=True,
+                               env={**os.environ, "GITHUB_REF": ref, "GITHUB_OUTPUT": output.name})
+                versioned = output.read().decode().strip().removeprefix("versioned=")
+                publish = decide_outputs(ref)["should_publish"] == "true"
+                self.assertEqual(versioned == "true", publish)
+                context = {"github.ref": ref, "github.event_name": "push", "inputs.rc_dry": "",
+                           "github.repository": "manaflow-ai/cmux", "needs.tree-preflight.result": "success",
+                           "needs.tree-preflight.outputs.rc_version_ref": versioned,
+                           "needs.verify-publish.result": "success", "needs.publish-tree-tested.result": "success"}
+                for name in ("point-mac-live-channel", "request-nightly-next"):
+                    self.assertIn("tree-preflight", jobs[name]["needs"])
+                    self.assertIs(Evaluator(context.get).evaluate(strip_expr(jobs[name]["if"])), publish, name)
+
+    def test_normal_dispatch_can_still_publish_mac_live(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        jobs = _safe_load_yaml(path.read_text(encoding="utf-8"))["jobs"]
+        context = {"github.ref": "refs/heads/lane/example", "github.event_name": "workflow_dispatch",
+                   "github.repository": "manaflow-ai/cmux", "inputs.rc_dry": "",
+                   "needs.verify-publish.result": "success", "needs.build.result": "success"}
+        for name in ("point-mac-live-channel", "publish-try-mac-live"):
+            context["inputs.mac_live_only"] = name == "publish-try-mac-live"
+            self.assertIs(Evaluator(context.get).evaluate(strip_expr(jobs[name]["if"])), True, name)
+
     def test_intel_dry_dispatch_has_its_own_workflow_group(self) -> None:
         path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
-        concurrency = yaml.safe_load(path.read_text(encoding="utf-8"))["concurrency"]
+        concurrency = _safe_load_yaml(path.read_text(encoding="utf-8"))["concurrency"]
         self.assertIs(concurrency["cancel-in-progress"], False)
         prefix, expression = concurrency["group"].split("${{", 1)
         self.assertEqual(prefix, "cmux-tui-artifacts-")

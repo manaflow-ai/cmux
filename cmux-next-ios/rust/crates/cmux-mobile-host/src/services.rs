@@ -57,7 +57,7 @@ pub async fn serve(
         service,
         channel = sender.id(),
         ?lane,
-        own_stream = sender.on_input_stream(),
+        own_stream = sender.on_own_stream(),
         peer = peer.device_id,
         "channel opened"
     );
@@ -133,7 +133,7 @@ pub async fn serve(
         }
         "echo" => echo(&sender, receiver).await,
         "daemon" => daemon(&config, &peer, machine, &args, &sender, receiver).await,
-        "chief" => chief(&config, &peer, machine, &sender, receiver).await,
+        "chief" => chief(&config, &peer, machine, &args, &sender, receiver).await,
         "acpmux" => acpmux(&config, &peer, machine, &args, &sender, receiver).await,
         "cloud-directory" => cloud_directory(&sender, &args).await,
         "cloud-acpmux" => cloud_acpmux(&sender, receiver, &args).await,
@@ -141,7 +141,7 @@ pub async fn serve(
         // Folders off on this Mac; a machine peer reads the shared folders only.
         "file" | "file-preview" => {
             let whole_mac = !machine && crate::folders::enabled();
-            file(&config, &args, &sender, service == "file-preview", whole_mac).await
+            file(&config, &args, &sender, service == "file-preview", !machine, whole_mac).await
         }
         "upload" | "upload-resume" => {
             let resumable = service == "upload-resume";
@@ -268,6 +268,9 @@ pub const BROWSER_STREAM: &str = "browser-stream-v1";
 /// With [`BROWSER_STREAM`]: `browser {"video": "track"}` carries the page's
 /// video on the link's media lane when the link has one.
 pub const BROWSER_VIDEO_TRACK: &str = "browser-video-track-v1";
+/// With [`BROWSER_STREAM`]: `browser {"preview": true}` is a preview host, which stops no
+/// other host and is stopped with its channel (browser.rs).
+pub const BROWSER_PREVIEW: &str = "browser-preview-v1";
 /// Added when this Mac streams its phone tabs' simulators (`surface`), with
 /// `video: "track"` as for browser tabs.
 pub const SURFACE_STREAM: &str = "surface-stream-v1";
@@ -281,6 +284,7 @@ pub fn capabilities(config: &ServiceConfig) -> Vec<&'static str> {
     if config.browser.available() {
         out.push(BROWSER_STREAM);
         out.push(BROWSER_VIDEO_TRACK);
+        out.push(BROWSER_PREVIEW);
     }
     if config.surface.streams_simulators() {
         out.push(SURFACE_STREAM);
@@ -661,8 +665,9 @@ async fn daemon(
         (None, Some(socket)) => socket.clone(),
         _ => config.tui_socket_dir.join(format!("{session}.sock")),
     };
-    if let Some(chief) = &config.chief_socket
-        && path.to_string_lossy().eq_ignore_ascii_case(&chief.path.to_string_lossy())
+    let is_chief = |socket: &Path| path.to_string_lossy().eq_ignore_ascii_case(&socket.to_string_lossy());
+    if config.chief_socket.as_ref().is_some_and(|chief| is_chief(&chief.path))
+        || crate::chief_place::told().is_some_and(|told| is_chief(&told))
     {
         return Err(Refusal::new("bad_request", "invalid session name"));
     }
@@ -681,8 +686,8 @@ async fn daemon(
     // envelopes when the phone asks (`link_deflate.rs`): the bytes that cost a slow link time.
     // A phone's channel on a stream of its own may be the one its Workspaces list is read on
     // (`list_first.rs`): the link's chat rows wait while it reads.
-    let own_stream = sender.on_input_stream() || sender.lane() == cmux_mobile_link::Lane::List;
-    let list_gate = (!machine && own_stream).then(|| crate::list_first::gate(&peer.session_id));
+    let reads_list = crate::list_first::may_read_list(machine, sender.on_input_stream(), sender.lane());
+    let list_gate = reads_list.then(|| crate::list_first::gate(&peer.session_id));
     // A terminal's channel asks for one deflate stream over all its lines instead
     // (cmux-mobile-link `stream_deflate.rs`): its lines are small and alike.
     let framing = DaemonFraming::asked(args);
@@ -710,6 +715,7 @@ async fn chief(
     config: &ServiceConfig,
     peer: &Peer,
     machine: bool,
+    args: &serde_json::Value,
     sender: &ChannelSender,
     receiver: ChannelReceiver,
 ) -> Result<(), Refusal> {
@@ -729,18 +735,14 @@ async fn chief(
     let policy = if machine { policy.for_machine() } else { policy };
     // A phone's Chief lane names the phone to the Chief's owner (T45) where it dials the app's acpmux.
     let lane = (!machine).then(|| (peer.device_id.clone(), Lane::Chief(owner.app_acpmux.clone())));
-    splice(
-        &owner.path,
-        "chief",
-        LinePolicy::Chief(policy, lane),
-        None,
-        sender,
-        receiver,
-        None,
-        DaemonFraming::Text,
-        None,
-    )
-    .await
+    // A page of messages or a chunk of a photo as base64 reads as a compressed envelope when the
+    // phone asks (`link_deflate.rs`), as the workspace list's pages do. Never one stream: a
+    // Chief channel's lines are large and unlike.
+    let framing =
+        if crate::link_deflate::asked(args) { DaemonFraming::Envelopes } else { DaemonFraming::Text };
+    // Where the app says the owner listens, once it does (`chief_place.rs`).
+    let path = crate::chief_place::socket(&owner.path).await;
+    splice(&path, "chief", LinePolicy::Chief(policy, lane), None, sender, receiver, None, framing, None).await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal
@@ -1534,9 +1536,10 @@ async fn acpmux(
                         continue;
                     }
                     let hidden = exposure.as_ref().is_some_and(|receiver| crate::acpmux_policy::restricted(&receiver.borrow()));
-                    let Some((text, dependencies)) = canonicalize_requests(&config.acpmux, &text, hidden).await else {
-                        tracing::warn!("acpmux request refused: its session could not be resolved");
-                        let answer = unresolved_reply(&text);
+                    let mut unknown = false;
+                    let Some((text, dependencies)) = canonicalize_requests(&config.acpmux, &text, hidden, &mut unknown).await else {
+                        tracing::warn!(unknown, "acpmux request refused: its session could not be resolved");
+                        let answer = unresolved_reply(&text, unknown);
                         let _ = sender.send(Bytes::from(answer)).await;
                         continue;
                     };
@@ -1721,10 +1724,19 @@ async fn connect_dashboard(target: &AcpmuxTarget) -> Result<AcpmuxSocket, Refusa
 /// request's own id, so the phone's waiter for it ends at once. An `id: null` error matched no
 /// waiter: a photo's `_acpmux/file_put_begin` sat at "Uploading 0%" and a chat's history load
 /// spun until the phone's own 30 s timeout, then again on every retry.
-fn unresolved_reply(text: &str) -> String {
-    fn error(id: Value) -> Value {
-        serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Session exposure could not be resolved"}})
-    }
+///
+/// `unknown`: acpmux itself answered that it has no such session ([`Unresolved::Unknown`]). The
+/// error then carries `data.reason` [`SESSION_UNKNOWN`], so the phone tells a chat that is gone
+/// (it stops asking and closes the chat's empty tab) from an agent service that was slow (it
+/// asks again). Without it a deleted chat's tab asked for its history for ever (cmux#82437).
+fn unresolved_reply(text: &str, unknown: bool) -> String {
+    let error = |id: Value| -> Value {
+        let mut error = serde_json::json!({"code":-32602,"message":"Session exposure could not be resolved"});
+        if unknown {
+            error["data"] = serde_json::json!({"reason": SESSION_UNKNOWN});
+        }
+        serde_json::json!({"jsonrpc":"2.0","id":id,"error":error})
+    };
     let ids = |value: &Value| value.get("method").is_some().then(|| value.get("id").cloned()).flatten();
     match serde_json::from_str::<Value>(text) {
         Ok(Value::Array(items)) => {
@@ -1736,9 +1748,37 @@ fn unresolved_reply(text: &str) -> String {
     }
 }
 
+/// `error.data.reason` of [`unresolved_reply`] when acpmux said it has no such session.
+pub const SESSION_UNKNOWN: &str = "session.unknown";
+
+/// Why a request's session was not resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unresolved {
+    /// acpmux answered that no session matches the name: the chat is gone, or never was.
+    Unknown,
+    /// acpmux did not answer in time, could not be reached, or refused for another reason.
+    NoAnswer,
+}
+
+/// Whether `error` is acpmux's not-found for a session (`session_name::not_found`: code -32002,
+/// "no session matches ..."; `tests/fixtures/phone-chat-presence.json` holds acpmux to it).
+fn is_unknown_session(error: &Value) -> bool {
+    error.get("code").and_then(Value::as_i64) == Some(-32002)
+        && error.get("message").and_then(Value::as_str).is_some_and(|m| m.starts_with("no session matches"))
+}
+
 /// Resolve aliases over a fresh trusted side socket. A fresh request id and
 /// socket prevent a timed-out info reply from authorizing another target.
 async fn trusted_session_query(target: &AcpmuxTarget, method: &str, params: Value) -> Option<Value> {
+    trusted_session_reply(target, method, params).await?.ok()
+}
+
+/// [`trusted_session_query`]'s reply: the result, or acpmux's error. None when none came.
+async fn trusted_session_reply(
+    target: &AcpmuxTarget,
+    method: &str,
+    params: Value,
+) -> Option<Result<Value, Value>> {
     let query = async {
         let mut socket = connect_acpmux(target).await.ok()?;
         let id = uuid::Uuid::new_v4().to_string();
@@ -1749,19 +1789,25 @@ async fn trusted_session_query(target: &AcpmuxTarget, method: &str, params: Valu
             if reply.get("id").and_then(Value::as_str) != Some(&id) {
                 continue;
             }
-            return reply.get("result").cloned();
+            if let Some(error) = reply.get("error") {
+                return Some(Err(error.clone()));
+            }
+            return reply.get("result").cloned().map(Ok);
         }
         None
     };
     tokio::time::timeout(std::time::Duration::from_secs(5), query).await.ok().flatten()
 }
 
-async fn canonical_session(target: &AcpmuxTarget, session: &str) -> Option<String> {
-    trusted_session_query(target, "_acpmux/info", serde_json::json!({"sessionId":session,"waitLogs":false}))
-        .await?
-        .get("sessionId")?
-        .as_str()
-        .map(str::to_owned)
+async fn canonical_session(target: &AcpmuxTarget, session: &str) -> Result<String, Unresolved> {
+    let info = serde_json::json!({"sessionId":session,"waitLogs":false});
+    match trusted_session_reply(target, "_acpmux/info", info).await {
+        Some(Ok(result)) => {
+            result.get("sessionId").and_then(Value::as_str).map(str::to_owned).ok_or(Unresolved::NoAnswer)
+        }
+        Some(Err(error)) if is_unknown_session(&error) => Err(Unresolved::Unknown),
+        Some(Err(_)) | None => Err(Unresolved::NoAnswer),
+    }
 }
 
 /// The chat a brief runs in, from acpmux's own brief ledger (`_acpmux/briefs`), never the
@@ -1780,10 +1826,13 @@ async fn brief_session(target: &AcpmuxTarget, brief: &str) -> Option<Option<Stri
 /// Resolve every chat a phone's message reaches before exposure judges it. `hidden`: the person
 /// hid at least one chat, so a request that reaches a chat through a brief (a steer) is resolved
 /// to that chat too; with every chat exposed (the default) it goes as it is (T45).
+/// None when one could not be resolved; `unknown` is then set when acpmux said the chat a
+/// request names does not exist ([`Unresolved::Unknown`]).
 async fn canonicalize_requests(
     target: &AcpmuxTarget,
     text: &str,
     hidden: bool,
+    unknown: &mut bool,
 ) -> Option<(String, HashSet<String>)> {
     let mut value = serde_json::from_str::<Value>(text).ok()?;
     let mut dependencies = HashSet::new();
@@ -1843,13 +1892,19 @@ async fn canonicalize_requests(
         };
         let canonical = match (named.first(), handoff_target) {
             (Some(named), Some(destination)) => {
-                if canonical_session(target, named).await? != destination {
+                if canonical_session(target, named).await.ok()? != destination {
                     return None;
                 }
                 destination
             }
             (None, Some(destination)) => destination,
-            (Some(named), None) => canonical_session(target, named).await?,
+            (Some(named), None) => match canonical_session(target, named).await {
+                Ok(canonical) => canonical,
+                Err(why) => {
+                    *unknown = why == Unresolved::Unknown;
+                    return None;
+                }
+            },
             (None, None) => continue,
         };
         for key in ["sessionId", "session", "name"] {
@@ -1987,6 +2042,63 @@ pub fn stored_spelling(path: &Path) -> Option<PathBuf> {
     Some(canonical)
 }
 
+/// Where a `file` request points, before it is opened: the resolved path, the roots its open
+/// descriptor is checked against, and whether the phone's folder scope (`whole_mac`) took it
+/// instead of a root. For a `phone` (its scope given), a path inside a protected folder that
+/// does not open is `privacy` before anything else looks at it, a tab's or Chat Folder's too,
+/// and a tab folder inside one is never opened to spell it. `tabs` is the daemon's answer
+/// (the tab folders), awaited only when the Chat Folders do not hold the file.
+pub(crate) async fn file_target(
+    config: &ServiceConfig,
+    requested: &str,
+    phone: Option<&crate::folders::Scope>,
+    whole_mac: bool,
+    tabs: impl std::future::Future<Output = Result<Vec<PathBuf>, Refusal>>,
+) -> Result<(PathBuf, Vec<PathBuf>, bool), Refusal> {
+    if let Some(scope) = phone {
+        crate::folders::phone_may_open(scope, requested)?;
+    }
+    let (resolved, roots, scoped) = match confine(&config.file_roots, Path::new(requested)) {
+        Ok(resolved) => (resolved, config.file_roots.clone(), false),
+        Err(refusal) if refusal.code == "forbidden" => match phone {
+            // Any file the app can open without asking (folders::confine_file).
+            Some(scope) if whole_mac => (crate::folders::confine_file(scope, requested)?, Vec::new(), true),
+            _ => {
+                // No home folder or no daemon answer: only the Chat Folders (the refusal stands).
+                let home = match phone {
+                    Some(scope) => scope.home.clone(),
+                    None => match std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+                        Some(home) => PathBuf::from(home),
+                        None => return Err(refusal),
+                    },
+                };
+                let mut folders = tabs.await.unwrap_or_default();
+                if let Some(scope) = phone {
+                    folders.retain(|folder| scope.closed(folder).is_none());
+                }
+                let roots = shared_file_roots(&config.file_roots, folders, &home);
+                (confine(&roots, Path::new(requested))?, roots, false)
+            }
+        },
+        Err(refusal) => return Err(refusal),
+    };
+    if let Some(scope) = phone {
+        crate::folders::phone_may_open_resolved(scope, &resolved)?;
+    }
+    Ok((resolved, roots, scoped))
+}
+
+/// A phone's `file` target when this Mac's home folder is unknown (no `folders::Scope`): only a
+/// file inside the Chat Folders, as a phone read before the protected-folder check; nothing else
+/// opens (without a home folder no tab folder is shared either, [`shared_file_roots`]).
+pub(crate) fn unscoped_phone_target(
+    config: &ServiceConfig,
+    requested: &str,
+) -> Result<(PathBuf, Vec<PathBuf>, bool), Refusal> {
+    let resolved = confine(&config.file_roots, Path::new(requested))?;
+    Ok((resolved, config.file_roots.clone(), false))
+}
+
 /// `CMUX_MOBILE_FILE_ROOTS` (the Chat Folders) and the shareable workspace folders. Without a
 /// home folder that resolves, no workspace folder is shared (one might be home).
 pub fn shared_file_roots(file_roots: &[PathBuf], folders: Vec<PathBuf>, home: &Path) -> Vec<PathBuf> {
@@ -2003,43 +2115,31 @@ pub fn shared_file_roots(file_roots: &[PathBuf], folders: Vec<PathBuf>, home: &P
 
 /// `file`: stream one regular file of any size, then close with `eof`. The Chat Folders and
 /// then the Mac's workspace folders as they are now are read as they are; with `whole_mac` (a
-/// phone) any other file of this Mac too, unless macOS guards its folder and the app has no
-/// Full Disk Access (`folders::confine_file`: no privacy prompt from a phone). `file-preview`
-/// prepends metadata from the same open descriptor before streaming those bytes.
+/// phone whose person left Let iPhones Browse Folders on) any other file of this Mac too. A
+/// `phone` never opens a file inside a folder macOS guards that the app may not open without
+/// asking (no Full Disk Access, no grant of its own), whatever shares it: that is `privacy`
+/// (`folders::phone_may_open`), so a phone never waits on a prompt on the Mac. A machine peer
+/// keeps its rules. With no home folder (no folder scope) a phone reads the Chat Folders only, as
+/// before ([`unscoped_phone_target`]). `file-preview` prepends metadata from the same open
+/// descriptor before streaming those bytes.
 async fn file(
     config: &ServiceConfig,
     args: &Value,
     sender: &ChannelSender,
     preview_metadata: bool,
+    phone: bool,
     whole_mac: bool,
 ) -> Result<(), Refusal> {
     let requested = args
         .get("path")
         .and_then(Value::as_str)
         .ok_or_else(|| Refusal::new("bad_request", "missing path"))?;
-    // How the opened file is checked again: inside these roots, or inside the folder scope.
-    let mut granted_scope = None;
-    let (resolved, roots) = match confine(&config.file_roots, Path::new(requested)) {
-        Ok(resolved) => (resolved, config.file_roots.clone()),
-        Err(refusal) if refusal.code == "forbidden" => {
-            // No home folder or no daemon answer: only the Chat Folders (the refusal stands).
-            let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from) else {
-                return Err(refusal);
-            };
-            let folders = daemon_folders(config).await.unwrap_or_default();
-            let roots = shared_file_roots(&config.file_roots, folders, &home);
-            match confine(&roots, Path::new(requested)) {
-                Ok(resolved) => (resolved, roots),
-                Err(refusal) if refusal.code == "forbidden" && whole_mac => {
-                    let scope = crate::folders::Scope::current()?;
-                    let resolved = crate::folders::confine_file(&scope, requested)?;
-                    granted_scope = Some(scope);
-                    (resolved, Vec::new())
-                }
-                Err(refusal) => return Err(refusal),
-            }
-        }
-        Err(refusal) => return Err(refusal),
+    // No home folder (the scope is unavailable): the Chat Folders only, below.
+    let phone_scope = if phone { crate::folders::Scope::current_async().await.ok() } else { None };
+    let (resolved, roots, scoped) = if phone && phone_scope.is_none() {
+        unscoped_phone_target(config, requested)?
+    } else {
+        file_target(config, requested, phone_scope.as_ref(), whole_mac, daemon_folders(config)).await?
     };
     // Non-blocking, so a FIFO inside a root cannot hold the open; the checks below
     // refuse anything that is not a regular file.
@@ -2051,9 +2151,11 @@ async fn file(
         .map_err(|_| Refusal::new("not_found", "cannot open"))?;
     // A path component swapped for a symlink between the check and the open would
     // escape the roots: check again where the open descriptor really points.
-    match &granted_scope {
-        Some(scope) => crate::folders::confirm_opened(scope, &file)?,
-        None => confine_open(&roots, &file)?,
+    if !scoped {
+        confine_open(&roots, &file)?;
+    }
+    if let Some(scope) = &phone_scope {
+        crate::folders::confirm_opened(scope, &file)?;
     }
     let metadata = file.metadata().await.map_err(|_| Refusal::new("not_found", "cannot stat"))?;
     if !metadata.is_file() {
@@ -2404,6 +2506,66 @@ mod tests {
         assert_eq!(RESTARTING, "restarting");
     }
 
+    /// A phone's file in a tab folder (and Chat Folder) inside Documents, while the app has no
+    /// Documents grant and no Full Disk Access, was opened: macOS asked the person on the Mac and
+    /// the preview waited for the click. It is `privacy`, kind named, before anything opens it;
+    /// with the grant it is read; a machine peer keeps its rules.
+    #[tokio::test]
+    async fn a_phone_file_in_a_protected_tab_folder_is_privacy_not_a_prompt() {
+        let base = tempfile::Builder::new().prefix("home-").tempdir().unwrap();
+        let home = stored_spelling(base.path()).unwrap();
+        let project = home.join("Documents/project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("notes.md"), b"x").unwrap();
+        let config = ServiceConfig {
+            tui_socket_dir: home.clone(),
+            default_session: "main".into(),
+            default_socket: Some(home.join("gone.sock")),
+            file_roots: vec![project.clone()],
+            acpmux: AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1".into(), token: None },
+            pairing: None,
+            agent_tab_host: None,
+            uploads_dir: home.join("uploads"),
+            chief_socket: None,
+            browser: crate::browser::BrowserConfig::default(),
+            surface: Default::default(),
+        };
+        let scope = |documents: bool| {
+            crate::folders::Scope::probe(home.clone(), false, move |service| {
+                documents && service == "kTCCServiceSystemPolicyDocumentsFolder"
+            })
+        };
+        let file = project.join("notes.md");
+        let requested = file.to_str().unwrap();
+        let tabs = || async { Ok(vec![project.clone()]) };
+        for whole_mac in [true, false] {
+            let refused = file_target(&config, requested, Some(&scope(false)), whole_mac, tabs())
+                .await
+                .expect_err("privacy");
+            assert_eq!(refused.code, "privacy");
+            assert!(refused.reason.contains("Documents"), "{}", refused.reason);
+            let (resolved, _, _) =
+                file_target(&config, requested, Some(&scope(true)), whole_mac, tabs()).await.unwrap();
+            assert_eq!(resolved, file);
+        }
+        // Only a tab there (no Chat Folder): the same.
+        let tab_only = ServiceConfig { file_roots: Vec::new(), ..config.clone() };
+        let refused =
+            file_target(&tab_only, requested, Some(&scope(false)), false, tabs()).await.expect_err("privacy");
+        assert_eq!(refused.code, "privacy");
+        let (resolved, _, scoped) = file_target(&config, requested, None, false, tabs()).await.unwrap();
+        assert_eq!((resolved, scoped), (file.clone(), false));
+        // No home folder (no scope): a Chat Folder's file still reads, nothing else opens.
+        let (resolved, roots, scoped) = unscoped_phone_target(&config, requested).unwrap();
+        assert_eq!((resolved, roots, scoped), (file, vec![project.clone()], false));
+        let outside = home.join("elsewhere.txt");
+        std::fs::write(&outside, b"x").unwrap();
+        assert_eq!(
+            unscoped_phone_target(&config, outside.to_str().unwrap()).expect_err("outside").code,
+            "forbidden"
+        );
+    }
+
     /// The daemon down: only the Chat Folders are shared and no Mac page loads.
     #[tokio::test]
     async fn with_no_daemon_the_browser_checks_fail_closed() {
@@ -2531,7 +2693,8 @@ mod tests {
                 "appearance-v1",
                 DAEMON_DEFLATE_STREAM,
                 BROWSER_STREAM,
-                BROWSER_VIDEO_TRACK
+                BROWSER_VIDEO_TRACK,
+                BROWSER_PREVIEW
             ]
         );
     }
@@ -2840,12 +3003,25 @@ mod session_exposure_queue_tests {
 
     #[test]
     fn an_unresolved_request_gets_its_own_id_back() {
-        let reply: Value = serde_json::from_str(&unresolved_reply(
-            r#"{"jsonrpc":"2.0","id":"put-1","method":"_acpmux/file_put_begin","params":{"sessionId":"s"}}"#,
-        ))
-        .unwrap();
+        let request =
+            r#"{"jsonrpc":"2.0","id":"put-1","method":"_acpmux/file_put_begin","params":{"sessionId":"s"}}"#;
+        let reply: Value = serde_json::from_str(&unresolved_reply(request, false)).unwrap();
         assert_eq!(reply["id"], "put-1");
         assert_eq!(reply["error"]["code"], -32602);
+        assert!(reply["error"].get("data").is_none(), "a slow service is not called an unknown chat");
+        let gone: Value = serde_json::from_str(&unresolved_reply(request, true)).unwrap();
+        assert_eq!(gone["error"]["message"], reply["error"]["message"]);
+        assert_eq!(gone["error"]["data"]["reason"], SESSION_UNKNOWN);
+    }
+
+    #[test]
+    fn only_acpmuxs_not_found_for_a_session_is_an_unknown_chat() {
+        assert!(is_unknown_session(&serde_json::json!({"code":-32002,"message":"no session matches \"s\""})));
+        assert!(!is_unknown_session(&serde_json::json!({"code":-32002,"message":"no peer \"far\""})));
+        assert!(!is_unknown_session(
+            &serde_json::json!({"code":-32602,"message":"no session matches \"s\""})
+        ));
+        assert!(!is_unknown_session(&serde_json::json!({"code":-32603,"message":"busy"})));
     }
 
     #[test]
@@ -2854,6 +3030,7 @@ mod session_exposure_queue_tests {
             r#"[{"jsonrpc":"2.0","id":7,"method":"session/load","params":{"sessionId":"s"}},
                {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}},
                {"jsonrpc":"2.0","id":"r","result":{}}]"#,
+            false,
         ))
         .unwrap();
         let ids: Vec<Value> = reply.as_array().unwrap().iter().map(|e| e["id"].clone()).collect();
@@ -2862,7 +3039,7 @@ mod session_exposure_queue_tests {
 
     #[test]
     fn an_unreadable_message_still_gets_an_error() {
-        let reply: Value = serde_json::from_str(&unresolved_reply("not json")).unwrap();
+        let reply: Value = serde_json::from_str(&unresolved_reply("not json", false)).unwrap();
         assert!(reply["id"].is_null());
         assert_eq!(reply["error"]["code"], -32602);
     }
@@ -2916,6 +3093,67 @@ mod session_exposure_queue_tests {
             serde_json::json!({"id": "m7", "ok": true, "data": {"workspaces": rows, "next": 64}}).to_string();
         line.push('\n');
         line.into_bytes()
+    }
+
+    /// A Chief conversation's newest page as its owner sends it: `count` messages of prose.
+    fn chief_page_line(count: usize) -> Vec<u8> {
+        let words = [
+            "the",
+            "build",
+            "passed",
+            "on",
+            "main",
+            "and",
+            "I",
+            "opened",
+            "a",
+            "pull",
+            "request",
+            "for",
+            "review",
+            "tests",
+            "fail",
+            "in",
+            "terminal",
+            "workspace",
+            "because",
+            "of",
+            "a",
+            "timeout",
+        ];
+        let messages: Vec<serde_json::Value> = (0..count)
+            .map(|index| {
+                // Different text per message, so the ratio is not one of a repeated string.
+                let text: Vec<&str> = (0..120).map(|word| words[(index * 7 + word * (index % 5 + 1)) % words.len()]).collect();
+                serde_json::json!({
+                    "id": format!("msg_{:026}", index * 7919), "conversation": "conv_01JCHIEF0000000000000000",
+                    "seq": index + 1, "client_msg_id": format!("{:032x}", index * 104_729), "author": "agent_mux",
+                    "parts": [{"type": "text", "text": text.join(" ")}], "reactions": [],
+                    "created_at": format!("2026-12-10T09:{:02}:07.000Z", index % 60),
+                })
+            })
+            .collect();
+        let mut line =
+            serde_json::json!({"id": "r3", "ok": true, "data": {"messages": messages}}).to_string();
+        line.push('\n');
+        line.into_bytes()
+    }
+
+    /// The `chief` channel's page for a phone that asked: under a third of its text.
+    #[tokio::test]
+    async fn a_chief_page_goes_compressed_to_a_phone_that_asked() {
+        let line = chief_page_line(50);
+        assert!(crate::link_deflate::asked(&serde_json::json!({"compression": "deflate"})));
+        let framed = DaemonFraming::Envelopes.frame(line.clone()).await.unwrap();
+        assert_eq!(framed[0], crate::link_deflate::MARKER);
+        assert!(
+            framed.len() * 3 < line.len(),
+            "a page of messages deflates: {} of {}",
+            framed.len(),
+            line.len()
+        );
+        // A phone that did not ask reads the line as it was.
+        assert_eq!(DaemonFraming::Text.frame(line.clone()).await.unwrap(), Bytes::from(line));
     }
 
     #[tokio::test]

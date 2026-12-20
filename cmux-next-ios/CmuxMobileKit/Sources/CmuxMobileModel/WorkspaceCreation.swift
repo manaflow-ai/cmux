@@ -105,15 +105,19 @@ public struct WorkspaceCreationOptions: Hashable, Sendable {
     /// An agent chat may start in any folder of the Mac (the Mac's daemon judges it at the first
     /// send), not only in one of its workspace folders: Browse Folders… offers New Agent Chat.
     public var agentsInAnyFolder: Bool
+    /// The folder of the chat the Mac last picked and started (acpmux `lastPicks.startedFolder`): New
+    /// Agent Chat's plain tap opens there first, as the Mac's New Tab does. nil when the Mac named none.
+    public var lastChatFolder: String?
 
     public init(directories: Bool = false, agents: [String] = [], browser: Bool = false, cloneFromGit: Bool = false,
-                tapUsesLastDirectory: Bool = true, agentsInAnyFolder: Bool = false) {
+                tapUsesLastDirectory: Bool = true, agentsInAnyFolder: Bool = false, lastChatFolder: String? = nil) {
         self.directories = directories
         self.agents = agents
         self.browser = browser
         self.cloneFromGit = cloneFromGit
         self.tapUsesLastDirectory = tapUsesLastDirectory
         self.agentsInAnyFolder = agentsInAnyFolder
+        self.lastChatFolder = lastChatFolder
     }
 
     /// Only the default (a terminal in the Mac's home).
@@ -847,13 +851,18 @@ public final class WorkspaceCreator {
         let options = options(on: macID)
         let terminal = NewWorkspaceTap(start: .terminal, directory: nil)
         guard let harness = options.agents.contains("") ? "" : options.agents.first else { return terminal }
-        // The folders used from this phone first, then the Mac's by activity; only one open on the
-        // Mac now counts, so a closed recent folder never hides an open one.
+        // The folder the Mac last started a chat in, as the Mac's New Tab opens there (any folder of
+        // the Mac when its daemon judges the folder at the first send); then the folders used from
+        // this phone, then the Mac's by activity, where only one open on the Mac now counts, so a
+        // closed recent folder never hides an open one.
+        guard options.directories else { return terminal }
+        if options.agentsInAnyFolder, let last = options.lastChatFolder, last.hasPrefix("/"), Self.isProjectFolder(last) {
+            return NewWorkspaceTap(start: .agent(harness), directory: last)
+        }
         let used = recents.load(macID: macID)
         let seen = seenDirectories(on: macID, limit: RecentDirectories.limit + used.count)
         let open = Set(seen)
-        guard options.directories,
-              let folder = (used + seen).first(where: { open.contains($0) && Self.isProjectFolder($0) }) else {
+        guard let folder = (used + seen).first(where: { open.contains($0) && Self.isProjectFolder($0) }) else {
             return terminal
         }
         return NewWorkspaceTap(start: .agent(harness), directory: folder)

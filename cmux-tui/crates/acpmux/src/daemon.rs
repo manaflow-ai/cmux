@@ -17,14 +17,15 @@ mod lock;
 mod log_cap;
 #[cfg(unix)]
 mod open_file_limit;
-#[cfg(unix)]
-pub(crate) use lock::live_holder_pid;
+pub(crate) use lock::LockOwner;
 #[cfg(unix)]
 pub(crate) use lock::socket_held_by_other;
 use lock::{
     DaemonLock, LockHeld, acquire_lock, lock_has_live_holder, same_path, wait_for_lock_release,
     wait_for_lock_release_with_budget,
 };
+#[cfg(unix)]
+pub(crate) use lock::{holder_cgroup, live_holder_owner, live_holder_pid};
 mod running;
 pub use running::connect_running;
 mod snapshot_clear;
@@ -456,6 +457,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // start has not bound yet reads a live owner and waits for it (`connect_when_ready`), and the
     // previous owner's end is settled (a death counted) once.
     supervision::start(&home());
+    #[cfg(unix)]
+    crate::config::chief_builtins::handoff::restore(&home(), &socket_path());
     // Its progress for a waiter to read: a holder that stops beating and accepting is replaced.
     #[cfg(unix)]
     hung_holder::arm(&home());
@@ -478,8 +481,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // Bind before durable startup work, so clients can connect independently of journal replay.
     // Requests wait for the hub and launch tokens; agent spawns wait for `finish_startup`.
     // A restart's exec in place keeps the listener, whose backlog held the dials meanwhile: no
-    // stale-socket removal, no bind. A take-over serves the listeners the daemon it took over
-    // from handed it (`daemon/listener_handover.rs`): the same sockets, whose queues never closed.
+    // stale-socket removal, no bind. A take-over keeps the old queue for dials in flight
+    // and publishes its own Unix listener so fresh connections identify this process.
     #[cfg(unix)]
     let mut taken_over = listener_handover::take_received();
     // A restart that stopped the last daemon (a service manager's, `daemon restart`'s): the
@@ -498,28 +501,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         }
     }
     #[cfg(unix)]
-    let unix_listener = match (
-        handed.unix(&socket_path()),
-        taken_over.unix.map(|l| listener_handover::usable(l, &socket_path())),
-    ) {
-        (Some(listener), _) => listener,
-        (None, Some(Ok(l))) => {
-            tracing::info!(
-                "serving {} handed over by the previous daemon",
-                socket_path().display()
-            );
-            tokio::net::UnixListener::from_std(l)?
-        }
-        // A handed listener this start does not serve is closed (`usable` drops it) before it
-        // binds: kept open, it answers the connect that looks for a live daemon at the socket.
-        (None, other) => {
-            if let Some(Err(why)) = other {
-                tracing::warn!("the handed-over listener is not served ({why}); binding instead");
-            }
-            let ours_or_gone = listener_handover::listener_is_ours_or_gone;
-            crate::server::bind_daemon_unix(&socket_path(), ours_or_gone).await?
-        }
-    };
+    let (unix_listener, backlog) =
+        listener_handover::activate(&socket_path(), handed.unix(&socket_path()), taken_over.unix)
+            .await?;
     #[cfg(not(unix))]
     let unix_listener = crate::server::bind_unix(&socket_path()).await?;
     #[cfg(unix)]
@@ -880,6 +864,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     if !memory_store && let Err(e) = hub.open_forum(&home().join("forum")) {
         tracing::warn!("forum log unavailable, keeping posts in memory: {e:#}");
     }
+    if !memory_store && let Err(e) = hub.open_artifacts(&home().join("artifacts")) {
+        tracing::warn!("artifact store unavailable, keeping artifacts in memory: {e:#}");
+    }
     // Messages `send --no-wait` handed over (`hub/outbox.rs`): saved beside the sessions, and
     // what a restart left undelivered goes on.
     if !memory_store {
@@ -1111,6 +1098,12 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     #[cfg(unix)]
     let unix =
         tokio::spawn(socket_rebind::serve(hub.clone(), unix_listener, rebound_rx, v2.clone()));
+    #[cfg(unix)]
+    if let Some(backlog) = backlog {
+        listener_handover::drain(backlog, |stream| {
+            crate::server::serve_accepted_restored(hub.clone(), stream, v2.clone(), None);
+        });
+    }
     // A socket that drops slow senders is bound again (`daemon/socket_probe.rs`). The hub's scope
     // owns the task (its close cancels and joins it); it still ends with this function.
     #[cfg(unix)]
@@ -1364,13 +1357,25 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let _exe_watch = hub.scope.spawn_until_cancelled("exe-swap-watch", {
         let hub = Arc::downgrade(&hub);
         async move {
-            exe_watch.await;
+            let ended = exe_watch.await;
             if let Some(hub) = hub.upgrade() {
-                tracing::info!("update: exiting for launchd to start the verified replacement");
-                supervision::stopping(cmux_supervise_core::StopCause::Update(
-                    "launchd executable swap".into(),
-                ));
-                hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                match ended {
+                    exe_swap::Ended::ForLaunchd => {
+                        tracing::info!(
+                            "update: exiting for launchd to start the verified replacement"
+                        );
+                        supervision::stopping(cmux_supervise_core::StopCause::Update(
+                            "launchd executable swap".into(),
+                        ));
+                        hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    // Its app was deleted under it: a plain stop, never a restart from a path
+                    // nothing runs at any more.
+                    exe_swap::Ended::InstallGone(why) => {
+                        tracing::warn!("stopping: {why}");
+                        supervision::stopping(cmux_supervise_core::StopCause::Intentional(why));
+                    }
+                }
                 hub.shutdown.notify_waiters();
                 hub.shutdown.notify_one();
             }
@@ -1739,12 +1744,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let release_started = tokio::time::Instant::now();
     recheck_home();
     if !crate::config::home_lost() {
-        // The same pid serves on after an exec in place: its pid file and owner record stay (the
-        // next image's `supervision::start` reads that record as its own and claims a new epoch).
-        if !handing_off {
-            supervision::finish(&home(), exit_status());
-            let _ = crate::home_fs::remove_file(home().join("daemon.pid"));
-        }
+        supervision::release(&home(), &hub, handing_off);
         for file in [local_app_file, peer_file, carrier_file].into_iter().flatten() {
             let _ = crate::home_fs::remove_file(file);
         }
@@ -1806,7 +1806,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     // The lock is free: the next daemon starts, and its carrier's registration replaces this one's.
     crate::server::machine_enroll::end_carrier_handover(&hub).await;
-    tracing::info!("stopped");
+    login_placement::stopped(handing_off);
     Ok(())
 }
 
@@ -1841,7 +1841,7 @@ pub(crate) use lock::Exited;
 /// Wait, at most [`EXIT_BUDGET`], for the daemon `old` (the lock's holder before the stop) to
 /// exit: the lock freed, or that process gone with a successor holding the lock already
 /// (`lock::wait_for_exit_of`).
-pub(crate) async fn wait_for_exit_of(old: Option<u32>) -> Exited {
+pub(crate) async fn wait_for_exit_of(old: Option<LockOwner>) -> Exited {
     lock::wait_for_exit_of(home().join("daemon.lock"), old, EXIT_BUDGET).await
 }
 

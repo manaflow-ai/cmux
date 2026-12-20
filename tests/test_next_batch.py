@@ -1984,6 +1984,10 @@ class WorkflowShape(unittest.TestCase):
     def test_debounce_is_skipped_while_the_queue_is_off(self):
         self.assertIn("vars.CMUX_NEXT_BATCH_ENABLED == '1'", self.jobs["debounce"]["if"])
 
+    def test_debounce_skips_draft_pull_requests(self):
+        self.assertIn("!github.event.pull_request.draft", self.jobs["debounce"]["if"])
+        self.assertIn("ready_for_review", self.workflow[True]["pull_request"]["types"])
+
     def test_debounce_runs_the_trusted_controller(self):
         checkout = self.jobs["debounce"]["steps"][0]
         # checkout names the branch in full, so it fetches one branch (#51926).

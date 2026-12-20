@@ -101,6 +101,7 @@ export type ImportRowState =
 export type ImportRow =
   | {
       kind: "profile";
+      browser?: string;
       /** BrowserSourceProfile.id */
       id: string;
       browserName: string;
@@ -142,6 +143,8 @@ export interface ImportSummaryState {
   passwordsConflicts: number;
   /** A batch could not read its passwords. */
   passwordsNotRead: boolean;
+  /** A batch could not read its sign-ins. Optional for apps with an older import bridge. */
+  cookiesNotRead?: boolean;
   /** Some profiles failed (the rest imported). */
   someFailed: boolean;
 }

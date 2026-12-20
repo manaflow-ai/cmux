@@ -55,6 +55,7 @@ head passed with no scan at all).
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -201,10 +202,47 @@ def load_workflow_jobs():
     raise FileNotFoundError("tests/workflow_jobs.py is not beside the checker nor in its repository")
 
 
-def first_line(paths: list[Path], pattern: re.Pattern) -> tuple[Path, int]:
+@functools.lru_cache(maxsize=None)
+def _label_re(label: str) -> re.Pattern:
+    return re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(label)}(?![A-Za-z0-9_.-])")
+
+
+@functools.lru_cache(maxsize=None)
+def _var_re(name: str) -> re.Pattern:
+    return re.compile(
+        rf"\bvars\s*(?:\.\s*{re.escape(name)}\b|\[\s*['\"]{re.escape(name)}['\"]\s*\])",
+        re.IGNORECASE,
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _input_re(name: str) -> re.Pattern:
+    return re.compile(rf"^\s*{re.escape(name)}\s*:", re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=None)
+def _literal_re(text: str) -> re.Pattern:
+    return re.compile(re.escape(text))
+
+
+RUNS_ON_LINE = re.compile(r"^\s*runs-on\s*:")
+
+
+def first_line(
+    paths: list[Path],
+    pattern: re.Pattern,
+    _lines_cache: dict[Path, list[str]] | None = None,
+) -> tuple[Path, int]:
     """The first of PATHS with a line PATTERN matches, and that line; the first path and line 1 when none has one."""
     for path in paths:
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if _lines_cache is not None:
+            lines = _lines_cache.get(path)
+            if lines is None:
+                lines = path.read_text(encoding="utf-8").splitlines()
+                _lines_cache[path] = lines
+        else:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines, 1):
             if pattern.search(line):
                 return path, number
     return paths[0], 1
@@ -367,8 +405,11 @@ def references(workflow_dirs: Iterable[Path]) -> Reads:
                 reads.unreadable.append(f"{name}: unreadable YAML: {error.__class__.__name__}")
         workflows = wj.Workflows(documents)
         everything = list(paths.values())
+        lines_cache: dict[Path, list[str]] = {}
+        label_line_cache: dict[tuple[Path, str], int] = {}
         for name, document in documents.items():
             rel = f"{WORKFLOWS}/{name}"
+            wf_path = paths[name]
             for job_id, job in wj.jobs(document).items():
                 if not isinstance(job, dict) or "runs-on" not in job:
                     continue
@@ -377,40 +418,53 @@ def references(workflow_dirs: Iterable[Path]) -> Reads:
                 for read in sorted((r for r in resolved.vars_read if r.field == "runs-on"),
                                    key=lambda r: (r.name or "", r.file or "", r.job, r.path, r.text)):
                     # The line is in the file the read sits in (a caller's, for a traced input), else the job's.
-                    source = paths.get(read.file or name, paths[name])
+                    source = paths.get(read.file or name, wf_path)
                     search = [source, *(p for p in everything if p != source)]
                     if read.name is None:
                         if all(not w.startswith(f"{where}: ") for w, _, _ in reads.dynamic):
-                            path, line = first_line(search, ANY_VAR)
+                            path, line = first_line(search, ANY_VAR, _lines_cache=lines_cache)
                             reads.dynamic.append((f"{where}: {read.text[:120]}", f"{WORKFLOWS}/{path.name}", line))
                         continue
                     places = reads.variables.setdefault(read.name, [])
                     if all(not seen.endswith(f": {where}") for seen, _, _ in places):
-                        path, line = first_line(search, re.compile(
-                            rf"\bvars\s*(?:\.\s*{re.escape(read.name)}\b|\[\s*['\"]{re.escape(read.name)}['\"]\s*\])",
-                            re.IGNORECASE))
+                        path, line = first_line(search, _var_re(read.name), _lines_cache=lines_cache)
                         places.append((f"{path.name}:{line}: {where}", f"{WORKFLOWS}/{path.name}", line))
                 for loop in sorted(u for u in resolved.unverifiable if u.field == "runs-on"):
-                    source = paths.get(loop.workflow, paths[name])
-                    _, line = first_line([source], re.compile(rf"^\s*{re.escape(loop.name)}\s*:", re.IGNORECASE))
+                    source = paths.get(loop.workflow, wf_path)
+                    _, line = first_line([source], _input_re(loop.name), _lines_cache=lines_cache)
                     reads.unverifiable.append((f"{where}: inputs.{loop.name} of {loop.workflow} ({loop.reason})",
                                                f"{WORKFLOWS}/{source.name}", line))
                 # The labels a runs-on resolves to, and every label named in a part it could not resolve (a literal
                 # inside it may be the value it takes): none is skipped for being unresolved.
                 for value in sorted(resolved.runs_on | resolved.runs_on_unresolved):
                     for label in LABEL.findall(value):
-                        _, line = first_line([paths[name]], re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(label)}(?![A-Za-z0-9_.-])"))
+                        lkey = (wf_path, label)
+                        line = label_line_cache.get(lkey)
+                        if line is None:
+                            _, line = first_line([wf_path], _label_re(label), _lines_cache=lines_cache)
+                            label_line_cache[lkey] = line
                         reads.lines.append((rel, line, label))
                 if NIGHTLY_MARKER in name.lower():
-                    nightly_reads(reads, name, job_id, rel, paths[name], resolved)
+                    nightly_reads(reads, name, job_id, rel, wf_path, resolved, _lines_cache=lines_cache,
+                                  _label_line_cache=label_line_cache)
                 if resolved.matrix_audit is None:
                     for term in sorted(t for t in resolved.runs_on_unresolved if not settled(t)):
-                        _, line = first_line([paths[name]], re.compile(r"^\s*runs-on\s*:"))
+                        _, line = first_line([wf_path], RUNS_ON_LINE, _lines_cache=lines_cache)
                         reads.unsettled.append((where, rel, line, term))
     return reads
 
 
-def nightly_reads(reads: Reads, name: str, job_id: str, rel: str, path: Path, resolved) -> None:
+def nightly_reads(
+    reads: Reads,
+    name: str,
+    job_id: str,
+    rel: str,
+    path: Path,
+    resolved,
+    *,
+    _lines_cache: dict[Path, list[str]] | None = None,
+    _label_line_cache: dict[tuple[Path, str], int] | None = None,
+) -> None:
     """Record the labels a nightly job's runs-on can end on and the picker outputs it reads."""
     labels = set(resolved.runs_on)
     for term in resolved.runs_on_unresolved:
@@ -422,10 +476,17 @@ def nightly_reads(reads: Reads, name: str, job_id: str, rel: str, path: Path, re
             labels.update(v for v in values if isinstance(v, str) and not v.startswith(ARRAY_PIN))
         for match in NEEDS_OUTPUT.finditer(term):
             key = f"{name}:{match.group(1)}.{match.group(2)}"
-            _, line = first_line([path], re.compile(re.escape(match.group(0))))
+            _, line = first_line([path], _literal_re(match.group(0)), _lines_cache=_lines_cache)
             reads.nightly_outputs.append((name, job_id, rel, line, key))
     for label in sorted(labels):
-        _, line = first_line([path], re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(label)}(?![A-Za-z0-9_.-])"))
+        if _label_line_cache is not None:
+            lkey = (path, label)
+            line = _label_line_cache.get(lkey)
+            if line is None:
+                _, line = first_line([path], _label_re(label), _lines_cache=_lines_cache)
+                _label_line_cache[lkey] = line
+        else:
+            _, line = first_line([path], _label_re(label), _lines_cache=_lines_cache)
         reads.nightly_labels.append((name, job_id, rel, line, label))
 
 

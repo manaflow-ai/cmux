@@ -1141,7 +1141,7 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
 
     // A Chief's socket links take precedence over its running owner daemon.
     let chief_socket = shell.dir.join("chief.sock");
-    std::os::unix::fs::symlink(&daemon.socket, &chief_socket).unwrap();
+    symlink(&daemon.socket, &chief_socket).unwrap();
     let chief = || {
         let mut command = shell_command();
         command

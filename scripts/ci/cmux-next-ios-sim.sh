@@ -54,6 +54,9 @@
 #           test-without-building, each timed in the summary).
 #           Optional arguments after it (each one `--arg`; the controller's
 #           argument pattern has no spaces, so lists are comma-separated):
+#             wire=RTT_MS:BYTES_PER_SECOND   the chat-speed live tests
+#               (ChatLongTurnMiddleLiveTests) read over this link in place of
+#               their own, e.g. wire=55:2500000 (a phone's measured round trip)
 #             only=TARGET/SUITE[,TARGET/SUITE...]   run only those kit tests
 #               (-only-testing), e.g. only=CmuxMobileLiveTests/LinkRecoveryTests
 #               (only= naming ResumeMatrixBenchTests or ResumeStagesBenchTests turns it on)
@@ -363,10 +366,9 @@ mode="${1:-build}"
 #                    device=ipad-13 (or a 13-inch iPad's name) is the 13-inch iPad App Review judges
 #                    the app on, device=ipad-air-11 the iPad Air 11-inch (M3) of the 2026-12-03
 #                    rejection (ios_sim_runtime.py IPAD_REVIEW, ios-review-gate.yml's iPad leg). Every
-#                    app the step builds is then TARGETED_DEVICE_FAMILY=1, as that leg's is and as
-#                    every App Store build is (project.yml): on the iPad it runs in compatibility
-#                    mode, the layout a person and App Review get. Debug alone also targets iPad
-#                    (for the iPad mini foldable stand-in), a two-pane layout nobody installs.
+#                    app the step builds uses the project's declared native device family (1,2), so
+#                    App Review iPads exercise the native regular-width layout that ships. Debug
+#                    also targets iPad for the iPad mini foldable stand-in.
 #   reducemotion=1   Reduce Motion on in every simulator of the step, before the app first launches
 #                    (`defaults write com.apple.Accessibility ReduceMotionEnabled` inside the booted
 #                    simulator), read back there and written to SUMMARY.md; the DEBUG app logs
@@ -591,6 +593,12 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
           [[ "$item" == */TickHarnessCellsTests* ]] && kit_env+=(TEST_RUNNER_CMUX_TICK_HARNESS=1)
           [[ "$item" == */Resume*BenchTests* ]] && kit_env+=(TEST_RUNNER_CMUX_RESUME_LIVE_BENCH=1)
         done ;;
+      wire=?*)
+        # wire=RTT_MS:BYTES_PER_SECOND: the chat-speed live tests time their reads at this link (a phone's
+        # measured one) in place of their own (ChatLongTurnMiddleLiveTests.askedWire).
+        [[ "${sel#wire=}" =~ ^([0-9]+):([0-9]+)$ ]] ||
+          { echo "cmux-next-ios-sim.sh: wire= wants RTT_MS:BYTES_PER_SECOND, got '${sel#wire=}'" >&2; exit 2; }
+        kit_env+=("TEST_RUNNER_CMUX_MOBILE_WIRE_RTT_MS=${BASH_REMATCH[1]}" "TEST_RUNNER_CMUX_MOBILE_WIRE_BPS=${BASH_REMATCH[2]}") ;;
       ui=?*)
         IFS=',' read -r -a items < <(printf '%s\n' "${sel#ui=}")
         for item in "${items[@]}"; do
@@ -1225,10 +1233,7 @@ if [[ "$mode" != release-build && "$mode" != ui-build ]]; then
     python3 -I scripts/ci/ios_sim_runtime.py --with-name ${phone_class[@]+"${phone_class[@]}"} ${sim_device:+--device "$sim_device"})" || exit 3
   read -r runtime device_type device_name < <(printf '%s\n' "$sim_choice")
   echo "cmux-next-ios-sim.sh: simulator device type: $device_name ($device_type)${sim_device:+, from device=$sim_device}"
-  # App Review's iPads (device= above): the iPhone-only app, as ios-review-gate.yml builds it.
-  case "$device_name" in
-    "iPad Pro 13-inch"* | "iPad Air 13-inch"* | "iPad Air 11-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1) ;;
-  esac
+  # App Review's iPads (device= above) use the app project's native device family.
   # The step's iPhone is made before anything is built (booted after the build), so a creation that
   # cannot succeed fails the step in seconds, not after the build.
   sims="$(sim_set_dir "$work" "$(df -P "$work" | awk 'NR==2 {print $6}')")"

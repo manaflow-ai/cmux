@@ -6,7 +6,6 @@ import CmuxNextHomeModel
 package import CmuxNextSettings
 import Foundation
 import CmuxNextCompat
-import UniformTypeIdentifiers
 
 /// The Chief's settings: the V3 Minimal Control Card (`316px`) inside the Chief settings popover
 /// (`HomeChiefProfileView`, ``showSection(_:)``):
@@ -63,6 +62,7 @@ public final class HomeChiefSettingsView: NSView {
     let effort = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
     /// Default or Fast; its row shows only where the turns' harness runs Fast (``HomeChiefEngineTitles/offersFast``).
     let speed = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
+    let compactor = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
     /// Kept for backward-compatible wiring by `CmuxNextApp`; Vault is cut from the V3 popover.
     public let vault = HomeChiefVaultSection()
     /// Gmail and Google Calendar (cmux issue 34263); the app sets ``HomeChiefConnectionsSection/source``.
@@ -79,7 +79,7 @@ public final class HomeChiefSettingsView: NSView {
     let automationRows = HomeChiefAutomationRows(width: HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset)
     let appearanceHeader = ThemedLabel(labelWithString: HomeEngineStrings.appearanceSection)
     let appearanceRows = HomeChiefFormGroup()
-    /// The engine's card: Harness, Model, Effort and Speed.
+    /// The engine's card: Harness, Model, Effort, Speed and Memory summaries.
     let engineCard = HomeChiefFormGroup(list: true)
     /// The quick controls' card under the engine's: (Cloud) `Primary Chief`.
     let quickRows = HomeChiefFormGroup(list: true)
@@ -110,6 +110,14 @@ public final class HomeChiefSettingsView: NSView {
     var source: any HomeChiefEngineSource
     /// The engine the pickers last showed (the brain's answer), which a refused pick shows again.
     var shownEngine: HomeChiefSnapshot?
+    /// An older read must not replace a newer result or a pick made while it waited.
+    var engineReadID = UUID()
+    /// Apply picks in click order. Only the last write can update the controls.
+    var summaryRead: Task<Void, Never>?
+    var pendingSummaryRead = false
+    var engineWrite: Task<Void, Never>?
+    var engineWriteID = UUID()
+    var engineSourceID = UUID()
     /// The note says why the person's own change did not take (a pick, a picture): it stays
     /// through refreshes until their next change or another Chief.
     var changeFailed = false
@@ -120,7 +128,7 @@ public final class HomeChiefSettingsView: NSView {
     /// What ``listHarnesses`` last returned.
     var listedAnswer: CmuxNextSettings.JSONValue?
     /// The harness ids ``listedAnswer`` offers, for the brain's own titles.
-    var listedHarnesses: [String] { listedAnswer.map { HomeChiefBackendList.parse($0).map(\.id) } ?? [] }
+    var listedHarnesses: [String] { listedAnswer.map { HomeChiefBackendList.parse($0, particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")).map(\.id) } ?? [] }
     /// This Mac's model catalog (`_acpmux/models`): the Model and Effort rows until the brain lists its own.
     package var listModels: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
     /// What ``listModels`` last returned, as the daemon's JSON type the catalog readers take.
@@ -191,62 +199,7 @@ public final class HomeChiefSettingsView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityRole(.group)
         setAccessibilityLabel(HomeEngineStrings.title)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = Metrics.space1
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        let topConstraint = stack.topAnchor.constraint(equalTo: topAnchor)
-        let bottomConstraint = stack.bottomAnchor.constraint(equalTo: bottomAnchor)
-        stackTopConstraint = topConstraint
-        stackBottomConstraint = bottomConstraint
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: Self.width),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
-            topConstraint,
-            bottomConstraint,
-        ])
-        buildHeader()
-        addFullWidth(headerView)
-        failure.font = Typography.caption
-        failure.ink = .danger
-        failure.preferredMaxLayoutWidth = Self.width - 2 * Self.inset - 16
-        failure.isHidden = true
-        let failureWrap = HomeChiefQuietRowView.inset(failure, horizontal: 8, top: 2, bottom: 4)
-        failureContainer = failureWrap
-        addFullWidth(failureWrap)
-        for tab in HomeChiefProfileTab.allCases {
-            let section = sections[tab]
-            section.orientation = .vertical
-            section.alignment = .leading
-            section.spacing = 2
-            section.setAccessibilityIdentifier("cmux.home.chief.section.\(tab.rawValue)")
-            addFullWidth(section)
-        }
-        sections[.details].isHidden = true
-        filling = .settings
-        addEngineCard()
-        addPrimaryRow(to: quickRows)
-        addFullWidth(quickRows)
-        sections[.settings].setCustomSpacing(Self.cardGap, after: quickRows)
-        addFullWidth(connectionsDivider)
-        connections.onResize = { [weak self] in
-            self?.syncDividers()
-            self?.onResize()
-        }
-        addFullWidth(connections)
-        addFullWidth(automationsDivider)
-        addFullWidth(automationsHeader)
-        automationRows.onAction = { [weak self] id, action in self?.changeAutomation(id, action) }
-        addFullWidth(automationRows)
-        showsAutomations = false
-        filling = .computer
-        addComputerRow()
-        filling = nil
-        addFullWidth(footerBar)
-        syncDividers()
-        showHarnessRow()
+        buildContents()
         refresh()
     }
 
@@ -259,26 +212,6 @@ public final class HomeChiefSettingsView: NSView {
     nonisolated public override var isFlipped: Bool { true }
 
     // MARK: Chief
-
-    /// The brain this panel shows and sets: this Mac's (the default) or a
-    /// paired server's (a cloud Chief), then a read of it.
-    @discardableResult
-    public func use(_ source: any HomeChiefEngineSource) -> Task<Void, Never> {
-        self.source = source
-        shownEngine = nil
-        changeFailed = false
-        // A named Chief's panel keeps its own files (cx-327wl), never the default's.
-        let files = (source as? HomeChiefLocalEngine)?.files ?? (source as? HomeChiefRemoteEngine)?.files ?? (source as? HomeChiefHostedEngine)?.files
-        if let files, files.muxHome != muxHome {
-            muxHome = files.muxHome
-            brain.stringValue = String(format: HomeEngineStrings.brainFormat, muxHome.path)
-        }
-        for view in localViews { view.isHidden = !source.isLocal }
-        showHarnessRow()
-        let own = source is HomeChiefHostedEngine ? HomeEngineStrings.runsInCloud : HomeEngineStrings.runsHere
-        place.stringValue = hostPlace ?? source.place.map { String(format: HomeEngineStrings.runsOnServerFormat, $0) } ?? own
-        return refresh()
-    }
 
     /// Where this Chief runs and the other host it can switch to.
     ///
@@ -378,65 +311,6 @@ public final class HomeChiefSettingsView: NSView {
         }
     }
 
-    // MARK: Picture
-
-    /// The avatar's menu: a picture of your own, or the bundled one again (backgrounds plan phase 4).
-    @objc func showPictureMenu() {
-        let menu = NSMenu()
-        let choose = NSMenuItem(title: HomeEngineStrings.choosePicture, action: #selector(choosePicture), keyEquivalent: "")
-        let reset = NSMenuItem(title: HomeEngineStrings.useDefaultPicture, action: #selector(useDefaultPicture), keyEquivalent: "")
-        for item in [choose, reset] {
-            item.target = self
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: avatarButton), in: avatarButton)
-    }
-
-    @objc func choosePicture() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = HomeChiefFiles.pictureTypes
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        let use = { [weak self] (response: NSApplication.ModalResponse) in
-            guard response == .OK, let url = panel.url else { return }
-            self?.editPicture(url)
-        }
-        if let window = pictureWindow() ?? window { panel.beginSheetModal(for: window, completionHandler: use) } else { use(panel.runModal()) }
-    }
-
-    @objc func useDefaultPicture() {
-        usePicture(nil)
-    }
-
-    /// A chosen or dropped picture opens in Move and Scale (``HomeChiefPictureCropPanel``), as
-    /// Messages edits a contact photo; Save makes the circle's square the Chief's picture. A GIF
-    /// is kept whole (its frames move); a file that is no picture says so.
-    @discardableResult
-    func editPicture(_ source: URL) -> Task<Void, Never> {
-        changeFailed = false
-        // task-owner: one picture read for the editor (off the main actor); ends when the editor shows
-        return Task { [weak self] in
-            // The person waits for the editor: the read runs at their priority, off the main actor.
-            // nil: a GIF, kept whole; .some(nil): no picture ImageIO reads.
-            let image = await Task.detached(priority: .high) { () -> CGImage?? in
-                HomeChiefPictureCrop.isAnimated(source) ? nil : .some(HomeChiefPictureCrop.editorImage(at: source))
-            }.value
-            guard let image else {
-                self?.usePicture(source)  // a GIF: kept whole
-                return
-            }
-            guard let self else { return }
-            guard let image else {
-                NSSound.beep()
-                note(HomeEngineStrings.pictureUnreadable, kept: true)
-                return
-            }
-            cropPanel.show(image, over: pictureWindow() ?? window) { [weak self] picture in
-                self?.usePicture(picture)
-            }
-        }
-    }
-
     /// Makes `picture` (a crop saved in Move and Scale) the shown Chief's picture.
     @discardableResult
     func usePicture(_ picture: ChiefAvatarPicture) -> Task<Void, Never> {
@@ -468,22 +342,19 @@ public final class HomeChiefSettingsView: NSView {
         changeFailed = false
         // task-owner: one picture write (registry or files), then the header reads it
         let task = Task { [weak self] in
-            let written: Bool
             do {
                 try await write(store)
-                written = true
             } catch {
-                written = false
+                guard let self else { return }
+                pictureSaved = false
+                NSSound.beep()
+                note(HomeEngineStrings.pictureWriteError(error), kept: true)
+                return
             }
             guard let self else { return }
-            pictureSaved = written
-            if written {
-                hideNote()
-                onAvatar()
-            } else {
-                NSSound.beep()
-                note(HomeEngineStrings.pictureUnreadable, kept: true)
-            }
+            pictureSaved = true
+            hideNote()
+            onAvatar()
         }
         pictureWrite = task
         return task
@@ -499,7 +370,8 @@ public final class HomeChiefSettingsView: NSView {
         if let zoom { editor.canvas.setZoom(zoom) }
         guard save else { return false }
         pictureSaved = false
-        editor.saved()
+        pictureWrite = nil
+        await editor.save()?.value
         await pictureWrite?.value
         return pictureSaved
     }

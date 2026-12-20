@@ -1,0 +1,354 @@
+#if os(iOS)
+import CmuxAgentBrands
+import CmuxMobileAgentChat
+import CmuxMobileDesign
+import CmuxMobileModel
+import CmuxMobileSupport
+import CmuxSpinner
+import SwiftUI
+import UIKit
+
+private let theme = CmuxMobileTheme.standard
+
+/// The inline task composer's menus (`InlineTaskComposer`), each its own view of plain values and a
+/// kept actions object, so the composer's runs (each letter typed, a Mac's update of its
+/// workspaces) leave an open menu as it is: a menu rebuilt while open moves its rows under the finger
+/// and drops the tap (Aziz, 2026-12-18: menus make him "chase" their options; cmux-next-ios/CLAUDE.md,
+/// "Menus that hold still").
+
+/// What the composer's menus do: one instance for the composer's life (its `@State`), its closures
+/// set again on each run of the composer (`MenuActions`).
+@MainActor final class InlineComposerMenuActions {
+    let photos = MenuActions<Void>()
+    let camera = MenuActions<Void>()
+    let files = MenuActions<Void>()
+    let paste = MenuActions<Void>()
+    let retry = MenuActions<Void>()
+    /// An agent picked, with its model (nil: the agent's own start model).
+    let pick = MenuActions<(harness: AgentHarnessChoice, model: String?)>()
+    let effort = MenuActions<String>()
+    let chooseMac = MenuActions<String>()
+    let chooseFolder = MenuActions<String>()
+    let browse = MenuActions<Void>()
+}
+
+// MARK: The bottom row: attach, model, effort
+
+/// What the card's bottom-row menus show: none of it changes as the draft's text does.
+struct InlineComposerMenusModel: Equatable {
+    enum Agents: Equatable {
+        case idle, loading
+        case failed(String)
+        case loaded([AgentHarnessChoice])
+    }
+
+    struct Effort: Equatable {
+        var levels: [AgentSettingChoice]
+        var current: String
+        /// The model's own level, marked "(Default)".
+        var defaultLevel: String?
+        var title: String
+    }
+
+    var agents: Agents
+    var sending: Bool
+    var photosFull: Bool
+    var filesFull: Bool
+    var pasteboardHasImages: Bool
+    var attachmentSummary: String
+    /// The model chip's words ("Opus 5.5") and its agent's mark.
+    var chipTitle: String
+    var family: String?
+    var shownHarnessID: String?
+    var shownModelID: String?
+    /// Each agent's start model's name: its row's subtitle.
+    var startModels: [String: String]
+    var effort: Effort?
+}
+
+/// The attach menu, the model chip and the effort chip, in the card's bottom row.
+struct InlineComposerMenus: View, Equatable {
+    let model: InlineComposerMenusModel
+    /// The composer's one actions object (the same instance on every run).
+    let actions: InlineComposerMenuActions
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.actions === rhs.actions && lhs.model == rhs.model
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            attachMenu
+            agentMenu
+            effortMenu
+        }
+    }
+
+    /// Attach: photos (library or the clipboard's) and files, sent with the first message.
+    private var attachMenu: some View {
+        Menu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("inline.attach")
+            #endif
+            Button("Photos & Videos", systemImage: "photo.on.rectangle") { actions.photos() }
+                .disabled(model.photosFull && model.filesFull)
+                .accessibilityIdentifier("workspaces.inlineComposer.attach.photos")
+            if CameraPicker.isAvailable {
+                Button("Camera", systemImage: "camera") { actions.camera() }
+                    .disabled(model.photosFull)
+                    .accessibilityIdentifier("workspaces.inlineComposer.attach.camera")
+            } else {
+                // Simulators and devices without a camera: say why instead of failing on tap.
+                Button {} label: {
+                    Label("Camera", systemImage: "camera")
+                    Text("No camera on this device")
+                }
+                .disabled(true)
+                .accessibilityIdentifier("workspaces.inlineComposer.attach.camera")
+            }
+            Button("Files", systemImage: "folder") { actions.files() }
+                .disabled(model.filesFull)
+                .accessibilityIdentifier("workspaces.inlineComposer.attach.files")
+            if model.pasteboardHasImages {
+                Button("Paste Image", systemImage: "doc.on.clipboard") { actions.paste() }
+                    .disabled(model.photosFull)
+                    .accessibilityIdentifier("workspaces.inlineComposer.attach.paste")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(theme.colors.label2.color)
+                .frame(width: InlineTaskComposer.target, height: InlineTaskComposer.target)
+                .contentShape(.rect)
+        }
+        .menuOrder(.fixed)
+        .disabled(model.sending)
+        .accessibilityLabel("Attach")
+        .accessibilityValue(model.attachmentSummary)
+        .accessibilityIdentifier("workspaces.inlineComposer.attach")
+    }
+
+    /// The model the task runs, named as the Mac's model chip names it ("Opus 5.5"), with its
+    /// agent's mark; a tap opens each agent's models. No capsule and no arrow: a menu row's own
+    /// press highlight says it opens (Aziz, 2026-12-15).
+    private var agentMenu: some View {
+        Menu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("inline.agent")
+            #endif
+            switch model.agents {
+            case .loaded(let harnesses) where !harnesses.isEmpty:
+                ForEach(harnesses) { harness in
+                    harnessMenuItem(harness)
+                }
+            case .failed(let message):
+                Text(message)
+                Button("Try Again", systemImage: "arrow.clockwise") { actions.retry() }
+            default:
+                Text("Loading agents…")
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if case .loading = model.agents {
+                    CmuxSpinner(role: .inline)
+                        .frame(width: 16, height: 16)
+                } else if case .failed = model.agents {
+                    Image(systemName: AgentChooser.errorSymbol)
+                        .frame(width: 16, height: 16)
+                } else {
+                    AgentBrandMark(agent: model.family, size: 16, style: .brand)
+                }
+                Text(model.chipTitle)
+                    .lineLimit(1)
+            }
+            .font(theme.type.chip)
+            .foregroundStyle(theme.colors.label2.color)
+            .padding(.horizontal, 4)
+            .frame(minHeight: InlineTaskComposer.target)
+            .contentShape(.rect)
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("Model, \(model.chipTitle)")
+        .accessibilityIdentifier("workspaces.inlineComposer.agent")
+    }
+
+    /// One agent in the model menu: a submenu of its models, the agent's name over the model it
+    /// runs now; an agent that lists no models is one row.
+    @ViewBuilder private func harnessMenuItem(_ harness: AgentHarnessChoice) -> some View {
+        let models = harness.models.filter { $0.isCurrent || $0.id == model.shownModelID }
+        let isShown = harness.id == model.shownHarnessID
+        if models.isEmpty {
+            Button {
+                actions.pick((harness, nil))
+            } label: {
+                if isShown { Label(harness.name, systemImage: "checkmark") } else { Text(harness.name) }
+                if let reason = harness.unavailableReason { Text(reason) }
+            }
+            .disabled(!harness.canStart)
+        } else {
+            Menu {
+                ForEach(models) { choice in
+                    Button {
+                        actions.pick((harness, choice.id))
+                    } label: {
+                        if isShown, choice.id == model.shownModelID {
+                            Label(choice.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(choice.displayName)
+                        }
+                        if let reason = choice.unavailableReason { Text(reason) }
+                    }
+                    .disabled(choice.unavailableReason != nil)
+                }
+            } label: {
+                // Two texts, no icon: iOS draws the second as the row's subtitle (a Label with an
+                // icon drops it), the model this agent starts on.
+                Text(harness.name)
+                if let subtitle = harness.unavailableReason ?? model.startModels[harness.id] { Text(subtitle) }
+            }
+            .disabled(!harness.canStart)
+        }
+    }
+
+    /// The effort the task runs at, right of the model (Aziz, 2026-12-15: "just have effort and make
+    /// it next to the model, nothing else"): its level in a quieter ink than the model, no capsule
+    /// and no arrow, as the model chip; a tap lists the model's levels. A model with no levels
+    /// (Haiku) has none, and the row closes up.
+    @ViewBuilder private var effortMenu: some View {
+        if let effort = model.effort {
+            Menu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("inline.effort")
+                #endif
+                Picker("Effort", selection: Binding(get: { effort.current }, set: { actions.effort($0) })) {
+                    ForEach(effort.levels) { level in
+                        // The model's own level says so.
+                        Text(level.id == effort.defaultLevel ? "\(level.name) (Default)" : level.name).tag(level.id)
+                    }
+                }
+            } label: {
+                Text(effort.title)
+                    .lineLimit(1)
+                    .font(theme.type.chip)
+                    .foregroundStyle(theme.colors.label3)
+                    .padding(.horizontal, 4)
+                    .frame(minHeight: InlineTaskComposer.target)
+                    .contentShape(.rect)
+            }
+            .menuOrder(.fixed)
+            .disabled(model.sending)
+            .accessibilityLabel("Effort, \(effort.title)")
+            .accessibilityIdentifier("workspaces.inlineComposer.effort")
+        }
+    }
+}
+
+// MARK: Where it runs: the Mac and the folder
+
+/// What the chips above the card show. The Mac's recent folders follow its workspaces' activity,
+/// which agents at work reorder several times a second, so the composer reads them through a
+/// `MenuSnapshot` that keeps their order while the list holds the same folders.
+struct InlineComposerPlaceModel: Equatable {
+    struct Mac: Equatable, Hashable {
+        var id: String
+        var name: String
+    }
+
+    /// The Macs to pick from: none when there is only one.
+    var macs: [Mac]
+    var mac: Mac?
+    var folders: [String]
+    var folder: String?
+    var browses: Bool
+
+    /// Equal when the menus list the same things, in any order.
+    static func same(_ a: Self, _ b: Self) -> Bool {
+        a.macs == b.macs && a.mac == b.mac && a.folder == b.folder && a.browses == b.browses
+            && a.folders.sameMembers(as: b.folders)
+    }
+}
+
+/// The Mac chip (when the team has several) and the folder chip, above the card.
+struct InlineComposerPlaceMenus: View, Equatable {
+    let model: InlineComposerPlaceModel
+    let actions: InlineComposerMenuActions
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.actions === rhs.actions && lhs.model == rhs.model
+    }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                if !model.macs.isEmpty, let mac = model.mac {
+                    Menu {
+                        #if DEBUG
+                        let _ = MenuBuildProbe.built("inline.mac")
+                        #endif
+                        Picker("Mac", selection: Binding(get: { mac.id }, set: { actions.chooseMac($0) })) {
+                            ForEach(model.macs, id: \.id) { option in
+                                Text(option.name).tag(option.id)
+                            }
+                        }
+                    } label: {
+                        InlineComposerChip(title: mac.name, systemImage: "laptopcomputer")
+                    }
+                    .accessibilityLabel("Mac, \(mac.name)")
+                    .accessibilityIdentifier("workspaces.inlineComposer.mac")
+                }
+                if model.mac != nil {
+                    let name = model.folder.map(WorkspaceComposeButton.folderName)
+                    // The Mac's recent folders, and Browse Folders… for any other one: its Use This
+                    // Folder button hands the folder back here (`MacFolderPrompts.choose`).
+                    Menu {
+                        #if DEBUG
+                        let _ = MenuBuildProbe.built("inline.folder")
+                        #endif
+                        if !model.folders.isEmpty {
+                            Picker("Folder", selection: Binding(get: { model.folder ?? "" }, set: { actions.chooseFolder($0) })) {
+                                ForEach(model.folders, id: \.self) { path in
+                                    Text(WorkspaceComposeButton.folderName(path)).tag(path)
+                                }
+                            }
+                        }
+                        if model.browses {
+                            Divider()
+                            Button("Browse Folders…", systemImage: "folder.badge.plus") { actions.browse() }
+                                .accessibilityIdentifier("workspaces.inlineComposer.browseFolders")
+                        }
+                    } label: {
+                        InlineComposerChip(title: name ?? "Choose a folder", systemImage: "folder")
+                    }
+                    .menuOrder(.fixed)
+                    .disabled(model.folders.isEmpty && !model.browses)
+                    .accessibilityLabel("Folder, \(name ?? "none")")
+                    .accessibilityIdentifier("workspaces.inlineComposer.folder")
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+    }
+}
+
+/// A glass chip above the card: a symbol and its words.
+struct InlineComposerChip: View {
+    let title: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.footnote.weight(.semibold))
+            Text(title).lineLimit(1)
+        }
+        .font(theme.type.chip)
+        .foregroundStyle(theme.colors.label.color)
+        .padding(.horizontal, 12)
+        .frame(minWidth: InlineTaskComposer.chipHeight + 4, minHeight: InlineTaskComposer.chipHeight)
+        .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
+        .contentShape(.capsule)
+    }
+}
+#endif

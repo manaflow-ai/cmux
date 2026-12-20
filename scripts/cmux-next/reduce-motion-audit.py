@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -52,25 +53,50 @@ ALLOW = re.compile(r"motion:? ?-?allow\b")
 FINDING = re.compile(r"^\s+(\S+?):(\d+): (.+)$")
 
 
+_WEB_SITE_NEEDLES_B = (b".animate(", b"behavior:")
+_IOS_SITE_NEEDLES_B = (
+    b"UIView.animate", b"UIView.transition", b"UIViewPropertyAnimator", b"withAnimation",
+    b"CABasicAnimation", b"CASpringAnimation", b"CAKeyframeAnimation", b".animation(",
+)
+
+
 def ungated(root: Path, dirs: tuple[str, ...], suffixes: tuple[str, ...], site: re.Pattern, gate: re.Pattern) -> dict:
     """{"sites": N, "files": N, "where": [{"file", "line", "text"}]}: the animation calls in files that never read
     the reduce state, a reviewed `motion: allow` excepted."""
+    needles_b = _WEB_SITE_NEEDLES_B if site is WEB_SITE else (_IOS_SITE_NEEDLES_B if site is IOS_SITE else None)
     where = []
     for top in dirs:
         base = root / top
         if not base.is_dir():
             continue
-        for path in sorted(base.rglob("*")):
+        matched_paths: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(d for d in dirnames if d not in ("node_modules", ".git", ".build", "dist", "target"))
+            for fname in sorted(filenames):
+                if fname.endswith(suffixes):
+                    matched_paths.append(Path(dirpath) / fname)
+        for path in sorted(matched_paths):
             rel = path.relative_to(root).as_posix()
-            if path.suffix not in suffixes or not path.is_file() or SKIP.search(rel) or "node_modules" in rel:
+            if SKIP.search(rel) or "node_modules" in rel:
                 continue
-            text = path.read_text(errors="replace")
+            raw = path.read_bytes()
+            if needles_b is not None and not any(needle in raw for needle in needles_b):
+                continue
+            text = raw.decode("utf-8", errors="replace")
             if not site.search(text) or gate.search(text):
                 continue
             lines = text.splitlines()
             for i, line in enumerate(lines):
                 if site.search(line) and not ALLOW.search(line) and not (i and ALLOW.search(lines[i - 1])):
                     where.append({"file": rel, "line": i + 1, "text": line.strip()[:160]})
+    return {"sites": len(where), "files": len({w["file"] for w in where}), "where": where}
+
+
+def _parse_macos_output(returncode: int, stdout: str, stderr: str) -> dict:
+    where = [{"file": f"Packages/macOS/CmuxNext/{m[1]}", "line": int(m[2]), "text": m[3][:160]}
+             for m in map(FINDING.match, (stdout + stderr).splitlines()) if m]
+    if returncode != 0 and not where:
+        return {"error": f"check-motion.sh exited {returncode} with no finding it could read"}
     return {"sites": len(where), "files": len({w["file"] for w in where}), "where": where}
 
 
@@ -81,18 +107,44 @@ def macos(root: Path) -> dict:
     if not script.is_file() or not package.is_dir():
         return {"error": "check-motion.sh or Packages/macOS/CmuxNext is not in this tree"}
     done = subprocess.run(["bash", str(script), str(package)], capture_output=True, text=True, timeout=600)
-    where = [{"file": f"Packages/macOS/CmuxNext/{m[1]}", "line": int(m[2]), "text": m[3][:160]}
-             for m in map(FINDING.match, (done.stdout + done.stderr).splitlines()) if m]
-    if done.returncode != 0 and not where:
-        return {"error": f"check-motion.sh exited {done.returncode} with no finding it could read"}
-    return {"sites": len(where), "files": len({w["file"] for w in where}), "where": where}
+    return _parse_macos_output(done.returncode, done.stdout, done.stderr)
+
+
+_ORIG_MACOS = macos
 
 
 def audit(root: Path) -> dict:
+    if macos is not _ORIG_MACOS:
+        mac = macos(root)
+        webviews = ungated(root, WEB_DIRS, WEB_SUFFIXES, WEB_SITE, WEB_GATE)
+        ios = ungated(root, IOS_DIRS, (".swift",), IOS_SITE, IOS_GATE)
+    else:
+        script = root / "scripts" / "cmux-next" / "check-motion.sh"
+        package = root / "Packages" / "macOS" / "CmuxNext"
+        proc = None
+        if script.is_file() and package.is_dir():
+            proc = subprocess.Popen(
+                ["bash", str(script), str(package)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+        try:
+            webviews = ungated(root, WEB_DIRS, WEB_SUFFIXES, WEB_SITE, WEB_GATE)
+            ios = ungated(root, IOS_DIRS, (".swift",), IOS_SITE, IOS_GATE)
+            if proc is None:
+                mac = {"error": "check-motion.sh or Packages/macOS/CmuxNext is not in this tree"}
+            else:
+                stdout, stderr = proc.communicate(timeout=600)
+                mac = _parse_macos_output(proc.returncode, stdout, stderr)
+        finally:
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
     out = {
-        "macos": macos(root),
-        "webviews": ungated(root, WEB_DIRS, WEB_SUFFIXES, WEB_SITE, WEB_GATE),
-        "ios": ungated(root, IOS_DIRS, (".swift",), IOS_SITE, IOS_GATE),
+        "macos": mac,
+        "webviews": webviews,
+        "ios": ios,
     }
     out["total"] = None if any("error" in v for v in out.values()) else sum(v["sites"] for v in out.values())
     return out

@@ -1463,7 +1463,7 @@
         "title_table" : "Localizable"
       },
       "palette_suggested" : null,
-      "title" : "Open Folder…",
+      "title" : "Open Folder in New Workspace…",
       "title_key" : "action.openFolder",
       "title_table" : "ActionCatalog"
     },
@@ -4792,7 +4792,8 @@
       "cli_name" : "workspace-group create",
       "context_menu" : "offered",
       "context_menus" : [
-        "sidebarNew"
+        "sidebarNew",
+        "sidebarBackground"
       ],
       "default_aliases" : [
 
@@ -8053,13 +8054,25 @@
         "pane"
       ],
       "default_aliases" : [
-
+        {
+          "keys" : [
+            {
+              "key" : "=",
+              "modifiers" : [
+                "ctrl",
+                "cmd"
+              ]
+            }
+          ],
+          "when" : null
+        }
       ],
       "default_chord" : null,
       "default_shortcut" : {
         "key" : "=",
         "modifiers" : [
           "ctrl",
+          "shift",
           "cmd"
         ]
       },
@@ -11620,6 +11633,53 @@
       "args" : [
         {
           "kind" : "string",
+          "name" : "app",
+          "required" : false
+        },
+        {
+          "kind" : "int",
+          "max" : 4294967295,
+          "min" : 1,
+          "name" : "window",
+          "required" : false
+        },
+        {
+          "kind" : "string",
+          "name" : "device",
+          "required" : false
+        }
+      ],
+      "cli" : "offered",
+      "cli_name" : "app-pane open",
+      "context_menu" : "undeclared",
+      "context_menus" : [
+
+      ],
+      "default_aliases" : [
+
+      ],
+      "default_chord" : null,
+      "default_shortcut" : null,
+      "id" : "appPane.open",
+      "main_menu" : null,
+      "mcp" : "offered",
+      "palette" : "offered",
+      "palette_section" : {
+        "id" : "category.tab",
+        "order" : 104,
+        "title" : "Tabs",
+        "title_key" : "category.tab",
+        "title_table" : "Localizable"
+      },
+      "palette_suggested" : null,
+      "title" : "Open App in Pane…",
+      "title_key" : "action.appPane.open",
+      "title_table" : "ActionCatalog"
+    },
+    {
+      "args" : [
+        {
+          "kind" : "string",
           "name" : "device",
           "required" : false
         },
@@ -11820,7 +11880,6 @@
       "cli_name" : "tab new-chromium",
       "context_menu" : "offered",
       "context_menus" : [
-        "tab",
         "newTab"
       ],
       "default_aliases" : [
@@ -28580,7 +28639,6 @@
       "cli_name" : "sidebar customize",
       "context_menu" : "offered",
       "context_menus" : [
-        "sidebarBackground",
         "sidebarSection"
       ],
       "default_aliases" : [
@@ -31158,7 +31216,7 @@
         "title_table" : "Localizable"
       },
       "palette_suggested" : null,
-      "title" : "New Cloud Chat",
+      "title" : "New Cloud Chat Tab",
       "title_key" : "action.palette.newCloudChat",
       "title_table" : "ActionCatalog"
     },
@@ -32783,7 +32841,8 @@
       "cli_name" : "agent fork-conversation",
       "context_menu" : "offered",
       "context_menus" : [
-        "agentChat"
+        "agentChat",
+        "tab"
       ],
       "default_aliases" : [
 
@@ -33615,37 +33674,6 @@
       "palette_suggested" : null,
       "title" : "Roll Back Chief Move",
       "title_key" : "action.chief.moveRollback",
-      "title_table" : "ActionCatalog"
-    },
-    {
-      "args" : [
-
-      ],
-      "cli" : "guiOnly",
-      "cli_name" : "action chief-open-usage",
-      "context_menu" : "noObject",
-      "context_menus" : [
-
-      ],
-      "default_aliases" : [
-
-      ],
-      "default_chord" : null,
-      "default_shortcut" : null,
-      "id" : "chief.openUsage",
-      "main_menu" : null,
-      "mcp" : "guiOnly",
-      "palette" : "offered",
-      "palette_section" : {
-        "id" : "category.agents",
-        "order" : 109,
-        "title" : "Agents",
-        "title_key" : "category.agents",
-        "title_table" : "Localizable"
-      },
-      "palette_suggested" : null,
-      "title" : "Chief Usage",
-      "title_key" : "action.chief.openUsage",
       "title_table" : "ActionCatalog"
     },
     {
@@ -34697,6 +34725,11 @@
             "talk",
             "view"
           ]
+        },
+        {
+          "kind" : "string",
+          "name" : "team",
+          "required" : false
         }
       ],
       "cli" : "offered",
@@ -43857,7 +43890,7 @@
         "key" : "=",
         "modifiers" : [
           "ctrl",
-          "shift",
+          "opt",
           "cmd"
         ]
       },
@@ -43951,37 +43984,6 @@
       "palette_suggested" : null,
       "title" : "Reset App Zoom",
       "title_key" : "action.appearance.uiScale.reset",
-      "title_table" : "ActionCatalog"
-    },
-    {
-      "args" : [
-
-      ],
-      "cli" : "guiOnly",
-      "cli_name" : "action usage-open",
-      "context_menu" : "noObject",
-      "context_menus" : [
-
-      ],
-      "default_aliases" : [
-
-      ],
-      "default_chord" : null,
-      "default_shortcut" : null,
-      "id" : "usage.open",
-      "main_menu" : null,
-      "mcp" : "guiOnly",
-      "palette" : "offered",
-      "palette_section" : {
-        "id" : "category.settings",
-        "order" : 112,
-        "title" : "Settings and Help",
-        "title_key" : "category.settings",
-        "title_table" : "Localizable"
-      },
-      "palette_suggested" : null,
-      "title" : "Usage & Billing",
-      "title_key" : "action.usage.open",
       "title_table" : "ActionCatalog"
     },
     {
@@ -50426,9 +50428,9 @@
       ],
       "cli" : "offered",
       "cli_name" : "sidebar remove-home",
-      "context_menu" : "familyMember",
+      "context_menu" : "offered",
       "context_menus" : [
-
+        "sidebarBackground"
       ],
       "default_aliases" : [
 
@@ -51822,9 +51824,9 @@
       ],
       "cli" : "guiOnly",
       "cli_name" : "action sidebar-group-by-none",
-      "context_menu" : "pointerMenuTrim",
+      "context_menu" : "offered",
       "context_menus" : [
-
+        "sidebarBackground"
       ],
       "default_aliases" : [
 
@@ -51853,9 +51855,9 @@
       ],
       "cli" : "guiOnly",
       "cli_name" : "action sidebar-group-by-folder",
-      "context_menu" : "pointerMenuTrim",
+      "context_menu" : "offered",
       "context_menus" : [
-
+        "sidebarBackground"
       ],
       "default_aliases" : [
 
@@ -52008,9 +52010,9 @@
       ],
       "cli" : "guiOnly",
       "cli_name" : "action sidebar-edit",
-      "context_menu" : "offered",
+      "context_menu" : "pointerMenuTrim",
       "context_menus" : [
-        "sidebarBackground"
+
       ],
       "default_aliases" : [
 
@@ -58688,47 +58690,70 @@
     "sidebarBackground" : {
       "entries" : [
         {
-          "enabled_when" : "can_perform",
-          "id" : "workspaceGroup.collapseAll",
-          "kind" : "action",
+          "children" : [
+            {
+              "enabled_when" : "can_perform",
+              "id" : "sidebar.groupBy.none",
+              "kind" : "action",
+              "order" : 0,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "sidebar.groupBy.folder",
+              "kind" : "action",
+              "order" : 1,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "kind" : "separator",
+              "order" : 2
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "workspaceGroup.collapseAll",
+              "kind" : "action",
+              "order" : 3,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
+              "id" : "workspaceGroup.expandAll",
+              "kind" : "action",
+              "order" : 4,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            }
+          ],
+          "folder" : "group",
+          "kind" : "folder",
           "order" : 0,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
-        },
-        {
-          "enabled_when" : "can_perform",
-          "id" : "workspaceGroup.expandAll",
-          "kind" : "action",
-          "order" : 1,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
-        },
-        {
-          "enabled_when" : "can_perform",
-          "id" : "workspace.restoreArchived",
-          "kind" : "action",
-          "order" : 2,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
-        },
-        {
-          "kind" : "separator",
-          "order" : 3
+          "title" : "Group",
+          "title_key" : "menu.folder.group",
+          "title_table" : "Localizable"
         },
         {
           "children" : [
@@ -58774,10 +58799,42 @@
           ],
           "folder" : "sort",
           "kind" : "folder",
-          "order" : 4,
+          "order" : 1,
           "title" : "Sort",
           "title_key" : "menu.folder.sort",
           "title_table" : "Localizable"
+        },
+        {
+          "kind" : "separator",
+          "order" : 2
+        },
+        {
+          "enabled_when" : "can_perform",
+          "id" : "sidebar.home.remove",
+          "kind" : "action",
+          "label" : "Remove Chief from Sidebar",
+          "order" : 3,
+          "visible_when" : {
+            "debug_only" : false,
+            "feature" : null,
+            "requires" : [
+
+            ]
+          }
+        },
+        {
+          "enabled_when" : "can_perform",
+          "id" : "sidebar.home.add",
+          "kind" : "action",
+          "label" : "Add Chief to Sidebar",
+          "order" : 4,
+          "visible_when" : {
+            "debug_only" : false,
+            "feature" : null,
+            "requires" : [
+
+            ]
+          }
         },
         {
           "kind" : "separator",
@@ -58785,39 +58842,10 @@
         },
         {
           "enabled_when" : "can_perform",
-          "id" : "sidebar.home.add",
+          "id" : "workspace.restoreArchived",
           "kind" : "action",
+          "label" : "Restore Archived Workspaces",
           "order" : 6,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
-        },
-        {
-          "kind" : "separator",
-          "order" : 7
-        },
-        {
-          "enabled_when" : "can_perform",
-          "id" : "sidebar.edit",
-          "kind" : "action",
-          "order" : 8,
-          "visible_when" : {
-            "debug_only" : false,
-            "feature" : null,
-            "requires" : [
-
-            ]
-          }
-        },
-        {
-          "enabled_when" : "can_perform",
-          "id" : "sidebar.customize",
-          "kind" : "action",
-          "order" : 9,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,

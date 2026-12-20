@@ -122,9 +122,10 @@ check 'wrong exact build cannot fall back to native build' 3 'does not match bui
 check 'missing app cannot fall back to native build' 3 'prebuilt app does not exist' "app=$tmp/missing.app" "build=$sha"
 check 'empty app is invalid rather than a build request' 2 'app= takes a bundle path' app= "build=$sha"
 check 'app and DMG cannot silently select different inputs' 3 'mutually exclusive' "app=$app" dmg=https://example.invalid/app.dmg
-chmod -x "$app/Contents/MacOS/cmux"
+# a-x, not -x: a bare -x keeps the bits the umask masks (guards runs under umask 027: rw-r--r-x stays).
+chmod a-x "$app/Contents/MacOS/cmux"
 check 'missing executable fails before platform work' 3 'executable is missing' "app=$app"
-chmod +x "$app/Contents/MacOS/cmux"
+chmod a+x "$app/Contents/MacOS/cmux"
 python3 - "$app/Contents/Info.plist" <<'PY'
 import plistlib, sys
 with open(sys.argv[1], 'rb') as handle:

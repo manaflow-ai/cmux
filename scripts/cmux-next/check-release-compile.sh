@@ -191,6 +191,7 @@ build() {
     xcodebuild -skipPackagePluginValidation -scheme CmuxNextApp -configuration "$configuration" \
     -destination 'generic/platform=macOS' \
     -derivedDataPath "$derived_data" \
+    -packageCachePath "$derived_data/SourcePackages/.package-cache" \
     ${package_update_args[@]+"${package_update_args[@]}"} \
     ARCHS="$archs" ONLY_ACTIVE_ARCH=NO \
     COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
@@ -220,6 +221,7 @@ if (( kept_path )); then
   }
   [[ "${xcode_binary_module_guard_offline:-0}" != 1 ]] || package_update_args=(-skipPackageUpdates)
 fi
+cmux_next_record_build_start "$derived_data" 0 || echo "warning: could not record build start" >&2
 status=0
 build || status=$?
 if (( status && ${#extra_settings[@]} )); then
@@ -240,7 +242,7 @@ if (( status && kept_path )) && "$repo_root/scripts/cmux-next/stale-pcm-retry-ne
 fi
 if [[ -n "${CMUX_BUILD_METRICS_OUTPUT:-}" ]]; then
   cp -f "$log" "$derived_data/cmux-next-build.log" 2>/dev/null || true
-  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS")
+  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS" --build-log "$log")
   metrics_args+=(--compile-outcome "$([[ "$status" == 0 ]] && echo success || echo failure)")
   [[ -n "${CMUX_BUILD_METRICS_SUMMARY:-}" ]] && metrics_args+=(--summary "$CMUX_BUILD_METRICS_SUMMARY")
   python3 "$repo_root/scripts/ci/build_metrics.py" "$derived_data" "${metrics_args[@]}" \

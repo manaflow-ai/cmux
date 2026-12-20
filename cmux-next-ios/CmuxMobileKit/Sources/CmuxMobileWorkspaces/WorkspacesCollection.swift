@@ -64,7 +64,7 @@ struct WorkspaceFoldLineModel: Equatable {
 /// that holds it (a Mac line's "Last seen 4m ago").
 struct OnMinute<Content: View>: View {
     let content: (Date) -> Content
-    var body: some View { content(MinuteClock.shared.now) }
+    var body: some View { content(SurfaceMinuteClock.workspaces.now) }
 }
 
 /// The Workspaces list's sections and items, as the collection shows them.
@@ -194,12 +194,9 @@ struct WorkspacesCollection: UIViewRepresentable {
         // A person's change (pin, group, filter) comes in an animated transaction.
         let animated = context.transaction.animation != nil && !context.transaction.disablesAnimations
         context.coordinator.update(model: model, actions: actions, animated: animated, membershipKey: membershipKey)
-        // Room under the last row for the New Task button that floats over the list's bottom.
-        let bottomRoom = context.environment.cmuxMobileFloatingBottomRoom
-        if view.contentInset.bottom != bottomRoom {
-            view.contentInset.bottom = bottomRoom
-            view.verticalScrollIndicatorInsets.bottom = bottomRoom
-        }
+        // Room under the last row for the New Task button that floats over the list's bottom (the
+        // keyboard's, while it is up: `setBottomRoom`).
+        context.coordinator.setBottomRoom(context.environment.cmuxMobileFloatingBottomRoom)
         // The connection banner's slot over the list's top (`cmuxMobileBanner`): the list runs
         // under the bars, so the banner's SwiftUI safe-area inset never reaches it (T40).
         context.coordinator.setBannerInset(context.environment.cmuxMobileBannerInset)
@@ -254,8 +251,12 @@ final class WorkspacesCollectionView: UICollectionView {
         didLayout?()
     }
 
+    /// The list joined or left a window (its keyboard inset is measured again).
+    var onWindowChange: (() -> Void)?
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        onWindowChange?()
         guard window != nil else { return }
         var responder: UIResponder? = self
         while let next = responder?.next {
@@ -653,6 +654,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 : collectionView.dequeueConfiguredReusableCell(using: otherCell, for: indexPath, item: id)
         }
         collectionView = view
+        observeKeyboard()
+        view.onWindowChange = { [weak self] in self?.remeasureBottomInset() }
         listPlace.attach(to: view)
         listPlace.pageOfRow = { [weak self] row in self?.actions?.pageOfRow?(row) ?? row / WorkspacesListPages.size }
         listPlace.ask = { [weak self] pages in self?.showPages(pages) }
@@ -777,6 +780,81 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     /// The connection banner's room the list carries: its first line rests under the banner.
     private var bannerInset = BannerContentInset()
+
+    // MARK: Keyboard
+
+    /// The list's bottom inset with no keyboard: room for the New Workspace button over its bottom.
+    private var bottomRoom: CGFloat = 0
+    /// The keyboard's end frame from its last notification, in screen coordinates (nil: none up).
+    private var keyboardEnd: CGRect?
+
+    /// The list owns its bottom inset, the keyboard's included: its frame ignores the keyboard
+    /// (`WorkspacesList`), so the keyboard never resizes it. SwiftUI resized it in the keyboard's
+    /// spring, and on iOS 27 a search field gaining focus (the bar sliding away and the keyboard
+    /// rising at once) drew the list 164 pt up for a third of a second: the rows ran under the bar
+    /// and the status bar, then snapped back (Aziz's iPhone, 2026-12-15).
+    func setBottomRoom(_ room: CGFloat) {
+        guard abs(room - bottomRoom) > 0.25 else { return }
+        bottomRoom = room
+        applyBottomInset()
+    }
+
+    private func observeKeyboard() {
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)),
+                                               name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    /// The keyboard rises, changes height or goes down: the list's bottom inset follows it, in the
+    /// keyboard's own animation, so the last rows stay reachable above it.
+    @objc private func keyboardWillChangeFrame(_ note: Notification) {
+        guard let info = note.userInfo else { return }
+        let hides = note.name == UIResponder.keyboardWillHideNotification
+        keyboardEnd = hides ? nil : (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
+        let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0
+        let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? UIView.AnimationCurve.easeInOut.rawValue
+        guard duration > 0, collectionView?.window != nil else { return applyBottomInset() }
+        UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: UInt(curve) << 16)) {
+            self.applyBottomInset()
+        }
+    }
+
+    /// The docked keyboard's height over the list's bottom, less what UIKit already adds to the list's
+    /// bottom inset (the tab bar's safe area, which the keyboard covers), as the Feed measures it; 0 with
+    /// none (hidden, or floating on an iPad).
+    private func keyboardOverlap(_ list: UIScrollView) -> CGFloat {
+        guard let end = keyboardEnd, let window = list.window else { return 0 }
+        let frame = window.convert(end, from: window.screen.coordinateSpace)
+        guard frame.height > 0, frame.minY < window.bounds.maxY - 0.5, frame.maxY >= window.bounds.maxY - 1 else { return 0 }
+        let listBottom = list.convert(list.bounds, to: window).maxY
+        let system = list.adjustedContentInset.bottom - list.contentInset.bottom
+        return max(0, listBottom - frame.minY - system)
+    }
+
+    /// The safe area changed (a rotation, the list back in a window): the bottom inset is measured
+    /// again at the end of the run-loop turn, once the new safe area is in.
+    private func remeasureBottomInset() {
+        guard !bottomInsetScheduled else { return }
+        bottomInsetScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.bottomInsetScheduled = false
+                self.applyBottomInset()
+            }
+        }
+    }
+
+    private var bottomInsetScheduled = false
+
+    private func applyBottomInset() {
+        guard let list = collectionView else { return }
+        let inset = max(bottomRoom, keyboardOverlap(list))
+        guard abs(list.contentInset.bottom - inset) > 0.25 else { return }
+        list.contentInset.bottom = inset
+        list.verticalScrollIndicatorInsets.bottom = inset
+    }
 
     func setBannerInset(_ inset: CGFloat) {
         guard let collectionView else { return }
@@ -2925,6 +3003,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
         pullToRefresh?.scrolled()
+        remeasureBottomInset()
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {

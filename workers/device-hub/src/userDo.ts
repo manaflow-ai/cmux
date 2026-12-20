@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { base64Decode, isValidDeviceKey, keyFingerprint, lowSHex, sha256Hex } from "./crypto";
+import { DEVICE_HUB_API } from "./api";
 import { DEVICE_ID, REPLAY_WINDOW_MS, checkDeviceSignature, readDeviceHeaders } from "./deviceAuth";
 import { relayEntitlement } from "./billing";
 import {
@@ -81,6 +82,20 @@ interface DeviceRow {
   screen_share: string | null;
   /** What kind of device it is (`macbook`, `mac-mini`, `iphone`: cmux-device-kind's wire names); null when it never said. */
   kind: string | null;
+}
+
+/**
+ * The install an `appId` stands for across side copies (PROTOCOL.md, One record per machine): a side copy
+ * of a build (scripts/cmux-next/side-instance.sh) is `<bundle id>.side-<NAME>-<6 hex>`, plus `-f<6 hex>` when
+ * made fresh, where the hex is the copy's root folder's hash and a per-make nonce. A fleet run makes a new
+ * root (and a fresh copy a new nonce) each time, so each run is a new bundle id with an empty Keychain and
+ * registers a new device; without this every run's record stayed listed. The copy's channel is
+ * `<bundle id>.side-<NAME>`: one per Mac, build and NAME, so the next run of that copy retires the last
+ * one's offline record, and never the build's own record or another NAME's. Any other id is its own channel.
+ */
+export function appChannel(appId: string): string {
+  const side = /^(.+\.side-[a-z0-9-]+)-[0-9a-f]{6}(?:-f[0-9a-f]{6})?$/.exec(appId);
+  return side ? side[1]! : appId;
 }
 
 /** A client's `machineKey`: lowercase hex SHA-256 of a hardware id (PROTOCOL.md, One record per machine). */
@@ -407,6 +422,13 @@ function str(v: unknown, field: string, max = 200): string {
 }
 
 /**
+ * A list of ids in a query, bound as one JSON array parameter (`JSON.stringify(ids)`). SQLite in a
+ * Durable Object takes at most 100 bound parameters, and one `?` per id threw past that, a 500
+ * on every share between Macs with many live ids (one per build that ran there).
+ */
+const IN_IDS = "(SELECT value FROM json_each(?))";
+
+/**
  * One per user (idFromName(userId)). The single writer of the user's devices,
  * permissions, relays, sessions and audit log. Every device keeps a hibernating
  * WebSocket here, tagged with its device id.
@@ -482,11 +504,13 @@ export class UserDO extends DurableObject<Env> {
   private permission(hostId: string, viewerId: string): PermissionScope {
     const hosts = this.sameMachine(hostId);
     const viewers = this.sameMachine(viewerId);
+    // Each Mac's ids go in as one JSON array (`inIds`), never one `?` per id: a Mac that ran many
+    // builds has hundreds of live ids, past the query's 100 bound parameters.
     const row = this.sql
       .exec(
-        `SELECT scope FROM permissions WHERE host_id IN (${hosts.map(() => "?").join(",")}) AND viewer_id IN (${viewers.map(() => "?").join(",")}) ORDER BY updated_at DESC LIMIT 1`,
-        ...hosts,
-        ...viewers,
+        `SELECT scope FROM permissions WHERE host_id IN ${IN_IDS} AND viewer_id IN ${IN_IDS} ORDER BY updated_at DESC LIMIT 1`,
+        JSON.stringify(hosts),
+        JSON.stringify(viewers),
       )
       .toArray()[0];
     return (row?.scope as PermissionScope | undefined) ?? OWN_DEVICE_DEFAULT;
@@ -536,6 +560,18 @@ export class UserDO extends DurableObject<Env> {
 
   private online(deviceId: string): boolean {
     return this.liveSockets(deviceId).length > 0;
+  }
+
+  /** Returns the live device ids with one Durable Object socket enumeration. */
+  private onlineDeviceIds(): Set<string> {
+    const now = Date.now();
+    const ids = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (!this.isLive(ws, now)) continue;
+      const [deviceId] = this.ctx.getTags(ws);
+      if (deviceId) ids.add(deviceId);
+    }
+    return ids;
   }
 
   /** Closes a device's sockets and marks them closed so they stop counting as online at once. */
@@ -751,6 +787,7 @@ export class UserDO extends DurableObject<Env> {
       throw new ApiError(403, "machine_scope", "a joined machine's session can only set up and serve this machine; open cmux for this change");
     }
     if (a === "auth" && b === "device" && d === "anchor" && n === 3 && m === "POST") return this.anchor(me, c);
+    if (a === "api" && n === 1 && m === "GET") return json(DEVICE_HUB_API);
 
     if (a === "me" && n === 1 && m === "GET") {
       const answer = await this.entitlement(c).catch(() => "error" as const);
@@ -762,7 +799,8 @@ export class UserDO extends DurableObject<Env> {
     if (a === "devices") {
       if (n === 1 && m === "GET") {
         const rows = this.sql.exec("SELECT * FROM devices WHERE removed_at IS NULL ORDER BY created_at").toArray() as unknown as DeviceRow[];
-        return json({ devices: rows.map((r) => publicDevice(r, this.online(r.id))) });
+        const online = this.onlineDeviceIds();
+        return json({ devices: rows.map((r) => publicDevice(r, online.has(r.id))) });
       }
       if (n === 2 && m === "PATCH") return this.renameDevice(b!, this.parse(raw));
       if (n === 2 && m === "DELETE") return this.removeDevice(b!);
@@ -1000,15 +1038,17 @@ export class UserDO extends DurableObject<Env> {
    * One record per app install on a machine (PROTOCOL.md, One record per machine): a record that
    * registers with a machine id and an app id replaces that install's older records on the machine,
    * the ones a renewal (`device_removed`, `device_key_mismatch`) left behind: an install has one
-   * identity at a time, so they are never used again. The machine's other installs' records (NIGHTLY
+   * identity at a time, so they are never used again. Every run of a side copy is one install
+   * (``appChannel``). The machine's other installs' records (NIGHTLY
    * beside DEV: another bundle id, another identity, still in use) stay, listed with the same
    * `machineId` for the app to show as one device. A record still online is kept until a later
    * registration finds it offline.
    */
   private async retireReplaced(id: string, machineId: string, appId: string, platform: DevicePlatform) {
-    const replaced = this.sql
-      .exec("SELECT * FROM devices WHERE removed_at IS NULL AND id != ? AND machine_id = ? AND app_id = ? AND platform = ?", id, machineId, appId, platform)
-      .toArray() as unknown as DeviceRow[];
+    const channel = appChannel(appId);
+    const replaced = (this.sql
+      .exec("SELECT * FROM devices WHERE removed_at IS NULL AND id != ? AND machine_id = ? AND app_id IS NOT NULL AND platform = ?", id, machineId, platform)
+      .toArray() as unknown as DeviceRow[]).filter((d) => appChannel(d.app_id!) === channel);
     for (const old of replaced) {
       if (this.online(old.id)) continue;
       await this.retire(old, `${old.id} ${old.name} (replaced by ${id})`);
@@ -1215,9 +1255,9 @@ export class UserDO extends DurableObject<Env> {
       if (scope === "none" || rank(scope) < rank(before)) {
         const open = this.sql
           .exec(
-            `SELECT * FROM sessions WHERE state != 'ended' AND host_id IN (${hosts.map(() => "?").join(",")}) AND viewer_id IN (${viewers.map(() => "?").join(",")})`,
-            ...hosts,
-            ...viewers,
+            `SELECT * FROM sessions WHERE state != 'ended' AND host_id IN ${IN_IDS} AND viewer_id IN ${IN_IDS}`,
+            JSON.stringify(hosts),
+            JSON.stringify(viewers),
           )
           .toArray() as unknown as SessionRow[];
         for (const s of open) {

@@ -690,13 +690,15 @@ pub struct JudgeDream {
 impl DreamModel for JudgeDream {
     fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
         let (harness, model) = (self.pick_route)();
-        self.judge
-            .judge_priced(&crate::brain::reaction_wake::JudgeAsk {
+        self.judge.judge_for(
+            &crate::brain::reaction_wake::JudgeAsk {
                 harness,
                 model,
                 effort: None,
                 prompt: format!("{system}\n\n{prompt}"),
-            })
+            },
+            crate::brain::reaction_wake::JudgePurpose::MemoryReview,
+        )
     }
 }
 
@@ -768,6 +770,7 @@ mod route_tests {
     #[test]
     fn dream_model_follows_route_and_never_sends_claude_to_non_claude() {
         let claude = Route {
+            fast: false,
             harness: "claude".into(),
             family: Family::Claude,
             model: Some("claude-haiku-5-5".into()),
@@ -782,11 +785,15 @@ mod route_tests {
         );
 
         let codex = Route {
+            fast: false,
             harness: "codex".into(),
             family: Family::Codex,
             model: Some("gpt-6.1-sol".into()),
         };
-        assert_eq!(model_for_route(None, &codex).as_deref(), Some("gpt-6.1-sol"));
+        assert_eq!(
+            model_for_route(None, &codex).as_deref(),
+            Some("gpt-6.1-sol")
+        );
         assert_eq!(
             model_for_route(Some("claude-opus-5-5"), &codex).as_deref(),
             Some("gpt-6.1-sol")
@@ -797,6 +804,7 @@ mod route_tests {
         );
 
         let agy = Route {
+            fast: false,
             harness: "antigravity".into(),
             family: Family::Other,
             model: None,

@@ -45,6 +45,8 @@ export const MAX_DELETES = 400;
 /** Statuses that hold the cap without running: deleted at age alone. */
 export const IDLE_STATUSES = new Set(["paused", "stopped", "failed", "error", "suspended", "hibernated"]);
 export const RUNNING_STATUSES = new Set(["running", "starting", "provisioning", "creating", "resuming"]);
+/** A Cloud v2 chat machine's workspace prefix (cmux-cloud-v2 WORKSPACE_PREFIX "cv2-" and its machine id m_*). */
+export const V2_CHAT_WORKSPACE = "cv2-m_";
 
 export interface SweepPick { id: string; name: string; status: string; created: string; last_active: string | null; why: string }
 
@@ -70,6 +72,10 @@ export function stalePicks(rows: any[], nowMs: number, minAgeMs: number, creator
     let why: string | null = null;
     if (IDLE_STATUSES.has(status)) why = `${status}, created ${Math.floor((nowMs - r.created_at) / 3_600_000)} h ago`;
     else if (RUNNING_STATUSES.has(status) && last !== null && nowMs - last > minAgeMs) why = `${status} with no activity for ${Math.floor((nowMs - last) / 3_600_000)} h`;
+    // A Cloud v2 chat machine (workspace cv2-m_*) on this tests-only account: no check's chat lives past the window, and
+    // whatever keeps waking a left one (2026-12-14: 13 of the probe account's 20, woken every few minutes) holds its
+    // last_active fresh, so the idle rule above never takes it. Age alone decides, as for a paused row.
+    else if (RUNNING_STATUSES.has(status) && String(r.workspace ?? "").startsWith(V2_CHAT_WORKSPACE)) why = `Cloud v2 chat machine ${status}, created ${Math.floor((nowMs - r.created_at) / 3_600_000)} h ago`;
     if (!why) continue;
     out.push({ id, name: String(r.name ?? ""), status, created: iso(r.created_at)!, last_active: iso(last), why });
   }

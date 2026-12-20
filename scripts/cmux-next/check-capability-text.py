@@ -82,18 +82,61 @@ def load_test_modules():
     return module
 
 
+_JP_NEEDLE_B = "を更新".encode("utf-8")
+_CFG_TEST_MOD = re.compile(r"\s*mod \w+ \{")
+
+
 def violations(root: Path) -> list[str]:
     found = []
     crates = root / "cmux-tui" / "crates"
-    test_modules = load_test_modules().scan(str(crates))
-    for path in sorted(crates.rglob("*.rs")):
-        relative = path.relative_to(root)
-        if is_test_file(relative) or "target" in relative.parts or test_modules.contains(str(path)):
+    if not crates.is_dir():
+        return found
+    rtm = load_test_modules()
+    test_modules = rtm.TestModules()
+    root_str = str(root)
+    prefix = root_str.rstrip(os.sep) + os.sep
+    candidates: list[tuple[str, str, bytes]] = []
+    for dirpath, dirnames, filenames in os.walk(str(crates)):
+        dirnames[:] = [d for d in dirnames if d != "target"]
+        for name in filenames:
+            if not name.endswith(".rs"):
+                continue
+            full = os.path.join(dirpath, name)
+            rel_str = full[len(prefix):] if full.startswith(prefix) else str(Path(full).relative_to(root))
+            rel_parts = rel_str.split(os.sep)
+            is_test = (
+                "tests" in rel_parts
+                or name in ("tests.rs", "test.rs")
+                or name.endswith("_tests.rs")
+                or name.endswith("_test.rs")
+            )
+            if rtm.is_test_name(name):
+                test_modules.add_file(full, b"")
+                continue
+            try:
+                with open(full, "rb") as handle:
+                    raw_b = handle.read()
+            except OSError:
+                continue
+            # Match rust_test_modules.scan(): ignore hidden/skipped dirs for module graph registration.
+            if not any(p in rtm.SKIP_DIRS or p.startswith(".") for p in rel_parts[:-1]):
+                test_modules.add_file(full, raw_b)
+            if is_test:
+                continue
+            low_b = raw_b.lower()
+            if b"update" in low_b or b"upgrade" in low_b or _JP_NEEDLE_B in raw_b:
+                candidates.append((rel_str, full, raw_b))
+    candidates.sort(key=lambda item: item[0])
+    for rel_str, full, raw_b in candidates:
+        if test_modules.contains(full):
             continue
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        decoded = raw_b.decode("utf-8", errors="replace")
+        if "\r" in decoded:
+            decoded = decoded.replace("\r\n", "\n").replace("\r", "\n")
+        lines = decoded.splitlines()
         for number, line in enumerate(lines, 1):
             # A trailing `#[cfg(test)] mod … {` holds the file's tests.
-            if line.strip() == "#[cfg(test)]" and number < len(lines) and re.match(r"\s*mod \w+ \{", lines[number]):
+            if line.strip() == "#[cfg(test)]" and number < len(lines) and _CFG_TEST_MOD.match(lines[number]):
                 break
             if line.lstrip().startswith("//"):
                 continue
@@ -102,9 +145,9 @@ def violations(root: Path) -> list[str]:
             literals = " ".join(STRING.findall(text)) or (line if line.rstrip().endswith('"') or line.lstrip().startswith(('"', "cmux,")) else "")
             if not (ENGLISH.search(literals) or JAPANESE.search(literals)):
                 continue
-            if any(str(relative) == allowed and snippet in text for allowed, snippet in ALLOWED):
+            if any(rel_str == allowed and snippet in text for allowed, snippet in ALLOWED):
                 continue
-            found.append(f"{relative}:{number}: {line.strip()}")
+            found.append(f"{rel_str}:{number}: {line.strip()}")
     return found
 
 

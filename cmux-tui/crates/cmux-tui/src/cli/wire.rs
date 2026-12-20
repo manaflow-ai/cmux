@@ -402,9 +402,7 @@ fn require_server_capability(
             }
         })?;
     let response = read_envelope(reader, false)
-        .map_err(|error| {
-            transport_failure(global.output, envelope_error_code(&error), &error, true)
-        })?
+        .map_err(|error| report_reply_failure(global.output, &error))?
         .ok_or_else(|| {
             transport_failure(
                 global.output,
@@ -596,7 +594,7 @@ fn run_response(
                 if !accepted_stream && tries.may_retry(retry::Failure::from_read_error(&error)) {
                     return retry::AGAIN;
                 }
-                return transport_failure(global.output, envelope_error_code(&error), &error, true);
+                return report_reply_failure(global.output, &error);
             }
         };
         match value.get("type").and_then(Value::as_str) {
@@ -663,6 +661,10 @@ fn run_response(
                     {
                         error = outdated;
                     }
+                    // An unknown id that was closed says so and names its reopen.
+                    if global.output != OutputMode::Quiet {
+                        closed_hint::annotate_not_found(plan, reader, &mut error);
+                    }
                     if matches!(global.output, OutputMode::Quiet | OutputMode::Human) {
                         localize_operation_error(plan, &mut error);
                     }
@@ -709,6 +711,7 @@ fn run_response(
                         Err(error) => return print_operation_error(&error, global.output),
                     };
                     let result = agent_roster::with_terminals(reader, plan, result);
+                    let result = closed_hint::mark_closed_read(plan, reader, result);
                     // The agent status words come from terminal_talk, which is unix
                     // only; elsewhere the program's own records stay as they are.
                     #[cfg(unix)]
@@ -1070,66 +1073,6 @@ pub(super) fn print_operation_error(error: &Value, output: OutputMode) -> i32 {
     print_local_error(error, output, 1)
 }
 
-fn localize_operation_error(plan: &RequestPlan, error: &mut Value) {
-    localize_operation_error_with_catalog(plan, error, crate::localization::catalog());
-}
-
-fn localize_operation_error_with_catalog(
-    plan: &RequestPlan,
-    error: &mut Value,
-    catalog: &crate::localization::Catalog,
-) {
-    if matches!(
-        &plan.operation,
-        WireOperation::Typed(
-            cmux_tui_core::resource::ResourceOperation::TerminalInputWrite
-                | cmux_tui_core::resource::ResourceOperation::TerminalInputKeys
-                | cmux_tui_core::resource::ResourceOperation::TerminalInputMouse
-                | cmux_tui_core::resource::ResourceOperation::TerminalInputFocus
-        )
-    ) && error["code"] == "operation.failed"
-    {
-        let message = match error["details"]["reason"].as_str() {
-            Some("terminal_input_too_large") => Some(catalog.terminal_input.too_large),
-            Some("terminal_input_unavailable") => Some(catalog.terminal_input.unavailable),
-            Some("terminal_input_confirmation_unsupported") => {
-                Some(catalog.terminal_input.confirmation_unsupported)
-            }
-            Some("terminal_input_delivery_failed") => Some(catalog.terminal_input.delivery_failed),
-            _ => None,
-        };
-        if let Some(message) = message {
-            error["message"] = Value::String(message.into());
-        }
-    }
-
-    // A browser the cmux app draws, with no app method for the verb (or no
-    // app owning the session): name the tab verbs that work.
-    let extra = &error["details"]["extra"];
-    if error["code"] == "operation.failed" && extra["code"] == "browser_rendered_by_app" {
-        let tab = extra["tab_id"].as_str().unwrap_or("tab_…").to_owned();
-        error["message"] = Value::String(catalog.browser.rendered_by_app.replace("{tab}", &tab));
-    }
-
-    let is_lifecycle_operation = matches!(
-        &plan.operation,
-        WireOperation::Typed(
-            cmux_tui_core::resource::ResourceOperation::SessionShutdown
-                | cmux_tui_core::resource::ResourceOperation::SessionReloadConfig
-        )
-    );
-    if is_lifecycle_operation && error["code"] == "operation.failed" {
-        let message = match error["details"]["reason"].as_str() {
-            Some("lifecycle_not_ready") => Some(catalog.local_server.starting),
-            Some("owner_stopped") => Some(catalog.local_server.reload_owner_stopped),
-            _ => None,
-        };
-        if let Some(message) = message {
-            error["message"] = Value::String(message.to_string());
-        }
-    }
-}
-
 /// A command this CLI cannot send as given: `usage.invalid`, exit code 2.
 fn usage_failure(output: OutputMode, message: &str) -> i32 {
     print_local_error(
@@ -1159,16 +1102,19 @@ fn protocol_failure(output: OutputMode, message: &str) -> i32 {
     )
 }
 
-/// The error code of a [`read_envelope`] failure, from its message.
-fn envelope_error_code(message: &str) -> &'static str {
+/// Classify a reply failure the same way at capability negotiation, selector
+/// lookup and the final response. A truncated line is a lost connection,
+/// matching the existing bounded reconnect policy; a complete invalid reply
+/// is a protocol error and should not be retried.
+pub(super) fn report_reply_failure(output: OutputMode, message: &str) -> i32 {
     if message == hints::no_answer() {
-        "session.no_answer"
-    } else if message.starts_with("protocol error")
-        || message.starts_with("transport closed with a partial")
-    {
-        "protocol.invalid"
+        transport_failure(output, "session.no_answer", message, true)
+    } else if message.starts_with("protocol error") {
+        protocol_failure(output, message)
+    } else if message.starts_with("transport closed") {
+        transport_failure(output, "transport.closed", message, true)
     } else {
-        "transport.failed"
+        transport_failure(output, "transport.failed", message, true)
     }
 }
 
@@ -1332,12 +1278,14 @@ fn write_json_lines(value: &Value) -> io::Result<()> {
 }
 
 mod agent_roster;
+pub(super) mod closed_hint;
 mod closed_view;
 mod created_by_stamp;
 mod hints;
 mod human;
 mod list_filter;
 mod list_order;
+mod localize;
 mod notify_desktop;
 #[cfg(unix)]
 mod program_status_view;
@@ -1351,7 +1299,7 @@ pub(super) use agent_roster::{NOTIFICATION_LIMIT, daemon_state_for_status};
 #[cfg(unix)]
 pub(super) use agent_roster::unseen_terminals;
 #[cfg(unix)]
-pub(super) use created_by_stamp::{agent_name, agent_session};
+pub(super) use created_by_stamp::agent_session;
 pub(super) use created_by_stamp::{
     drop_unsupported as drop_unsupported_created_by, stamp as stamp_created_by,
 };
@@ -1359,6 +1307,9 @@ pub(super) use hints::connect_failure;
 #[cfg(test)]
 use human::human_text;
 use human::{append_table_row, human_cell, write_human};
+use localize::localize_operation_error;
+#[cfg(test)]
+use localize::localize_operation_error_with_catalog;
 use sanitize::{sanitize_human_block, sanitize_human_cell};
 
 /// Remote-supplied error text made safe for a terminal (cx-8mla8: the chief

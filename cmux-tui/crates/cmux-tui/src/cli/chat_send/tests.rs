@@ -418,6 +418,6 @@ fn a_wait_gives_sigterm_its_default_action() {
     };
     unsafe { libc::signal(libc::SIGTERM, flag_only as *const () as libc::sighandler_t) };
     assert_ne!(disposition(), libc::SIG_DFL);
-    assert_eq!(super::ends_on_signal(), None);
+    assert_eq!(ends_on_signal(), None);
     assert_eq!(disposition(), libc::SIG_DFL);
 }

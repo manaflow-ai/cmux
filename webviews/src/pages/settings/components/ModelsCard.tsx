@@ -1,7 +1,7 @@
 import { useSearch } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "../../../ui/Skeleton";
-import { useSettingsState, useStore } from "../context";
+import { shallowEqual, useSettingsSelector, useStore } from "../context";
 import { agentBrandSpec } from "../../../agent-session/shared/agentBrands.generated";
 import { CLOUD_CHATGPT_SIGN_IN_READY } from "../../../agent-session/shared/cloudModelConnections";
 import {
@@ -21,9 +21,11 @@ import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
 import { ModelProviderPicker } from "./ModelProviderPicker";
+import { pickerAgents, useAgentSetup, useModelHarnesses } from "./ModelHarnessSettings";
 import { ModelProviderStack } from "./ModelProviderStack";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
+import { isParticle } from "../../../experiments/particleGate";
 import {
   isCloudSubscription,
   moveId,
@@ -34,7 +36,7 @@ import {
   type SetupSelection,
 } from "./modelConnections";
 import { rememberAccountEmails } from "../../shared/accountLabels";
-import { buildProviderStacks, stackRouteForCatalogId, type StackLoginMethodId } from "./modelStacks";
+import { buildProviderStacks, stackRouteForCatalogId, type StackItem, type StackLoginMethodId } from "./modelStacks";
 
 type Selection = (SetupSelection | RowAction) & { returnTo?: HTMLElement };
 type SetupVisit = { request: string; ids: Set<string>; connected: boolean };
@@ -49,8 +51,12 @@ export function CloudModelsCard({ focus, reveal }: { focus: string | null; revea
 }
 
 function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {
-  const { models, modelsSettled, harnesses } = useSettingsState();
-  // Included models (Particle) are left out while their release flag is off.
+  const { models, modelsSettled, harnesses } = useSettingsSelector(
+    (state) => ({ models: state.models, modelsSettled: state.modelsSettled, harnesses: state.harnesses }),
+    shallowEqual,
+  );
+  // Particle is left out while its release flag is off: the Included models section, and every connection
+  // that runs Particle's inference (an endpoint the person added at Particle's API; experiments/particleGate.ts).
   const particleOn = useReleaseFlag("particleInferenceRelease");
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;
@@ -82,7 +88,11 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const startingDevice = useRef(false);
   const startingAlternative = useRef<{ cancel: "cancelChatGPT" | "cancelClaudeToken"; dismissed: boolean }>(null);
   const locked = busy || saving;
-  const connections = models?.personal.connections ?? [];
+  const allConnections = models?.personal.connections;
+  const connections = useMemo(
+    () => (allConnections ?? []).filter((c) => particleOn || !isParticle(c)),
+    [allConnections, particleOn],
+  );
   const cloudRows = connections.filter(
     (c) =>
       c.kind !== "native-login" &&
@@ -305,7 +315,8 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     if (locked || next.every((id, index) => id === ids[index])) return;
     const reordered = next.values();
     const visible = new Set(ids);
-    const ordered = connections
+    // Every connection, hidden ones too (a Particle one while its gate is closed), so a hidden row keeps its place.
+    const ordered = (allConnections ?? [])
       .filter(({ kind }) => kind !== "native-login")
       .map((c) => (visible.has(c.id) ? (reordered.next().value ?? c.id) : c.id));
     void rowRun({ action: "order", ids: ordered });
@@ -467,7 +478,15 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const localConnectionFocus = focus?.startsWith("models.connection.")
     ? focus.slice("models.connection.".length)
     : focus;
+  const picker = useModelHarnesses(!cloud);
   const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts, harnesses?.nativeUsage) : [];
+  // A provider with an account here adds more from its stack's +, so Connect providers leaves it out.
+  const connectedProviders = new Set(
+    stacks.flatMap((stack) => (stack.catalogId && stack.items.some(signedIn) ? [stack.catalogId] : [])),
+  );
+  const agents = pickerAgents(picker.data, stacks);
+  const setUpAgent = useAgentSetup(harnesses);
+  const [agentFailed, setAgentFailed] = useState(false);
   const [addingStack, setAddingStack] = useState<{ id: string; method?: StackLoginMethodId } | null>(null);
   const addingStackId = addingStack?.id ?? null;
   const hasAddingStack = addingStack ? stacks.some((stack) => stack.id === addingStack.id) : false;
@@ -562,6 +581,12 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 onAction={pick}
               />
             ))}
+          {agentFailed && (
+            <SettingsErrorRow
+              message={t("settingsWindow.harnesses.problem.unreachable")}
+              retry={() => setAgentFailed(false)}
+            />
+          )}
           {available &&
             cloud &&
             displayed.map((connection, index) => {
@@ -616,6 +641,13 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               trigger={addButton}
               disabled={locked}
               handingOff={!!active}
+              connected={cloud ? undefined : connectedProviders}
+              agents={cloud ? undefined : agents}
+              onPickAgent={(agent) => {
+                setPickerOpen(false);
+                setAgentFailed(false);
+                void setUpAgent(agent).then((ok) => setAgentFailed(!ok));
+              }}
               onPick={(id) => {
                 if (!cloud) {
                   const route = stackRouteForCatalogId(id);
@@ -668,6 +700,12 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       {!cloud && particleOn && <IncludedModelsSection />}
     </div>
   );
+}
+
+/** A stack row that is a working account: signed in, not a sign-in still running or a failed one. */
+function signedIn(item: StackItem): boolean {
+  if (item.mergedSignedIn !== undefined) return item.mergedSignedIn;
+  return item.kind === "connection" ? item.connection.signedIn : item.account.signedIn;
 }
 
 function ConnectionsSkeleton() {

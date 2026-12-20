@@ -82,7 +82,11 @@ fn classic_prefill(agent: &cmux_classic_import::model::Agent, enabled: bool) -> 
         TerminalResume::Native => resume_command(&agent.harness, id, Some(&launch))?,
         TerminalResume::Prefix(prefix) => format!("{prefix} {id}"),
     };
-    Some(Prefill { kind: Prefilled::Harness, text, run: enabled && agent.auto_resume, note: None })
+    // Classic import has already been explicitly accepted by the person. Once the
+    // global resume setting allows agent restores, every imported session should
+    // continue automatically. Classic's per-tab flag describes whether Classic
+    // would resume it, and must not leave a migrated command waiting at a prompt.
+    Some(Prefill { kind: Prefilled::Harness, text, run: enabled, note: None })
 }
 
 impl Mux {
@@ -90,7 +94,7 @@ impl Mux {
     pub(crate) fn resume_classic_terminal(
         &self,
         workspace: &str,
-        id: crate::SurfaceId,
+        id: SurfaceId,
         agent: &cmux_classic_import::model::Agent,
     ) {
         if self.surface_workspace_key(id).as_deref() != Some(workspace) {
@@ -217,24 +221,26 @@ impl Prefill {
     /// (`shell_foreground`), and no input on it (the person typed during the
     /// shell's startup). The text, and Return when it runs. Else none.
     fn input(&self, term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> Option<String> {
-        let at_empty_prompt = term.prompt_is_marked()
-            && term.latest_input_text(0).is_none_or(|input| input.trim().is_empty());
-        // A restored phase (the terminal was rebuilt from a replay) has no
-        // input marks, so what the person typed since reads as an empty
-        // prompt: a line run with Return first erases the line (^U, the
-        // line kill of readline, zle and the tty), so it never runs joined
-        // to their text.
-        let erase = if self.run && term.prompt_phase_is_restored() { "\u{15}" } else { "" };
-        (shell_foreground && at_empty_prompt)
-            .then(|| if self.run { format!("{erase}{}\r", self.text) } else { self.text.clone() })
+        if !shell_foreground || !live_prompt(term) {
+            return None;
+        }
+        term.latest_input_text(0)
+            .is_none_or(|input| input.trim().is_empty())
+            .then(|| if self.run { format!("{}\r", self.text) } else { self.text.clone() })
     }
+}
+
+/// Replay preserves the prompt phase but loses the cells' input marks.
+/// Ctrl-U in Readline can leave the text after the cursor in place.
+fn live_prompt(term: &ghostty_vt::Terminal) -> bool {
+    term.prompt_is_marked() && !term.prompt_phase_is_restored()
 }
 
 /// Why [`Prefill::input`] wrote nothing on `term`.
 fn skipped(term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> &'static str {
     if !shell_foreground {
         "shell_not_foreground"
-    } else if !term.prompt_is_marked() {
+    } else if !live_prompt(term) {
         "no_marked_prompt"
     } else {
         "input_on_prompt"
@@ -584,7 +590,7 @@ fn owner_stop_in(text: &str, now_ms: u64) -> Option<String> {
     let line = text
         .lines()
         .rev()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .find(|line| line["event"] == "daemon_signal")?;
     let at_ms = line["at_ms"].as_u64()?;
     if at_ms > now_ms || now_ms - at_ms > OWNER_STOP_WINDOW_MS {

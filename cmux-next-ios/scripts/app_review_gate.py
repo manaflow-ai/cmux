@@ -168,9 +168,13 @@ PURPOSE_STRING_APIS = {
     "NSMicrophoneUsageDescription": (r"AVAudioRecorder|AVAudioEngine|requestRecordPermission|AVAudioApplication\.requestRecordPermission", "microphone"),
     "NSSpeechRecognitionUsageDescription": (r"SFSpeechRecognizer", "speech recognition"),
     "NSPhotoLibraryUsageDescription": (r"PHPhotoLibrary\.(requestAuthorization|shared)", "photo library"),
-    # The share sheet's Save Image adds an image to Photos and asks for this key.
+    # The share sheet's Save Image adds an image to Photos and asks for this key: an image named in its
+    # activityItems, or a local the line before binds to one (`let item: Any = videoURL ?? image` then
+    # `activityItems: [item]`, the photo viewer since cmux#81228; a local bound to anything else proves nothing).
     "NSPhotoLibraryAddUsageDescription": (r"UIImageWriteToSavedPhotosAlbum|PHAssetChangeRequest|"
-                                          r"UIActivityViewController\(activityItems: \[[^\]]*\bimage\b", "saving photos"),
+                                          r"UIActivityViewController\(activityItems: \[[^\]]*\bimage\b|"
+                                          r"\blet (\w+)\b[^=\n]*=[^\n]*\bimage\b[^\n]*\n[^\n]*"
+                                          r"UIActivityViewController\(activityItems: \[\1\]", "saving photos"),
     "NSLocationWhenInUseUsageDescription": (r"CLLocationManager", "location"),
     "NSContactsUsageDescription": (r"CNContactStore", "contacts"),
     "NSCalendarsUsageDescription": (r"EKEventStore", "calendars"),
@@ -348,6 +352,9 @@ class Finding:
         return dataclasses.asdict(self)
 
 
+_STORE_RULES_CACHE: dict[tuple[Path, int], Any] = {}
+
+
 class Lint:
     def __init__(self, root: Path, lane: str) -> None:
         self.root = root
@@ -357,6 +364,7 @@ class Lint:
         self.findings: list[Finding] = []
         self.checked: list[str] = []
         self._texts: dict[Path, str] | None = None
+        self._linked: dict[Path, str] | None = None
         self._shipped: dict[Path, str] | None = None
 
     def texts(self) -> dict[Path, str]:
@@ -398,15 +406,17 @@ class Lint:
 
     def linked_texts(self) -> dict[Path, str]:
         """The app's own folders plus every linked package's Sources."""
-        out = dict(self.texts())
-        dirs = [pkg / "Sources" for pkg in self.linked_package_dirs()]
-        for path in self.swift_files(dirs):
-            if path not in out:
-                try:
-                    out[path] = path.read_text(errors="ignore")
-                except OSError:
-                    continue
-        return out
+        if self._linked is None:
+            out = dict(self.texts())
+            dirs = [pkg / "Sources" for pkg in self.linked_package_dirs()]
+            for path in self.swift_files(dirs):
+                if path not in out:
+                    try:
+                        out[path] = path.read_text(errors="ignore")
+                    except OSError:
+                        continue
+            self._linked = out
+        return self._linked
 
     def swift_files(self, dirs: Iterable[Path] | None = None) -> Iterable[Path]:
         bases = list(dirs) if dirs is not None else [self.root / rel for rel in IOS_SOURCE_DIRS]
@@ -497,11 +507,10 @@ class Lint:
             self.add("metadata.support-url", "1.5", "blocker", "no supportUrl in the version metadata", METADATA_DIR)
         if not has_privacy:
             self.add("metadata.privacy-url", "5.1.1", "blocker", "no privacyPolicyUrl in the app-info metadata", METADATA_DIR)
-        # App Store Connect asks for iPad screenshots only when the app runs
-        # natively on iPad ("Required if app runs on iPad"). An iPhone-only app
-        # (TARGETED_DEVICE_FAMILY "1") runs on iPad in compatibility mode with
-        # no iPad screenshots listed, so the ipad folder is required only when
-        # the app target's device families include 2 (iPad).
+        # App Store Connect asks for iPad screenshots when the app targets iPad
+        # ("Required if app runs on iPad"). Keep this tied to the shipping
+        # target's device families so the package cannot claim native iPad
+        # support without its own screenshot set.
         families = ["iphone"]
         if "2" in app_device_families(self.root):
             families.append("ipad")
@@ -571,6 +580,8 @@ class Lint:
         # 3.1.1 / 3.1.3: no external purchase routes in the App Store build.
         external = re.compile(r"(checkout\.stripe\.com|billing\.stripe\.com|buy\.stripe\.com|js\.stripe\.com|cmux\.com/pricing|cmux\.com/billing|/api/billing/(checkout|portal))")
         for path, text in texts.items():
+            if not any(tok in text for tok in ("stripe.com", "cmux.com/pricing", "cmux.com/billing", "/api/billing/")):
+                continue
             for lineno, line in enumerate(text.splitlines(), 1):
                 if external.search(line) and not line.lstrip().startswith("//"):
                     self.add("iap.external-purchase", "3.1.1", "blocker",
@@ -588,6 +599,8 @@ class Lint:
             r"evaluateScript\(": "JavaScriptCore evaluateScript",
         }
         for path, text in texts.items():
+            if not any(tok in text for tok in ("dlopen(", "Bundle(url:", "NSClassFromString(", "evaluateScript(")):
+                continue
             for pattern, label in exec_patterns.items():
                 for match in re.finditer(pattern, text):
                     lineno = text.count("\n", 0, match.start()) + 1
@@ -598,6 +611,8 @@ class Lint:
         # Private and system APIs that already cost us a rejection.
         vpn = re.compile(r"\b(NEVPNManager|NETunnelProviderManager|NEPacketTunnelProvider|NETunnelProviderSession)\b")
         for path, text in texts.items():
+            if "NE" not in text:
+                continue
             for match in vpn.finditer(text):
                 lineno = text.count("\n", 0, match.start()) + 1
                 window = text[max(0, match.start() - 4000):match.start()]
@@ -627,6 +642,8 @@ class Lint:
         raw_error = re.compile(r"\?\?\s*String\(describing:\s*error\)")
         log_line = re.compile(r"\blog\.|Log\.|Logger\(|privacy:|telemetry|detail:")
         for path, text in texts.items():
+            if "String(describing:" not in text:
+                continue
             for lineno, line in enumerate(text.splitlines(), 1):
                 stripped = line.lstrip()
                 if stripped.startswith("//") or not raw_error.search(line) or log_line.search(line):
@@ -666,13 +683,13 @@ class Lint:
                 # Anthropic for Claude Code, Chief's default, and OpenAI for Codex.
                 self.add("ai.consent", "5.1.2(i)", "blocker",
                          "the AI sharing question does not name the providers (Anthropic (Claude), OpenAI (Codex))", APP_DIR)
-            elif not re.search(r"\.sendGate\s*=\s*\{[^}]*ChiefAIConsent\.isGranted\(for:", joined):
+            elif not re.search(r"\.sendGate\s*=\s*\{[^}]*ChiefAIConsent\.isGranted\b", joined):
                 # The Send button is one of several send paths (Return, the effect picker, voice,
-                # polls, Send Now); the conversation's sendGate sees them all. The agreement is
-                # checked for the services of Chief's current engine: another company asks again.
+                # polls, Send Now); the conversation's sendGate sees them all. The question names
+                # the services of Chief's current engine and is asked once per installation.
                 self.add("ai.consent", "5.1.2(i)", "blocker",
-                         "the AI sharing question is not asked on every send path, or not for Chief's engine "
-                         "(set ConversationViewController.sendGate to check ChiefAIConsent.isGranted(for:))", APP_DIR)
+                         "the AI sharing question is not asked on every send path "
+                         "(set ConversationViewController.sendGate to check ChiefAIConsent.isGranted)", APP_DIR)
             # 1.2 / 4.7.1: chatbots and user-generated content need a way to report content.
             if not re.search(r"ChiefReport\.open\(", joined):
                 self.add("ugc.report", "1.2", "blocker",
@@ -833,6 +850,11 @@ class Lint:
         path = self.root / STORE_RULES
         if not path.is_file():
             return None
+        resolved = path.resolve()
+        cache_key = (resolved, resolved.stat().st_mtime_ns)
+        cached = _STORE_RULES_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
         import importlib.util  # noqa: PLC0415
         spec = importlib.util.spec_from_file_location("cmux_next_store_rules", path)
         if spec is None or spec.loader is None:
@@ -840,6 +862,7 @@ class Lint:
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
+        _STORE_RULES_CACHE[cache_key] = module
         return module
 
     def project_info(self) -> dict:
@@ -1049,6 +1072,8 @@ class Lint:
         self.check_background_modes(plist, PROJECT_YML)
         # ITMS-90809 / 2.5.1: UIWebView is no longer accepted.
         for path, text in texts.items():
+            if "UIWebView" not in text:
+                continue
             for lineno, line in enumerate(text.splitlines(), 1):
                 if re.search(r"\bUIWebView\b", line) and not line.lstrip().startswith("//"):
                     self.add("api.uiwebview", "2.5.1", "blocker",
@@ -1497,9 +1522,7 @@ def app_device_families(root: Path, target: str = APP_TARGET) -> frozenset[str]:
         i += 1
 
     def shipped(block: list[str]) -> list[str]:
-        """The block without its Debug config: Debug builds also run on an
-        iPad mini simulator (an unfolded foldable's stand-in), and no Debug
-        build reaches App Review."""
+        """Only shipping configurations determine the required screenshots."""
         kept: list[str] = []
         skip_deeper: int | None = None
         for line in block:

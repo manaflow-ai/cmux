@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -538,6 +539,19 @@ describe("auto-roll settle", () => {
     expect(settle(roll({ product: "", bootImage: "", smokeRan: true })).outcome).toBe("rollback");
     expect(settle(roll({ product: "", bootImage: "" })).outcome).toBe("rollback");
     expect(settle(roll({ product: "failure", smokeRan: false })).outcome).toBe("rollback");
+  });
+
+  test("a deployed roll whose smoke create got the provider's 503 before any VM existed is deployed and smoked again, within the bound", () => {
+    // cloud-native-auto-617b0a89-49370122806-1, 2026-12-14 (run 49372874033): the product create answered 503
+    // `vm-provider.recoverCreateVm (no response)` while journey-production booted the same image green, and the image
+    // was rolled back though nothing in production had failed to boot it.
+    for (let attempt = 1; attempt < ROLLBACK_DEPLOYS; attempt++)
+      expect(settle(roll({ product: "failure", bootImage: "", createUnavailable: true, attempt }))).toMatchObject({ outcome: "retry", nextAttempt: attempt + 1 });
+    expect(settle(roll({ product: "failure", bootImage: "", createUnavailable: true, attempt: ROLLBACK_DEPLOYS })).outcome).toBe("rollback");
+    // A create that failed any other way, or a deploy that failed, still rolls back.
+    expect(settle(roll({ product: "failure", bootImage: "" })).outcome).toBe("rollback");
+    expect(settle(roll({ product: "failure", bootImage: "", createUnavailable: false })).outcome).toBe("rollback");
+    expect(settle(roll({ deploy: "failure", product: "failure", bootImage: "", createUnavailable: true })).outcome).toBe("rollback");
   });
 
   test("a failed roll a newer roll sits above still rolls back; only an image gone from both lists is superseded", () => {
@@ -1314,6 +1328,24 @@ describe("auto-roll scripts", () => {
     const run = steps.find((s) => s.id === "plan")!.run!;
     expect(run).toContain('git fetch --no-recurse-submodules -q --filter=blob:none origin "$pinned"; fi');
     expect(run).not.toMatch(/--depth 1/);
+  });
+
+  test("a failed bake smoke reaches the roll record and red issue", () => {
+    const { YAML } = (globalThis as unknown as { Bun: { YAML: { parse(text: string): unknown } } }).Bun;
+    type Step = { name?: string; run?: string; env?: Record<string, string> };
+    const roll = YAML.parse(readFileSync(new URL("../../.github/workflows/cloud-vm-image-roll.yml", import.meta.url), "utf8")) as { jobs: { report: { steps: Step[] } } };
+    const record = roll.jobs.report.steps.find((step) => step.name === "Record the roll")!;
+    expect(record.env?.SMOKE_FAILURE).toBe("${{ needs.bake.outputs.smoke_failure }}");
+    expect(record.run).toContain('--arg smoke_failure "${SMOKE_FAILURE:-}"');
+    expect(record.run).toContain("smoke_failure: $smoke_failure");
+    expect(record.run).toContain("Smoke failure details:");
+
+    const bake = YAML.parse(readFileSync(new URL("../../.github/workflows/cloud-vm-image-bake.yml", import.meta.url), "utf8")) as {
+      on: { workflow_call: { outputs: Record<string, { value: string }> } };
+      jobs: { bake: { outputs: Record<string, string> } };
+    };
+    expect(bake.on.workflow_call.outputs.smoke_failure.value).toBe("${{ jobs.bake.outputs.smoke_failure }}");
+    expect(bake.jobs.bake.outputs.smoke_failure).toBe("${{ steps.smoke_failure.outputs.details }}");
   });
 });
 
