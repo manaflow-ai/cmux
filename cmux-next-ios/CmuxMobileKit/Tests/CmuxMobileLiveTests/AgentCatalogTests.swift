@@ -188,6 +188,52 @@ import Testing
         #expect(catalog.resolve(AgentChatStart(harness: "codex", model: "gpt-6-astra"))?.model == "gpt-6-astra")
     }
 
+    /// The Mac's last started folder and its mode per agent come with its last picks; a relative folder
+    /// is dropped.
+    @Test func theMacsLastFolderAndModesAreRead() throws {
+        let reply = try json(#"""
+        {"harnesses": {"claude": {"argv": ["claude"], "family": "claude"}},
+         "lastPicks": {"folders": [], "startedFolder": "/Users/p/web",
+                       "modes": [{"harness": "claude", "mode": "bypassPermissions"}, {"harness": "codex"}]}}
+        """#)
+        let picks = try #require(AgentCatalog(harnesses: reply).lastPicks)
+        #expect(picks.startedFolder == "/Users/p/web")
+        #expect(picks.modes == ["claude": "bypassPermissions"])
+        let relative = try json(#"{"harnesses": {}, "lastPicks": {"folders": [], "startedFolder": "web"}}"#)
+        #expect(AgentCatalog(harnesses: relative).lastPicks == nil)
+    }
+
+    /// A start fills only what nobody picked from the Mac's last picks: its agent (after the tab's own),
+    /// that agent's model, and its mode (handed back apart) when the agent still reports it.
+    @Test func aStartFillsOnlyWhatNobodyPickedFromTheMacsLastPicks() throws {
+        var catalog = AgentCatalog(harnesses: try json(#"""
+        {"defaultHarness": "claude",
+         "harnesses": {
+           "codex": {"argv": ["codex", "app-server"], "family": "codex",
+                     "reported": {"modes": [{"id": "ask", "name": "Ask"}, {"id": "agent", "name": "Agent"}]}},
+           "claude": {"argv": ["claude"], "family": "claude",
+                      "reported": {"modes": [{"id": "default", "name": "Manual"}]}}
+         },
+         "lastPicks": {"global": {"harness": "codex", "model": "gpt-5.5"}, "folders": [],
+                       "modes": [{"harness": "codex", "mode": "ask"}, {"harness": "claude", "mode": "no-such-mode"}]}}
+        """#))
+        let empty = AgentChatStart().fillingMacsLastPicks(catalog: catalog, folder: "/Users/p/other")
+        #expect(empty.start == AgentChatStart(harness: "codex", model: "gpt-5.5"))
+        #expect(empty.mode == "ask")
+        // A New Tab's own picks stand; only the mode nobody picked is filled.
+        let picked = AgentChatStart(harness: "codex", model: "gpt-6-astra").fillingMacsLastPicks(catalog: catalog, folder: nil)
+        #expect(picked.start == AgentChatStart(harness: "codex", model: "gpt-6-astra"))
+        #expect(picked.mode == "ask")
+        #expect(AgentChatStart(harness: "codex", mode: "agent").fillingMacsLastPicks(catalog: catalog, folder: nil).mode == nil)
+        // The tab's own agent before the Mac's last; a mode the agent does not report is not filled.
+        let tab = AgentChatStart().fillingMacsLastPicks(catalog: catalog, folder: nil, tabHarness: "claude")
+        #expect(tab.start.harness == "claude")
+        #expect(tab.mode == nil)
+        // No last picks: the start as it was.
+        catalog.lastPicks = nil
+        #expect(AgentChatStart().fillingMacsLastPicks(catalog: catalog, folder: nil).start == AgentChatStart())
+    }
+
     /// cmux#74125: an agent picked on the phone starts on the model last picked on it on the Mac, also
     /// after another agent was picked there since (the Mac's `lastPicks.harnesses`).
     @Test func aNamedAgentStartsOnTheModelLastPickedOnIt() throws {
@@ -277,6 +323,8 @@ import Testing
         #expect(params["_meta"]?["acpmux"]?["policy"] == nil)
         #expect(params["policy"] == nil)
         #expect(params["cwd"]?.stringValue == "/Users/aziz/p")
+        // The person's chat, so it takes the Mac's warm agent instead of a cold start.
+        #expect(params["_meta"]?["acpmux"]?["openedForPerson"] == .bool(true))
     }
 }
 

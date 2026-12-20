@@ -14,6 +14,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 LABEL = "'cmux-agent-host-linux'"
 SPILL = "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-agent-host-linux' }}"
@@ -49,7 +55,7 @@ IN_FLIGHT_RETIREMENT = {"cmux-tui-spec.yml"}
 
 def all_jobs():
     for path in sorted(WORKFLOWS.glob("*.yml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = _safe_load_yaml(path.read_text(encoding="utf-8")) or {}
         for name, job in (doc.get("jobs") or {}).items():
             if isinstance(job, dict):
                 yield path.name, name, job, str(job.get("runs-on") or "")

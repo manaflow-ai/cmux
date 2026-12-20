@@ -9,6 +9,10 @@ const css = fs.readFileSync(
   path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
   "utf8",
 );
+const rowFrame = fs.readFileSync(
+  path.resolve(import.meta.dir, "../src/agent-session/acpmux/transcript/RowFrame.tsx"),
+  "utf8",
+);
 
 function ruleBody(selectorFragment: string): string {
   const escaped = selectorFragment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -38,7 +42,7 @@ test("user prompt bubble and action-row hover bridges overlap cleanly without su
   expect(actionsBefore).toContain("+ var(--grid-base)");
 });
 
-test("user and assistant rows stack above zero-height divider/empty sibling rows", () => {
+test("user and assistant rows stack above zero-height divider/empty sibling rows at rest and on hover", () => {
   const resting = ruleBody("article.acpmux-row.acpmux-user,\narticle.acpmux-row.acpmux-assistant");
   expect(resting).toContain("z-index: var(--layer-raised)");
 
@@ -48,7 +52,26 @@ test("user and assistant rows stack above zero-height divider/empty sibling rows
   const zeroHeight = ruleBody("article.acpmux-row:not(:has(> :not(.acpmux-row__gap))):hover");
   expect(zeroHeight).toContain("z-index: 0");
 
-  expect(css).toContain(".acpmux-spacer:has(.acpmux-row:not(.acpmux-date, .acpmux-sinceDivider):hover)");
+  // Empty/hidden user or assistant rows (e.g. carried steer openers) must stay at z-index 0 even
+  // at rest, never inheriting article.acpmux-row.acpmux-user's --layer-raised and occluding Copy
+  // when approached from below or beside without crossing the bubble first.
+  expect(css).toContain("article.acpmux-row[data-empty-row],");
+  expect(css).toContain("article.acpmux-row:not(:has(> :not(.acpmux-row__gap))),");
+  expect(css).toContain("article.acpmux-row:not(:has(> :not(.acpmux-row__gap))):focus-visible,");
+  expect(css).toContain("article.acpmux-row:not(:has(> :not(.acpmux-row__gap))):has(:focus-visible),");
+  expect(rowFrame).toContain('data-empty-row={isEmptyRow(row) ? "true" : undefined}');
+});
+
+test("hover grace uses :focus-visible (not stale click :focus-within) and ignores empty sibling rows", () => {
+  const graceBlockStart = css.indexOf("--cv-reveal-delay: var(--cmux-hover-grace");
+  expect(graceBlockStart).toBeGreaterThan(-1);
+  const graceSection = css.slice(graceBlockStart, graceBlockStart + 1600);
+  expect(graceSection).not.toContain(":focus-within");
+  expect(graceSection).toContain(":is(:hover, :focus-visible, [data-popup-within], [data-turn-revealed])");
+  expect(graceSection).toContain(":has(:focus-visible)");
+  expect(graceSection).toContain(
+    ".acpmux-spacer:has(.acpmux-row:not(.acpmux-date, .acpmux-sinceDivider, [data-empty-row]):hover)",
+  );
 });
 
 test("assistant reply and turn-footer action rows bridge their vertical gap and sit above .acpmux-row__gap", () => {

@@ -10,8 +10,15 @@
 //! (the 24 h / 72 h offline limits), never the delivery time. A peer cannot set it: the stamp is the first line, the
 //! link writes it before any peer byte, and the daemon reads it only there.
 
-use crate::token::VmKind;
 use serde::{Deserialize, Serialize};
+
+/// The caller's machine role signed by CloudDO for this individual dial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VmKind {
+    Owner,
+    Team,
+}
 
 /// The longest stamp line the daemon reads before it gives up.
 pub const MAX_STAMP_BYTES: usize = 1024;

@@ -7,7 +7,13 @@ import {
   markTranscriptSummaryVersion,
 } from "../summary/transcriptPullRequests";
 import { ChildRowView, type ChildEntry } from "./childRows";
-import { SUBAGENTS, type Subagent, type SubagentStopReason } from "./subagent";
+import {
+  mergeSubagentReplies,
+  SUBAGENTS,
+  unwrapTruncatedJsonString,
+  type Subagent,
+  type SubagentStopReason,
+} from "./subagent";
 import { hiddenCall, isPlumbingName, showsNothing } from "../hiddenTools";
 import { toolForName } from "../toolNames";
 import { applyRetry, applyRetryStep } from "./retryState";
@@ -1175,14 +1181,15 @@ export class SubagentFold {
       if (change[key] === null) delete agent[key];
       else {
         const value = text(change[key]);
-        if (value !== undefined) agent[key] = value;
+        if (value !== undefined) agent[key] = key === "lastMessage" ? unwrapTruncatedJsonString(value) : value;
       }
     }
-    // A completed subagent's whole last reply, which acpmux puts on its end (subagents.rs), for its
-    // report card; `lastMessage` is only a 240-character preview. A sub-session's record
-    // (`reduceChild`) is not overwritten.
+    const replies = mergeSubagentReplies(agent.replies, change.parentMessages, event.at);
+    if (replies) agent.replies = replies;
+    // A completed subagent's whole last reply (for its report card); never overwrites `reduceChild`.
     const said = text(change.result);
-    if (said && change.state === "completed" && !this.recorded.has(agent.id)) agent.result = said;
+    if (said && change.state === "completed" && !this.recorded.has(agent.id))
+      agent.result = unwrapTruncatedJsonString(said);
     // A resumed run's reply is a new one: the last run's result is not it.
     else if (change.state === "running" && !this.recorded.has(agent.id)) delete agent.result;
     if (change.background === true) agent.background = true;
@@ -1218,7 +1225,12 @@ export class SubagentFold {
     else if (state === "running" && spawn) this.ended.delete(agent.id);
     if (state && state !== agent.state && !(state === "running" && !spawn && this.ended.has(agent.id))) {
       agent.state = state;
-      agent.endedAt = state === "running" ? undefined : recovered ? this.recoveredAt(agent, change) : event.at;
+      agent.endedAt =
+        state === "running"
+          ? undefined
+          : recovered
+            ? this.recoveredAt(agent, change)
+            : (count(change.endedAt) ?? event.at);
       this.settleReason(agent);
     }
     // A subagent that runs again, or finished, gave nothing up.

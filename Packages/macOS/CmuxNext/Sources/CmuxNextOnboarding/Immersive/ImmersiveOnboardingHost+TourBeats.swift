@@ -456,11 +456,9 @@ extension ImmersiveOnboardingHostImpl {
             await OnboardingClock.pause(milliseconds: 350)
             guard !Task.isCancelled, !isClosingForExit else { return }
             if !beat4JumpRequested {
-                adapter.sendDaemonNotification(
-                    inWorkspace: targetID,
-                    title: "checkout-api finished",
-                    body: "Tax rounding fixed · 14 tests passed & server up on :8080"
-                )
+                applyTourSidebarFilter(first: targetID)
+                adapter.sendDaemonNotification(inWorkspace: targetID, title: "checkout-api finished",
+                                               body: "Tax rounding fixed · 14 tests passed & server up on :8080")
             }
         }
         if beat4JumpRequested, adapter.activeWorkspaceID() != targetID || adapter.isShowingTopPage() { _ = await selectWorkspaceAndWait(targetID) }

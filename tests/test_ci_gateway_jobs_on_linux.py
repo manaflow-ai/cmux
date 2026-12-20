@@ -19,6 +19,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
@@ -181,7 +187,7 @@ _PARSED: dict[str, object] = {}
 def load_workflow(path: Path):
     text = path.read_text(encoding="utf-8")
     if text not in _PARSED:
-        _PARSED[text] = yaml.safe_load(text) or {}
+        _PARSED[text] = _safe_load_yaml(text) or {}
     return _PARSED[text]
 
 
@@ -305,7 +311,7 @@ def overflow_jobs_that_need_the_controller() -> list[str]:
 class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_harness_parity_waits_outside_the_packed_slot(self) -> None:
         filename, job = HARNESS_PARITY.split("#")
-        parity = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))["jobs"][job]
+        parity = _safe_load_yaml((WORKFLOWS / filename).read_text(encoding="utf-8"))["jobs"][job]
         self.assertEqual(
             parity["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}",
@@ -486,7 +492,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
 
     def test_stable_does_not_repeat_nightly_perf_or_drop_release_checks(self) -> None:
         workflow = (WORKFLOWS / "stable-next.yml").read_text()
-        jobs = yaml.safe_load(workflow)["jobs"]
+        jobs = _safe_load_yaml(workflow)["jobs"]
         self.assertNotIn("--suite=budgets", workflow)
         self.assertNotIn("perf-budgets-fleet", jobs)
         self.assertNotIn("slack-perf-budgets", jobs)
@@ -528,7 +534,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                 self.assertEqual(len(gates), 1, f"{job_id} needs one job named {lane}: {job.get('needs')}")
 
     def test_stable_checks_live_health_once_before_writing(self) -> None:
-        jobs = yaml.safe_load((WORKFLOWS / "stable-next.yml").read_text())["jobs"]
+        jobs = _safe_load_yaml((WORKFLOWS / "stable-next.yml").read_text())["jobs"]
         self.assertNotIn("soak", jobs)
         self.assertNotIn("slack-soak", jobs)
         steps = jobs["publish"]["steps"]
@@ -559,7 +565,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
 
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")
-        run = yaml.safe_load(text)["runs"]["steps"][0]["run"]
+        run = _safe_load_yaml(text)["runs"]["steps"][0]["run"]
         # #66719 moved the fetch and its per-file sha256 check into one shared script; the step calls it and exits red
         # when it fails.
         fetch = (ROOT / "scripts/ci/fleet_client_fetch.py").read_text(encoding="utf-8")

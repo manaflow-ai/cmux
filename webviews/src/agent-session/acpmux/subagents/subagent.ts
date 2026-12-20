@@ -120,8 +120,144 @@ export type Subagent = {
   /// read it, so its time is unknown and no line, card or panel shows one: never a "0s" for a
   /// subagent that ran for minutes (cmux#65887). A later record that says its start clears it.
   startUnknown?: true;
+  /// Replies this subagent sent back to its parent (rendered chronologically inside the parent turn's Worked for).
+  replies?: readonly SubagentReply[];
 };
 
 /// Why a subagent was stopped: the person stopped it (Stop on the turn, or on the subagent), or a
 /// prompt sent with Send now interrupted its turn.
+/// One reply a subagent sent back to its parent mid-turn (e.g. Antigravity `send_message` targeting parent).
+export type SubagentReply = {
+  id: string;
+  at: number;
+  text: string;
+};
+
+/// Merges parent-targeted replies from acpmux metadata into `existing`, preserving earlier rounds
+/// across wakeups and deduping by reply id.
+export function mergeSubagentReplies(
+  existing: readonly SubagentReply[] | undefined,
+  raw: unknown,
+  fallbackAt: number,
+): readonly SubagentReply[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return existing;
+  const byId = new Map<string, SubagentReply>();
+  for (const entry of existing ?? []) byId.set(entry.id, entry);
+  let changed = false;
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : undefined;
+    const rawText = typeof rec.text === "string" ? unwrapTruncatedJsonString(rec.text).trim() : "";
+    const text = rawText || undefined;
+    if (!id || !text) continue;
+    const at = typeof rec.at === "number" && Number.isFinite(rec.at) && rec.at > 0 ? rec.at : fallbackAt;
+    const prev = byId.get(id);
+    if (!prev || prev.text !== text || prev.at !== at) {
+      byId.set(id, { id, at, text });
+      changed = true;
+    }
+  }
+  if (!changed) return existing;
+  return [...byId.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+}
+
 export type SubagentStopReason = "user" | "sendNow";
+
+const TRUNCATED_MARKER = /(\r?\n)?(<truncated \d+ bytes>)$/;
+
+function readHex4(body: string, start: number): number | "eof" | "invalid" {
+  if (start + 4 > body.length) return "eof";
+  let value = 0;
+  for (let i = 0; i < 4; i += 1) {
+    const code = body.charCodeAt(start + i);
+    const digit =
+      code >= 48 && code <= 57
+        ? code - 48
+        : code >= 65 && code <= 70
+          ? code - 55
+          : code >= 97 && code <= 102
+            ? code - 87
+            : -1;
+    if (digit < 0) return "invalid";
+    value = (value << 4) | digit;
+  }
+  return value;
+}
+
+/// Retroactively unescapes already-persisted Antigravity tool args / subagent replies whose compact
+/// `transcript.jsonl` JSON-quoted string was truncated before its closing `"` (often ending in
+/// `\n<truncated N bytes>`). Leaves normal prose starting with a quote (e.g. `"Hello" he said` or
+/// `"All tests pass."`) untouched.
+export function unwrapTruncatedJsonString(text: string): string {
+  if (!text.startsWith('"')) return text;
+  const rest = text.slice(1);
+  const match = TRUNCATED_MARKER.exec(rest);
+  const marker = match ? match[2] : undefined;
+  const body = match ? rest.slice(0, match.index) : rest;
+  // Without an explicit truncation marker, only unescape single-line truncated JSON literals
+  // (never multi-line prose that merely begins with a quotation mark).
+  if (!marker && (body.includes("\n") || body.includes("\r"))) return text;
+
+  let out = "";
+  let sawEscape = false;
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i]!;
+    if (ch === '"') {
+      // Unescaped quote inside body => ordinary quoted text, not a truncated JSON literal.
+      return text;
+    }
+    if (ch !== "\\") {
+      out += ch;
+      continue;
+    }
+    sawEscape = true;
+    i += 1;
+    if (i >= body.length) break;
+    const esc = body[i]!;
+    if (esc === '"') out += '"';
+    else if (esc === "\\") out += "\\";
+    else if (esc === "/") out += "/";
+    else if (esc === "n") out += "\n";
+    else if (esc === "r") out += "\r";
+    else if (esc === "t") out += "\t";
+    else if (esc === "b") out += "\b";
+    else if (esc === "f") out += "\f";
+    else if (esc === "u") {
+      const code = readHex4(body, i + 1);
+      if (code === "eof") break;
+      if (code === "invalid") return text;
+      i += 4;
+      if (code >= 0xd800 && code <= 0xdbff) {
+        if (body.startsWith("\\u", i + 1)) {
+          const low = readHex4(body, i + 3);
+          if (low === "eof") break;
+          if (low === "invalid") return text;
+          if (low >= 0xdc00 && low <= 0xdfff) {
+            i += 6;
+            out += String.fromCodePoint(0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00));
+          } else {
+            out += "\uFFFD";
+          }
+        } else if (i + 1 >= body.length || (i + 2 === body.length && body[i + 1] === "\\")) {
+          break;
+        } else {
+          out += "\uFFFD";
+        }
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        out += "\uFFFD";
+      } else {
+        out += String.fromCharCode(code);
+      }
+    } else {
+      return text;
+    }
+  }
+
+  if (!marker && !sawEscape) return text;
+  if (!marker) return out;
+  if (!out) return marker;
+  if (out.endsWith("\n\n")) return `${out}${marker}`;
+  if (out.endsWith("\n")) return `${out}\n${marker}`;
+  return `${out}\n\n${marker}`;
+}

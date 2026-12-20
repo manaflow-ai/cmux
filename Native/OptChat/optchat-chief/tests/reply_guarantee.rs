@@ -217,3 +217,61 @@ fn a_host_notice_is_no_reply() {
         "still waiting for a reply"
     );
 }
+
+#[test]
+fn upgrade_rechecks_old_pending_reports_before_nudging_the_user() {
+    for key in [
+        "agent~Basil~result~~cli123",
+        "cli-1234567890abcdef1234567890abcdef",
+        "cli-aaaabbbbccccddddeeeeffff11112222",
+    ] {
+        let body = if key.starts_with("cli-123") {
+            "[inbox] New messages from other agents in 1 thread.\n- 1 new in Build from Basil: finished (thread topic:Build)"
+        } else {
+            "Update the build"
+        };
+        let mut h = Harness::new(says(vec!["NO_REPLY"]));
+        h.connect();
+        let m = h.say("user_local", body);
+        h.settle_posts();
+        let Harness {
+            dir,
+            owner,
+            chat,
+            brain,
+            ..
+        } = h;
+        drop(brain);
+        // The outgoing row was posted by the old CLI. Reproduce the
+        // pre-upgrade ledger, which had no sender marker.
+        owner
+            .lock()
+            .unwrap()
+            .messages
+            .iter_mut()
+            .find(|v| v.id == m.id)
+            .unwrap()
+            .client_msg_id = key.into();
+        let file = optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+            .attach(chat.clone());
+        let mut state = file.load();
+        assert_eq!(state.awaiting.len(), 1);
+        let mut old = serde_json::to_value(&state.awaiting[0]).unwrap();
+        old.as_object_mut().unwrap().remove("sender_checked");
+        state.awaiting[0] = serde_json::from_value(old).unwrap();
+        file.save(&state).unwrap();
+        drop(file);
+        chat.shutdown();
+        drop(chat);
+        let mut h = Harness::in_dir(dir, says(vec!["user reply"]), owner);
+        h.connect();
+        h.settle_posts();
+        fire(&mut h);
+        assert_eq!(
+            prompts(&h).len(),
+            usize::from(key.starts_with("cli-aaaa")),
+            "{key}"
+        );
+        assert!(h.brain.awaiting_replies().is_empty());
+    }
+}

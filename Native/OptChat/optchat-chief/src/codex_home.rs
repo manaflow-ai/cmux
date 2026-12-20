@@ -218,7 +218,8 @@ enabled = false
 /// `codex_turn_config` of the user's config.toml in `user_home`, the
 /// Chief's installation id and a link to the user's sign-in (as a
 /// compactor slot's, `link_auth`).
-pub fn prepare_turn_codex_home(paths: &Paths, user_home: &Path) -> Result<(), String> {
+/// Returns the optional model in the profile this host actually installed.
+pub fn prepare_turn_codex_home(paths: &Paths, user_home: &Path) -> Result<Option<String>, String> {
     let user = match std::fs::read_to_string(user_home.join("config.toml")) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -244,6 +245,12 @@ pub fn prepare_turn_codex_home(paths: &Paths, user_home: &Path) -> Result<(), St
     if !servers.is_empty() {
         config.insert("mcp_servers".into(), servers.into());
     }
+    let model = config
+        .get("model")
+        .and_then(toml::Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "default")
+        .map(str::to_owned);
     let config =
         toml::to_string(&config).map_err(|e| format!("writing the codex turn's config: {e}"))?;
     let dir = &paths.turn_codex;
@@ -254,7 +261,8 @@ pub fn prepare_turn_codex_home(paths: &Paths, user_home: &Path) -> Result<(), St
         // One stable installation id for every turn (the prompt cache is per account).
         .and_then(|()| chief_installation_id(dir).map(|_| ()))
         .map_err(|e| format!("preparing {}: {e}", dir.display()))?;
-    link_auth(dir, user_home).map_err(|e| format!("preparing {}: {e}", dir.display()))
+    link_auth(dir, user_home).map_err(|e| format!("preparing {}: {e}", dir.display()))?;
+    Ok(model)
 }
 
 /// Creates every compactor slot's `CODEX_HOME` (0700) under

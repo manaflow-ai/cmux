@@ -1,11 +1,11 @@
 // pack-pages.mjs (CMUX-570, app size): pages outside --keep get their entry moved into __shared and
 // every script no kept page imports statically is stored raw-deflated; what Home's first paint loads stays as it was.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { moveEntry, PACKED_SUFFIX, packPages } from "../scripts/pages/pack-pages.mjs";
+import { moveEntry, PACKED_SUFFIX, packPages, packPagesAsync } from "../scripts/pages/pack-pages.mjs";
 
 const BIG = "x".repeat(4096);
 const CSS = `.banner { background-image: url("data:image/svg+xml,${BIG}"); }`;
@@ -128,5 +128,37 @@ describe("pack-pages", () => {
     expect(() => packPages({ outdir: out, metafile, keep: ["home", "nope"], pages: ["home"] })).toThrow(
       /kept page nope/,
     );
+  });
+
+  test("packPagesAsync matches packPages byte-for-byte across scripts, inline CSS, and documents", async () => {
+    const syncTree = tree();
+    const asyncTree = tree();
+    const syncResult = packPages({
+      outdir: syncTree.out,
+      metafile: syncTree.metafile,
+      keep: ["home"],
+      pages: ["home", "settings"],
+    });
+    const asyncResult = await packPagesAsync({
+      outdir: asyncTree.out,
+      metafile: asyncTree.metafile,
+      keep: ["home"],
+      pages: ["home", "settings"],
+      concurrency: 4,
+    });
+    expect(asyncResult).toEqual(syncResult);
+    const snapshot = (root: string) => {
+      const files: Record<string, Buffer> = {};
+      const walk = (dir: string) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) walk(full);
+          else files[path.relative(root, full)] = readFileSync(full);
+        }
+      };
+      walk(root);
+      return files;
+    };
+    expect(snapshot(asyncTree.out)).toEqual(snapshot(syncTree.out));
   });
 });

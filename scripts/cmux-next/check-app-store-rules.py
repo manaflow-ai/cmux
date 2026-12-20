@@ -273,7 +273,7 @@ def project_info(project_yml: Path) -> dict:
         import yaml  # noqa: PLC0415  (only the source mode needs it)
     except ImportError:
         return _project_info_without_yaml(project_yml.read_text(encoding="utf-8"))
-    data = yaml.safe_load(project_yml.read_text(encoding="utf-8")) or {}
+    data = yaml.load(project_yml.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     for target in (data.get("targets") or {}).values():
         if isinstance(target, dict) and target.get("type") == "application":
             return ((target.get("info") or {}).get("properties")) or {}

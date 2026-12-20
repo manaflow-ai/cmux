@@ -615,6 +615,22 @@ export class MockSettingsProvider {
         if (iphone) this.setHost({ ...this.host, iphone: { ...iphone, phase: "connecting" } });
         return {};
       },
+      "cmux.settings.phone_access.grant": (params) => {
+        const access = this.host.phone_access;
+        if (access)
+          this.setHost({
+            ...this.host,
+            phone_access: {
+              ...access,
+              rows: access.rows.map((r) =>
+                r.kind === params.kind
+                  ? { ...r, status: "granted", status_text: "Allowed", action: null, action_title: null }
+                  : r,
+              ),
+            },
+          });
+        return {};
+      },
       "cmux.settings.mobile.answer_pair": (params) => {
         const iphone = this.host.iphone;
         if (iphone)

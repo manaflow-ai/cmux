@@ -153,7 +153,7 @@ struct ChatRowView: View {
             }
         case .permission(let record, let offersChoices):
             let surface = context.surface
-            PermissionCard(record: record, agentName: store.summary.agentName,
+            PermissionCard(record: record, agentName: store.summary.agentName, macName: store.summary.macName,
                            showChoices: offersChoices ? { withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { surface.showPermissionChoices() } } : nil)
         case .question(let question):
             VStack(alignment: .leading, spacing: 10) {

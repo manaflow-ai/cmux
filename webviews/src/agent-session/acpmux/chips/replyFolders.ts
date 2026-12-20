@@ -53,14 +53,20 @@ const NAME = String.raw`[\w@+-][\w.@+-]*\.(?:png|jpe?g|gif|webp|svg|heic|mp4|mov
 const BARE_NAME = new RegExp(String.raw`(?<![\w/.:~@+-])${NAME}(?![\w/@+-]|\.\w|:\d)`, "gi");
 const WHOLE_NAME = new RegExp(String.raw`^${NAME}$`, "i");
 
+const MAY_HAVE_EXT = /\.[A-Za-z]/;
+
 /// Every bare file name in plain text, with where it is.
 export function bareFileNames(text: string): { start: number; end: number; name: string }[] {
-  if (!text.includes(".")) return [];
-  return [...text.matchAll(BARE_NAME)].map((match) => ({
-    start: match.index!,
-    end: match.index! + match[0].length,
-    name: match[0],
-  }));
+  if (!MAY_HAVE_EXT.test(text)) return [];
+  const out: { start: number; end: number; name: string }[] = [];
+  for (const match of text.matchAll(BARE_NAME)) {
+    out.push({
+      start: match.index!,
+      end: match.index! + match[0].length,
+      name: match[0],
+    });
+  }
+  return out;
 }
 
 /// Whether a code span's text is one bare file name.

@@ -16,6 +16,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+def _safe_load_yaml(stream):
+    import yaml  # noqa: PLC0415
+
+    return yaml.load(stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1618,9 +1623,8 @@ class GateWorkflowTests(unittest.TestCase):
     def test_notes_and_verify_evidence_alone_never_start_the_gate(self) -> None:
         # cmux#43251 changed only cmux-next-ios/SECURITY.md and verify/parity-mac.md under the
         # app and still walked the reviewer path on every device.
-        import yaml  # noqa: PLC0415
 
-        doc = yaml.safe_load((ROOT / ".github/workflows/ios-review-gate.yml").read_text())
+        doc = _safe_load_yaml((ROOT / ".github/workflows/ios-review-gate.yml").read_text())
         on = doc.get("on", doc.get(True))
         self.assertEqual(on["push"]["paths"], on["pull_request"]["paths"])
         for event in ("push", "pull_request"):
@@ -1639,9 +1643,8 @@ class GateWorkflowTests(unittest.TestCase):
     def test_a_refused_package_fetch_never_ends_a_device_leg(self) -> None:
         # Run 45746201444 lost both device legs to `swift-crypto.git: ... returned error: 403`
         # inside build-for-testing, though the kept DerivedData slot held every clone.
-        import yaml  # noqa: PLC0415
 
-        doc = yaml.safe_load((ROOT / ".github/workflows/ios-review-gate.yml").read_text())
+        doc = _safe_load_yaml((ROOT / ".github/workflows/ios-review-gate.yml").read_text())
         steps = doc["jobs"]["reviewer-path"]["steps"]
         names = [step.get("name") for step in steps]
         resolve = steps[names.index("Resolve packages")]["run"]
@@ -1656,12 +1659,11 @@ class GateWorkflowTests(unittest.TestCase):
     def test_notes_and_verify_evidence_alone_never_start_the_kit_tests(self) -> None:
         # cmux#43251 changed only cmux-next-ios/SECURITY.md and verify/parity-mac.md under the
         # app and still ran CmuxMobileKit's tests, then went red on kit tests it never touched.
-        import yaml  # noqa: PLC0415
 
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))
         import ci_steps  # noqa: PLC0415
 
-        doc = yaml.safe_load((ROOT / ".github/workflows/cmux-next-ios-kit.yml").read_text())
+        doc = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-ios-kit.yml").read_text())
         on = doc.get("on", doc.get(True))
         # A feat-cmux-next pull request and the post-merge batch (suite pr-pipeline-ios, `ci/run route` over the
         # window's paths) both run the kit's tests as the ios-kit table step; the workflow's push names only itself.
@@ -1956,8 +1958,7 @@ class InternalSubmissionTests(unittest.TestCase):
 
     @staticmethod
     def workflow(name: str) -> dict:
-        import yaml  # noqa: PLC0415
-        return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+        return _safe_load_yaml((ROOT / ".github/workflows" / name).read_text())
 
     @staticmethod
     def triggers(doc: dict) -> dict:

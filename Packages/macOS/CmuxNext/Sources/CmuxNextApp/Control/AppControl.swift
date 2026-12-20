@@ -82,7 +82,7 @@ final class AppControl {
 
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
         await settings.waitForLoad(atLeast: 1)
-        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }); DebugTimings.markLaunch("control.socket_bound")
+        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }, helpers: (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.helpers.admission(link: services.daemon.cloudAPILink, launch: launch) ?? .none); DebugTimings.markLaunch("control.socket_bound")
         self.service = service; DebugTimings.markLaunch("control.socket_bound")
         let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))),
                                           overBudget: watchdog.overBudget, sampling: recordsTaskBudgets,
@@ -156,8 +156,8 @@ final class AppControl {
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
         service.router.register(perfProbes.methods())
         keyDriver.focusComposer = { [weak services] in services?.windows.active?.focusedPane?.shownChat.map { $0.focusComposer(); return true } ?? false }
-        // A browser tab's and its popups' pending prompts in Release too (BrowserPromptsControl), for login-flow checks on a NIGHTLY.
-        service.router.register(BrowserPromptsControl.methods(services)); DebugTimings.markLaunch("control.release_methods")
+        // A browser tab's and its popups' pending prompts (BrowserPromptsControl) and `window.record` (WindowRecordControl) in Release too.
+        service.router.register(BrowserPromptsControl.methods(services) + [WindowRecordControl { [weak services] in services?.windows.controllers.compactMap(\.window) ?? [] }.method()]); DebugTimings.markLaunch("control.release_methods")
         // Diagnostics for tagged DEV builds; a release build registers none (ControlRouter drops them: Configuration.allowsDebugMethods).
         #if DEBUG || CMUX_BENCH_HOOKS
         // The newest action runs and the over-budget counters (zero-latency.md, the budget contract).

@@ -16,6 +16,36 @@
         "ja": {"stringUnit": {"state": "translated", "value": "完了"}}
       }
     },
+    "mobile.workspaceRow.swipe.read": {
+      "comment": "A Workspaces row's swipe action that marks the workspace read, as Mail's.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Read"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gelesen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Lu"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مقروء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Leído"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已讀"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已读"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "읽음"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "開封"}}
+      }
+    },
+    "mobile.workspaceRow.swipe.unread": {
+      "comment": "A Workspaces row's swipe action that marks the workspace unread, as Mail's.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Unread"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ungelesen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Non lu"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "غير مقروء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No leído"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "未讀"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未读"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "읽지 않음"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "未開封"}}
+      }
+    },
     "mobile.workspaces.idle": {
       "comment": "VoiceOver status of a workspace with no activity.",
       "extractionState": "manual",
@@ -1045,126 +1075,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "セッションの有効期限が切れました。%@でタブを開くには、もう一度サインインしてください。"
-          }
-        }
-      }
-    },
-    "mobile.workspaceGridMenu.newTab": {
-      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New Tab"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Neuer Tab"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nouvel onglet"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "علامة تبويب جديدة"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nueva pestaña"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新增標籤頁"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新建标签页"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "새로운 탭"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新規タブ"
-          }
-        }
-      }
-    },
-    "mobile.workspaceGridMenu.new": {
-      "comment": "A row of the tab grid's More (ellipsis) menu: the submenu of the kinds of new tab, as the grid's (+) offers them.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Neu"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nouveau"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "جديد"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nuevo"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新增"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新建"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "새로 만들기"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新規"
           }
         }
       }

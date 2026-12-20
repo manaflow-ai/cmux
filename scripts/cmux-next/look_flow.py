@@ -166,13 +166,46 @@ def matched(flow: dict, changed: list[str]) -> list[str]:
     return [path for path in changed if any(g.fullmatch(path) for g in globs)]
 
 
+def glob_specificity(pattern: str) -> tuple[int, int]:
+    """Specificity of a flow path glob: exact path (3) > single-folder glob (2) > recursive glob (1),
+    then count of literal path segments so deeper prefixes beat shallower catch-alls."""
+    if "**" in pattern:
+        tier = 1
+    elif "*" in pattern or "?" in pattern:
+        tier = 2
+    else:
+        tier = 3
+    literal_segments = sum(1 for seg in pattern.split("/") if seg and "*" not in seg and "?" not in seg)
+    return (tier, literal_segments)
+
+
+def match_score(flow: dict, changed: list[str]) -> tuple[int, int, int]:
+    """Ranking score for FLOW on CHANGED: (matched_count, specificity_tier_sum, literal_depth_sum)."""
+    compiled = [(glob_re(p), glob_specificity(p)) for p in flow["paths"]]
+    count, tiers, depths = 0, 0, 0
+    for path in changed:
+        best_spec = None
+        for regex, spec in compiled:
+            if regex.fullmatch(path) and (best_spec is None or spec > best_spec):
+                best_spec = spec
+        if best_spec is not None:
+            count += 1
+            tiers += best_spec[0]
+            depths += best_spec[1]
+    return (count, tiers, depths)
+
+
 def select(flows: list[dict], changed: list[str]) -> tuple[dict | None, list[str]]:
-    """(the flow the change picks, its matching paths), or (None, []): the flow with the most matching paths."""
-    best, best_paths = None, []
+    """(the flow the change picks, its matching paths), or (None, []): the flow with the most matching paths,
+    breaking ties by glob specificity (exact path > `*` > `**`, then deeper prefix), then first name."""
+    best, best_paths, best_score = None, [], (0, 0, 0)
     for flow in flows:
         paths = matched(flow, changed)
-        if len(paths) > len(best_paths):
-            best, best_paths = flow, paths
+        if not paths:
+            continue
+        score = match_score(flow, changed)
+        if score > best_score:
+            best, best_paths, best_score = flow, paths, score
     return best, best_paths
 
 

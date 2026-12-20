@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, readdirSync } from "node:fs";
 import os from "node:os";
