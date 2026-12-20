@@ -67,6 +67,8 @@ impl AgentTasks {
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PromptScope {
     pub root: Option<u64>,
+    #[serde(default)]
+    original: Option<String>,
     turn: Option<String>,
     #[serde(default)]
     pub prompt: Option<String>,
@@ -74,6 +76,20 @@ pub(crate) struct PromptScope {
     #[serde(default)]
     pub carrying_to: Option<String>,
     pub closed: bool,
+}
+
+/// A physical Claude carry can be another client's prompt. Bind Chief's
+/// own corrections to the original optchat ID and stamped turn key.
+pub(crate) fn carried_by(original: &str, target: &str) -> bool {
+    let Some((stamp, id)) = target
+        .strip_prefix("optchat-steer:turn:")
+        .and_then(|tail| tail.strip_prefix(original))
+        .and_then(|tail| tail.strip_prefix(':'))
+        .and_then(|tail| tail.split_once(':'))
+    else {
+        return false;
+    };
+    !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()) && id.parse::<u64>().is_ok()
 }
 
 impl PromptScope {
@@ -88,9 +104,17 @@ impl PromptScope {
                     .get("carried")
                     .and_then(|c| c.get("fromTurnId"))
                     .and_then(Value::as_str);
-                let carried = from.is_some() && self.turn.as_deref() == from;
+                let id = event.msg.get("promptId").and_then(Value::as_str);
+                let carried = from.is_some()
+                    && self.turn.as_deref() == from
+                    && self
+                        .original
+                        .as_deref()
+                        .zip(id)
+                        .is_some_and(|(original, prompt)| carried_by(original, prompt));
                 if !carried {
                     self.root = Some(event.seq);
+                    self.original = id.map(str::to_owned);
                 }
                 self.prompt = event
                     .msg

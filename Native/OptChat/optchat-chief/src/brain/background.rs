@@ -80,6 +80,8 @@ pub struct Reports {
     /// The winning cause may be a notification without a known binding.
     #[serde(default)]
     unbound_notification: bool,
+    #[serde(default)]
+    only_unbound_interim: bool,
     /// Every failed Claude task has the same, highest priority.
     /// The most recent failure wins, even across reader checkpoints.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -244,14 +246,19 @@ impl Reports {
             || summary.contains("waiting on its own background work")
             || summary.contains("may be interim")
         {
-            // Always below a final result in acpmux's cause selection,
-            // including when we missed the task_started notification.
+            // Lower priority than a known result, but still foreign
+            // evidence if this is the only notification in the group.
+            if tool.is_none() && !self.unbound_notification {
+                self.unbound_notification = true;
+                self.only_unbound_interim = true;
+            }
             return;
         }
         if let Some(tool) = tool {
             self.notified.insert(tool.to_owned());
         } else {
             self.unbound_notification = true;
+            self.only_unbound_interim = false;
         }
     }
 
@@ -264,8 +271,13 @@ impl Reports {
         notified: &BTreeSet<String>,
     ) -> ReportSource {
         let failure = self.last_failure.take();
-        let mixed = std::mem::take(&mut self.unbound_notification);
         let cause = start.get("cause").unwrap_or(&Value::Null);
+        let interim = std::mem::take(&mut self.only_unbound_interim);
+        let mixed = std::mem::take(&mut self.unbound_notification)
+            && !(interim
+                && cause["weight"] == "result"
+                && cause["status"] == "completed"
+                && notified.len() == 1);
         let task = start.get("trigger").and_then(Value::as_str) == Some("task_notification");
         if let Some(tool) = cause["origin"].as_str().filter(|id| !id.is_empty()) {
             ReportSource::Tool(tool.to_owned())
@@ -778,6 +790,20 @@ impl Brain {
             (self.log)(&format!("reading the turn session's background turn: {e}"));
             return;
         }
+        // A different caller used the kept session. The next foreground
+        // request, its card and its result all belong to that caller.
+        if let Some(index) = events
+            .iter()
+            .position(|e| e.valid && e.seq > after && e.dir == "mux" && e.kind == "turn_started")
+        {
+            self.finish_background(session, after, conversation, &events[..index], true);
+            self.kept = None;
+            self.state.kept_session = None;
+            self.state.kept_turn = None;
+            self.background_live.remove(session);
+            self.save();
+            return;
+        }
         self.finish_background(session, after, conversation, &events, true);
     }
 
@@ -1000,6 +1026,7 @@ impl Brain {
                     // notification without a background turn of its own.
                     ("mux", "turn_end") if started.is_none() => {
                         r.unbound_notification = false;
+                        r.only_unbound_interim = false;
                         r.last_failure = None;
                         for tool in std::mem::take(&mut r.notified) {
                             r.reported |= r.pending.remove(&tool);

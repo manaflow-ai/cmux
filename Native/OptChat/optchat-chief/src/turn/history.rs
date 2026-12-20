@@ -208,7 +208,13 @@ fn scan_work(
         for event in page {
             if fold.scope.observe(event) {
                 let scope = std::mem::take(&mut fold.scope);
-                fold.next_history_turn(event.seq.saturating_sub(1));
+                if foreground_only {
+                    // The previous prompt can still have an unanswered
+                    // request, but this reader may only decline its own.
+                    *fold = TurnFold::after(event.seq.saturating_sub(1));
+                } else {
+                    fold.next_history_turn(event.seq.saturating_sub(1));
+                }
                 fold.scope = scope;
                 fold.probed_prompt = event
                     .msg
@@ -285,15 +291,7 @@ impl Replay<'_> {
                 fold.scope.prompt.as_deref()
             }
         })?;
-        let (stamp, id) = target
-            .strip_prefix("optchat-steer:turn:")?
-            .strip_prefix(self.prompt?)?
-            .strip_prefix(':')?
-            .split_once(':')?;
-        (!stamp.is_empty()
-            && stamp.bytes().all(|b| b.is_ascii_digit())
-            && id.parse::<u64>().is_ok())
-        .then_some(target)
+        crate::fold::admitted::carried_by(self.prompt?, target).then_some(target)
     }
 
     fn owns(&self, check: &TurnFold) -> bool {

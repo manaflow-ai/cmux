@@ -11,7 +11,7 @@ use cmux_chief::acp::AcpmuxEvent;
 use optchat_core::Kind;
 use serde_json::Value;
 
-mod admitted;
+pub(crate) mod admitted;
 mod pi;
 pub(crate) use admitted::{AgentTasks, PromptScope};
 mod terminal;

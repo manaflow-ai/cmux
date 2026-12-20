@@ -227,8 +227,11 @@ impl Brain {
                         self.check_moved(&session_id, r.after);
                         return;
                     }
-                    // Already owned. No info round trip is needed, and a
-                    // transient lookup failure must not swallow this notice.
+                    if let Some(k) = self.kept.as_ref().filter(|k| k.kept.session == session_id)
+                        && !self.owns_parked_ask(&session_id, seq, Some(k.kept.after))
+                    {
+                        return;
+                    }
                     self.refuse_missed_asks(&session_id, vec![(permission_id, seq, request)]);
                     return;
                 }
@@ -277,7 +280,9 @@ impl Brain {
                         "a child agent has no approval button in the app",
                     );
                 } else if self.is_own_turn_session(&session) {
-                    if !self.new_turn_ask(&session_id, &permission_id, seq) {
+                    if !self.owns_parked_ask(&session_id, seq, None)
+                        || !self.new_turn_ask(&session_id, &permission_id, seq)
+                    {
                         return;
                     }
                     // A turn session of this Chief that is not the running
@@ -384,6 +389,45 @@ impl Brain {
                 String::new()
             }
         ));
+    }
+
+    /// The session's role outlives its lease. A kept session can lose
+    /// the floor between the last read and this card. A detached session
+    /// can also retain the tag after we correctly yielded to a new prompt.
+    /// Look only at a bounded tail. Without a known boundary, leave the
+    /// decision to the current caller. This path can only refuse.
+    fn owns_parked_ask(&self, session: &str, seq: u64, kept: Option<u64>) -> bool {
+        let after = seq.saturating_sub(128);
+        let mut boundary = after == 0 || kept.is_some_and(|cursor| cursor >= after);
+        let read = self.agents.visit_event_pages(
+            session,
+            after,
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(1)),
+            &|| true,
+            &mut |page| {
+                for event in page
+                    .iter()
+                    .filter(|e| e.valid && e.dir == "mux" && e.kind == "turn_started")
+                {
+                    if seq > 0 && event.seq >= seq {
+                        continue;
+                    }
+                    if let Some(cursor) = kept {
+                        if event.seq > cursor {
+                            boundary = false;
+                        }
+                    } else {
+                        boundary = event
+                            .msg
+                            .get("promptId")
+                            .and_then(Value::as_str)
+                            .and_then(|id| id.strip_prefix("optchat:"))
+                            .is_some_and(|id| id.parse::<u64>().is_ok());
+                    }
+                }
+            },
+        );
+        read.is_ok() && boundary
     }
 
     /// A turn session of this Chief (`cmux.chief=<id>`, role `turn`).

@@ -1288,10 +1288,14 @@ fn a_gap_process_preserves_the_admitted_prefix_through_a_carry() {
 fn recovered_prefix(carry: bool) {
     let h = admitted_prompt();
     if carry {
+        let correction = format!(
+            "optchat-steer:{}:7",
+            h.brain.state().turn.as_ref().unwrap().key
+        );
         h.agents.append_events("s1",vec![
             serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}}),
-            serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"new","stopReason":"end_turn","status":"completed","carriedTo":{"turnId":"next","promptId":"queued","promptIds":["queued"]}}}),
-            serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"queued","turnId":"next","carried":{"fromTurnId":"new","promptIds":["queued"]}}})
+            serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"new","stopReason":"end_turn","status":"completed","carriedTo":{"turnId":"next","promptId":correction,"promptIds":[correction]}}}),
+            serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":correction,"turnId":"next","carried":{"fromTurnId":"new","promptIds":[correction]}}})
         ]);
     }
     h.agents.append_events("s1",vec![
@@ -1820,10 +1824,14 @@ fn a_gap_process_a_carry_after_receipt_inherits_the_current_tool() {
     fresh["msg"]["process"]["toolCallId"] = serde_json::json!("fresh");
     fresh["msg"]["process"]["taskId"] = serde_json::json!("b2");
     fresh["msg"]["process"]["id"] = serde_json::json!("s1/b2");
+    let correction = format!(
+        "optchat-steer:{}:7",
+        h.brain.state().turn.as_ref().unwrap().key
+    );
     h.agents.append_events("s1",vec![
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}}),
-        serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"new","status":"completed","carriedTo":{"turnId":"next","promptId":"queued","promptIds":["queued"]}}}),
-        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"queued","turnId":"next","carried":{"fromTurnId":"new","promptIds":["queued"]}}}),
+        serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"new","status":"completed","carriedTo":{"turnId":"next","promptId":correction,"promptIds":[correction]}}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":correction,"turnId":"next","carried":{"fromTurnId":"new","promptIds":[correction]}}}),
         fresh,
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"next","stopReason":"end_turn"}})
     ]);
@@ -2377,4 +2385,210 @@ fn a_gap_process_owner_stop_after_restart_follows_only_our_active_carry() {
                 .any(|s| s == "s1")
         );
     }
+}
+
+#[test]
+fn a_gap_process_an_unbound_interim_has_no_question_of_its_own() {
+    let h = later_task_only();
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"in","kind":"claude.system.task_notification","msg":{"task_id":"unbound","status":"completed","interim":true}}),
+        serde_json::json!({"dir":"in","kind":"claude.system.init","msg":{}})
+    ]);
+    let last = h.agents.inner.lock().unwrap().events["s1"]
+        .last()
+        .unwrap()
+        .seq;
+    let mut h = restart_at(h, false);
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let r = serde_json::to_value(&h.brain.state().moved_reports["s1"]).unwrap();
+        if r["after"] == last {
+            assert_eq!(r["unbound_notification"], true, "{r}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{r}");
+        tick(&mut h);
+    }
+    h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"unknown","status":"interim","weight":"silent"}}})]);
+    h.brain.step(Input::from(
+        optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            session_id: "s1".into(),
+            seq: last + 1,
+            state: "started".into(),
+            origin: None,
+        },
+    ));
+    let line = question(&h, "two");
+    let caller = spawner(&h).for_turn_session("s1").unwrap();
+    let sent = run(&mut h, move || caller.reply(line, "Unrelated failure."));
+    assert!(
+        sent.is_err(),
+        "unbound task used a contiguous start: {sent:?}"
+    );
+    observed_bracket(&mut h, "s1", "ended", "Unrelated failure.");
+    h.settle_posts();
+    assert_eq!(posted(&h, "Unrelated failure."), 0);
+}
+
+#[test]
+fn a_gap_process_late_permission_after_replacement_is_not_ours() {
+    let mut h = queued_reuse();
+    let id = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":id,"turnId":"new"}})
+    ]);
+    let deadline = std::time::Instant::now() + WAIT;
+    while !h.brain.state().earlier_work.contains_key("s1") {
+        assert!(std::time::Instant::now() < deadline, "no admission");
+        tick(&mut h);
+    }
+    third_prompt(&h);
+    h.agents.hold(false);
+    h.settle_posts();
+    assert!(!h.brain.state().moved_reports.contains_key("s1"));
+    live_card(&mut h, "foreign-late");
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    assert!(h.agents.inner.lock().unwrap().responses.is_empty());
+}
+
+#[test]
+fn a_gap_process_a_foreign_carry_cannot_borrow_the_foregrounds_permissions() {
+    let mut h = admitted_prompt();
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"new","status":"completed","carriedTo":{"turnId":"next","promptId":"p-other","promptIds":["p-other"]}}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"p-other","turnId":"next","carried":{"fromTurnId":"new","promptIds":["p-other"]}}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Unrelated foreign carry."}}))
+    ]);
+    live_memory(&mut h, "foreign");
+    let deadline = std::time::Instant::now() + Duration::from_millis(800);
+    while h.brain.state().turn.is_some()
+        && h.agents.inner.lock().unwrap().responses.is_empty()
+        && std::time::Instant::now() < deadline
+    {
+        tick(&mut h);
+        if h.log()
+            .iter()
+            .any(|(_, s)| s.contains("Unrelated foreign carry."))
+        {
+            break;
+        }
+    }
+    h.agents.hold(false);
+    for _ in 0..8 {
+        tick(&mut h);
+    }
+    let responses = h.agents.inner.lock().unwrap().responses.clone();
+    assert!(responses.is_empty(), "{responses:?}");
+    assert!(
+        !h.log()
+            .iter()
+            .any(|(_, s)| s.contains("Unrelated foreign carry."))
+    );
+}
+
+#[test]
+fn a_gap_process_reconnect_refuses_only_the_admitted_prompts_card() {
+    let mut h = queued_reuse();
+    let id = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    let ask = serde_json::json!({"options":[{"kind":"reject_once","optionId":"decline"}]});
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"old","request":ask}}),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":id,"turnId":"new"}}),
+        serde_json::json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"ours","request":ask}})
+    ]);
+    let deadline = std::time::Instant::now() + WAIT;
+    while !h.brain.state().earlier_work.contains_key("s1") {
+        assert!(std::time::Instant::now() < deadline, "no admission");
+        tick(&mut h);
+    }
+    let mut h = reopen(h, false);
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert("s1".into(), "waiting".into());
+    h.connect();
+    let (reply, _) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    while h.agents.inner.lock().unwrap().responses.is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "own request not declined"
+        );
+        tick(&mut h);
+    }
+    assert_eq!(
+        h.agents.inner.lock().unwrap().responses,
+        vec![("s1".into(), "ours".into(), Some("decline".into()))]
+    );
+}
+
+#[test]
+fn a_gap_process_an_admitted_timeout_issues_an_exact_stop() {
+    let mut h = queued_with_limit(Some(Duration::from_millis(750)));
+    h.agents.inner.lock().unwrap().conditional_busy = true;
+    let id = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":id,"turnId":"new"}})
+    ]);
+    let deadline = std::time::Instant::now() + WAIT;
+    while h.brain.state().turn.is_some()
+        && h.agents.inner.lock().unwrap().exact_stops.is_empty()
+        && std::time::Instant::now() < deadline
+    {
+        tick(&mut h);
+    }
+    h.agents.hold(false);
+    let inner = h.agents.inner.lock().unwrap();
+    assert!(
+        inner.exact_stops.contains(&("s1".to_string(), id))
+            || h.brain
+                .state()
+                .orphans
+                .iter()
+                .any(|o| o.session == "s1" && o.owner_stopped),
+        "no stop or saved stop: {:?}",
+        inner.exact_stops
+    );
+}
+
+#[test]
+fn a_gap_process_replay_of_a_foreign_carry_omits_its_transcript() {
+    let h = admitted_prompt();
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"turnId":"new","stopReason":"end_turn","status":"completed","carriedTo":{"turnId":"next","promptId":"queued","promptIds":["queued"]}}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"queued","turnId":"next","carried":{"fromTurnId":"new","promptIds":["queued"]}}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"An unrelated continuation."}})),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"next","stopReason":"end_turn"}})
+    ]);
+    let mut h = restart_at(h, true);
+    h.settle_posts();
+    assert!(
+        !h.log()
+            .iter()
+            .any(|(_, s)| s.contains("An unrelated continuation."))
+    );
+}
+
+#[test]
+fn a_gap_process_an_idle_kept_session_cannot_refuse_a_later_prompts_card() {
+    let mut h = harness(default_script());
+    h.connect();
+    h.say("user_local", "one");
+    h.settle_posts();
+    assert_eq!(h.brain.state().kept_session.as_deref(), Some("s1"));
+    third_prompt(&h);
+    live_card(&mut h, "foreign-kept");
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    assert!(h.agents.inner.lock().unwrap().responses.is_empty());
 }

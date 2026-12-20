@@ -1273,6 +1273,10 @@ pub fn run_with_drafts(
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
                                 target.cloned();
+                            if target.is_none() {
+                                replaced.set(true);
+                                break;
+                            }
                         }
                         if fold.outside_foreground(&event) {
                             fold.skip_foreign_ask(event.seq);
@@ -1719,7 +1723,19 @@ pub fn run_with_drafts(
                     let removed = pending
                         && matches!(agents.remove_queued(&session, &start.prompt_id), Ok(true));
                     let fetched = fetch_before(&mut fold, Instant::now() + LIVE_READ);
-                    if pending && !removed && fold.ended().is_none() {
+                    let expired = reused.is_some()
+                        && !removed
+                        && !replaced.get()
+                        && (fold.ended().is_none() || fold.expects_carry());
+                    if expired && awaiting.borrow().is_none() {
+                        // An idle-only close cannot interrupt a hung prompt.
+                        // Leave a durable exact Stop until the journal confirms
+                        // it, even when the cancel RPC itself succeeded.
+                        if let Err(error) = hard_cancel() {
+                            log(&format!("stopping the expired prompt: {error}"));
+                        }
+                    }
+                    if expired || (pending && !removed && fold.ended().is_none()) {
                         orphan = Some(Orphan {
                             session: session.clone(),
                             after: durable.get(),
