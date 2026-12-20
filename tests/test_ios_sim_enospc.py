@@ -11,10 +11,12 @@ test here that fails without its fix.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -29,6 +31,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ios_sim_enospc  # noqa: E402
 
+
+def _usable_cpus() -> int:
+    ci_dir = str(ROOT / "scripts" / "ci")
+    if ci_dir not in sys.path:
+        sys.path.insert(0, ci_dir)
+    try:
+        import ci_process_tree  # by name: one module object per file (tests/test_script_module_loads.py)
+        return ci_process_tree.usable_cpus()
+    except (ImportError, AttributeError):
+        return os.cpu_count() or 4
+
 # tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
 _process_gone_spec = importlib.util.spec_from_file_location("process_gone", Path(__file__).resolve().parent / "process_gone.py")
 process_gone = importlib.util.module_from_spec(_process_gone_spec)
@@ -36,6 +49,12 @@ _process_gone_spec.loader.exec_module(process_gone)
 
 TOOL = ROOT / "scripts" / "ci" / "ios_sim_enospc.py"
 SIM = ROOT / "scripts" / "ci" / "cmux-next-ios-sim.sh"
+_ASK_RE = re.compile(r"\n(  if \[\[ -n \"\$\{enospc_watch:-\}\" \]\]; then\n.*?\n  fi\n  local enospc_low=.*?\n)", re.S)
+_VERDICT_RE = re.compile(
+    r"\n(  if \[\[ \"\$result\" -ne 0 && \"\$enospc_said\" == 28 \]\]; then\n.*?\n  fi\n"
+    r"  if \[\[ -n \"\$enospc_line\" \]\]; then\n.*?\n  fi\n)",
+    re.S,
+)
 # That mini's install failure, as xcodebuild logged it (2026-12-04, ios-live slot 3, ui-test.log).
 CMUX10S = ("IDELaunchReport: Launching CmuxMobileApp Finished with error: App installation failed: Unable to Install "
            "“cmux”\nFailure Reason: This app can’t be installed because there isn’t enough storage. "
@@ -131,9 +150,124 @@ class Scan(unittest.TestCase):
 class Watch(unittest.TestCase):
     """The real watch, on a step that loops for ever (a child that sleeps, and the script's TERM trap)."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        base_dir = Path(tempfile.mkdtemp(prefix="enospc-watch-"))
+        cls.addClassCleanup(shutil.rmtree, base_dir, True)
+        site_dir = base_dir / "site"
+        site_dir.mkdir()
+        (site_dir / "sitecustomize.py").write_text(SITE)
+        base_env = dict(os.environ, PYTHONPATH=str(site_dir), PYTHONDONTWRITEBYTECODE="1")
+
+        def run_case(name: str):
+            case_dir = base_dir / name
+            case_dir.mkdir()
+            work = case_dir / "work"
+            work.mkdir()
+            free_path = case_dir / "free"
+            free_path.write_text(str(50 << 30))
+
+            if name == "ends_with_step":
+                sleeper = subprocess.Popen(["sleep", "0.5"], stdin=subprocess.DEVNULL)
+                threading.Thread(target=sleeper.wait, daemon=True).start()
+                r = subprocess.run(
+                    [sys.executable, "-I", str(TOOL), "watch", "--dir", str(work), "--pid", str(sleeper.pid),
+                     "--interval", "0.2"],
+                    capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                )
+                return name, (r.returncode, r.stderr)
+
+            release_file = case_dir / "release"
+            step = subprocess.Popen(
+                ["bash", "-c", "trap 'echo cleanup; while [ ! -f \"$0/release\" ]; do sleep 0.05; done; exit 143' TERM; "
+                 "sleep 300 & echo $! >\"$0/kid\"; "
+                 "while :; do sleep 0.1; done", str(case_dir)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            )
+            kid_pid: int | None = None
+            watch: subprocess.Popen | None = None
+            try:
+                for _ in range(50):
+                    kid = case_dir / "kid"
+                    if kid.exists() and kid.read_text().strip():
+                        break
+                    time.sleep(0.1)
+                kid_pid = int((case_dir / "kid").read_text())
+                env = dict(base_env, FAKE_FREE_FILE=str(free_path))
+                watch = subprocess.Popen(
+                    [sys.executable, str(TOOL), "watch", "--dir", str(work), "--pid", str(step.pid),
+                     "--interval", "0.2", "--grace", "2"],
+                    stderr=subprocess.PIPE, text=True, env=env, stdin=subprocess.DEVNULL,
+                )
+                if name == "line_nearly_full":
+                    (work / "ui-test.log").write_text(CMUX10S)
+                    time.sleep(1)
+                    still_running = step.poll() is None
+                    free_path.write_text(str(300 << 20))
+                    readable, _, _ = select.select([step.stdout], [], [], 20)
+                    line = step.stdout.readline() if readable else ""
+                    kid_gone = process_gone.died(kid_pid, within=5)
+                    watch_alive = watch.poll() is None
+                    watch.send_signal(signal.SIGTERM)
+                    _, err = watch.communicate(timeout=30)
+                    release_file.touch()
+                    step_rc = step.wait(timeout=20)
+                    result = (still_running, bool(readable), line, kid_gone, watch_alive, watch.returncode, err, step_rc)
+                elif name == "full_no_line":
+                    free_path.write_text(str(10 << 20))
+                    readable, _, _ = select.select([step.stdout], [], [], 20)
+                    line = step.stdout.readline() if readable else ""
+                    kid_gone = process_gone.died(kid_pid, within=5)
+                    free_path.write_text(str(50 << 30))
+                    watch_alive = watch.poll() is None
+                    watch.send_signal(signal.SIGTERM)
+                    _, err = watch.communicate(timeout=30)
+                    release_file.touch()
+                    step_rc = step.wait(timeout=20)
+                    result = (bool(readable), line, kid_gone, watch_alive, watch.returncode, err, step_rc)
+                elif name == "ask_clean":
+                    time.sleep(0.6)
+                    watch_alive = watch.poll() is None
+                    watch.send_signal(signal.SIGTERM)
+                    _, err = watch.communicate(timeout=30)
+                    step.kill()
+                    result = (watch_alive, watch.returncode, err)
+                elif name == "ask_low":
+                    free_path.write_text(str(500 << 20))
+                    time.sleep(1)
+                    still_running = step.poll() is None
+                    free_path.write_text(str(50 << 30))
+                    watch_alive = watch.poll() is None
+                    watch.send_signal(signal.SIGTERM)
+                    _, err = watch.communicate(timeout=30)
+                    step.kill()
+                    result = (still_running, watch_alive, watch.returncode, err)
+                else:
+                    raise AssertionError(f"unknown watch case {name}")
+                step.wait(timeout=20)
+                return name, result
+            finally:
+                if watch is not None and watch.poll() is None:
+                    watch.kill()
+                    watch.wait(timeout=5)
+                if step.poll() is None:
+                    step.kill()
+                try:
+                    step.stdout.close()
+                except Exception:
+                    pass
+                step.wait(timeout=5)
+                if kid_pid is not None:
+                    cls.kill_quietly(kid_pid)
+
+        order = ("line_nearly_full", "ask_low", "full_no_line", "ask_clean", "ends_with_step")
+        workers = min(4, max(2, _usable_cpus()))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            cls._cases = dict(pool.map(run_case, order))
+
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.tmp)]))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         (self.tmp / "site").mkdir()
         (self.tmp / "site" / "sitecustomize.py").write_text(SITE)
         self.free = self.tmp / "free"
@@ -192,45 +326,36 @@ class Watch(unittest.TestCase):
         self.assert_gone(kid)
 
     def test_a_line_on_a_nearly_full_volume_stops_the_step_and_the_verdict_waits_for_cleanup(self) -> None:
-        step, kid, watch = self.start()
-        (self.work / "ui-test.log").write_text(CMUX10S)
-        time.sleep(1)
-        self.assertIsNone(step.poll(), "a full-disk line on a volume with room: the step runs on")
-        self.free.write_text(str(300 << 20))
-        self.wait_for_cleanup(step, kid)
-        rc, err = self.ask(watch)
-        step.stdin.close()
-        self.assertEqual(step.wait(timeout=20), 143)
+        still_running, readable, line, kid_gone, watch_alive, rc, err, step_rc = self._cases["line_nearly_full"]
+        self.assertTrue(still_running, "a full-disk line on a volume with room: the step runs on")
+        self.assertTrue(readable, "the step did not enter its TERM trap")
+        self.assertEqual(line, "cleanup\n")
+        self.assertTrue(kid_gone, "the step's child kept running")
+        self.assertTrue(watch_alive, "the watch exited before cleanup asked")
+        self.assertEqual(step_rc, 143)
         self.assertEqual(rc, ios_sim_enospc.FULL, err)
         self.assertIn("stopped the step. No space left on device", err)
 
     def test_a_full_volume_with_no_line_is_full_after_cleanup_frees_it(self) -> None:
         # The MUST of the review: the watch stopped the step on free space alone, cleanup removed the simulator set
         # (the space came back), and the verdict was lost. The watch keeps it for the cleanup's ask.
-        step, kid, watch = self.start()
-        self.free.write_text(str(10 << 20))
-        self.wait_for_cleanup(step, kid)
-        self.free.write_text(str(50 << 30))  # cleanup freed the space
-        rc, err = self.ask(watch)
-        step.stdin.close()
-        self.assertEqual(step.wait(timeout=20), 143)
+        readable, line, kid_gone, watch_alive, rc, err, step_rc = self._cases["full_no_line"]
+        self.assertTrue(readable, "the step did not enter its TERM trap")
+        self.assertEqual(line, "cleanup\n")
+        self.assertTrue(kid_gone, "the step's child kept running")
+        self.assertTrue(watch_alive, "the watch exited before cleanup asked")
+        self.assertEqual(step_rc, 143)
         self.assertEqual(rc, ios_sim_enospc.FULL, err)
         self.assertIn("MiB free on the volume", err)
 
     def test_an_ask_with_no_full_disk_says_whether_a_volume_was_low(self) -> None:
-        step, _, watch = self.start()
-        time.sleep(0.6)
-        rc, _ = self.ask(watch)
+        watch_alive, rc, _ = self._cases["ask_clean"]
+        self.assertTrue(watch_alive, "the watch exited before cleanup asked")
         self.assertEqual(rc, 0)
-        step.kill()
-        step, _, watch = self.start()
-        self.free.write_text(str(500 << 20))  # nearly full, never under 64 MiB, no line: not stopped
-        time.sleep(1)
-        self.assertIsNone(step.poll())
-        self.free.write_text(str(50 << 30))
-        rc, _ = self.ask(watch)
+        still_running, watch_alive, rc, _ = self._cases["ask_low"]
+        self.assertTrue(still_running)
+        self.assertTrue(watch_alive, "the watch exited before cleanup asked")
         self.assertEqual(rc, ios_sim_enospc.LOW)
-        step.kill()
 
     def test_the_watch_says_it_after_the_stop(self) -> None:
         # Its line can go to a log on the full disk: a failed write must not keep it from stopping the step.
@@ -241,15 +366,64 @@ class Watch(unittest.TestCase):
             ios_sim_enospc.say("x")  # dropped, no raise
 
     def test_watch_ends_with_its_step(self) -> None:
-        step = subprocess.Popen(["sleep", "0.5"])
-        threading.Thread(target=step.wait, daemon=True).start()  # reaped, as the step's parent does
-        r = subprocess.run([sys.executable, "-I", str(TOOL), "watch", "--dir", str(self.work), "--pid", str(step.pid),
-                            "--interval", "0.2"], capture_output=True, text=True, timeout=30)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        rc, stderr = self._cases["ends_with_step"]
+        self.assertEqual(rc, 0, stderr)
 
 
 class Wiring(unittest.TestCase):
     """cleanup's watch ask and full-disk block, run as the script runs them."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        base_dir = Path(tempfile.mkdtemp(prefix="enospc-wiring-"))
+        cls.addClassCleanup(shutil.rmtree, base_dir, True)
+        site_dir = base_dir / "site"
+        site_dir.mkdir()
+        (site_dir / "sitecustomize.py").write_text(SITE)
+        src = SIM.read_text()
+        ask_m = _ASK_RE.search(src)
+        verdict_m = _VERDICT_RE.search(src)
+        cls._blocks_cache = (ask_m.group(1), verdict_m.group(1)) if (ask_m and verdict_m) else None
+        cls._wiring_cases: dict[str, tuple[int, str]] = {}
+        if cls._blocks_cache is not None:
+            ask, verdict = cls._blocks_cache
+            specs = (
+                ("watch_stop", 143, "", "", 28, 50 << 30),
+                ("failed_low", 1, "xcodebuild: error: No space left on device\n", "", 27, 50 << 30),
+                ("install_err", 65, "", CMUX10S, None, 100 << 20),
+                ("other_red", 1, "Test Case failed\n", "", 0, 50 << 30),
+                ("other_quoted", 1, "warning: \"No space left on device (os error 28)\"\n", "", 0, 50 << 30),
+                ("other_green", 0, "No space left on device\n", "", 28, 50 << 30),
+                ("other_no_watch", 1, "Test Case failed\n", "", None, 50 << 30),
+            )
+            prepared = []
+            for name, result, log, install_err, watch_rc, free in specs:
+                d = base_dir / name
+                work = d / "work"
+                work.mkdir(parents=True)
+                (work / "step.log").write_text(log)
+                free_file = d / "free"
+                free_file.write_text(str(free))
+                watch = (f"(trap 'exit {watch_rc}' TERM; while :; do sleep 0.1; done) & enospc_watch=$!\nsleep 0.3\n"
+                         if watch_rc is not None else "enospc_watch=\"\"\n")
+                script = ("note() { printf '%s\\n' \"$*\" >>\"$work/summary\"; }\n" + watch +
+                          f"cleanup() {{\n  local result={result} enospc_line=\"\" enospc_said=0\n{ask}{verdict}"
+                          "  [[ -z \"$enospc_line\" ]] || exit 75\n  return \"$result\"\n}\n"
+                          "trap cleanup EXIT\nexit $0\n").replace("python3 -I ", "python3 ")
+                env = dict(os.environ, work=str(work), simctl_install_err=install_err,
+                           PYTHONPATH=str(site_dir), FAKE_FREE_FILE=str(free_file), PYTHONDONTWRITEBYTECODE="1")
+                prepared.append((name, result, script, work, env))
+
+            def exec_wiring(item):
+                name, result, script, work, env = item
+                r = subprocess.run(["bash", "-c", script, str(result)], cwd=ROOT, capture_output=True, text=True,
+                                   env=env, timeout=60, stdin=subprocess.DEVNULL)
+                summary = (work / "summary").read_text() if (work / "summary").exists() else ""
+                return name, (r.returncode, summary)
+
+            workers = min(4, max(2, _usable_cpus()))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                cls._wiring_cases = dict(pool.map(exec_wiring, prepared))
 
     def blocks(self) -> tuple[str, str]:
         src = SIM.read_text()
@@ -293,23 +467,26 @@ class Wiring(unittest.TestCase):
             return r.returncode, summary
 
     def test_the_watchs_stop_is_no_verdict_though_cleanup_freed_the_space(self) -> None:
-        rc, summary = self.run_cleanup(143, "", watch_rc=28)
+        self.blocks()
+        rc, summary = self._wiring_cases["watch_stop"]
         self.assertEqual(rc, 75)
         self.assertIn("host fault: the disk is full (No space left on device): the full-disk watch stopped the step",
                       summary)
 
     def test_a_failed_step_on_a_full_disk_is_no_verdict(self) -> None:
-        rc, summary = self.run_cleanup(1, "xcodebuild: error: No space left on device\n", watch_rc=27)
+        self.blocks()
+        rc, summary = self._wiring_cases["failed_low"]
         self.assertEqual(rc, 75)
         self.assertIn("host fault: the disk is full (No space left on device): xcodebuild", summary)
-        self.assertEqual(self.run_cleanup(65, "", install_err=CMUX10S, free=100 << 20)[0], 75)
+        self.assertEqual(self._wiring_cases["install_err"][0], 75)
 
     def test_other_ends_keep_their_exit(self) -> None:
-        self.assertEqual(self.run_cleanup(1, "Test Case failed\n", watch_rc=0), (1, ""))
+        self.blocks()
+        self.assertEqual(self._wiring_cases["other_red"], (1, ""))
         # A full-disk line on a host that never ran low: a quoted source line or a test's output, the step's own red.
-        self.assertEqual(self.run_cleanup(1, "warning: \"No space left on device (os error 28)\"\n", watch_rc=0), (1, ""))
-        self.assertEqual(self.run_cleanup(0, "No space left on device\n", watch_rc=28), (0, ""))
-        self.assertEqual(self.run_cleanup(1, "Test Case failed\n"), (1, ""))
+        self.assertEqual(self._wiring_cases["other_quoted"], (1, ""))
+        self.assertEqual(self._wiring_cases["other_green"], (0, ""))
+        self.assertEqual(self._wiring_cases["other_no_watch"], (1, ""))
 
 
 if __name__ == "__main__":

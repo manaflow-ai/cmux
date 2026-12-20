@@ -240,31 +240,100 @@ class CandidateTests(unittest.TestCase):
         self.assertFalse(handoff.may_rerun({"status": "in_progress", "run_attempt": 1})[0])
 
 
+_WORKFLOW_DOC: dict | None = None
+
+
+def _workflow() -> dict:
+    global _WORKFLOW_DOC
+    if _WORKFLOW_DOC is None:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        _WORKFLOW_DOC = yaml.load(WORKFLOW.read_text(), Loader=loader)
+    return _WORKFLOW_DOC
+
+
+def _fake_gh_run(cmd, state, calls, tokens):
+    args = list(cmd[1:])
+    path = next((a for a in args[1:] if a.startswith("repos/")), "")
+    limited_paths = state.get("rate_limited_paths", [])
+    if (os.environ.get("GH_TOKEN") in state.get("rate_limited", []) or
+            any(fragment in path for fragment in limited_paths)):
+        message = "gh: API rate limit exceeded for the repo installation (HTTP 403)"
+        if state.get("rate_limit_header"):
+            message += f"\nx-ratelimit-reset: {state['rate_limit_header']}"
+        return subprocess.CompletedProcess(cmd, 1, "", message + "\n")
+    calls.append(args)
+    tokens.append(os.environ.get("GH_TOKEN", ""))
+    if args[:2] == ["run", "rerun"]:
+        target = args[3] if args[2] == "--job" else args[2]
+        rc = 0 if target not in state.get("rerun_fails", []) else 1
+        return subprocess.CompletedProcess(cmd, rc, "", "")
+    if "-X" in args:
+        if state.get("delete_fails"):
+            return subprocess.CompletedProcess(cmd, 1, "", str(state["delete_fails"]) + "\n")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    if "/runs?" in path:
+        run_ids = state.get("run_list_ids", list(state.get("runs", {}).keys()))
+        runs = [dict(state["runs"][str(key)], id=int(key)) for key in run_ids if str(key) in state.get("runs", {})]
+        out = json.dumps({"total_count": len(runs), "workflow_runs": runs if path.endswith("page=1") else []})
+        return subprocess.CompletedProcess(cmd, 0, out + "\n", "")
+    if path.endswith("/logs"):
+        job_id = path.split("/")[-2]
+        if job_id in state.get("log_errors", []):
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+        return subprocess.CompletedProcess(cmd, 0, state.get("logs", {}).get(job_id, "") + "\n", "")
+    if "/jobs?" in path:
+        if state.get("jobs_error"):
+            return subprocess.CompletedProcess(cmd, 1, "", "HTTP 403\n")
+        assert "--paginate" not in args and "per_page=100" in path, args
+        run_jobs = state.get("run_jobs", {}).get(path.split("/runs/")[1].split("/")[0])
+        if run_jobs is None and "jobs_pages" not in state:
+            return subprocess.CompletedProcess(cmd, 1, "", "HTTP 404\n")
+        jobs = run_jobs if run_jobs is not None else [j for page in state["jobs_pages"] for j in page]
+        out = json.dumps({"total_count": len(jobs), "jobs": jobs if path.endswith("page=1") else []})
+        return subprocess.CompletedProcess(cmd, 0, out + "\n", "")
+    if "/artifacts?" in path:
+        assert "--paginate" not in args and "per_page=100" in path, args
+        artifacts = state.get("artifacts", [])
+        out = json.dumps({"total_count": len(artifacts), "artifacts": artifacts if path.endswith("page=1") else []})
+        return subprocess.CompletedProcess(cmd, 0, out + "\n", "")
+    run = path.rsplit("/", 1)[1]
+    if run not in state["runs"]:
+        return subprocess.CompletedProcess(cmd, 1, "", "HTTP 404\n")
+    return subprocess.CompletedProcess(cmd, 0, json.dumps(state["runs"][run]) + "\n", "")
+
+
 class CommandTests(unittest.TestCase):
-    """Runs the script with a fake gh on PATH."""
+    """Runs the script's CLI in-process against a fake gh dispatcher."""
 
     def run_handoff(self, state, token="t", spare="", extra=(), fault_result="failure"):
+        calls: list[list[str]] = []
+        tokens: list[str] = []
         with tempfile.TemporaryDirectory() as tmp:
-            gh = Path(tmp, "gh")
-            gh.write_text(FAKE_GH)
-            gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
-            Path(tmp, "state.json").write_text(json.dumps(state))
-            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GH_TOKEN": token, "GH_TOKEN_SPARE": spare,
-                   "FAKE_STATE": str(Path(tmp, "state.json")), "FAKE_LOG": str(Path(tmp, "log")),
-                   # The script never sleeps out a refusal here (QuotaWaitTests covers the wait).
-                   "CMUX_TUI_HANDOFF_WAIT_MAX_S": "0",
-                   "GITHUB_OUTPUT": str(Path(tmp, "output"))}
-            if not token:
-                env.pop("GH_TOKEN")
-            result = subprocess.run([sys.executable, str(SCRIPT), "--repo", "o/r", "--run-id", "99", "--key", KEY,
-                                     "--fault-result", fault_result, *extra],
-                                    capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
-            log_path, tokens_path = Path(tmp, "log"), Path(tmp, "log.tokens")
-            calls = [json.loads(line) for line in log_path.read_text().splitlines()] if log_path.exists() else []
-            # The token of each answered call, in order (the refused calls are in neither list).
-            self.tokens = tokens_path.read_text().splitlines() if tokens_path.exists() else []
-            output = Path(tmp, "output")
-            self.outputs = dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
+            output_path = Path(tmp, "output")
+            env_updates = {
+                "GH_TOKEN": token,
+                "GH_TOKEN_SPARE": spare,
+                "CMUX_TUI_HANDOFF_WAIT_MAX_S": "0",
+                "GITHUB_OUTPUT": str(output_path),
+            }
+            stdout_buf, stderr_buf = io.StringIO(), io.StringIO()
+            argv = ["--repo", "o/r", "--run-id", "99", "--key", KEY, "--fault-result", fault_result, *extra]
+            with unittest.mock.patch.dict(os.environ, env_updates, clear=False), \
+                    unittest.mock.patch.object(handoff, "HANDOFF_WAIT_MAX_S", 0), \
+                    unittest.mock.patch.object(handoff.subprocess, "run",
+                                               lambda cmd, **_kw: _fake_gh_run(cmd, state, calls, tokens)), \
+                    unittest.mock.patch("sys.stdout", stdout_buf), \
+                    unittest.mock.patch("sys.stderr", stderr_buf):
+                if not token:
+                    os.environ.pop("GH_TOKEN", None)
+                try:
+                    rc = handoff.main(argv)
+                except SystemExit as exc:
+                    rc = exc.code if isinstance(exc.code, int) else 1
+            self.tokens = tokens
+            self.outputs = (dict(line.split("=", 1) for line in output_path.read_text().splitlines())
+                            if output_path.exists() else {})
+            result = subprocess.CompletedProcess(argv, rc, stdout_buf.getvalue(), stderr_buf.getvalue())
             return result, calls
 
     def test_reruns_the_newest_feat_run_under_the_cap_and_deletes_its_marker(self):
@@ -583,7 +652,7 @@ class SameFailureTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def test_hand_off_step_runs_the_capped_script(self):
-        workflow = yaml.safe_load(WORKFLOW.read_text())
+        workflow = _workflow()
         notify = workflow["jobs"]["notify-unpublished-tree"]
         step = next(s for s in notify["steps"] if s.get("name") == "Hand the key to a run that deferred to this one")
         self.assertIn("scripts/ci/cmux_tui_tree_handoff.py", step["run"])
@@ -596,7 +665,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("gh run rerun", WORKFLOW.read_text())
 
     def test_a_hand_off_that_could_not_run_fails_the_job_and_has_a_spare_token(self):
-        workflow = yaml.safe_load(WORKFLOW.read_text())
+        workflow = _workflow()
         notify = workflow["jobs"]["notify-unpublished-tree"]
         steps = notify["steps"]
         step = next(s for s in steps if s.get("name") == "Hand the key to a run that deferred to this one")
@@ -625,7 +694,7 @@ class WorkflowTests(unittest.TestCase):
     def test_a_dispatch_owner_hands_off(self):
         # 2026-11-25: owner 45636236995, a feat-cmux-next dispatch, failed its musl leg; the push-only hand-off
         # was skipped, and nightly-next run 45640205782, which had deferred to it, stayed green and unbuilt.
-        workflow = yaml.safe_load(WORKFLOW.read_text())
+        workflow = _workflow()
         notify = workflow["jobs"]["notify-unpublished-tree"]
         step = next(s for s in notify["steps"] if s.get("name") == "Hand the key to a run that deferred to this one")
         self.assertIn("github.event_name == 'workflow_dispatch'", step["if"])
@@ -634,7 +703,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", notify["if"])
 
     def test_a_compile_red_tree_key_skips_the_next_push_builds(self):
-        workflow = yaml.safe_load(WORKFLOW.read_text())
+        workflow = _workflow()
         jobs = workflow["jobs"]
         pre = jobs["tree-preflight"]
         lookup = next(s for s in pre["steps"] if s.get("id") == "red-tree")
@@ -719,7 +788,7 @@ class QuotaWaitTests(unittest.TestCase):
             self.assertEqual(handoff.quota_wait_seconds("00:05Z", late), 10 * 60 + slack)
 
     def test_hand_off_jobs_leave_room_for_the_wait(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _workflow()["jobs"]
         for name in ("notify-unpublished-tree", "rerun-deferred-commits"):
             self.assertGreaterEqual(jobs[name]["timeout-minutes"] * 60, 20 * 60 + 5 * 60, name)
 
@@ -734,7 +803,7 @@ class DownloadStallRetryTests(unittest.TestCase):
                             "Download chatmux-relay binaries")}
 
     def test_required_downloads_have_a_stall_bound_and_a_gated_retry(self):
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = _workflow()["jobs"]
         for job, names in self.REQUIRED.items():
             steps = {step.get("name"): step for step in jobs[job]["steps"]}
             budget = 0

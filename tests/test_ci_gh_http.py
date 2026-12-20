@@ -256,31 +256,53 @@ ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / "scripts" / "ci"
 
 
+_IMPORT_RE = re.compile(r"^\s*(?:import ([A-Za-z_]\w*)\b|from ([A-Za-z_]\w*) import)", re.M)
+_JOB_HEADER_RE = re.compile(r"^  [A-Za-z0-9_-]+:\s*$")
+_TIMEOUT_MINUTES_RE = re.compile(r"^    timeout-minutes:\s*(\d+)\s*(?:#.*)?$", re.M)
+_DEADLINE_S_RE = re.compile(r'^      GH_HTTP_DEADLINE_S:\s*"?(\d+)"?', re.M)
+_BOUNDED_JOBS_CACHE: list[tuple[str, str, int, str]] | None = None
+
+
 def readers() -> set[str]:
     """scripts/ci modules that read GitHub through gh_http, directly or through another reader."""
-    found, texts = {"gh_http"}, {p.stem: p.read_text(encoding="utf-8") for p in CI.glob("*.py")}
-    grew = True
-    while grew:
-        grew = False
-        for stem, text in texts.items():
-            if stem not in found and any(re.search(rf"^\s*(import {m}\b|from {m} import)", text, re.M) for m in found):
+    importers: dict[str, list[str]] = {}
+    for p in CI.glob("*.py"):
+        stem = p.stem
+        for m in _IMPORT_RE.finditer(p.read_text(encoding="utf-8")):
+            mod = m.group(1) or m.group(2)
+            importers.setdefault(mod, []).append(stem)
+    found = {"gh_http"}
+    queue = ["gh_http"]
+    while queue:
+        cur = queue.pop()
+        for stem in importers.get(cur, ()):
+            if stem not in found:
                 found.add(stem)
-                grew = True
+                queue.append(stem)
     return found - {"gh_http"}
 
 
 def bounded_jobs():
     """(workflow, job, timeout minutes, job text) for every job with a literal timeout-minutes."""
+    global _BOUNDED_JOBS_CACHE
+    if _BOUNDED_JOBS_CACHE is not None:
+        return _BOUNDED_JOBS_CACHE
+    rows: list[tuple[str, str, int, str]] = []
     for wf in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
-        lines = wf.read_text(encoding="utf-8").splitlines()
+        text = wf.read_text(encoding="utf-8")
+        if "timeout-minutes:" not in text:
+            continue
+        lines = text.splitlines()
         if "jobs:" not in lines:
             continue
-        starts = [i for i in range(lines.index("jobs:") + 1, len(lines)) if re.match(r"^  [A-Za-z0-9_-]+:\s*$", lines[i])]
+        starts = [i for i in range(lines.index("jobs:") + 1, len(lines)) if _JOB_HEADER_RE.match(lines[i])]
         for k, s in enumerate(starts):
             body = "\n".join(lines[s:starts[k + 1] if k + 1 < len(starts) else len(lines)])
-            m = re.search(r"^    timeout-minutes:\s*(\d+)\s*(#.*)?$", body, re.M)
+            m = _TIMEOUT_MINUTES_RE.search(body)
             if m:
-                yield wf.name, lines[s].strip(" :"), int(m.group(1)), body
+                rows.append((wf.name, lines[s].strip(" :"), int(m.group(1)), body))
+    _BOUNDED_JOBS_CACHE = rows
+    return rows
 
 
 class WorkflowsBoundTheirReaders(unittest.TestCase):
@@ -292,12 +314,13 @@ class WorkflowsBoundTheirReaders(unittest.TestCase):
         main_only = {("ui-proof-stale-sweep.yml", "sweep")}
         mods = readers()
         self.assertIn("ios_fast_dispatch", mods)
+        mods_re = re.compile(r"\b(?:" + "|".join(re.escape(m) for m in sorted(mods)) + r")\.py\b")
         missing, seen = [], 0
         for wf, job, minutes, body in bounded_jobs():
-            if (wf, job) in main_only or minutes * 60 > gh_http.RATE_BUDGET_S or not any(re.search(rf"\b{m}\.py\b", body) for m in mods):
+            if (wf, job) in main_only or minutes * 60 > gh_http.RATE_BUDGET_S or not mods_re.search(body):
                 continue
             seen += 1
-            m = re.search(r'^      GH_HTTP_DEADLINE_S:\s*"?(\d+)"?', body, re.M)
+            m = _DEADLINE_S_RE.search(body)
             if not m or not 0 < int(m.group(1)) < minutes * 60:
                 missing.append(f"{wf} {job} (timeout-minutes {minutes}): GH_HTTP_DEADLINE_S {m and m.group(1)}")
         self.assertGreater(seen, 10)

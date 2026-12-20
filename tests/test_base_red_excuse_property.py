@@ -30,9 +30,11 @@ The full run (100k seeds) is `BASE_RED_PROPERTY_SEEDS=100000 python3 tests/test_
 from __future__ import annotations
 
 import copy
+import multiprocessing
 import os
 import random
 import sys
+import threading
 import time
 import unittest
 import unittest.mock
@@ -44,6 +46,14 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts/ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/ci"))
 import base_red_excuse as excuse  # noqa: E402
+
+
+def _usable_cpus() -> int:
+    try:
+        import ci_process_tree  # by name: one module object per file (tests/test_script_module_loads.py)
+        return ci_process_tree.usable_cpus()
+    except (ImportError, AttributeError):
+        return os.cpu_count() or 4
 
 REPO = "manaflow-ai/cmux"
 HEAD = "a" * 40
@@ -509,8 +519,8 @@ def single_verdict_violations(case: dict) -> list[str]:
     return found
 
 
-def run_seeds(start: int, count: int) -> tuple[list[str], int, Counter]:
-    """(violations, excuses, refusals by kind) over seeds START .. START + COUNT."""
+def _run_seed_chunk(span: tuple[int, int]) -> tuple[list[str], int, Counter]:
+    start, count = span
     found, excused, refused = [], 0, Counter()
     for seed in range(start, start + count):
         case = scenario(seed)
@@ -523,6 +533,43 @@ def run_seeds(start: int, count: int) -> tuple[list[str], int, Counter]:
         found += violations(case, said)
         found += single_verdict_violations(case)
     return found, excused, refused
+
+
+def run_seeds(start: int, count: int) -> tuple[list[str], int, Counter]:
+    """(violations, excuses, refusals by kind) over seeds START .. START + COUNT."""
+    workers = min(4, max(1, _usable_cpus()))
+    if (count >= 200 and workers > 1 and threading.active_count() == 1
+            and "fork" in multiprocessing.get_all_start_methods()):
+        base, rem = divmod(count, workers)
+        spans = []
+        cur = start
+        for idx in range(workers):
+            size = base + (1 if idx < rem else 0)
+            if size:
+                spans.append((cur, size))
+                cur += size
+        try:
+            ctx = multiprocessing.get_context("fork")
+            pool = ctx.Pool(processes=len(spans))
+        except (OSError, ValueError):
+            return _run_seed_chunk((start, count))
+        try:
+            parts = pool.map(_run_seed_chunk, spans)
+            pool.close()
+            pool.join()
+        except BaseException:
+            pool.terminate()
+            pool.join()
+            raise
+        found: list[str] = []
+        excused = 0
+        refused: Counter = Counter()
+        for part_found, part_excused, part_refused in parts:
+            found.extend(part_found)
+            excused += part_excused
+            refused.update(part_refused)
+        return found, excused, refused
+    return _run_seed_chunk((start, count))
 
 
 class ExcuseIdentityProperty(unittest.TestCase):

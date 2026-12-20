@@ -7,7 +7,11 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="$ROOT_DIR/scripts/ci/r2-cache.sh"
 WORK="$(mktemp -d)"
 SERVER_PID=""
+BG_PIDS=()
 cleanup() {
+  for pid in "${BG_PIDS[@]:-}"; do
+    [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
+  done
   if [[ -n "$SERVER_PID" ]]; then
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
@@ -36,8 +40,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             etag = '"' + hashlib.md5(open(target, "rb").read()).hexdigest() + '"' if exists else None
             if (self.headers.get("If-None-Match") == "*" and exists) or (self.headers.get("If-Match") and self.headers["If-Match"] != etag):
                 self.send_response(412); self.end_headers(); return
-            # Deterministic fault injection exercises repair and CAS retries.
-            if "/latest/" in target:
+            # Deterministic fault injection exercises repair and CAS retries (main namespace only).
+            if "/TestOS-TestArch/latest/" in target:
                 for marker, code in [("fail-pointer", 403), ("race-pointer", 412)]:
                     control = os.path.join(store, marker)
                     if os.path.exists(control):
@@ -46,11 +50,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # A dropped connection, before or after the bucket kept the upload: curl reports HTTP 000.
             drop = None
             if "/objects/" in target:
+                key_stem = os.path.basename(target).split(".", 1)[0]
                 for marker in ("drop-archive", "keep-then-drop-archive"):
-                    control = os.path.join(store, marker)
-                    if os.path.exists(control):
-                        os.unlink(control)
-                        drop = marker
+                    for candidate in (f"{marker}.{key_stem}", marker):
+                        control = os.path.join(store, candidate)
+                        if os.path.exists(control):
+                            os.unlink(control)
+                            drop = marker
+                            break
+                    if drop:
                         break
             if drop == "drop-archive":
                 self.close_connection = True; return
@@ -70,16 +78,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("x-amz-meta-generation", metadata.get(self.target(), "0"))
         self.end_headers()
         # A download that stalls once mid-body (the bucket or the path to it going quiet) holds the socket open.
-        control = os.path.join(store, "stall-archive")
-        if with_body and "/objects/" in self.target() and os.path.exists(control):
-            os.unlink(control)
-            self.wfile.write(data[:len(data) // 2]); self.wfile.flush()
-            threading.Event().wait(30)
-            return
+        if with_body and "/objects/" in self.target():
+            key_stem = os.path.basename(self.target()).split(".", 1)[0]
+            stalled = False
+            with lock:
+                for candidate in (f"stall-archive.{key_stem}", "stall-archive"):
+                    control = os.path.join(store, candidate)
+                    if os.path.exists(control):
+                        os.unlink(control)
+                        stalled = True
+                        break
+            if stalled:
+                self.wfile.write(data[:len(data) // 2]); self.wfile.flush()
+                threading.Event().wait(30)
+                return
         if with_body: self.wfile.write(data)
     def do_GET(self): self.serve(True)
     def do_HEAD(self): self.serve(False)
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+server.daemon_threads = True
 with open(ready, "w") as out: out.write(str(server.server_address[1]))
 server.serve_forever()
 PY
@@ -94,7 +111,98 @@ export AWS_ACCESS_KEY_ID="test-id" AWS_SECRET_ACCESS_KEY="test-secret"
 NS="$WORK/store/bucket/v1/TestOS-TestArch"
 
 fail() { echo "FAIL: $1"; exit 1; }
-output_of() { GITHUB_OUTPUT="$WORK/out" bash "$SCRIPT" "$@" >"$WORK/log" 2>&1; local rc=$?; cat "$WORK/out" 2>/dev/null; : > "$WORK/out"; return $rc; }
+output_of() {
+  local out_file="${R2_OUT:-$WORK/out}" log_file="${R2_LOG:-$WORK/log}"
+  : > "$out_file"
+  GITHUB_OUTPUT="$out_file" bash "$SCRIPT" "$@" >"$log_file" 2>&1
+  local rc=$?
+  cat "$out_file" 2>/dev/null || true
+  : > "$out_file"
+  return $rc
+}
+
+# Start the 4 multi-second fault/stall/drop cases concurrently in isolated subshells under a
+# dedicated RUNNER_OS namespace so their stall/retry waits overlap with the fast checks below
+# without touching $NS/objects/ or main-namespace pointer fault markers.
+BG_NS="$WORK/store/bucket/v1/TestOSBg-TestArch"
+mkdir -p "$WORK/bg-src/nested"
+echo alpha > "$WORK/bg-src/a.txt"
+echo beta > "$WORK/bg-src/nested/b.txt"
+head -c 2000000 /dev/urandom > "$WORK/bg-src/big.bin"
+
+(
+  set -euo pipefail
+  export RUNNER_OS=TestOSBg
+  w="$WORK/bg-stall-retry"; mkdir -p "$w/src/nested"
+  cp "$WORK/bg-src/a.txt" "$w/src/a.txt"
+  cp "$WORK/bg-src/nested/b.txt" "$w/src/nested/b.txt"
+  cp "$WORK/bg-src/big.bin" "$w/src/big.bin"
+  export R2_OUT="$w/out" R2_LOG="$w/log"
+  output_of save "$w/src" stall-one >/dev/null
+  : > "$WORK/store/stall-archive.stall-one"
+  started=$SECONDS
+  out="$(R2_CACHE_STALL_S=2 output_of restore "$w/dst" stall-one)"
+  elapsed=$((SECONDS - started))
+  grep -q '^cache-hit=true$' <<<"$out" || fail "a download that stalled once must restore on its retry, got: $out, log: $(cat "$w/log")"
+  [[ -f "$w/dst/big.bin" ]] || fail "the retried restore must hold the whole archive"
+  ((elapsed < 20)) || fail "a stall must be cut in seconds, not waited out (${elapsed} s)"
+  [[ ! -e "$WORK/store/stall-archive.stall-one" ]] || fail "the stall was never served"
+  echo "PASS: a stalled download is cut and retried (${elapsed} s)"
+) >"$WORK/bg-stall-retry.stdout" 2>&1 &
+BG_STALL_RETRY=$!; BG_PIDS+=("$BG_STALL_RETRY")
+
+(
+  set -euo pipefail
+  export RUNNER_OS=TestOSBg
+  w="$WORK/bg-stall-budget"; mkdir -p "$w/src/nested" "$w/dst" "$w/bounded-tmp"
+  cp "$WORK/bg-src/a.txt" "$w/src/a.txt"
+  cp "$WORK/bg-src/nested/b.txt" "$w/src/nested/b.txt"
+  cp "$WORK/bg-src/big.bin" "$w/src/big.bin"
+  export R2_OUT="$w/out" R2_LOG="$w/log"
+  output_of save "$w/src" stallbudget-one >/dev/null
+  echo keep > "$w/dst/sentinel"
+  : > "$WORK/store/stall-archive.stallbudget-one"
+  started=$SECONDS
+  out="$(CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS=6 TMPDIR="$w/bounded-tmp" output_of restore "$w/dst" stallbudget-one stallbudget-)"
+  elapsed=$((SECONDS - started))
+  [[ "$out" == "cache-hit=false" ]] || fail "an expired fetch budget must report a miss, got: $out"
+  grep -q 'restore fetch budget of 6s exhausted' "$w/log" || fail "an expired budget must explain the miss"
+  [[ ! -e "$WORK/store/stall-archive.stallbudget-one" ]] || fail "the bounded stall was never served"
+  [[ "$(cat "$w/dst/sentinel")" == keep && ! -e "$w/dst/big.bin" ]] || fail "an expired budget changed the target"
+  [[ -z "$(ls -A "$w/bounded-tmp")" ]] || fail "an expired budget left temporary downloads"
+  ((elapsed < 20)) || fail "the budget must cover the direct transfer and prefix fallback (${elapsed} s)"
+  echo "PASS: the fetch deadline preserves the target and cleans up a partial download (${elapsed} s)"
+) >"$WORK/bg-stall-budget.stdout" 2>&1 &
+BG_STALL_BUDGET=$!; BG_PIDS+=("$BG_STALL_BUDGET")
+
+(
+  set -euo pipefail
+  export RUNNER_OS=TestOSBg
+  w="$WORK/bg-dropped-once"; mkdir -p "$w/src/nested"
+  cp "$WORK/bg-src/a.txt" "$w/src/a.txt"
+  cp "$WORK/bg-src/nested/b.txt" "$w/src/nested/b.txt"
+  export R2_OUT="$w/out" R2_LOG="$w/log"
+  touch "$WORK/store/drop-archive.dropped-once"
+  output_of save "$w/src" dropped-once >/dev/null
+  grep -q 'attempt 1 got HTTP 000; retrying' "$w/log" || fail "a dropped upload must be retried: $(cat "$w/log")"
+  grep -q 'r2-cache: saved dropped-once' "$w/log" || fail "a retried upload must publish: $(cat "$w/log")"
+  [[ "$(cat "$BG_NS/latest/dropped-")" == "dropped-once" ]] || fail "a retried upload must write its pointers"
+) >"$WORK/bg-dropped-once.stdout" 2>&1 &
+BG_DROPPED_ONCE=$!; BG_PIDS+=("$BG_DROPPED_ONCE")
+
+(
+  set -euo pipefail
+  export RUNNER_OS=TestOSBg
+  w="$WORK/bg-kept-dropped"; mkdir -p "$w/src/nested"
+  cp "$WORK/bg-src/a.txt" "$w/src/a.txt"
+  cp "$WORK/bg-src/nested/b.txt" "$w/src/nested/b.txt"
+  export R2_OUT="$w/out" R2_LOG="$w/log"
+  touch "$WORK/store/keep-then-drop-archive.kept-dropped"
+  output_of save "$w/src" kept-dropped >/dev/null
+  grep -q 'r2-cache: saved kept-dropped' "$w/log" || fail "an upload kept before the drop must publish: $(cat "$w/log")"
+  [[ "$(cat "$BG_NS/latest/kept-")" == "kept-dropped" ]] || fail "an upload kept before the drop must write its pointers"
+) >"$WORK/bg-kept-dropped.stdout" 2>&1 &
+BG_KEPT_DROPPED=$!; BG_PIDS+=("$BG_KEPT_DROPPED")
 
 # Exercise the real multipart part function with a local transport stub. A
 # multi-part archive is large enough to trigger SIGPIPE in the old tail | head
@@ -274,37 +382,7 @@ if command -v zstd >/dev/null 2>&1; then
   echo "PASS: padded archives restore without decompressor SIGPIPE"
 fi
 
-# A stalled download is cut after R2_CACHE_STALL_S quiet seconds and retried, well inside the caller's bound.
-head -c 2000000 /dev/urandom > "$WORK/src/big.bin"
-output_of save "$WORK/src" stall-one >/dev/null
-rm -f "$WORK/src/big.bin"
-rm -rf "$WORK/dst"
-: > "$WORK/store/stall-archive"
-started=$SECONDS
-out="$(R2_CACHE_STALL_S=2 output_of restore "$WORK/dst" stall-one)"
-elapsed=$((SECONDS - started))
-grep -q '^cache-hit=true$' <<<"$out" || fail "a download that stalled once must restore on its retry, got: $out, log: $(cat "$WORK/log")"
-[[ -f "$WORK/dst/big.bin" ]] || fail "the retried restore must hold the whole archive"
-((elapsed < 20)) || fail "a stall must be cut in seconds, not waited out (${elapsed} s)"
-[[ ! -e "$WORK/store/stall-archive" ]] || fail "the stall was never served"
-rm -rf "$WORK/dst"
-echo "PASS: a stalled download is cut and retried (${elapsed} s)"
-
-# A bounded consumer can move on to a clean build when the cache backend stalls.
-mkdir -p "$WORK/dst" "$WORK/bounded-tmp"
-echo keep > "$WORK/dst/sentinel"
-: > "$WORK/store/stall-archive"
-started=$SECONDS
-out="$(CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS=6 TMPDIR="$WORK/bounded-tmp" output_of restore "$WORK/dst" stall-one stall-)"
-elapsed=$((SECONDS - started))
-[[ "$out" == "cache-hit=false" ]] || fail "an expired fetch budget must report a miss, got: $out"
-grep -q 'restore fetch budget of 6s exhausted' "$WORK/log" || fail "an expired budget must explain the miss"
-[[ ! -e "$WORK/store/stall-archive" ]] || fail "the bounded stall was never served"
-[[ "$(cat "$WORK/dst/sentinel")" == keep && ! -e "$WORK/dst/big.bin" ]] || fail "an expired budget changed the target"
-[[ -z "$(ls -A "$WORK/bounded-tmp")" ]] || fail "an expired budget left temporary downloads"
-((elapsed < 20)) || fail "the budget must cover the direct transfer and prefix fallback (${elapsed} s)"
-rm -rf "$WORK/dst"
-echo "PASS: the fetch deadline preserves the target and cleans up a partial download (${elapsed} s)"
+# Stalled download retry and bounded fetch deadline are running concurrently in BG_STALL_RETRY and BG_STALL_BUDGET.
 
 before="$(ls -l "$NS/objects/")"
 output_of save "$WORK/src" family-tool-one >/dev/null
@@ -346,18 +424,7 @@ output_of save "$WORK/src" race-one >/dev/null
 [[ "$(cat "$NS/latest/race-")" == "race-one" ]] || fail "a conditional write conflict must retry"
 echo "PASS: conditional pointer conflicts retry"
 
-# A dropped archive upload (HTTP 000) is sent again, and one the bucket kept before the drop
-# reads back as saved: job 140187794318's 1483 MB save got 000 and published nothing.
-touch "$WORK/store/drop-archive"
-output_of save "$WORK/src" dropped-once >/dev/null
-grep -q 'attempt 1 got HTTP 000; retrying' "$WORK/log" || fail "a dropped upload must be retried: $(cat "$WORK/log")"
-grep -q 'r2-cache: saved dropped-once' "$WORK/log" || fail "a retried upload must publish: $(cat "$WORK/log")"
-[[ "$(cat "$NS/latest/dropped-")" == "dropped-once" ]] || fail "a retried upload must write its pointers"
-touch "$WORK/store/keep-then-drop-archive"
-output_of save "$WORK/src" kept-dropped >/dev/null
-grep -q 'r2-cache: saved kept-dropped' "$WORK/log" || fail "an upload kept before the drop must publish: $(cat "$WORK/log")"
-[[ "$(cat "$NS/latest/kept-")" == "kept-dropped" ]] || fail "an upload kept before the drop must write its pointers"
-echo "PASS: a dropped archive upload is retried and published"
+# Dropped archive upload retries are running concurrently in BG_DROPPED_ONCE and BG_KEPT_DROPPED.
 
 echo "other-thing" > "$NS/latest/family-tool-"
 rm -rf "$WORK/dst"
@@ -493,3 +560,20 @@ touch "$WORK/store/fail-pointer"
 CACHE_REQUIRED=true output_of save "$WORK/src" required-two >/dev/null && fail "a required save whose pointer failed must fail: a prefix reader cannot find it"
 rm -f "$WORK/store/fail-pointer"
 echo "PASS: a required save fails when it saved nothing a reader finds, and passes when it did"
+
+bg_fail=0
+for spec in \
+  "stall-retry:$BG_STALL_RETRY:$WORK/bg-stall-retry.stdout" \
+  "stall-budget:$BG_STALL_BUDGET:$WORK/bg-stall-budget.stdout" \
+  "dropped-once:$BG_DROPPED_ONCE:$WORK/bg-dropped-once.stdout" \
+  "kept-dropped:$BG_KEPT_DROPPED:$WORK/bg-kept-dropped.stdout"
+do
+  IFS=: read -r label pid log_path <<<"$spec"
+  if ! wait "$pid"; then
+    bg_fail=1
+    echo "FAIL: concurrent case $label exited non-zero:"
+  fi
+  [[ -s "$log_path" ]] && cat "$log_path"
+done
+[[ "$bg_fail" == 0 ]] || exit 1
+echo "PASS: a dropped archive upload is retried and published"
