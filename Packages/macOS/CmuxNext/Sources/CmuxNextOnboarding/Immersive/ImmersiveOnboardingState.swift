@@ -309,11 +309,10 @@ public final class ImmersiveOnboardingState {
         self.appIcon = NSApp?.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
         self.computerUseIcon = ComputerUseAppIcon.tile
         self.isSplashAudioReady = sound.isReadyForSplash
-        let images = importImages
-        model.importer.browserFilter = { browser, appURL in
-            browser.listsForBookmarks && !browser.isFoundOnDisk
-                && images.installedBrowserURL(browser, appURL: appURL) != nil
-        }
+        // Keep every browser profile that the detector can read. A profile can
+        // outlive its app bundle, and discovered browser folders may not have a
+        // resolvable application URL yet. The generic icon handles those rows.
+        model.importer.browserFilter = { browser, _ in browser.listsForBookmarks }
         sound.onSplashReadyChange = { [weak self] ready in
             guard let self, self.isSplashAudioReady != ready else { return }
             self.isSplashAudioReady = ready

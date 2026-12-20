@@ -275,17 +275,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if importer.explainingAccess != nil {
                 importer.continueAccess()
             } else {
-                if importer.canEditSelection {
-                    let apps = Dictionary(importer.sources.map { ($0.browser, $0.appURL) }, uniquingKeysWith: { first, _ in first })
-                    for profile in importer.profiles where importer.isSelected(profile) {
-                        let installed = profile.browser.listsForBookmarks
-                            && !profile.browser.isFoundOnDisk
-                            && importImages.installedBrowserURL(profile.browser, appURL: apps[profile.browser] ?? nil) != nil
-                        if !installed {
-                            importer.toggle(profile)
-                        }
-                    }
-                }
                 if importer.canStart {
                     importer.start()
                 }
