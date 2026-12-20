@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50661721328",
+  "recorded_at": "2026-12-20T18:24:21Z",
+  "reason": "cmux-tui 98041cf35cff changes the image's cmux-tui (pinned a8305b1e2244)",
+  "dry_run": false,
+  "cmux_tui": "98041cf35cffd5928995f1fd491a5affb05d3a21",
+  "fixes": [
+    {
+      "sha": "dc20e3005152377abb12505aa800ca25a8a4fe11",
+      "mergedAt": "2026-12-20T09:45:42-08:00",
+      "subject": "Clear stale Chief model settings when switching a named profile’s harness (#87346)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T18:24:21Z",
+    "snapshot_id": "sh-5643d5cf561f431881b0fa93ebf9b0ba",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50661721328): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6791cfaffc37857771f9ed9cc0a9e5937f4f0565",
+    "image": "cloud-native-auto-98041cf3-50661721328-1",
+    "revision": "ci-50661721328-1",
+    "at": "2026-12-20T18:24:21Z"
+  },
+  "rolled_back": false
+}
