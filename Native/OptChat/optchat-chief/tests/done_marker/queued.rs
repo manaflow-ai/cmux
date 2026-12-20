@@ -47,10 +47,14 @@ fn resume(h: &mut Harness) {
 }
 
 fn run_control(h: &mut Harness, action: &str) {
+    control_with_message(h, action, None)
+}
+fn control_with_message(h: &mut Harness, action: &str, message: Option<String>) {
     let (reply, rx) = channel();
     h.brain.step(Input::Control {
         request: ControlCall {
             action: action.into(),
+            message,
             id: Some("a1".into()),
             ..Default::default()
         },
@@ -520,4 +524,113 @@ fn logging_a_quiet_wait_after_reopening_keeps_the_assignment() {
     );
     assert!(state.spawns["batch"].working_for(&first));
     assert!(state.spawns["batch"].working_for(&second));
+}
+
+#[test]
+fn a_lost_process_after_a_long_wait_releases_the_second_chat() {
+    waiting_release(true, false, false);
+}
+#[test]
+fn restart_text_during_a_wait_belongs_to_home() {
+    waiting_release(false, true, false);
+}
+#[test]
+fn a_queued_restart_during_a_wait_survives_a_host_reload() {
+    waiting_release(false, true, true);
+}
+
+#[test]
+fn a_long_wait_then_a_queued_restart_finishes_both_chats() {
+    waiting_release(true, true, true);
+}
+
+fn waiting_release(long: bool, custom: bool, reload: bool) {
+    let (mut h, first, second) = queued_pair(extra_run(true));
+    let time = std::sync::Arc::new(std::sync::Mutex::new(1_800_000_000_000u64));
+    let clock = || {
+        let t = time.clone();
+        std::sync::Arc::new(move || *t.lock().unwrap())
+    };
+    h.brain.set_clock(clock());
+    resume(&mut h);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    assert!(h.brain.state().sub("a1").unwrap().1.waiting());
+    if long {
+        *time.lock().unwrap() += 4 * 60 * 60 * 1000;
+        h.brain.step(Input::SubTick);
+        assert!(!h.brain.state().sub("a1").unwrap().1.stopped);
+        assert_eq!(prompts(&h).len(), 1);
+        *time.lock().unwrap() += 11 * 60 * 1000;
+        h.brain.step(Input::SubTick);
+        assert_eq!(prompts(&h).len(), 1);
+    }
+    if custom {
+        control_with_message(&mut h, "restart", Some("IVY belongs to Home".into()));
+        assert_eq!(prompts(&h).len(), 1);
+        if reload {
+            // Reopen the same acpmux log, including the sequence
+            // already consumed by the child before the host restarted.
+            let history = h
+                .agents
+                .inner
+                .lock()
+                .unwrap()
+                .events
+                .get("child")
+                .unwrap()
+                .clone();
+            h = restart_child_harness(h);
+            h.agents
+                .inner
+                .lock()
+                .unwrap()
+                .events
+                .insert("child".into(), history);
+            h.brain.set_clock(clock());
+            assert!(
+                h.brain.state().sub("a1").unwrap().1.inbox[0]
+                    .text
+                    .contains("IVY")
+            );
+            h.brain
+                .step(Input::from(AgentEvent::Up(vec![session("idle")])));
+            h.connect_home();
+        }
+    }
+    let n = prompts(&h).len();
+    h.agents.append_events("child", vec![process("lost")]);
+    *time.lock().unwrap() += 11 * 60 * 1000;
+    h.brain.step(Input::SubTick);
+    let tasks = prompts(&h);
+    assert_eq!(tasks.len(), n + 1, "{tasks:?}");
+    if custom {
+        assert!(
+            tasks[n].contains("IVY") && !tasks[n].contains("BASALT"),
+            "{tasks:?}"
+        );
+        let sub = h.brain.state().sub("a1").unwrap().1;
+        assert_eq!(sub.answers, vec![first.clone()]);
+        assert_eq!(sub.report_run.as_ref().map(|r| r.0.as_str()), Some(CONV));
+        assert!(h.brain.state().spawns["batch"].working_for(&first));
+        h.brain
+            .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    }
+    let tasks = prompts(&h);
+    let last = tasks.last().unwrap();
+    assert!(
+        last.contains("BASALT") && !last.contains("IVY"),
+        "{tasks:?}"
+    );
+    assert_eq!(
+        h.brain.state().sub("a1").unwrap().1.answers,
+        vec![second.clone()]
+    );
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    release(&mut h);
+    let owner = h.owner.lock().unwrap();
+    for (id, ops) in [(&first, &owner.ops), (&second, &owner.stores[SIDE].ops)] {
+        assert_eq!(ops.iter().filter(|(_,op)|matches!(op,Op::MessageSend{answers,answers_pending,..} if answers.contains(id)&&answers_pending.is_empty())).count(),1,"{id}");
+    }
 }

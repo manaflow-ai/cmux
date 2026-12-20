@@ -902,15 +902,19 @@ impl Brain {
         }
         let text = message.unwrap_or(RESUME_PROMPT);
         if let Some(s) = self.state.sub_mut(id) {
+            // A resume made while a result is still owed must not
+            // become a prefix on the next conversation's assignment.
+            let continuation = s.waiting_ms != 0;
             s.inbox.insert(
                 0,
                 crate::state::InboxMessage {
                     text: text.to_owned(),
                     assignment: None,
-                    continuation: false,
+                    continuation,
                     at_ms: now_ms(),
                 },
             );
+            self.save();
         }
         let waiting = self.state.sub(id).map_or(0, |(_, s)| s.inbox.len());
         if self
@@ -1253,7 +1257,6 @@ impl Brain {
             .flat_map(|r| r.subs.iter())
             .filter(|s| {
                 s.waiting()
-                    && s.stopped
                     && !s.paused
                     && now.saturating_sub(s.waiting_checked_ms)
                         >= WAIT_CHECK_EVERY.as_millis() as u64
@@ -1313,7 +1316,9 @@ impl Brain {
         };
         sub.background = background;
         sub.waiting_checked_ms = now;
-        if !(ended || long) {
+        // A long wait is surfaced only once. Its process can still
+        // disappear with no wake, so keep checking for an actual end.
+        if !(ended || long && sub.stopped) {
             self.save();
             return;
         }
@@ -1327,7 +1332,10 @@ impl Brain {
         };
         let words = sub.report.as_deref().unwrap_or(&sub.last_report);
         sub.replace_report(Some(format!("{note} {words}")));
-        sub.stopped = false;
+        // A queued continuation still owes the original conversation
+        // a result. Keep the end of the wait an interim update until
+        // the child has actually completed that request.
+        sub.stopped = ended && sub.inbox.iter().any(|m| m.continuation);
         sub.status = SubStatus::Done;
         if ended {
             sub.waiting_ms = 0;
