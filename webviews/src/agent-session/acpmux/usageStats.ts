@@ -6,6 +6,7 @@
 // card and the Sessions by usage list read these numbers; acpmux recomputes them on each list
 // read and at turn end, so the pane adds no timer and no per-token work for them.
 
+import { agentKey } from "../shared/agentKey";
 import type { Translate } from "./i18n";
 import type { AcpmuxSnapshot } from "./model";
 import { intl } from "../../ui/intl";
@@ -173,18 +174,17 @@ export function byUsage<T extends { sessionId: string; usageStats?: SessionUsage
     );
 }
 
-type ContextUsage = NonNullable<AcpmuxSnapshot["summary"]>["usage"];
+type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
+type ContextSummary = Pick<Summary, "usage" | "usageStats" | "family" | "harness"> & {
+  contextBreakdown?: { maxTokens?: unknown; totalTokens?: unknown };
+};
 
-/** Live context usage, or the harness's stored reading before a live event arrives. Claude Code's
- *  model usage reports the model window (including Claude's 1M variants), while `/context` can
- *  report a smaller, explicitly configured autocompact window. Use that explicit breakdown when
- *  it is below the model window. `usage` itself when neither is available. The autocompact cap in
- *  `usageStats` remains separate metadata and must not replace a configured model window. */
-export function compactingUsage(
-  usage: ContextUsage,
-  stats: SessionUsageStats | undefined,
-  breakdown?: { maxTokens?: unknown; totalTokens?: unknown },
-): ContextUsage {
+/** Claude's model window and the automatic compaction threshold are separate readings.
+ *  Only Claude's own /context report can lower its displayed window. Other harnesses
+ *  continue to use the configured compaction cap. */
+export function compactingUsage(summary: ContextSummary | undefined): Summary["usage"] {
+  if (!summary) return undefined;
+  const { usage, usageStats: stats, contextBreakdown: breakdown } = summary;
   let reading = usage;
   if (!reading) {
     const savedUsed = count(stats?.contextTokens);
@@ -197,8 +197,10 @@ export function compactingUsage(
       reading = { used: reportedUsed, size: reportedSize };
   }
   if (!reading) return undefined;
-  const under = (n: unknown) =>
-    typeof n === "number" && Number.isFinite(n) && n > 0 && (reading.size <= 0 || n < reading.size) ? n : undefined;
-  const reportedWindow = under(breakdown?.maxTokens);
-  return reportedWindow === undefined ? reading : { ...reading, size: reportedWindow };
+  const family = agentKey(summary.family ?? summary.harness ?? stats?.launcher);
+  const cap = stats?.autocompact === "capped" ? stats.autocompactCap : undefined;
+  const limit = breakdown?.maxTokens ?? (family === "claude" && reading.size > 0 ? undefined : cap);
+  return typeof limit === "number" && Number.isFinite(limit) && limit > 0 && (reading.size <= 0 || limit < reading.size)
+    ? { ...reading, size: limit }
+    : reading;
 }

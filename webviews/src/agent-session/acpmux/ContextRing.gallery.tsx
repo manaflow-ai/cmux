@@ -234,7 +234,11 @@ export default componentEntry<Props>({
     "card-autocompact-window": {
       note: "Shipped (Leo, 2026-11-02: \"whatever a user set their compact window to it should be that instead of always showing the defautl (e.g. we should be seieng 400k)\"): a 1M model whose chat compacts at 400K reads 85% · 339.9K / 400K, the window Claude Code's /context names (compactingUsage), not the model's 1M.",
       props: {
-        ...compactingUsage({ used: 339_900, size: 1_000_000 }, undefined, { maxTokens: 400_000 }),
+        ...compactingUsage({
+          family: "claude",
+          usage: { used: 339_900, size: 1_000_000 },
+          contextBreakdown: { maxTokens: 400_000 },
+        }),
         details: true,
         breakdown: {
           maxTokens: 400_000,
@@ -255,10 +259,11 @@ export default componentEntry<Props>({
     "card-model-context-window": {
       note: "A Claude model configured for a 1M context stays at 1M when usageStats carries a separate 400K autocompact cap and /context has not reported a smaller configured window.",
       props: {
-        ...compactingUsage(
-          { used: 339_900, size: 1_000_000 },
-          { autocompact: "capped", autocompactCap: 400_000, updatedAt: 1 },
-        ),
+        ...compactingUsage({
+          family: "claude",
+          usage: { used: 339_900, size: 1_000_000 },
+          usageStats: { autocompact: "capped", autocompactCap: 400_000, updatedAt: 1 },
+        }),
         details: true,
       },
       play: async (ctx) => {

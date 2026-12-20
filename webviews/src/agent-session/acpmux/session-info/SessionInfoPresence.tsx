@@ -520,7 +520,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     if (next > overflow) setOverflow((current) => (next > current ? next : current));
   }, [shell, drawn, reading, wide, paneWidth, room, side, width, column, rowCount, push, overflow, native]);
   // After `summary`: read before its declaration, it threw every render (temporal dead zone).
-  const usage = compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown);
+  const usage = compactingUsage(summary);
   const views = subagents?.views;
   const asks = subagents?.asks;
   // Environment's Changes: the folder's git changes, read as the panel shows and at each turn's end.

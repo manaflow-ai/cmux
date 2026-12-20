@@ -218,7 +218,7 @@ const browserSettleTimer: SettleTimer = (run, ms) => {
 
 /// Percent of the context window the chat has used; none before a report.
 function contextPercentOf(summary: AcpmuxSnapshot["summary"]): number | undefined {
-  const usage = compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown);
+  const usage = compactingUsage(summary);
   return usage && usage.size > 0 ? Math.round(Math.min(1, Math.max(0, usage.used / usage.size)) * 100) : undefined;
 }
 
@@ -2495,7 +2495,7 @@ export function LiveContextRing({
   "used" | "size" | "setup" | "cacheExpiresAt" | "breakdown"
 >) {
   const summary = useLiveSummary(drawn);
-  const usage = compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown);
+  const usage = compactingUsage(summary);
   return (
     <ContextRing
       {...props}
