@@ -19,12 +19,6 @@ from unittest.mock import patch
 from pathlib import Path
 
 import yaml
-
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -193,7 +187,7 @@ class MergeabilityWait(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def setUp(self):
-        self.doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        self.doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         self.text = WORKFLOW.read_text(encoding="utf-8")
 
     def test_no_step_truncates_a_pipe_under_pipefail(self):
@@ -245,7 +239,7 @@ class SelectiveCheckout(unittest.TestCase):
     """A catch-up needs the PR head, base tip and common ancestor, not every remote branch."""
 
     def test_checkout_fetches_only_the_needed_history(self):
-        doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         steps = doc["jobs"]["catch-up"]["steps"]
         checkout = next(s for s in steps if s.get("name") == "Check out the pull request")
         self.assertEqual(checkout["with"]["fetch-depth"], 1)
@@ -321,7 +315,7 @@ class KeyWiseDrivers(unittest.TestCase):
     drivers, so a conflict they resolve is no conflict, and only a real one is left to the author."""
 
     def setUp(self):
-        self.doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        self.doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         self.steps = self.doc["jobs"]["catch-up"]["steps"]
 
     def step(self, name: str) -> dict:
@@ -412,7 +406,7 @@ class MergeFailures(unittest.TestCase):
     MERGE_HEAD. The step hid its stderr, found no unmerged paths, and went on to rebuild and commit."""
 
     def setUp(self):
-        doc = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         self.steps = {step.get("name"): step for step in doc["jobs"]["catch-up"]["steps"]}
         self.tmp = Path(tempfile.mkdtemp(prefix="catch-up-merge-"))
         self.addCleanup(shutil.rmtree, self.tmp)

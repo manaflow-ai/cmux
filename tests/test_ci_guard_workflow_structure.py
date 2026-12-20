@@ -7,12 +7,6 @@ from pathlib import Path
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARD_WORKFLOW = ROOT / ".github" / "workflows" / "ci-guards.yml"
@@ -49,7 +43,7 @@ def workflow_job_block(job_name: str) -> str:
 
 
 def test_reusable_guard_structure_step_runs_each_suite_as_separate_command() -> None:
-    workflow = _safe_load_yaml(GUARD_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = yaml.safe_load(GUARD_WORKFLOW.read_text(encoding="utf-8"))
     step = next(
         step
         for step in workflow["jobs"]["workflow-guard-tests"]["steps"]
@@ -76,7 +70,7 @@ def test_cli_guard_matrix_runs_independent_slow_contracts_in_parallel() -> None:
 
 
 def test_agent_chat_uses_a_pinned_local_compiler_and_runs_tests_once() -> None:
-    workflow = _safe_load_yaml(GUARD_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = yaml.safe_load(GUARD_WORKFLOW.read_text(encoding="utf-8"))
     steps = workflow["jobs"]["workflow-guard-tests"]["steps"]
     chat_steps = [step for step in steps if step.get("working-directory") == "agent-chat"]
     assert [step["name"] for step in chat_steps] == [
@@ -97,7 +91,7 @@ def test_agent_chat_uses_a_pinned_local_compiler_and_runs_tests_once() -> None:
 
 
 def test_python_syntax_check_uses_the_cheap_quality_lane() -> None:
-    workflow = _safe_load_yaml(GUARD_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = yaml.safe_load(GUARD_WORKFLOW.read_text(encoding="utf-8"))
     step = next(
         step
         for step in workflow["jobs"]["workflow-guard-tests"]["steps"]
@@ -105,13 +99,13 @@ def test_python_syntax_check_uses_the_cheap_quality_lane() -> None:
     )
     assert step["if"] == "${{ !cancelled() && matrix.group == 'quality-determinism' }}"
 def test_ci_group_has_one_authoritative_dag_owner() -> None:
-    workflow = _safe_load_yaml(GUARD_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = yaml.safe_load(GUARD_WORKFLOW.read_text(encoding="utf-8"))
     job = workflow["jobs"]["workflow-guard-tests"]
     assert any(item.get("group") == "ci" for item in job["strategy"]["matrix"]["exclude"])
     assert all("fast-guard" not in str(step) for step in job["steps"])
     assert all("test_ci_fast_guard_status" not in str(step) for step in job["steps"])
 
-    ci = _safe_load_yaml(CI_WORKFLOW.read_text(encoding="utf-8"))
+    ci = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     fast = ci["jobs"]["fast-guards"]
     assert fast["name"] == "CI fast guards"
     # It starts beside routing and static checks: it lays ci-stable itself (.github/actions/ci-infra-lay,
@@ -132,7 +126,7 @@ def test_a_red_guard_does_not_skip_the_rest_of_its_group() -> None:
     # A step's default condition is success(): one red guard skipped every
     # later guard of its group, so a run named one failure and hid the rest
     # (cmux#22135: one release-notary failure hid 47 of its 65 guards).
-    workflow = _safe_load_yaml(GUARD_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = yaml.safe_load(GUARD_WORKFLOW.read_text(encoding="utf-8"))
     steps = workflow["jobs"]["workflow-guard-tests"]["steps"]
     grouped = [step for step in steps if "matrix.group" in str(step.get("if", ""))]
     assert len(grouped) > 100

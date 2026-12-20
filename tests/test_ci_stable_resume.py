@@ -15,12 +15,6 @@ import zipfile
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from fork_reach import eval_if  # noqa: E402
@@ -142,7 +136,7 @@ else:
         return dict(line.split("=", 1) for line in self.out.read_text().splitlines())
 
     def assert_smokes(self, *expected):
-        jobs = _safe_load_yaml((ROOT / PATH).read_text())["jobs"]
+        jobs = yaml.safe_load((ROOT / PATH).read_text())["jobs"]
         ctx = {"needs.plan.result": "success", "needs.sign.result": "skipped",
                "needs.plan.outputs.go": "true", "needs.plan.outputs.archive": "123",
                "needs.plan.outputs.restored": "true"}
@@ -191,7 +185,7 @@ else:
                     record[key] = prior
 
     def test_pin_cannot_follow_a_rerun(self):
-        plan = _safe_load_yaml((ROOT / PATH).read_text())["jobs"]["plan"]
+        plan = yaml.safe_load((ROOT / PATH).read_text())["jobs"]["plan"]
         resume, = [s for s in plan["steps"] if s.get("id") == "resume"]
         self.assertIn("inputs.resume_attempt != ''", resume["if"])
         self.assertEqual(resume["env"]["RESUME_ATTEMPT"], "${{ inputs.resume_attempt }}")
@@ -221,7 +215,7 @@ else:
             self.replay()
 
     def test_old_publisher_cannot_publish_a_restored_candidate(self):
-        publish = _safe_load_yaml((ROOT / PATH).read_text())["jobs"]["publish"]
+        publish = yaml.safe_load((ROOT / PATH).read_text())["jobs"]["publish"]
         check, = [s["run"] for s in publish["steps"] if "stable-next-publish.sh" in s.get("run", "")]
         scripts = self.root / "scripts/ci"
         scripts.mkdir(parents=True)
@@ -241,7 +235,7 @@ else:
                 self.assertEqual(b"invoked" in result.stdout, ok)
 
     def test_live_stable_rollback_check(self):
-        publish = _safe_load_yaml((ROOT / PATH).read_text())["jobs"]["publish"]
+        publish = yaml.safe_load((ROOT / PATH).read_text())["jobs"]["publish"]
         check, = [s["run"] for s in publish["steps"] if "stable-pulled.json" in s.get("run", "")]
         stub = 'curl() { printf "%s" "$RESPONSE" > "$ledger"; echo "$STATUS"; }\n'
         for status, body, ok in [(404, "", True), (200, "[]", True), (503, "", False),

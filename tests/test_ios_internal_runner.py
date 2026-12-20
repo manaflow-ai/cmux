@@ -28,12 +28,6 @@ from pathlib import Path
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
@@ -53,7 +47,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "ios-internal-nightly.yml"
 
 class Workflow(unittest.TestCase):
     def test_runs_on_states_resources_and_no_picker(self) -> None:
-        jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
+        jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
         self.assertNotIn("pick-archive-runner", jobs)
         archive = jobs["archive"]
         cells = workflow_jobs.runs_on_cells(archive)
@@ -70,7 +64,7 @@ class Workflow(unittest.TestCase):
 
 class ArchiveSource(unittest.TestCase):
     def test_same_commit_full_remote_sparse_remote_and_verified_mirror(self):
-        archive = _safe_load_yaml(WORKFLOW.read_text())["jobs"]["archive"]
+        archive = yaml.safe_load(WORKFLOW.read_text())["jobs"]["archive"]
         steps = {step.get("name"): step for step in archive["steps"]}
         kept = steps["Checkout from the verified fleet mirror"]["run"]
         cold = steps["Checkout the commit"]["run"]
@@ -185,7 +179,7 @@ class StoreSdk(unittest.TestCase):
     and the archive refuses an app whose DTSDKName is below iphoneos27."""
 
     def steps(self, job: str) -> list[dict]:
-        return _safe_load_yaml(WORKFLOW.read_text())["jobs"][job]["steps"]
+        return yaml.safe_load(WORKFLOW.read_text())["jobs"][job]["steps"]
 
     def test_archive_and_signer_try_usable_release_sdks(self) -> None:
         steps = [next(s for s in self.steps(job) if s.get("name") == "Select Xcode")

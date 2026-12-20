@@ -26,12 +26,6 @@ from unittest import mock
 
 import yaml
 
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-def _safe_load_yaml(stream):
-    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import gh_expressions  # noqa: E402
@@ -734,7 +728,7 @@ class RouterTest(unittest.TestCase):
 
     def test_workflow_posts_it_and_runs_the_gate_job(self) -> None:
         import yaml
-        wf = _safe_load_yaml((ROOT / ".github/workflows/pr-router.yml").read_text())
+        wf = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())
         route = wf["jobs"]["route"]
         self.assertIn("ui_status", route["outputs"])
         checkout = next(s for s in route["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
@@ -1061,7 +1055,7 @@ class LookFailedTest(unittest.TestCase):
                 self.assertEqual(post.call_count, posted)
 
     def test_ui_free_paths_get_no_look(self) -> None:
-        wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
         plan = next(s["run"] for s in wf["jobs"]["plan"]["steps"] if s.get("id") == "plan")
         stub = r"""
 git() {
@@ -1373,7 +1367,7 @@ python3() {
 
     def test_workflow_posts_the_record_on_trusted_apps_in_turn(self) -> None:
         import yaml
-        wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
         step = next(s for s in wf["jobs"]["publish"]["steps"] if s.get("name") == "Post the proof record")
         # 2026-11-28, cmux#62400: the pool's token alone (pull_requests: read) was refused, and nothing said so.
         posters = [match.group(0) for match in gh_expressions.EXPRESSION.finditer(step["env"]["POST_TOKENS"])]
@@ -1396,7 +1390,7 @@ python3() {
 
     def test_workflows_post_it(self) -> None:
         import yaml
-        wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
         job = wf["jobs"]["publish"]
         self.assertEqual(job["permissions"].get("statuses"), "write")
         step = next(s for s in job["steps"] if s.get("name") == "Post cmux/ui-proof for a look that could not run")
@@ -1412,7 +1406,7 @@ python3() {
         self.assertIn("${{ secrets.CI_POOL_TOKEN_2 }}", toks)
         self.assertIn("ui_proof_verdict.py", "\n".join(
             s.get("with", {}).get("sparse-checkout", "") for s in job["steps"]) + str(job))
-        sw = _safe_load_yaml((ROOT / ".github/workflows/ui-proof-stale-sweep.yml").read_text())
+        sw = yaml.safe_load((ROOT / ".github/workflows/ui-proof-stale-sweep.yml").read_text())
         self.assertIn("schedule", sw[True])
         sj = sw["jobs"]["sweep"]
         self.assertEqual(sj["permissions"].get("statuses"), "write")
@@ -1420,7 +1414,7 @@ python3() {
 
     def test_nothing_to_look_at_is_terminal_and_does_not_publish_empty_proof(self) -> None:
         import yaml
-        wf = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-hot-verify.yml").read_text())
         steps = wf["jobs"]["publish"]["steps"]
         stage = next(s for s in steps if s.get("name") == "Unpack and stage")
         self.assertIn('echo "needs_build=false" >> "$GITHUB_OUTPUT"', stage["run"])
