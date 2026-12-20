@@ -1508,7 +1508,15 @@ fn own_server_instructions_move_to_a_system_prompt_every_chat_shares() {
     assert!(at("acpmux") < at("cmux-sessions") && at("cmux-sessions") < at("cmux-subsessions"));
     assert!(one.contains(crate::offer_mcp::INSTRUCTIONS), "{one}");
     assert!(one.contains(&crate::subsession_mcp::instructions()), "{one}");
-    assert!(one.contains("with bg_start"), "{one}");
+    // The entire cached acpmux section must match what this
+    // server would have sent at initialize, exactly once.
+    let expected =
+        crate::tool_env::sync_scope(Default::default(), || crate::acpmux_mcp::env_instructions())
+            .unwrap();
+    let section = one.split_once("## acpmux\n").unwrap().1.split("\n\n## ").next().unwrap();
+    assert_eq!(section, expected);
+    assert_eq!(one.matches(crate::github_status::STEER).count(), 1, "{one}");
+    assert!(!one.contains("with bg_start"), "{one}");
     // The servers with instructions are told they are in the prompt; the rest keep their env.
     let flag = |name: &str| {
         let server = tools.servers.iter().find(|s| s.name == name).unwrap();
