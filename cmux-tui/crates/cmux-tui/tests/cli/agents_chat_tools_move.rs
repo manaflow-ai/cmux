@@ -790,9 +790,17 @@ fn a_headless_chief_keeps_its_bound_mux_for_acp_only_moves() {
         if explicit {
             cmd.arg("--app-socket").arg(&sentinel);
         }
-        cmd.arg("--json").args(["chat", "move", &id]).args(words).arg("--dry-run").output().unwrap()
+        cmd.arg("--json");
+        if words.first() != Some(&"evacuate") {
+            cmd.args(["chat", "move", &id]);
+        }
+        cmd.args(words).arg("--dry-run").output().unwrap()
     };
-    for words in [&["--to", "auto"][..], &["--from", "missing-peer", "--to", "here"][..]] {
+    for words in [
+        &["evacuate", "--to", "peer-mac"][..],
+        &["--to", "auto"][..],
+        &["--from", "missing-peer", "--to", "here"][..],
+    ] {
         let ordinary = invoke(false, false, words);
         let scoped = invoke(true, false, words);
         let refusal = invoke(true, true, words);
@@ -817,7 +825,11 @@ fn a_headless_chief_keeps_its_bound_mux_for_acp_only_moves() {
             actual["details"]["answer"], expected["details"]["answer"],
             "{baseline} {bound}"
         );
-        assert!(bound.contains(&id), "{bound}");
+        if words.first() == Some(&"evacuate") {
+            assert!(bound.contains("peer-mac"), "{bound}");
+        } else {
+            assert!(bound.contains(&id), "{bound}");
+        }
         assert!(
             !refusal.status.success() && describe(&refusal).contains("socket.no_app"),
             "{refusal:?}"

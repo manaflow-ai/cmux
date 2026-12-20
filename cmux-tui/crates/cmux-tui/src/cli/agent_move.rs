@@ -348,7 +348,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         global.app_socket.is_some() || global.socket.is_some() || global.session.is_some();
     // A headless Chief has no app to query. Only moves that use
     // acpmux alone can keep that machine's already-bound socket.
-    let bound = machine_mux.filter(|_| !super::agent_move_cloud::needs_facts(ask.target, ask.from));
+    let bound = machine_mux.filter(|_| !ask.needs_app_facts());
     if selected && bound.is_none() {
         global = match super::agent_move_v2::pin_source(&global) {
             Ok(source) => source,

@@ -90,7 +90,7 @@ fn cloud_word(target: &str) -> Option<&str> {
 }
 
 /// Whether `target` (agent_move's `--to`, `here` already read as `local`) needs the app's facts.
-pub(super) fn needs_facts(target: &str, from: Option<&str>) -> bool {
+fn needs_facts(target: &str, from: Option<&str>) -> bool {
     !(target == "auto" || (target == "local" && from.is_some()))
 }
 
@@ -438,6 +438,19 @@ pub(super) struct Ask<'a> {
     pub yes: bool,
 }
 
+impl Ask<'_> {
+    /// Only bringing every idle chat back here from an unspecified
+    /// machine needs the app's Cloud tab list. Named peer evacuations
+    /// stay on the already selected acpmux daemon.
+    pub(super) fn needs_app_facts(&self) -> bool {
+        if self.all_idle {
+            self.target == "local" && self.from.is_none()
+        } else {
+            needs_facts(self.target, self.from)
+        }
+    }
+}
+
 /// The sessions of every chat the app shows on a Cloud machine, in a stable order.
 pub(super) fn cloud_sessions(facts: &Facts) -> Vec<String> {
     let mut sessions: Vec<String> = facts
@@ -466,7 +479,7 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
             ));
         }
         // `cmux move --all --to here`: every chat the app shows on a Cloud machine comes back.
-        if ask.target != "local" || ask.from.is_some() {
+        if !ask.needs_app_facts() {
             return None;
         }
     }
