@@ -17,6 +17,107 @@ import Testing
                 author: author ?? me.id, parts: [.text("t\(seq)")], createdAt: Date(timeIntervalSince1970: Double(seq)))
     }
 
+    @Test func aCloudCommitKeepsItsTransportAfterMappingTheLocalParticipant() throws {
+        let row = message(1, key: "cli-1234567890abcdef1234567890abcdef")
+        let window = TranscriptWindow(messages: [row])
+        for cloud in [false, true] {
+            let item = try #require(window.items(pending: [], me: me.id, cloud: cloud).first)
+            #expect(item.committedInCloud == cloud)
+            #expect(item.author == me.id)
+            #expect(item.key == row.clientMessageID)
+        }
+    }
+
+    @Test func cachedCLIRepliesOutsideTheFirstPageAreFetchedAgainOnlyWithoutEvidence() throws {
+        for evidence in [nil, false, true] as [Bool?] {
+            var rows = (1...200).map { message(Seq($0), key: "id-\($0)") }
+            let key = "cli-1234567890abcdef1234567890abcdef"
+            var reply = message(75, key: key)
+            reply.parts = [.text("[from Basil] on task")]
+            reply.threadRoot = MessageID("m1")
+            reply.replyTo = PartRef(message: MessageID("m1"))
+            reply.hasExplicitThreadRoot = evidence
+            rows[74] = reply
+            var snapshot = HomeCacheSnapshot()
+            snapshot.me = me
+            snapshot.conversations = [summary(lastSeq: 200)]
+            snapshot.windows = [conv: rows]
+            var mirror = HomeMirror()
+            mirror.seed(snapshot)
+            let restored = try #require(mirror.windows[conv])
+            #expect(restored.messages.first?.seq == 1)
+            #expect(restored.missingThreadEvidence(before: 141).isEmpty == (evidence != nil))
+            #expect(restored.messages.last?.seq == 200)
+        }
+    }
+
+    @Test func cappedAndAdvancingSnapshotsRefreshOnlyTheRetainedReplyEvidence() throws {
+        for (count, seq, newest, limit) in [(60, 1, 61, 60), (200, 150, 220, 50)] {
+            var rows = (1...count).map { message(Seq($0), key: "id-\($0)") }
+            let key = "cli-1234567890abcdef1234567890abcdef"
+            var reply = message(Seq(seq), key: key)
+            reply.parts = [.text("[from Basil] my notes")]
+            reply.threadRoot = MessageID("earlier")
+            reply.replyTo = PartRef(message: MessageID("earlier"))
+            rows[seq - 1] = reply
+            var snapshot = HomeCacheSnapshot()
+            snapshot.me = me
+            snapshot.conversations = [summary(lastSeq: Seq(count))]
+            snapshot.windows = [conv: rows]
+            var mirror = HomeMirror()
+            mirror.seed(snapshot)
+            let tail = ((newest - limit + 1)...newest).map { message(Seq($0), key: "id-\($0)") }
+            mirror.apply(page: ConversationPage(conversation: summary(lastSeq: Seq(newest)), messages: tail))
+            let kept = try #require(mirror.windows[conv])
+            let first = try #require(tail.first?.seq)
+            let reads = kept.missingThreadEvidence(before: first)
+            #expect(reads.count == 1)
+            #expect(reads.first?.before == Seq(seq + 1))
+            #expect(reads.first?.limit == 1)
+            var wrong = message(Seq(seq + 1), key: key)
+            wrong.hasExplicitThreadRoot = true
+            let wrongChanged = mirror.restoreThreadEvidence([wrong], in: conv)
+            #expect(!wrongChanged)
+            reply.hasExplicitThreadRoot = false
+            reply.parts = [.text("Older version")]
+            let changed = mirror.restoreThreadEvidence([reply], in: conv)
+            #expect(changed)
+            let refreshed = try #require(mirror.windows[conv])
+            #expect(refreshed.messages.count == newest)
+            #expect(refreshed.messages[seq - 1].hasExplicitThreadRoot == false)
+            #expect(refreshed.messages[seq - 1].parts == [.text("[from Basil] my notes")])
+            #expect(refreshed.missingThreadEvidence(before: first).isEmpty)
+        }
+    }
+
+    @MainActor @Test func aDraftSavePreservesAllOfflineRowsWhileThreadEvidenceIsMissing() async throws {
+        let cache = HomeClientViewCacheTests.cache()
+        let view = HomeClientViewCache(cache: cache, writeDelay: .zero, clock: ContinuousClock())
+        var snapshot = HomeCacheSnapshot()
+        snapshot.me = me
+        var last = message(200, key: "cli-1234567890abcdef1234567890abcdef")
+        last.parts = [.text("[from Basil]no space")]
+        last.replyTo = PartRef(message: MessageID("m2"))
+        last.threadRoot = MessageID("m1")
+        var head = summary(lastSeq: 200)
+        head.lastMessage = last
+        snapshot.conversations = [head]
+        snapshot.windows = [conv: (1...199).map { message(Seq($0), key: "row-\($0)") } + [last]]
+        var mirror = HomeMirror()
+        mirror.seed(snapshot)
+        var owner = HomeCacheState()
+        owner.me = mirror.me
+        owner.conversations = mirror.conversations
+        owner.windows = mirror.windows.mapValues(\.messages)
+        view.ownerState = { owner }
+        view.setDraft("keep this", for: conv)
+        await view.flush()
+        let reloaded = try #require(cache.load())
+        #expect(reloaded.drafts[conv] == "keep this")
+        #expect(reloaded.windows[conv]?.count == 200)
+        #expect(reloaded.conversations.first?.lastMessage == last)
+    }
+
     @Test func echoSettlesASendAndKeepsItsID() {
         var mirror = HomeMirror()
         mirror.apply(inbox: InboxSnapshot(me: me, conversations: [summary()], rev: 1))

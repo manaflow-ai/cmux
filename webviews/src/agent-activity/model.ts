@@ -124,17 +124,35 @@ export function normalizeFilter(filter: string): string {
   return filter.trim().toLocaleLowerCase();
 }
 
+const lowerFieldsCache = new WeakMap<ActivitySession, readonly string[]>();
+
+function lowerSearchFields(session: ActivitySession): readonly string[] {
+  let fields = lowerFieldsCache.get(session);
+  if (!fields) {
+    const out: string[] = [
+      session.label.toLocaleLowerCase(),
+      session.agentName.toLocaleLowerCase(),
+      session.agentKind.toLocaleLowerCase(),
+      session.workspaceTitle ? session.workspaceTitle.toLocaleLowerCase() : "",
+      session.terminalTitle ? session.terminalTitle.toLocaleLowerCase() : "",
+      session.machineName.toLocaleLowerCase(),
+    ];
+    for (let i = 0; i < session.targetApps.length; i += 1) {
+      out.push(session.targetApps[i]!.toLocaleLowerCase());
+    }
+    fields = out;
+    lowerFieldsCache.set(session, fields);
+  }
+  return fields;
+}
+
 function matchesNeedle(session: ActivitySession, needle: string): boolean {
   if (!needle) return true;
-  return [
-    session.label,
-    session.agentName,
-    session.agentKind,
-    session.workspaceTitle ?? "",
-    session.terminalTitle ?? "",
-    session.machineName,
-    ...session.targetApps,
-  ].some((value) => value.toLocaleLowerCase().includes(needle));
+  const fields = lowerSearchFields(session);
+  for (let i = 0; i < fields.length; i += 1) {
+    if (fields[i]!.includes(needle)) return true;
+  }
+  return false;
 }
 
 export function matches(session: ActivitySession, filter: string): boolean {
@@ -147,16 +165,40 @@ export function listOrder(a: ActivitySession, b: ActivitySession): number {
   return a.id.localeCompare(b.id);
 }
 
-let lastGroups: { inputs: unknown[]; result: ActivityGroup[] } | undefined;
+let lastGroups:
+  | {
+      sessionsByMachine: ActivityState["sessionsByMachine"];
+      machineNames: ActivityState["machineNames"];
+      connections: ActivityState["connections"];
+      filter: string;
+      thisMac: string;
+      result: ActivityGroup[];
+    }
+  | undefined;
 
 /** The grouped, filtered, ordered session list. One render asks for it from several places (the
  * follow subscription, then the layout), and a frame event changes none of its inputs, so the last
  * projection is reused while the inputs are the same values. Callers treat the result as read-only. */
 export function groups(state: ActivityState): ActivityGroup[] {
-  const inputs = [state.sessionsByMachine, state.machineNames, state.connections, state.filter, state.strings.thisMac];
-  if (lastGroups && inputs.every((input, index) => input === lastGroups!.inputs[index])) return lastGroups.result;
+  if (
+    lastGroups &&
+    lastGroups.sessionsByMachine === state.sessionsByMachine &&
+    lastGroups.machineNames === state.machineNames &&
+    lastGroups.connections === state.connections &&
+    lastGroups.filter === state.filter &&
+    lastGroups.thisMac === state.strings.thisMac
+  ) {
+    return lastGroups.result;
+  }
   const result = projectGroups(state);
-  lastGroups = { inputs, result };
+  lastGroups = {
+    sessionsByMachine: state.sessionsByMachine,
+    machineNames: state.machineNames,
+    connections: state.connections,
+    filter: state.filter,
+    thisMac: state.strings.thisMac,
+    result,
+  };
   return result;
 }
 
@@ -208,10 +250,11 @@ export function currentFrameEvent(state: ActivityState): ActivityEvent | undefin
   const current = currentEvent(state);
   if (!current) return undefined;
   const index = seqIndex(events, current.seq);
-  return events
-    .slice(0, index + 1)
-    .reverse()
-    .find((event) => displayFrame(event) !== undefined);
+  for (let i = index; i >= 0; i -= 1) {
+    const event = events[i]!;
+    if (displayFrame(event) !== undefined) return event;
+  }
+  return undefined;
 }
 
 /** Every event that kept a screenshot, oldest first: the frames the viewer steps through. */
