@@ -192,3 +192,33 @@ fn the_apps_extra_agent_names_the_resident_session() {
     let rows = join(A, None, &empty, &[]);
     assert!(rows.len() == 1 && rows[0].session.is_none());
 }
+
+#[test]
+fn moved_chat_uses_the_bound_peer_and_exposes_the_mux_id_for_native_tabs() {
+    let mut local = chat("mux", "closed");
+    local.host_name = Some("old".into());
+    local.agent_session_id = Some("native".into());
+    let mut peer = chat("mux", "ready");
+    peer.host_name = Some("peer".into());
+    peer.agent_session_id = Some("native".into());
+    peer.details.lane_state = Some("failed".into());
+    let sessions = [local, peer];
+    for id in ["mux", "native"] {
+        let tab = json!({"id": TAB, "agent": {"session": id, "host_name": "peer"}});
+        let rows = serde_json::to_value(join(A, None, &[tab], &sessions)).unwrap();
+        assert_eq!(rows[0]["session"], id);
+        assert_eq!(rows[0]["state"], "idle");
+        assert_eq!(rows[0]["lane_state"], "failed");
+        if id == "native" {
+            assert_eq!(rows[0]["acp_session"], "mux");
+        } else {
+            assert!(rows[0].get("acp_session").is_none());
+        }
+    }
+    let tab = json!({"id": TAB, "agent": {"session": "mux", "host": "old"}});
+    let row = resolve_tab(TAB, &[tab], &sessions).unwrap().unwrap();
+    assert_eq!(row.state, "ended");
+    let tab = json!({"id": TAB, "agent": {"session": "mux"}});
+    let row = resolve_tab(TAB, &[tab], &sessions).unwrap().unwrap();
+    assert_eq!(row.state, "idle");
+}
