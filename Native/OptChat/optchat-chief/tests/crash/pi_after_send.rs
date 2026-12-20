@@ -178,13 +178,18 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         if route == "older_retraction" {
             state.awaiting.clear();
             state.open_answers.push("msg_1".into());
-        } else if route == "own_final" {
+        } else if route == "own_final" || route.starts_with("own_warning") {
             let id = &state.turn.as_ref().unwrap().key;
-            let op = json!({"kind":"message.send","client_msg_id":id,"parts":[{"type":"text","text":"Published ticket 216"}],"answers":["msg_1"],"answers_pending":["msg_1"]});
+            let body = if route == "own_final" {
+                "Published ticket 216"
+            } else {
+                optchat_chief::acpmux::UNCONFIRMED
+            };
+            let op = json!({"kind":"message.send","client_msg_id":id,"parts":[{"type":"text","text":body}],"answers":["msg_1"],"answers_pending":["msg_1"]});
             state.outbox.push(
                 serde_json::from_value(json!({
                     "conversation":state.conversation, "idempotency_key":id,"op":op,
-                    "coverage":{"seen":[]}
+                    "coverage":{"seen":[]},"attempted":route=="own_warning_attempted"
                 }))
                 .unwrap(),
             );
@@ -250,7 +255,7 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
             .messages
             .extend((2..=515).map(|seq| message(seq, "agent_mux", "activity")));
     }
-    if route == "early_retracted" {
+    if matches!(route, "early_retracted" | "own_warning_early_retracted") {
         h.owner.lock().unwrap().messages[0].retracted_at = Some("now".into());
     }
     if route == "tokens" {
@@ -275,7 +280,16 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
             .rejects
             .push_back(Some("agent_budget".into()));
     }
-    if matches!(route, "changed" | "retracted" | "queued" | "unrelated") {
+    if matches!(
+        route,
+        "changed"
+            | "retracted"
+            | "queued"
+            | "unrelated"
+            | "own_warning_flushed"
+            | "own_warning_flushed_deleted"
+            | "own_warning_flushed_refusal"
+    ) {
         {
             let mut o = h.owner.lock().unwrap();
             if route == "changed" {
@@ -285,9 +299,26 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
                 o.messages[0].retracted_at = Some("now".into());
             }
         }
+        if route == "own_warning_flushed_refusal" {
+            h.owner
+                .lock()
+                .unwrap()
+                .rejects
+                .push_back(Some("agent_budget".into()));
+        }
         h.agents.inner.lock().unwrap().conditional_busy = true;
         h.agents.set_events("s1", events[..4].to_vec());
         h.connect();
+        if route.starts_with("own_warning_flushed") {
+            // The orphan remains deliberately busy until the disconnect.
+            // The owner has synchronously handled the send at connect.
+            let mut o = h.owner.lock().unwrap();
+            assert_eq!(o.sends().len(), 1);
+            assert_eq!(o.sends()[0].1, optchat_chief::acpmux::UNCONFIRMED);
+            if route == "own_warning_flushed_deleted" {
+                o.messages[0].retracted_at = Some("now".into());
+            }
+        }
         if route == "unrelated" {
             assert_eq!(h.brain.awaiting_replies().len(), 1);
         }
@@ -331,4 +362,57 @@ fn a_pi_live_final_pending_child_does_not_receive_the_same_final_again() {
     let posts = h.owner.lock().unwrap().sends();
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert_eq!(posts[0].1, "Published ticket 216");
+}
+
+#[test]
+fn an_unconfirmed_parent_warning_cannot_replace_the_actual_pi_answer() {
+    for route in [
+        "own_warning",
+        "own_warning_attempted",
+        "own_warning_refused",
+    ] {
+        let h = pi_post_send(true, route);
+        let posts = h.owner.lock().unwrap().sends();
+        let accepted = serde_json::to_string(&h.owner.lock().unwrap().messages).unwrap();
+        assert_eq!(
+            accepted.matches("Published ticket 216").count(),
+            1,
+            "{route}: {posts:?}"
+        );
+        if route == "own_warning" {
+            assert_eq!(posts.len(), 1, "{posts:?}");
+        }
+        assert_eq!(posts.last().unwrap().1, "Published ticket 216");
+    }
+}
+
+#[test]
+fn a_pi_warning_flushed_before_the_orphan_was_idle_does_not_suppress_its_answer() {
+    let h = pi_post_send(true, "own_warning_flushed");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    assert_eq!(posts.last().unwrap().1, "Published ticket 216");
+}
+
+#[test]
+fn a_pi_warning_refused_before_the_orphan_was_idle_does_not_replace_its_answer() {
+    let h = pi_post_send(true, "own_warning_flushed_refusal");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    assert_eq!(posts.last().unwrap().1, "Published ticket 216");
+}
+
+#[test]
+fn a_pi_warning_retraction_before_or_after_the_post_stops_the_answer() {
+    for route in ["own_warning_early_retracted", "own_warning_flushed_deleted"] {
+        let h = pi_post_send(true, route);
+        let posts = h.owner.lock().unwrap().sends();
+        assert!(
+            !posts.iter().any(|p| p.1 == "Published ticket 216"),
+            "{route} {posts:?}"
+        );
+        if route == "own_warning_early_retracted" {
+            assert!(posts.is_empty(), "{posts:?}")
+        }
+    }
 }

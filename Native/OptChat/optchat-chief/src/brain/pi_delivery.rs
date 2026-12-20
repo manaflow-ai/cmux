@@ -2,6 +2,14 @@
 //! Its terminal result owns one delivery, independent of earlier progress.
 use super::Brain;
 
+/// An owner acknowledgement of this diagnostic closes the watchdog,
+/// but does not deliver any answer recovered from the same turn.
+pub(super) fn is_warning(entry: &crate::state::OutboxEntry, source: &str) -> bool {
+    super::reply_ledger::same_delivery(&entry.idempotency_key, source)
+        && matches!(&entry.op, cmux_conversation::Op::MessageSend { parts, .. }
+            if matches!(parts.as_slice(), [cmux_conversation::Part::Text { text, .. }] if text == crate::acpmux::UNCONFIRMED))
+}
+
 impl Brain {
     pub(super) fn finish_pi_result(
         &mut self,
@@ -46,6 +54,7 @@ impl Brain {
             .filter(|r| !silent && r.from_session.as_deref() == Some(session))
             .map(|r| r.answers.clone())
             .unwrap_or_default();
+        let sealed = diagnostic.starts_with("answer:");
         let mut progress = Default::default();
         let mut source = String::new();
         let (conversation, mut answers) = match resume {
@@ -68,7 +77,8 @@ impl Brain {
                 // A posted progress reply already satisfied the watchdog
                 // but its CLI caller is still waiting for the last child.
                 answers.retain(|id| {
-                    (unfinished.contains(id) && progress.contains_key(id))
+                    (sealed && failed.warning_only)
+                        || (unfinished.contains(id) && progress.contains_key(id))
                         || self.state.open_answers.contains(id)
                         || (!silent && self.state.awaiting.iter().any(|a| a.id == *id))
                 });
@@ -85,6 +95,7 @@ impl Brain {
         // A live worker may already have saved a failure diagnosis
         // before the first successful recovery read. Keep that answer.
         let had_ids = !answers.is_empty();
+        let warning = |entry: &crate::state::OutboxEntry| sealed && is_warning(entry, &source);
         for entry in &self.state.outbox {
             if entry.conversation == conversation
                 && entry
@@ -104,6 +115,11 @@ impl Brain {
             {
                 // A delayed progress post explicitly leaves the child
                 // open. It cannot stand in for the final result.
+                // A missing receipt can enqueue a warning under the
+                // live turn's key before the actual answer is read.
+                if warning(entry) {
+                    continue;
+                }
                 let same_final =
                     super::reply_ledger::same_delivery(&entry.idempotency_key, &source);
                 answers.retain(|id| {
@@ -124,6 +140,28 @@ impl Brain {
                 .all(|id| self.state.spawns.values().any(|s| s.working_for(id)))
             {
                 return false;
+            }
+        }
+        if sealed {
+            // Drop an untried warning only if this answer covers it
+            // completely. Never rewrite or forget an attempted op.
+            self.state.outbox.retain(|entry| {
+                entry.attempted || entry.conversation != conversation || !warning(entry)
+                    || !matches!(&entry.op, cmux_conversation::Op::MessageSend { answers: ids, .. }
+                        if !ids.is_empty() && ids.iter().all(|id| answers.contains(id) && !entry.reopened.contains(id)))
+            });
+            if self.state.conversation.as_deref() == Some(&conversation) {
+                for row in &mut self.state.awaiting {
+                    if answers.contains(&row.id)
+                        && row.final_notice.as_deref() == Some(crate::acpmux::UNCONFIRMED)
+                        && row
+                            .notice_key
+                            .as_deref()
+                            .is_some_and(|key| super::reply_ledger::same_delivery(key, &source))
+                    {
+                        row.final_notice = None;
+                    }
+                }
             }
         }
         if self.state.conversation.as_deref() == Some(&conversation) {

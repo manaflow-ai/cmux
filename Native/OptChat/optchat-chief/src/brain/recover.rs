@@ -439,6 +439,12 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 state.orphan_replies.insert(
                     session.clone(),
                     crate::state::AdoptedReply {
+                        // Home can acknowledge this warning between
+                        // adoption and the first successful receipt read.
+                        warning_only: state.outbox.iter().any(|entry| {
+                            turn.conversation.as_ref() == Some(&entry.conversation)
+                                && super::pi_delivery::is_warning(entry, &turn.key)
+                        }),
                         turn_key: turn.key.clone(),
                         sent_progress: turn.sent_progress.clone(),
                         answers: adopted_answers,

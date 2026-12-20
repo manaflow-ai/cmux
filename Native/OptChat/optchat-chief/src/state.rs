@@ -1833,6 +1833,10 @@ pub struct AdoptedReply {
     /// acknowledgement can arrive while a different turn is running.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub turn_key: String,
+    /// The live turn posted only the missing-receipt diagnostic.
+    /// A later sealed answer is still owed, even after acknowledgement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub warning_only: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sent_progress: BTreeMap<String, u64>,
     pub answers: Vec<String>,
