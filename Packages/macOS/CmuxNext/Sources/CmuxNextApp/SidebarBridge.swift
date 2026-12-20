@@ -78,7 +78,7 @@ final class SidebarBridge {
             state?.focus.send(.sidebarVisibility(hidden: presentation == .hidden))
         }
         container.sidebarView.contextMenuProvider = { [weak self] target in self?.contextMenu(for: target) }
-        container.sidebarView.driveMenuItem = Self.driveMenuItem(services)
+        container.sidebarView.driveMenuItem = Self.driveMenuItem(services); container.sidebarView.onAddMachine = { [weak services] in _ = services?.registry.perform("machine.add", invocation: ActionInvocation(origin: .user)) }
         groupFlow.wireEditor()
         SidebarWorkspacePins.wire(self)
         model.agentSignatures = services.agentSignatures

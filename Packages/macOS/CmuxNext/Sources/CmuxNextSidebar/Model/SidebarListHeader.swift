@@ -5,4 +5,6 @@ public nonisolated enum SidebarListHeader: String, Hashable, Sendable, Codable {
     case projects
     /// Over every workspace in no group, the newest activity first.
     case recents
+    /// A footer row that opens the action registry's machine-adding flow.
+    case addMachine
 }
