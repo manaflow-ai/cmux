@@ -167,6 +167,26 @@ final class AgentPaneMetalSide {
         return (id, records.frames.count)
     }
 
+    /// `debug.metal_transcript` `press`: the control at `point` (from the first live side's top-left) runs as a
+    /// click's would. Returns its action.
+    static func press(at point: CGPoint) -> String? {
+        guard let view = views.first, let ref = view.surface.viewport.control(at: point),
+              let (item, control) = view.surface.document.control(ref) else { return nil }
+        view.onControl?(item, control.action)
+        return control.action
+    }
+
+    /// `debug.metal_transcript` `page_click`: a click on the `nth` (default the last) element matching `selector` in
+    /// the first live side's React page.
+    static func clickPage(_ selector: String, nth: Int?) -> Bool {
+        guard let pane = panes.first(where: { side(of: $0, create: false)?.on == true }),
+              let data = try? JSONSerialization.data(withJSONObject: [selector]) else { return false }
+        let json = String(decoding: data, as: UTF8.self).dropFirst().dropLast()
+        let index = nth.map(String.init) ?? "all.length - 1"
+        pane.evaluateScript("(() => { const all = document.querySelectorAll(\(json)); all[\(index)]?.click(); })();")
+        return true
+    }
+
     /// Every live side's view (DEBUG automation: `debug.metal_transcript` `select`).
     static var views: [MetalTranscriptNSView] { panes.compactMap { side(of: $0, create: false) }.filter(\.on).map(\.view) }
     static var paneCount: Int { views.count }

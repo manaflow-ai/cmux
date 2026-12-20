@@ -15,7 +15,9 @@ public import CmuxNextSettings
 /// `bench` (`fixtures`, comma separated; `out`, the JSON path), `close`, `live` (`enabled`: the Metal transcript beside
 /// every agent chat pane), `inject` (`fixture`, default `mixed-40`; `kinds`, `count`: only those; `session`: a fixture's items as acpmux records into
 /// a live pane's chat, so the page and the Metal side draw the same records), `scroll` (`kind`, `nth` or `offset`),
-/// `select` (`from`, `to`: [block, index] on every Metal view; omitted clears), `state`.
+/// `select` (`from`, `to`: [block, index] on every Metal view; omitted clears), `press` (`x`, `y`: points from the
+/// Metal side's top-left; the control there runs as a click's would, for a window that is not key, which takes no
+/// first click), `page_click` (`selector`, `nth`, default the last: a click on the React page's element), `state`.
 @MainActor
 public final class AgentPaneMetalDebug {
     /// The open debug window (`open`, `bench`, the launch hook); nil once it closes.
@@ -101,6 +103,16 @@ public final class AgentPaneMetalDebug {
             Self.scroll(screen.view, to: params["kind"]?.stringValue, nth: params["nth"]?.intValue ?? 0,
                    offset: params["offset"]?.doubleValue)
             return state()
+        case "press":
+            let point = CGPoint(x: params["x"]?.doubleValue ?? 0, y: params["y"]?.doubleValue ?? 0)
+            guard let action = AgentPaneMetalSide.press(at: point) else { return .object(["error": .string("no control there")]) }
+            return .object(["pressed": .string(action)])
+        case "page_click":
+            guard let selector = params["selector"]?.stringValue,
+                  AgentPaneMetalSide.clickPage(selector, nth: params["nth"]?.intValue) else {
+                return .object(["error": .string("no agent chat pane with the Metal side")])
+            }
+            return .object(["clicked": .string(selector)])
         case "live":
             AgentPaneMetalSide.setEnabled(params["enabled"]?.boolValue ?? (AgentPaneMetalSide.paneCount == 0))
             return state()
