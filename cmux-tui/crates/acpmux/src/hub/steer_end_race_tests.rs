@@ -356,25 +356,33 @@ async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool, yield_first: 
             (row.prompt_id.clone(), row.turn_id.clone())
         };
         let before = session.cancels.load(std::sync::atomic::Ordering::SeqCst);
-        let edit = json!({"op":"send_now","sessionId":session.id,"promptId":prompt_id});
-        hub.queue_edit(&session, &edit, crate::hub::Control::Local, false, None).await.unwrap();
+        let following = send("second queued correction", true);
         tokio::time::timeout(WAIT, async {
-            loop {
-                if session.cancels.load(std::sync::atomic::Ordering::SeqCst) != before
-                    || session
-                        .queue
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .any(|q| q.prompt_id == prompt_id && q.turn_id != queued_turn)
-                {
-                    break;
-                }
+            while session.queue.lock().unwrap().len() < 2 {
                 tokio::task::yield_now().await;
             }
         })
         .await
-        .expect("Send now did not settle");
+        .unwrap();
+        let edit = json!({"op":"send_now","sessionId":session.id,"promptId":prompt_id});
+        let reply =
+            hub.queue_edit(&session, &edit, crate::hub::Control::Local, false, None).await.unwrap();
+        assert_eq!(reply["sent"], "next", "Send now must not dequeue while yielding");
+        let rows = session.queue();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].turn_id, queued_turn);
+        assert_eq!(rows[0].prompt_id, prompt_id);
+        assert!(rows[0].sent_now && !rows[0].steer);
+        assert!(hub.remove_queued(&session, &rows[1].prompt_id));
+        let _ = tokio::time::timeout(WAIT, following).await.unwrap();
+        // Nonsteering agents must likewise avoid the hard Stop.
+        session.steering.store(false, std::sync::atomic::Ordering::SeqCst);
+        let next = json!({"op":"steer","sessionId":session.id,"promptId":prompt_id});
+        let reply =
+            hub.queue_edit(&session, &next, crate::hub::Control::Local, false, None).await.unwrap();
+        assert_eq!(reply["sent"], "next");
+        assert_eq!(session.queue()[0].turn_id, queued_turn);
+        session.steering.store(true, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(
             session.cancels.load(std::sync::atomic::Ordering::SeqCst),
             before,

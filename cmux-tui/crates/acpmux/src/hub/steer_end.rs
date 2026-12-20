@@ -571,6 +571,7 @@ impl Hub {
         // confirmed write the host owns both of these transitions.
         // Other wires can still refuse an unread correction.
         let release_on_write = delivery.is_some()
+            && child.confirms_input()
             && (child.runs_claude_translator()
                 || session.read_meta(|m| answers_earlier_prompt_early(m.agent_info.as_ref())));
         let answer = agent_prompt_hook(
@@ -872,6 +873,41 @@ impl Session {
         let gate = Arc::new(tokio::sync::RwLock::new(()));
         now.deliveries.insert(turn.to_owned(), Arc::downgrade(&gate));
         gate
+    }
+
+    /// The next prompt must be placed without cancelling any turn.
+    /// When the yield already owns this handoff Send now cannot
+    /// promote this click a second time.
+    pub(super) fn queue_during_yield(&self, prompt: &str) {
+        self.steer_now
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .step
+            .remove(prompt);
+    }
+
+    /// Check targeted steering against the same turn snapshot that
+    /// controls delivery. A steer-only request can refuse on the wire,
+    /// but a queueable correction needs to claim the handoff now.
+    pub(super) fn claim_steer(
+        &self,
+        steer: bool,
+        opts: &PromptOptions,
+        running: Option<&TurnInfo>,
+        capped: bool,
+    ) -> Result<Option<tokio::sync::OwnedRwLockReadGuard<()>>, RpcError> {
+        if steer
+            && opts.steer_only
+            && opts
+                .interrupt_turn
+                .as_deref()
+                .is_some_and(|expected| running.is_none_or(|turn| turn.turn_id != expected))
+        {
+            return Err(super::turn_cap::steer_unavailable(capped));
+        }
+        Ok(running
+            .filter(|_| steer && !opts.steer_only)
+            .and_then(|t| self.begin_correction(&t.turn_id)))
     }
 
     pub(super) fn begin_correction(

@@ -312,3 +312,18 @@ async fn a_native_steer_refusal_is_rebuilt_from_the_log_across_v8() {
         work.late_steers.get("78").is_some_and(|r| r.1 == "upgrade-native" && r.2.is_some() && r.3)
     );
 }
+
+#[tokio::test]
+async fn a_targeted_steer_stop_does_not_cancel_the_host_turn_on_adoption() {
+    for id in ["only-this-steer", "p0"] {
+        let mut log = hosted_log_of(0, 0);
+        log.push("mux", "turn_stop_requested", json!({"turnId":"t0","promptId":id}), false);
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let work = hub.open_work(&session, "inc");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(work.stop_requested, id == "p0", "{id}");
+        assert_eq!(work.stopped, id == "p0", "{id}");
+    }
+}

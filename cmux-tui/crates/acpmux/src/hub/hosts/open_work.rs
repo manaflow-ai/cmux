@@ -141,6 +141,54 @@ pub(super) struct LateSteer(
 );
 
 impl OpenWork {
+    /// Older daemons also recorded the parent turn for a client
+    /// cancelling just one steer. Only its own prompt can stop it.
+    pub(super) fn stops_turn(&self, e: &crate::store::EventRecord) -> bool {
+        self.turn.as_ref().is_some_and(|t| {
+            e.msg.get("turnId").and_then(Value::as_str) == Some(t.1.as_str())
+                && (e.kind == "stopping"
+                    || e.msg.get("promptId").and_then(Value::as_str).is_none_or(|p| {
+                        super::super::auto_resume::split_attempt(p).0
+                            == super::super::auto_resume::split_attempt(&t.2).0
+                    }))
+        })
+    }
+
+    pub(super) fn observe_prompt(&mut self, e: &crate::store::EventRecord) {
+        let id = e.msg.get("id").cloned();
+        // A steer into the running turn is not the turn's prompt: its
+        // answer (Claude Code's `steered`) does not end the turn.
+        let steer = e.msg.pointer("/params/_meta/steer").and_then(Value::as_bool) == Some(true);
+        let extension = e.kind == crate::protocol::SESSION_STEERING;
+        if extension || steer {
+            // A copy to the child can finish after turn_result.
+            // Its refusal still belongs to the accepted steer.
+            let prompt = e.msg.pointer("/params/_meta/promptId").and_then(Value::as_str);
+            if let (Some(id), Some(prompt)) = (&id, prompt) {
+                self.pending_steer(id, prompt, !extension);
+            }
+            if self.turn.is_some()
+                && let Some(id) = id
+            {
+                if extension {
+                    self.extension_steers.insert(id.to_string());
+                }
+                if let Some(prompt) = prompt {
+                    self.steer_prompts.insert(id.to_string(), prompt.to_owned());
+                }
+                self.steers.push((id, None));
+            }
+        } else if self.turn.is_some() {
+            self.prompt_request = id;
+            // A carried turn's steers may go in before its prompt.
+            if !self.turn_carried {
+                self.steers.clear();
+                self.steer_prompts.clear();
+                self.extension_steers.clear();
+            }
+        }
+    }
+
     pub(super) fn pending_steer(&mut self, id: &Value, prompt: &str, native: bool) {
         self.late_steers
             .insert(id.to_string(), LateSteer(id.clone(), prompt.to_owned(), None, native));

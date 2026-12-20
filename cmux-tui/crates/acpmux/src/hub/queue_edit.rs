@@ -354,9 +354,14 @@ impl Hub {
                 let stops = op == "steer"
                     && !session.steering.load(Ordering::SeqCst)
                     && !session.compacting.load(Ordering::SeqCst);
-                let sent = if session.turn().is_some()
-                    && (stops || queued_agent_command(session, prompt_id))
-                {
+                // Preserve the existing row during a conditional
+                // yield. Dequeue and resubmit leaves a crash window
+                // and may turn this click into another full Stop.
+                let target = session.turn();
+                let claim = target.as_ref().and_then(|t| session.begin_correction(&t.turn_id));
+                let sent = if target.is_some() && claim.is_none() {
+                    self.put_next(session, prompt_id, editor)?.then_some("next")
+                } else if target.is_some() && (stops || queued_agent_command(session, prompt_id)) {
                     self.interrupt_for_queued(session, prompt_id, editor).await?
                 } else {
                     match self.send_queued_now(session, prompt_id, control, device, editor)? {

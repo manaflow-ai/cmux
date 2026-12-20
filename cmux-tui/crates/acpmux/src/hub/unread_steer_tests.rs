@@ -340,3 +340,52 @@ async fn a_send_now_on_a_restored_agent_steer_can_be_stopped_again() {
     let claimed = hub.take_queued(&session, "p-1", "t-new").is_ok_and(|r| r.is_some());
     assert!(!claimed && !stale, "dequeued after Stop={claimed}, click still armed={stale}");
 }
+
+#[tokio::test]
+async fn a_targeted_steer_stop_cannot_withdraw_its_sibling_on_adoption() {
+    for legacy in [false, true] {
+        let (hub, session) = hub_with_a_steer();
+        hub.append(&session,"mux","user_message",json!({"text":"cancel this", "steer":true,"client":"cli","promptId":"p-2","turnId":"t-1","control":"local"}));
+        if legacy {
+            hub.append(
+                &session,
+                "mux",
+                "turn_stop_requested",
+                json!({"turnId":"t-1","promptId":"p-2"}),
+            );
+        } else {
+            hub.stop_cancelled_prompt(&session, "p-2").await;
+            assert!(!hub.stopped_for_test(&session, "t-1"), "the parent turn was stopped");
+        }
+        let log =
+            json!({"id":39,"error":{"message":crate::claude_stdio::STEER_NO_TURN,"code":-32602}});
+        hub.steer_answered_unread(&session, Some("p-2"), &log, false);
+        hub.steer_answered_unread(&session, Some("p-1"), &log, false);
+        let records = hub.events(&session.id, 0, 1_000_000).unwrap();
+        assert_eq!(
+            records.iter().filter(|r| r.kind == "queued" && r.msg["promptId"] == "p-2").count(),
+            0
+        );
+        assert_eq!(queued(&hub, &session), 1);
+        hub.shutdown_all().await;
+    }
+}
+
+#[tokio::test]
+async fn two_refused_native_steers_keep_acceptance_order_across_restart() {
+    for order in [["p-1", "p-2"], ["p-2", "p-1"]] {
+        let (hub, session) = hub_with_a_steer();
+        hub.append(&session,"mux","user_message",json!({"text":"second","steer":true,"client":"cli","promptId":"p-2","turnId":"t-1","control":"local"}));
+        hub.append(&session, "mux", "turn_result", json!({"turnId":"t-1","stopReason":"end_turn"}));
+        for name in order {
+            let log = json!({"id":if name=="p-1"{9}else{10},"error":{"message":crate::claude_stdio::STEER_NO_TURN,"code":-32602}});
+            hub.steer_answered_unread(&session, Some(name), &log, false);
+        }
+        let records = hub.events(&session.id, 0, 1_000_000).unwrap();
+        assert_eq!(
+            records.iter().rev().find(|r| r.kind == "queue_order").unwrap().msg["order"],
+            json!(["p-1", "p-2"])
+        );
+        hub.shutdown_all().await;
+    }
+}

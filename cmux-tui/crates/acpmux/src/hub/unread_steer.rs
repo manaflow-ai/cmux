@@ -31,6 +31,8 @@ const STEER_KINDS: &[&str] = &[
     "turn_result",
     "stopping",
     "turn_stop_requested",
+    "prompt_stop_requested",
+    "turn_started",
 ];
 
 impl Hub {
@@ -119,9 +121,23 @@ impl Hub {
         let before = self.steer_scan_boundary(session);
         let mut steer: Option<EventRecord> = None;
         let mut stopped = false;
+        let mut withdrawn = false;
+        let mut parent = None;
+        let mut active_turn = None;
+        let mut recovered = std::collections::HashMap::new();
         // Unindexed kinds: the whole log, off the runtime's workers (`qos::off_worker`).
         let scanned = crate::qos::off_worker(|| {
             self.scan_for_rebuild(session, STEER_KINDS, &mut |e: EventRecord| {
+                remember_order(&e, &mut recovered);
+                if e.dir == "mux" && e.kind == "turn_started" {
+                    active_turn = e
+                        .msg
+                        .get("turnId")
+                        .and_then(Value::as_str)
+                        .zip(e.msg.get("promptId").and_then(Value::as_str))
+                        .map(|(t, p)| (t.to_owned(), p.to_owned()));
+                }
+                withdrawn |= prompt_cancelled(&e, prompt_id);
                 if e.dir == "mux"
                     && matches!(e.kind.as_str(), "turn_result" | "stopping" | "turn_stop_requested")
                 {
@@ -129,13 +145,19 @@ impl Hub {
                         && active.msg.get("turnId").is_some()
                         && active.msg.get("turnId") == e.msg.get("turnId")
                     {
-                        stopped |= stops_steer(&e);
+                        stopped |= stops_steer(&e, prompt_id, parent.as_deref());
                     }
                 } else if e.dir == "mux"
                     && e.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id)
                 {
                     // Queued, run, read, taken back, returned or refused since: settled.
                     stopped = false;
+                    parent = active_turn
+                        .as_ref()
+                        .filter(|(t, _)| {
+                            Some(t.as_str()) == e.msg.get("turnId").and_then(Value::as_str)
+                        })
+                        .map(|(_, p)| p.clone());
                     steer = (e.kind == "user_message"
                         && e.msg.get("steer") == Some(&Value::Bool(true)))
                     .then_some(e);
@@ -149,7 +171,7 @@ impl Hub {
         let agent = steer.msg.get("sendNow") != Some(&Value::Bool(true))
             && super::digest::agent_sender(provenance.as_ref(), declared).is_some();
         stopped |= epoch != session.cancels.load(SeqCst);
-        if !runs_next(&steer.msg) || (stopped && !agent) {
+        if withdrawn || !runs_next(&steer.msg) || (stopped && !agent) {
             self.append(
                 session,
                 "mux",
@@ -166,6 +188,7 @@ impl Hub {
         if let Some(name) = declared.filter(|_| agent) {
             crate::no_panic::JsonExt::set(&mut queued, "fromAgent", json!(name));
         }
+        crate::no_panic::JsonExt::set(&mut queued, "recoveredSteerSeq", json!(steer.seq));
         // Rebuilding may read files. Keep it outside the journal lock.
         // Serialize only the final check and publication with Stop and
         // with a second refusal receipt from the same adopted host.
@@ -184,6 +207,8 @@ impl Hub {
                         if e.dir != "mux" || e.seq <= steer.seq {
                             return true;
                         }
+                        remember_order(&e, &mut recovered);
+                        withdrawn |= prompt_cancelled(&e, prompt_id);
                         if matches!(
                             e.kind.as_str(),
                             "turn_result" | "stopping" | "turn_stop_requested"
@@ -191,7 +216,7 @@ impl Hub {
                             if e.msg.get("turnId").is_some()
                                 && e.msg.get("turnId") == steer.msg.get("turnId")
                             {
-                                stopped |= stops_steer(&e);
+                                stopped |= stops_steer(&e, prompt_id, parent.as_deref());
                             }
                         } else if e.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id) {
                             settled = true;
@@ -204,7 +229,7 @@ impl Hub {
                     return;
                 }
             }
-            if !agent && (stopped || epoch != session.cancels.load(SeqCst)) {
+            if withdrawn || (!agent && (stopped || epoch != session.cancels.load(SeqCst))) {
                 self.append_at_locked(
                     session,
                     "mux",
@@ -233,16 +258,51 @@ impl Hub {
             );
         }
         self.restore_queue_only(session, Some(prompt_id));
-        let _ = self.move_queued(session, prompt_id, 0, None);
+        // Two late refusals can arrive in either order, even on
+        // different adapters. Keep the acceptance order, not the
+        // order of the stringified JSON-RPC request IDs.
+        let index = session
+            .queue()
+            .iter()
+            .filter(|q| {
+                q.prompt_id != prompt_id
+                    && recovered.get(&q.turn_id).is_some_and(|seq| *seq < steer.seq)
+            })
+            .count();
+        let _ = self.move_queued(session, prompt_id, index, None);
         if !self.hold_in_protected_folder(session) {
             self.start_restored(session);
         }
     }
 }
 
+fn remember_order(e: &EventRecord, recovered: &mut std::collections::HashMap<String, u64>) {
+    if e.dir == "mux"
+        && e.kind == "queued"
+        && let Some(seq) = e.msg.get("recoveredSteerSeq").and_then(Value::as_u64)
+        && let Some(id) = e.msg.get("turnId").and_then(Value::as_str)
+    {
+        recovered.insert(id.to_owned(), seq);
+    }
+}
+
+fn prompt_cancelled(e: &EventRecord, prompt: &str) -> bool {
+    e.dir == "mux"
+        && e.kind == "prompt_stop_requested"
+        && e.msg.get("promptId").and_then(Value::as_str)
+            == Some(super::auto_resume::split_attempt(prompt).0)
+}
+
 /// A conditional text yield cancels the old response without retracting
 /// an accepted correction. A real Stop still wins.
-fn stops_steer(e: &EventRecord) -> bool {
+fn stops_steer(e: &EventRecord, prompt: &str, parent: Option<&str>) -> bool {
+    if e.kind == "turn_stop_requested"
+        && let Some(target) = e.msg.get("promptId").and_then(Value::as_str)
+    {
+        return [Some(prompt), parent].into_iter().flatten().any(|p| {
+            super::auto_resume::split_attempt(p).0 == super::auto_resume::split_attempt(target).0
+        });
+    }
     let yielded = e.msg.get("textYield") == Some(&Value::Bool(true))
         && e.msg.get("stopCause").and_then(Value::as_str) == Some("requested");
     e.kind != "turn_result"

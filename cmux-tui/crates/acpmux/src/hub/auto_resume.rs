@@ -311,7 +311,7 @@ const MAX_ERROR_CHARS: usize = 300;
 
 /// The prompt a continuation (or an attempt's compaction, `compact_first::SUFFIX`) answers
 /// for, and the attempt it is (0 for a prompt of its own).
-fn split_attempt(prompt_id: &str) -> (&str, usize) {
+pub(super) fn split_attempt(prompt_id: &str) -> (&str, usize) {
     for suffix in [SUFFIX, compact_first::SUFFIX] {
         if let Some((root, n)) = prompt_id.rsplit_once(suffix)
             && let Ok(n) = n.parse::<usize>()
@@ -1448,6 +1448,13 @@ impl Hub {
             &session.id,
             &["queued", "user_message", "turn_started", "turn_result", "auto_resume_scheduled"],
             &mut |event| {
+                // A steer names its parent's turn but cannot stop it.
+                // prompt_stop_requested already fences this exact ID.
+                if event.kind == "user_message"
+                    && event.msg.get("steer") == Some(&Value::Bool(true))
+                {
+                    return true;
+                }
                 if event.dir == "mux"
                     && matches!(
                         event.kind.as_str(),

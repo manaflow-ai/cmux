@@ -271,18 +271,7 @@ impl Hub {
         // too (Leo, 2026-11-05: "Why are my messages being queued instead of steering").
         let trigger = crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
         let trigger_held = trigger || running.as_ref().is_some_and(|t| t.trigger);
-        if steer
-            && opts.steer_only
-            && opts.interrupt_turn.as_deref().is_some_and(|expected| {
-                running.as_ref().is_none_or(|turn| turn.turn_id != expected)
-            })
-        {
-            return Err(super::turn_cap::steer_unavailable(capped));
-        }
-        let correction = running
-            .as_ref()
-            .filter(|_| steer && !opts.steer_only)
-            .and_then(|t| session.begin_correction(&t.turn_id));
+        let correction = session.claim_steer(steer, &opts, running.as_ref(), capped)?;
         let steer_now = steer
             && (opts.steer_only || correction.is_some())
             && !trigger_held
@@ -326,17 +315,9 @@ impl Hub {
             return Box::pin(self.steer_turn(session, blocks, client, target, opts, &mut accept))
                 .await;
         }
-        // A yield in flight already owns this transition. Send now
-        // still queues once, but must not escalate into a session-wide
-        // Stop or leave the click armed on the requeued row.
         let yielding = steer && running.is_some() && correction.is_none();
         if yielding {
-            session
-                .steer_now
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .step
-                .remove(&prompt_id);
+            session.queue_during_yield(&prompt_id);
         }
         drop(correction);
         // An automatic continuation runs only while its chat still ends on the cut turn.

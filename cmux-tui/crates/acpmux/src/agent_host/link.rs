@@ -480,6 +480,9 @@ pub fn settle_receipts_of(nonce: &str) {
 type Outgoing = (ControllerFrame, Option<oneshot::Sender<()>>, Option<crate::agent::Fence>);
 
 pub struct Link {
+    /// Negotiated on this connection. A legacy agent may not
+    /// acknowledge a stdin write until the prompt itself ends.
+    pub write_receipts: bool,
     tx: mpsc::Sender<Outgoing>,
     queries: Queries,
     next_query: std::sync::atomic::AtomicU64,
@@ -848,6 +851,7 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
         .map_err(|_| anyhow!("agent host connection closed"))?;
     Ok(Connect::Ready(
         Box::new(Link {
+            write_receipts: receipted,
             tx,
             queries,
             next_query: std::sync::atomic::AtomicU64::new(1),

@@ -1075,6 +1075,7 @@ async fn a_fenced_line_to_a_protocol_1_host_is_not_counted_written() {
     let owner = match link::connect_with_max(record.clone(), 0, 1).await.unwrap() {
         Connect::Ready(link, adopted) => {
             assert_eq!(adopted.version, 1);
+            assert!(!link.write_receipts);
             link
         }
         Connect::Incompatible { .. } => panic!("a protocol-1 controller was refused"),
