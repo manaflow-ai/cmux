@@ -24,6 +24,13 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 
@@ -45,7 +52,7 @@ def violations(paths: list[Path], allowlist: dict[str, str] = ALLOWLIST) -> list
     failures: list[str] = []
     seen: set[str] = set()
     for path in paths:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        document = _safe_load_yaml(path.read_text(encoding="utf-8"))
         if not isinstance(document, dict):
             continue
         seen.add(path.name)

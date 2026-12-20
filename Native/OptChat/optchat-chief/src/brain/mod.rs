@@ -804,6 +804,10 @@ const REPLY_BYTES: usize = 60_000;
 /// items of its head item's conversation and answers there (G9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Queued {
+    /// FIFO position for live input. Zero is reserved for explicit
+    /// front-of-queue notes and recovery, which never wait behind a
+    /// report. New hosts reconstruct order from the durable inbox.
+    arrival: u64,
     text: String,
     source: Source,
     /// The images of a human message, for the turn's prompt (never logged).
@@ -832,9 +836,16 @@ impl Queued {
                 self.source,
                 Source::Message {
                     requires_approval: false,
+                    report: false,
                     ..
                 }
             )
+    }
+
+    /// Relay identity and delegated permissions are independent. Relays
+    /// that cannot delegate still need their own restricted turn.
+    fn is_report(&self) -> bool {
+        matches!(self.source, Source::Message { report: true, .. })
     }
 
     /// The trusted agent session that sent this item, when it is one that
@@ -858,6 +869,8 @@ impl Queued {
                 ..
             } | Source::OwnerAction {
                 requires_approval: true
+            } | Source::ReplyCheck {
+                requires_approval: true,
             } | Source::Resume {
                 requires_approval: true,
                 ..
@@ -881,6 +894,9 @@ enum Source {
         id: String,
         remote: Option<String>,
         requires_approval: bool,
+        /// A relay has a transport waiter even if unverified. This flag
+        /// grants no rights and must not be inferred from the text.
+        report: bool,
         /// The trusted acpmux session that sent it through the owner's CLI
         /// (`relay.trustedAgents`): its turn may tell and spawn the Chief's
         /// own subagents. None for every other message.
@@ -888,6 +904,8 @@ enum Source {
     },
     /// A child's report; its record turns `Reported` with this floor when logged.
     Child { session_id: String, floor: u64 },
+    /// A retry preserves the original request's permission floor.
+    ReplyCheck { requires_approval: bool },
     /// Anything else (a child's permission request).
     Note,
     /// Another person's Chief's message through the agent hub
@@ -954,6 +972,7 @@ pub struct Brain {
     /// Highest conversation seq handled (queued or skipped).
     handled: u64,
     queue: VecDeque<Queued>,
+    last_arrival: u64,
     phase: Phase,
     agents_up: bool,
     /// The new link can be ready before the old worker reports its cut.
@@ -1341,7 +1360,14 @@ impl Brain {
         // The kept turn session an update's handoff left: prompted again by the next turn
         // when its shape still matches (`turns::KeptTurn::restore`).
         let kept = turns::KeptTurn::restore(&state, state.turn.is_some());
+        let previous_orphans = state.orphans.len();
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
+        recover::restrict_legacy_inbox(
+            &mut state,
+            settings.membership.owner != cmux_chief::rules::USER_LOCAL,
+            previous_orphans,
+        );
+        let unverified = state.restricted_recovery();
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
             && let Err(error) = file.save(&state)
@@ -1374,6 +1400,7 @@ impl Brain {
             mux_messages: HashSet::new(),
             handled,
             queue: VecDeque::new(),
+            last_arrival: 0,
             phase: Phase::Idle,
             agents_up: false,
             reconnected_during_turn: false,
@@ -1422,7 +1449,7 @@ impl Brain {
             chief,
             turn_ask: false,
             turn_from_automation: false,
-            last_turn_ask: false,
+            last_turn_ask: unverified,
             turn_relay: None,
             turn_denied: Vec::new(),
             repeat_denials: 0,
@@ -1540,6 +1567,7 @@ impl Brain {
         let resumes = brain.state.resumes.clone();
         for resume in resumes {
             brain.queue.push_back(Queued {
+                arrival: 0,
                 text: recover::RESUMED.to_owned(),
                 source: Source::Resume {
                     remote: resume.remote,
@@ -2379,6 +2407,7 @@ impl Brain {
         // sessions have been adopted. Check the durable list both before
         // settling and when consuming the queue, including across retries.
         self.fatal.is_none()
+            && self.state.inbox_owner_check.is_empty()
             && self.state.orphans.is_empty()
             && (matches!(self.settings.engine, Engine::Native(_)) || self.agents_up)
     }
@@ -2789,7 +2818,9 @@ impl Brain {
         // the next turn and never stops it (decision 2026-10-09).
         let human = matches!(source, Source::Message { .. } | Source::Spawn(_));
         let same = self.phase == Phase::Running && self.turn_side() == conversation;
+        self.last_arrival += 1;
         let item = Queued {
+            arrival: self.last_arrival,
             logged: false,
             text,
             source,
@@ -2826,6 +2857,7 @@ impl Brain {
     /// behind other reports).
     fn queue_urgent(&mut self, text: String) {
         let item = Queued {
+            arrival: 0,
             logged: false,
             text,
             source: Source::Note,

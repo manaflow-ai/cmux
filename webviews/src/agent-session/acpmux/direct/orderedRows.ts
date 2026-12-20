@@ -1037,6 +1037,13 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.snapshot = undefined;
   }
 
+  /// Drops any remembered optimistic send place for `id` (e.g. a steer that acpmux queued instead
+  /// of steering immediately, so steering it later places it at its dequeue/user_message position
+  /// instead of teleporting it back above intervening assistant messages).
+  forgetSentPlace(id: string): void {
+    this.sentPlaces.delete(id);
+  }
+
   /// An optimistic row accepted by an event keeps its id; the event becomes its order.
   adoptEventOrder(id: string): void {
     if (!this.has(id)) return;

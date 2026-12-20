@@ -3725,9 +3725,10 @@ function TranscriptView({
       // Handing off to bottomStackFold (thread slide): cancel any active rowFlip so the two never fight.
       endRowFlip(rowFlip.current);
       rowFlip.current = undefined;
-      // The body supplies the height: room kept by an older collapse goes, so no second gap opens or
-      // stays after the close.
+      // The body supplies the height: room kept by an older collapse or a running turn's tail shrink goes,
+      // so no second gap opens or stays after the close.
       dropFoldRoom();
+      if (tailBase.current && tailBase.current.hold > 0) tailBase.current = { ...tailBase.current, hold: 0 };
       const drawn = new Map<Element, number>();
       for (const each of thread.current?.children ?? []) drawn.set(each, each.getBoundingClientRect().top);
       const stack: BottomStackFold = {
@@ -5228,6 +5229,7 @@ function TranscriptView({
       folding &&
       node &&
       foldAnchor.current &&
+      foldAnchor.current.opening === false &&
       !bottomStackFold.current &&
       foldRoomRef.current > Math.max(rowsEndRef.current, node.clientHeight) + 1 &&
       rowsEndRef.current < node.scrollTop + node.clientHeight - 1
@@ -5235,7 +5237,8 @@ function TranscriptView({
       // A close a little over the end: its line held this far, and the rows now end above the view's end, so
       // holding on would leave blank room under the last row (Leo, 2026-11-07: the closed ones "didn't have
       // the wherewithal to ... remove the space at the bottom"). From here the bottom is pinned, as for a
-      // close at the very bottom.
+      // close at the very bottom. Only an explicit close (`opening === false`) promotes: re-opening a
+      // shorter disclosure while older foldRoom remains must keep the clicked line where it was clicked.
       startBottomStack(node, foldAnchor.current.toggle);
     } else if (folding && node) {
       // What opened pushed the latest row out of view, or what closed left room under it (`foldRoom`): the
@@ -7404,9 +7407,14 @@ function TranscriptView({
     /// Whether the view was at its very end when `clicked` was clicked, before `settleFold` folded the follow motion into the offset (moving it up by what the chase still held).
     let clickedAtEnd = false;
     const atEnd = () => atFoldBottom(node.scrollTop, node.clientHeight, node.scrollHeight, FOLLOW_BOTTOM_DEADBAND_PX);
-    const beginBottomStackFold = (toggle: HTMLElement, line: HTMLElement, wasAtEnd = atEnd()): boolean => {
+    const beginBottomStackFold = (
+      toggle: HTMLElement,
+      line: HTMLElement,
+      wasAtEnd = atEnd(),
+      opening = opensBody(toggle),
+    ): boolean => {
       // At the very bottom a close pins the bottom and pulls the text above down, leaving no blank room under the rows (Leo, 2026-11-03: "it's weird to collapse and get all that empty space at the bottom"). An open never pins, as Codex opens a call at the end of a chat (Lucas, 2026-11-06: Codex parity): the line and rows above stay put, the content grows down under the composer, and following stops, so Jump to latest shows.
-      if (opensBody(toggle) || !wasAtEnd) {
+      if (opening || !wasAtEnd) {
         stopBottomStackFold();
         return false;
       }
@@ -7432,10 +7440,13 @@ function TranscriptView({
       setTimeout(() => {
         if (clicked === toggle) clicked = undefined;
       });
-      const bottom = beginBottomStackFold(toggle, line, wasAtEnd);
+      const pressedSame =
+        event.detail > 0 && pressed && (pressed.control === toggle || pressed.toggle === line) ? pressed : undefined;
+      const opening = pressedSame?.opening !== undefined ? pressedSame.opening : opensBody(toggle);
+      const bottom = beginBottomStackFold(toggle, line, wasAtEnd, opening);
       // A keyboard click (detail 0) had no press: an older, abandoned one is not its place.
       declareFold(line);
-      foldAnchor.current = clickFold(line, event.detail > 0 ? pressed : undefined, undefined, toggle);
+      foldAnchor.current = clickFold(line, event.detail > 0 ? pressed : undefined, undefined, toggle, opening);
       holdTop.current = node?.scrollTop;
       pressed = undefined;
       if (!bottom) keepFoldRoom();
@@ -7471,10 +7482,15 @@ function TranscriptView({
       const wasAtEnd = sameClick ? clickedAtEnd : atEnd();
       settleFold(header);
       const toggle = sameClick ? clicked! : header;
-      const bottom = bottomStackFold.current?.toggle === header ? true : beginBottomStackFold(toggle, header, wasAtEnd);
+      const askedOpening = typeof regroup === "boolean" ? regroup : undefined;
+      const opening =
+        askedOpening ??
+        (sameClick && foldAnchor.current?.opening !== undefined ? foldAnchor.current.opening : opensBody(toggle));
+      const bottom =
+        bottomStackFold.current?.toggle === header ? true : beginBottomStackFold(toggle, header, wasAtEnd, opening);
       // The click that asked already holds this line where it was pressed: keep that.
       if (!sameClick) declareFold(header);
-      foldAnchor.current = clickFold(header, foldAnchor.current, undefined, toggle);
+      foldAnchor.current = clickFold(header, foldAnchor.current, undefined, toggle, opening);
       holdTop.current = node.scrollTop;
       if (!bottom) keepFoldRoom();
     };

@@ -1090,7 +1090,7 @@ impl Hub {
                     // Before anything can force its end (`turn_answer`).
                     let ended = session.steer_end.subscribe();
                     let slots = if handoff {
-                        super::steer_end::adopt_handoffs(session, &turn_id, work.steers.len())
+                        self::turn_answer::adopt_work_handoffs(session, &turn_id, &work)
                     } else {
                         Vec::new()
                     };
