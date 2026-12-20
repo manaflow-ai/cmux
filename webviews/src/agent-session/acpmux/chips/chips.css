@@ -251,6 +251,9 @@
   display: block;
   max-width: 100%;
 }
+.cv-media__external-controls {
+  margin-top: 6px;
+}
 .cv-media__poster {
   appearance: none;
   position: absolute;
