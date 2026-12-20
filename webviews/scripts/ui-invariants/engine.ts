@@ -338,7 +338,7 @@ export function buildBrowserInvariantInitScript(): string {
         const tag = node.tagName.toLowerCase();
         const id = node.id ? "#" + node.id : "";
         const cls = typeof node.className === "string" && node.className.trim()
-          ? "." + node.className.trim().split(/\s+/).slice(0, 2).join(".")
+          ? "." + node.className.trim().split(/\\s+/).slice(0, 2).join(".")
           : "";
         label = tag + id + cls;
       }

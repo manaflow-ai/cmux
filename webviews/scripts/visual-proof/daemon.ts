@@ -782,7 +782,8 @@ export class VisualProofDaemon {
           await page.close().catch(() => {});
           page = null;
         }
-        page = await context.newPage();
+        const currentPage = await context.newPage();
+        page = currentPage;
 
         let abortForTransientNetwork: ((err: Error) => void) | null = null;
         const transientNetworkAbort = new Promise<never>((_resolve, reject) => {
@@ -791,7 +792,7 @@ export class VisualProofDaemon {
         // Prevent unhandledRejection when navigation succeeds without triggering abort.
         transientNetworkAbort.catch(() => {});
 
-        page.on("console", (msg) => {
+        currentPage.on("console", (msg) => {
           if (msg.type() === "error") {
             const locUrl = msg.location()?.url;
             const baseText = msg.text();
@@ -802,10 +803,10 @@ export class VisualProofDaemon {
             runtimeEvents.push({ kind: "console-error", text: enriched });
           }
         });
-        page.on("pageerror", (err) => {
+        currentPage.on("pageerror", (err) => {
           runtimeEvents.push({ kind: "page-error", text: err.message || String(err) });
         });
-        page.on("requestfailed", (req) => {
+        currentPage.on("requestfailed", (req) => {
           const errText = req.failure()?.errorText ?? "failed";
           const entry = `${req.method()} ${req.url()} (${errText})`;
           if (failedRequests.length < 10) {
@@ -815,29 +816,31 @@ export class VisualProofDaemon {
             abortForTransientNetwork?.(new Error(`transient Vite module fetch error: ${entry}`));
           }
         });
-        page.on("response", (res) => {
+        currentPage.on("response", (res) => {
           if (res.status() >= 400 && failedRequests.length < 10) {
             failedRequests.push(`HTTP ${res.status()} ${res.url()}`);
           }
         });
 
         if (collectTelemetry) {
-          cdp = await context.newCDPSession(page);
+          cdp = await context.newCDPSession(currentPage);
           await cdp.send("Performance.enable");
         }
 
         try {
           await Promise.race([
             (async () => {
-              await page!.goto(resolvedUrl, {
+              await currentPage.goto(resolvedUrl, {
                 waitUntil: request.waitUntil ?? "load",
                 timeout: timeoutMs,
               });
               if (isGallery) {
-                await page!.waitForFunction(() => Boolean(document.documentElement.dataset.galleryReady), undefined, {
-                  timeout: timeoutMs,
-                });
-                const readyState = await page!.evaluate(() => ({
+                await currentPage.waitForFunction(
+                  () => Boolean(document.documentElement.dataset.galleryReady),
+                  undefined,
+                  { timeout: timeoutMs },
+                );
+                const readyState = await currentPage.evaluate(() => ({
                   ready: document.documentElement.dataset.galleryReady ?? "",
                   body: (document.body?.innerText ?? "").trim().replace(/\s+/g, " ").slice(0, 260),
                 }));
@@ -847,7 +850,7 @@ export class VisualProofDaemon {
                   );
                 }
                 // Flush initial gallery loading-placeholder swap CLS before measuring post-ready interactions & stability.
-                await page!.evaluate(
+                await currentPage.evaluate(
                   () =>
                     new Promise<void>((resolve) => {
                       requestAnimationFrame(() => {
@@ -862,7 +865,7 @@ export class VisualProofDaemon {
                 );
               }
               if (request.waitForSelector) {
-                await page!.waitForSelector(request.waitForSelector, { timeout: timeoutMs });
+                await currentPage.waitForSelector(request.waitForSelector, { timeout: timeoutMs });
               }
             })(),
             ...(isGallery ? [transientNetworkAbort] : []),
@@ -874,9 +877,12 @@ export class VisualProofDaemon {
             await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
             continue;
           }
-          const diag = await formatNavDiagnostics(page);
+          const diag = await formatNavDiagnostics(currentPage);
           throw new Error(`${msg} [${diag}]`);
         }
+      }
+      if (!page) {
+        throw new Error("VisualProofDaemon failed to initialize page");
       }
       const navigateMs = roundMs(performance.now() - navStart);
 
