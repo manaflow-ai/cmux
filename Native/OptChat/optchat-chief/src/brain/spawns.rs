@@ -446,7 +446,7 @@ impl Brain {
         // The Chief's own tell path: it resumes the paused VM first, and the
         // key keeps a second poll from telling twice.
         let key = format!("fleet:{job}");
-        if let Err(e) = self.tell_keyed(id, &message, Some(&key)) {
+        if let Err(e) = self.send_assignment(id, &message, Some(&key), false, false) {
             (self.log)(&format!("fleet wake of {id}: {e}"));
         }
     }
@@ -1766,6 +1766,7 @@ impl Brain {
                         crate::sub_watch::PROOF_FOLLOWUP
                     }
                     .to_owned(),
+                    assignment: None,
                     at_ms: now_ms(),
                 });
             }
@@ -1888,6 +1889,7 @@ impl Brain {
             0,
             crate::state::InboxMessage {
                 text: message,
+                assignment: None,
                 at_ms: now_ms(),
             },
         );
@@ -2863,6 +2865,7 @@ impl Brain {
         let hold = sub.session_id.is_none()
             || sub.awaiting_task
             || sub.paused
+            || sub.inbox.iter().any(|m| m.assignment.is_some())
             || sub.status == SubStatus::Queued;
         let cancelled = sub.cancelled;
         let peer = sub.peer.clone();
@@ -2924,11 +2927,19 @@ impl Brain {
                 .saturating_sub(crate::state::TELL_KEYS_KEPT);
             sub.tell_keys.drain(..over);
         }
+        let assignment =
+            report_run
+                .filter(|_| !told_for.is_empty())
+                .map(|run| crate::state::QueuedAssignment {
+                    run,
+                    answers: told_for,
+                });
         let answer = if hold {
             let (status, paused, waiting) = {
                 let sub = self.state.sub_mut(id).expect("checked above");
                 sub.inbox.push(crate::state::InboxMessage {
                     text: message.to_owned(),
+                    assignment: assignment.clone(),
                     at_ms: now_ms(),
                 });
                 (sub.status, sub.paused, sub.inbox.len())
@@ -2957,17 +2968,11 @@ impl Brain {
             self.sign_ins.told(id, message);
         }
         if answer.is_ok()
-            && !told_for.is_empty()
+            && !hold
+            && let Some(assignment) = assignment
             && let Some(sub) = self.state.sub_mut(id)
         {
-            sub.preserve_result();
-            // Never let the quiet receipt for the run cancelled by
-            // pause acknowledge or displace the newly queued assignment.
-            if sub.stopped && sub.report.is_some() {
-                sub.replace_report(None);
-            }
-            sub.answers = told_for;
-            sub.report_run = report_run;
+            sub.begin_assignment(assignment);
             self.save();
         }
         answer
@@ -3048,43 +3053,34 @@ impl Brain {
     /// exists, it is not paused), in order, as one message; a quiet note
     /// tells the Chief.
     pub(super) fn flush_inbox(&mut self, id: &str) {
-        let messages = match self.state.sub_mut(id) {
-            Some(sub)
-                if sub.session_id.is_some()
-                    && !sub.awaiting_task
-                    && !sub.paused
-                    // A move is planned: the inbox goes with its new
-                    // session's task, never to the used-up account.
-                    && sub.moving.is_none()
-                    && !sub.inbox.is_empty() =>
-            {
-                std::mem::take(&mut sub.inbox)
-            }
-            _ => return,
+        let Some((_, sub)) = self.state.sub(id) else {
+            return;
         };
-        self.save();
-        let text = inbox_text(&messages);
-        // Held for a subagent that was starting, queued or paused: they were
-        // written to follow its task (or its resume), so they wait for that
-        // turn instead of cutting it.
-        match self.tell_mode(id, &text, true) {
+        if sub.session_id.is_none()
+            || sub.awaiting_task
+            || sub.paused
+            || sub.moving.is_some()
+            || sub.cancelled
+        {
+            return;
+        }
+        let count = sub.inbox_batch();
+        if count == 0 {
+            return;
+        }
+        let text = inbox_text(&sub.inbox[..count]);
+        // Keep the batch durable while prompting. A failure must leave
+        // both the queued words and their original destination intact.
+        match self.dispatch_tell(id, &text, true, count) {
             Ok(_) => {
                 self.trace
-                    .emit("tell.delivered", json!({"id": id, "count": messages.len()}));
+                    .emit("tell.delivered", json!({"id": id, "count": count}));
                 self.queue(
-                    format!("[{id}] got {} queued message(s) from you.", messages.len()),
+                    format!("[{id}] got {count} queued message(s) from you."),
                     Source::Note,
                 );
             }
-            Err(e) => {
-                (self.log)(&format!("subagent {id}: delivering its inbox: {e}"));
-                if let Some(sub) = self.state.sub_mut(id) {
-                    let mut back = messages;
-                    back.append(&mut sub.inbox);
-                    sub.inbox = back;
-                }
-                self.save();
-            }
+            Err(e) => (self.log)(&format!("subagent {id}: delivering its inbox: {e}")),
         }
     }
 
@@ -3103,6 +3099,16 @@ impl Brain {
         id: &str,
         message: &str,
         queue: bool,
+    ) -> Result<String, String> {
+        self.dispatch_tell(id, message, queue, 0)
+    }
+
+    fn dispatch_tell(
+        &mut self,
+        id: &str,
+        message: &str,
+        queue: bool,
+        delivered: usize,
     ) -> Result<String, String> {
         let (spawn, session) = match self.state.sub(id) {
             Some((spawn, sub)) => (
@@ -3203,6 +3209,17 @@ impl Brain {
         } else {
             false
         };
+        if delivered > 0
+            && let Some(sub) = self.state.sub_mut(id)
+        {
+            let next = sub
+                .inbox
+                .drain(..delivered)
+                .find_map(|message| message.assignment);
+            if let Some(assignment) = next {
+                sub.begin_assignment(assignment);
+            }
+        }
         self.save();
         if resumed {
             self.mark_workspace(id, false);
@@ -3346,6 +3363,7 @@ impl Brain {
             match self.agents.remove_queued(&session, &prompt) {
                 Ok(true) => texts.push(crate::state::InboxMessage {
                     text,
+                    assignment: None,
                     at_ms: now_ms(),
                 }),
                 Ok(false) => {}
@@ -3666,12 +3684,19 @@ impl Brain {
         let Some((_, s)) = self.state.sub(id) else {
             return false;
         };
+        // A tell for a later run must wait until the original task
+        // finishes, even if the session has yet to be created.
+        let extra = s
+            .inbox
+            .iter()
+            .take_while(|m| m.assignment.is_none())
+            .count();
         let mut queued = crate::subagents::QueuedStart {
             id: s.id.clone(),
             spawn: spawn.to_owned(),
             launch: s.queued_launch.clone(),
             engine: None,
-            extra: (!s.inbox.is_empty()).then(|| inbox_text(&s.inbox)),
+            extra: (extra > 0).then(|| inbox_text(&s.inbox[..extra])),
         };
         queued.engine = match queued.launch.as_ref().and_then(|l| l.harness.as_deref()) {
             Some(harness) => Some(self.engine_on(harness)),
@@ -3692,8 +3717,8 @@ impl Brain {
             sub.run_ms = now_ms();
             sub.queued_launch = None;
             // Its inbox went in with its task.
-            delivered = sub.inbox.len();
-            sub.inbox.clear();
+            delivered = extra;
+            sub.inbox.drain(..extra);
         }
         if delivered > 0 {
             self.queue(

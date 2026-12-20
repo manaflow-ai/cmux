@@ -946,15 +946,24 @@ fn separate_tell(paused: bool) {
     } else {
         assert!(reply.starts_with("outcome: done"), "{reply}");
     }
-    let sub = h.brain.state().sub("a1").unwrap().1;
-    assert_eq!(sub.answers, vec![home.id.clone()]);
-    assert_eq!(sub.report_run.as_ref().unwrap().0, CONV);
+    let check_route = |h: &Harness| {
+        let sub = h.brain.state().sub("a1").unwrap().1;
+        if paused {
+            let queued = sub.inbox.first().unwrap().assignment.as_ref().unwrap();
+            assert_eq!(queued.answers, vec![home.id.clone()]);
+            assert_eq!(queued.run.0, CONV);
+            assert!(!sub.answers.contains(&home.id));
+        } else {
+            assert_eq!(sub.answers, vec![home.id.clone()]);
+            assert_eq!(sub.report_run.as_ref().unwrap().0, CONV);
+        }
+    };
+    check_route(&h);
     h.agents.hold(false);
     h.agents.release();
     h.settle_posts();
+    check_route(&h);
     let sub = h.brain.state().sub("a1").unwrap().1;
-    assert_eq!(sub.report_run.as_ref().unwrap().0, CONV);
-    assert_eq!(sub.answers, vec![home.id.clone()]);
     assert!(sub.previous_results.is_empty());
     if paused {
         assert!(sub.paused && !sub.inbox.is_empty());
@@ -1099,6 +1108,9 @@ fn tell_without_owner(running: bool) {
 }
 
 fn paused_assignment(stopped: bool) -> Harness {
+    paused_with(stopped, no_reply())
+}
+fn paused_with(stopped: bool, script: Script) -> Harness {
     use optchat_chief::state::{SpawnRecord, SubRecord, SubStatus};
     let dir = tempfile::tempdir().unwrap();
     let mut saved = HostState {
@@ -1145,7 +1157,7 @@ fn paused_assignment(stopped: bool) -> Harness {
         summary: Some(summary()),
         ..Default::default()
     }));
-    let h = Harness::in_dir(dir, no_reply(), owner);
+    let h = Harness::in_dir(dir, script, owner);
     h.add_side("conv_side", "user_local");
     h
 }
@@ -1185,7 +1197,9 @@ fn paused_relay(stopped: bool) {
         current.relay_waiters.get(&id).map(String::as_str),
         Some(CONV)
     );
-    assert_eq!(sub.report_run.as_ref().unwrap().0, CONV);
+    let queued = sub.inbox.first().unwrap().assignment.as_ref().unwrap();
+    assert_eq!(queued.run.0, CONV);
+    assert_eq!(queued.answers, vec![id.clone()]);
     let mut restored = current.clone();
     restored.spawn_logged(&optchat_chief::state::SpawnRef {
         spawn: "batch".into(),
@@ -1193,7 +1207,8 @@ fn paused_relay(stopped: bool) {
         quiet: true,
         requires_approval: true,
     });
-    assert_eq!(restored.sub("a1").unwrap().1.report_run, sub.report_run);
+    assert_eq!(restored.sub("a1").unwrap().1.inbox, sub.inbox);
+    assert!(restored.spawns["batch"].working_for(&id));
     assert!(!h.owner.lock().unwrap().ops.iter().any(
         |(_, op)| matches!(op,Op::MessageSend{answers,answers_pending,..}
             if answers.contains(&id) && !answers_pending.contains(&id))
@@ -1247,6 +1262,7 @@ fn an_uncertain_child_report_steer_keeps_the_originating_relay_informed() {
     let message = h.post_side(side, "user_local", "check unrelated status");
     h.wake(&[(side, message.seq)]);
     h.step_to_prompts(1);
+    queued::wait_for_registration(&mut h);
     h.agents.append_events(
         "child",
         vec![
@@ -1285,3 +1301,6 @@ fn an_uncertain_child_report_steer_keeps_the_originating_relay_informed() {
         Op::MessageSend{answers:ids,answers_pending,parts,..} if ids==&answers && answers_pending.is_empty() && matches!(&parts[..],[Part::Text{text,..}] if text.contains("confirm")))).count(),1);
     assert!(owner.sends().is_empty());
 }
+
+#[path = "done_marker/queued.rs"]
+mod queued;

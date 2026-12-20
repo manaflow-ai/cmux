@@ -497,10 +497,7 @@ impl SubRecord {
     /// Its task goes on: it runs, or has a report that starts a turn, or it
     /// waits on its own background work.
     fn still_works(&self) -> bool {
-        // A paused or starting child can have accepted a new assignment
-        // while its last finished run remains Reported or stopped.
-        (!self.cancelled && self.report_run.is_some() && !self.inbox.is_empty())
-            || self.waiting()
+        self.waiting()
             || (self.status != SubStatus::Reported
                 && !(self.status == SubStatus::Done && self.stopped))
     }
@@ -518,7 +515,9 @@ impl SubRecord {
 impl SpawnRecord {
     /// A subagent still works or has a report waiting that starts a turn.
     pub fn working(&self) -> bool {
-        self.subs.iter().any(|s| s.still_works())
+        self.subs
+            .iter()
+            .any(|s| s.still_works() || (!s.cancelled && !s.inbox.is_empty()))
     }
 
     /// Assignment answers stay available for replying to the old report.
@@ -538,7 +537,19 @@ impl SpawnRecord {
             } else {
                 s.answers.iter().any(|a| a == id)
             };
-            (for_it && self.assigned(s) && s.still_works())
+            // A pending tell is independent of the result in flight.
+            // A legacy inbox without a route still belongs to its
+            // recorded assignment until the next delivery.
+            let legacy = !s.cancelled
+                && !s.inbox.is_empty()
+                && s.report_run.is_some()
+                && s.inbox.iter().all(|m| m.assignment.is_none());
+            (for_it && self.assigned(s) && (s.still_works() || legacy))
+                || (!s.cancelled
+                    && s.inbox
+                        .iter()
+                        .filter_map(|m| m.assignment.as_ref())
+                        .any(|a| a.answers.iter().any(|v| v == id)))
                 || s.previous_results
                     .values()
                     .any(|result| result.answers.iter().any(|a| a == id))
@@ -823,9 +834,48 @@ pub const TELL_KEYS_KEPT: usize = 64;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxMessage {
     pub text: String,
+    /// The run that requested this work. None for a resume prompt,
+    /// a peer update, and older hosts' unscoped messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignment: Option<QueuedAssignment>,
     /// When the Chief sent it (ms since the epoch).
     #[serde(default)]
     pub at_ms: u64,
+}
+
+/// Keep a queued tell and its recipients in one durable record. It
+/// becomes the active assignment only when its own prompt is accepted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedAssignment {
+    pub run: (String, String),
+    pub answers: Vec<String>,
+}
+
+impl SubRecord {
+    /// A paused run may still be delivering its cancellation. Do not
+    /// reassign its report. Only combine adjacent messages for one run.
+    pub(crate) fn inbox_batch(&self) -> usize {
+        let Some(assignment) = self.inbox.iter().find_map(|m| m.assignment.as_ref()) else {
+            return self.inbox.len();
+        };
+        if self.at_work() || self.waiting() {
+            return 0;
+        }
+        self.inbox
+            .iter()
+            .take_while(|m| m.assignment.as_ref().is_none_or(|a| a == assignment))
+            .count()
+    }
+
+    pub(crate) fn begin_assignment(&mut self, assignment: QueuedAssignment) {
+        self.preserve_result();
+        if self.stopped && self.report.is_some() {
+            self.replace_report(None);
+        }
+        self.stopped = false;
+        self.answers = assignment.answers;
+        self.report_run = Some(assignment.run);
+    }
 }
 
 /// A subagent's permission request that waits for an answer.
@@ -1166,6 +1216,7 @@ impl HostState {
             .filter(|(_, record)| {
                 record.subs.iter().all(|sub| {
                     sub.previous_results.is_empty()
+                        && (sub.cancelled || (sub.inbox.is_empty() && !sub.waiting()))
                         && (sub.cancelled
                             || sub.status == SubStatus::Reported
                             || (sub.status == SubStatus::Done && sub.stopped))

@@ -906,11 +906,22 @@ impl Brain {
                 0,
                 crate::state::InboxMessage {
                     text: text.to_owned(),
+                    assignment: None,
                     at_ms: now_ms(),
                 },
             );
         }
         let waiting = self.state.sub(id).map_or(0, |(_, s)| s.inbox.len());
+        if self
+            .state
+            .sub(id)
+            .is_some_and(|(_, s)| s.inbox_batch() == 0)
+        {
+            return outcome(
+                "queued",
+                format!("{id} will resume after its current run ends"),
+            );
+        }
         self.flush_inbox(id);
         let left = self.state.sub(id).map_or(0, |(_, s)| s.inbox.len());
         if left == waiting {
@@ -919,7 +930,10 @@ impl Brain {
                 format!("{id} could not be resumed; see its status"),
             );
         }
-        outcome("done", format!("{id} resumed with {waiting} message(s)"))
+        outcome(
+            "done",
+            format!("{id} resumed with {} message(s)", waiting - left),
+        )
     }
 
     fn control_cancel(&mut self, sub: &SubRecord) -> Result<String, String> {

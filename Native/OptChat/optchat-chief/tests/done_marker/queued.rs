@@ -1,0 +1,318 @@
+use super::*;
+use optchat_chief::{acpmux::AgentEvent, brain::Input, tools::ControlCall};
+use std::sync::mpsc::channel;
+const SIDE: &str = "conv_side";
+
+pub(super) fn wait_for_registration(h: &mut Harness) {
+    while h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .and_then(|t| t.session_id.as_ref())
+        .is_none()
+    {
+        h.poll_step();
+    }
+}
+
+fn session(status: &str) -> cmux_chief::acp::SessionSummary {
+    serde_json::from_value(
+        json!({"sessionId":"child","name":"a1","harness":"claude","status":status}),
+    )
+    .unwrap()
+}
+
+fn deliver(h: &mut Harness, text: &str) {
+    let (tx, rx) = channel();
+    h.brain.step(Input::Tell {
+        id: "a1".into(),
+        message: text.into(),
+        key: None,
+        queue: true,
+        reply: tx,
+    });
+    let reply = rx.try_recv().unwrap().unwrap();
+    assert!(reply.starts_with("outcome: queued"), "{reply}");
+}
+
+fn release(h: &mut Harness) {
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+}
+
+fn resume(h: &mut Harness) {
+    let (reply, rx) = channel();
+    h.brain.step(Input::Control {
+        request: ControlCall {
+            action: "resume".into(),
+            id: Some("a1".into()),
+            ..Default::default()
+        },
+        reply,
+    });
+    loop {
+        if let Ok(response) = rx.try_recv() {
+            let answer = response.unwrap();
+            assert!(
+                answer.starts_with("outcome: done") || answer.starts_with("outcome: queued"),
+                "{answer}"
+            );
+            return;
+        }
+        h.poll_step();
+    }
+}
+
+fn complete(h: &mut Harness, reason: &str) {
+    h.agents.append_events(
+        "child",
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"only the side should see this result"}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":reason}}),
+        ],
+    );
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+}
+
+#[test]
+fn a_late_completion_before_resume_still_belongs_to_its_first_chat() {
+    late("end_turn");
+}
+
+#[test]
+fn a_late_cancellation_leaves_the_new_assignment_pending() {
+    late("cancelled");
+}
+
+fn late(reason: &str) {
+    let (mut h, side, old) = assignment(true, true);
+    h.agents.hold(true);
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("running")])));
+    h.connect_home();
+    let id = report(&mut h, "agent~Basil~fyi~~while-pausing");
+    h.step_to_prompts(1);
+    wait_for_registration(&mut h);
+    deliver(&mut h, "Home wants to check another build");
+    complete(&mut h, reason);
+    release(&mut h);
+    let state = h.brain.state();
+    assert_eq!(state.relay_waiters.get(&id).map(String::as_str), Some(CONV));
+    assert!(state.spawns["batch"].working_for(&id));
+    assert!(state.open_answers.contains(&id));
+    let owner = h.owner.lock().unwrap();
+    assert!(!owner.run_steps.iter().any(|(chat, _, step)| {
+        chat == CONV
+            && serde_json::to_string(step)
+                .unwrap()
+                .contains("only the side")
+    }));
+    if reason == "end_turn" {
+        assert!(owner.stores[side].ops.iter().any(
+            |(_, op)| matches!(op,Op::MessageSend{answers,answers_pending,..}
+            if *answers==old && answers_pending.is_empty())
+        ));
+    }
+}
+
+#[test]
+fn a_paused_inbox_survives_the_finished_spawn_retention_limit() {
+    let mut h = paused_assignment(false);
+    let id = hold_report(&mut h);
+    deliver(&mut h, "Home work");
+    release(&mut h);
+    let mut state = h.brain.state().clone();
+    for i in 1..=256 {
+        state.spawns.insert(
+            format!("finished-{i}"),
+            optchat_chief::state::SpawnRecord {
+                started_ms: i,
+                ..Default::default()
+            },
+        );
+    }
+    assert_eq!(state.prune_spawns(), 1);
+    assert!(state.spawns.contains_key("batch"));
+    assert!(state.spawns["batch"].working_for(&id));
+}
+
+#[test]
+fn two_chats_telling_a_paused_child_must_receive_distinct_completions() {
+    two(false);
+}
+
+#[test]
+fn two_chats_telling_a_paused_child_before_restart_keep_both_assignments() {
+    two(true);
+}
+
+fn two(restart: bool) {
+    let mut h = paused_assignment(false);
+    let first = hold_report(&mut h);
+    deliver(&mut h, "build ALDER for Home");
+    release(&mut h);
+    h.agents.hold(true);
+    let other = h.post_side(SIDE, "user_local", "[inbox] Elm assigned another task");
+    h.owner
+        .lock()
+        .unwrap()
+        .stores
+        .get_mut(SIDE)
+        .unwrap()
+        .messages
+        .last_mut()
+        .unwrap()
+        .client_msg_id = "agent~Elm~question~~side".into();
+    h.wake(&[(SIDE, other.seq)]);
+    h.step_to_prompts(2);
+    wait_for_registration(&mut h);
+    deliver(&mut h, "check BASALT for the other chat");
+    release(&mut h);
+    if restart {
+        h = restart_child_harness(h);
+        assert!(h.owner.lock().unwrap().stores.contains_key(SIDE));
+        h.brain
+            .step(Input::from(AgentEvent::Up(vec![session("idle")])));
+        h.connect_home();
+    }
+    let state = h.brain.state();
+    for (id, conversation) in [(&first, CONV), (&other.id, SIDE)] {
+        assert_eq!(
+            state.relay_waiters.get(id).map(String::as_str),
+            Some(conversation)
+        );
+        assert!(state.spawns["batch"].working_for(id), "{id}");
+    }
+    h.agents.hold(true);
+    resume(&mut h);
+    {
+        let a = h.agents.inner.lock().unwrap();
+        let task = serde_json::to_string(a.prompts.last().unwrap()).unwrap();
+        assert!(task.contains("ALDER") && !task.contains("BASALT"), "{task}");
+    }
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert_eq!(sub.answers, vec![first.clone()]);
+    assert_eq!(sub.report_run.as_ref().unwrap().0, CONV);
+    h.agents.hold(false);
+    h.agents.release();
+    // The turn response accounts for usage. The watch carries the
+    // idle notifications that actually drive delivery of both results.
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert_eq!(sub.report_run.as_ref().unwrap().0, SIDE);
+    assert_eq!(sub.answers, vec![other.id.clone()]);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while !h.brain.state().relay_waiters.is_empty() && std::time::Instant::now() < deadline {
+        h.settle_posts();
+        if let Ok(i) = h.rx.recv_timeout(std::time::Duration::from_millis(10)) {
+            h.brain.step(i);
+        }
+    }
+    h.settle_posts();
+    let a = h.agents.inner.lock().unwrap();
+    let tasks: Vec<_> = a
+        .prompts
+        .iter()
+        .zip(&a.prompt_sessions)
+        .filter(|(_, session)| session.as_str() == "child")
+        .map(|(prompt, _)| serde_json::to_string(prompt).unwrap())
+        .collect();
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    assert!(
+        tasks[1].contains("BASALT") && !tasks[1].contains("ALDER"),
+        "{tasks:?}"
+    );
+    drop(a);
+    let owner = h.owner.lock().unwrap();
+    for (id, ops) in [(&first, &owner.ops), (&other.id, &owner.stores[SIDE].ops)] {
+        assert_eq!(ops.iter().filter(|(_,op)|matches!(op,Op::MessageSend{answers,answers_pending,..} if answers.contains(id)&&answers_pending.is_empty())).count(),1,"{id}");
+    }
+    assert!(h.brain.state().relay_waiters.is_empty());
+}
+
+#[test]
+fn an_uncertain_receipt_during_the_assigning_turn_keeps_the_real_reply() {
+    receipt(false);
+}
+
+#[test]
+fn an_uncertain_receipt_during_the_assigning_turn_tracks_a_pending_sibling() {
+    receipt(true);
+}
+
+fn receipt(sibling: bool) {
+    let mut h = paused_with(
+        false,
+        if sibling {
+            no_reply()
+        } else {
+            default_script()
+        },
+    );
+    h.agents.inner.lock().unwrap().steer_at_end = true;
+    let id = hold_report(&mut h);
+    let (reply, rx) = channel();
+    h.brain.step(Input::Tell {
+        id: "a2".into(),
+        message: "observe a single result".into(),
+        key: None,
+        queue: true,
+        reply,
+    });
+    let sent = rx.try_recv().unwrap().unwrap();
+    assert!(sent.starts_with("outcome: done"), "{sent}");
+    if sibling {
+        deliver(&mut h, "remaining work for this report");
+    }
+    h.brain.step(Input::from(AgentEvent::SessionChanged(
+        serde_json::from_value(
+            json!({"sessionId":"peer","name":"a2","harness":"claude","status":"idle"}),
+        )
+        .unwrap(),
+    )));
+    h.agents.wait_steers(1);
+    h.brain.step(Input::Steered {
+        id: 1,
+        result: Err("steer.receipt_unknown".into()),
+    });
+    release(&mut h);
+    let state = h.brain.state();
+    let owner = h.owner.lock().unwrap();
+    let received: Vec<_> = owner
+        .ops
+        .iter()
+        .filter_map(|(_, op)| match op {
+            Op::MessageSend {
+                answers,
+                answers_pending,
+                parts,
+                ..
+            } if answers.contains(&id) => Some((answers_pending, parts)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(received.len(), 1, "{received:?}");
+    if sibling {
+        assert!(state.open_answers.contains(&id));
+        assert_eq!(state.relay_waiters.get(&id).map(String::as_str), Some(CONV));
+        assert_eq!(received[0].0, &vec![id]);
+    } else {
+        assert!(!state.open_answers.contains(&id));
+        assert!(!state.relay_waiters.contains_key(&id));
+        assert!(received[0].0.is_empty());
+        assert!(
+            matches!(&received[0].1[..],[Part::Text{text,..}] if !text.contains("confirm")),
+            "{received:?}"
+        );
+    }
+}

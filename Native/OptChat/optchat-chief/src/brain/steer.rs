@@ -321,7 +321,15 @@ impl Brain {
             for item in &steer.items {
                 if matches!(&item.source,Source::Spawn(r) if !r.quiet) {
                     for answer in self.answers_of(std::slice::from_ref(item)) {
-                        if !ids.contains(&answer) {
+                        // Let the assigning turn finish its own reply. A
+                        // second final here can strand the real answer.
+                        if !ids.contains(&answer)
+                            && !self
+                                .state
+                                .turn
+                                .as_ref()
+                                .is_some_and(|turn| turn.answers.contains(&answer))
+                        {
                             ids.push(answer);
                         }
                     }
@@ -343,6 +351,11 @@ impl Brain {
                         .collect();
                     next.open_answers
                         .retain(|id| !ids.contains(id) || pending.contains(id));
+                    for id in &pending {
+                        if !next.open_answers.contains(id) {
+                            next.open_answers.push(id.clone());
+                        }
+                    }
                     next.relay_waiters.retain(|id, chat| {
                         chat != &conversation || !ids.contains(id) || pending.contains(id)
                     });
