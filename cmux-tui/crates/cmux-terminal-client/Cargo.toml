@@ -34,3 +34,4 @@ zeroize.workspace = true
 [dev-dependencies]
 cmux-remote = { path = "../cmux-remote", default-features = false, features = ["direct-ws-server", "iroh-transport"] }
 tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["io-util"] }

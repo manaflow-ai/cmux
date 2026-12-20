@@ -27,6 +27,7 @@ const PINNED: &str = "d1dc45d039edb7759ecbee6ba2aea0c4bca884b8";
 fn main() {
     if std::env::var_os("CARGO_FEATURE_NODE").is_none() || std::env::var("CARGO_CFG_UNIX").is_err()
     {
+        println!("cargo:rerun-if-changed=build.rs");
         return;
     }
     println!("cargo:rerun-if-env-changed=LIBTAILSCALE_A");
