@@ -10,8 +10,9 @@ pub use codex_session_flag::{
     CodexSessionFlagHook, codex_hook_state_label, codex_session_flag_hook,
     codex_session_flag_hook_settings, codex_session_flag_hooks_settings,
 };
+use codex_session_flag::codex_identity_trust_hash;
 #[cfg(feature = "full")]
-use codex_session_flag::{codex_event_state_label, codex_identity_trust_hash, codex_trust_hash};
+use codex_session_flag::{codex_event_state_label, codex_trust_hash};
 
 #[cfg(feature = "full")]
 use cmux_json::JsonSet as _;
@@ -23,8 +24,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "full")]
 use std::ffi::OsString;
+use std::fs;
 #[cfg(feature = "full")]
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 #[cfg(feature = "full")]
 use std::io::{self, Read, Write};
 #[cfg(feature = "full")]
@@ -36,7 +38,6 @@ use std::os::unix::process::CommandExt;
 #[cfg(feature = "full")]
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-#[cfg(feature = "full")]
 use std::path::{Path, PathBuf};
 #[cfg(feature = "full")]
 #[cfg(not(unix))]
@@ -98,8 +99,7 @@ mod message_hooks;
 mod resume_offer;
 #[cfg(feature = "full")]
 mod status_conflict;
-#[cfg(feature = "full")]
-use codex_trust::codex_state_key_hooks_path;
+
 #[cfg(feature = "full")]
 #[cfg(unix)]
 use codex_trust::{
@@ -125,7 +125,6 @@ pub use resume_offer::{ResumeOfferAgent, resume_offer_agent, resume_offer_needed
 #[cfg(feature = "full")]
 use status_conflict::{conflict_row, ensure_replaceable_target};
 
-#[cfg(feature = "full")]
 /// Codex's trust hash for one command handler as written in hooks.json:
 /// Codex runs the handler only while its `trusted_hash` equals this.
 pub fn codex_hook_trust_hash(
@@ -148,25 +147,30 @@ pub fn codex_hook_trust_hash(
     )
 }
 
-#[cfg(feature = "full")]
 /// `hooks_path` as Codex writes it into `hooks.state` keys (canonicalized
 /// when `CODEX_HOME` came from the environment).
 pub fn codex_hook_state_key_path(hooks_path: &Path, from_env_override: bool) -> PathBuf {
-    codex_state_key_hooks_path(hooks_path, from_env_override)
+    if !from_env_override {
+        return hooks_path.to_path_buf();
+    }
+    let (Some(parent), Some(name)) = (hooks_path.parent(), hooks_path.file_name()) else {
+        return hooks_path.to_path_buf();
+    };
+    match fs::canonicalize(parent) {
+        Ok(parent) => parent.join(name),
+        Err(_) => hooks_path.to_path_buf(),
+    }
 }
 
-#[cfg(feature = "full")]
 /// Whether a hook command is one this installer wrote (a journal hook).
 pub fn is_owned_hook_command(command: &str) -> bool {
     is_owned_command(command)
 }
 
-#[cfg(feature = "full")]
 const COMMAND_MARKER: &str = "cmux-tui-journal-hook";
 // Classic cmux used this marker in the per-user Muse hook scripts. Treat those
 // entries as ours so upgrading to the environment-independent helper removes
 // stale hooks that still point at a retired Classic socket.
-#[cfg(feature = "full")]
 const LEGACY_CLASSIC_MUSE_MARKER: &str = "cmux-muse-hook-v1";
 #[cfg(feature = "full")]
 const PLUGIN_MARKER: &str = "cmux-tui-journal-plugin";
@@ -2099,7 +2103,6 @@ fn rewrite_command_entries(entries: &mut Vec<Value>) {
     *entries = rewritten;
 }
 
-#[cfg(feature = "full")]
 fn is_owned_command(command: &str) -> bool {
     command.contains(COMMAND_MARKER)
         || command.contains(LEGACY_CLASSIC_MUSE_MARKER)
@@ -2484,7 +2487,7 @@ fn codex_session_hook_settings_with_context(
     let path = context.provider_path(provider);
     let root = read_json_object(&path)?;
     let key_path =
-        codex_state_key_hooks_path(&path, context.provider_path_from_env_override(provider));
+        codex_hook_state_key_path(&path, context.provider_path_from_env_override(provider));
     // Codex 0.162 treats each `hooks.state` override as the complete state
     // entry.  The disabled entries below therefore replace (rather than
     // merge with) the persisted table, and would otherwise discard the
@@ -2660,6 +2663,21 @@ fn replace_file(path: &Path, bytes: &[u8], mode: Option<u32>, durable: bool) -> 
         let _ = fs::remove_file(&temporary);
     }
     result
+}
+
+#[cfg(test)]
+mod lean_codex_helpers_tests {
+    use std::path::Path;
+
+    #[test]
+    fn codex_markers_and_trust_hash_work_without_full_feature() {
+        assert!(crate::is_owned_hook_command("cmux-tui-journal-hook --event stop"));
+        assert!(!crate::is_owned_hook_command("echo hello"));
+        let hash = crate::codex_hook_trust_hash("Stop", None, "echo hi", Some(5), false, None, None);
+        assert_eq!(hash.len(), 64);
+        let path = Path::new("/tmp/codex-hooks.json");
+        assert_eq!(crate::codex_hook_state_key_path(path, false), path);
+    }
 }
 
 #[cfg(feature = "full")]

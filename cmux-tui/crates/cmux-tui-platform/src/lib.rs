@@ -8,13 +8,14 @@
 //!
 //! With `--no-default-features`, only pure-std path helpers
 //! ([`platform::home_dir`], [`platform::workspace_state_dir`]) are compiled.
-//! Enable `process-start` for single-pid start sampling
-//! (`process_resources::process_start`) or `full` (default) for the full
-//! platform stack.
+//! Enable `process-start` (`process_resources::process_start`),
+//! `codex-config-lock` (`codex_config_lock`), `browser-host-socket`
+//! (`browser_host_socket`), `unix-process-scope` (`unix_process_scope`), or
+//! `full` (default) for the full platform stack.
 
-#[cfg(feature = "full")]
+#[cfg(any(feature = "full", feature = "browser-host-socket"))]
 pub mod browser_host_socket;
-#[cfg(feature = "full")]
+#[cfg(any(feature = "full", feature = "codex-config-lock"))]
 pub mod codex_config_lock;
 #[cfg(all(target_os = "linux", feature = "full", any(test, feature = "test-support")))]
 mod cut_name_child;
@@ -36,11 +37,18 @@ pub mod malloc_space;
 pub mod platform;
 #[cfg(not(feature = "full"))]
 pub mod platform {
-    //! Pure-std OS path helpers (`home_dir`, `workspace_state_dir`).
+    //! Pure-std OS path helpers (`home_dir`, `workspace_state_dir`), plus
+    //! runtime-directory fallback helpers when `browser-host-socket` is enabled.
 
     mod paths;
+    #[cfg(feature = "browser-host-socket")]
+    mod runtime_dir;
 
     pub use paths::{home_dir, workspace_state_dir};
+    #[cfg(all(unix, feature = "browser-host-socket"))]
+    pub use runtime_dir::{fallback_runtime_dir, fallback_runtime_dir_scoped};
+    #[cfg(feature = "browser-host-socket")]
+    pub use runtime_dir::{RUNTIME_SCOPE_ENV, runtime_scope, valid_runtime_scope};
 }
 #[cfg(all(unix, feature = "full"))]
 pub mod process_identity;
@@ -48,7 +56,7 @@ pub mod process_identity;
 pub mod process_resources;
 #[cfg(all(unix, feature = "full", any(test, feature = "test-support")))]
 mod read_wait;
-#[cfg(all(unix, feature = "full"))]
+#[cfg(all(unix, any(feature = "full", feature = "unix-process-scope")))]
 pub mod unix_process_scope;
 #[cfg(all(windows, feature = "full"))]
 mod windows_processes;
