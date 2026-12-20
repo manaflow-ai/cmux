@@ -233,6 +233,94 @@ fn saved_store_round_trips() {
 }
 
 #[test]
+fn sentence_carryover_requires_conjoined_list_and_similar_magnitude() {
+    let mut store = seen(&[CMUX, INFRA]);
+    // Prose or punctuation breaks list carryover: #1, #2, #3 stay text with no folder.
+    assert_eq!(
+        links(&mut store, "c", "PR cmux#87149: Fix #1 and #2"),
+        pairs(&[("cmux#87149", "manaflow-ai/cmux#87149")]),
+    );
+    assert_eq!(
+        links(&mut store, "c", "Landed cmux#87149 (all 7 helpers: #2 cgroup-freeze, #3 home/exec)"),
+        pairs(&[("cmux#87149", "manaflow-ai/cmux#87149")]),
+    );
+    assert_eq!(
+        links(&mut store, "c", "Updated manaflow-ai/cmux#87149 — option #1 is ready"),
+        pairs(&[("manaflow-ai/cmux#87149", "manaflow-ai/cmux#87149")]),
+    );
+    // Even directly comma-separated, a huge drop in magnitude blocks carryover.
+    assert_eq!(
+        links(&mut store, "c", "cmux#87149, #1, #2"),
+        pairs(&[("cmux#87149", "manaflow-ai/cmux#87149")]),
+    );
+    // High-water mark prevents telescoping down through intermediate numbers.
+    assert_eq!(
+        links(&mut store, "c", "cmux#1000, #100, #10, #1"),
+        pairs(&[("cmux#1000", "manaflow-ai/cmux#1000"), ("#100", "manaflow-ai/cmux#100")]),
+    );
+    // Legitimate conjoined PR lists still carry across separators and power-of-10 boundaries.
+    assert_eq!(
+        links(&mut store, "c", "cmux#78652, #78659, and #78660"),
+        pairs(&[
+            ("cmux#78652", "manaflow-ai/cmux#78652"),
+            ("#78659", "manaflow-ai/cmux#78659"),
+            ("#78660", "manaflow-ai/cmux#78660"),
+        ]),
+    );
+    assert_eq!(
+        links(&mut store, "c", "cmux#1000 and #999"),
+        pairs(&[("cmux#1000", "manaflow-ai/cmux#1000"), ("#999", "manaflow-ai/cmux#999")]),
+    );
+    assert_eq!(
+        links(&mut store, "c", "acme/tiny#1 and #2"),
+        pairs(&[("acme/tiny#1", "acme/tiny#1"), ("#2", "acme/tiny#2")]),
+    );
+}
+
+#[test]
+fn bare_small_numbers_stay_text_in_fresh_chat_of_large_repo_and_persist_across_export() {
+    let mut store = seen(&[CMUX]);
+    store.observe(Some("other"), &utf16("Merged manaflow-ai/cmux#87149"));
+    assert!(!store.in_repo_range_name(CMUX, 1));
+    assert!(!store.in_repo_range_name(CMUX, 2));
+    assert!(store.in_repo_range_name(CMUX, 87150));
+
+    // A brand-new chat in the same folder has not named any PR yet: #1/#2 stay text, #87150 links.
+    store.set_folder("fresh", Some(CMUX));
+    assert_eq!(
+        links(&mut store, "fresh", "Compare #1 and #2; #87150 is ready."),
+        pairs(&[("#87150", "manaflow-ai/cmux#87150")]),
+    );
+    // Explicit naming in the chat still binds #1 for this chat.
+    store.observe(Some("fresh"), &utf16("Check cmux#1"));
+    assert_eq!(
+        links(&mut store, "fresh", "Re-checking #1 and #2"),
+        pairs(&[("#1", "manaflow-ai/cmux#1")])
+    );
+
+    // Round-trip via export/import preserves the observed PR scale.
+    let saved = store.export();
+    let mut restored = Store::new();
+    restored.import(&saved);
+    restored.set_folder("after-reload", Some(CMUX));
+    assert_eq!(
+        links(&mut restored, "after-reload", "Option #1 and #2, plus #87150"),
+        pairs(&[("#87150", "manaflow-ai/cmux#87150")]),
+    );
+}
+
+#[test]
+fn bare_small_numbers_stay_text_with_no_folder_repo() {
+    let mut store = seen(&[CMUX]);
+    store.observe(Some("scratch"), &utf16("Landed cmux#87149"));
+    assert_eq!(
+        links(&mut store, "scratch", "Option #1 and #2, then #87149."),
+        pairs(&[("#87149", "manaflow-ai/cmux#87149")]),
+    );
+    assert_eq!(links(&mut store, "empty", "#1 and #2"), pairs(&[]));
+}
+
+#[test]
 fn spans_are_utf16_offsets() {
     let mut store = seen(&[HQ]);
     let text = "日本 😀 hq#7";
