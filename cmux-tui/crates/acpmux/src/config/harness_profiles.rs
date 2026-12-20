@@ -181,11 +181,6 @@ fn program_agent(profile: &HarnessProfile) -> Option<&'static str> {
         })
         .collect();
     // A fork is its own family (omp, prime): `-m pi` never lands on one.
-    if words.iter().any(|w| {
-        w == "agy" || w.starts_with("agy-") || w.starts_with("agy_") || w.contains("antigravity")
-    }) {
-        return Some("antigravity");
-    }
     for (needle, family) in [
         ("codex", "codex"),
         ("opencode", "opencode"),
@@ -221,13 +216,19 @@ pub fn name_agent(name: &str) -> String {
 /// a router's), whatever family it declares. All of those run Claude Code on one store layout.
 pub fn store_family(name: &str, profile: &HarnessProfile) -> String {
     let family = derive_family(name, profile);
-    if !crate::adopt::has_store(&family) {
-        if profile.kind == HarnessKind::ClaudeStdio {
-            return "claude".into();
-        }
-        if let Some(agent) = program_agent(profile).filter(|a| crate::adopt::has_store(a)) {
-            return agent.into();
-        }
+    if !crate::adopt::has_store(&family) && profile.kind == HarnessKind::ClaudeStdio {
+        return "claude".into();
+    }
+    // Numbered Antigravity accounts declare a separate family for routing.
+    // They use the same store layout. Never infer this from a launch argument.
+    if profile.kind == HarnessKind::Acp
+        && profile
+            .family
+            .as_deref()
+            .and_then(|id| id.strip_prefix("antigravity-"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return "antigravity".into();
     }
     family
 }
