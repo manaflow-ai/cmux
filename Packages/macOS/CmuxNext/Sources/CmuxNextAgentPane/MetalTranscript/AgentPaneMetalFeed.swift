@@ -161,8 +161,10 @@ actor AgentPaneMetalFeed {
 
     /// The session records one page frame carries.
     private func frameRecords(_ frame: String) -> [[String: Any]] {
-        // A page of no records (a new chat's history) carries no seq.
-        guard frame.contains("\"seq\"") || frame.contains("\"events\""),
+        // A page of no records (a new chat's history) carries no seq. A harness list or health reply carries neither:
+        // it is read for its login commands (verify on 7ca739a: the health reply never passed this filter, so a
+        // refused credential's card had no Sign in again).
+        guard frame.contains("\"seq\"") || frame.contains("\"events\"") || frame.contains("\"harnesses\""),
               let object = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any] else { return [] }
         let params = object["params"] as? [String: Any] ?? [:]
         switch object["method"] as? String {
@@ -197,7 +199,10 @@ actor AgentPaneMetalFeed {
             if result?["events"] != nil { answered = true }
             // `_acpmux/harnesses` and `_acpmux/harness/health` replies: which harnesses have a login to run. A
             // change rebuilds, so a failure card already drawn gets its Sign in again.
-            if let harnesses = result?["harnesses"] as? [[String: Any]] {
+            // Health rows (`_acpmux/harness/health`: `harnesses`, a list with `login`) and the catalog's entries
+            // (`_acpmux/harnesses`: `catalog.harnesses`, with `auth.login`; its own `harnesses` is a map without one).
+            let catalog = (result?["catalog"] as? [String: Any])?["harnesses"] as? [[String: Any]]
+            if let harnesses = (result?["harnesses"] as? [[String: Any]]).map({ $0 + (catalog ?? []) }) ?? catalog {
                 var logins = model.logins
                 for entry in harnesses {
                     guard let id = entry["id"] as? String else { continue }
