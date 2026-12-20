@@ -27,15 +27,29 @@ fn busy(status: SessionStatus) -> bool {
 impl Brain {
     /// A reconnect list or change can be the last record of the exact
     /// profile. Save it before reconciliation can retire the session.
-    fn observe_orphan_profile(&mut self, session: &SessionSummary) -> bool {
-        if self
-            .state
-            .orphans
-            .iter()
-            .any(|o| !o.owner_stopped && o.session == session.session_id)
-            && let Err(e) =
-                crate::turn::observe_profile(&self.chat, &session.session_id, &session.harness)
+    fn observe_orphan_profile(&mut self, session: &SessionSummary, listed: bool) -> bool {
+        let id = &session.session_id;
+        if session.harness.is_empty()
+            || !self
+                .state
+                .orphans
+                .iter()
+                .any(|o| !o.owner_stopped && o.session == *id)
         {
+            return true;
+        }
+        // The watch can deliver a change while its initial list is
+        // still in flight. Prefer it unless the list is provably newer.
+        // On older daemons with no sequence, changes arrive in order.
+        if let Some(&seen) = self.orphan_profile_revisions.get(id)
+            && ((listed && (seen == 0 || session.state_seq <= seen))
+                || (session.state_seq != 0 && session.state_seq < seen))
+        {
+            return true;
+        }
+        self.orphan_profile_revisions
+            .insert(id.clone(), session.state_seq);
+        if let Err(e) = crate::turn::observe_profile(&self.chat, id, &session.harness) {
             self.fatal = Some(format!("recording the adopted turn profile: {e}"));
             return false;
         }
@@ -46,7 +60,9 @@ impl Brain {
         match event {
             AgentEvent::Up(sessions) => {
                 if !self.state.orphans.is_empty()
-                    && sessions.iter().any(|s| !self.observe_orphan_profile(s))
+                    && sessions
+                        .iter()
+                        .any(|s| !self.observe_orphan_profile(s, true))
                 {
                     return;
                 }
@@ -135,6 +151,7 @@ impl Brain {
             }
             AgentEvent::Down => {
                 self.agents_up = false;
+                self.orphan_profile_revisions.clear();
                 self.connection_generation = self.connection_generation.wrapping_add(1);
                 self.denial_checks.clear();
                 self.turn_asks.clear();
@@ -369,7 +386,7 @@ impl Brain {
     }
 
     fn on_session(&mut self, session: SessionSummary) {
-        if !self.observe_orphan_profile(&session) {
+        if !self.observe_orphan_profile(&session, false) {
             return;
         }
         if session.pending_permissions == 0 {
@@ -831,6 +848,8 @@ impl Brain {
         {
             self.state.unverified_inbox_session = None;
         }
+        self.orphan_profile_revisions
+            .retain(|id, _| self.state.orphans.iter().any(|o| &o.session == id));
         self.orphan_wait = match (running, self.orphan_wait) {
             (false, _) => None,
             (true, Some(at)) if at > std::time::Instant::now() => Some(at),

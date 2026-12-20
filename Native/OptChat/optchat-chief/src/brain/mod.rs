@@ -1009,6 +1009,8 @@ pub struct Brain {
     queue: VecDeque<Queued>,
     phase: Phase,
     agents_up: bool,
+    // Revisions are scoped to a single daemon connection.
+    orphan_profile_revisions: HashMap<String, u64>,
     /// The new link can be ready before the old worker reports its cut.
     reconnected_during_turn: bool,
     sessions: HashMap<String, SessionSummary>,
@@ -1458,6 +1460,7 @@ impl Brain {
             queue: VecDeque::new(),
             phase: Phase::Idle,
             agents_up: false,
+            orphan_profile_revisions: HashMap::new(),
             reconnected_during_turn: false,
             sessions: HashMap::new(),
             stale_sessions,

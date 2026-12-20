@@ -363,10 +363,12 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         ));
     }
     h.agents.set_events("s1", events);
-    if matches!(route, "untrusted_missing_list" | "untrusted_missing_update") {
+    if route.starts_with("untrusted_missing_") {
         h.agents.inner.lock().unwrap().specs.clear();
+        let sequenced =
+            route.ends_with("_older") || route.ends_with("_supersedes") || route.ends_with("_late");
         let info = serde_json::from_value(
-            json!({"sessionId":"s1","name":"old","harness":"unknown-harness","status":"idle"}),
+            json!({"sessionId":"s1","name":"old","harness":"unknown-harness","status":"idle","stateSeq":if sequenced{2}else{0}}),
         )
         .unwrap();
         if route == "untrusted_missing_list" {
@@ -375,7 +377,20 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
             h.brain.step(optchat_chief::brain::Input::from(
                 optchat_chief::acpmux::AgentEvent::SessionChanged(info),
             ));
-            h.connect();
+            if route.ends_with("_late") {
+                h.brain.step(optchat_chief::brain::Input::from(
+                    optchat_chief::acpmux::AgentEvent::SessionChanged(serde_json::from_value(json!({
+                        "sessionId":"s1","name":"old","harness":"claude","status":"idle","stateSeq":1
+                    })).unwrap()),
+                ));
+                h.connect();
+            } else if route.ends_with("_update") {
+                h.connect();
+            } else {
+                h.connect_with(vec![serde_json::from_value(json!({
+                    "sessionId":"s1","name":"old","harness":"claude","status":"idle","stateSeq":if route.ends_with("_supersedes"){3}else if sequenced{1}else{0}
+                })).unwrap()]);
+            }
         }
     } else {
         h.connect();
@@ -533,4 +548,27 @@ fn check_observed(route: &str) {
         .err()
         .expect("unknown harness must be refused");
     assert_eq!(posts[0].1, optchat_chief::harness_gate::refusal(&reason));
+}
+
+#[test]
+fn a_pi_result_cannot_skip_a_newer_change_during_the_reconnect_list() {
+    check_observed("untrusted_missing_older");
+}
+
+#[test]
+fn a_pi_result_cannot_skip_a_change_during_an_unsequenced_list() {
+    check_observed("untrusted_missing_unsequenced");
+}
+
+#[test]
+fn a_pi_result_cannot_skip_a_newer_change_for_a_delayed_change() {
+    check_observed("untrusted_missing_late");
+}
+
+#[test]
+fn a_pi_result_accepts_a_newer_profile_in_the_watch_list() {
+    let h = pi_post_send(true, "untrusted_missing_supersedes");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].1, "Published ticket 216");
 }
