@@ -221,6 +221,8 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
     /// A tap ends a live selection (as in Safari and Notes); with none, a tap on a link opens it. The text
     /// interaction's own tap may have ended the selection a moment before this runs: that tap is not a link's.
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        // The lift of the hold that made the selection.
+        if textView.selectedThisTouch { return }
         if textView.hasSelection {
             textView.clearSelection()
             return

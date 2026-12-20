@@ -113,7 +113,8 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
             .statusCompleted: pick(RGBA(hex: 0x34C759), RGBA(hex: 0x30D158)),
             .statusFailed: pick(RGBA(hex: 0xFF3B30), RGBA(hex: 0xFF453A)),
             .quoteBar: separator, .rule: separator, .imageFill: fill,
-            .selection: pick(RGBA(hex: 0x007AFF, alpha: 0.25), RGBA(hex: 0x0A84FF, alpha: 0.32)),
+            // UIKit's text selection in the chat, measured: #CCDDED over white, #001D3A over black.
+            .selection: pick(RGBA(hex: 0x0055A5, alpha: 0.2), RGBA(hex: 0x0074E8, alpha: 0.25)),
             .scrollIndicator: pick(RGBA(hex: 0x000000, alpha: 0.32), RGBA(hex: 0xFFFFFF, alpha: 0.36)),
         ]
         var palette = TranscriptPalette(table)

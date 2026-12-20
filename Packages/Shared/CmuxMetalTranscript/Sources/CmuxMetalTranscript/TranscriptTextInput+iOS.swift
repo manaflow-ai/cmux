@@ -90,6 +90,8 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     private let tracker = TranscriptTouchTracker()
     /// When a tap last ended a selection (the host's tap must not then open a link under it).
     private(set) var clearedAt: CFTimeInterval = 0
+    /// Whether the system selected during the latest touch (a hold): its lift is not a tap that ends the selection.
+    private(set) var selectedThisTouch = false
     weak var inputDelegate: UITextInputDelegate?
     lazy var tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
     var markedTextStyle: [NSAttributedString.Key: Any]?
@@ -246,6 +248,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     // MARK: A handle (or the loupe) held: the reader stays still, and past an edge the transcript scrolls
 
     private var autoscroll: CADisplayLink?
+    private var touchSeen = false
     /// Which end follows the finger (the system moves one end per drag).
     private var fingerMovesUpper = true
 
@@ -253,7 +256,12 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     private func touchChanged() {
+        if tracker.touch != nil, tracker.state == .possible, !touchSeen {
+            touchSeen = true
+            selectedThisTouch = false
+        }
         guard let touch = tracker.touch else {
+            touchSeen = false
             stopAutoscroll()
             if surface.isSelecting {
                 surface.endSelection()
@@ -294,6 +302,7 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
     /// knows which end is fixed for autoscroll.
     private func systemMoved(to range: TranscriptTextRange, from old: TranscriptSelection?) {
         guard let touch = tracker.touch else { return }
+        selectedThisTouch = true
         if let old {
             if range.lower != old.lower, range.upper == old.upper { fingerMovesUpper = false }
             if range.upper != old.upper, range.lower == old.lower { fingerMovesUpper = true }
