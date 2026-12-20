@@ -71,35 +71,100 @@ const WORDS = /[\p{L}\p{N}]/u;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
+const ERROR_LEAD_RE = /^(?:error|err|fatal)\s*:\s*/i;
+
+function hasWordInSpan(text: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i += 1) {
+    const c = text.charCodeAt(i);
+    if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57)) return true;
+    if (c >= 128) return WORDS.test(text.slice(start, end));
+  }
+  return false;
+}
+
+/** Resolves carriage-return redraws on a single line (no `\n`) as a terminal draws it. */
+function drawnTerminalLine(part: string): string {
+  if (!part.includes("\r")) return part.trim();
+  let end = part.length;
+  while (true) {
+    const cr = part.lastIndexOf("\r", end - 1);
+    const start = cr + 1;
+    if (hasWordInSpan(part, start, end)) return part.slice(start, end).trim();
+    if (cr < 0) break;
+    end = cr;
+  }
+  return part.trim();
+}
+
 /// One line: the first line of `text` that has words, as a terminal draws it, trimmed, without an
 /// "Error:" lead, cut to MAX_CAUSE.
 function oneLine(text: string | undefined): string | undefined {
   if (!text) return undefined;
-  const line = text
-    .split("\n")
-    // A line a carriage return redrew (a progress bar) reads as a terminal draws it: its last part.
-    .map((part) =>
-      (
-        part
-          .split("\r")
-          .filter((drawn) => WORDS.test(drawn))
-          .at(-1) ?? part
-      ).trim(),
-    )
-    .find((part) => WORDS.test(part));
+  let line: string | undefined;
+  const len = text.length;
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    if (hasWordInSpan(text, start, end)) {
+      const candidate = drawnTerminalLine(text.slice(start, end));
+      if (hasWordInSpan(candidate, 0, candidate.length)) {
+        line = candidate;
+        break;
+      }
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
   if (!line) return undefined;
-  const bare = line.replace(/^(?:error|err|fatal)\s*:\s*/i, "").trim() || line;
+  const bare = line.replace(ERROR_LEAD_RE, "").trim() || line;
   if (bare.length <= MAX_CAUSE) return bare;
   // A cut never splits a surrogate pair (an emoji).
   let end = MAX_CAUSE - 1;
-  if (/[\uDC00-\uDFFF]/.test(bare[end] ?? "")) end--;
+  const code = bare.charCodeAt(end);
+  if (code >= 0xdc00 && code <= 0xdfff) end--;
   return `${bare.slice(0, end)}…`;
 }
 
+function firstWordLine(text: string): string | undefined {
+  const len = text.length;
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? len : nl;
+    if (hasWordInSpan(text, start, end)) return text.slice(start, end);
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return undefined;
+}
+
+function lastWordLine(text: string): string | undefined {
+  let end = text.length;
+  while (true) {
+    const nl = end > 0 ? text.lastIndexOf("\n", end - 1) : -1;
+    const start = nl + 1;
+    if (hasWordInSpan(text, start, end)) return text.slice(start, end);
+    if (nl < 0) break;
+    end = nl;
+  }
+  return undefined;
+}
+
 /// A shell's cause: its last line that names an error, else (`fallback`) its last line with words.
-function shellCause(lines: readonly string[], fallback: boolean): string | undefined {
-  for (let at = lines.length - 1; at >= 0; at--) if (namesError(lines[at]!)) return oneLine(lines[at]);
-  return fallback ? oneLine(lines.at(-1)) : undefined;
+function shellCauseFromText(text: string, lastLine: string | undefined, fallback: boolean): string | undefined {
+  let end = text.length;
+  while (true) {
+    const nl = end > 0 ? text.lastIndexOf("\n", end - 1) : -1;
+    const start = nl + 1;
+    if (hasWordInSpan(text, start, end)) {
+      const line = text.slice(start, end);
+      if (namesError(line)) return oneLine(line);
+    }
+    if (nl < 0) break;
+    end = nl;
+  }
+  return fallback ? oneLine(lastLine) : undefined;
 }
 
 /// An error a JSON result names: `{"error":"…"}`, `{"error":{"message":"…","code":"…"}}`, an MCP
@@ -209,9 +274,12 @@ export function toolFailure(tool: Tool): ToolFailure | undefined {
   if (!ran && DENIED.test(text))
     return { kind: "denied", cause: oneLine(DENIED_SAID.exec(text)?.[1]), exitCode, output, detail: full };
 
-  const lines = text.split("\n").filter((line) => WORDS.test(line));
+  const firstLine = firstWordLine(text);
+  const lastLine = firstLine === undefined ? undefined : lastWordLine(text);
   // "timed out" says it all; the row's time (on hover) says how long it ran.
-  const timedOut = [lines[0], lines.at(-1)].some((line) => line !== undefined && TIMED_OUT.test(line.trim()));
+  const timedOut =
+    (firstLine !== undefined && TIMED_OUT.test(firstLine.trim())) ||
+    (lastLine !== undefined && lastLine !== firstLine && TIMED_OUT.test(lastLine.trim()));
   if (timedOut || exitCode === 124) return { kind: "timeout", exitCode, output, detail: full };
 
   const tagged = TOOL_USE_ERROR.exec(text)?.[1];
@@ -222,7 +290,7 @@ export function toolFailure(tool: Tool): ToolFailure | undefined {
       ? oneLine(said)
       : exitCode !== undefined
         ? // A call that exited 0 yet failed has no last line to blame: only a line that names an error.
-          shellCause(lines, exitCode !== 0)
+          shellCauseFromText(text, lastLine, exitCode !== 0)
         : oneLine(text);
   if (exitCode !== undefined && exitCode !== 0) return { kind: "exit", exitCode, cause, output, detail: full };
   return { kind: "error", cause, exitCode, output, detail: full };
