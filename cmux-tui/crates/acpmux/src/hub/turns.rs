@@ -505,11 +505,7 @@ impl Hub {
             admission.claimed_direct_turn();
         }
         admitted();
-        // A normal Stop releases the next queued prompt. Its cancellation epoch starts
-        // when it acquires the turn; an immediately admitted prompt keeps its entry epoch.
-        if waiting {
-            cancels = session.cancels.load(Ordering::SeqCst);
-        }
+        cancels = admission.cancel_epoch_at_claim(session, waiting, cancels)?;
         #[cfg(test)]
         {
             let seam = self.prompt_start_seam.lock().unwrap_or_else(|e| e.into_inner()).take();

@@ -111,8 +111,25 @@ impl Hub {
         cancels: Option<u64>,
         rebuild: impl FnOnce(&EventRecord, &str) -> Option<Value>,
     ) {
+        if self.store_unread_steer(session, prompt_id, cancels, rebuild) {
+            self.restore_queue_only(session, Some(prompt_id));
+            if !self.hold_in_protected_folder(session) {
+                self.start_restored(session);
+            }
+        }
+    }
+
+    /// During log recovery the queue itself is restored only after
+    /// every durable decision is written. Never start it inside the fold.
+    fn store_unread_steer(
+        &self,
+        session: &Arc<Session>,
+        prompt_id: &str,
+        cancels: Option<u64>,
+        rebuild: impl FnOnce(&EventRecord, &str) -> Option<Value>,
+    ) -> bool {
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
-            return;
+            return false;
         }
         use std::sync::atomic::Ordering::SeqCst;
         // A recovered answer has no epoch from the old daemon. It must
@@ -163,7 +180,7 @@ impl Hub {
                 true
             })
         });
-        let Some(steer) = steer.filter(|_| scanned.is_ok()) else { return };
+        let Some(steer) = steer.filter(|_| scanned.is_ok()) else { return false };
         let provenance = crate::prompt_provenance::recorded(&steer.msg);
         let declared = steer.msg.get("fromAgent").and_then(Value::as_str);
         let agent = steer.msg.get("sendNow") != Some(&Value::Bool(true))
@@ -176,12 +193,12 @@ impl Hub {
                 "steer_withdrawn",
                 json!({"promptId":prompt_id, "turnId":steer.msg.get("turnId")}),
             );
-            return;
+            return false;
         }
         let turn_id = uuid::Uuid::now_v7().to_string();
         let Some(mut queued) = rebuild(&steer, &turn_id) else {
             tracing::warn!(session = %session.id, prompt = %prompt_id, "an unread steer cannot be rebuilt; a resend runs it");
-            return;
+            return false;
         };
         if let Some(name) = declared.filter(|_| agent) {
             crate::no_panic::JsonExt::set(&mut queued, "fromAgent", json!(name));
@@ -223,7 +240,7 @@ impl Hub {
                     },
                 );
                 if result.is_err() || settled {
-                    return;
+                    return false;
                 }
             }
             if withdrawn
@@ -244,12 +261,12 @@ impl Hub {
                     false,
                     true,
                 );
-                return;
+                return false;
             }
             self.append_at_locked(session, "mux", "queued", queued, None, None, false, true).1
         };
         if !stored {
-            return;
+            return false;
         }
         if agent && session.stop_hold.load(std::sync::atomic::Ordering::SeqCst) != 0 {
             self.append(
@@ -261,10 +278,7 @@ impl Hub {
                 }),
             );
         }
-        self.restore_queue_only(session, Some(prompt_id));
-        if !self.hold_in_protected_folder(session) {
-            self.start_restored(session);
-        }
+        true
     }
 }
 
@@ -317,3 +331,6 @@ fn runs_next(msg: &Value) -> bool {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "unread_steer_tests.rs"]
 mod tests;
+
+#[path = "unread_restart.rs"]
+mod restart;

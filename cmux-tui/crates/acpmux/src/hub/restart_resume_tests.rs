@@ -930,3 +930,82 @@ async fn a_requeued_steer_cannot_return_in_the_parent_continuation() {
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn dead_host_recovers_only_the_refused_steer_after_a_yield() {
+    for extension in [false, true] {
+        for closed in [false, true] {
+            for state in ["refused", "read", "stopped", "withdrawn", "restarted"] {
+                let (root, hub, session) = cut_turn(None, 0);
+                hub.append(&session,"mux","user_message",json!({"turnId":"t1","promptId":"correction","steer":true,"client":"acpmux","control":"local","text":"use the new plan"}));
+                let method =
+                    if extension { crate::protocol::SESSION_STEERING } else { "session/prompt" };
+                hub.append_logged(
+                    &session,
+                    "out",
+                    method,
+                    json!({"id":17,"params":{"_meta":{"steer":true,"promptId":"correction"}}}),
+                    Some(8),
+                );
+                hub.append_logged(
+                    &session,
+                    "out",
+                    "session/cancel",
+                    json!({"params":{"_meta":{"acpmux":{"yieldedTurn":"t1"}}}}),
+                    Some(9),
+                );
+                if closed {
+                    hub.append(&session,"mux","turn_result",json!({"turnId":"t1","stopReason":"cancelled","textYield":true,"stopCause":"requested"}));
+                }
+                match state {
+                    "stopped" => {
+                        hub.append(&session, "mux", "turn_stop_requested", json!({"turnId":"t1"}));
+                    }
+                    "withdrawn" => {
+                        hub.append(
+                            &session,
+                            "mux",
+                            "prompt_stop_requested",
+                            json!({"promptId":"correction"}),
+                        );
+                    }
+                    "restarted" => {
+                        hub.append(
+                            &session,
+                            "mux",
+                            "host_started",
+                            json!({"incarnation":"another"}),
+                        );
+                    }
+                    _ => {}
+                }
+                let answer = if state == "read" {
+                    json!({"id":17,"result":{"outcome":"injected","stopReason":"steered"}})
+                } else if extension {
+                    json!({"id":17,"result":{"outcome":"promptRequired"}})
+                } else {
+                    json!({"id":17,"error":{"message":crate::claude_stdio::STEER_NO_TURN,"code":-32602}})
+                };
+                hub.append_logged(&session, "in", "response", answer, Some(10));
+                for pass in 1..=2 {
+                    session.recovery_pending.store(true, std::sync::atomic::Ordering::SeqCst);
+                    assert!(hub.recover_pending(&session, None));
+                    let events = hub.events("c1", 0, 1_000_000).unwrap();
+                    let entries = events.iter().filter(|e| e.kind == "queued").collect::<Vec<_>>();
+                    assert_eq!(
+                        entries.len(),
+                        usize::from(state == "refused"),
+                        "extension={extension} closed={closed} state={state} pass={pass}: {entries:?}"
+                    );
+                    if let Some(row) = entries.first() {
+                        assert_eq!(row.msg["promptId"], "correction");
+                        assert!(row.msg.to_string().contains("use the new plan"));
+                        assert!(!row.msg.to_string().contains("do the thing"));
+                    }
+                }
+                hub.shutdown_all().await;
+                let _ = std::fs::remove_dir_all(&root);
+            }
+        }
+    }
+}

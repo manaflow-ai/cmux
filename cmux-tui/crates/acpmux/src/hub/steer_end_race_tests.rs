@@ -330,12 +330,36 @@ async fn stopping_an_unrelated_turn_preserves_a_steer_at_admission_and_before_re
     }
 }
 
+#[tokio::test]
+async fn stopping_an_unrelated_turn_inside_dispatch_keeps_the_direct_fallback() {
+    yielded_steer_during_setup(false, false, false, true, true, true).await;
+}
+
 async fn yielded_steer_with_origin(
     stop_at_admission: bool,
     delayed_tap: bool,
     yield_first: bool,
     local_click: bool,
     stop_other: bool,
+) {
+    yielded_steer_during_setup(
+        stop_at_admission,
+        delayed_tap,
+        yield_first,
+        local_click,
+        stop_other,
+        false,
+    )
+    .await;
+}
+
+async fn yielded_steer_during_setup(
+    stop_at_admission: bool,
+    delayed_tap: bool,
+    yield_first: bool,
+    local_click: bool,
+    stop_other: bool,
+    inside: bool,
 ) {
     use crate::hub::stop_cause::{StopCause, note_interrupt};
     let (hub, session) = codex_session("fake", "0").await;
@@ -480,7 +504,21 @@ async fn yielded_steer_with_origin(
         }
         return;
     }
-    if stop_other {
+    if inside {
+        // A different turn can complete between the initial epoch
+        // snapshot and the claim. Pause just before taking the lock.
+        let guard = session.turn_lock.lock().await;
+        release.take().unwrap().send(()).unwrap();
+        tokio::time::timeout(WAIT, async {
+            while session.queued() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("setup never reached the direct claim");
+        session.record_cancel(Some("later-turn"));
+        drop(guard);
+    } else if stop_other {
         session.record_cancel(Some("later-turn"));
     }
     if let Some(release) = release {

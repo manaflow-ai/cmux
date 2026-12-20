@@ -179,6 +179,27 @@ impl Admission {
         *self.stage.lock().unwrap_or_else(|e| e.into_inner()) = Stage::DirectDispatch;
     }
 
+    /// A queued prompt starts a fresh cancellation epoch at the turn
+    /// lock. A direct fallback still belongs to the refused steer until
+    /// that claim, so a Stop of a different turn during setup is harmless.
+    /// Other direct prompts keep the epoch they sampled on entry.
+    pub(super) fn cancel_epoch_at_claim(
+        &self,
+        session: &Session,
+        waiting: bool,
+        entered: u64,
+    ) -> Result<u64, RpcError> {
+        if !waiting && self.steer_epoch.is_none() {
+            return Ok(entered);
+        }
+        // Sample first so a concurrent new Stop cannot slip through.
+        let now = session.cancels.load(Ordering::SeqCst);
+        if !waiting && self.steer_epoch.as_ref().is_some_and(|start| start.stopped(session)) {
+            return Err(super::turns::stopped_before_prompt());
+        }
+        Ok(now)
+    }
+
     /// The step it is in.
     pub(super) fn stage_now(&self) -> Stage {
         *self.stage.lock().unwrap_or_else(|e| e.into_inner())

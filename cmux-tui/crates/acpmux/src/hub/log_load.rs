@@ -441,14 +441,13 @@ impl Hub {
         let closed = session.status() == SessionStatus::Closed;
         // A closed chat's is read too, only to know it ended with none: its restore point then
         // lets the next start skip its log, and a chat reopened later has no turn behind the point.
-        let open = self.open_turn(session, after);
+        let recover = !closed && !hosted && session.read_meta(|m| m.watching.is_none());
+        let open = self.read_open_turn(session, after, recover);
         if self.shutting_down() {
             return None;
         }
         let continued = match &open {
-            Some(Some(turn))
-                if !closed && !hosted && session.read_meta(|m| m.watching.clone()).is_none() =>
-            {
+            Some(Some(turn)) if recover => {
                 self.settle_open_turn(session, turn.clone(), from_copy.is_some())
             }
             _ => None,
@@ -703,13 +702,18 @@ impl Hub {
         }
         // A log read before adoption kept its cut turn for the host: settle it now, and queue
         // its continuation at the head (`restore_queue` adds only what it has not restored).
-        if gone
-            && *loaded
-            && let Some(prompt_id) = self.mark_unknown_outcome(session, false)
-        {
-            self.restore_queue(session);
-            self.drop_unsent_subagent_retries(session);
-            let _ = self.move_queued(session, &prompt_id, 0, None);
+        if gone && *loaded {
+            let before = session.seq.load(Ordering::SeqCst);
+            let continued = self.mark_unknown_outcome(session, false);
+            // A yielded turn leaves no parent continuation, but a
+            // confirmed unread correction may now be in the journal.
+            if continued.is_some() || session.seq.load(Ordering::SeqCst) > before {
+                self.restore_queue(session);
+                self.drop_unsent_subagent_retries(session);
+                if let Some(prompt_id) = continued {
+                    let _ = self.move_queued(session, &prompt_id, 0, None);
+                }
+            }
         }
     }
 
@@ -735,13 +739,23 @@ impl Hub {
         if meta.watching.is_some() || meta.status == SessionStatus::Closed {
             return None;
         }
-        let open = self.open_turn(session, 0)??;
+        let open = self.read_open_turn(session, 0, true)??;
         self.settle_open_turn(session, open, restored)
     }
 
     /// The turn `session`'s log has started and not settled, read from the records past
     /// `after`; none when the log did not read.
-    pub(super) fn open_turn(&self, session: &Session, after: u64) -> Option<Option<OpenTurn>> {
+    pub(super) fn open_turn(&self, session: &Arc<Session>, after: u64) -> Option<Option<OpenTurn>> {
+        self.read_open_turn(session, after, false)
+    }
+
+    fn read_open_turn(
+        &self,
+        session: &Arc<Session>,
+        after: u64,
+        recover: bool,
+    ) -> Option<Option<OpenTurn>> {
+        let mut first_steer = None;
         // Scan the whole log (or all of it past a restore point): a long turn can stream far
         // more records than any fixed tail window after its `turn_started`.
         let mut open: Option<(u64, Value, Value, bool)> = None;
@@ -755,6 +769,14 @@ impl Hub {
                 if self.shutting_down() {
                     cancelled = true;
                     return false;
+                }
+                if recover
+                    && first_steer.is_none()
+                    && e.dir == "mux"
+                    && e.kind == "user_message"
+                    && e.msg.get("steer") == Some(&Value::Bool(true))
+                {
+                    first_steer = Some(e.seq);
                 }
                 match e.kind.as_str() {
                     "turn_started" => {
@@ -778,6 +800,11 @@ impl Hub {
             .ok()?;
         if cancelled || self.shutting_down() {
             return None;
+        }
+        if let Some(seq) = first_steer
+            && self.clone_of().is_none()
+        {
+            self.restore_confirmed_refusals(session, seq.saturating_sub(1));
         }
         Some(open.map(|(seq, turn_id, prompt_id, trigger)| {
             let hidden = turn_id.as_str().is_some_and(|t| hidden_turns.contains(t));
