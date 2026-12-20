@@ -25,9 +25,12 @@ import Foundation
 /// | worked line | style `worked`: its label, the chevron, the hairline |
 /// | edit | one assistant `diff` per file, style `edit`: `Edited\tpath\t+N\t−M`, the snippet's lines (12 changed, 1 of context) |
 /// | edited files | style `files`: `N files changed\t+N\t−M` |
-/// | permission, subagents, working, stopped, failed, notice, who else, background line, subagent pill and footer | style `line`: an icon and one line (failed: the error under it) |
-/// | question, next step | assistant `text` (style `answer`), no buttons |
-/// | action row | skipped: the Metal transcript has no buttons yet |
+/// | permission, subagents, working, stopped, failed, notice, who else, background line, subagent pill and footer | style `line`: an icon and one line (failed: the error under it); a permission whose choices left the composer (`c`) taps to bring them back |
+/// | a pending question | style `question`: its card's page from the host's `AgentQuestionCardState` (options, Back, Next or Answer, Decline) |
+/// | an answered question, next step | assistant `text` (style `answer`) |
+/// | action row | style `actions`: copy, share, retry, more |
+///
+/// Each item's `Target` says what its controls act on (`MetalChatControls`).
 enum MetalChatRows {
     /// What made an item, compared before converting again (strings from unchanged turns share storage, so equal
     /// sources compare in constant time).
@@ -37,6 +40,19 @@ enum MetalChatRows {
         case image(String, Int, Double)
         /// A row whose words change with the clock (the working line's elapsed time).
         case timed(ChatRow.Kind, String, Double)
+        /// A row drawn open or closed (an edit's Show all, a tool group).
+        case fold(ChatRow.Kind, Bool, Double)
+        /// A pending question's card, at its state.
+        case question(AgentQuestionCardState, Double)
+    }
+
+    /// What an item's controls act on.
+    enum Target {
+        case row(ChatRow)
+        /// One file's card of an edit.
+        case editFile(ChatRow, fileID: String)
+        /// A prompt's attachment (a file chip, an image): every attachment of the message opens, to swipe between.
+        case attachment(AgentAttachment, of: [AgentAttachment])
     }
 
     struct Entry {
@@ -45,22 +61,29 @@ enum MetalChatRows {
     }
 
     /// The items for `turns` (in order), reusing `memo`'s items whose source did not change. `imageIDs` gets each
-    /// image attachment's item id.
+    /// image attachment's item id, `targets` what each item's controls act on. `folds`: the chat's disclosures;
+    /// `questions`: each pending question's card state (by question id).
     @MainActor
     static func items(_ turns: [ChatTurnRows], messages: [String: String], memo: inout [String: Entry],
-                      imageIDs: inout [String: String]) -> [TranscriptItem] {
+                      imageIDs: inout [String: String], targets: inout [String: Target],
+                      folds: (String) -> Bool? = { _ in nil },
+                      questions: [String: AgentQuestionCardState] = [:]) -> [TranscriptItem] {
         var out: [TranscriptItem] = []
         var seen: Set<String> = []
-        func emit(_ key: String, _ source: Source, _ make: () -> TranscriptItem?) {
+        targets = [:]
+        func emit(_ key: String, _ source: Source, _ target: Target, _ make: () -> TranscriptItem?) {
             guard !seen.contains(key) else { return }
             seen.insert(key)
+            let item: TranscriptItem
             if let entry = memo[key], entry.source == source {
-                out.append(entry.item)
-                return
+                item = entry.item
+            } else {
+                guard let made = make() else { return }
+                memo[key] = Entry(source: source, item: made)
+                item = made
             }
-            guard let item = make() else { return }
-            memo[key] = Entry(source: source, item: item)
             out.append(item)
+            targets[item.id] = target
         }
         for turn in turns {
             for row in turn.rows {
@@ -68,7 +91,7 @@ enum MetalChatRows {
                 case .block(let messageID, _):
                     let markdown = messages[messageID] ?? ""
                     let key = "m-\(messageID)"
-                    emit(key, .message(markdown, row.gap)) {
+                    emit(key, .message(markdown, row.gap), .row(row)) {
                         TranscriptItem(id: PhoneChatRowID(rowID: key, style: .answer, gap: row.gap).id, role: .assistant,
                                        kind: .text, string: MetalChatLook.cappingFences(markdown))
                     }
@@ -79,7 +102,7 @@ enum MetalChatRows {
                         let key = "img-\(attachment.id)"
                         let id = PhoneChatRowID(rowID: key, style: .image, gap: gap).id
                         imageIDs[attachment.id] = id
-                        emit(key, .image(attachment.id, attachment.data?.count ?? 0, gap)) {
+                        emit(key, .image(attachment.id, attachment.data?.count ?? 0, gap), .attachment(attachment, of: attachments)) {
                             TranscriptItem(id: id, role: .user, kind: .image, string: attachment.name, imageSize: frame)
                         }
                         gap = 6
@@ -87,27 +110,44 @@ enum MetalChatRows {
                     for attachment in attachments where attachment.kind == .file {
                         let key = "file-\(attachment.id)"
                         let size = attachment.data.map { ByteCountFormatter.string(fromByteCount: Int64($0.count), countStyle: .file) } ?? ""
-                        emit(key, .row(row.kind, gap)) {
+                        emit(key, .row(row.kind, gap), .attachment(attachment, of: attachments)) {
                             TranscriptItem(id: PhoneChatRowID(rowID: key, style: .file, gap: gap).id, role: .user, kind: .tool,
                                            title: "\(attachment.name)\t\(size)", status: .none, string: "")
                         }
                         gap = 6
                     }
-                    emit(row.id, .row(row.kind, gap)) { item(row, gap: gap) }
+                    emit(row.id, .row(row.kind, gap), .row(row)) { item(row, gap: gap) }
                 case .edit(let call, let files):
                     if let files, !files.isEmpty {
+                        // Show all: every changed line (UIKit's card, opened), for each of the call's files.
+                        let open = folds("diff-\(call.id)") == true
                         for (index, preview) in files.enumerated() {
                             let key = "\(row.id)#\(index)"
                             let gap = index == 0 ? row.gap : 8
-                            emit(key, .row(row.kind, gap)) { diff(key: key, gap: gap, preview: preview, call: call) }
+                            emit(key, .fold(row.kind, open, gap), .editFile(row, fileID: preview.file.id)) {
+                                diff(key: key, gap: gap, preview: preview, call: call, open: open)
+                            }
                         }
                     } else {
-                        emit(row.id, .row(row.kind, row.gap)) { item(row, gap: row.gap) }
+                        emit(row.id, .row(row.kind, row.gap), .row(row)) { item(row, gap: row.gap) }
                     }
                 case .working(_, let since):
-                    emit(row.id, .timed(row.kind, elapsed(since) ?? "", row.gap)) { item(row, gap: row.gap) }
+                    emit(row.id, .timed(row.kind, elapsed(since) ?? "", row.gap), .row(row)) { item(row, gap: row.gap) }
+                case .toolGroup(let calls, _):
+                    // Open, the group lists its calls under it (UIKit's `ToolGroupView`, opened).
+                    let open = folds("group-\(calls.first?.id ?? "")") == true
+                    emit(row.id, .fold(row.kind, open, row.gap), .row(row)) { item(row, gap: row.gap, open: open) }
+                    if open {
+                        for call in calls {
+                            let key = "\(row.id)>\(call.id)"
+                            emit(key, .row(.tool(call), 0), .row(row)) { tool(key, call) }
+                        }
+                    }
+                case .question(let question) where question.isPending:
+                    let state = questions[question.id] ?? AgentQuestionCardState(question: question)
+                    emit(row.id, .question(state, row.gap), .row(row)) { questionCard(row, state: state, gap: row.gap) }
                 default:
-                    emit(row.id, .row(row.kind, row.gap)) { item(row, gap: row.gap) }
+                    emit(row.id, .row(row.kind, row.gap), .row(row)) { item(row, gap: row.gap) }
                 }
             }
         }
@@ -156,8 +196,37 @@ enum MetalChatRows {
         return "\(verb)\t\(object)"
     }
 
+    /// A call of an open tool group, under it.
+    private static func tool(_ key: String, _ call: ACPToolCall) -> TranscriptItem {
+        TranscriptItem(id: PhoneChatRowID(rowID: key, style: .tool, symbol: ToolWording().symbol(call), gap: 0).id,
+                       role: .assistant, kind: .tool, title: toolTitle(call), status: status(call), string: "")
+    }
+
+    /// A pending question's card at `state`'s page (`PhoneChatPresenter+Question.swift` reads the fields).
+    static func questionCard(_ r: ChatRow, state: AgentQuestionCardState, gap: Double) -> TranscriptItem {
+        func clean(_ text: String) -> String {
+            text.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ")
+        }
+        let question = state.question
+        let page = state.item
+        let count = question.items.count
+        let title = [clean(page.header ?? ""), count > 1 ? "\(state.activeItem + 1) of \(count)" : "", clean(page.prompt),
+                     page.multiSelect ? "1" : "0"].joined(separator: "\t")
+        var lines = page.options.map { option in
+            ["o", state.isChosen(option, in: page) ? "1" : "0", clean(option.label), clean(option.detail ?? ""),
+             page.multiSelect ? "1" : "0"].joined(separator: "\t")
+        }
+        func flag(_ on: Bool) -> String { on ? "1" : "0" }
+        let chose = state.answer.selections[page.id]?.isEmpty == false
+        let last = state.activeItem == count - 1
+        lines.append(["f", flag(state.activeItem > 0), flag(!last && page.multiSelect), flag(chose),
+                      flag(last || state.canSubmit), flag(state.canSubmit),
+                      flag(question.source.rejectOption != nil)].joined(separator: "\t"))
+        return row(r, .question, title, gap: gap, text: lines.joined(separator: "\n"))
+    }
+
     /// One row's item (answers and edit files go through `items`).
-    static func item(_ r: ChatRow, gap: Double) -> TranscriptItem? {
+    static func item(_ r: ChatRow, gap: Double, open: Bool = false) -> TranscriptItem? {
         let wording = ToolWording()
         switch r.kind {
         case .sessionStart(let date, let earlier):
@@ -195,11 +264,12 @@ enum MetalChatRows {
                let seconds = wording.shown(end.timeIntervalSince(start)) {
                 title += "\t" + wording.duration(seconds)
             }
-            return row(r, .group, title, symbol: "square.stack.3d.down.right", gap: gap,
+            return row(r, .group, title, symbol: "square.stack.3d.down.right", gap: gap, flags: open ? "o" : "",
                        status: anyRunning ? .running : (failed ? .failed : .completed))
-        case .permission(let record, _):
+        case .permission(let record, let offersChoices):
             let waiting = record.resolution == nil
-            return line(r, "Allow \(record.request.toolCall.title)?", "hand.raised", gap: gap, status: waiting ? .running : .none)
+            return row(r, .line, "Allow \(record.request.toolCall.title)?", symbol: "hand.raised", gap: gap,
+                       flags: offersChoices && waiting ? "c" : "", status: waiting ? .running : .none)
         case .question(let question):
             return row(r, .answer, "", gap: gap, kind: .text, text: question.items.map(\.prompt).joined(separator: "\n\n"))
         case .subagents(let ids):
@@ -240,9 +310,11 @@ enum MetalChatRows {
 
     /// An edited file's card: its snippet as `+`, `-`, space lines (the lines the UIKit card shows), and a last
     /// `@@ N more lines` line when it shows only part.
-    static func diff(key: String, gap: Double, preview: ChatDiffCache.EditPreview, call: ACPToolCall) -> TranscriptItem {
+    static func diff(key: String, gap: Double, preview: ChatDiffCache.EditPreview, call: ACPToolCall,
+                     open: Bool = false) -> TranscriptItem {
         var text = ""
-        for line in preview.short.lines {
+        let shown = open ? preview.long : preview.short
+        for line in shown.lines {
             switch line.kind {
             case .added: text += "+"
             case .removed: text += "-"
@@ -251,7 +323,7 @@ enum MetalChatRows {
             text += line.text
             text += "\n"
         }
-        if preview.short.remaining > 0 { text += "@@ \(preview.short.remaining) more lines\n" }
+        if shown.remaining > 0 { text += "@@ \(shown.remaining) more lines\n" }
         if text.hasSuffix("\n") { text.removeLast() }
         let file = preview.file
         let title = [file.status == .added ? "Created" : "Edited", file.path,
