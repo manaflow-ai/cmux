@@ -25,13 +25,11 @@ use cmux_remote_protocol::{
     Lane, LanePolicy, Service, ServiceControl, SessionId, TERMINAL_BYTES_VIEWER_SIZE_PRIORITY,
     TERMINAL_BYTES_VIEWER_SIZE_PRIORITY_PREFERRED,
 };
-use cmux_tui_core::apply_terminal_color_overrides;
-use cmux_tui_core::resource::{TerminalPublicId, WorkspacePublicId};
-use cmux_tui_core::terminal_host_protocol::{
+use cmux_terminal_host_protocol::color_overrides::apply_terminal_color_overrides;
+use cmux_terminal_host_protocol::colors_wire::decode_terminal_color_overrides;
+use cmux_terminal_host_protocol::snapshot_wire::decode_base_snapshot_payload;
+use cmux_terminal_host_protocol::terminal_host_protocol::{
     Frame, FrameDecoder, MAX_FRAME_PAYLOAD, MessageKind, RESIZE_ACK_CANONICAL_CHANGED, encode_frame,
-};
-use cmux_tui_core::terminal_host_runtime::{
-    decode_host_snapshot_payload, decode_terminal_color_overrides,
 };
 use cmux_wg::{IpNetwork, WgConfig, WgNet};
 use ghostty_vt::{
@@ -43,10 +41,12 @@ use tokio::runtime::Runtime;
 use url::Url;
 use zeroize::Zeroizing;
 
+mod public_id;
 mod route;
 mod state;
 mod stream;
 
+use public_id::{TerminalPublicId, WorkspacePublicId};
 use route::*;
 use stream::*;
 
@@ -1431,10 +1431,10 @@ pub unsafe extern "C" fn cmux_wireguard_net_start(
     };
     // Settings' Ultra Connection Mode (`remote.ultra`, Auto by default),
     // read at each start; `CMUX_WG_ULTRA` still wins over it.
-    parsed.ultra = match cmux_tui_core::user_settings::ultra() {
-        cmux_tui_core::user_settings::UltraConnection::Off => cmux_wg::UltraChoice::Off,
-        cmux_tui_core::user_settings::UltraConnection::Auto => cmux_wg::UltraChoice::AUTO,
-        cmux_tui_core::user_settings::UltraConnection::Always => cmux_wg::UltraChoice::ALWAYS,
+    parsed.ultra = match cmux_tui_util::user_settings::ultra() {
+        cmux_tui_util::user_settings::UltraConnection::Off => cmux_wg::UltraChoice::Off,
+        cmux_tui_util::user_settings::UltraConnection::Auto => cmux_wg::UltraChoice::AUTO,
+        cmux_tui_util::user_settings::UltraConnection::Always => cmux_wg::UltraChoice::ALWAYS,
     };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)

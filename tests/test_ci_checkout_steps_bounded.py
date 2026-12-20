@@ -13,13 +13,19 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 PLAIN, HEAVY = 20, 45
 
 
 def checkouts():
     for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text()) or {}
+        doc = _safe_load_yaml(path.read_text()) or {}
         for job_name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue

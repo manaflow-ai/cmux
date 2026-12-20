@@ -12,6 +12,7 @@ Usage: check_swift_linux_gated_imports.py [REPO_ROOT]. Exit 1 with one line per 
 """
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -27,6 +28,8 @@ USES = {
 
 def scan(text: str) -> list[tuple[int, str]]:
     """(line, module) for each use outside every #if whose module is imported only inside one."""
+    if "#if" not in text or "import" not in text or ("Testing" not in text and "XCTest" not in text):
+        return []
     depth = 0
     top: set[str] = set()
     gated: set[str] = set()
@@ -73,24 +76,46 @@ def packages(root: Path) -> list[Path]:
 def main(argv: list[str]) -> int:
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     findings = []
-    for package in packages(root):
-        for path in sorted(package.rglob("*.swift")):
-            if ".build" in path.parts:
+    pkgs = packages(root)
+    root_str = str(root)
+    root_prefix = root_str.rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    for package in pkgs:
+        if not package.is_dir():
+            continue
+        swift_paths: list[str] = []
+        for dirpath, dirnames, filenames in os.walk(str(package)):
+            dirnames[:] = [
+                d for d in dirnames
+                if d != ".build" and not d.endswith(".xcstrings.d")
+            ]
+            for fname in filenames:
+                if fname.endswith(".swift"):
+                    swift_paths.append(os.path.join(dirpath, fname))
+        swift_paths.sort()
+        for full in swift_paths:
+            with open(full, "rb") as handle:
+                raw = handle.read()
+            if b"#if" not in raw or b"import" not in raw or (b"Testing" not in raw and b"XCTest" not in raw):
                 continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            rel = full[prefix_len:] if full.startswith(root_prefix) else os.path.relpath(full, root_str)
             seen = set()
-            for number, module in scan(path.read_text(errors="replace")):
+            for number, module in scan(text):
                 if module in seen:
                     continue
                 seen.add(module)
                 findings.append(
-                    f"{path.relative_to(root)}:{number}: uses {module} outside every #if, but imports it only "
+                    f"{rel}:{number}: uses {module} outside every #if, but imports it only "
                     f"inside one: Linux builds this package ({LIST}) and fails there; import {module} outside the #if"
                 )
     for finding in findings:
         print(f"::error::{finding}")
     if findings:
         return 1
-    print(f"swift linux gated imports: ok ({len(packages(root))} packages)")
+    print(f"swift linux gated imports: ok ({len(pkgs)} packages)")
     return 0
 
 

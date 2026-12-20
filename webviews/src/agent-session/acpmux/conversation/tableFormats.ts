@@ -52,13 +52,21 @@ export function tableTsv(table: Table): string {
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
 const escape = (text: string) => text.replace(/[&<>"]/g, (c) => ESCAPES[c]!);
 
+/// A cell's plain text with `<br>` line breaks preserved as HTML `<br>` elements.
+function cellHtml(cell: string): string {
+  return inlinePlainText(cell)
+    .split("\n")
+    .map((line) => escape(line.replace(/[ \t\r\f\v]+/g, " ").trim()))
+    .join("<br>");
+}
+
 export function tableHtml(table: Table): string {
   const count = columnCount(table);
   const cells = (row: string[], tag: "th" | "td") =>
     padded(row, count)
       .map((cell, i) => {
         const align = table.align[i];
-        return `<${tag}${align ? ` style="text-align:${align}"` : ""}>${escape(cellText(cell))}</${tag}>`;
+        return `<${tag}${align ? ` style="text-align:${align}"` : ""}>${cellHtml(cell)}</${tag}>`;
       })
       .join("");
   const body = table.rows.map((row) => `<tr>${cells(row, "td")}</tr>`).join("");

@@ -174,7 +174,6 @@ final class BrowserSignInDemoFixture {
         }
         let native = NativeBrowserTabs.unsaved(signIns: signIns)
         native.preference = { .phone }
-        native.seedWindow = .zero
         native.mirrorAvailable = { _ in false }
         // The Mac's dev server, reached through the real `localhost` forwarder.
         native.forwarder = LocalhostForwarder { _, _ in DemoDevServerChannel() }

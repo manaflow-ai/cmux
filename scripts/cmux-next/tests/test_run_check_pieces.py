@@ -87,13 +87,17 @@ class RunCheckPiecesClassificationTests(unittest.TestCase):
                 "bun run check:closed-kit",
                 "bun run check:effect-cleanup",
                 "vp lint",
-                "vp check --no-fmt --no-lint",
             },
         )
         self.assertEqual(self.mod.piece_priority("vp check --no-fmt --no-lint", scripts), self.mod.PRIORITY_VP_HEAVY)
         self.assertEqual(self.mod.piece_priority("vp lint", scripts), self.mod.PRIORITY_VP_HEAVY)
         self.assertEqual(self.mod.piece_priority("bun run check:closed-kit", scripts), self.mod.PRIORITY_TSC_HEAVY)
         self.assertEqual(self.mod.piece_priority("vp fmt --check", scripts), self.mod.PRIORITY_LIGHT)
+        self.assertEqual(
+            self.mod.piece_priority("oxlint --tsconfig tsconfig.closed.json --type-aware --type-check src", {}),
+            self.mod.PRIORITY_TSC_HEAVY,
+        )
+        self.assertEqual(self.mod.piece_priority("oxlint src", {}), self.mod.PRIORITY_LIGHT)
 
     def test_mutating_classification_handles_generators_flags_and_cycles(self) -> None:
         scripts = {

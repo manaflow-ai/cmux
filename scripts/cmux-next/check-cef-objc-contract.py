@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -149,19 +150,45 @@ def read_engine(framework: Path, roles: dict[str, str]) -> tuple[dict[tuple[str,
     return out, app_classes
 
 
-def type_bodies(root: Path) -> dict[str, str]:
+_COMMENT_OR_STRING = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', re.S)
+_TYPE_DECL = re.compile(r"\b(class|extension)\s+(\w+)\b[^{;]*\{")
+_BRACE = re.compile(r"[{}]")
+
+
+def type_bodies(root: Path, owners: set[str] | None = None) -> dict[str, str]:
     """Swift type name -> the code of its class and extension bodies (comments and strings blanked)."""
+    if owners is not None and not owners:
+        return {}
+    owner_bytes = tuple(o.encode("utf-8") for o in owners) if owners is not None else None
     bodies: dict[str, list[str]] = {}
-    decl = re.compile(r"\b(class|extension)\s+(\w+)\b[^{;]*\{")
-    for path in (root / SOURCES).rglob("*.swift"):
-        text = path.read_text(encoding="utf-8", errors="replace")
-        text = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', lambda m: " " * len(m.group(0)), text, flags=re.S)
-        for m in decl.finditer(text):
-            depth, i = 1, m.end()
-            while i < len(text) and depth:
-                depth += {"{": 1, "}": -1}.get(text[i], 0)
-                i += 1
-            bodies.setdefault(m.group(2), []).append(text[m.end():i])
+    sources_dir = root / SOURCES
+    if not sources_dir.is_dir():
+        return {}
+    for dirpath, _, files in os.walk(sources_dir):
+        for name in files:
+            if not name.endswith(".swift"):
+                continue
+            full = os.path.join(dirpath, name)
+            with open(full, "rb") as handle:
+                raw = handle.read()
+            if owner_bytes is not None and not any(ob in raw for ob in owner_bytes):
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            text = _COMMENT_OR_STRING.sub(lambda m: " " * len(m.group(0)), text)
+            for m in _TYPE_DECL.finditer(text):
+                type_name = m.group(2)
+                if owners is not None and type_name not in owners:
+                    continue
+                depth = 1
+                end_idx = len(text)
+                for bm in _BRACE.finditer(text, m.end()):
+                    depth += 1 if bm.group(0) == "{" else -1
+                    if depth == 0:
+                        end_idx = bm.end()
+                        break
+                bodies.setdefault(type_name, []).append(text[m.end():end_idx])
     return {name: "\n".join(parts) for name, parts in bodies.items()}
 
 
@@ -215,7 +242,12 @@ def main() -> int:
     for cls, role in roles.items():
         if role != "NSApp" and not role.startswith("ignored: "):
             failures.append(f"{CONTRACT}: application class {cls}: role {role!r} (NSApp, or ignored: <reason>)")
-    bodies = type_bodies(root)
+    needed_owners = {
+        entry["owner"]
+        for entry in entries.values()
+        if entry.get("verdict") == "implemented" and entry.get("owner") in OWNERS.get(entry["receiver"], set())
+    }
+    bodies = type_bodies(root, owners=needed_owners)
     for entry in entries.values():
         where = f"{CONTRACT}: {entry['receiver']} {entry['selector']}"
         if entry["verdict"] not in VERDICTS:

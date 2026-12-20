@@ -47,6 +47,8 @@ mod events;
 mod fallback_socket;
 mod group_create;
 mod health;
+mod helper;
+mod human_reply;
 mod inner;
 mod join;
 mod keybinding;
@@ -64,6 +66,7 @@ mod page;
 mod passkey;
 mod perf;
 mod perf_doctor;
+mod person_actions;
 mod phone;
 mod published;
 mod record;
@@ -81,6 +84,8 @@ mod web_cas;
 mod web_pieces;
 pub(super) use caller::caller_from;
 use caller::{CALLER_METHODS, with_caller};
+pub(super) use helper::USAGE as HELPER_USAGE;
+pub(in crate::cli) use person_actions::waiting_run_timeout;
 pub(super) use try_cmd::cu_upgrade;
 pub(crate) use try_cmd::spawn_daemon_updates;
 pub(super) use web_cas::USAGE as WEB_CAS_USAGE;
@@ -106,6 +111,8 @@ pub(super) const APP_SCOPES: &[&str] = &[
     "team",
     // `cmux space …` alias for `space create|delete` actions.
     "space",
+    // `cmux helper …`: helper apps in panes (app/helper.rs).
+    "helper",
 ];
 
 /// App answers in 2 s; waiting runs (terminal 6 s, `resultDeadline` 40 s) get longer.
@@ -130,31 +137,6 @@ const ERRORS_TIMEOUT: Duration = Duration::from_secs(15);
 /// Runs awaiting a person (cookie consent, Invite to Team, Share Chat, #30263); the app
 /// bounds them at 200 s (`ActionDescriptor.personDeadline`).
 pub(super) const PERSON_RUN_TIMEOUT: Duration = Duration::from_secs(210);
-/// Names/ids of `waitsForPerson` actions (`personDeadline`). A missing one quits at
-/// 45 s: `cloud start-session` gave `mutation.outcome_unknown`, no chat opened.
-const PERSON_ACTIONS: &[&str] = &[
-    "browser import-cookies",
-    "browser.importCookies",
-    "home invite-to-team",
-    "home.inviteToTeam",
-    "cloud start-session",
-    "cloudStartSession",
-    "apps install",
-    "app.install",
-    "apps remove",
-    "app.remove",
-    "workspace import-classic",
-    "workspace.importClassic",
-    "share chat",
-    "agent.share",
-    "share invite",
-    "agent.share.invite",
-];
-
-/// How long the CLI or `cmux mcp` waits for a waiting `action.run` of `action`.
-pub(in crate::cli) fn waiting_run_timeout(action: &str) -> Duration {
-    if PERSON_ACTIONS.contains(&action) { PERSON_RUN_TIMEOUT } else { WAITING_RUN_TIMEOUT }
-}
 const MAX_RESPONSE_BYTES: u64 = 16 << 20;
 /// Not-reached requests (`busy`, early `timeout`, reconnecting daemon) retry after
 /// `retry_after_ms` or this, doubling, until `run::not_run_deadline`.
@@ -195,6 +177,12 @@ pub(super) enum AppCommand {
     },
     /// `browser.page.screenshot` → `out` (`-` stdout, else tmp).
     Screenshot {
+        params: Value,
+        out: Option<String>,
+    },
+    /// `cmux helper shot`: `remoteLayer.shot`'s PNG → `out` (`-` stdout, else tmp), saved as a
+    /// screenshot is (app/helper.rs).
+    HelperShot {
         params: Value,
         out: Option<String>,
     },
@@ -374,6 +362,8 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
             run_action("cloud exec", rest.get(1..).unwrap_or_default(), ActionName::Cli)?
         }
         ("open", _) => parse_open(rest)?,
+        // Helper apps in panes: each verb is one `remoteLayer.*` method (app/helper.rs).
+        ("helper", Some(verb)) if helper::VERBS.contains(&verb) => helper::parse(rest)?,
         ("keybinding", _) => keybinding::parse(rest)?,
         ("app", Some("call")) => call::parse(rest)?,
         ("app", Some("inner" | "cmuxception")) => AppCommand::Inner(inner::parse(
@@ -994,7 +984,7 @@ pub(super) fn person_wait_notice(
     terminal: bool,
 ) -> Option<String> {
     let AppCommand::Call { timeout: Some(timeout), .. } = command else { return None };
-    (terminal && PERSON_ACTIONS.contains(&name) && *timeout == PERSON_RUN_TIMEOUT).then(|| {
+    (terminal && person_actions::waits_for_person(name) && *timeout == PERSON_RUN_TIMEOUT).then(|| {
         format!(
             "Waiting for you in cmux: confirm or decline `{name}` on its card there (up to {} s).",
             PERSON_RUN_TIMEOUT.as_secs() - 10
@@ -1167,6 +1157,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::Screenshot { params, out } => {
             ("browser.page.screenshot", params, Some(SCREENSHOT_TIMEOUT), None, Some(out))
         }
+        AppCommand::HelperShot { params, out } => {
+            ("remoteLayer.shot", params, Some(WAITING_RUN_TIMEOUT), None, Some(out))
+        }
         AppCommand::Events { params, wait } => {
             return Ran::Done(stream_events(stream, params, &wait, global.output));
         }
@@ -1331,8 +1324,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
             }
             open_created(global, stream, &params, &value);
             if global.output == OutputMode::Human
-                && let Some(line) = super::share_cli::human_line(&params, &value)
-                    .or_else(|| super::vm::created_line(&params, &value, global))
+                && let Some(line) = human_reply::line(method, &params, &value, global)
             {
                 print!("{line}");
                 return Ran::Done(0);

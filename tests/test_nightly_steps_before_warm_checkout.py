@@ -14,6 +14,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 WARM = "nightly-steps/warm-checkout.sh"
@@ -36,7 +42,7 @@ class StepsBeforeTheWarmCheckout(unittest.TestCase):
     def test_no_step_before_the_warm_checkout_runs_a_workspace_script(self) -> None:
         bad = []
         for wf in sorted(WORKFLOWS.glob("*.yml")):
-            jobs = (yaml.safe_load(wf.read_text()) or {}).get("jobs") or {}
+            jobs = (_safe_load_yaml(wf.read_text()) or {}).get("jobs") or {}
             for name, job in jobs.items():
                 steps = job.get("steps") or []
                 runs = [str(s.get("run") or "") for s in steps]

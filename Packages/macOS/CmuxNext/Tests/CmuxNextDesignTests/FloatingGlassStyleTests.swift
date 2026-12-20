@@ -58,4 +58,42 @@ struct FloatingGlassStyleTests {
                 && abs(fill.blueComponent - tint.blueComponent) < 0.01)
         #expect(fill.blueComponent - fill.greenComponent > 0.1, "CardSurfaceView fill \(fill) is flat gray, not themed")
     }
+
+    /// `Glass.makePanel(level:)` keeps its tint live across mounting into a room theme and live
+    /// theme switches, rather than freezing the startup tint at creation; an explicit `tintColor`
+    /// setter still overrides it.
+    @Test func makePanelRefreshesItsThemeTintAcrossThemeSwitches() throws {
+        let panel = Glass.makePanel(level: .chrome)
+        #expect(panel.themeTintLevel == .chrome)
+
+        let scope = ThemeScope(level: .room)
+        let purple = ThemeInput(background: ThemeRGB(hex: 0x2B1650), foreground: ThemeRGB(hex: 0xF4E3FF))
+        scope.setOverride(try #require(ThemeSpec("Glass Purple")), input: purple, animated: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 40),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = panel
+        scope.adopt(window)
+        panel.viewDidChangeEffectiveAppearance()
+
+        let expectedPurple = try #require(scope.perform { GlassLevel.chrome.tint(Palette.glassTint) }.usingColorSpace(.sRGB))
+        let drawnPurple = try #require(panel.tintColor?.usingColorSpace(.sRGB))
+        #expect(abs(drawnPurple.redComponent - expectedPurple.redComponent) < 0.01
+                && abs(drawnPurple.greenComponent - expectedPurple.greenComponent) < 0.01
+                && abs(drawnPurple.blueComponent - expectedPurple.blueComponent) < 0.01)
+
+        let teal = ThemeInput(background: ThemeRGB(hex: 0x0E3A2F), foreground: ThemeRGB(hex: 0xE2FFF6))
+        scope.setOverride(try #require(ThemeSpec("Glass Teal")), input: teal, animated: false)
+        panel.viewDidChangeEffectiveAppearance()
+        let expectedTeal = try #require(scope.perform { GlassLevel.chrome.tint(Palette.glassTint) }.usingColorSpace(.sRGB))
+        let drawnTeal = try #require(panel.tintColor?.usingColorSpace(.sRGB))
+        #expect(abs(drawnTeal.redComponent - expectedTeal.redComponent) < 0.01
+                && abs(drawnTeal.greenComponent - expectedTeal.greenComponent) < 0.01
+                && abs(drawnTeal.blueComponent - expectedTeal.blueComponent) < 0.01)
+
+        panel.tintColor = .systemPink
+        #expect(panel.themeTintLevel == nil)
+        #expect(panel.tintColor == .systemPink)
+    }
 }

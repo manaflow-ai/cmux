@@ -1,6 +1,6 @@
 {
   "id": "new-agent-chat-only",
-  "title": "New Agent Chat is the one menu entry that starts an agent chat: the tab grid's (+), the grid's More › New and the Workspaces list's New Workspace panel list New Agent Chat and never \"New Agent Chat With…\" (its agent and model sheet is gone); another agent or model is the new chat's own composer picker, and a started chat's pick of another agent's model still opens a chat on it",
+  "title": "New Agent Chat is the one menu entry that starts an agent chat: the tab grid's (+) and the Workspaces list's New Workspace panel (the grid's More has no New since grid-more-no-new) list New Agent Chat and never \"New Agent Chat With…\" (its agent and model sheet is gone); another agent or model is the new chat's own composer picker, and a started chat's pick of another agent's model still opens a chat on it",
   "source": ["regression:new-agent-chat-only"],
   "kit": [
     "CmuxMobileWorkspacesTests/WorkspaceTabsSourceTests",

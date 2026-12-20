@@ -858,6 +858,8 @@ impl Queued {
                 ..
             } | Source::OwnerAction {
                 requires_approval: true
+            } | Source::ReplyCheck {
+                requires_approval: true,
             } | Source::Resume {
                 requires_approval: true,
                 ..
@@ -888,6 +890,8 @@ enum Source {
     },
     /// A child's report; its record turns `Reported` with this floor when logged.
     Child { session_id: String, floor: u64 },
+    /// A retry preserves the original request's permission floor.
+    ReplyCheck { requires_approval: bool },
     /// Anything else (a child's permission request).
     Note,
     /// Another person's Chief's message through the agent hub
@@ -1341,7 +1345,14 @@ impl Brain {
         // The kept turn session an update's handoff left: prompted again by the next turn
         // when its shape still matches (`turns::KeptTurn::restore`).
         let kept = turns::KeptTurn::restore(&state, state.turn.is_some());
+        let previous_orphans = state.orphans.len();
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
+        recover::restrict_legacy_inbox(
+            &mut state,
+            settings.membership.owner != cmux_chief::rules::USER_LOCAL,
+            previous_orphans,
+        );
+        let unverified = state.restricted_recovery();
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
             && let Err(error) = file.save(&state)
@@ -1422,7 +1433,7 @@ impl Brain {
             chief,
             turn_ask: false,
             turn_from_automation: false,
-            last_turn_ask: false,
+            last_turn_ask: unverified,
             turn_relay: None,
             turn_denied: Vec::new(),
             repeat_denials: 0,
@@ -2379,6 +2390,7 @@ impl Brain {
         // sessions have been adopted. Check the durable list both before
         // settling and when consuming the queue, including across retries.
         self.fatal.is_none()
+            && self.state.inbox_owner_check.is_empty()
             && self.state.orphans.is_empty()
             && (matches!(self.settings.engine, Engine::Native(_)) || self.agents_up)
     }

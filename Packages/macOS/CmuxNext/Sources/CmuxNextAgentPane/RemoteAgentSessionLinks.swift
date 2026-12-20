@@ -26,32 +26,15 @@ public final class RemoteAgentSessionLinks {
 
     public init() {}
 
-    /// Extracts `(child, parent)` session pairs from summary dictionaries off the main actor so
-    /// ``RemoteAcpmuxWire`` does not serialize and re-parse summaries to cross actor isolation.
-    nonisolated static func pairs(from summaries: [[String: Any]]) -> [(child: String, parent: String)] {
-        var result: [(child: String, parent: String)] = []
-        result.reserveCapacity(summaries.count)
+    /// Notes the parent of each summary (`sessionId` with `startedBy`, else `spawnedBy`).
+    /// A host-qualified note keeps identical ids from separate remote daemons distinct.
+    public func note(_ summaries: [[String: Any]], host: String? = nil) {
+        var parents: [String: String]
+        if let host { parents = parentsByHost[host] ?? [:] } else { parents = self.parents }
         for summary in summaries {
             guard let child = summary["sessionId"] as? String, !child.isEmpty,
                   let parent = (summary["startedBy"] as? String) ?? (summary["spawnedBy"] as? String),
                   !parent.isEmpty, parent != child else { continue }
-            result.append((child, parent))
-        }
-        return result
-    }
-
-    /// Notes the parent of each summary (`sessionId` with `startedBy`, else `spawnedBy`).
-    /// A host-qualified note keeps identical ids from separate remote daemons distinct.
-    public func note(_ summaries: [[String: Any]], host: String? = nil) {
-        notePairs(Self.pairs(from: summaries), host: host)
-    }
-
-    /// Notes pre-extracted `(child, parent)` session pairs for `host`.
-    func notePairs(_ pairs: [(child: String, parent: String)], host: String? = nil) {
-        var parents: [String: String]
-        if let host { parents = parentsByHost[host] ?? [:] } else { parents = self.parents }
-        for (child, parent) in pairs {
-            guard !child.isEmpty, !parent.isEmpty, parent != child else { continue }
             if parents.count >= Self.limit, parents[child] == nil { parents.removeAll() }
             parents[child] = parent
         }

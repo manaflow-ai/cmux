@@ -15,6 +15,12 @@ import unittest
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 WORKFLOWS = pathlib.Path(__file__).resolve().parents[1] / ".github" / "workflows"
 BASE_BRANCHES = {"main", "feat-cmux-next"}
 # Cancels on purpose, or never runs on push.
@@ -46,7 +52,7 @@ class PushRunsNeverCancelled(unittest.TestCase):
     def test_no_shared_push_group_cancels_in_progress(self):
         bad = []
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = _safe_load_yaml(path.read_text(encoding="utf-8"))
             if not isinstance(data, dict) or not pushes_to_a_base(data.get("on", data.get(True))):
                 continue
             blocks = [("", data.get("concurrency"))]

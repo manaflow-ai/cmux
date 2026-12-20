@@ -158,7 +158,7 @@ struct AppEnvironment: Sendable {
         let onboarding = FirstLaunchOnboarding(defaults: defaults)
         let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         classicUpgrade = onboarding.classicUpgrade(steps: launchSteps, classicSessions: classicSessions, currentVersion: currentVersion)
-        if isDebugBuild && showsClassicWelcome { classicUpgrade = true }
+        if isDebugBuild && showsClassicWelcome { classicUpgrade = true }; if classicUpgrade && !onboarding.isSetupModalFinished { showsClassicWelcome = true; setupModalOnboarding = true }
         // Confirm this against the saved windows after the asynchronous sidebar read.
         needsInitialWorkspace = !hasExistingInstall && !immersiveOnboarding && !secondCopy
         let action = FirstLaunchOnboarding.resolveAtLaunch(build: launch.build, steps: launchSteps, hasExistingInstall: hasExistingInstall, noActivate: noActivate, testWindow: testWindow != nil || captureShellHome != nil || authCaptureFixture || showcase, relaunchBehind: relaunchBehind != nil, secondCopy: secondCopy, screenReader: screenReader, defaults: defaults, isDebugBuild: isDebugBuild)
