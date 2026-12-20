@@ -143,7 +143,7 @@ internal class IdentityProof(context: Context, userId: String, private val phone
         val pin = synchronized(lock) { pins.getString(pinName, null) }
             ?: throw IdentityError("This Mac isn’t paired.")
         PairProof(macId, phoneId, key("identity"), key("approval"), pin, removing = true)
-            .exchange("", {}, open)
+            .exchange("", {}, open = open)
     }
 
     suspend fun authenticate(
@@ -155,7 +155,7 @@ internal class IdentityProof(context: Context, userId: String, private val phone
         val pin = synchronized(lock) { pins.getString(pinName, null) }
         val pushKey = synchronized(lock) { notificationKeys.prepare() }
         val challenge = PairProof(macId, phoneId, identity, approval, pin, pushKey = pushKey)
-        challenge.exchange(Build.MODEL.take(64).ifBlank { "Android" }, onWaiting, open)
+        challenge.exchange(Build.MODEL.take(64).ifBlank { "Android" }, onWaiting, androidPairingBundleId(), open)
         currentCoroutineContext().ensureActive()
         synchronized(lock) {
             val proven = challenge.provenKey ?: throw IdentityError("Couldn’t verify the Mac.")
@@ -173,6 +173,21 @@ internal class IdentityProof(context: Context, userId: String, private val phone
             Unit
         }
     }
+}
+
+/** The host's dev auto-approve understands the Android package as a native identity.
+ * Only tagged DEBUG packages carry this claim. The untagged debug package and every
+ * release build still take the ordinary approval path. */
+internal fun androidPairingBundleId(
+    applicationId: String = BuildConfig.APPLICATION_ID,
+    debug: Boolean = BuildConfig.DEBUG,
+): String? {
+    if (!debug) return null
+    val match = Regex("dev[.]cmux[.]android[.]t([a-z0-9]+(?:_[a-z0-9]+)*)").matchEntire(applicationId)
+        ?: return null
+    val tag = match.groupValues[1].replace('_', '-')
+    if (tag.length !in 1..64 || tag in setOf("default", "dev", "demo", "prod", "android-parity")) return null
+    return applicationId
 }
 
 /** One auth exchange. The Mac proves its key before the phone signs, and only a final
@@ -196,7 +211,12 @@ internal class PairProof(
     var provenKey: String? = null
         private set
 
-    suspend fun exchange(name: String, onWaiting: (Boolean) -> Unit, open: suspend (Map<String, String>) -> IdentityChannel) {
+    suspend fun exchange(
+        name: String,
+        onWaiting: (Boolean) -> Unit,
+        bundleId: String? = null,
+        open: suspend (Map<String, String>) -> IdentityChannel,
+    ) {
         val push = if (pushKey == null || removing) emptyMap() else try {
             notificationProof(pushKey, identity, mac, phone, bytes)
         } catch (_: Exception) {
@@ -206,7 +226,7 @@ internal class PairProof(
         val args = mapOf(
             "identityKey" to identityKey, "approvalKey" to approvalKey, "macNonce" to nonce,
             "name" to name, "action" to action, "kind" to "phone"
-        ) + push
+        ) + push + (bundleId?.let { mapOf("bundleId" to it) } ?: emptyMap())
         var opened: IdentityChannel? = null
         try {
             val first = withTimeoutOrNull(15_000) {

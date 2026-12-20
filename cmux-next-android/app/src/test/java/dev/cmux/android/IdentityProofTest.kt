@@ -11,6 +11,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IdentityProofTest {
+    @Test fun onlyTaggedDebugPackagesCarryTheNativePairingIdentity() {
+        assertEquals("dev.cmux.android.tfeature_one", androidPairingBundleId("dev.cmux.android.tfeature_one", debug = true))
+        assertNull(androidPairingBundleId("dev.cmux.android", debug = true))
+        assertNull(androidPairingBundleId("dev.cmux.android.tfeature_one", debug = false))
+        for (invalid in listOf(
+            "dev.cmux.android.tfeature-one", "dev.cmux.android.tfeature__one", "dev.cmux.android.tFeature_one",
+            "dev.cmux.android.tdev", "dev.cmux.android.tandroid_parity", "dev.cmux.mobile.tfeature_one",
+        )) {
+            assertNull(androidPairingBundleId(invalid, debug = true))
+        }
+    }
+
     private fun key(): KeyPair = KeyPairGenerator.getInstance("EC").run {
         initialize(ECGenParameterSpec("secp256r1"))
         generateKeyPair()
@@ -39,6 +51,7 @@ class IdentityProofTest {
         val tamper: (JSONObject) -> Unit = {},
         val action: String = "pair",
         val outcome: JSONObject = JSONObject().put("ok", true),
+        val expectedBundleId: String? = null,
     ) : IdentityChannel {
         val frames = ArrayDeque<JSONObject>()
         var closed = false
@@ -47,7 +60,8 @@ class IdentityProofTest {
         fun open(args: Map<String, String>): IdentityChannel {
             assertEquals(action, args["action"])
             assertEquals("phone", args["kind"])
-            assertFalse(args.containsKey("bundleId"))
+            if (expectedBundleId == null) assertFalse(args.containsKey("bundleId"))
+            else assertEquals(expectedBundleId, args["bundleId"])
             assertEquals(PairProof.point(identity), args["identityKey"])
             assertEquals(PairProof.point(approval), args["approvalKey"])
             assertNotEquals(args["identityKey"], args["approvalKey"])
@@ -97,6 +111,15 @@ class IdentityProofTest {
             assertEquals(PairProof.point(macKey), attempt.provenKey)
             assertTrue(host.answered && host.closed)
         }
+    }
+
+    @Test fun taggedDebugIdentityIsForwardedWithoutChangingTheSignedPayload() {
+        val host = Host(expectedBundleId = "dev.cmux.android.tfeature_one")
+        val attempt = PairProof(mac, phone, identity, approval, null, bytes = ::testApprovalBytes)
+        runBlocking {
+            attempt.exchange("Android", {}, "dev.cmux.android.tfeature_one") { host.open(it) }
+        }
+        assertEquals(PairProof.point(macKey), attempt.provenKey)
     }
 
     @Test fun unpairBindsTheRemovalActionToTheSignedChallenge() {

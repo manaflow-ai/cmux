@@ -1867,8 +1867,11 @@ connect?" prompt, exactly as Allow would (`IPhoneDevAutoApprove`,
 - the paired list it would join is the signed-in user's (`account.userID == list.userID`), and the
   Mac was not removed from the account. Admission is already same-user only (hostd serves a dial
   only when the backend stamped it with the Mac's own user, "Who the peer is");
-- the phone names its app as `dev.cmux.mobile.<the same tag>` (the `auth` arg `bundleId`, which
-  hostd forwards as `bundle_id`, PROTOCOL.md "Pairing");
+- the phone names the same tag in its `auth` argument `bundleId`. hostd forwards the value as
+  `bundle_id` (PROTOCOL.md “Pairing”). iOS sends `dev.cmux.mobile.<tag>`. A tagged Android DEBUG
+  build sends its installed package `dev.cmux.android.t<tag>` with dashes encoded as underscores.
+  The host accepts the canonical lowercase Android format and checks the decoded tag. Untagged and
+  release Android apps omit this argument. Malformed and reserved Android tags cannot auto-approve.
 - the launch did not set `CMUX_NEXT_IPHONE_APPROVE_FIRST=1` (`review.sh --approve-first`), which
   keeps the prompt to test it.
 
