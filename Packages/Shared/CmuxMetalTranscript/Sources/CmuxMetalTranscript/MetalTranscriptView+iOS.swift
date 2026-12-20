@@ -51,6 +51,14 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
         scrollView.addInteraction(menu)
         editMenu = menu
         surface.onFrame = { [weak self] in self?.frameDrawn() }
+        // Background layout lands after the link may have paused (idle): the viewport moved (following the bottom,
+        // keeping the anchor), so the link runs again to draw it. Without this the first screen of a chat kept the
+        // estimates' bottom until the next touch.
+        let landed = surface.viewport.onBackgroundLayout
+        surface.viewport.onBackgroundLayout = { [weak self] in
+            landed?()
+            self?.startLink()
+        }
         updatePalette()
     }
 
