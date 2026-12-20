@@ -184,10 +184,9 @@ fn the_archive_digest_is_its_size_and_sha256() {
 
 mod hybrid_envelope {
     use super::*;
-    use aws_lc_rs::signature::{KeyPair as _, ML_DSA_87_SIGNING, PqdsaKeyPair};
+    use aws_lc_rs::rand::SystemRandom;
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _, ML_DSA_87_SIGNING, PqdsaKeyPair};
     use base64::Engine as _;
-    use ring::rand::SystemRandom;
-    use ring::signature::{Ed25519KeyPair, KeyPair as _};
 
     struct Keys {
         ed: Ed25519KeyPair,
