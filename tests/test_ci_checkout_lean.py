@@ -157,6 +157,7 @@ class CheckoutLeanTest(unittest.TestCase):
                 *shared_locks[1:],
             ),
             "webviews-typecheck": (
+                "/.gitignore",
                 "/.gitmodules",
                 "/.github/actions/",
                 "/.node-version",
@@ -164,11 +165,31 @@ class CheckoutLeanTest(unittest.TestCase):
                 "/scripts/web_lint_prepush.py",
                 "/webviews/",
                 "/schemas/",
+                "/config/vite-plus/",
+                "/clients/ts/cloud/src/generated.ts",
+                "/Resources/markdown-viewer/",
+                "/web/data/model-catalog/",
+                "/web/services/upstreamError.ts",
+                "/examples/gallery/gallery.json",
+                "/examples/setups/",
                 "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+                "/Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json",
+                "/Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/",
+                "/first-party-apps/widget-calendar/preview/scenes.json",
+                "/first-party-apps/widget-projects/preview/scenes.json",
+                "/first-party-apps/widget-weather/preview/scenes.json",
+                "/design/icons/neko-candidates/",
                 "/release-notes/next/highlights/",
                 "/cmux-tui/rust-toolchain.toml",
+                "/cmux-tui/spec/page-router.json",
                 "/cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+                "/cmux-tui/crates/acpmux/src/agent_text_cases.json",
+                "/cmux-tui/crates/acpmux/src/tool_mention_cases.json",
+                "/cmux-tui/crates/acpmux-book/src/translate/fixtures/",
+                "/cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json",
                 "/cmux-tui/crates/cmux-github-refs/",
+                "/cmux-tui/crates/cmux-motion/tests/cases/turn_presence.json",
+                "/cmux-tui/crates/cmux-tui/tests/fixtures/home-inbox-cloud-cases.json",
                 shared_locks[0],
                 *shared_locks[2:],
             ),
@@ -227,7 +248,19 @@ class CheckoutLeanTest(unittest.TestCase):
         wt_entries = patterns(wt_opts) or []
         self.assertIn("!/cmux-next-ios/", wt_entries)
         self.assertIn("!/webviews/", wt_entries)
-        self.assertIn("/webviews/bun.lock", wt_entries)
+        for required in (
+            "/webviews/bun.lock",
+            "/webviews/src/pages/certificate/styles.css",
+            "/cmux-next-ios/.gitignore",
+            "/docs/assets/main-first-image.png",
+            "/docs/configuration.md",
+            "/docs/chief-setup-prompts.md",
+            "/docs/cmux-next/guide/",
+            "/docs/cmux-next/start.md",
+            "/plans/cmux-next/action-surfaces.json",
+            "/plans/cmux-next/docs-DESIGN.md",
+        ):
+            self.assertIn(required, wt_entries)
 
     def test_sparse_checkout_jobs_calling_fast_gate_webviews_checks_include_web_lint_prepush(self):
         """Any sparse-checkout job running fast_gate_webviews_checks.py must check out
@@ -543,6 +576,162 @@ class CheckoutLeanTest(unittest.TestCase):
             [],
             "ci-web.yml :: web-typecheck sparse-checkout is missing cross-directory "
             "modules imported by web/:\n" + "\n".join(missing),
+        )
+
+    def test_webviews_typecheck_sparse_checkout_covers_cross_dir_imports(self):
+        """Every relative cross-directory module imported by webviews/ (and its transitive
+        relative imports) plus /.gitignore must be covered by ci-web.yml :: webviews-typecheck."""
+        import os
+
+        doc = _safe_load_yaml((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")) or {}
+        checkout = next(
+            step
+            for step in doc["jobs"]["webviews-typecheck"]["steps"]
+            if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@")
+        )
+        entries = patterns(checkout.get("with") or {}) or []
+        norm_entries = [p if p.startswith("/") else f"/{p}" for p in entries]
+        self.assertIn(
+            "/.gitignore",
+            norm_entries,
+            "ci-web.yml :: webviews-typecheck must check out /.gitignore so vp/oxlint skips node_modules/",
+        )
+
+        def covered(repo_rel: str) -> bool:
+            target = f"/{repo_rel}"
+            return any(
+                p == target or (p.endswith("/") and target.startswith(p))
+                for p in norm_entries
+            )
+
+        import_re = re.compile(
+            r"""(?:from\s+["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)|require\s*\(\s*["']([^"']+)["']\s*\)|import\s+["']([^"']+)["'])"""
+        )
+        resolve_exts = (
+            "", ".ts", ".tsx", ".d.ts", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json",
+            "/index.ts", "/index.tsx", "/index.d.ts", "/index.js",
+        )
+        source_exts = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+        skip_dirs = {"node_modules", "dist", "build", ".vite"}
+        wv_root = (ROOT / "webviews").resolve()
+
+        def resolve_import(src_file: Path, spec: str) -> Path | None:
+            clean = spec.split("?", 1)[0].split("#", 1)[0]
+            base = (src_file.parent / clean).resolve()
+            for ext in resolve_exts:
+                cand = Path(str(base) + ext)
+                if cand.is_file():
+                    try:
+                        cand.relative_to(ROOT)
+                    except ValueError:
+                        return None
+                    return cand
+            return None
+
+        external_refs: dict[str, list[str]] = {}
+        queue: list[Path] = []
+        for dirpath, dirnames, filenames in os.walk(wv_root):
+            dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+            for filename in sorted(filenames):
+                if not filename.endswith(source_exts):
+                    continue
+                path = Path(dirpath) / filename
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                for match in import_re.finditer(text):
+                    spec = next(g for g in match.groups() if g is not None)
+                    if not spec.startswith("."):
+                        continue
+                    target = resolve_import(path, spec)
+                    if target is None:
+                        continue
+                    try:
+                        target.relative_to(wv_root)
+                        continue
+                    except ValueError:
+                        pass
+                    rel = target.relative_to(ROOT).as_posix()
+                    external_refs.setdefault(rel, []).append(
+                        f"{path.relative_to(ROOT).as_posix()} ({spec})"
+                    )
+                    queue.append(target)
+
+        visited = set(external_refs)
+        while queue:
+            ext_file = queue.pop(0)
+            if ext_file.suffix not in source_exts:
+                continue
+            text = ext_file.read_text(encoding="utf-8", errors="ignore")
+            for match in import_re.finditer(text):
+                spec = next(g for g in match.groups() if g is not None)
+                if not spec.startswith("."):
+                    continue
+                target = resolve_import(ext_file, spec)
+                if target is None:
+                    continue
+                try:
+                    target.relative_to(wv_root)
+                    continue
+                except ValueError:
+                    pass
+                rel = target.relative_to(ROOT).as_posix()
+                external_refs.setdefault(rel, []).append(
+                    f"{ext_file.relative_to(ROOT).as_posix()} ({spec})"
+                )
+                if rel not in visited:
+                    visited.add(rel)
+                    queue.append(target)
+
+        self.assertGreaterEqual(
+            len(external_refs),
+            50,
+            "expected webviews/ cross-directory imports to be discovered",
+        )
+        missing = [
+            f"/{rel} (imported by {', '.join(sorted(set(srcs)))})"
+            for rel, srcs in sorted(external_refs.items())
+            if not covered(rel)
+        ]
+        self.assertEqual(
+            missing,
+            [],
+            "ci-web.yml :: webviews-typecheck sparse-checkout is missing cross-directory "
+            "modules imported by webviews/:\n" + "\n".join(missing),
+        )
+
+    def test_web_tests_sparse_checkout_covers_cited_next_docs_paths(self):
+        """Every repository file/folder cited in web/data/next-docs/pages.ts (verified by
+        web/tests/next-docs.test.ts) must remain present in ci-web.yml :: web-tests."""
+        pages_src = (ROOT / "web" / "data" / "next-docs" / "pages.ts").read_text(encoding="utf-8")
+        cited = re.findall(r'path:\s*"([^"]+)",\s*kind:\s*"(file|folder)"', pages_src)
+        self.assertGreaterEqual(len(cited), 20, "expected cited paths in web/data/next-docs/pages.ts")
+
+        own = wanted(self.table, "ci-web.yml", "web-tests")
+        drops = [p[1:] for p in own[1:] if p.startswith("!/")]
+        reincludes = [p for p in own[1:] if not p.startswith("!")]
+
+        missing = []
+        for rel, kind in cited:
+            target = f"/{rel}"
+            dropped = any(target.startswith(d) or f"{target}/" == d for d in drops)
+            if not dropped:
+                continue
+            if kind == "folder":
+                kept = any(
+                    r == target or r == f"{target}/" or r.startswith(f"{target}/")
+                    for r in reincludes
+                )
+            else:
+                kept = any(
+                    r == target or (r.endswith("/") and target.startswith(r))
+                    for r in reincludes
+                )
+            if not kept:
+                missing.append(f"{rel} ({kind})")
+        self.assertEqual(
+            missing,
+            [],
+            "ci-web.yml :: web-tests sparse-checkout drops paths verified by web/tests/next-docs.test.ts:\n"
+            + "\n".join(missing),
         )
 
 def write() -> int:
