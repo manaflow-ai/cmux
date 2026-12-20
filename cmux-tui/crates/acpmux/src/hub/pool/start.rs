@@ -424,6 +424,10 @@ impl Hub {
             ready_at: Duration::ZERO,
             harness_epoch: 0,
         };
+        if !spec.context_current().await {
+            end_pooled(p).await;
+            anyhow::bail!("the folder instructions changed while the session was warming");
+        }
         // An off this start began under, or that began while it ran, holds though an unset
         // followed (review 73): an agent that came up in full access then is not kept.
         if latch.off() && p.runs_full_access(&spec.spawn.argv) {

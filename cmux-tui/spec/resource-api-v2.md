@@ -1609,7 +1609,8 @@ is `cmux avatar set|get`; it refuses an agent caller. The policy tests are in
 
 `credential.verify {credential}` answers `{valid, actor?, reason?}` and never
 fails for a bad credential. `credential.mint {acp_session, agent?}` returns a
-credential for one acpmux ACP session, and `credential.rotate` makes a new
+credential for one acpmux ACP session (`credential.mint {helper, access}` is
+below), and `credential.rotate` makes a new
 current launch key, keeps one previous key, and drops the oldest. Mint and
 rotate are the owner's: a request that carries any credential, or comes from
 an agent-bound, relayed, WebSocket or page connection, gets
@@ -1617,6 +1618,59 @@ an agent-bound, relayed, WebSocket or page connection, gets
 key id with `replayed: true`. None of them is an MCP tool or a CLI verb.
 Every terminal the daemon starts gets its own credential in
 `CMUX_LAUNCH_CREDENTIAL`; acpmux, its agents and hooks never inherit one.
+
+### Helper apps
+
+A helper app (a separate native process cmux shows in a pane) reaches the
+daemon through the `cmux` command line with a credential that names it. The
+verified cmux app, and nobody else, sets what the helper may ask for:
+`credential.mint {helper, access, name?, pid?}` with `access` `see` or `control`
+stores the helper's level in the daemon's helper grant table (saved beside the
+launch keys) and answers `{credential, helper, access, actor: "helper:<key>"}`;
+`access: "none"` removes the entry and answers `{credential: null, helper,
+access: "none"}`. The credential carries the helper's key and no level. The
+daemon reads the table at each request the helper sends, so a lower level or
+`none` holds from the helper's next request, also for a credential it already
+holds; a helper with no entry gets nothing. A helper's durable mutations are
+recorded with the actor `helper:<key>`.
+
+`see` allows reads of the layout: identify, ping and the API description,
+lists and gets of machines, sessions, workspaces, screens, panes, tabs,
+groups and rooms with their titles and folders, agents' status, and the
+session's event stream of those. It allows no terminal text, no chat text, no
+page content and no change. `control` allows what the `cmux` command line can
+do. At every level a helper is refused what only a person may do: minting,
+reading or delivering credentials and secrets, answering consent or pairing
+prompts, widening who may reach cmux, installing code, stopping the daemon,
+writing settings, and what is the app's own. Every operation and command has
+one class in `crates/cmux-tui-core/src/server/origin_gate/helper_control/`; one
+with no class is refused.
+
+The helper's process gets `CMUX_LAUNCH_CREDENTIAL` (the credential) and
+`CMUX_TUI_SOCKET` (its session's socket). Its `cmux` sends one line first on
+every connection it opens to that socket, `{"id": "helper-bind", "cmd":
+"helper-bind", "credential": "<cmuxlc1...>"}`, answered `{"id":
+"helper-bind", "ok": true, "data": {"helper": "<key>"}}`. From then on every
+line of the connection is that helper's, also a legacy command, which
+carries no credential of its own; a refused bind closes the connection. Such
+a process reaches no other session.
+
+With `pid` (the helper app's own process, alive at the request),
+`credential.mint` also names the helper's process: every local connection of
+that process, or of a process it started, is the helper's from its accept on,
+with or without a credential or a bind, the way a process in a cmux terminal
+is that terminal's. This covers a `cmux` command that opens its own
+connection. It holds after `access: "none"` too (the process is then a helper
+with no access, never the local user). The daemon keeps it in memory only, so
+the app sends it again after a daemon restart; `no_such_process` on field
+`pid` refuses a process that does not live.
+
+A refused `cmux.protocol/2` request gets `origin.forbidden` with
+`details.reason` `helper_access` (the level is too low, or the helper has
+none) or `person_only`, and a message that starts with that word, for example
+`helper_access: terminal.input.write needs control; this helper has see`. A
+refused legacy command gets that text as its error. A request with no
+credential is unchanged: a credential is attribution, not a sandbox.
 
 ## CLI
 

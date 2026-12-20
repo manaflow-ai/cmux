@@ -276,6 +276,7 @@ pub(crate) async fn admit(
 pub(super) struct Deferral {
     blocks: Vec<Value>,
     client: String,
+    steer: bool,
     prompt_id: String,
     control: Control,
     cloud_mobile: bool,
@@ -307,7 +308,12 @@ impl Unanswered {
     /// Reads `opts` before the prompt's setup takes them. `opts.on_accepted` is routed through
     /// the deferral, so only one of the two ever answers. None when nobody waits on its
     /// acceptance (the daemon's own prompts).
-    pub(super) fn of(blocks: &[Value], client: &str, opts: &mut PromptOptions) -> Option<Self> {
+    pub(super) fn of(
+        blocks: &[Value],
+        client: &str,
+        steer: bool,
+        opts: &mut PromptOptions,
+    ) -> Option<Self> {
         opts.on_accepted.as_ref()?;
         if opts.steer_only {
             return Some(Self::SteerUnavailable);
@@ -349,6 +355,7 @@ impl Unanswered {
         Some(Self::Defer(Deferral {
             blocks: blocks.to_vec(),
             client: client.to_owned(),
+            steer,
             prompt_id,
             control: opts.control,
             cloud_mobile: opts.cloud_mobile,
@@ -389,6 +396,10 @@ impl Hub {
     ) -> Result<super::PromptOutcome, RpcError> {
         let text = super::session::prompt_text(&d.blocks);
         let replaced = std::sync::OnceLock::new();
+        let from_agent = d.agent.is_some() || super::inbox::is_notice(d.provenance.as_ref());
+        let trigger = crate::prompt_provenance::is_trigger(d.provenance.as_ref());
+        let steer_on_start =
+            d.steer && !from_agent && !trigger && super::steer_end::may_steer_on_start(session);
         let slot = Slot {
             text: &text,
             blocks: &d.blocks,
@@ -410,7 +421,7 @@ impl Hub {
             admitted: d.admitted,
             steer_epoch: None,
             after_turn: false,
-            steer_on_start: false,
+            steer_on_start,
             agent_steer: false,
             answer_due: None,
         };

@@ -14,6 +14,7 @@ off at once, and every identity spent waits once for the soonest reset (media) o
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 import stat
@@ -24,6 +25,13 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -71,10 +79,21 @@ def pr_jobs(doc: dict) -> set[str]:
     return {jid for jid in jobs if reachable(jid)}
 
 
+@functools.lru_cache(maxsize=1)
+def _repo_lone_token_dispatches() -> tuple[str, ...]:
+    return tuple(_scan_lone_token_dispatches(WORKFLOWS))
+
+
 def lone_token_dispatches(root: Path = WORKFLOWS) -> list[str]:
+    if root == WORKFLOWS:
+        return list(_repo_lone_token_dispatches())
+    return _scan_lone_token_dispatches(root)
+
+
+def _scan_lone_token_dispatches(root: Path) -> list[str]:
     found = []
     for wf in sorted(root.glob("*.y*ml")):
-        doc = yaml.safe_load(wf.read_text())
+        doc = _safe_load_yaml(wf.read_text())
         if not isinstance(doc, dict) or not (triggers(doc) & PR_EVENTS):
             continue
         for jid in sorted(pr_jobs(doc)):
@@ -145,7 +164,7 @@ IDENTITIES = {"POOL_1": "p1", "POOL_2": "p2", "CMUX_BOT": "bot", "JOB_TOKEN": "j
 
 
 def step(workflow: str, job: str, name: str) -> dict:
-    doc = yaml.safe_load((WORKFLOWS / workflow).read_text())
+    doc = _safe_load_yaml((WORKFLOWS / workflow).read_text())
     return next(s for s in doc["jobs"][job]["steps"] if s.get("name") == name)
 
 
@@ -215,7 +234,7 @@ class PooledDispatchSteps(unittest.TestCase):
         self.assertEqual(tries[-1], "bot")
 
     def test_media_job_timeout_covers_its_wait(self) -> None:
-        doc = yaml.safe_load((WORKFLOWS / "cmux-next-media.yml").read_text())
+        doc = _safe_load_yaml((WORKFLOWS / "cmux-next-media.yml").read_text())
         self.assertGreaterEqual(doc["jobs"]["hand-off"]["timeout-minutes"] * 60, 3900 + 120)
 
     def test_golden_ends_green_with_a_notice_when_every_identity_is_spent(self) -> None:

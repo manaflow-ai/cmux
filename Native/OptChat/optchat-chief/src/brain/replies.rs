@@ -9,7 +9,7 @@ use cmux_chief::rules::message_text;
 use cmux_conversation::{Message, Op, PartRef, ReactionKind, Summary, Tapback};
 
 use super::Brain;
-use super::transcript::{TRANSCRIPT_MAX, who};
+use super::transcript::{TRANSCRIPT_MAX, message_who};
 use crate::chief_settings::ReplyThreads;
 use crate::state::OutboxEntry;
 
@@ -218,7 +218,10 @@ impl Brain {
         let me = self.settings.membership.participant.as_str();
         let header = match parent_message {
             Some(pm) => {
-                let by = clean_reply_inline(&who(summary, &pm.author, me), 80);
+                let by = clean_reply_inline(
+                    &message_who(summary, pm, me, &self.settings.membership.owner),
+                    80,
+                );
                 let excerpt = if pm.retracted_at.is_some() {
                     "(retracted)".to_owned()
                 } else {
@@ -286,7 +289,12 @@ impl Brain {
                         raw.chars().take(REPLY_PARENT_CHARS).collect()
                     }
                 };
-                let by = who(self.summary.as_ref(), &parent_message.author, &me);
+                let by = message_who(
+                    self.summary.as_ref(),
+                    &parent_message,
+                    &me,
+                    &self.settings.membership.owner,
+                );
                 format!(
                     "the message #{} replies to {} (#{}, {}): {text}",
                     message.seq, parent.message_id, parent_message.seq, by

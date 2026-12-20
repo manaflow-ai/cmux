@@ -10,6 +10,7 @@ import CmuxNextDaemon
 import CmuxNextDevices
 import CmuxNextIcons
 import CmuxNextMacScreen
+import CmuxNextMobileHost
 import CmuxNextServer
 import CmuxNextSettings
 import Foundation
@@ -169,10 +170,8 @@ final class MacScreenPageService: InternalPageProvider {
             services.cache.pageRequests.closeTab(key)
         }
     }
-}
 
-extension AppServices {
-    static func makeMacScreenPages(_ services: AppServices) -> MacScreenPages {
+    static func makePages(_ services: AppServices) -> MacScreenPages {
         let pages = MacScreenPages(store: .forApplication(bundleIdentifier: services.environment.launch.bundleID, loginKeychain: services.loginKeychain), work: services.work, sessionReports: .init { [reporter = services.crashReporting.reporter] in reporter.reportScreenShareSession(json: $0) })
         pages.useActions(of: services.registry, isPersonEvent: services.personInput.isPerson)
         // SECURITY: a joined Mac serves only what its person allowed here (with the model gone, nothing),
@@ -183,9 +182,14 @@ extension AppServices {
             host?.consentChanged { consent?.macScreenPermits($0) ?? false }
         }
         pages.deviceSetup.runner = MacScreenDeviceSetup.runner(daemon: services.daemon)
+        // SECURITY: an approved phone with Full access on sees and controls this Mac with no prompt (``MacScreenApprovedPhone``).
+        pages.approval.pairedPhones = MacScreenApprovedPhone.reader(phones: { [weak services] in services.map { IPhoneApprovedPhones.list($0.iphone) } ?? [] },
+                                                                    listing: { [weak services] in await services?.devices.readDevicesNow() }, fullAccess: DeviceDirectory.phoneFullAccess)
         return pages
     }
+}
 
+extension AppServices {
     /// The device hub follows the cmux account (CloudAuth).
     static func makeDeviceHub(_ services: AppServices) -> DeviceHubService {
         DeviceHubService(pages: services.macScreenPages, auth: services.cloud.auth, configuration: services.cloud.configuration,

@@ -11,7 +11,7 @@ description = "Machines that clean up after their agents: an inventory of every 
 workspace = true
 
 [dependencies]
-cmux-cas = { path = "../cmux-cas" }
+cmux-cas = { path = "../cmux-cas", default-features = false, features = ["store"] }
 cmux-file-lock.workspace = true
 cmux-git.workspace = true
 flate2.workspace = true

@@ -177,10 +177,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import pathlib
 import re
 import sys
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Iterable, Optional
@@ -716,17 +718,17 @@ _HOST_PORT_TUPLE = re.compile(
 
 def _strip_comment(line: str, path_suffix: str) -> str:
     """Best-effort removal of trailing comments for non-network detectors."""
-    markers = ["#"] if path_suffix in (".py", ".sh") else ["//"]
-    out = line
-    for marker in markers:
-        idx = out.find(marker)
-        while idx != -1:
-            prefix = out[:idx]
-            if prefix.count('"') % 2 == 0 and prefix.count("'") % 2 == 0:
-                out = prefix
-                break
-            idx = out.find(marker, idx + len(marker))
-    return out
+    marker = "#" if path_suffix in (".py", ".sh") else "//"
+    idx = line.find(marker)
+    if idx == -1:
+        return line
+    mlen = len(marker)
+    while idx != -1:
+        prefix = line[:idx]
+        if prefix.count('"') % 2 == 0 and prefix.count("'") % 2 == 0:
+            return prefix
+        idx = line.find(marker, idx + mlen)
+    return line
 
 
 def _is_assertion_line(line: str) -> bool:
@@ -1124,12 +1126,20 @@ def _cached_lexical_positions(
     return _lexical_positions(line, path_suffix)
 
 
+@lru_cache(maxsize=4)
+def _cached_large_lexical_positions(
+    line: str,
+    path_suffix: str,
+) -> tuple[bytes, bytes]:
+    return _lexical_positions(line, path_suffix)
+
+
 def _source_lexical_positions(
     line: str,
     path_suffix: str = "",
 ) -> tuple[bytes, bytes]:
     if len(line) > _LEXER_CACHE_SOURCE_LIMIT:
-        return _lexical_positions(line, path_suffix)
+        return _cached_large_lexical_positions(line, path_suffix)
     return _cached_lexical_positions(line, path_suffix)
 
 
@@ -3713,12 +3723,12 @@ def _in_assertion_message(line: str, offset: int, executable: bytes) -> bool:
 def detect_assert_on_duration(line: str, path_suffix: str = "") -> bool:
     if not _is_assertion_line(line):
         return False
+    if not _NUMERIC_LITERAL.search(line) or not _DURATION_TOKEN.search(line):
+        return False
     # A duration word in the assertion's message (`#expect(..., "duration \(t) s")`) measures nothing: a token
     # there does not count. A token in code, or in a string the code reads (`stats["elapsed_ms"]`), does.
     executable = _executable_code_positions(line, path_suffix)
     if all(_in_assertion_message(line, match.start(), executable) for match in _DURATION_TOKEN.finditer(line)):
-        return False
-    if not _NUMERIC_LITERAL.search(line):
         return False
     # A latency assertion is a ONE-SIDED bound on a measured clock value: a
     # threshold comparison (`elapsed < 5`, `t > 0.18`) or a Less/Greater assert
@@ -4815,6 +4825,7 @@ class _PyCode:
         import ast
 
         running: set = set()
+        named: set[str] = set()
         reached: list = []  # function definitions whose def statement runs
 
         def collect(root: object) -> None:
@@ -4822,6 +4833,10 @@ class _PyCode:
             while stack:
                 node = stack.pop()
                 running.add(node)
+                if isinstance(node, ast.Name):
+                    named.add(node.id)
+                elif isinstance(node, ast.Attribute):
+                    named.add(node.attr)
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     stack.extend(node.decorator_list)
                     stack.extend(node.args.defaults + [d for d in node.args.kw_defaults if d])
@@ -4831,16 +4846,21 @@ class _PyCode:
 
         collect(tree)
         on: set = set()
+        fixture_cache: dict[object, bool] = {}
         grew = True
         while grew:
             grew = False
-            named = {n.id for n in running if isinstance(n, ast.Name)} | {
-                n.attr for n in running if isinstance(n, ast.Attribute)}
             for function in list(reached):
                 if function in on:
                     continue
-                if function.name in named or _PY_FRAMEWORK_CALLED.fullmatch(function.name) or any(
-                        "fixture" in ast.dump(d) for d in function.decorator_list):
+                is_fixture = fixture_cache.get(function)
+                if is_fixture is None:
+                    is_fixture = bool(
+                        _PY_FRAMEWORK_CALLED.fullmatch(function.name)
+                        or any("fixture" in ast.dump(d) for d in function.decorator_list)
+                    )
+                    fixture_cache[function] = is_fixture
+                if function.name in named or is_fixture:
                     on.add(function)
                     collect(function)
                     grew = True
@@ -5022,28 +5042,29 @@ def detect_git_temp_repo_maintenance(
 ) -> Optional[int]:
     """0-based line of the first git write in a temp-dir test with no auto-maintenance opt-out, else None. The helpers
     are the opt-out: git_fixture_init writes it into the repo it inits."""
-    if rel_posix in _GIT_FIXTURE_HELPERS:
-        return None
-    code = "\n".join(code_lines)
-    covered = _git_fixture_load_cover(text, path_suffix)
-    if covered is None or _maintenance_off(text, path_suffix):
+    if path_suffix not in (".py", ".sh") or rel_posix in _GIT_FIXTURE_HELPERS:
         return None
     if path_suffix == ".py":
+        code = "\n".join(code_lines)
         if not _PY_TEMP_DIR.search(code):
             return None
         if not (_PY_GIT_WRITE_STRING.search(code) or (_PY_GIT_ARGV.search(code) and _PY_GIT_WRITE_TOKEN.search(code))):
+            return None
+        covered = _git_fixture_load_cover(text, path_suffix)
+        if covered is None or _maintenance_off(text, path_suffix):
             return None
         for index, line in enumerate(code_lines):
             for pattern in (_PY_GIT_ARGV, _PY_GIT_WRITE_STRING):
                 if any(not _covers(covered, index, match.start()) for match in pattern.finditer(line)):
                     return index
         return None if covered else 0
-    if path_suffix == ".sh":
-        if not _sh_makes_temp_dir(text):
-            return None
-        lines = _sh_git_write_lines(text)
-        return lines[0] if lines else None
-    return None
+    if not _sh_makes_temp_dir(text):
+        return None
+    covered = _git_fixture_load_cover(text, path_suffix)
+    if covered is None or _maintenance_off(text, path_suffix):
+        return None
+    lines = _sh_git_write_lines(text)
+    return lines[0] if lines else None
 
 
 # The helpers themselves: they are what a test loads, so they cannot load themselves.
@@ -5076,15 +5097,19 @@ def _py_loader_names(tree: object) -> frozenset:
     own `_load("git_fixture_env", path)`. A call merely named *load* (json.loads) loads no module."""
     import ast
 
-    functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    fn_callees: list[tuple[str, set[str]]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            callees = {_py_call_name(sub) for sub in ast.walk(node) if isinstance(sub, ast.Call)}
+            if callees:
+                fn_callees.append((node.name, callees))
     names = set(_PY_LOADER_CALLS)
     grew = True
     while grew:
         grew = False
-        for function in functions:
-            if function.name not in names and any(
-                    isinstance(node, ast.Call) and _py_call_name(node) in names for node in ast.walk(function)):
-                names.add(function.name)
+        for fn_name, callees in fn_callees:
+            if fn_name not in names and not callees.isdisjoint(names):
+                names.add(fn_name)
                 grew = True
     return frozenset(names)
 
@@ -5135,21 +5160,26 @@ def _covers(spans: Optional[list[_Span]], line: int, column: int) -> bool:
     return any((line, column) >= (a, b) and (line, column) < (c, d) for a, b, c, d in spans)
 
 
-def _git_fixture_load_cover(text: str, path_suffix: str) -> Optional[list[_Span]]:
+@lru_cache(maxsize=8)
+def _git_fixture_load_cover(text: str, path_suffix: str) -> Optional[tuple[_Span, ...]]:
     """None when the file loads the git fixture helper as code: a Python import or loader call, a shell `source`
     or `.` command. Otherwise the spans of child scripts it runs that load the helper themselves (a Python string
     holding a loader or a source command); a git write outside them, on the same line too, runs without it. A name
     in a comment, a docstring, an echo or a here-document loads nothing (Codex F2 on cmux#41447)."""
     if path_suffix == ".sh":
-        return None if _sh_source_lines(text) else []
+        if "git-fixture.sh" not in text:
+            return ()
+        return None if _sh_source_lines(text) else ()
     if path_suffix != ".py":
-        return []
+        return ()
+    if "git_fixture_env" not in text and "git-fixture.sh" not in text:
+        return ()
     import ast
 
     tree = _py_parse(text)
     if tree is None:
-        return []
-    if _py_loads_git_fixture(tree):
+        return ()
+    if "git_fixture_env" in text and _py_loads_git_fixture(tree):
         return None
     docstrings = {
         id(node.body[0].value)
@@ -5170,8 +5200,8 @@ def _git_fixture_load_cover(text: str, path_suffix: str) -> Optional[list[_Span]
         for value in _py_strings(node):
             if "git_fixture_env" not in value and "git-fixture.sh" not in value:
                 continue
-            loads = bool(_sh_source_lines(value))
-            if not loads:
+            loads = bool(_sh_source_lines(value)) if "git-fixture.sh" in value else False
+            if not loads and "git_fixture_env" in value:
                 try:
                     loads = _py_loads_git_fixture(ast.parse(value))
                 except (SyntaxError, ValueError):
@@ -5180,7 +5210,7 @@ def _git_fixture_load_cover(text: str, path_suffix: str) -> Optional[list[_Span]
                 first, last = node.lineno - 1, (node.end_lineno or node.lineno) - 1
                 covered.append((first, column(first, node.col_offset), last,
                                 column(last, node.end_col_offset or len(lines[last].encode("utf-8")))))
-    return covered
+    return tuple(covered)
 
 
 # A git wrapper called with a writing verb: `git("init")`, `self.git("-C", d, "commit")`, `fixture_git(d, "init")`.
@@ -5309,6 +5339,8 @@ def detect_git_fixture_env_dropped(code_lines: list[str], path_suffix: str, text
     """0-based lines where a temp-git-repo Python test builds a child env that loses the auto-maintenance opt-out.
     A spread is resolved through the module's own assignments (TEXT, the file as written: the comment-stripped view
     can cut a string at its '#')."""
+    if path_suffix != ".py":
+        return []
     code = "\n".join(code_lines)
     source = text or code
     if not _makes_temp_git_repos(code, path_suffix):
@@ -5356,6 +5388,12 @@ _SH_BARE = re.compile(r"(?:^|[\s;&|(`])(?:git|git_q)\s[^#\n]*\b(?:init|clone)\b[
 def detect_git_bare_repo_unmanaged(code_lines: list[str], path_suffix: str, text: str = "") -> list[int]:
     """0-based lines that make a bare repository without git_fixture_env.init_repo/clone_repo (or the shell pair).
     Shell is read as commands: a git init/clone with --bare or --mirror, not the words in an echo or a string."""
+    if path_suffix not in (".py", ".sh"):
+        return []
+    if path_suffix == ".py":
+        src = text or "\n".join(code_lines)
+        if "--bare" not in src and "--mirror" not in src:
+            return []
     if path_suffix == ".sh":
         text = text or "\n".join(code_lines)
         script = _sh_parse(text)
@@ -5417,6 +5455,8 @@ def detect_git_fixture_exit_trap(code_lines: list[str], path_suffix: str, text: 
     if path_suffix != ".sh":
         return []
     text = text or "\n".join(code_lines)
+    if "git-fixture.sh" not in text or "trap" not in text:
+        return []
     script = _sh_parse(text)
     if script is None:
         return [0] if "git-fixture.sh" in text and "trap" in text else []
@@ -5756,8 +5796,23 @@ def collect_predictable_tmp_extra_findings(repo_root: pathlib.Path) -> list[Find
             if is_ignored_path(rel_posix) or _predictable_tmp_scope(rel_posix) is None:
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
-            findings += [f for f in scan_text(rel_posix, text)
-                         if f.rule in (RULE_PREDICTABLE_TMP_PATH, RULE_GIT_WRITE_WITHOUT_FIXTURE)]
+            suffix = pathlib.PurePosixPath(rel_posix).suffix
+            if suffix == ".rs":
+                continue
+            raw_lines = text.splitlines()
+            file_findings: list[Finding] = [
+                Finding(rel_posix, tmp_line + 1, RULE_PREDICTABLE_TMP_PATH, raw_lines[tmp_line].strip())
+                for tmp_line in detect_predictable_tmp_path(raw_lines, rel_posix)
+            ]
+            if suffix in (".py", ".sh"):
+                code_lines = [_strip_comment(line, suffix) for line in raw_lines]
+                write_line = detect_git_write_without_fixture(code_lines, text, rel_posix)
+                if write_line is not None:
+                    file_findings.append(
+                        Finding(rel_posix, write_line + 1, RULE_GIT_WRITE_WITHOUT_FIXTURE, raw_lines[write_line].strip())
+                    )
+            file_findings.sort(key=lambda f: (f.line, f.rule))
+            findings.extend(file_findings)
     return findings
 
 def collect_isolated_import_findings(repo_root: pathlib.Path, roots: Iterable[str]) -> list[Finding]:
@@ -6135,26 +6190,37 @@ def scan_text(rel_posix: str, text: str) -> list[Finding]:
     else:
         live_network_lines = set()
 
-    for i, code in enumerate(code_lines):
-        if not code.strip():
-            continue
-        line_no = i + 1
-        snippet = raw_lines[i].strip()
+    is_swift = suffix == ".swift"
+    is_js = suffix in _JAVASCRIPT_SUFFIXES
+    is_sh = suffix == ".sh"
+    has_duration = bool(_DURATION_TOKEN.search(text))
+    has_bind = bool(_BIND_VERB.search(text))
+    has_sleep = bool(_SLEEP_CALL.search(text)) or (is_sh and "sleep" in text)
+    has_yield = is_swift and "Task.yield" in text
+    has_wall_clock = is_js and "_MS" in text
+    has_unbounded_wait = is_swift and bool(_WAIT_LOOP_PAUSE.search(text))
 
-        if detect_assert_on_duration(code, suffix):
-            findings.append(Finding(rel_posix, line_no, RULE_ASSERT_ON_DURATION, snippet))
-        if line_no in live_network_lines:
-            findings.append(Finding(rel_posix, line_no, RULE_LIVE_NETWORK_HOST, snippet))
-        if detect_fixed_port_bind(code, suffix):
-            findings.append(Finding(rel_posix, line_no, RULE_FIXED_PORT_BIND, snippet))
-        if detect_sleep_then_assert(code_lines, i, suffix):
-            findings.append(Finding(rel_posix, line_no, RULE_SLEEP_THEN_ASSERT, snippet))
-        if detect_yield_count_poll(code_lines, i, suffix):
-            findings.append(Finding(rel_posix, line_no, RULE_YIELD_COUNT_POLL, snippet))
-        if detect_wall_clock_window(code, suffix):
-            findings.append(Finding(rel_posix, line_no, RULE_WALL_CLOCK_WINDOW, snippet))
-        if detect_unbounded_wait_poll(code_lines, i, suffix, raw_lines):
-            findings.append(Finding(rel_posix, line_no, RULE_UNBOUNDED_WAIT_POLL, snippet))
+    if has_duration or live_network_lines or has_bind or has_sleep or has_yield or has_wall_clock or has_unbounded_wait:
+        for i, code in enumerate(code_lines):
+            if not code.strip():
+                continue
+            line_no = i + 1
+            snippet = raw_lines[i].strip()
+
+            if has_duration and detect_assert_on_duration(code, suffix):
+                findings.append(Finding(rel_posix, line_no, RULE_ASSERT_ON_DURATION, snippet))
+            if line_no in live_network_lines:
+                findings.append(Finding(rel_posix, line_no, RULE_LIVE_NETWORK_HOST, snippet))
+            if has_bind and detect_fixed_port_bind(code, suffix):
+                findings.append(Finding(rel_posix, line_no, RULE_FIXED_PORT_BIND, snippet))
+            if has_sleep and detect_sleep_then_assert(code_lines, i, suffix):
+                findings.append(Finding(rel_posix, line_no, RULE_SLEEP_THEN_ASSERT, snippet))
+            if has_yield and detect_yield_count_poll(code_lines, i, suffix):
+                findings.append(Finding(rel_posix, line_no, RULE_YIELD_COUNT_POLL, snippet))
+            if has_wall_clock and detect_wall_clock_window(code, suffix):
+                findings.append(Finding(rel_posix, line_no, RULE_WALL_CLOCK_WINDOW, snippet))
+            if has_unbounded_wait and detect_unbounded_wait_poll(code_lines, i, suffix, raw_lines):
+                findings.append(Finding(rel_posix, line_no, RULE_UNBOUNDED_WAIT_POLL, snippet))
 
     duration_lines = {f.line for f in findings if f.rule == RULE_ASSERT_ON_DURATION}
     for duration_line in detect_assert_on_duration_through_name(code_lines, suffix):
@@ -6199,35 +6265,83 @@ def scan_git_fixture_exit_traps(rel_posix: str, text: str) -> list[Finding]:
     ]
 
 
+_IGNORED_DIR_NAMES = frozenset(part.strip("/") for part in IGNORED_PATH_PARTS)
+
+
+def _scan_determinism_item(item: tuple[str, str, bool]) -> list[Finding]:
+    full_path, rel_posix, exit_traps_only = item
+    try:
+        with open(full_path, "rb") as handle:
+            raw_b = handle.read()
+    except OSError:
+        return []
+    if not exit_traps_only and rel_posix.endswith(".rs"):
+        if b"now_ms()" not in raw_b and b"LOCK_EX" not in raw_b and b"Command::new" not in raw_b:
+            return []
+    text = raw_b.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    scanner = scan_git_fixture_exit_traps if exit_traps_only else scan_text
+    return scanner(rel_posix, text)
+
+
 def collect_findings(repo_root: pathlib.Path, roots: Iterable[str], *,
                      exit_traps_only: bool = False) -> list[Finding]:
-    findings: list[Finding] = []
+    work: list[tuple[str, str, bool]] = []
+    repo_root_str = str(repo_root)
+    prefix = repo_root_str.rstrip(os.sep) + os.sep
     for root in roots:
         root_path = repo_root / root
         if not root_path.exists():
             continue
         if root_path.is_file():
-            candidates = [root_path]
+            raw_paths = [str(root_path)]
         else:
-            pattern = "*.sh" if exit_traps_only else "*"
-            candidates = sorted(p for p in root_path.rglob(pattern) if p.is_file())
-        for path in candidates:
-            if exit_traps_only and path.suffix != ".sh":
+            raw_paths = []
+            for dirpath, dirnames, filenames in os.walk(str(root_path)):
+                dirnames[:] = [d for d in dirnames if d not in _IGNORED_DIR_NAMES]
+                for fname in filenames:
+                    if exit_traps_only and not fname.endswith(".sh"):
+                        continue
+                    raw_paths.append(os.path.join(dirpath, fname))
+            raw_paths.sort()
+        for full in raw_paths:
+            if exit_traps_only and not full.endswith(".sh"):
                 continue
-            try:
-                rel_posix = path.relative_to(repo_root).as_posix()
-            except ValueError:
-                rel_posix = path.as_posix()
+            if full.startswith(prefix):
+                rel_posix = full[len(prefix):].replace(os.sep, "/")
+            else:
+                try:
+                    rel_posix = pathlib.Path(full).relative_to(repo_root).as_posix()
+                except ValueError:
+                    rel_posix = pathlib.Path(full).as_posix()
             if is_ignored_path(rel_posix):
                 continue
             if not _looks_like_test_file(rel_posix, root):
                 continue
+            work.append((full, rel_posix, exit_traps_only))
+
+    findings: list[Finding] = []
+    if (
+        len(work) >= 64
+        and sys.modules.get(__name__) is not None
+        and len(threading.enumerate()) == 1
+    ):
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
             try:
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            scanner = scan_git_fixture_exit_traps if exit_traps_only else scan_text
-            findings.extend(scanner(rel_posix, text))
+                ctx = multiprocessing.get_context("fork")
+                chunk = max(16, min(64, len(work) // (workers * 4)))
+                with ctx.Pool(processes=workers) as pool:
+                    for batch in pool.map(_scan_determinism_item, work, chunksize=chunk):
+                        if batch:
+                            findings.extend(batch)
+                findings.sort(key=lambda f: (f.path, f.line, f.rule))
+                return findings
+            except (OSError, ValueError):
+                pass
+    for item in work:
+        findings.extend(_scan_determinism_item(item))
     findings.sort(key=lambda f: (f.path, f.line, f.rule))
     return findings
 

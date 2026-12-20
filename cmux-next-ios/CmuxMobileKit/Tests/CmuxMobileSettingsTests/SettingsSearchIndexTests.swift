@@ -87,15 +87,17 @@ import Testing
         let entries = SettingsSearchIndex.entries(everything)
         let hit = SettingsSearchIndex.results("app icon", in: entries).first
         #expect(hit?.id == "appearance.appIcon")
-        #expect(hit?.path == [.appearance, .appIcon])
+        #expect(hit?.path == [.appearance])
         #expect(SettingsSearchIndex.results("home screen", in: entries).map(\.id).contains("appearance.appIcon"))
     }
 
     @Test func routeNamesOpenTheNewPages() {
         for (name, route) in [("general", SettingsRoute.general), ("appearance", .appearance), ("privacy", .privacy),
-                              ("about", .about), ("appIcon", .appIcon)] {
+                              ("about", .about)] {
             #expect(SettingsRoute(name: name) == route)
         }
+        // The App Icon picker is on Appearance; it has no page of its own.
+        #expect(SettingsRoute(name: "appIcon") == nil)
     }
 }
 #endif

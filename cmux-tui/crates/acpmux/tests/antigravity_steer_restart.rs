@@ -217,11 +217,6 @@ fn alive(pid: i64) -> bool {
     !stat.is_empty() && !stat.starts_with('Z') && !stat.starts_with('X') && !stat.starts_with('E')
 }
 
-fn chunk(e: &Value, text: &str) -> bool {
-    e["kind"] == "agent_message_chunk"
-        && e["msg"].pointer("/params/update/content/text").and_then(Value::as_str) == Some(text)
-}
-
 async fn new_session(daemon: &Daemon) -> String {
     let mut rpc = daemon.rpc().await;
     let r = rpc.call("session/new", json!({"cwd": "/tmp", "mcpServers": []})).await;
@@ -282,6 +277,11 @@ fn kind_events(daemon: &Daemon, session: &str, kind: &str) -> Vec<Value> {
     daemon.events(session).into_iter().filter(|e| e["dir"] == "mux" && e["kind"] == kind).collect()
 }
 
+fn work_tool(e: &Value, id: &str) -> bool {
+    e["kind"] == "tool_call"
+        && e["msg"].pointer("/params/update/toolCallId").and_then(Value::as_str) == Some(id)
+}
+
 fn done_chunk(e: &Value, tail: &str) -> bool {
     let Some(text) = e["msg"].pointer("/params/update/content/text").and_then(Value::as_str) else {
         return false;
@@ -315,7 +315,7 @@ async fn antigravity_restart_after_steer_handoff_keeps_turn_open() {
         json!({"sessionId": session, "prompt": [{"type": "text", "text": "go"}]}),
     )
     .await;
-    daemon.wait_event(&session, "base prompt working", |e| chunk(e, "working"));
+    daemon.wait_event(&session, "base prompt working", |e| work_tool(e, "work-1"));
 
     let mut steer1 = daemon.rpc().await;
     steer1
@@ -352,6 +352,8 @@ async fn antigravity_restart_after_steer_handoff_keeps_turn_open() {
         "adoption ended the Antigravity turn early while steer-one was still in flight: {early_ends:#?}"
     );
 
+    // Wait for steer-one's work tool so the turn is in its steerable tool phase before steer-two.
+    daemon.wait_event(&session, "steer-one working", |e| work_tool(e, "work-2"));
     // Send a finishing steer: fake_agy resolves steer-one and streams the final reply on steer-two.
     let mut steer2 = daemon.rpc().await;
     steer2
@@ -404,7 +406,7 @@ async fn antigravity_steer_after_restart_keeps_turn_open() {
         json!({"sessionId": session, "prompt": [{"type": "text", "text": "go"}]}),
     )
     .await;
-    daemon.wait_event(&session, "base prompt working", |e| chunk(e, "working"));
+    daemon.wait_event(&session, "base prompt working", |e| work_tool(e, "work-1"));
 
     // Restart the daemon while the initial prompt is running (before any steer).
     let harness_pid = daemon.host_record(&session)["harness_pid"].as_i64().unwrap();
@@ -440,6 +442,7 @@ async fn antigravity_steer_after_restart_keeps_turn_open() {
         "post-adoption steer closed the Antigravity turn on the earlier prompt's handoff end_turn: {early_ends:#?}"
     );
 
+    daemon.wait_event(&session, "steer-after-restart working", |e| work_tool(e, "work-2"));
     // Finish the turn with a second steer and verify the reply stays inside the turn.
     let mut steer2 = daemon.rpc().await;
     steer2
@@ -492,7 +495,7 @@ async fn antigravity_graceful_takeover_after_steer_handoff_keeps_turn_open() {
         json!({"sessionId": session, "prompt": [{"type": "text", "text": "go"}]}),
     )
     .await;
-    daemon.wait_event(&session, "base prompt working", |e| chunk(e, "working"));
+    daemon.wait_event(&session, "base prompt working", |e| work_tool(e, "work-1"));
 
     let mut steer1 = daemon.rpc().await;
     steer1
@@ -526,6 +529,7 @@ async fn antigravity_graceful_takeover_after_steer_handoff_keeps_turn_open() {
         "graceful takeover ended the Antigravity turn early while steer-takeover was in flight: {early_ends:#?}"
     );
 
+    daemon.wait_event(&session, "steer-takeover working", |e| work_tool(e, "work-2"));
     let mut steer2 = daemon.rpc().await;
     steer2
         .send(
@@ -547,6 +551,15 @@ async fn antigravity_graceful_takeover_after_steer_handoff_keeps_turn_open() {
     assert!(
         bg.is_empty(),
         "reply after graceful takeover must stay inside the turn, not open background_turn: {bg:#?}"
+    );
+    let steer_reads: Vec<String> = kind_events(&daemon, &session, "steer_read")
+        .into_iter()
+        .filter_map(|e| e["msg"]["promptId"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        steer_reads,
+        vec!["p-steer-to-1", "p-steer-to-2"],
+        "graceful takeover must preserve adopted steer promptId and emit steer_read once per handoff"
     );
 }
 

@@ -14,10 +14,18 @@ workspace = true
 name = "cmux-host"
 path = "src/main.rs"
 
+[features]
+default = ["git-cache"]
+# Per-machine git smart-HTTP cache (`git_cache`, `cmux host git-cache`).
+# Callers that only need Cloud, GitHub, or identity helpers (such as `acpmux`)
+# disable this so they do not pull `cmux-git-cache`, `axum`, `axum-core`,
+# `axum-macros`, or `matchit` into non-HTTP-server binaries.
+git-cache = ["dep:cmux-git-cache"]
+
 [dependencies]
-cmux-cloud-environment.workspace = true
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 # The machine's git cache (`git_cache.rs`, `cmux host git-cache`).
-cmux-git-cache.workspace = true
+cmux-git-cache = { workspace = true, optional = true }
 # The machine.toml idle window (`machine_config::idle`), reported with the activity.
 cmux-cloud-start-core.workspace = true
 # The gate's and the updater's flocks (unlock before close).
