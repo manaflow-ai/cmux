@@ -617,14 +617,14 @@ impl Hub {
                     turn_id = None;
                     ended = None;
                 }
+                // A hidden parent can be eligible for a complete resend.
+                // That must not reopen a correction with no receipt.
                 ("prompt_refused", _)
-                    if outcome
-                        && rec.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id) =>
+                    if (outcome || field("errorCode") == Some("correction_unconfirmed"))
+                        && field("promptId") == Some(prompt_id) =>
                 {
-                    turn_id = rec
-                        .msg
-                        .get("turnId")
-                        .and_then(Value::as_str)
+                    turn_id = field("turnId")
+                        .or_else(|| field("steerTurnId"))
                         .map(str::to_owned)
                         .or(turn_id.take());
                     let mut failure = rec.msg;

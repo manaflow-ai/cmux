@@ -66,11 +66,12 @@ impl Hub {
         let result = self.scan_for_rebuild_after(session, after, KINDS, &mut |e| {
             let kind = e.kind.strip_suffix(".replay").unwrap_or(&e.kind);
             match (e.dir.as_str(), kind) {
-                ("mux", "turn_result") => unconfirmed.clear(),
+                // The parent may finish before the steer is answered.
+                // Neither that result nor a new host proves delivery.
+                ("mux", "turn_result") => {}
                 ("mux", "host_started") => {
-                    unconfirmed.clear();
                     requests.clear();
-                    accepted.retain(|p, _| refused.contains_key(p));
+                    accepted.retain(|p, _| refused.contains_key(p) || unconfirmed.contains_key(p));
                 }
                 ("mux", _) => {
                     if let Some(id) = e.msg.get("promptId").and_then(Value::as_str) {
@@ -107,10 +108,19 @@ impl Hub {
                         e.msg.get("id").and_then(|id| requests.remove(id))
                         && accepted.get(&prompt) == Some(&seq)
                     {
-                        unconfirmed.remove(&prompt);
                         if super::refused(&e.msg, extension) {
+                            unconfirmed.remove(&prompt);
                             refused.insert(prompt, seq);
-                        } else {
+                        } else if e.msg.get("result").is_some_and(|r| {
+                            if extension {
+                                r.get("outcome").and_then(Value::as_str) == Some("injected")
+                            } else {
+                                r.get("stopReason").and_then(Value::as_str).is_some()
+                            }
+                        }) {
+                            unconfirmed.remove(&prompt);
+                            accepted.remove(&prompt);
+                        } else if !unconfirmed.contains_key(&prompt) {
                             accepted.remove(&prompt);
                         }
                     }

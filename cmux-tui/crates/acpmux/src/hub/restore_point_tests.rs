@@ -856,15 +856,41 @@ fn a_refused_private_steer_stays_out_of_full_and_missed_transcripts() {
 
 #[test]
 fn a_hidden_correction_without_a_host_tap_cannot_be_rerun_by_its_sender() {
-    missing_steer_receipt(false);
+    check_steer_receipt("no_tap");
 }
 
 #[test]
 fn a_hidden_correction_without_a_host_answer_cannot_be_rerun_by_its_sender() {
-    missing_steer_receipt(true);
+    check_steer_receipt("no_answer");
 }
 
-fn missing_steer_receipt(written: bool) {
+#[test]
+fn an_unconfirmed_correction_survives_its_hidden_parents_resend() {
+    check_steer_receipt("hidden_parent");
+}
+
+#[test]
+fn an_unconfirmed_correction_is_not_acknowledged_by_parent_completion() {
+    check_steer_receipt("completed");
+}
+
+#[test]
+fn an_unconfirmed_correction_does_not_treat_an_unknown_extension_reply_as_a_receipt() {
+    check_steer_receipt("unexpected");
+}
+
+#[test]
+fn an_unconfirmed_correction_survives_another_host_starting() {
+    check_steer_receipt("new_host");
+}
+
+#[test]
+fn a_hidden_correction_with_a_late_confirmed_receipt_keeps_it_across_restarts() {
+    check_steer_receipt("injected");
+    check_steer_receipt("prompt");
+}
+
+fn check_steer_receipt(case: &str) {
     let store = PointStore::new(true);
     let (hub, s) = store.start();
     hub.load_session_log(&s);
@@ -872,26 +898,76 @@ fn missing_steer_receipt(written: bool) {
         &s,
         "mux",
         "user_message",
-        json!({"turnId":"t1","promptId":"p1","client":"acpmux","text":"old"}),
+        if case == "hidden_parent" {
+            json!({"turnId":"t1","promptId":"p1","client":"acpmux","text":"old","hiddenContext":true})
+        } else {
+            json!({"turnId":"t1","promptId":"p1","client":"acpmux","text":"old"})
+        },
     );
     hub.append(&s, "mux", "turn_started", json!({"turnId":"t1","promptId":"p1"}));
     hub.append(&s, "mux", "user_message", json!({"turnId":"t1","promptId":"partial","client":"acpmux","steer":true,"text":"omitted-files","hiddenContext":true}));
-    if written {
+    if case != "no_tap" {
         hub.append_logged(
             &s,
             "out",
-            crate::protocol::SESSION_STEERING,
+            if case == "prompt" {
+                crate::rpc::method::SESSION_PROMPT
+            } else {
+                crate::protocol::SESSION_STEERING
+            },
             json!({"id":29,"params":{"_meta":{"steer":true,"promptId":"partial"}}}),
             Some(29),
         );
     }
+    if case == "unexpected" {
+        hub.append_logged(
+            &s,
+            "in",
+            "response",
+            json!({"id":29,"result":{"outcome":"maybe"}}),
+            Some(30),
+        );
+    }
+    let confirmed = matches!(case, "injected" | "prompt");
+    if case == "completed" || confirmed {
+        hub.append(
+            &s,
+            "mux",
+            "turn_result",
+            json!({"turnId":"t1","promptId":"p1","status":"completed","stopReason":"end_turn"}),
+        );
+    }
+    if confirmed {
+        let result = if case == "injected" {
+            json!({"outcome":"injected"})
+        } else {
+            json!({"stopReason":"end_turn"})
+        };
+        hub.append_logged(&s, "in", "response", json!({"id":29,"result":result}), Some(30));
+    }
+    if case == "new_host" || confirmed {
+        hub.append(&s, "mux", "host_started", json!({}));
+    }
     hub.save_meta(&s);
-    for _ in 0..2 {
+    for pass in 0..2 {
         let (again, chat) = store.start();
-        again.load_session_log(&chat);
+        if case == "hidden_parent" && pass == 0 {
+            chat.recovery_pending.store(true, Ordering::SeqCst);
+            assert!(again.recover_pending(&chat, Some(&Default::default())));
+        } else {
+            again.load_session_log(&chat);
+        }
         let input = again.transcript(&chat, 65536, "next").unwrap();
-        assert!(!input.contains("omitted-files"), "{input}");
-        assert!(input.contains("old"), "{input}");
+        // Only the visible text of a confirmed steer belongs in
+        // transcript replay. Neither case may create a queued retry.
+        if confirmed {
+            assert_eq!(input.matches("omitted-files").count(), 1, "{case} {input}");
+        } else {
+            assert!(!input.contains("omitted-files"), "{input}");
+        }
+        if case != "hidden_parent" {
+            assert!(input.contains("old"), "{input}");
+        }
         let mut notices = 0;
         store
             .inner
@@ -907,8 +983,11 @@ fn missing_steer_receipt(written: bool) {
                 true
             })
             .unwrap();
-        assert_eq!(notices, 1);
-        assert!(again.knows_prompt(&chat, "partial", true));
+        assert_eq!(notices, usize::from(!confirmed), "{case}");
+        assert!(again.knows_prompt(&chat, "partial", true), "{case}");
+        if case == "hidden_parent" {
+            assert!(!again.knows_prompt(&chat, "p1", true));
+        }
         again.save_meta(&chat);
     }
 }
