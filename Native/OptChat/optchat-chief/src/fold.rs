@@ -148,6 +148,9 @@ pub struct TurnFold {
     /// Matching journal start, even if the prompt has since completed.
     pub(crate) admitted_at: Option<u64>,
     pub(crate) earlier_tools: std::collections::BTreeSet<String>,
+    earlier_scope: PromptScope,
+    earlier_start: Option<u64>,
+    pub(crate) earlier_through: u64,
     /// Most recent foreground start observed by the passive recovery probe.
     pub(crate) probed_prompt: Option<(u64, String)>,
     pub(crate) scope: PromptScope,
@@ -513,7 +516,21 @@ impl TurnFold {
     /// A pre-admission report still needs the ordinary report reader.
     /// Advance the session cursor without giving another agent's tools,
     /// text or terminal state to the foreground answer.
+    pub(crate) fn earlier_caller_changed(&self) -> bool {
+        self.earlier_scope.root != self.earlier_start
+    }
+
     pub(crate) fn observe_earlier_process(&mut self, event: &AcpmuxEvent) {
+        // A prompt can wait through more than one other caller.
+        // Only its original predecessor keeps the old recipient.
+        self.earlier_scope.observe(event);
+        if self.earlier_start.is_none() {
+            self.earlier_start = self.earlier_scope.root;
+        }
+        if self.earlier_caller_changed() {
+            return;
+        }
+        self.earlier_through = event.seq;
         let tool = match (event.dir.as_str(), event.kind.as_str()) {
             ("mux", "process_update") => event
                 .msg

@@ -227,16 +227,15 @@ impl Brain {
         reopened: &[String],
     ) {
         let Some(post) = coverage else { return };
-        let Some(turn) = self.state.turn.as_mut() else {
+        let Some(source) = post.progress_turn.as_deref() else {
             return;
         };
-        if post.progress_turn.as_deref() != Some(turn.key.as_str())
-            || !(key.starts_with("send-") || key.starts_with("reply-"))
+        if !(key.starts_with("send-") || key.starts_with("reply-"))
             || self.state.conversation.as_deref() != Some(conversation)
         {
             return;
         }
-        turn.tool_reply = None;
+        let turn = self.state.turn.as_mut().filter(|turn| turn.key == source);
         let Op::MessageSend {
             parts, reply_to, ..
         } = op
@@ -247,7 +246,7 @@ impl Brain {
             return;
         };
         if post.seen.is_empty()
-            || post.seen != turn.answers
+            || key.trim_end_matches(":text").ends_with(":top")
             || post.seen.iter().any(|id| reopened.contains(id))
             || reply_to
                 .as_ref()
@@ -257,11 +256,61 @@ impl Brain {
         {
             return;
         }
-        turn.tool_reply = Some(crate::state::ToolReply {
-            conversation: conversation.to_owned(),
-            text: text.clone(),
-            answers: post.seen.clone(),
-        });
+        if let Some(turn) = turn {
+            if post.seen == turn.answers {
+                turn.tool_reply = Some(crate::state::ToolReply {
+                    conversation: conversation.to_owned(),
+                    text: text.clone(),
+                    answers: post.seen.clone(),
+                });
+            }
+            return;
+        }
+
+        // Pacing or a rate rejection can delay the tool until its
+        // turn has ended. The conversation outbox is ordered, so its
+        // unsent final can still become a receipt. Never rewrite a
+        // key that may already be at the owner.
+        let Some(entry) = self.state.outbox.iter_mut().find(|e| {
+            !e.attempted
+                && e.idempotency_key == source
+                && e.conversation == conversation
+                && e.reopened.is_empty()
+                && e.pending_media.is_empty()
+        }) else {
+            return;
+        };
+        let Some(session) = entry
+            .coverage
+            .as_ref()
+            .and_then(|c| c.final_session.as_ref())
+        else {
+            return;
+        };
+        let Op::MessageSend {
+            parts,
+            answers,
+            answers_pending,
+            ..
+        } = &entry.op
+        else {
+            return;
+        };
+        if *answers == post.seen
+            && matches!(parts.as_slice(),[Part::Text{text:body,..}] if text==body)
+        {
+            let mut receipt = super::turns::done_entry(
+                conversation.to_owned(),
+                source,
+                answers.clone(),
+                answers_pending.clone(),
+                session.clone(),
+            );
+            // A non-replayable final may already have a retained
+            // notice. Its own receipt must settle exactly those IDs.
+            receipt.coverage = entry.coverage.take();
+            *entry = receipt;
+        }
     }
 
     pub(super) fn repeats_tool_reply(
@@ -304,6 +353,7 @@ impl Brain {
         };
         entry.coverage = Some(crate::state::PostCoverage {
             progress_turn: Some(turn.key.clone()),
+            final_session: None,
             seen,
         });
     }
@@ -311,7 +361,11 @@ impl Brain {
     /// A foreground answer also covers earlier ordinary requests the
     /// Chief saw in context. Freeze that set at enqueue time. The queue
     /// may drain and a later request may start before the owner replies.
-    pub(super) fn record_final_post(&self, entry: &mut crate::state::OutboxEntry) {
+    pub(super) fn record_final_post(
+        &self,
+        entry: &mut crate::state::OutboxEntry,
+        final_session: Option<String>,
+    ) {
         let Some(turn) = self.state.turn.as_ref() else {
             return;
         };
@@ -344,6 +398,7 @@ impl Brain {
             .collect();
         entry.coverage = Some(crate::state::PostCoverage {
             progress_turn: None,
+            final_session,
             seen,
         });
     }
@@ -375,6 +430,14 @@ impl Brain {
             return;
         };
         let result = crate::pacing::pi_result(key);
+        let echoed = coverage.is_some_and(|c| c.final_session.is_some())
+            && matches!(
+                parts.as_slice(),
+                [Part::Work {
+                    status: cmux_conversation::WorkStatus::Done,
+                    ..
+                }]
+            );
         let done = result
             && matches!(
                 parts.as_slice(),
@@ -383,7 +446,7 @@ impl Brain {
                     ..
                 }]
             );
-        if !says_something(parts) && !done {
+        if !says_something(parts) && !done && !echoed {
             return;
         }
         // A report from another session can arrive after a newer

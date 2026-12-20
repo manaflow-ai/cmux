@@ -519,8 +519,17 @@ fn an_agent_report_answered_between_turns_is_logged_and_never_the_next_reply() {
         .step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
             Vec::new(),
         )));
+    // A disconnected wake may leave a closed report behind that
+    // caller's turn when the new prompt catches up the whole journal.
+    report(
+        &h,
+        "task_notification",
+        serde_json::json!({"kind":"shell","status":"completed","origin":"foreign"}),
+        "Foreign result.",
+    );
     h.say("user_local", "the Cloud models fail to load");
     h.settle_posts();
+    assert_eq!(posted(&h, "Foreign result."), 0);
     assert_eq!(
         h.agents.inner.lock().unwrap().prompt_sessions,
         vec!["s1", "s1"],

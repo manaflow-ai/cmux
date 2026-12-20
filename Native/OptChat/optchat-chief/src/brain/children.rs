@@ -392,12 +392,13 @@ impl Brain {
     /// The session's role outlives its lease. A kept session can lose
     /// the floor between the last read and this card. A detached session
     /// can also retain the tag after we correctly yielded to a new prompt.
-    /// Look only at a bounded tail. Without a known boundary, leave the
+    /// A kept cursor is an exact boundary, however long the gap.
+    /// For detached sessions only inspect a bounded tail. Leave the
     /// decision to the current caller. A kept session alone is not
     /// proof that its latest prompt can use the previous recipient.
     pub(super) fn owns_parked_event(&self, session: &str, seq: u64, kept: Option<u64>) -> bool {
-        let after = seq.saturating_sub(128);
-        let mut boundary = after == 0 || kept.is_some_and(|cursor| cursor >= after);
+        let after = kept.unwrap_or_else(|| seq.saturating_sub(128));
+        let mut boundary = after == 0 || kept.is_some();
         let read = self.agents.visit_event_pages(
             session,
             after,

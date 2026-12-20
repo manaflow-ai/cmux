@@ -1341,6 +1341,10 @@ pub struct PostCoverage {
     /// settle its own notice and suppress a second answer on recovery.
     #[serde(default, alias = "turn", skip_serializing_if = "Option::is_none")]
     pub progress_turn: Option<String>,
+    /// Only successful foreground answers can become invisible
+    /// completions when a queued tool post finally succeeds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_session: Option<String>,
     pub seen: Vec<String>,
 }
 

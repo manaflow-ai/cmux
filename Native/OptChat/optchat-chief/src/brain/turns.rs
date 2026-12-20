@@ -2259,13 +2259,9 @@ impl Brain {
             Some(conversation) if !text.is_empty() => {
                 // Every mention of a subagent is its link (Lawrence 2026-10-10).
                 let text = self.link_subagents(&text);
-                if !quiet
-                    && !stalled
-                    && !setup_final
-                    && !scheduled_notice
-                    && completed_normally
-                    && self.repeats_tool_reply(key, &conversation, &text, &answers)
-                {
+                let ordinary =
+                    !quiet && !stalled && !setup_final && !scheduled_notice && completed_normally;
+                if ordinary && self.repeats_tool_reply(key, &conversation, &text, &answers) {
                     // The text is already visible. The tool post did not
                     // necessarily name answers or their pending children.
                     let entry = done_entry(conversation, key, answers, pending, session);
@@ -2288,7 +2284,7 @@ impl Brain {
                         pending,
                     );
                     in_thread(&mut entry, thread);
-                    self.record_final_post(&mut entry);
+                    self.record_final_post(&mut entry, ordinary.then_some(session));
                     let entry = self.reply_with_previews(entry);
                     self.state.outbox.push(entry);
                 }

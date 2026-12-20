@@ -236,7 +236,9 @@ pub(super) fn before_start(
     if event.dir != "mux" || event.kind != "user_message" || !ours {
         gap.log.record(event, out);
     }
-    gap.observe(event);
     fold.observe_before_start(event);
+    if !fold.earlier_caller_changed() {
+        gap.observe(event);
+    }
     true
 }

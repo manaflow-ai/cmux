@@ -1040,6 +1040,21 @@ impl Brain {
         let mut started: Option<ReportStart<'_>> = None;
         let mut current = self.state.moved_reports.get(session).cloned();
         let seed_scope = current.as_ref().is_some_and(|r| r.scope.root.is_none());
+        // A kept prompt can catch up a complete journal directly,
+        // without first receiving the live background notification.
+        // The unbracketed tail is still folded as between-turn history,
+        // but the next caller cannot reply to our old question.
+        let events = if current.is_none() {
+            let end = events.iter().position(|event| {
+                event.valid
+                    && event.dir == "mux"
+                    && event.kind == "turn_started"
+                    && event.seq > after
+            });
+            &events[..end.unwrap_or(events.len())]
+        } else {
+            events
+        };
         for event in events.iter().filter(|e| e.valid) {
             if event.seq <= after
                 && seed_scope
@@ -1544,6 +1559,7 @@ fn a_pair_of_pending_finals_keep_both_turn_keys() {
     for post in [&mut a, &mut b] {
         post.coverage = Some(crate::state::PostCoverage {
             progress_turn: None,
+            final_session: None,
             seen: Vec::new(),
         });
     }

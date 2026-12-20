@@ -2652,3 +2652,72 @@ fn a_gap_process_a_foreign_kept_bracket_cannot_open_the_reply_gate() {
     assert_eq!(posted(&h, "Foreign post."), 0);
     assert_eq!(posted(&h, "Different final."), 0);
 }
+
+#[test]
+fn a_gap_process_a_long_kept_journal_still_accepts_its_real_report() {
+    let mut h = harness(default_script());
+    h.connect();
+    h.say("user_local", "one");
+    h.settle_posts();
+    h.agents.append_events(
+        "s1",
+        vec![serde_json::json!({"dir":"mux","kind":"notice","msg":{}}); 256],
+    );
+    observed_bracket(&mut h, "s1", "started", "legitimate");
+    let one = question(&h, "one");
+    let caller = spawner(&h).for_turn_session("s1").unwrap();
+    let sent = run(&mut h, move || caller.reply(one, "Build passed."));
+    assert!(sent.is_ok(), "{sent:?}");
+    observed_bracket(&mut h, "s1", "ended", "NO_REPLY");
+    reported(&mut h, "Build passed.");
+}
+
+#[test]
+fn a_gap_process_dequeue_cannot_borrow_a_new_callers_tools() {
+    let mut h = queued_with_limit(Some(Duration::from_millis(750)));
+    h.agents.inner.lock().unwrap().conditional_busy = true;
+    let mut other = process_from("background", "running");
+    other["msg"]["process"]["toolCallId"] = serde_json::json!("third");
+    other["msg"]["process"]["id"] = serde_json::json!("s1/b3");
+    other["msg"]["process"]["taskId"] = serde_json::json!("b3");
+    h.agents.append_events("s1",vec![
+        process_from("background","running"),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"turnId":"later","promptId":"unrelated"}}),
+        other
+    ]);
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while std::time::Instant::now() < deadline
+        && h.agents.inner.lock().unwrap().removed_queued.is_empty()
+    {
+        tick(&mut h);
+    }
+    h.agents.hold(false);
+    h.settle();
+    assert!(!h.agents.inner.lock().unwrap().removed_queued.is_empty());
+    h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"third"}}})]);
+    let seq = h.agents.inner.lock().unwrap().events["s1"]
+        .last()
+        .unwrap()
+        .seq;
+    h.brain.step(Input::from(
+        optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            session_id: "s1".into(),
+            seq,
+            state: "started".into(),
+            origin: Some("third".into()),
+        },
+    ));
+    let one = question(&h, "one");
+    let caller = spawner(&h).for_turn_session("s1").unwrap();
+    let sent = run(&mut h, move || caller.reply(one, "Wrong caller."));
+    assert!(sent.is_err(), "{sent:?}");
+    live_card(&mut h, "third-card");
+    for _ in 0..5 {
+        tick(&mut h);
+    }
+    assert!(h.agents.inner.lock().unwrap().responses.is_empty());
+    observed_bracket(&mut h, "s1", "ended", "Wrong final.");
+    h.settle_posts();
+    assert_eq!(posted(&h, "Wrong final."), 0);
+}

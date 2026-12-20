@@ -982,8 +982,8 @@ pub fn run_with_drafts(
     };
     let hand_off_queued = |fold: &TurnFold| {
         if let Some(reader) = reused {
-            let known =
-                (!fold.earlier_tools.is_empty()).then(|| (fold.seq(), fold.earlier_tools.clone()));
+            let known = (!fold.earlier_tools.is_empty())
+                .then(|| (fold.earlier_through, fold.earlier_tools.clone()));
             reader.transfer(after, None, known);
         } else {
             abandon_unstarted();

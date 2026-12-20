@@ -880,6 +880,32 @@ fn a_tool_echo_for_a_different_message_never_swallows_the_final() {
 }
 
 #[test]
+fn a_tool_echo_after_a_failed_thread_cannot_cover_the_newer_question() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    h.say("user_local", "first question");
+    h.settle_posts();
+    let one = line_of(&h, 1);
+    h.agents.hold(true);
+    h.say("user_local", "second question");
+    h.step_to_prompts(2);
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("invalid_thread_root".into()));
+    explicit_answer(&mut h, Some(one), "answer 1").unwrap();
+    finish(&mut h);
+    let posts = sends_starting(&h, "answer 1");
+    assert!(posts.iter().any(|p| p.0.ends_with(":top")), "{posts:?}");
+    assert!(
+        posts.iter().any(|p| p.0.starts_with("turn:optchat:")),
+        "{posts:?}"
+    );
+    assert!(h.brain.state().awaiting.is_empty());
+}
+
+#[test]
 fn a_tool_echo_on_a_new_turn_is_still_a_new_answer() {
     let mut h = Harness::new(Box::new(|_, blocks| default_script()(0, blocks)));
     running(&mut h, "First reading?");
@@ -890,4 +916,30 @@ fn a_tool_echo_on_a_new_turn_is_still_a_new_answer() {
     let posts = sends_starting(&h, "answer 0");
     assert_eq!(posts.len(), 2, "{posts:?}");
     assert!(posts[1].0.starts_with("turn:optchat:"));
+}
+
+#[test]
+fn a_tool_echo_after_throttling_is_still_only_one_visible_message() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "What is the token?");
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("agent_rate".into()));
+    let state = explicit_answer(&mut h, None, "answer 0").unwrap();
+    assert!(state.contains("queued"), "{state}");
+    finish(&mut h);
+    let owner = h.owner.lock().unwrap();
+    let posts:Vec<_>=owner.ops.iter().filter(|(key,op)|key.starts_with("turn:optchat:") && matches!(op,Op::MessageSend {parts, ..} if matches!(parts.first(),Some(Part::Text{text,..}) if text=="answer 0"))).collect();
+    assert!(posts.is_empty(), "{posts:?}");
+    assert!(
+        owner
+            .messages
+            .iter()
+            .any(|m| m.client_msg_id.starts_with("send-")
+                && matches!(m.parts.first(),Some(Part::Text{text,..}) if text=="answer 0"))
+    );
+    assert!(owner.ops.iter().any(|(_,op)|matches!(op,Op::MessageSend{parts,answers,..} if answers==&["msg_1"] && matches!(parts.first(),Some(Part::Work{status:cmux_conversation::WorkStatus::Done,..})))));
+    assert!(h.brain.state().awaiting.is_empty());
 }
