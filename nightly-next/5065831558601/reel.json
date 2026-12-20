@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "build": "5065831558601",
+  "notes": "notes/5065831558601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87253,
+      "title": "fix(webviews): bound hasStreamingReply and settle streaming rows on foldOlder and store usage_update",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87253/hv-d3310f582e91-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87185,
+      "title": "feat(next): display helper titles on HelperLinkChip instead of raw IDs",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87185/hv-c888ef2ad36d-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87373,
+      "title": "perf(tests): speed up 8 repo-owned Python test suites (Wave 37)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87371,
+      "title": "perf(webviews): speed up cmuxCommands, slashCommands, fenceRule, chatOutputs, transcriptPullRequests, workflowView, and timeHoverModel (Wave #49)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87371/hv-9332b7ccb5e0-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87369,
+      "title": "perf(webviews): speed up savedPrompts, producedLinks, toolPaths, modelPickerOrder, settings/queries, turns, and richClipboard (Wave #48)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87369/hv-eb7ac4573304-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87367,
+      "title": "perf(webviews): speed up modelQuery, commandRules, turnChanges, threadMinimap, inlinePrompt, trustHeld, and composerRestore (Wave #47)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87367/hv-8a3b46343b7c-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87082,
+      "title": "fix(chief): keep Pi nightly reviews tool-free and separate from summary settings",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87360,
+      "title": "Hide account controls on the Chief tab without removing real harness logins",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87360/hv-a3a4a310d062-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87352,
+      "title": "fix(ci): harden warm-web-daemon live gallery capture, SVG filter hygiene, and 60Hz vsync budget",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87352/hv-2b0a9a4eaf07-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87368,
+      "title": "perf(tests): speed up 8 repo-owned Python test suites (Wave 36)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87363,
+      "title": "perf(webviews): speed up theme/color, highlightContrast, silentTurns, attachments, and sessionAuth (Wave #46)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87363/hv-29ecc41476a8-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87349,
+      "title": "perf(rust): wave 29 — trim rust-change-class/cmux-pool-pod defaults and layer 4 cmux-tui crates",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87361,
+      "title": "perf(tests): speed up 8 repo-owned Python test suites (Wave 35)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87156,
+      "title": "fix(transcript): prevent scroll teleport, clamp olderReserve anchor, defer reserve while scrolling, fold direct preambles, and reset stale folds",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87156/hv-5ea9ba6492ee-flow-after.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87333,
+      "title": "perf(rust): wave 28 — trim acpmux futures features and layer 4 sqlite/notify crates",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87333/hv-fec4baaa869e-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
