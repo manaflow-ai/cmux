@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "build": "5067808461601",
+  "notes": "notes/5067808461601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87423,
+      "title": "perf(webviews): speed up videoPrompt, settings/categories, projectRepos, home-channels/routes, readableChange, and messageRuns (Wave #63)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87423/hv-b12c49f2f133-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87420,
+      "title": "perf(scripts,tests): speed up app_review_gate and 9 repo-owned test suites (Wave 44)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87379,
+      "title": "perf(rust): wave 31 — layer cmux-tailnet & cmux-server-core, lean acpmux->cmux-pool-pod, trim tokio features",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87379/hv-1855261a7562-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87407,
+      "title": "perf(webviews): speed up layoutWatch, usedRules, outputsSectionModel, opticalFit, computerUseCalls, and imageEntries (Wave #59)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87407/hv-3074165a8ecc-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87419,
+      "title": "perf(webviews): speed up diff/myers, omnibar, chatQueryTerms, cmuxLinks, contextSectionModel, and confirms (Wave #62)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87419/hv-16c25d76f97a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87416,
+      "title": "perf(webviews): speed up processes, unwrapTruncatedJsonString, wrapUp, permissions/prompt, deeplinks, and sim/sanitize (Wave #61)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87416/hv-8e814a460687-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87406,
+      "title": "build(rust): layer cmux-rd-screen ticket/p256, lean cmux-screen-stream, trim serde/toml/dev-tokio across 12 crates (wave 34)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87406/hv-ae4a6bac8745-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87410,
+      "title": "perf(webviews): speed up artifactWrites, comments/anchor, chiefTasks, markdown/tables, subagentFold, and timeHoverModel (Wave #60)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87410/hv-bc559dcceddb-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 85853,
+      "title": "test(acpmux): gate remaining modules by test shard",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
