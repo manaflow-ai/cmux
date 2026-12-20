@@ -128,12 +128,16 @@ function withoutSecret(text: string): string {
 }
 
 export class AcpWireLog {
-  private log: WireEntry[] = [];
+  private logRing: (WireEntry | undefined)[] = [];
+  private logHead = 0;
+  private logSize = 0;
   private bytes = 0; // characters of text held
   private nextSeq = 1;
   private droppedCount = 0;
   private pending = new Map<number, Pending>();
-  private latencies: number[] = [];
+  private latRing: number[] = [];
+  private latHead = 0;
+  private latSize = 0;
   private counters = { requests: 0, errors: 0, connects: 0, closes: 0, reconnects: 0, transcriptReplaces: 0 };
   /// Established connections lost, by cause (`lost`'s `cause`: a close's code, `stalled …`, `liveness`).
   private lostBy: Record<string, number> = {};
@@ -160,7 +164,18 @@ export class AcpWireLog {
         : AGENT_LOGIN_SECRETS[method]
           ? withoutFields(text, "params", AGENT_LOGIN_SECRETS[method]!)
           : text;
-    this.push({ dir: "out", kind: id === undefined ? "notification" : "request", method, id, ...this.body(logged) });
+    this.pushEntry(
+      this.makeEntry(
+        "out",
+        id === undefined ? "notification" : "request",
+        logged,
+        method,
+        id,
+        undefined,
+        undefined,
+        undefined,
+      ),
+    );
   }
 
   /**
@@ -177,7 +192,7 @@ export class AcpWireLog {
         message = null;
       }
     if (message === null || typeof message !== "object") {
-      this.push({ dir: "in", kind: "invalid", ...this.body(text) });
+      this.pushEntry(this.makeEntry("in", "invalid", text, undefined, undefined, undefined, undefined, undefined));
       return;
     }
     if (typeof message?.id === "number" && !("method" in message)) {
@@ -190,28 +205,38 @@ export class AcpWireLog {
         this.counters.errors += 1;
         this.lastError = `${request?.method ?? `request ${message.id}`}: ${String(message.error?.message ?? "error")}`;
       }
-      this.push({
-        dir: "in",
-        kind: failed ? "error" : "response",
-        method: request?.method,
-        id: message.id,
-        latencyMs,
-        ...this.body(
-          request?.method === "_acpmux/device_enroll"
-            ? withoutFields(text, "result", ["credential"])
-            : request?.method === AGENT_LOGIN_START || request?.method === ACCOUNT_SIGN_IN_START
-              ? withoutFields(text, "result", ["userCode"])
-              : text,
+      const loggedText =
+        request?.method === "_acpmux/device_enroll"
+          ? withoutFields(text, "result", ["credential"])
+          : request?.method === AGENT_LOGIN_START || request?.method === ACCOUNT_SIGN_IN_START
+            ? withoutFields(text, "result", ["userCode"])
+            : text;
+      this.pushEntry(
+        this.makeEntry(
+          "in",
+          failed ? "error" : "response",
+          loggedText,
+          request?.method,
+          message.id,
+          latencyMs,
+          undefined,
+          undefined,
         ),
-      });
+      );
       return;
     }
-    this.push({
-      dir: "in",
-      kind: "notification",
-      method: typeof message?.method === "string" ? message.method : undefined,
-      ...this.body(text),
-    });
+    this.pushEntry(
+      this.makeEntry(
+        "in",
+        "notification",
+        text,
+        typeof message?.method === "string" ? message.method : undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ),
+    );
   }
 
   /** A change of the socket: connecting, open, connected, close, error, reconnect scheduled, lost. */
@@ -231,23 +256,46 @@ export class AcpWireLog {
     if (event === "close") {
       // Requests still out when the socket closes never get a reply.
       for (const [id, request] of this.pending)
-        this.push({ dir: "local", kind: "lifecycle", event: "abandoned", id, method: request.method });
+        this.pushEntry(
+          this.makeEntry("local", "lifecycle", undefined, request.method, id, undefined, "abandoned", undefined),
+        );
       this.pending.clear();
     }
-    this.push({ dir: "local", kind: "lifecycle", event, detail });
+    this.pushEntry(this.makeEntry("local", "lifecycle", undefined, undefined, undefined, undefined, event, detail));
   }
 
   entries(): WireEntry[] {
-    return this.log.slice();
+    const size = this.logSize;
+    if (size === 0) return [];
+    const ring = this.logRing;
+    const cap = ring.length;
+    const head = this.logHead;
+    if (head === 0 && size === cap) return ring.slice() as WireEntry[];
+    const out: WireEntry[] = [];
+    for (let i = 0; i < size; i += 1) {
+      out.push(ring[(head + i) % cap]!);
+    }
+    return out;
   }
 
   stats(): WireStats {
-    const sorted = [...this.latencies].sort((left, right) => left - right);
+    const latSize = this.latSize;
+    let sorted: number[];
+    if (latSize === 0) {
+      sorted = [];
+    } else {
+      const ring = this.latRing;
+      const cap = ring.length;
+      const head = this.latHead;
+      sorted = [];
+      for (let i = 0; i < latSize; i += 1) sorted.push(ring[(head + i) % cap]!);
+      sorted.sort((left, right) => left - right);
+    }
     return {
-      entries: this.log.length,
+      entries: this.logSize,
       dropped: this.droppedCount,
       textChars: this.bytes,
-      oldestSeq: this.log[0]?.seq,
+      oldestSeq: this.logSize > 0 ? this.logRing[this.logHead]!.seq : undefined,
       ...this.counters,
       lostBy: { ...this.lostBy },
       inFlight: this.pending.size,
@@ -267,15 +315,25 @@ export class AcpWireLog {
         stats: this.stats(),
       }),
     ];
-    for (const entry of this.log) lines.push(JSON.stringify(entry));
+    const size = this.logSize;
+    const ring = this.logRing;
+    const cap = ring.length;
+    const head = this.logHead;
+    for (let i = 0; i < size; i += 1) {
+      lines.push(JSON.stringify(ring[(head + i) % cap]!));
+    }
     return `${lines.join("\n")}\n`;
   }
 
   clear(): void {
-    this.log = [];
+    this.logRing = [];
+    this.logHead = 0;
+    this.logSize = 0;
     this.bytes = 0;
     this.droppedCount = 0;
-    this.latencies = [];
+    this.latRing = [];
+    this.latHead = 0;
+    this.latSize = 0;
     this.notify();
   }
 
@@ -284,28 +342,82 @@ export class AcpWireLog {
     return () => this.listeners.delete(listener);
   }
 
-  private body(text: string): Pick<WireEntry, "size" | "text" | "truncated"> {
-    const truncated = text.length > MAX_PAYLOAD_CHARS;
-    return {
-      size: text.length,
-      text: truncated ? ownCopy(text.slice(0, MAX_PAYLOAD_CHARS)) : text,
-      truncated: truncated || undefined,
-    };
+  private makeEntry(
+    dir: WireEntry["dir"],
+    kind: WireKind,
+    rawText: string | undefined,
+    method: string | undefined,
+    id: number | undefined,
+    latencyMs: number | undefined,
+    event: string | undefined,
+    detail: Record<string, unknown> | undefined,
+  ): WireEntry {
+    const entry: WireEntry = { seq: this.nextSeq++, at: this.now(), dir, kind };
+    if (method !== undefined) entry.method = method;
+    if (id !== undefined) entry.id = id;
+    if (latencyMs !== undefined) entry.latencyMs = latencyMs;
+    if (rawText !== undefined) {
+      const truncated = rawText.length > MAX_PAYLOAD_CHARS;
+      entry.size = rawText.length;
+      entry.text = truncated ? ownCopy(rawText.slice(0, MAX_PAYLOAD_CHARS)) : rawText;
+      if (truncated) entry.truncated = true;
+    }
+    if (event !== undefined) entry.event = event;
+    if (detail !== undefined) entry.detail = detail;
+    return entry;
   }
 
   private recordLatency(latencyMs: number): void {
-    this.latencies.push(latencyMs);
-    if (this.latencies.length > MAX_ENTRIES) this.latencies.shift();
+    if (this.latRing.length < MAX_ENTRIES) {
+      this.latRing.push(latencyMs);
+      this.latSize += 1;
+      return;
+    }
+    if (this.latSize < MAX_ENTRIES) {
+      this.latRing[(this.latHead + this.latSize) % MAX_ENTRIES] = latencyMs;
+      this.latSize += 1;
+      return;
+    }
+    this.latRing[this.latHead] = latencyMs;
+    this.latHead = (this.latHead + 1) % MAX_ENTRIES;
   }
 
-  private push(entry: Omit<WireEntry, "seq" | "at">): void {
-    const full: WireEntry = { seq: this.nextSeq++, at: this.now(), ...entry };
-    this.log.push(full);
+  private dropOldest(): void {
+    const cap = this.logRing.length;
+    const dropped = this.logRing[this.logHead]!;
+    this.logRing[this.logHead] = undefined;
+    this.logHead = this.logHead + 1 === cap ? 0 : this.logHead + 1;
+    this.logSize -= 1;
+    this.bytes -= dropped.text?.length ?? 0;
+    this.droppedCount += 1;
+  }
+
+  private pushEntry(full: WireEntry): void {
     this.bytes += full.text?.length ?? 0;
-    while (this.log.length > MAX_ENTRIES || (this.bytes > MAX_TEXT_CHARS && this.log.length > 1)) {
-      const dropped = this.log.shift()!;
-      this.bytes -= dropped.text?.length ?? 0;
-      this.droppedCount += 1;
+    if (this.logRing.length < MAX_ENTRIES) {
+      if (this.logHead === 0) {
+        this.logRing.push(full);
+        this.logSize += 1;
+      } else if (this.logSize < this.logRing.length) {
+        this.logRing[(this.logHead + this.logSize) % this.logRing.length] = full;
+        this.logSize += 1;
+      } else {
+        // Grow contiguous buffer up to MAX_ENTRIES by linearizing once only when needed.
+        const next: (WireEntry | undefined)[] = [];
+        const cap = this.logRing.length;
+        for (let i = 0; i < this.logSize; i += 1) next.push(this.logRing[(this.logHead + i) % cap]!);
+        next.push(full);
+        this.logRing = next;
+        this.logHead = 0;
+        this.logSize += 1;
+      }
+    } else {
+      if (this.logSize === MAX_ENTRIES) this.dropOldest();
+      this.logRing[(this.logHead + this.logSize) % MAX_ENTRIES] = full;
+      this.logSize += 1;
+    }
+    while (this.bytes > MAX_TEXT_CHARS && this.logSize > 1) {
+      this.dropOldest();
     }
     this.notify();
   }
