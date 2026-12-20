@@ -60,6 +60,10 @@ pub struct Reports {
     scope: crate::fold::PromptScope,
     #[serde(default)]
     owned_tools: BTreeSet<String>,
+    /// The last event the foreground actually saw before a confirmed
+    /// dequeue. After another start even a report needs a named origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    queued_through: Option<u64>,
     #[serde(default)]
     agent_tasks: crate::fold::AgentTasks,
     pub(super) after: u64,
@@ -161,8 +165,21 @@ impl Reports {
             .or_insert_with(|| Some(tool.to_owned()));
     }
 
+    pub(super) fn pre_admission(&mut self, through: u64, tools: BTreeSet<String>) {
+        self.owned_tools.extend(tools);
+        self.queued_through = Some(through);
+    }
+
+    fn queued_recipient(&self) -> Option<u64> {
+        self.queued_through
+            .filter(|at| self.scope.root.is_none_or(|seq| seq <= *at))
+    }
+
     fn observe_tool(&mut self, tool: &str, seq: u64) {
         let Some(old) = &self.earlier else {
+            if !self.foreign_turn() && !self.seen.contains(tool) {
+                self.owned_tools.insert(tool.to_owned());
+            }
             return;
         };
         if seq >= old.admitted_at
@@ -176,6 +193,9 @@ impl Reports {
 
     fn agent(&mut self, event: &AcpmuxEvent) {
         if let Some((tool, seq)) = self.agent_tasks.moved(event) {
+            if self.foreign_turn() && !self.known_tool(&tool, seq) {
+                return;
+            }
             if let Some(task) = event
                 .msg
                 .get("task_id")
@@ -201,6 +221,9 @@ impl Reports {
         let Some(tool) = p["toolCallId"].as_str().filter(|v| !v.is_empty()) else {
             return;
         };
+        if self.foreign_turn() && !self.known_tool(tool, event.seq) {
+            return;
+        }
         if let Some(task) = p["taskId"].as_str().filter(|v| !v.is_empty()) {
             self.bind(task, tool);
         }
@@ -299,9 +322,14 @@ impl Reports {
     }
 
     fn foreign_turn(&self) -> bool {
-        self.earlier
-            .as_ref()
-            .is_some_and(|old| self.scope.root.is_some_and(|root| root > old.admitted_at))
+        // A first report starts reading inside its own foreground
+        // prompt. Only a recovered, reused session also has a known
+        // admission to replay before we cross into another caller.
+        self.scope.root.is_some_and(|root| {
+            self.earlier
+                .as_ref()
+                .is_none_or(|old| root > old.admitted_at)
+        })
     }
 
     fn known_tool(&self, id: &str, seq: u64) -> bool {
@@ -319,7 +347,7 @@ impl Reports {
         if self
             .earlier
             .as_ref()
-            .is_none_or(|old| seq < old.admitted_at)
+            .map_or_else(|| !self.foreign_turn(), |old| seq < old.admitted_at)
         {
             return false;
         }
@@ -328,7 +356,8 @@ impl Reports {
             ReportSource::Unbound => true,
             ReportSource::Unspecified => {
                 self.foreign_turn()
-                    && (notified.is_empty() || notified.iter().any(|id| !self.known_tool(id, seq)))
+                    && ((notified.is_empty() && self.queued_recipient().is_none())
+                        || notified.iter().any(|id| !self.known_tool(id, seq)))
             }
         }
     }
@@ -576,9 +605,27 @@ impl Brain {
                 if earlier {
                     route.answers.clone_from(&old.answers);
                 }
+            } else if r.live_contiguous != Some(start) {
+                let named = r.live_origin.as_ref().filter(|(seq, _)| *seq == start);
+                let known = named.is_some_and(|(_, id)| r.known_tool(id, start));
+                if !known {
+                    let through = match r.queued_recipient() {
+                        Some(at) if named.is_none() => r.after.max(at),
+                        _ if !r.foreign_turn() => r.after,
+                        _ => return Err(denied()),
+                    };
+                    if start != through.saturating_add(1)
+                        && !self.owns_parked_event(session, start, Some(through))
+                    {
+                        return Err(denied());
+                    }
+                }
             }
             (r.conversation.clone(), route)
         } else if let Some(k) = self.kept.as_ref().filter(|k| k.kept.session == session) {
+            if !self.owns_parked_event(session, start, Some(k.kept.after)) {
+                return Err(denied());
+            }
             (k.conversation.clone(), k.report_route.clone())
         } else {
             return Err(denied());
@@ -702,8 +749,7 @@ impl Brain {
                 }
                 *at = (*at).max(seq);
                 if let Some(r) = self.state.moved_reports.get(session)
-                    && r.earlier.is_some()
-                    && r.live_origin.is_none()
+                    && (r.earlier.is_none() || r.live_origin.is_none())
                     && r.live_contiguous != Some(seq)
                     && (seq > r.after.saturating_add(1) || r.unbound_notification)
                 {
@@ -797,6 +843,24 @@ impl Brain {
             .position(|e| e.valid && e.seq > after && e.dir == "mux" && e.kind == "turn_started")
         {
             self.finish_background(session, after, conversation, &events[..index], true);
+            // An agent can prompt the session and finish between two
+            // messages. Leave the unbracketed transcript for the next
+            // turn's history. Its output is never a Chief reply.
+            let mut active = true;
+            let mut bracket = false;
+            for event in events[index..].iter().filter(|e| e.valid && e.dir == "mux") {
+                match event.kind.as_str() {
+                    "turn_started" => active = true,
+                    "turn_end" | "turn_error" => active = false,
+                    "background_turn" | "permission_request" | "permission_reissued" => {
+                        bracket = true
+                    }
+                    _ => {}
+                }
+            }
+            if !active && !bracket {
+                return;
+            }
             self.kept = None;
             self.state.kept_session = None;
             self.state.kept_turn = None;
@@ -1014,7 +1078,7 @@ impl Brain {
             if let Some(r) = &mut current {
                 if r.earlier
                     .as_ref()
-                    .is_some_and(|old| event.seq >= old.admitted_at)
+                    .is_none_or(|old| event.seq >= old.admitted_at)
                 {
                     r.scope.observe(event);
                 }

@@ -980,6 +980,15 @@ pub fn run_with_drafts(
             let _ = agents.end_session(&session);
         }
     };
+    let hand_off_queued = |fold: &TurnFold| {
+        if let Some(reader) = reused {
+            let known =
+                (!fold.earlier_tools.is_empty()).then(|| (fold.seq(), fold.earlier_tools.clone()));
+            reader.transfer(after, None, known);
+        } else {
+            abandon_unstarted();
+        }
+    };
     let mut fold = TurnFold::after(after);
     // acpmux resolves a name that is also a family through its preference
     // list: the session's own harness is what answers.
@@ -1255,6 +1264,7 @@ pub fn run_with_drafts(
                         }
                         if fold.scope.root != admitted_at.get() {
                             replaced.set(true);
+                            fold.end_carry_wait();
                             interrupt
                                 .admitted_prompt
                                 .lock()
@@ -1516,7 +1526,7 @@ pub fn run_with_drafts(
             // before attempting the ordinary cancellation.
             if matches!(agents.remove_queued(&session, &start.prompt_id), Ok(true)) {
                 interrupt.wake_with(None);
-                abandon_unstarted();
+                hand_off_queued(&fold);
                 send_run(
                     crate::run::ended(None, true, None, None, None),
                     Vec::new(),
@@ -1915,7 +1925,7 @@ pub fn run_with_drafts(
                         }
                     }
                 }
-                if answer.as_ref().is_ok_and(carried) {
+                if !replaced.get() && answer.as_ref().is_ok_and(carried) {
                     fold.expect_carry();
                 }
                 // The foreground receipt can be on the last committed
@@ -1933,6 +1943,7 @@ pub fn run_with_drafts(
                 // and T2's first event. Never retire a live T2 just
                 // because those events are on an unreadable page.
                 if (history_gap.get() || handoff_until.is_some())
+                    && !replaced.get()
                     && !fold.final_result()
                     && !forced_end
                     && !interrupt.is_hard()
@@ -2278,7 +2289,7 @@ pub fn run_with_drafts(
     if orphan.is_none() && !owns_prompt {
         // The foreground never acquired this session. Preserve the
         // previous reader even when the queued prompt was refused.
-        abandon_unstarted();
+        hand_off_queued(&fold);
     } else if orphan.is_none() && kept.is_none() && !replaced.get() {
         // Never purge past another user's start. Even when the last
         // page was clean, admission can race the final close.

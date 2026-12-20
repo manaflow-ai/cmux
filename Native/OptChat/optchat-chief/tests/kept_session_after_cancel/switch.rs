@@ -2478,9 +2478,7 @@ fn a_gap_process_a_foreign_carry_cannot_borrow_the_foregrounds_permissions() {
         }
     }
     h.agents.hold(false);
-    for _ in 0..8 {
-        tick(&mut h);
-    }
+    h.settle_posts();
     let responses = h.agents.inner.lock().unwrap().responses.clone();
     assert!(responses.is_empty(), "{responses:?}");
     assert!(
@@ -2591,4 +2589,66 @@ fn a_gap_process_an_idle_kept_session_cannot_refuse_a_later_prompts_card() {
         tick(&mut h);
     }
     assert!(h.agents.inner.lock().unwrap().responses.is_empty());
+}
+
+#[test]
+fn a_gap_process_a_first_moved_report_never_answers_a_later_sessions_card() {
+    for restart in [false, true] {
+        let mut h = start_build(false, true);
+        assert!(h.brain.state().moved_reports.contains_key("s1"));
+        third_prompt(&h);
+        if restart {
+            h = restart_at(h, false);
+        }
+        live_card(&mut h, "foreign-late");
+        for _ in 0..3 {
+            tick(&mut h);
+        }
+        assert!(
+            h.agents.inner.lock().unwrap().responses.is_empty(),
+            "restarted={restart}"
+        );
+    }
+}
+
+fn foreign_kept() -> Harness {
+    let mut h = harness(default_script());
+    h.connect();
+    h.say("user_local", "one");
+    h.settle_posts();
+    assert_eq!(h.brain.state().kept_session.as_deref(), Some("s1"));
+    third_prompt(&h);
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert("s1".into(), "running".into());
+    h
+}
+
+#[test]
+fn a_gap_process_a_replaced_kept_session_never_answers_a_later_card() {
+    let mut h = foreign_kept();
+    h.say("user_local", "two");
+    h.settle_posts();
+    live_card(&mut h, "foreign-replaced");
+    for _ in 0..3 {
+        tick(&mut h);
+    }
+    assert!(h.agents.inner.lock().unwrap().responses.is_empty());
+}
+
+#[test]
+fn a_gap_process_a_foreign_kept_bracket_cannot_open_the_reply_gate() {
+    let mut h = foreign_kept();
+    observed_bracket(&mut h, "s1", "started", "foreign");
+    let one = question(&h, "one");
+    let caller = spawner(&h).for_turn_session("s1").unwrap();
+    let sent = run(&mut h, move || caller.reply(one, "Foreign post."));
+    assert!(sent.is_err(), "{sent:?}");
+    observed_bracket(&mut h, "s1", "ended", "Different final.");
+    h.settle_posts();
+    assert_eq!(posted(&h, "Foreign post."), 0);
+    assert_eq!(posted(&h, "Different final."), 0);
 }

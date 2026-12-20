@@ -1344,6 +1344,13 @@ pub struct PostCoverage {
     pub seen: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolReply {
+    pub conversation: String,
+    pub answers: Vec<String>,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingTurn {
     /// Committed before acknowledging Stop, even if the worker is still cancelling.
@@ -1392,6 +1399,10 @@ pub struct PendingTurn {
     /// A retraction or a Home replacement is not proof of delivery.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sent_progress: BTreeMap<String, u64>,
+    /// Last acknowledged plain-text tool post, scoped to this exact
+    /// turn and question set. A later correction is a new obligation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_reply: Option<ToolReply>,
     /// E22: the ids of the messages the reply answers: the turn's own and
     /// the steered ones, and for a subagent's report the messages of the
     /// turn that spawned it.

@@ -1911,6 +1911,7 @@ impl Brain {
         // A turn the owner stopped posts nothing, even one that ended
         // normally before it saw the interrupt (the stop was accepted).
         let quiet = superseded || owner_stopped;
+        let completed_normally = outcome.error.is_none() && !outcome.cancelled;
         let final_posted = !quiet
             && !tool_stopped
             && outcome
@@ -2258,22 +2259,39 @@ impl Brain {
             Some(conversation) if !text.is_empty() => {
                 // Every mention of a subagent is its link (Lawrence 2026-10-10).
                 let text = self.link_subagents(&text);
-                if retain_result || setup_final {
-                    self.retain_notice(&answers, terminal_notice.as_deref().unwrap_or(&text), key);
+                if !quiet
+                    && !stalled
+                    && !setup_final
+                    && !scheduled_notice
+                    && completed_normally
+                    && self.repeats_tool_reply(key, &conversation, &text, &answers)
+                {
+                    // The text is already visible. The tool post did not
+                    // necessarily name answers or their pending children.
+                    let entry = done_entry(conversation, key, answers, pending, session);
+                    self.state.outbox.push(entry);
+                } else {
+                    if retain_result || setup_final {
+                        self.retain_notice(
+                            &answers,
+                            terminal_notice.as_deref().unwrap_or(&text),
+                            key,
+                        );
+                    }
+                    let scheduled_key = scheduled_notice
+                        .then(|| format!("{}{key}", crate::pacing::SCHEDULED_NOTICE));
+                    let mut entry = answer_entry(
+                        conversation,
+                        scheduled_key.as_deref().unwrap_or(key),
+                        &text,
+                        answers,
+                        pending,
+                    );
+                    in_thread(&mut entry, thread);
+                    self.record_final_post(&mut entry);
+                    let entry = self.reply_with_previews(entry);
+                    self.state.outbox.push(entry);
                 }
-                let scheduled_key =
-                    scheduled_notice.then(|| format!("{}{key}", crate::pacing::SCHEDULED_NOTICE));
-                let mut entry = answer_entry(
-                    conversation,
-                    scheduled_key.as_deref().unwrap_or(key),
-                    &text,
-                    answers,
-                    pending,
-                );
-                in_thread(&mut entry, thread);
-                self.record_final_post(&mut entry);
-                let entry = self.reply_with_previews(entry);
-                self.state.outbox.push(entry);
             }
             Some(conversation) if closes => {
                 (self.log)(&format!(

@@ -215,6 +215,72 @@ impl Brain {
         self.rearm_reply_checks();
     }
 
+    /// Some harnesses call send or reply and repeat that text as the
+    /// final assistant message. Only a confirmed post can stand in for
+    /// the visible answer, and only in the same Home conversation.
+    pub(super) fn note_tool_reply(
+        &mut self,
+        conversation: &str,
+        key: &str,
+        op: &Op,
+        coverage: Option<&crate::state::PostCoverage>,
+        reopened: &[String],
+    ) {
+        let Some(post) = coverage else { return };
+        let Some(turn) = self.state.turn.as_mut() else {
+            return;
+        };
+        if post.progress_turn.as_deref() != Some(turn.key.as_str())
+            || !(key.starts_with("send-") || key.starts_with("reply-"))
+            || self.state.conversation.as_deref() != Some(conversation)
+        {
+            return;
+        }
+        turn.tool_reply = None;
+        let Op::MessageSend {
+            parts, reply_to, ..
+        } = op
+        else {
+            return;
+        };
+        let [Part::Text { text, .. }] = parts.as_slice() else {
+            return;
+        };
+        if post.seen.is_empty()
+            || post.seen != turn.answers
+            || post.seen.iter().any(|id| reopened.contains(id))
+            || reply_to
+                .as_ref()
+                .is_some_and(|parent| post.seen.len() != 1 || post.seen[0] != parent.message_id)
+            || text.trim().is_empty()
+            || text == crate::acpmux::UNCONFIRMED
+        {
+            return;
+        }
+        turn.tool_reply = Some(crate::state::ToolReply {
+            conversation: conversation.to_owned(),
+            text: text.clone(),
+            answers: post.seen.clone(),
+        });
+    }
+
+    pub(super) fn repeats_tool_reply(
+        &self,
+        key: &str,
+        conversation: &str,
+        text: &str,
+        answers: &[String],
+    ) -> bool {
+        self.state
+            .turn
+            .as_ref()
+            .filter(|t| t.key == key)
+            .and_then(|t| t.tool_reply.as_ref())
+            .is_some_and(|p| {
+                p.conversation == conversation && p.text == text && p.answers == answers
+            })
+    }
+
     /// Save the source before the media or pacing queue can outlive it.
     /// A targeted reply covers just the named request. A send can also
     /// answer the other messages the turn had already seen.

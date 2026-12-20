@@ -221,14 +221,12 @@ impl Brain {
                 if self.follows(&session_id) {
                     // Permission events carry no prompt id. Replay the same
                     // journal boundary as the report before answering one.
-                    if let Some(r) = self.state.moved_reports.get(&session_id)
-                        && r.earlier.is_some()
-                    {
+                    if let Some(r) = self.state.moved_reports.get(&session_id) {
                         self.check_moved(&session_id, r.after);
                         return;
                     }
                     if let Some(k) = self.kept.as_ref().filter(|k| k.kept.session == session_id)
-                        && !self.owns_parked_ask(&session_id, seq, Some(k.kept.after))
+                        && !self.owns_parked_event(&session_id, seq, Some(k.kept.after))
                     {
                         return;
                     }
@@ -280,7 +278,7 @@ impl Brain {
                         "a child agent has no approval button in the app",
                     );
                 } else if self.is_own_turn_session(&session) {
-                    if !self.owns_parked_ask(&session_id, seq, None)
+                    if !self.owns_parked_event(&session_id, seq, None)
                         || !self.new_turn_ask(&session_id, &permission_id, seq)
                     {
                         return;
@@ -395,8 +393,9 @@ impl Brain {
     /// the floor between the last read and this card. A detached session
     /// can also retain the tag after we correctly yielded to a new prompt.
     /// Look only at a bounded tail. Without a known boundary, leave the
-    /// decision to the current caller. This path can only refuse.
-    fn owns_parked_ask(&self, session: &str, seq: u64, kept: Option<u64>) -> bool {
+    /// decision to the current caller. A kept session alone is not
+    /// proof that its latest prompt can use the previous recipient.
+    pub(super) fn owns_parked_event(&self, session: &str, seq: u64, kept: Option<u64>) -> bool {
         let after = seq.saturating_sub(128);
         let mut boundary = after == 0 || kept.is_some_and(|cursor| cursor >= after);
         let read = self.agents.visit_event_pages(

@@ -9,7 +9,19 @@ use optchat_host::OptChat;
 
 impl Reuse {
     pub(super) fn hand_off(&self, after: u64, completed: Option<Vec<AcpmuxEvent>>) {
+        self.transfer(after, completed, None);
+    }
+
+    /// A successful dequeue leaves all earlier background tasks with
+    /// the old reader. It grants no rights to answer foreground cards.
+    pub(super) fn transfer(
+        &self,
+        after: u64,
+        completed: Option<Vec<AcpmuxEvent>>,
+        queued: Option<(u64, std::collections::BTreeSet<String>)>,
+    ) {
         let _ = self.reports.send(Input::BetweenPrompts {
+            queued,
             session: self.kept.session.clone(),
             after,
             conversation: self.conversation.clone(),

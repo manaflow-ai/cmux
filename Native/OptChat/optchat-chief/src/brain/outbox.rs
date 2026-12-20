@@ -136,6 +136,7 @@ impl Brain {
                     {
                         reply.final_posted = true;
                     }
+                    self.note_tool_reply(&conversation, &key, &op, coverage.as_ref(), &reopened);
                     self.reply_posted(&conversation, &key, &op, coverage.as_ref(), &reopened);
                     if key.starts_with("send-")
                         || key.starts_with("reply-")

@@ -789,3 +789,105 @@ fn a_reply_to_an_agent_explicitly_addresses_only_that_waiter() {
     });
     assert_eq!(direct.unwrap(), &[id]);
 }
+
+fn explicit_answer(h: &mut Harness, target: Option<u64>, text: &str) -> Result<String, String> {
+    let sp = spawner(h);
+    let text = text.to_owned();
+    run(h, move || {
+        sp.send(optchat_chief::tools::SendCall {
+            text: Some(text),
+            reply_to: target,
+            ..Default::default()
+        })
+    })
+}
+
+fn expect_one_answer(mut h: Harness) {
+    finish(&mut h);
+    let replies = sends_starting(&h, "answer 0");
+    assert_eq!(
+        replies.len(),
+        1,
+        "an acknowledged tool reply was echoed: {replies:?}"
+    );
+    assert!(replies[0].0.starts_with("send-") || replies[0].0.starts_with("reply-"));
+    assert!(h.brain.state().awaiting.is_empty());
+    let owner = h.owner.lock().unwrap();
+    assert!(owner.ops.iter().any(|(_,op)|matches!(op,
+        Op::MessageSend {parts,answers,..}
+            if answers==&["msg_1"] && matches!(parts.as_slice(),[Part::Work {status:cmux_conversation::WorkStatus::Done,..}])
+    )), "the request still needs its exact final receipt");
+}
+
+#[test]
+fn a_tool_echo_of_the_accepted_send_is_a_receipt() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "Report the token.");
+    explicit_answer(&mut h, None, "answer 0").unwrap();
+    expect_one_answer(h);
+}
+
+#[test]
+fn a_tool_echo_of_the_accepted_threaded_send_is_a_receipt() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "Report the token.");
+    let one = line_of(&h, 1);
+    explicit_answer(&mut h, Some(one), "answer 0").unwrap();
+    expect_one_answer(h);
+}
+
+#[test]
+fn a_tool_echo_of_the_accepted_reply_is_a_receipt() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "Report the token.");
+    let one = line_of(&h, 1);
+    let sp = spawner(&h);
+    run(&mut h, move || sp.reply(one, "answer 0")).unwrap();
+    expect_one_answer(h);
+}
+
+#[test]
+fn a_tool_echo_after_refusal_still_posts_the_final() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "Report the token.");
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("not_allowed".into()));
+    let _ = explicit_answer(&mut h, None, "answer 0");
+    finish(&mut h);
+    assert!(
+        sends_starting(&h, "answer 0")
+            .iter()
+            .any(|r| r.0.starts_with("turn:optchat:"))
+    );
+}
+
+#[test]
+fn a_tool_echo_for_a_different_message_never_swallows_the_final() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    h.say("user_local", "first question");
+    h.settle_posts();
+    let one = line_of(&h, 1);
+    h.agents.hold(true);
+    h.say("user_local", "second question");
+    h.step_to_prompts(2);
+    explicit_answer(&mut h, Some(one), "answer 1").unwrap();
+    finish(&mut h);
+    assert_eq!(sends_starting(&h, "answer 1").len(), 2);
+}
+
+#[test]
+fn a_tool_echo_on_a_new_turn_is_still_a_new_answer() {
+    let mut h = Harness::new(Box::new(|_, blocks| default_script()(0, blocks)));
+    running(&mut h, "First reading?");
+    explicit_answer(&mut h, None, "answer 0").unwrap();
+    finish(&mut h);
+    h.say("user_local", "Second reading?");
+    h.settle_posts();
+    let posts = sends_starting(&h, "answer 0");
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    assert!(posts[1].0.starts_with("turn:optchat:"));
+}

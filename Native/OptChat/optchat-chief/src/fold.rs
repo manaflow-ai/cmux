@@ -1091,6 +1091,12 @@ impl TurnFold {
         self.expect_carry
     }
 
+    /// The announced successor belongs to a different prompt. Its
+    /// completion cannot settle this one or reopen its journal.
+    pub(crate) fn end_carry_wait(&mut self) {
+        self.expect_carry = false;
+    }
+
     /// How many carried turns this fold went on into.
     pub fn carries(&self) -> usize {
         self.carries
