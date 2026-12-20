@@ -138,16 +138,20 @@ struct MetalTranscriptTests {
         #expect(moved.text(in: document) == "let b = 2")
     }
 
-    /// Copy writes what the web pane's copy writes (selectionCopy.ts): Markdown as the plain text with clean
-    /// HTML beside it for prose; the text as drawn inside one message when code is selected; a code card
-    /// copied whole as a fence when a selection across messages touches it.
+    /// Copy writes what the web pane's copy writes (selectionCopy.ts, transcriptSelectionCopy.ts): Markdown as
+    /// the plain text with clean HTML beside it for prose; the page's own copy (the text as drawn, code kept
+    /// monospaced in the HTML) inside code and across a tool call; a code card copied whole as a fence when a
+    /// selection across messages runs through it.
     @Test func copyWritesMarkdownLikeTheWebPane() throws {
         let document = TranscriptDocument(metrics: .mac, width: 700)
         document.setItems([
             TranscriptItem(id: "a", role: .assistant, kind: .text,
                            text: Array("## Plan\n\nRename **the helper** and see [docs](https://example.com).\n\n- one\n- two\n".utf8)),
             TranscriptItem(id: "b", role: .assistant, kind: .text,
-                           text: Array("Then:\n\n```swift\nlet a = 1\nlet b = 2\n```\n".utf8)),
+                           text: Array("Then:\n\n```swift\nlet a = 1\nlet b = 2\n```\n\nDone.\n".utf8)),
+            TranscriptItem(id: "t", role: .assistant, kind: .tool, title: "Run tests", status: .completed,
+                           text: Array("ok 3 passed\n".utf8)),
+            TranscriptItem(id: "c", role: .assistant, kind: .text, text: Array("All **green**.\n".utf8)),
         ])
         func find(_ needle: String) throws -> TranscriptPosition {
             for block in 0..<document.blockCount {
@@ -175,10 +179,16 @@ struct MetalTranscriptTests {
         // Inside one message, code is the page's copy: the text as drawn.
         let code = TranscriptSelection(anchor: try find("let a"), focus: try end(of: "let b")).clipboard(in: document)
         #expect(code.plain == "let a = 1\nlet b")
-        #expect(code.html == nil)
+        #expect(code.html == "<pre style=\"font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0\">let a = 1</pre>"
+            + "<pre style=\"font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0\">let b</pre>")
 
-        // Across messages, the code card the selection touches copies whole, fenced.
-        let across = TranscriptSelection(anchor: try find("two"), focus: try end(of: "let a")).clipboard(in: document)
-        #expect(across.plain == "- two\n\nThen:\n\n```swift\nlet a = 1\nlet b = 2\n```")
+        // Across messages, the code card the selection runs through copies whole, fenced.
+        let across = TranscriptSelection(anchor: try find("two"), focus: try end(of: "Done")).clipboard(in: document)
+        #expect(across.plain == "- two\n\nThen:\n\n```swift\nlet a = 1\nlet b = 2\n```\n\nDone")
+
+        // Across a tool call, the page's copy: the text as drawn, without the call's header button.
+        let tool = TranscriptSelection(anchor: try find("Done"), focus: try end(of: "green")).clipboard(in: document)
+        #expect(tool.plain == "Done.\n\nok 3 passed\n\nAll green")
+        #expect(!tool.plain.contains("Run tests"))
     }
 }

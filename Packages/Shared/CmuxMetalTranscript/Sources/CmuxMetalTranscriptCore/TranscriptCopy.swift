@@ -1,14 +1,16 @@
 import CoreText
 import Foundation
 
-/// What Copy puts on the clipboard, by the web pane's rules (webviews/src/agent-session/acpmux/conversation/
-/// selectionCopy.ts), so a selection pastes the same from either view:
-/// - inside one message, a selection that touches code, tool output, a diff or a table is the page's own copy:
-///   the text as drawn, no HTML;
-/// - otherwise the plain text is the selection as Markdown (bold, italics, inline code, links, headings, list
-///   items, quotes) and the HTML is clean markup with no transcript colors or fonts, so a paste into Notes,
-///   Slack or Mail keeps the reply's formatting;
-/// - across messages, each message's selected part, with any code card it touches copied whole as a fence.
+/// What Copy puts on the clipboard, by the web pane's rules, so a selection pastes the same from either view.
+/// Markdown copy (the plain text as Markdown, clean HTML beside it) applies to:
+/// - a selection inside one reply that touches no code card or tool output and is not inside one table
+///   (selectionCopy.ts `selectionHtml`);
+/// - a selection across messages that covers only message bodies (prompts and replies) and neither starts nor
+///   ends inside a code card or table; a code card inside it copies whole as a fence
+///   (transcriptSelectionCopy.ts).
+/// Everything else is the page's own copy: the text as drawn, without the transcript's buttons ("Worked for",
+/// a tool call's header), and HTML that keeps code monospaced. That covers a selection inside one prompt, one
+/// that touches a tool call, a "Worked for" row, an image or a diff, and one that starts or ends in code.
 /// A block selected whole copies its Markdown source as written; a block selected in part rebuilds its inline
 /// formatting from the laid-out runs.
 public struct TranscriptClipboard: Sendable, Equatable {
@@ -22,10 +24,7 @@ extension TranscriptSelection {
         guard !isEmpty, lower.block < document.blockCount else { return TranscriptClipboard(plain: "", html: nil) }
         let last = min(upper.block, document.blockCount - 1)
         let blocks = document.blocks
-        let oneItem = blocks[lower.block].item == blocks[last].item
-        if oneItem, (lower.block...last).contains(where: { Self.isPageCopy(blocks[$0].kind) }) {
-            return TranscriptClipboard(plain: text(in: document), html: nil)
-        }
+        if !takesMarkdown(document, last: last) { return pageCopy(document, last: last) }
         var writer = CopyWriter(document: document)
         // Wide selections (Select All on a long chat) skip the HTML: it needs every block laid out.
         writer.wantsHTML = last - lower.block < 400
@@ -47,12 +46,47 @@ extension TranscriptSelection {
         return writer.finish()
     }
 
-    /// Kinds the web pane leaves to the page's own copy inside one message.
-    private static func isPageCopy(_ kind: BlockKind) -> Bool {
-        switch kind {
-        case .codeLine, .toolLine, .toolHeader, .toolMore, .diffLine, .table: true
-        default: false
+    /// Whether the web pane's Markdown copy takes this selection (else the page's own copy does).
+    private func takesMarkdown(_ document: TranscriptDocument, last: Int) -> Bool {
+        let blocks = document.blocks, items = document.items
+        let first = blocks[lower.block], end = blocks[last]
+        let firstItem = Int(first.item), lastItem = Int(end.item)
+        if firstItem == lastItem {
+            // One message: only a reply's Markdown body, never a prompt; no code card or tool output in it; not
+            // wholly inside one table.
+            let item = items[firstItem]
+            guard item.kind == .text, item.role != .user else { return false }
+            if (lower.block...last).contains(where: { CopyWriter.family(blocks[$0].kind) != nil }) { return false }
+            return !(lower.block == last && first.kind == .table)
         }
+        // Across messages: message bodies only (a tool call, "Worked for", an image or a diff between them is
+        // page copy), and neither end inside a code card or a table.
+        guard (firstItem...lastItem).allSatisfy({ items[$0].kind == .text }) else { return false }
+        for kind in [first.kind, end.kind] where kind == .codeLine || kind == .table { return false }
+        return true
+    }
+
+    /// The page's own copy: the selected text as drawn, leaving out what the web pane draws as buttons (a tool
+    /// call's header, its "more" row), with HTML that keeps code, tool output and diffs monospaced.
+    private func pageCopy(_ document: TranscriptDocument, last: Int) -> TranscriptClipboard {
+        var plain = "", html = ""
+        var previousItem: Int32?
+        for block in lower.block...last {
+            let kind = document.blocks[block].kind
+            if kind == .toolHeader || kind == .toolMore { continue }
+            let text = document.displayText(block) as NSString
+            let from = block == lower.block ? min(lower.index, text.length) : 0
+            let to = block == last ? min(upper.index, text.length) : text.length
+            let item = document.blocks[block].item
+            if let previousItem { plain += previousItem == item ? "\n" : "\n\n" }
+            previousItem = item
+            let piece = to > from ? text.substring(with: NSRange(location: from, length: to - from)) : ""
+            plain += piece
+            html += CopyWriter.family(kind) != nil
+                ? "<pre style=\"font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0\">\(CopyWriter.escape(piece))</pre>"
+                : "<p>\(CopyWriter.escape(piece))</p>"
+        }
+        return TranscriptClipboard(plain: plain, html: html.isEmpty ? nil : html)
     }
 }
 
