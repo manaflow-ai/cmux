@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -52,10 +53,22 @@ def page(browser, host, hidden=False):
     return {"browser": browser, "url": f"cmux-page://{host}/", "hidden": hidden, "renderer_clients": []}
 
 
+def _install_virtual_clock(case: unittest.TestCase) -> None:
+    """Advance ui.time's sleep/monotonic deterministically without touching the shared time module."""
+    now = [0.0]
+    own_time = types.SimpleNamespace(**{k: getattr(ui.time, k) for k in dir(ui.time) if not k.startswith("_")})
+    own_time.monotonic = lambda: now[0]
+    own_time.sleep = lambda seconds: now.__setitem__(0, now[0] + max(0.0, float(seconds)))
+    patcher = unittest.mock.patch.object(ui, "time", own_time)
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
 class ViewerStepTests(unittest.TestCase):
     def setUp(self):
         self._timeout = ui.VIEWER_TIMEOUT
         ui.VIEWER_TIMEOUT = 0.2
+        _install_virtual_clock(self)
 
     def tearDown(self):
         ui.VIEWER_TIMEOUT = self._timeout
@@ -143,6 +156,7 @@ class FileTabStepTests(unittest.TestCase):
     def setUp(self):
         self._timeout = ui.VIEWER_TIMEOUT
         ui.VIEWER_TIMEOUT = 0.2
+        _install_virtual_clock(self)
 
     def tearDown(self):
         ui.VIEWER_TIMEOUT = self._timeout
@@ -213,6 +227,7 @@ class CliOpenStepTests(unittest.TestCase):
     def setUp(self):
         self._timeout = ui.VIEWER_TIMEOUT
         ui.VIEWER_TIMEOUT = 0.2
+        _install_virtual_clock(self)
 
     def tearDown(self):
         ui.VIEWER_TIMEOUT = self._timeout

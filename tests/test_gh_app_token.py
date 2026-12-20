@@ -11,6 +11,7 @@ environment holds the App's credentials.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import os
 import re
@@ -80,13 +81,14 @@ class Harness:
         }
         install_env = {**self.env, "GH_APP_TOKEN": app_token, "GH_FALLBACK_TOKEN": FALLBACK}
         self.installed = subprocess.run(["bash", str(SCRIPT), "--install"], env=install_env,
-                                        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
+                                        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=60)
         self.shim = real / "gh"
         if self.github_path.exists():
             self.shim = Path(self.github_path.read_text().strip().splitlines()[-1]) / "gh"
         if budget:  # gh_budget_wait.sh installs after this wrapper, as in nightly.yml, and wraps it
             self.env["PATH"] = f"{self.shim.parent}:{self.env['PATH']}"
-            subprocess.run(["bash", str(BUDGET), "--install"], env=self.env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
+            subprocess.run(["bash", str(BUDGET), "--install"], env=self.env, capture_output=True, text=True, check=True,
+                           stdin=subprocess.DEVNULL, timeout=60)
             self.shim = Path(self.github_path.read_text().strip().splitlines()[-1]) / "gh"
 
     def refuse(self, token: str, times: int, error: str) -> None:
@@ -181,14 +183,24 @@ echo "ok $*"
         self.assertNotIn("job-token-reserve", result.stderr + (pending.read_text() if pending.exists() else ""))
 
     def test_the_reserve_still_holds_gh_commands_that_spend_core_calls(self) -> None:
-        for command in ("gh run list", "gh issue develop 7", "gh pr merge 7", "gh release upload nightly a.dmg"):
-            with self.subTest(command=command):
-                h = self.harness()
+        commands = ("gh run list", "gh issue develop 7", "gh pr merge 7", "gh release upload nightly a.dmg")
+
+        def run_one(command: str):
+            h = Harness()
+            try:
                 (h.runner_temp / "gh-app-token" / "token").unlink()
                 result = self._reserve_run(h, command)
+                return command, result, h.calls()
+            finally:
+                h.tmp.cleanup()
+
+        with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+            outcomes = list(pool.map(run_one, commands))
+        for command, result, calls in outcomes:
+            with self.subTest(command=command):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("held for NIGHTLY attest", result.stderr)
-                self.assertEqual(h.calls(), [])
+                self.assertEqual(calls, [])
 
     def test_rate_limit_reads_report_github_token_s_budget(self) -> None:
         h = self.harness()
@@ -204,14 +216,24 @@ echo "ok $*"
         self.assertEqual(h.calls(), ["ghs_release_tag api x", "none api y"])
 
     def test_a_refused_app_token_falls_back_to_github_token(self) -> None:
-        for error in (SECONDARY, "HTTP 403: Resource not accessible by integration", "HTTP 429: Too Many Requests"):
-            h = self.harness()
-            h.refuse(APP, 1, error)
-            result = h.gh("api", "repos/o/r/actions/runs")
+        errors = (SECONDARY, "HTTP 403: Resource not accessible by integration", "HTTP 429: Too Many Requests")
+
+        def run_one(error: str):
+            h = Harness()
+            try:
+                h.refuse(APP, 1, error)
+                result = h.gh("api", "repos/o/r/actions/runs")
+                return error, result, h.calls(), h.waited()
+            finally:
+                h.tmp.cleanup()
+
+        with ThreadPoolExecutor(max_workers=len(errors)) as pool:
+            outcomes = list(pool.map(run_one, errors))
+        for error, result, calls, waited in outcomes:
             self.assertEqual(result.returncode, 0, (error, result))
             self.assertEqual(result.stdout, "ok api repos/o/r/actions/runs\n")
-            self.assertEqual(h.calls(), [f"{APP} api repos/o/r/actions/runs", f"{FALLBACK} api repos/o/r/actions/runs"])
-            self.assertEqual(h.waited(), 0)
+            self.assertEqual(calls, [f"{APP} api repos/o/r/actions/runs", f"{FALLBACK} api repos/o/r/actions/runs"])
+            self.assertEqual(waited, 0)
 
     def test_golden_verdict_owns_retry_after_both_tokens_are_refused(self) -> None:
         workflow = (ROOT / ".github/workflows/nightly-golden-compile.yml").read_text()
@@ -293,17 +315,27 @@ echo "ok $*"
         self.assertEqual(h.waited(), 1)
 
     def test_an_unreadable_ledger_counts_as_the_whole_budget(self) -> None:
-        for content in ("", "garbage", "-5", "1.5"):
-            h = self.harness(GH_BUDGET_WAIT_MAX_SECONDS="100")
-            ledger = h.runner_temp / "gh-budget-wait" / "waited"
-            ledger.parent.mkdir(parents=True, exist_ok=True)
-            ledger.write_text(content)
-            h.refuse(APP, 1, SECONDARY)
-            h.refuse(FALLBACK, 1, SECONDARY)
-            result = h.gh("api", "x")
+        contents = ("", "garbage", "-5", "1.5")
+
+        def run_one(content: str):
+            h = Harness(GH_BUDGET_WAIT_MAX_SECONDS="100")
+            try:
+                ledger = h.runner_temp / "gh-budget-wait" / "waited"
+                ledger.parent.mkdir(parents=True, exist_ok=True)
+                ledger.write_text(content)
+                h.refuse(APP, 1, SECONDARY)
+                h.refuse(FALLBACK, 1, SECONDARY)
+                result = h.gh("api", "x")
+                return content, result, ledger.read_text()
+            finally:
+                h.tmp.cleanup()
+
+        with ThreadPoolExecutor(max_workers=len(contents)) as pool:
+            outcomes = list(pool.map(run_one, contents))
+        for content, result, after in outcomes:
             self.assertEqual(result.returncode, 1, (content, result))
             self.assertNotIn("backing off", result.stderr, content)
-            self.assertEqual(ledger.read_text(), content)
+            self.assertEqual(after, content)
 
     def test_the_wait_is_reserved_before_sleeping(self) -> None:
         text = SCRIPT.read_text()
