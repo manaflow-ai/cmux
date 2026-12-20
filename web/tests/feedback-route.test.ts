@@ -105,7 +105,7 @@ describe("feedback route", () => {
     const res = await POST(new Request("https://cmux.test/api/feedback", { method: "POST", body: form }));
 
     expect(res.status).toBe(200);
-    const sent = sendEmail.mock.calls[0]?.[0] as { subject?: string; text?: string };
+    const sent = sendEmail.mock.calls[0]?.[0] as { subject?: string; text?: string; html?: string; attachments: { filename: string }[] };
     expect(sent.subject).toBe("cmux feedback [iOS 1.2.3 build 456]");
     expect(sent.text).toContain("iOS version: 27.2");
     expect(sent.text).toContain("Device model: iPhone17,4");
@@ -113,6 +113,36 @@ describe("feedback route", () => {
     expect(sent.text).toContain("Recent non-content error codes: unavailable,timeout");
     expect(sent.text).toContain("Attachment 1 (image/png, 3 bytes)");
     expect(sent.text).not.toContain("private-screen.png");
+    expect(sent.html).not.toContain("private-screen.png");
+    expect(sent.attachments[0]?.filename).toBe("private-screen.png");
+  });
+
+  test("keeps the Mac feedback body and attachment filename unchanged", async () => {
+    const form = new FormData();
+    form.set("email", "user@example.test");
+    form.set("message", "A Mac report with a screenshot.");
+    form.set("buildType", "beta");
+    form.set("appVersion", "0.64.13");
+    form.set("appBuild", "6413");
+    form.set("osVersion", "macOS 15.7");
+    form.set("locale", "en-US");
+    form.set("hardwareModel", "MacBookPro18,3");
+    form.append("attachments", new File([new Uint8Array([1, 2, 3])], "screenshot.png", { type: "image/png" }));
+
+    const res = await POST(new Request("https://cmux.test/api/feedback", { method: "POST", body: form }));
+
+    expect(res.status).toBe(200);
+    const sent = sendEmail.mock.calls[0]?.[0] as {
+      subject?: string;
+      text?: string;
+      html?: string;
+    };
+    expect(sent.subject).toBe("cmux feedback from user@example.test [beta v0.64.13]: A Mac report with a screenshot.");
+    expect(sent.text).toContain("macOS: macOS 15.7");
+    expect(sent.text).toContain("- screenshot.png (image/png, 3 bytes)");
+    expect(sent.text).not.toContain("iOS version:");
+    expect(sent.html).toContain("<strong>macOS:</strong> macOS 15.7");
+    expect(sent.html).toContain("screenshot.png (image/png, 3 bytes)");
   });
 
   test("rejects unsupported attachment types", async () => {
