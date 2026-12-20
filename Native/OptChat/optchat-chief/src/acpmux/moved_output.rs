@@ -157,6 +157,13 @@ fn completed_process(events: &[Value], session: &str, start: u64, path: &str) ->
                         Some("started") if prior.is_none() => {
                             prior = Some(msg["id"].as_str().filter(|s| !s.is_empty())?)
                         }
+                        // A long previous bracket can begin before the
+                        // window. Keep later completions, but never carry
+                        // evidence across an end whose start we lack.
+                        Some("ended") if prior.is_none() && notice.is_none() => {
+                            others.clear();
+                            continue;
+                        }
                         Some("ended") if prior.take().is_some_and(|id| msg["id"] == id) => continue,
                         _ => return None,
                     }
@@ -418,10 +425,24 @@ mod tests {
         wire(history);
     }
 
+    #[test]
+    fn a_long_previous_report_cannot_hide_a_later_completed_process() {
+        let mut history = vec![
+            json!({"seq":800,"dir":"mux","kind":"background_turn","msg":{"id":"prior","state":"started"}}),
+            json!({"seq":4970,"dir":"mux","kind":"background_turn","msg":{"id":"prior","state":"ended"}}),
+        ];
+        let mut batch = events();
+        for event in &mut batch {
+            event["seq"] = json!(event["seq"].as_u64().unwrap() + 4812);
+        }
+        history.extend(batch);
+        wire(history);
+    }
+
     fn wire(history: Vec<Value>) {
         let start = history
             .iter()
-            .find(|e| e["kind"] == "background_turn")
+            .rfind(|e| e["kind"] == "background_turn" && e["msg"]["state"] == "started")
             .unwrap()["seq"]
             .as_u64()
             .unwrap();
@@ -430,7 +451,7 @@ mod tests {
         let worker = std::thread::spawn(move || {
             b.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
             let mut reader = BufReader::new(b);
-            let mut after = 0;
+            let mut after = start.saturating_sub(WINDOW);
             let mut before = 9007199254740991u64;
             loop {
                 let mut line = String::new();
