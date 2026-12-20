@@ -34,9 +34,11 @@ enum State {
 
 #[derive(Clone, Debug)]
 pub(crate) struct RowText {
-    text: Option<Vec<u8>>,
+    text: Vec<u8>,
+    text_known: bool,
     state: State,
-    parameters: Vec<u8>,
+    parameters: [u8; MAXIMUM_PARAMETER_BYTES],
+    parameters_len: usize,
     /// The previous chunk ended with CR, so a chunk opening with LF starts a
     /// row at column 0.
     ended_with_carriage_return: bool,
@@ -52,21 +54,24 @@ impl RowText {
     pub(crate) fn new() -> Self {
         Self {
             // A new terminal starts with its cursor at the start of an empty row.
-            text: Some(Vec::new()),
+            text: Vec::new(),
+            text_known: true,
             state: State::Ground,
-            parameters: Vec::new(),
+            parameters: [0; MAXIMUM_PARAMETER_BYTES],
+            parameters_len: 0,
             ended_with_carriage_return: false,
         }
     }
 
     /// The row left of the cursor, when known.
     pub(crate) fn text(&self) -> Option<&[u8]> {
-        self.text.as_deref()
+        self.text_known.then_some(self.text.as_slice())
     }
 
     /// Output was lost, or the grid changed under it: the row is unknown.
     pub(crate) fn forget(&mut self) {
-        self.text = None;
+        self.text_known = false;
+        self.text.clear();
         self.state = State::Ground;
         self.ended_with_carriage_return = false;
     }
@@ -76,7 +81,7 @@ impl RowText {
         let Some(&last) = bytes.last() else { return };
         let starts_after_carriage_return = self.ended_with_carriage_return;
         self.ended_with_carriage_return = last == b'\r';
-        let tail = match bytes.iter().rposition(|&byte| byte == b'\r' || byte == b'\n') {
+        let tail = match memchr::memrchr2(b'\r', b'\n', bytes) {
             Some(index) => {
                 let after_carriage_return = match index.checked_sub(1) {
                     Some(before) => bytes.get(before) == Some(&b'\r'),
@@ -85,13 +90,14 @@ impl RowText {
                 // CR, or CR LF, puts the cursor at column 0; a bare LF keeps
                 // the column, which this does not know.
                 let at_line_start = bytes.get(index) == Some(&b'\r') || after_carriage_return;
-                self.text = at_line_start.then(Vec::new);
+                self.text.clear();
+                self.text_known = at_line_start;
                 self.state = State::Ground;
                 bytes.get(index + 1..).unwrap_or_default()
             }
             None => bytes,
         };
-        if self.text.is_none() {
+        if !self.text_known {
             return;
         }
         if tail.len() > MAXIMUM_TAIL_BYTES {
@@ -100,7 +106,7 @@ impl RowText {
         }
         for &byte in tail {
             if !self.read(byte) {
-                self.text = None;
+                self.text_known = false;
                 return;
             }
         }
@@ -122,7 +128,7 @@ impl RowText {
             State::Escape => match byte {
                 b'[' => {
                     self.state = State::ControlSequence;
-                    self.parameters.clear();
+                    self.parameters_len = 0;
                     true
                 }
                 b']' => {
@@ -146,11 +152,12 @@ impl RowText {
             }
             State::ControlSequence => {
                 if (0x20..=0x3F).contains(&byte) {
-                    if self.parameters.len() >= MAXIMUM_PARAMETER_BYTES {
-                        return false;
+                    if let Some(slot) = self.parameters.get_mut(self.parameters_len) {
+                        *slot = byte;
+                        self.parameters_len += 1;
+                        return true;
                     }
-                    self.parameters.push(byte);
-                    return true;
+                    return false;
                 }
                 self.state = State::Ground;
                 self.leaves_row(byte)
@@ -173,7 +180,7 @@ impl RowText {
     /// Whether the control sequence ending in `final_byte` leaves the cursor
     /// and the text left of it as they were.
     fn leaves_row(&self, final_byte: u8) -> bool {
-        let parameters = self.parameters.as_slice();
+        let parameters = self.parameters.get(..self.parameters_len).unwrap_or_default();
         match final_byte {
             // Styling.
             b'm' => true,
@@ -192,11 +199,10 @@ impl RowText {
     }
 
     fn push(&mut self, byte: u8) -> bool {
-        let Some(text) = self.text.as_mut() else { return false };
-        if text.len() >= MAXIMUM_ROW_BYTES {
+        if !self.text_known || self.text.len() >= MAXIMUM_ROW_BYTES {
             return false;
         }
-        text.push(byte);
+        self.text.push(byte);
         true
     }
 }
