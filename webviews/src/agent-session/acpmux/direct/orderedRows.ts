@@ -114,7 +114,11 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       const tagged = { ...row, inBackground: id };
       claimed.push(rowId);
       if (!isVisiblyEmptyMessage(tagged)) hasRows = true;
-      if (row.kind === "assistant") this.backgroundReplies.set(id, [...(this.backgroundReplies.get(id) ?? []), rowId]);
+      if (row.kind === "assistant") {
+        const replies = this.backgroundReplies.get(id);
+        if (replies) replies.push(rowId);
+        else this.backgroundReplies.set(id, [rowId]);
+      }
       super.set(rowId, tagged);
       const at = this.orderedIndex.get(rowId);
       if (this.ordered && at !== undefined) {
@@ -198,9 +202,19 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
   /// Restores the earlier object of each row a rebuild remade unchanged (same kind, version, plain fields; a turn's totals change with earlier folds, not version), so object-keyed state (heights, memoized rows, reused turns) survives, e.g. paging older history. A background turn's line is compared whole: how it ended is in `background`, and a prompt-ended line whose result arrived late has the same version either way.
   keepSame(previous: ReadonlyMap<string, AcpmuxRow>): void {
     const plainSame = (a: AcpmuxRow, b: AcpmuxRow) => {
-      const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof AcpmuxRow>;
-      for (const key of keys) if (typeof a[key] !== "object" && a[key] !== b[key]) return false;
-      return a.background === b.background || JSON.stringify(a.background) === JSON.stringify(b.background);
+      for (const key in a) {
+        if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
+        const k = key as keyof AcpmuxRow;
+        const av = a[k];
+        if (typeof av !== "object" && av !== b[k]) return false;
+      }
+      for (const key in b) {
+        if (!Object.prototype.hasOwnProperty.call(b, key) || Object.prototype.hasOwnProperty.call(a, key)) continue;
+        const k = key as keyof AcpmuxRow;
+        const av = a[k];
+        if (typeof av !== "object" && av !== b[k]) return false;
+      }
+      return sameBackgroundTurn(a.background, b.background);
     };
     let changed = false;
     // Only rows `previous` holds can be kept (a rebuild past a cut passes refolded ones).
@@ -222,6 +236,27 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
 
   /// Frame each message remade under a new id keeps drawing in (``adoptFrames``).
   private readonly frames = new Map<string, string>();
+  /// Reverse index of `frames` (frame -> holder id), keeping `releaseFrame` O(1).
+  private readonly frameHolders = new Map<string, string>();
+
+  private setFrame(holder: string, frame: string): void {
+    const previous = this.frames.get(holder);
+    if (previous !== undefined && this.frameHolders.get(previous) === holder) this.frameHolders.delete(previous);
+    this.frames.set(holder, frame);
+    this.frameHolders.set(frame, holder);
+  }
+
+  private deleteFrame(holder: string): void {
+    const frame = this.frames.get(holder);
+    if (frame === undefined) return;
+    this.frames.delete(holder);
+    if (this.frameHolders.get(frame) === holder) this.frameHolders.delete(frame);
+  }
+
+  private clearFrames(): void {
+    this.frames.clear();
+    this.frameHolders.clear();
+  }
   /// Running turn's rows from the open read, by id, with how many items were read: each row written carries it as `readAtOpen` (client's `noteReadWork`). Client's, so a refold keeps it.
   readAtOpen: ReadonlyMap<string, number> | undefined;
 
@@ -237,30 +272,37 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
   /// showing and then hiding, and then showing and then hiding your responses, or my responses").
   /// Each gone message gives its frame to the new message of its kind whose words it holds or that holds its words, nearest in length (an older page brings many new replies; only one is the cut one); later updates keep the frame (``set``). Gone and new messages are few; a page naming no shown message again leaves none gone and returns at once.
   adoptFrames(previous: ReadonlyMap<string, AcpmuxRow>): void {
-    const isMessage = (row: AcpmuxRow) => row.kind === "user" || row.kind === "assistant";
-    const gone = [...previous.values()].filter((row) => isMessage(row) && !this.has(row.id));
+    const gone: AcpmuxRow[] = [];
+    for (const row of previous.values()) {
+      if ((row.kind === "user" || row.kind === "assistant") && !this.has(row.id)) gone.push(row);
+    }
     // Written outside any event: the row keeps its place and last write.
     const current = this.current;
     this.current = undefined;
     // A frame whose own row came back is that row's again: two rows never share a frame.
-    for (const [id, frame] of this.frames) {
-      if (this.has(id) && !this.has(frame)) continue;
-      this.frames.delete(id);
-      const row = this.get(id);
-      if (row?.frame === frame) this.set(id, { ...row, frame: undefined });
+    if (this.frames.size > 0) {
+      for (const [id, frame] of this.frames) {
+        if (this.has(id) && !this.has(frame)) continue;
+        this.deleteFrame(id);
+        const row = this.get(id);
+        if (row?.frame === frame) this.set(id, { ...row, frame: undefined });
+      }
     }
     if (gone.length === 0) {
       this.current = current;
       return;
     }
-    const fresh = [...this.values()].filter(
-      (row) => isMessage(row) && row.frame === undefined && !previous.has(row.id),
-    );
+    const fresh: AcpmuxRow[] = [];
+    const texts: string[] = [];
     // Frames in use now. `previous` includes rows shown before a reset, which may name a frame a row since took; a frame in use is never reassigned.
     const inUse = new Set<string>();
-    for (const row of this.values()) inUse.add(rowFrameKey(row));
-    // Each fresh text trimmed once; pairs ``sameTrimmed`` refuses by length are skipped unread.
-    const texts = fresh.map((row) => row.text?.trim() ?? "");
+    for (const row of this.values()) {
+      inUse.add(rowFrameKey(row));
+      if ((row.kind === "user" || row.kind === "assistant") && row.frame === undefined && !previous.has(row.id)) {
+        fresh.push(row);
+        texts.push(row.text?.trim() ?? "");
+      }
+    }
     for (const old of gone) {
       const frame = rowFrameKey(old);
       if (inUse.has(frame)) continue;
@@ -287,7 +329,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       }
       if (!best) continue;
       inUse.add(frame);
-      this.frames.set(best.id, frame);
+      this.setFrame(best.id, frame);
       this.set(best.id, best);
     }
     this.current = current;
@@ -295,19 +337,19 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
 
   /// Rows drawing in `frame` give it up and draw in their own (``adoptFrames``'s rule: two rows never share a frame).
   private releaseFrame(frame: string): void {
-    for (const [holder, held] of this.frames) {
-      if (held !== frame) continue;
-      this.frames.delete(holder);
-      const row = this.get(holder);
-      if (row?.frame !== frame) continue;
-      // Written outside any event: the row keeps its place and last write.
-      const current = this.current;
-      this.current = undefined;
-      try {
-        this.set(holder, { ...row, frame: undefined }, false);
-      } finally {
-        this.current = current;
-      }
+    const holder = this.frameHolders.get(frame);
+    if (holder === undefined) return;
+    this.frameHolders.delete(frame);
+    this.frames.delete(holder);
+    const row = this.get(holder);
+    if (row?.frame !== frame) return;
+    // Written outside any event: the row keeps its place and last write.
+    const current = this.current;
+    this.current = undefined;
+    try {
+      this.set(holder, { ...row, frame: undefined }, false);
+    } finally {
+      this.current = current;
     }
   }
 
@@ -660,7 +702,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.local.clear();
     this.sentPlaces.clear();
     this.lastWrite.clear();
-    this.frames.clear();
+    this.clearFrames();
     this.latest = 0;
     this.backgroundSpans.clear();
     this.backgroundClaims.clear();
@@ -919,7 +961,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       this.dropping = { from: Infinity };
       try {
         for (const id of gone) {
-          this.frames.delete(id);
+          this.deleteFrame(id);
           this.delete(id);
         }
       } finally {
@@ -1234,4 +1276,32 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     }
     return seq;
   }
+}
+
+function sameBackgroundTurn(a: AcpmuxBackgroundTurn | undefined, b: AcpmuxBackgroundTurn | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.id !== b.id ||
+    a.trigger !== b.trigger ||
+    a.running !== b.running ||
+    a.quiet !== b.quiet ||
+    a.reason !== b.reason ||
+    a.hasRows !== b.hasRows ||
+    a.attached !== b.attached ||
+    a.ownTurn !== b.ownTurn
+  ) {
+    return false;
+  }
+  const ca = a.cause;
+  const cb = b.cause;
+  if (ca === cb) return true;
+  if (!ca || !cb) return false;
+  return (
+    ca.kind === cb.kind &&
+    ca.status === cb.status &&
+    ca.weight === cb.weight &&
+    ca.origin === cb.origin &&
+    ca.summary === cb.summary
+  );
 }
