@@ -68,3 +68,23 @@ fn write_makes_an_owner_only_file_the_brain_parses() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+#[cfg(unix)]
+fn a_legacy_profile_seeds_once_without_overwriting_a_subsequent_choice() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = std::env::temp_dir().join(format!("chief-profile-{}", uuid::Uuid::new_v4()));
+    let path = home.join("optchat/engine.json");
+    Engine::default().seed_if_missing(&home).unwrap();
+    assert!(!path.exists());
+    let profile = engine(Some("codex"), Some("astra"), Some("high"));
+    profile.seed_if_missing(&home).unwrap();
+    let saved = std::fs::read(&path).unwrap();
+    assert_eq!(serde_json::from_slice::<Engine>(&saved).unwrap(), profile);
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    let next = br#"{"harness":"pi","compactor_model":"independent"}"#;
+    std::fs::write(&path, next).unwrap();
+    profile.seed_if_missing(&home).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), next);
+    std::fs::remove_dir_all(home).unwrap();
+}
