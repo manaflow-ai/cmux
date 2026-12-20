@@ -523,7 +523,7 @@ mod net_lookup {
 
     /// The proxy's answer to `CONNECT`, up to the blank line, read byte by byte
     /// so not one byte of the tunnel is taken.
-    async fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {
+    pub(super) async fn read_head(stream: &mut TcpStream) -> std::io::Result<String> {
         let mut head = Vec::with_capacity(256);
         let mut byte = [0u8; 1];
         while !head.ends_with(b"\r\n\r\n") {

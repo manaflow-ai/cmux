@@ -1,9 +1,75 @@
 //! The real pod runtime: a systemd slice per pod, processes in bubblewrap.
 //!
-//! Every command is an argv built here and handed to a [`CommandRunner`], which
+//! Every command is an argv built here and handed to a `CommandRunner`, which
 //! runs it on the pod's host. On a pool VM the runner is local; from the
 //! platform it is the host's machine link (`acpmux machine exec`), so this file
 //! holds the whole host-side contract and its tests pin the exact commands.
+
+/// The host's system dirs a pod sees, read-only. Not `/` itself: `bwrap` without setuid runs in a
+/// user namespace that maps no root, so a root-owned `/` or `/home` reads as owned by
+/// another user (the overflow uid) there, and a pod's own `acpmux` refuses such an ancestor of
+/// its state dir. Every dir `bwrap` makes on its own root (`/`, the root's parents) is the pod
+/// user's instead. Users' homes stay out: a pod sees only its own root.
+pub const SYSTEM_DIRS: &[&str] = &[
+    "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/var", "/srv",
+    "/run", "/mnt", "/media", "/sys", "/nix", "/snap",
+];
+
+/// `bwrap` around one program, the pod's whole view of its host: the [`SYSTEM_DIRS`], the
+/// host's `binds` and the program read-only, its own pid and IPC namespaces, a private `/tmp`,
+/// and its own root.
+pub fn bwrap_argv(
+    pods_dir: &str,
+    root: &str,
+    cwd: &str,
+    binds: &[String],
+    program: &str,
+    args: &[String],
+) -> Vec<String> {
+    let mut out = argv(&["bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc"]);
+    for dir in SYSTEM_DIRS {
+        out.extend(argv(&["--ro-bind-try", dir, dir]));
+    }
+    // What the host names for every pod, at its own path: a harness installed under a home
+    // (a native `claude` in `~/.local`), which the system dirs leave out.
+    for path in binds {
+        out.extend(argv(&["--ro-bind-try", path, path]));
+    }
+    // An init under a home (a lane's own build of `acpmux`) is visible at its own path.
+    if program.starts_with('/') {
+        out.extend(argv(&["--ro-bind-try", program, program]));
+    }
+    out.extend(argv(&[
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        // Hide every other pod: an empty tmpfs over the pods dir, then
+        // this pod's root alone on top of it.
+        "--tmpfs",
+        pods_dir,
+        // Same path inside and out, so files and exec agree; `bwrap`
+        // makes its parents, owned by the pod user.
+        "--bind",
+        root,
+        root,
+        "--setenv",
+        "CMUX_POD_ROOT",
+        root,
+        "--chdir",
+        cwd,
+        "--",
+        program,
+    ]));
+    out.extend(args.iter().cloned());
+    out
+}
+
+pub(crate) fn argv(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|s| (*s).to_owned()).collect()
+}
 
 #[cfg(feature = "provider")]
 mod runtime_impl {
@@ -178,83 +244,6 @@ mod runtime_impl {
             Ok(out)
         }
     }
-}
-
-#[cfg(feature = "provider")]
-pub use runtime_impl::{CommandRunner, LocalRunner, SystemdPodRuntime};
-
-/// The host's system dirs a pod sees, read-only. Not `/` itself: `bwrap` without setuid runs in a
-/// user namespace that maps no root, so a root-owned `/` or `/home` reads as owned by
-/// another user (the overflow uid) there, and a pod's own `acpmux` refuses such an ancestor of
-/// its state dir. Every dir `bwrap` makes on its own root (`/`, the root's parents) is the pod
-/// user's instead. Users' homes stay out: a pod sees only its own root.
-pub const SYSTEM_DIRS: &[&str] = &[
-    "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/var", "/srv",
-    "/run", "/mnt", "/media", "/sys", "/nix", "/snap",
-];
-
-/// `bwrap` around one program, the pod's whole view of its host: the [`SYSTEM_DIRS`], the
-/// host's `binds` and the program read-only, its own pid and IPC namespaces, a private `/tmp`,
-/// and its own root.
-pub fn bwrap_argv(
-    pods_dir: &str,
-    root: &str,
-    cwd: &str,
-    binds: &[String],
-    program: &str,
-    args: &[String],
-) -> Vec<String> {
-    let mut out = argv(&["bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc"]);
-    for dir in SYSTEM_DIRS {
-        out.extend(argv(&["--ro-bind-try", dir, dir]));
-    }
-    // What the host names for every pod, at its own path: a harness installed under a home
-    // (a native `claude` in `~/.local`), which the system dirs leave out.
-    for path in binds {
-        out.extend(argv(&["--ro-bind-try", path, path]));
-    }
-    // An init under a home (a lane's own build of `acpmux`) is visible at its own path.
-    if program.starts_with('/') {
-        out.extend(argv(&["--ro-bind-try", program, program]));
-    }
-    out.extend(argv(&[
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--tmpfs",
-        "/tmp",
-        // Hide every other pod: an empty tmpfs over the pods dir, then
-        // this pod's root alone on top of it.
-        "--tmpfs",
-        pods_dir,
-        // Same path inside and out, so files and exec agree; `bwrap`
-        // makes its parents, owned by the pod user.
-        "--bind",
-        root,
-        root,
-        "--setenv",
-        "CMUX_POD_ROOT",
-        root,
-        "--chdir",
-        cwd,
-        "--",
-        program,
-    ]));
-    out.extend(args.iter().cloned());
-    out
-}
-
-pub(crate) fn argv(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|s| (*s).to_owned()).collect()
-}
-
-#[cfg(feature = "provider")]
-mod pod_runtime_trait {
-    use super::{CommandRunner, SystemdPodRuntime};
-    use crate::{PodPath, PodRuntime, PodSpec};
-    use async_trait::async_trait;
-    use cmux_tui_machine_protocol::{ExecOutput, ExecRequest};
 
     #[async_trait]
     impl<X: CommandRunner> PodRuntime for SystemdPodRuntime<X> {
@@ -304,3 +293,6 @@ mod pod_runtime_trait {
         }
     }
 }
+
+#[cfg(feature = "provider")]
+pub use runtime_impl::{CommandRunner, LocalRunner, SystemdPodRuntime};
