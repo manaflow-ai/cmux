@@ -172,10 +172,10 @@ import Testing
         strip.updateHover(at: NSPoint(x: 590, y: 15), moved: true)
         #expect(strip.newTabMenuButton.alphaValue == 0, "leaving + and ⌄ hides ⌄ again")
 
-        // Crowded inner pane: falls back inline inside + so ⌄ never clips or overlaps trailing toolbar.
+        // Crowded inner pane: uses trailing room right of + without crossing strip bounds or shifting +.
         strip.frame = NSRect(x: 0, y: 200 - TabStripView.preferredHeight, width: 320, height: TabStripView.preferredHeight)
         strip.layoutSubtreeIfNeeded()
-        #expect(strip.newTabMenuButton.inline, "crowded inner pane falls back to inline chevron inside +")
+        #expect(strip.newTabMenuButton.inline, "crowded inner pane uses compact chooser placement")
         #expect(strip.newTabMenuButton.frame.maxX <= strip.bounds.width + 0.5)
 
         // Rightmost pane: preserves draggable titlebarTrailingRoom AND still hides chevron with zero chevron gap until hover.
@@ -187,5 +187,89 @@ import Testing
         #expect(!strip.newTabMenuButton.inline, "rightmost pane always has drag room beside + for the split chevron")
         #expect(strip.newTabMenuButton.frame.minX == strip.newTabButton.frame.maxX)
         #expect(strip.newTabMenuButton.alphaValue == 0, "rightmost chevron stays hidden until + is hovered")
+    }
+
+    /// Crowded inner pane: hovering + reveals ⌄ in the trailing room right of + with 0.0 pt shift of the + glyph,
+    /// clean positive separation between + and ⌄, seamless split fill with zero double-paint, and flicker-free glide.
+    @Test func crowdedInnerPaneHoverRevealsChevronWithoutShiftingPlus() {
+        _ = NSApplication.shared
+        let tabs = (1...6).map { TabItem(id: TabID("t\($0)"), title: "Long Tab Title \($0)") }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
+                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        defer { window.closeAfterTest() }
+
+        let strip = TabStripView(model: TabStripModel(tabs: tabs, selectedID: TabID("t1")))
+        strip.showsNewTabMenuButton = true
+        strip.touchesWindowTrailingEdge = false
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        strip.frame = NSRect(x: 0, y: 200 - TabStripView.preferredHeight, width: 320, height: TabStripView.preferredHeight)
+        container.addSubview(strip)
+        window.contentView = container
+        strip.layoutSubtreeIfNeeded()
+
+        let scale = window.backingScaleFactor
+        let plusFrame = strip.newTabButton.frame
+        let chooserFrame = strip.newTabMenuButton.frame
+        #expect(strip.newTabMenuButton.inline, "crowded inner pane enters compact hover chooser placement")
+        #expect(chooserFrame.maxX <= strip.bounds.width + 0.5, "⌄ never crosses into PaneToolbarView")
+        #expect(chooserFrame.maxX > plusFrame.maxX, "⌄ uses the available trailing endGap space right of +")
+
+        // Rest geometry of +.
+        let restGeom = PlusButtonLook.geometry(in: strip.newTabButton.bounds, segment: strip.newTabButton.look.segment,
+                                               hoverStyle: strip.newTabButton.hoverStyle, showsChevron: strip.newTabButton.showsChevron,
+                                               roundsAsTabBarControl: strip.newTabButton.look.roundsAsTabBarControl,
+                                               trailingFillInset: strip.newTabButton.trailingFillInset, scale: scale)
+        let restGlyphX = plusFrame.minX + restGeom.glyphCenter.x - strip.newTabButton.glyphLean
+        #expect(strip.newTabButton.glyphLean == 0, "+ has zero lean at rest")
+
+        // Hovering + reveals ⌄ with 0.0 pt shift of +.
+        let plusCenter = strip.newTabButton.convert(NSPoint(x: strip.newTabButton.bounds.midX, y: strip.newTabButton.bounds.midY), to: strip)
+        strip.updateHover(at: plusCenter, moved: true)
+        strip.layoutSubtreeIfNeeded()
+        #expect(strip.newTabMenuButton.alphaValue == 1, "hovering + reveals ⌄")
+        #expect(strip.newTabButton.isHovered)
+        #expect(!strip.newTabMenuButton.stripHovered)
+        #expect(strip.newTabButton.glyphLean == 0, "hovering + on crowded inner pane must not shift + left")
+
+        let hoverGeom = PlusButtonLook.geometry(in: strip.newTabButton.bounds, segment: strip.newTabButton.look.segment,
+                                                hoverStyle: strip.newTabButton.hoverStyle, showsChevron: strip.newTabButton.showsChevron,
+                                                roundsAsTabBarControl: strip.newTabButton.look.roundsAsTabBarControl,
+                                                trailingFillInset: strip.newTabButton.trailingFillInset, scale: scale)
+        let hoverGlyphX = plusFrame.minX + hoverGeom.glyphCenter.x - strip.newTabButton.glyphLean
+        #expect(abs(hoverGlyphX - restGlyphX) == 0, "+ glyph center X shifts 0.0 pt on hover")
+
+        // Positive glyph separation between + right edge and ⌄ left edge.
+        let plusGlyphRight = hoverGlyphX + Metrics.addGlyphExtent / 2
+        let chooserGlyphLeft = chooserFrame.midX - PlusButtonLook.chevronHalfWidth
+        #expect(chooserGlyphLeft - plusGlyphRight >= 2, "clean separation between + (\(plusGlyphRight)) and ⌄ (\(chooserGlyphLeft))")
+
+        // Seamless split fill with zero double-paint overlap in `.split` mode.
+        if strip.trailingButtons == .split {
+            #expect(strip.newTabButton.splitSegment)
+            #expect(!strip.newTabMenuButton.fillLayer.isHidden, "compact .split chooser paints its trailing half fill")
+            let plusFillMaxX = plusFrame.minX + strip.newTabButton.look.fillLayer.frame.maxX
+            #expect(abs(plusFillMaxX - chooserFrame.minX) <= 0.5, "+ fill maxX (\(plusFillMaxX)) meets ⌄ minX (\(chooserFrame.minX)) seamlessly")
+        }
+
+        // Gliding from + onto ⌄ (including the overlapping strip) and back keeps ⌄ revealed with zero flicker.
+        let chooserCenter = strip.newTabMenuButton.convert(NSPoint(x: strip.newTabMenuButton.bounds.midX, y: strip.newTabMenuButton.bounds.midY), to: strip)
+        strip.updateHover(at: chooserCenter, moved: true)
+        #expect(strip.newTabMenuButton.alphaValue == 1, "gliding onto ⌄ keeps ⌄ revealed")
+        #expect(strip.newTabMenuButton.stripHovered)
+        #expect(!strip.newTabButton.isHovered, "hover moves exclusively to ⌄ on overlap")
+
+        strip.updateHover(at: plusCenter, moved: true)
+        #expect(strip.newTabMenuButton.alphaValue == 1, "gliding back onto + keeps ⌄ revealed")
+        #expect(strip.newTabButton.isHovered)
+        #expect(!strip.newTabMenuButton.stripHovered)
+
+        // Leaving both hides ⌄ again and keeps + at 0.0 pt shift.
+        strip.updateHover(at: NSPoint(x: 4, y: 15), moved: true)
+        #expect(strip.newTabMenuButton.alphaValue == 0, "leaving + and ⌄ hides ⌄ again")
+        #expect(strip.newTabButton.glyphLean == 0)
     }
 }
