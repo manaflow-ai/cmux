@@ -205,14 +205,18 @@ import Testing
         #expect(HomeAgentSender(row, me: G.me) == nil)
         row.threadRoot = root // the implicit, display-only root of a reply
         #expect(HomeAgentSender(row, me: G.me) == nil)
+        var oldDiskRow = row
+        oldDiskRow.hasExplicitThreadRoot = nil
+        #expect(HomeAgentSender(oldDiskRow, me: G.me)?.label == "CLI")
+        #expect(HomeAgentSender(oldDiskRow, me: G.me)?.unlabelled(oldDiskRow).parts == row.parts)
         let cached = row
         row.hasExplicitThreadRoot = true
         let summary = G.summary([G.me, G.chief])
         #expect(HomeDiff.plan(old: [cached], new: [row], oldSummary: summary, newSummary: summary,
                               aliases: [:], me: G.me).rebuild)
-        #expect(HomeAgentSender(row, me: G.me)?.label == "acpmux")
+        #expect(HomeAgentSender(row, me: G.me)?.label == "CLI")
         row.parts = [.text("[from " + String(repeating: "q", count: 64) + "] on task")]
-        #expect(HomeAgentSender(row, me: G.me)?.label == "acpmux")
+        #expect(HomeAgentSender(row, me: G.me)?.label == "CLI")
         for bad in ["[from ] hi", "[from A\nB] hi", "[from Basil]no space", "[from [Fake] hi", "I wrote [from Basil] on task"] {
             row.parts = [.text(bad)]
             #expect(HomeAgentSender(row, me: G.me) == nil)

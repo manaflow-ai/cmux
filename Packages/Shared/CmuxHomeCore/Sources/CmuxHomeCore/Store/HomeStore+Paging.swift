@@ -100,7 +100,8 @@ extension HomeStore {
                 return
             }
             let epoch = pager.epoch(id)
-            let page = try? await source.snapshot(of: id, tail: Self.tailSize)
+            let limit = mirror.windows[id]?.refreshLimit(normal: Self.tailSize) ?? Self.tailSize
+            let page = try? await source.snapshot(of: id, tail: limit)
             guard !stopped else { return }
             guard pager.isShown(id) else {
                 // Closed while the read ran. The source reads off the main

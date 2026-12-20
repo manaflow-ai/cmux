@@ -22,6 +22,20 @@ public struct TranscriptWindow: Hashable, Sendable {
     public var firstSeq: Seq? { messages.first?.seq }
     public var lastSeq: Seq? { messages.last?.seq }
 
+    /// Older caches folded a reply target into the display root. Keep
+    /// cached history available offline, then refill up to one cached
+    /// window when a legacy CLI reply lacks its original thread evidence.
+    func refreshLimit(normal: Int) -> Int {
+        let cached = messages.suffix(HomeCache.windowLimit)
+        guard cached.count > normal else { return normal }
+        for row in cached.dropLast(normal) where row.hasExplicitThreadRoot == nil && row.replyTo != nil && row.threadRoot != nil {
+            let key = row.clientMessageID.rawValue
+            if key.utf8.count == 36, key.hasPrefix("cli-"),
+               key.dropFirst(4).allSatisfy({ $0.isASCII && $0.isHexDigit }) { return HomeCache.windowLimit }
+        }
+        return normal
+    }
+
     /// Applies a committed or updated message. Returns false when the message
     /// is newer than lastSeq + 1 (a gap: refetch the tail).
     mutating func apply(_ message: Message) -> Bool {

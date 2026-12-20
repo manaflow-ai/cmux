@@ -37,6 +37,10 @@ struct HomeAgentSender: Hashable {
         if item.key.rawValue.hasPrefix(Self.mark) {
             guard let label = Self.label(of: item) ?? Self.routingName(item.key.rawValue) else { return nil }
             self.init(label: label)
+        } else if Self.isLegacyThread(item) {
+            // Older CLI thread sends could equally be a labelled bot or
+            // the person quoting one. Only their transport is known.
+            self.init(label: "CLI")
         } else if Self.isLegacyInbox(item) {
             self.init(label: "acpmux")
         } else {
@@ -78,15 +82,7 @@ struct HomeAgentSender: Hashable {
     /// Match cmux-conversation's legacy_inbox without changing the id,
     /// body, mention offsets or history. A typed header is insufficient.
     private static func isLegacyInbox(_ item: TranscriptItem) -> Bool {
-        let key = item.key.rawValue
-        guard key.hasPrefix("cli-"), key.utf8.count == 36,
-              key.dropFirst(4).allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return false }
-        let original = legacyText(item)
-        // Old --as NAME --thread replies kept the label but lost their sender key.
-        // Never identify a particular agent from that text alone.
-        if item.hasExplicitThreadRoot, item.threadRoot != nil, item.replyTo != nil,
-           let body = original ?? firstText(item), isThreadLabel(body) { return true }
-        guard let original else { return false }
+        guard legacyKey(item), let original = legacyText(item) else { return false }
         let text = strippingAttribution(original)
         guard let breakAt = text.firstIndex(of: "\n") else { return false }
         let first = text.prefix(upTo: breakAt)
@@ -212,6 +208,18 @@ struct HomeAgentSender: Hashable {
         return false
     }
 
+    private static func legacyKey(_ item: TranscriptItem) -> Bool {
+        let key = item.key.rawValue
+        return key.hasPrefix("cli-") && key.utf8.count == 36 &&
+            key.dropFirst(4).allSatisfy { $0.isASCII && $0.isHexDigit }
+    }
+
+    static func isLegacyThread(_ item: TranscriptItem) -> Bool {
+        guard item.hasExplicitThreadRoot != false, item.threadRoot != nil, item.replyTo != nil,
+              legacyKey(item), let body = legacyText(item) ?? firstText(item) else { return false }
+        return isThreadLabel(body)
+    }
+
     private static func isThreadLabel(_ text: String) -> Bool {
         guard text.hasPrefix("[from "), let split = text.range(of: "] ") else { return false }
         let label = text.prefix(upTo: split.lowerBound).dropFirst(6)
@@ -290,6 +298,7 @@ struct HomeAgentSender: Hashable {
     /// `item` with the label taken off its first text part. A part with mentions keeps its text
     /// (their offsets index the text as written).
     func unlabelled(_ item: TranscriptItem) -> TranscriptItem {
+        guard item.key.rawValue.hasPrefix(Self.mark) else { return item }
         let prefix = "[from \(label)] "
         var item = item
         var done = false

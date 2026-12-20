@@ -86,30 +86,40 @@ public struct HomeMirror: Hashable, Sendable {
     public mutating func seed(_ snapshot: HomeCacheSnapshot) {
         guard conversations.isEmpty, windows.isEmpty else { return }
         me = snapshot.me
-        // An old disk cache normalized replies before preserving explicit
-        // thread evidence. Keep the contiguous suffix after the newest
-        // ambiguous CLI report so ordinary paging can fetch it again.
-        func needsWireReply(_ row: Message) -> Bool {
-            guard row.hasExplicitThreadRoot == nil, row.replyTo != nil, row.threadRoot != nil,
-                  row.author == snapshot.me?.id else { return false }
-            let key = row.clientMessageID.rawValue
-            guard key.utf8.count == 36, key.hasPrefix("cli-"),
-                  key.dropFirst(4).allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return false }
-            return row.parts.contains { part in
-                if case let .text(text, _) = part {
-                    return text.hasPrefix("[from ") || text.hasPrefix("The user sent a long message (")
+        for summary in snapshot.conversations {
+            let stream = HomeStream.conversation(summary.id)
+            next[summary.id] = mergedSummary(summary, fromInbox: true)
+            if windows[summary.id] != nil {
+                // A loaded window moves only with its own events and pages.
+                if summary.rev > revision(of: stream) {
+                    stale.insert(stream)
+                    refetch.append(stream)
                 }
-                return false
+            } else {
+                revisions[stream] = max(revisions[stream] ?? 0, summary.rev)
             }
         }
-        for var summary in snapshot.conversations {
-            if let last = summary.lastMessage, needsWireReply(last) { summary.lastMessage = nil }
-            conversations[summary.id] = summary
-        }
+        // Assigned only when they differ: each assignment moves `cacheChanges`, and an inbox
+        // refetch that brings the same inbox is no new information for the client cache.
+        if conversations != next { conversations = next }
+        if windows.keys.contains(where: { next[$0] == nil }) { windows = windows.filter { next[$0.key] != nil } }
+        keptOrder.removeAll { next[$0] == nil }
+        if kept.keys.contains(where: { next[$0] == nil }) { kept = kept.filter { next[$0.key] != nil } }
+        revisions[.inbox] = snapshot.rev
+        stale.remove(.inbox)
+        return refetch
+    }
+
+    /// Seeds an empty mirror from the client's cache before the owner
+    /// answers. The inbox and every seeded window are stale with no
+    /// revision: nothing settles against them, the first connection fetches
+    /// them, and the owner's answer replaces them.
+    public mutating func seed(_ snapshot: HomeCacheSnapshot) {
+        guard conversations.isEmpty, windows.isEmpty else { return }
+        me = snapshot.me
+        for summary in snapshot.conversations { conversations[summary.id] = summary }
         for (id, messages) in snapshot.windows where conversations[id] != nil && !messages.isEmpty {
-            let tail = messages.lastIndex(where: needsWireReply).map { Array(messages.dropFirst($0 + 1)) } ?? messages
-            if tail.isEmpty { continue }
-            windows[id] = TranscriptWindow(messages: tail)
+            windows[id] = TranscriptWindow(messages: messages)
             stale.insert(.conversation(id))
         }
         stale.insert(.inbox)

@@ -34,9 +34,38 @@ import Testing
             var mirror = HomeMirror()
             mirror.seed(snapshot)
             let restored = try #require(mirror.windows[conv])
-            #expect(restored.messages.first?.seq == (evidence == nil ? 76 : 1))
+            #expect(restored.messages.first?.seq == 1)
+            #expect(restored.refreshLimit(normal: 60) == (evidence == nil ? 200 : 60))
             #expect(restored.messages.last?.seq == 200)
         }
+    }
+
+    @MainActor @Test func aDraftSavePreservesAllOfflineRowsWhileThreadEvidenceIsMissing() async throws {
+        let cache = HomeClientViewCacheTests.cache()
+        let view = HomeClientViewCache(cache: cache, writeDelay: .zero, clock: ContinuousClock())
+        var snapshot = HomeCacheSnapshot()
+        snapshot.me = me
+        var last = message(200, key: "cli-1234567890abcdef1234567890abcdef")
+        last.parts = [.text("[from Basil]no space")]
+        last.replyTo = PartRef(message: MessageID("m2"))
+        last.threadRoot = MessageID("m1")
+        var head = summary(lastSeq: 200)
+        head.lastMessage = last
+        snapshot.conversations = [head]
+        snapshot.windows = [conv: (1...199).map { message(Seq($0), key: "row-\($0)") } + [last]]
+        var mirror = HomeMirror()
+        mirror.seed(snapshot)
+        var owner = HomeCacheState()
+        owner.me = mirror.me
+        owner.conversations = mirror.conversations
+        owner.windows = mirror.windows.mapValues(\.messages)
+        view.ownerState = { owner }
+        view.setDraft("keep this", for: conv)
+        await view.flush()
+        let reloaded = try #require(cache.load())
+        #expect(reloaded.drafts[conv] == "keep this")
+        #expect(reloaded.windows[conv]?.count == 200)
+        #expect(reloaded.conversations.first?.lastMessage == last)
     }
 
     @Test func echoSettlesASendAndKeepsItsID() {
