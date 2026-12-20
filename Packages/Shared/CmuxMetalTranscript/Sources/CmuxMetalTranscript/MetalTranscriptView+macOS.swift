@@ -84,7 +84,8 @@ public final class MetalTranscriptNSView: NSView {
         } else {
             idleTicks += 1
             // Nothing changed for a few frames: stop waking up (an idle transcript costs no CPU).
-            if idleTicks > 4 { link.isPaused = true }
+            // A tick handler (the bench) still needs every frame, drawn or not.
+            if idleTicks > 4, onTick == nil { link.isPaused = true }
         }
     }
 
