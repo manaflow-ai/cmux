@@ -717,22 +717,28 @@ fn queued_with_limit(limit: Option<Duration>) -> Harness {
 
 #[test]
 fn a_queued_reuse_cannot_steer_another_agents_prompt() {
-    steer_queued_reuse(false);
+    steer_queued_reuse(false, false);
 }
 
 #[test]
 fn a_queued_reuse_rechecks_a_late_start_without_a_notification() {
-    steer_queued_reuse(true);
+    steer_queued_reuse(true, false);
 }
 
-fn steer_queued_reuse(late: bool) {
+#[test]
+fn a_late_correction_before_a_silent_start_reaches_our_prompt() {
+    steer_queued_reuse(true, true);
+}
+
+fn steer_queued_reuse(late: bool, before_start: bool) {
     let mut h = queued_reuse();
     if late {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
             tick(&mut h);
         }
-    } else {
+    }
+    if !late || before_start {
         h.say("user_local", "correction for two");
     }
     let deadline = std::time::Instant::now() + Duration::from_millis(250);
@@ -745,7 +751,7 @@ fn steer_queued_reuse(late: bool) {
         serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
         serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}})]);
     let deadline = std::time::Instant::now() + Duration::from_secs(4);
-    if late {
+    if late && !before_start {
         h.say("user_local", "correction for two");
     }
     while h.agents.inner.lock().unwrap().steers.is_empty() && std::time::Instant::now() < deadline {
@@ -876,6 +882,13 @@ fn a_queued_reuse_does_not_charge_other_permission_denials_to_the_owner() {
 
 #[test]
 fn a_racing_report_posted_before_admission_is_not_reposted_after_restart() {
+    restart_after_report(false);
+}
+#[test]
+fn a_late_stop_does_not_rewind_a_report_after_restart() {
+    restart_after_report(true);
+}
+fn restart_after_report(stop: bool) {
     let mut h = race_harness(true, None);
     h.agents.append_events(
         "s1",
@@ -899,6 +912,11 @@ fn a_racing_report_posted_before_admission_is_not_reposted_after_restart() {
     }
     assert!(posted_gap);
     reported(&mut h, "Earlier report.");
+    if stop {
+        h.agents.inner.lock().unwrap().already_dequeued = true;
+        let (reply, _) = std::sync::mpsc::channel();
+        h.brain.step(Input::Stop { reply });
+    }
     h = restart_at(h, true);
     h.settle_posts();
     assert_eq!(posted(&h, "Earlier report."), 1);
@@ -967,4 +985,101 @@ fn a_queued_reuse_stop_recovers_when_dequeue_won_after_a_keyless_update() {
     h.agents.hold(false);
     h = restart_at(h, true);
     assert_eq!(h.agents.inner.lock().unwrap().cancels, ["s1"]);
+}
+
+fn check_report_address(h: &mut Harness, expected: &str, other: &str) {
+    let line = |target: &str| {
+        h.log()
+            .iter()
+            .enumerate()
+            .find(|(i, (_, s))| s == target && h.chat.logged_key(*i as u64).is_some())
+            .unwrap()
+            .0 as u64
+    };
+    let dest = line(expected);
+    let wrong = line(other);
+    observed_bracket(h, "s1", "started", "Finished correctly.");
+    let caller = spawner(h).for_turn_session("s1").unwrap();
+    let (denied, sent) = run(h, move || {
+        let deliver = |line, text: &str| {
+            caller.send(SendCall {
+                text: Some(text.into()),
+                reply_to: Some(line),
+                ..Default::default()
+            })
+        };
+        (
+            deliver(wrong, "Wrong recipient."),
+            deliver(dest, "Finished correctly."),
+        )
+    });
+    observed_bracket(h, "s1", "ended", "NO_REPLY");
+    assert!(
+        denied.is_err() && sent.is_ok(),
+        "wrong={denied:?} right={sent:?}"
+    );
+    reported(h, "Finished correctly.");
+    assert_eq!(posted(h, "Wrong recipient."), 0);
+}
+#[test]
+fn a_late_receipt_lost_at_restart_still_routes_the_new_background_task() {
+    let mut h = queued_reuse();
+    let key = h.agents.inner.lock().unwrap().prompt_ids[1].clone();
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"older"}}),
+        serde_json::json!({"dir":"mux","kind":"turn_started","msg":{"promptId":key,"turnId":"new"}}),
+        process_from("background","running"),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"new","stopReason":"end_turn"}})
+    ]);
+    h.agents.hold(false);
+    h = restart_at(h, true);
+    check_report_address(&mut h, "two", "one");
+}
+#[test]
+fn a_late_queued_deadline_leaves_an_earlier_task_with_the_original_question() {
+    let mut h = queued_with_limit(Some(Duration::from_millis(750)));
+    h.agents.inner.lock().unwrap().conditional_busy = true;
+    h.agents
+        .append_events("s1", vec![process_from("background", "running")]);
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while std::time::Instant::now() < deadline
+        && h.agents.inner.lock().unwrap().removed_queued.is_empty()
+    {
+        tick(&mut h);
+    }
+    h.agents.hold(false);
+    h.settle();
+    assert!(!h.agents.inner.lock().unwrap().removed_queued.is_empty());
+    check_report_address(&mut h, "one", "two");
+}
+
+#[test]
+fn a_message_after_the_models_own_stop_gets_its_own_reply() {
+    let mut h = harness(endless_first_turn());
+    running(&mut h, "one");
+    h.agents.inner.lock().unwrap().steering = true;
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.send(SendCall {
+            text: Some("Started.".into()),
+            ..Default::default()
+        })
+    })
+    .expect("send");
+    let sp = spawner(&h);
+    run(&mut h, move || sp.stop_turn()).expect("stop answers");
+    // The owner can submit while the adapter is winding down and
+    // acknowledges steers, even though the tool said it was done.
+    h.say("user_local", "two");
+    let deadline = std::time::Instant::now() + Duration::from_millis(350);
+    while std::time::Instant::now() < deadline {
+        tick(&mut h);
+    }
+    let steers = h.agents.inner.lock().unwrap().steers.clone();
+    release_after_cancel(&mut h);
+    h.settle_posts();
+    assert!(steers.is_empty(), "steered into a stopped turn: {steers:?}");
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions.len(), 2);
+    assert_eq!(posted(&h, "answer 1"), 1);
+    assert_eq!(posted(&h, "Started."), 1);
 }

@@ -210,11 +210,19 @@ impl Brain {
         let Some(turn) = self.state.turn.as_ref() else {
             return false;
         };
+        // A harness can still acknowledge a steer after Chief has
+        // called stop or sleep. Cancellation is already in flight, so
+        // give the new message its own turn.
+        if self.tool_stopped || self.denial_stopped.is_some() {
+            return false;
+        }
         // The reused session can be finishing another agent's turn.
         if turn.session_id.is_some() && self.state.kept_session == turn.session_id {
             // A correction can be the first wake after a missed start,
             // even if the other task ran beyond the short startup checks.
-            self.interrupt.wake_reader();
+            if !self.queue.is_empty() {
+                self.interrupt.await_correction();
+            }
             return false;
         }
         // A pending update lets this turn finish. Leave new input unread

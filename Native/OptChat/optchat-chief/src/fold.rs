@@ -143,7 +143,9 @@ pub(crate) enum QueuedStop {
 pub struct TurnFold {
     /// Latest opening in a paged legacy handoff lookup.
     pub(crate) origin_prompt: (usize, Option<String>),
-    /// Last matching start or pending queue record during a recovered Stop.
+    /// Matching journal start, even if the prompt has since completed.
+    pub(crate) admitted_at: Option<u64>,
+    /// Current queue state while recovering an unacknowledged prompt.
     pub(crate) queued_stop: Option<QueuedStop>,
     last_seq: u64,
     pi: Option<pi::Retry>,

@@ -71,6 +71,8 @@ pub struct Interrupt {
     tool_running: AtomicBool,
     /// The running acpmux turn's signals, woken on a request.
     wake: Mutex<Option<Sender<TurnSignal>>>,
+    /// A person is waiting to correct a prompt that has not started yet.
+    correction_waiting: AtomicBool,
     /// A new connection does not replay permission notifications. The
     /// original worker already has a cursor and the open calls.
     review_asks: Mutex<Option<(ReviewAsks, bool)>>,
@@ -118,6 +120,11 @@ impl Interrupt {
         if reconnect {
             self.wake_reader();
         }
+    }
+
+    pub(crate) fn await_correction(&self) {
+        self.correction_waiting.store(true, Ordering::SeqCst);
+        self.wake_reader();
     }
 
     pub(crate) fn wake_reader(&self) {
@@ -287,7 +294,7 @@ mod receipt;
 mod reuse;
 pub use history::adopt_orphan;
 pub(crate) use history::{
-    Adoption, adopt_with_reports, busy_tool, finish_orphan, observe_profile, withdraw_pending,
+    Adoption, adopt_with_reports, busy_tool, finish_orphan, observe_profile, pending_admission,
 };
 use history::{Pending, append_folded};
 use receipt::{acpmux_forced_end, carried};
@@ -1269,7 +1276,8 @@ pub fn run_with_drafts(
     let mut stream_due: Option<Instant> = None;
     // Most starts are pushed immediately. A lost notification must
     // not leave a tool or correction waiting for an entire response.
-    // Check only while awaiting admission, at most three extra reads.
+    // Limit routine probes. If a correction is pending, keep checking
+    // until the prompt starts, including across a lost notification.
     let mut admission_checks = [
         Duration::from_millis(300),
         Duration::from_secs(1),
@@ -1518,7 +1526,18 @@ pub fn run_with_drafts(
             .map(|(at, _)| at)
             .filter(|_| missing_page.get().is_none());
         let admission_due = if awaiting.borrow().is_some() && missing_page.get().is_none() {
-            admission_checks.peek().map(|delay| last_fetch + *delay)
+            admission_checks
+                .peek()
+                .copied()
+                .into_iter()
+                .chain(
+                    interrupt
+                        .correction_waiting
+                        .load(Ordering::SeqCst)
+                        .then_some(Duration::from_millis(750)),
+                )
+                .min()
+                .map(|delay| last_fetch + delay)
         } else {
             None
         };
@@ -2096,7 +2115,11 @@ pub fn run_with_drafts(
     let drain_only = !interrupt.ends_session()
         && moved.is_none()
         && (moved_work || (ordinary_report && !(reusable && start.keep)));
-    let kept = ((reusable && start.keep) || drain_only).then(|| Kept {
+    // A process update in the gap belongs to the earlier caller.
+    // Keep its original report reader, even if that update looks
+    // like moved work from an admitted prompt.
+    let owns_prompt = awaiting.borrow().is_none();
+    let kept = (owns_prompt && ((reusable && start.keep) || drain_only)).then(|| Kept {
         session: session.clone(),
         after: fold.background_after().unwrap_or(fold.seq()),
         cost_total: cost.map(micros),
@@ -2105,7 +2128,7 @@ pub fn run_with_drafts(
             .last()
             .map(|r| r.usage.input + r.usage.cache_read + r.usage.cache_write + r.usage.output),
     });
-    if orphan.is_none() && kept.is_none() && awaiting.borrow().is_some() {
+    if orphan.is_none() && !owns_prompt {
         // The foreground never acquired this session. Preserve the
         // previous reader even when the queued prompt was refused.
         abandon_unstarted();

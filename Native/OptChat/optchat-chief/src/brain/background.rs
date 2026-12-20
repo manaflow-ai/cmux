@@ -40,6 +40,10 @@ const STOP_READ_EVERY: Duration = Duration::from_millis(50);
 #[serde(default)]
 pub struct Reports {
     pub(super) report_route: crate::state::ReportRecipient,
+    /// A recovered foreground may have started after an earlier
+    /// bracket in the journal. Those replies retain the old recipient.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) earlier_recipient: Option<(u64, Vec<String>)>,
     pub(super) after: u64,
     /// An unanswered permission may precede a published report. On a
     /// restart reread just its receipts, without posting the report twice.
@@ -377,7 +381,13 @@ impl Brain {
         }
         let line = call.reply_to.ok_or_else(denied)?;
         let (conversation, route) = if let Some(r) = self.state.moved_reports.get(session) {
-            (r.conversation.clone(), r.report_route.clone())
+            let mut route = r.report_route.clone();
+            if let Some((at, answers)) = &r.earlier_recipient
+                && start < *at
+            {
+                route.answers.clone_from(answers);
+            }
+            (r.conversation.clone(), route)
         } else if let Some(k) = self.kept.as_ref().filter(|k| k.kept.session == session) {
             (k.conversation.clone(), k.report_route.clone())
         } else {
@@ -786,6 +796,12 @@ impl Brain {
             if let Some(r) = &mut current {
                 r.result(start, notified);
                 r.after = after;
+                if r.earlier_recipient
+                    .as_ref()
+                    .is_some_and(|(at, _)| after >= *at)
+                {
+                    r.earlier_recipient = None;
+                }
                 r.asks_after = fold.asks_after();
                 stopped |= r.report_route.posted.is_some_and(|(start, _)| start == seq);
                 stopped |= r.stopped.remove(&seq);

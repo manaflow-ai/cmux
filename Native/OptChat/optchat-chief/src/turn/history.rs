@@ -244,21 +244,29 @@ pub(crate) enum Adoption {
 /// restart. A successful withdrawal leaves that prompt and the old
 /// report reader alone. On a dequeue race only an explicit, still
 /// current start permits a session-wide Stop.
-pub(crate) fn withdraw_pending(
+pub(crate) fn pending_admission(
     agents: &dyn AgentPort,
     session: &str,
     prompt: &str,
     after: u64,
-) -> Result<Option<Adoption>, String> {
+    delivered: Option<u64>,
+    stop: bool,
+) -> Result<(Option<Adoption>, Option<u64>), String> {
     let retired = || {
         Some(Adoption::Done(Some(Follow {
-            after,
+            // Admission scans start before the preceding report may
+            // have committed. Never replay its delivered outbox.
+            after: delivered.unwrap_or(after),
             ordinary: true,
         })))
     };
-    let removed = agents.remove_queued(session, prompt);
+    let removed = if stop {
+        agents.remove_queued(session, prompt)
+    } else {
+        Ok(false)
+    };
     if matches!(removed, Ok(true)) {
-        return Ok(retired());
+        return Ok((retired(), None));
     }
     use crate::fold::QueuedStop;
     let mut events = TurnFold::after(after);
@@ -278,7 +286,10 @@ pub(crate) fn withdraw_pending(
                     .and_then(serde_json::Value::as_str)
                     == Some(prompt);
                 match event.kind.as_str() {
-                    "turn_started" if ours => fold.queued_stop = Some(QueuedStop::Running),
+                    "turn_started" if ours => {
+                        fold.admitted_at = Some(event.seq);
+                        fold.queued_stop = Some(QueuedStop::Running);
+                    }
                     "turn_started" | "turn_end" | "turn_error"
                         if fold.queued_stop == Some(QueuedStop::Running) =>
                     {
@@ -301,14 +312,21 @@ pub(crate) fn withdraw_pending(
     );
     match read {
         Err(e) if e.contains("no session matches") || e.contains("unknown session") => {
-            Ok(Some(Adoption::Done(None)))
+            Ok((Some(Adoption::Done(None)), None))
         }
         Err(e) => Err(e),
-        Ok(()) if events.queued_stop == Some(QueuedStop::Running) => Ok(None),
+        // A crash can lose the brain's second receipt even after the
+        // prompt finished. Its journal is authoritative. Only a still
+        // running prompt may receive a recovered Stop.
+        Ok(()) if !stop && events.admitted_at.is_some() => Ok((None, events.admitted_at)),
+        Ok(()) if events.queued_stop == Some(QueuedStop::Running) => Ok((None, events.admitted_at)),
+        Ok(()) if !stop && events.queued_stop == Some(QueuedStop::Waiting) => {
+            Ok((Some(Adoption::Running), None))
+        }
         Ok(()) if events.queued_stop == Some(QueuedStop::Waiting) => Err(removed
             .err()
             .unwrap_or_else(|| "the queued prompt is changing hands".into())),
-        Ok(()) => Ok(retired()),
+        Ok(()) => Ok((retired(), None)),
     }
 }
 

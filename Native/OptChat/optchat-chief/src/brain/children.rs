@@ -688,18 +688,26 @@ impl Brain {
             } else {
                 Ok(())
             };
-            let withdrawal = if !unverified
-                && orphan.owner_stopped
+            let admission = if !unverified
                 && let Some((prompt, after)) = self.state.pending_reuse.get(&orphan.session)
             {
-                crate::turn::withdraw_pending(&*self.agents, &orphan.session, prompt, *after)
+                crate::turn::pending_admission(
+                    &*self.agents,
+                    &orphan.session,
+                    prompt,
+                    *after,
+                    existing,
+                    orphan.owner_stopped,
+                )
             } else {
-                Ok(None)
+                Ok((None, None))
             };
-            let adoption = match (stop, withdrawal) {
+            let admitted_at = admission.as_ref().ok().and_then(|(_, at)| *at);
+            let adoption = match (stop, admission) {
                 (Err(e), _) if !e.contains("no session matches") => Err((e, None)),
+                (_, Err(e)) if !orphan.owner_stopped => Err((e, None)),
                 (_, Err(e)) => Ok(crate::turn::Adoption::Stopping(e)),
-                (_, Ok(Some(result))) => Ok(result),
+                (_, Ok((Some(result), _))) => Ok(result),
                 _ => crate::turn::adopt_with_reports(
                     &*self.agents,
                     &self.chat,
@@ -779,10 +787,18 @@ impl Brain {
                             .moved_reports
                             .entry(orphan.session.clone())
                             .or_insert_with(|| super::MovedReports::new(after, conversation));
-                        // An admitted session can still owe its original
-                        // caller a report. A queued successor has no rights
-                        // over that earlier reader.
-                        if !queued
+                        // The first receipt persists the old reader, the
+                        // second normally transfers ownership. Reconstruct
+                        // that boundary when the process died between them.
+                        if let Some(start) = admitted_at {
+                            let old = std::mem::take(&mut reports.report_route.answers);
+                            if reports.after < start {
+                                reports.earlier_recipient = Some((start, old));
+                            }
+                            if let Some(reply) = reply {
+                                reports.report_route.answers = reply.answers;
+                            }
+                        } else if !queued
                             && reports.report_route.answers.is_empty()
                             && let Some(reply) = reply
                         {
