@@ -1,0 +1,453 @@
+{
+  "version": 1,
+  "build": "5063129028001",
+  "notes": "notes/5063129028001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87305,
+      "title": "CLI: Show how to find agent transcripts in chat read and wait help",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87305/hv-25c7c414399c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87291,
+      "title": "perf(ci): speed up 8 repo-owned Python CI guard test suites (Wave 28)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87290,
+      "title": "fix(swift): break up #expect arithmetic in RemoteLayerPaneFencesTests",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87213,
+      "title": "fix(acpmux): report pinned account home as active in route/list",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87287,
+      "title": "perf(webviews): speed up 35-page CSS bundling, selective PostCSS focus-ring gating, and Agent Activity hot paths (wave 32)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87283,
+      "title": "perf(webviews): optimize streaming PR parsing, subagent progress diffing, gallery manifest, and Swift glass scan (wave 31)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87283/hv-13df771fd462-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87282,
+      "title": "build(cmux-tui-platform,cmux-tui-hooks,cmux-agent-customize,cmux-browser-host,optchat-chief): trim default builds via granular platform, hooks, and managed-read features",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87243,
+      "title": "iOS: the menus T116 left out hold still while agents work",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87238,
+      "title": "build(cmux-server,cmux-host,cmux-apps): gate heavy daemon/server/png stacks for lean callers",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87238/hv-d25a25974dfb-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87288,
+      "title": "perf(ci): speed up 8 repo-owned Python CI guard test suites (Wave 27)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87280,
+      "title": "perf(ci): speed up 8 repo-owned Python CI guard tests and scripts (Wave 26)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87281,
+      "title": "feat(ui-proof): wire warm-web-daemon execution and add agent-pane web suites",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87244,
+      "title": "perf(webviews): wave 28 - O(N) SettingsStore overlay, linear Shiki packer, and parallel heavy test suites",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87275,
+      "title": "feat(ui-proof): execute Host-World suites directly in hot-verify looks and package clips honestly",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87246,
+      "title": "perf(swift): decouple 5 CmuxNext targets from Remote, DaemonService, Cloud, and Tabs (-102 pairs / -1.05M LOC)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87212,
+      "title": "perf(swift): decouple 6 CmuxNext targets from DaemonService, Palette, and Settings (-111 pairs / -1.97M LOC)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87187,
+      "title": "perf(webviews): pool shared WebKit browsers and memoize warm Vite pages/gallery frames",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87256,
+      "title": "Chief: let owner corrections pass queued agent reports",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87271,
+      "title": "build(cmux-git-cache,cmux-pane-protocol,chatmux-relay,cmux-hub-host): gate heavy server/network/crypto stacks for lean callers",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87245,
+      "title": "Check cached Claude instructions against the acpmux server and tool allowlist",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87196,
+      "title": "Home: show Chief inbox reports as incoming and keep them out of Retry",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87247,
+      "title": "perf(scripts): speed up 7 CI/pre-push guard scripts (Wave 21)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87272,
+      "title": "perf(scripts): speed up 9 CI guard scripts including concurrency & license checks (Wave 25)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87240,
+      "title": "perf(scripts): speed up rust-workspaces, connection-notices, motion-tokens, webview-factory, and HTTP test teardowns (Wave 20)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87269,
+      "title": "perf(scripts): speed up 9 CI guard scripts (Wave 24)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87239,
+      "title": "perf(webviews): speed up 5 PR-gating CSS/JSX/oxc checks (rawTransfer, O(N) CSS/JSX scans, single-pass walk; 2.19x faster, -3.4s)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87266,
+      "title": "build(cmux-weft,cmux-session-cloud,cmux-stack-auth,cmux-vault-egress): gate heavy network/proxy/crypto stacks for lean callers",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87230,
+      "title": "build(cmux-config,cmux-tui-platform): add granular features for lean callers",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87265,
+      "title": "perf(webviews): speed up galleryHost CSS walk, cold TIA graph, and glass opacity checker (wave 30)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87267,
+      "title": "fix(ci): complete sparse checkouts for webviews-typecheck and web-tests",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87260,
+      "title": "Isolate the restarted Chief connection when checking Stop delivery",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87259,
+      "title": "perf(scripts): speed up 9 CI guard scripts (Wave 23)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87258,
+      "title": "fix(ci): include cross-dir TS imports in web-typecheck sparse checkout",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87252,
+      "title": "perf(scripts): speed up 7 CI/pre-push guard scripts and rust_test_modules (Wave 22)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87209,
+      "title": "ci: migrate shell-integration and session-move-tests PR checks to step table",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87235,
+      "title": "fix(ci): include /scripts/web_lint_prepush.py in webviews-typecheck sparse checkout",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87173,
+      "title": "fix(acpmux,webviews): unescape truncated JSON-quoted Antigravity tool args and subagent replies",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87173/pr-87173-truncated-json-unescape.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87229,
+      "title": "perf(tests): speed up 25 CI-wired test suites (-155.9s, 3.15x faster)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87236,
+      "title": "perf(webviews): migrate remaining 8 TS-AST checks & manifest gallery to oxc-parser + bounded workers (2.60x faster, -9.4s)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87231,
+      "title": "feat(onboarding): keep the tour in a movable window",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87228,
+      "title": "perf(webviews): migrate 5 PR-gating AST checks to oxc-parser + bounded workers (4.18x faster, -15.3s)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87226,
+      "title": "fix(acpmux,webviews): clear streaming hold on usage_update and drop stale sent place on queued steers",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87226/pr-87226-agy-steer-and-queued-order.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87189,
+      "title": "Keep agent inbox reports out of the Chief owner channel",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87221,
+      "title": "perf(tests): use CSafeLoader and cache immutable repo scans in 24 CI-wired test suites (7.73x faster, -129s)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87225,
+      "title": "fix(ci): guard empty arms array expansion under bash 3.2 in render-cards.sh",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87198,
+      "title": "build(cmux-agent-customize,cmux-tui-hooks): gate full editors behind full feature for acpmux",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87219,
+      "title": "ci: annotate 13 proven tree-only steps with reads_diff = false",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86822,
+      "title": "ci: migrate intro-walk-check and pool-build-path feat-cmux-next PR checks into ci/steps.d",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86795,
+      "title": "fix(acpmux): preserve follow-up steer intent during start and hide no-op Send now on non-Claude steers",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86795/pr-86795-steer-no-noop-send-now.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87199,
+      "title": "perf(tests): use CSafeLoader in high-volume workflow test suites",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87149,
+      "title": "fix(webviews): prevent scroll teleport when re-opening collapsed Working/Worked for",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87149/pr-87149-worked-fold-reopen-no-teleport.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87176,
+      "title": "fix(github-refs): keep bare #1/#2 plain text without a relevant GitHub target",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87176/pr-87176-bare-number-plain-text.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87063,
+      "title": "cmux-next-ios: Pinned mirrors the Mac's Pinned section (root pins only, Mac order)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87063/hv-0fdea7b80d4d-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87164,
+      "title": "fix(acpmux,webviews): queue follow-ups and annotations behind streaming replies instead of splitting text",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87164/pr-87164-queue-behind-streaming.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86817,
+      "title": "ci: migrate cmux-cas-replay and required-checks-drift feat-cmux-next PR checks into ci/steps.d",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86797,
+      "title": "ci: gate base-branch cache saves and drop per-run cache keys",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87121,
+      "title": "iOS: the phone gets the Mac app's access, with no click on the Mac",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86729,
+      "title": "Fix Classic migration progress and verification",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87166,
+      "title": "ci: migrate ios-source-scanners-linux PR check to step table",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87163,
+      "title": "ci: seed release DerivedData from freshest sibling channel slot",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86879,
+      "title": "ci: provision bun lazily in web-tests-affected only when web tests are selected",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87191,
+      "title": "perf(tests): use CSafeLoader in 14 workflow-scanning test suites (3.32x faster, -161s)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87180,
+      "title": "acpmux: stop AGY subagent_progress bloat, deduplicate on page reads, cache historical pages",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87170,
+      "title": "fix(acpmux,webviews): prevent lateSteersLast from jamming steers across replies on restart",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87201,
+      "title": "prepush-gate: feed checks through files, and refetch a base a killed checker left",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87193,
+      "title": "ios sim script: wire=RTT_MS:BYTES_PER_SECOND sets the link the chat-speed live tests read over",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87174,
+      "title": "iOS composers: no scroll indicator in any composer's text field",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86708,
+      "title": "ci: reuse React compiler output across retries of the same base",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87181,
+      "title": "perf(tests): use CSafeLoader in 20 workflow-scanning test suites (9.18x faster)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87175,
+      "title": "backend: remove per-block ResumableSha256 allocations and speed up 32 MiB attachment test payloads",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87162,
+      "title": "webviews, cmux-tui/frontends/web: remove duplicate tsgolint pass from check scripts",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87172,
+      "title": "perf(ci): cache read-only workflow/table loads and eliminate redundant test subprocesses",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
