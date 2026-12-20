@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50581591068",
+  "recorded_at": "2026-12-20T04:43:58Z",
+  "reason": "cmux-tui 7283c2c0001c changes the image's cmux-tui (pinned 95145d645888)",
+  "dry_run": false,
+  "cmux_tui": "7283c2c0001c195af6c99fb560836f702ed58e4d",
+  "fixes": [
+    {
+      "sha": "7283c2c0001c195af6c99fb560836f702ed58e4d",
+      "mergedAt": "2026-12-19T19:46:39-08:00",
+      "subject": "acpmux: stop AGY subagent_progress bloat, deduplicate on page reads, cache historical pages (#87180)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T04:43:58Z",
+    "snapshot_id": "sh-1b21367dad2d4124a1b675bc394472c0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50581591068): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0683342a9cc9692363f3ec028baa353c65def755",
+    "image": "cloud-native-auto-7283c2c0-50581591068-1",
+    "revision": "ci-50581591068-1",
+    "at": "2026-12-20T04:43:58Z"
+  },
+  "rolled_back": false
+}
