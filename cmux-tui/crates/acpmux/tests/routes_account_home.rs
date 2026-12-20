@@ -420,10 +420,7 @@ async fn a_chat_on_a_second_claude_account_keeps_that_account() {
 
     // Single-step baton handoff via live fork moves `chat` onto `claude-alt` in one step.
     let handed_off = local
-        .ok(
-            "acp.session.fork",
-            json!({"sessionId": chat, "live": true, "routeId": "claude-alt"}),
-        )
+        .ok("acp.session.fork", json!({"sessionId": chat, "live": true, "routeId": "claude-alt"}))
         .await;
     let handed_id = handed_off["sessionId"].as_str().unwrap().to_owned();
     // First turn carries the rehydrated parent transcript; next turn verifies the live account env.

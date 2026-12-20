@@ -443,7 +443,10 @@ impl Hub {
                         .map_err(|e| super::route_error(&e))?;
                     if found.file.disabled {
                         return Err(super::route_error(&crate::routes::RouteError::BadParams(
-                            format!("{} is turned off: turn it on before switching to it", found.id),
+                            format!(
+                                "{} is turned off: turn it on before switching to it",
+                                found.id
+                            ),
                         )));
                     }
                     found
@@ -451,10 +454,12 @@ impl Hub {
                         .map_err(|e| super::route_error(&e))?;
                     let state2 = state.clone();
                     let fam2 = target_family.clone();
-                    tokio::task::spawn_blocking(move || crate::routes::env_for(&found, &fam2, &state2))
-                        .await
-                        .map_err(|e| RpcError::internal(e.to_string()))?
-                        .map_err(|e| super::route_error(&e))?;
+                    tokio::task::spawn_blocking(move || {
+                        crate::routes::env_for(&found, &fam2, &state2)
+                    })
+                    .await
+                    .map_err(|e| RpcError::internal(e.to_string()))?
+                    .map_err(|e| super::route_error(&e))?;
                 }
                 Some((state, effective_id))
             } else {

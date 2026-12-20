@@ -305,7 +305,10 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
         mux.extend(cancel_token(params));
         // A pick of another harness's model, sent (`hub/fork.rs` `Retarget`).
         for key in LIVE_ONLY {
-            if let Some(value) = params.get(key).filter(|v| v.is_string() || (key == "switchAccount" && v.is_boolean())) {
+            if let Some(value) = params
+                .get(key)
+                .filter(|v| v.is_string() || (key == "switchAccount" && v.is_boolean()))
+            {
                 mux.insert(key.into(), value.clone());
             }
         }

@@ -197,9 +197,8 @@ fn list_response(
             // A started chat pinned to a non-shared account home stays on that account even if
             // the family default moved later; reflect its actual account instead of a stale default.
             if info.has_home {
-                let bound_route_obj = active
-                    .as_ref()
-                    .and_then(|(id, _)| routes::find(dir, id).ok());
+                let bound_route_obj =
+                    active.as_ref().and_then(|(id, _)| routes::find(dir, id).ok());
                 let bound_conflicts = bound_route_obj.as_ref().is_some_and(|route| {
                     crate::route_account::switch_allowed(info.chat_store.as_deref(), route).is_err()
                 });
