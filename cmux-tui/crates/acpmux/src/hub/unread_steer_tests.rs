@@ -409,3 +409,47 @@ async fn a_late_refusal_keeps_acceptance_order_even_before_an_order_record() {
         hub.shutdown_all().await;
     }
 }
+
+#[tokio::test]
+async fn a_late_refusal_keeps_explicit_moves_ahead_of_an_earlier_recovery() {
+    for restart in [false, true] {
+        let (hub, session) = hub_with_a_steer();
+        hub.append(
+            &session,
+            "mux",
+            "queued",
+            json!({"promptId":"q","turnId":"t-q","text":"ordinary","control":"local"}),
+        );
+        hub.append(&session,"mux","queued",json!({"promptId":"a","turnId":"t-a","text":"first","control":"local","restored":"unstarted","recoveredSteerSeq":11}));
+        hub.append(&session, "mux", "queue_order", json!({"order":["q","a"]}));
+        if !restart {
+            hub.restore_queue(&session);
+            let ids: Vec<_> = session.queue().iter().map(|q| q.prompt_id.clone()).collect();
+            assert_eq!(ids, ["q", "a"]);
+        }
+        hub.append(&session,"mux","queued",json!({"promptId":"b","turnId":"t-b","text":"second","control":"local","restored":"unstarted","recoveredSteerSeq":12}));
+        if restart {
+            hub.restore_queue(&session)
+        } else {
+            hub.restore_queue_only(&session, Some("b"))
+        }
+        let ids: Vec<_> = session.queue().iter().map(|q| q.prompt_id.clone()).collect();
+        assert_eq!(ids, ["q", "a", "b"], "restart={restart}");
+        hub.shutdown_all().await;
+    }
+}
+
+#[tokio::test]
+async fn stopping_a_subsequent_turn_during_rebuild_keeps_the_earlier_correction() {
+    let (hub, session) = hub_with_a_steer();
+    hub.append(&session, "mux", "turn_result", json!({"turnId":"t-1","stopReason":"end_turn"}));
+    hub.append(&session, "mux", "turn_started", json!({"turnId":"t-2","promptId":"other"}));
+    hub.requeue_unread_steer(&session, "p-1", Some(0), |e, id| {
+        let copy = hub.queued_copy_of(&session, e, id).unwrap();
+        session.record_cancel(Some("t-2"));
+        hub.append(&session, "mux", "stopping", json!({"turnId":"t-2"}));
+        Some(copy)
+    });
+    assert_eq!(queued(&hub, &session), 1);
+    hub.shutdown_all().await;
+}

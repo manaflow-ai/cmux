@@ -354,9 +354,9 @@ pub struct Session {
     /// How many times the chat was stopped (`kill`). A start reads it when its request came
     /// (`Hub::child_for_since`); a stop since then ends that start and keeps the chat closed.
     pub(super) stops: AtomicU64,
-    /// How many times its turn was stopped (`cancel.rs`): a prompt whose model-sized copies were
-    /// made meanwhile is not written (`turns.rs`).
+    /// The Stop count fences prompt writes. Scopes protect unrelated turns' delayed steers.
     pub(super) cancels: AtomicU64,
+    pub(super) cancel_scopes: super::cancel::CancelScopes,
     /// Woken by a Stop of its turn and a stop of the chat: a prompt whose agent start waits to be
     /// tried again (`start_retry.rs`) ends that wait at once.
     pub(super) start_retry_wake: Notify,

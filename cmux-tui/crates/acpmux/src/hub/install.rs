@@ -402,6 +402,7 @@ impl Hub {
             closing: AtomicBool::new(false),
             stops: AtomicU64::new(0),
             cancels: AtomicU64::new(0),
+            cancel_scopes: Default::default(),
             claim_runs: StdMutex::new(Default::default()),
             prefetch: StdMutex::new(None),
             start_retry_wake: Notify::new(),

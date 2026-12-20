@@ -168,7 +168,7 @@ impl Hub {
         let declared = steer.msg.get("fromAgent").and_then(Value::as_str);
         let agent = steer.msg.get("sendNow") != Some(&Value::Bool(true))
             && super::digest::agent_sender(provenance.as_ref(), declared).is_some();
-        stopped |= epoch != session.cancels.load(SeqCst);
+        stopped |= session.cancelled_since(epoch, steer.msg.get("turnId").and_then(Value::as_str));
         if withdrawn || !runs_next(&steer.msg) || (stopped && !agent) {
             self.append(
                 session,
@@ -226,7 +226,14 @@ impl Hub {
                     return;
                 }
             }
-            if withdrawn || (!agent && (stopped || epoch != session.cancels.load(SeqCst))) {
+            if withdrawn
+                || (!agent
+                    && (stopped
+                        || session.cancelled_since(
+                            epoch,
+                            steer.msg.get("turnId").and_then(Value::as_str),
+                        )))
+            {
                 self.append_at_locked(
                     session,
                     "mux",

@@ -163,6 +163,37 @@ pub(super) fn forced_answer(restarted: bool) -> Value {
     json!({"stopReason": "cancelled", "_meta": {"acpmux": mux}})
 }
 
+/// An unread-steer receipt can arrive after an unrelated turn has
+/// started. Remember which turn each recent Stop fenced, including
+/// the gap before the corresponding journal record is written.
+#[derive(Default)]
+pub(super) struct CancelScopes(std::sync::Mutex<std::collections::VecDeque<(u64, Option<String>)>>);
+
+impl Session {
+    pub(super) fn record_cancel(&self, turn: Option<&str>) {
+        let mut scope =
+            self.cancel_scopes.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let epoch = self.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        if scope.len() >= 64 {
+            scope.pop_front();
+        }
+        scope.push_back((epoch, turn.map(str::to_owned)));
+    }
+
+    pub(super) fn cancelled_since(&self, epoch: u64, turn: Option<&str>) -> bool {
+        let scope = self.cancel_scopes.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut last = epoch;
+        for (n, target) in scope.iter().filter(|(n, _)| *n > epoch) {
+            if *n != last + 1 || target.is_none() || turn.is_none() || target.as_deref() == turn {
+                return true;
+            }
+            last = *n;
+        }
+        // Unknown or expired scope must never bring back stopped work.
+        last != self.cancels.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 /// Whether a Stop is ending turn `turn_id` (it reads `stopping`, or acpmux ended it already):
 /// another agent's message does not go into it (`steer_end.rs` `steer_turn`, `inbox.rs`).
 pub(super) fn is_stopping(session: &Session, turn_id: &str) -> bool {
@@ -694,7 +725,7 @@ impl Hub {
                 return Ok(());
             }
             // First: a prompt about to be written sees it (`turns.rs`).
-            session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            session.record_cancel(turn.as_ref().map(|t| t.turn_id.as_str()));
             // Asked for: the newest stop is this one, not one acpmux made (`cut_cause.rs`).
             super::cut_cause::clear(session);
             // A start that waits to be tried again ends its wait (`start_retry.rs`).

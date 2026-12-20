@@ -20,13 +20,20 @@ use serde_json::Value;
 const MAX_QUOTE_CHARS: usize = 4_000;
 
 /// The record kinds the scan reads; every other line is passed without parsing.
-const KINDS: [&[u8]; 5] =
-    [b"user_message", b"turn_started", b"steer_read", b"steer_withdrawn", b"steer_returned"];
+const KINDS: [&[u8]; 6] = [
+    b"user_message",
+    b"turn_started",
+    b"steer_read",
+    b"steer_withdrawn",
+    b"steer_returned",
+    b"prompt_stop_requested",
+];
 
 impl Hub {
     /// The texts of the steers into `turn_id` its agent never read, oldest first.
     pub(super) fn unread_steers(&self, session_id: &str, turn_id: &str) -> Vec<String> {
         let mut settled = std::collections::HashSet::<String>::new();
+        let mut stopped = std::collections::HashSet::new();
         let mut unread: Vec<String> = Vec::new();
         let _ = self.store.scan_back(
             session_id,
@@ -38,13 +45,21 @@ impl Hub {
                 let prompt_id = field("promptId").map(str::to_owned);
                 match e.kind.as_str() {
                     "turn_started" => return field("turnId") != Some(turn_id),
+                    "prompt_stop_requested" if e.dir == "mux" => {
+                        if let Some(id) = prompt_id {
+                            stopped.insert(super::split_attempt(&id).0.to_owned());
+                        }
+                    }
                     "steer_read" | "steer_withdrawn" | "steer_returned" => {
                         settled.extend(prompt_id);
                     }
                     "user_message"
                         if e.msg.get("steer").and_then(Value::as_bool) == Some(true)
                             && field("turnId") == Some(turn_id)
-                            && prompt_id.as_deref().is_some_and(|id| !settled.contains(id)) =>
+                            && prompt_id.as_deref().is_some_and(|id| {
+                                !settled.contains(id)
+                                    && !stopped.contains(super::split_attempt(id).0)
+                            }) =>
                     {
                         let images =
                             e.msg.get("images").and_then(Value::as_array).map_or(0, Vec::len);

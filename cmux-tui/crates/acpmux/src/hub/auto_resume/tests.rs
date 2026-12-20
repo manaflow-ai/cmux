@@ -980,3 +980,6 @@ fn shutdown_does_not_turn_a_settled_yield_into_an_explicit_stop() {
         hub.events(&session.id, 0, 100).unwrap().iter().any(|r| r.kind == "turn_stop_requested")
     );
 }
+
+#[path = "retry_stop_tests.rs"]
+mod retry_stop_tests;

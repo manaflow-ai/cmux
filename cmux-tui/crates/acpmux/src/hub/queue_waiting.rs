@@ -118,7 +118,8 @@ impl Order {
         self.place.clear();
         for (i, id) in ids.enumerate() {
             if let Some(id) = id.as_str() {
-                self.place.entry(id.to_owned()).or_insert((i as i64, 0));
+                let seq = self.recoveries.get(id).copied().unwrap_or_default();
+                self.place.entry(id.to_owned()).or_insert((i as i64, seq));
             }
         }
     }
@@ -167,10 +168,15 @@ impl Order {
     /// Recovered steers go before ordinary waiting prompts. Restore
     /// the relative order even across older per-receipt order records.
     pub(super) fn recover_steer(&mut self, id: &str, seq: u64) {
+        // A late refusal joins its closest recovered sibling in its
+        // current slot. Never move an existing row past a manual reorder.
+        let neighbors = self.recoveries.iter().filter_map(|(name, accepted)| {
+            let &(slot, _) = self.place.get(name)?;
+            (name != id).then_some((*accepted, slot))
+        });
+        let slot = recovery_slot(neighbors, seq).map_or(i64::MIN, |(slot, _)| slot);
         self.recoveries.insert(id.to_owned(), seq);
-        for (name, accepted) in &self.recoveries {
-            self.place.insert(name.clone(), (i64::MIN, *accepted));
-        }
+        self.place.insert(id.to_owned(), (slot, seq));
     }
 
     /// The sort key of the prompt `prompt_id`.
@@ -181,6 +187,24 @@ impl Order {
             .copied()
             .unwrap_or((i64::MAX, 0))
     }
+}
+
+/// The nearest earlier correction, or the first later one when this is
+/// the oldest. The bool says whether to follow that slot in a live queue.
+pub(super) fn recovery_slot<T: Copy>(
+    entries: impl Iterator<Item = (u64, T)>,
+    seq: u64,
+) -> Option<(T, bool)> {
+    let mut before = None;
+    let mut after = None;
+    for (accepted, at) in entries {
+        if accepted < seq && before.is_none_or(|(s, _)| accepted > s) {
+            before = Some((accepted, at));
+        } else if accepted > seq && after.is_none_or(|(s, _)| accepted < s) {
+            after = Some((accepted, at));
+        }
+    }
+    before.map(|(_, at)| (at, true)).or_else(|| after.map(|(_, at)| (at, false)))
 }
 
 fn str_field<'a>(e: &'a EventRecord, key: &str) -> Option<&'a str> {

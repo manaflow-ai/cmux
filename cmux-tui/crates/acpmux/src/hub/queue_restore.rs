@@ -488,12 +488,11 @@ impl Hub {
                     session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 now.recovered.retain(|turn, _| queue.iter().any(|q| &q.turn_id == turn));
                 let at = if only.is_some() {
-                    queue
-                        .iter()
-                        .take_while(|q| {
-                            now.recovered.get(&q.turn_id).is_some_and(|prev| *prev < seq)
-                        })
-                        .count()
+                    let neighbors = queue.iter().enumerate().filter_map(|(index, q)| {
+                        now.recovered.get(&q.turn_id).map(|s| (*s, index))
+                    });
+                    queue_waiting::recovery_slot(neighbors, seq)
+                        .map_or(0, |(index, after)| index + usize::from(after))
                 } else {
                     queue.len()
                 };
