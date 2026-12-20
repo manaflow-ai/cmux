@@ -289,7 +289,7 @@ tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "process", 
 tokio-tungstenite.workspace = true
 cmux-process.workspace = true
 cmux-tui-util = { workspace = true, features = ["tokio"] }
-cmux-pool-pod.workspace = true
+cmux-pool-pod = { path = "../cmux-pool-pod", default-features = false }
 # Bounded waits (`hub/forward_wait.rs`): every waiting state declares its bound and recovery.
 cmux-bounded = { workspace = true, features = ["tokio"] }
 cmux-scope.workspace = true

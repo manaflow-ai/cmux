@@ -27,7 +27,7 @@ getrandom.workspace = true
 ghostty-vt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 url.workspace = true
 zeroize.workspace = true
 
