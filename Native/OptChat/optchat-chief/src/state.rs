@@ -440,13 +440,51 @@ pub struct SpawnRecord {
     pub answers: Vec<String>,
 }
 
+/// A completed result still in the queue or awaiting a steer receipt
+/// when the child began another assignment. Removed atomically on log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadResult {
+    pub text: String,
+    pub conversation: Option<String>,
+    pub answers: Vec<String>,
+    pub requires_approval: bool,
+}
+
 impl SubRecord {
     pub(crate) fn report_floor(&self) -> u64 {
-        self.report_floor.unwrap_or(self.floor)
+        self.report_floor
+            .unwrap_or_else(|| self.floor.max(self.next_receipt))
     }
 
     pub(crate) fn replace_report(&mut self, report: Option<String>) {
+        if self.report.is_some() {
+            self.next_receipt = self.report_floor().saturating_add(1);
+        }
         self.report = report;
+        self.report_floor = None;
+    }
+
+    /// The next command can be assigned before the previous answer was
+    /// logged. Retain the complete unconsumed result as one unit. A quiet
+    /// update belongs to continuing work, so its final result replaces it.
+    pub(crate) fn preserve_result(&mut self) {
+        if self.stopped || self.waiting_ms != 0 || self.report.is_none() {
+            return;
+        }
+        let receipt = self.report_floor();
+        let conversation = self.report_run.take().map(|(chat, _)| chat);
+        let previous = UnreadResult {
+            text: self.report.take().expect("checked above"),
+            answers: if conversation.is_some() {
+                self.answers.clone()
+            } else {
+                Vec::new()
+            },
+            conversation,
+            requires_approval: self.policy.as_deref() == Some(crate::approval::ASK),
+        };
+        self.previous_results.insert(receipt, previous);
+        self.next_receipt = receipt.saturating_add(1);
         self.report_floor = None;
     }
 
@@ -484,7 +522,8 @@ impl SpawnRecord {
     /// A standalone run has no new assignment, even when its session
     /// resumed before Chief saw the previous result. A tell binds anew.
     pub(crate) fn assigned(&self, sub: &SubRecord) -> bool {
-        !self.delivered || self.conversation.is_none() || sub.report_run.is_some()
+        sub.report_run.is_some()
+            || (sub.previous_results.is_empty() && (!self.delivered || self.conversation.is_none()))
     }
 
     /// A subagent still works for user message `id`: its own `answers` (a
@@ -496,7 +535,10 @@ impl SpawnRecord {
             } else {
                 s.answers.iter().any(|a| a == id)
             };
-            for_it && self.assigned(s) && s.still_works()
+            (for_it && self.assigned(s) && s.still_works())
+                || s.previous_results
+                    .values()
+                    .any(|result| result.answers.iter().any(|a| a == id))
         })
     }
 }
@@ -608,6 +650,12 @@ pub struct SubRecord {
     /// earlier report is read. Its receipt still names the old cursor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report_floor: Option<u64>,
+    /// The receipt is normally the session cursor. Two results at the
+    /// same cursor (such as a failed launch) still need different IDs.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub next_receipt: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub previous_results: BTreeMap<u64, UnreadResult>,
     /// The waiting report is of a run the user stopped: it starts no turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
@@ -1024,7 +1072,8 @@ pub struct Resume {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpawnRef {
     pub spawn: String,
-    /// (subagent id, its floor once this report is logged).
+    /// (subagent id, receipt identifying this result). Older receipts
+    /// are the event cursor of the turn that produced the result.
     pub subs: Vec<(String, u64)>,
     /// The report came from a subagent spawned under the spawn floor
     /// (another person's turn): the turn that reads it refuses local effects.
@@ -1070,8 +1119,13 @@ impl HostState {
         if let Some(record) = self.spawns.get_mut(&r.spawn) {
             record.delivered = true;
             for (id, floor) in &r.subs {
-                if let Some(sub) = record.subs.iter_mut().find(|s| &s.id == id)
-                    && (sub.status == SubStatus::Done
+                let Some(sub) = record.subs.iter_mut().find(|s| &s.id == id) else {
+                    continue;
+                };
+                if !r.quiet && sub.previous_results.remove(floor).is_some() {
+                    continue;
+                }
+                if (sub.status == SubStatus::Done
                         || (sub.status == SubStatus::Running && sub.reopened && sub.report.is_some()))
                     // An older steer receipt or replay of an interrupted
                     // turn cannot consume the child's newer completion.
@@ -1090,7 +1144,6 @@ impl HostState {
                         sub.report_run = None;
                         sub.stopped = false;
                     }
-                    sub.floor = sub.floor.max(*floor);
                 }
             }
         }
@@ -1109,9 +1162,10 @@ impl HostState {
             .iter()
             .filter(|(_, record)| {
                 record.subs.iter().all(|sub| {
-                    sub.cancelled
-                        || sub.status == SubStatus::Reported
-                        || (sub.status == SubStatus::Done && sub.stopped)
+                    sub.previous_results.is_empty()
+                        && (sub.cancelled
+                            || sub.status == SubStatus::Reported
+                            || (sub.status == SubStatus::Done && sub.stopped))
                 })
             })
             .map(|(id, record)| (id.clone(), record.started_ms))

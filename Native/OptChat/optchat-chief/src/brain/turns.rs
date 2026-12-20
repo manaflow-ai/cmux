@@ -2651,9 +2651,18 @@ impl Brain {
                         // A subagent told during a later turn answers that
                         // turn's messages; the others, the spawn's.
                         let mut spawn_wide = r.subs.is_empty();
-                        for (sub, _) in &r.subs {
+                        for (sub, receipt) in &r.subs {
                             match record.subs.iter().find(|s| &s.id == sub) {
-                                Some(s) if !record.assigned(s) => {}
+                                Some(s) if !r.quiet && s.previous_results.contains_key(receipt) => {
+                                    add_answers(
+                                        &mut answers,
+                                        s.previous_results[receipt].answers.clone(),
+                                    )
+                                }
+                                Some(s)
+                                    if !record.assigned(s)
+                                        || s.report_floor() != *receipt
+                                        || s.stopped != r.quiet => {}
                                 Some(s) if !s.answers.is_empty() => {
                                     add_answers(&mut answers, s.answers.clone())
                                 }

@@ -1226,6 +1226,7 @@ impl Brain {
         let Some(sub) = self.state.sub_mut(id) else {
             return;
         };
+        sub.preserve_result();
         if let Some(floor) = floor
             && sub.policy.is_none()
         {
@@ -1557,7 +1558,7 @@ impl Brain {
         if let Some(sub) = self.state.sub_mut(id) {
             if let Some(floor) = floor {
                 if sub.report.is_some() && floor > sub.floor {
-                    sub.report_floor.get_or_insert(sub.floor);
+                    sub.report_floor = Some(sub.report_floor());
                 }
                 sub.floor = sub.floor.max(floor);
             }
@@ -1657,8 +1658,11 @@ impl Brain {
             );
             return;
         }
+        // Save a final result before clearing the wait that distinguishes
+        // an interim update from a result. A wait belongs to this same job.
         // Every run end starts as no wait; `finish_sub` marks a wait after.
         if let Some(sub) = self.state.sub_mut(id) {
+            sub.preserve_result();
             sub.waiting_ms = 0;
             sub.waiting_checked_ms = 0;
         }
@@ -2449,7 +2453,8 @@ impl Brain {
                 .and_then(|(_, sub)| sub.report_run.as_ref())
                 .and_then(|(chat, _)| self.side_of(Some(chat)));
             let queued = self.queue.iter().position(|q| {
-                matches!(&q.source, Source::Spawn(r) if r.spawn == spawn && r.subs.iter().any(|(s, _)| *s == id))
+                matches!(&q.source, Source::Spawn(r) if r.spawn == spawn
+                    && r.subs.iter().any(|(s, f)| *s == id && (*f == floor || r.quiet)))
             });
             match queued {
                 // A quiet report still queued (it waited, or only acked)
@@ -2576,6 +2581,26 @@ impl Brain {
     /// `spawn_logged` changes the subagent to Reported once the queued turn is
     /// actually recorded, so replaying here is idempotent across restarts.
     pub(super) fn redeliver_saved_reports(&mut self) {
+        let mut earlier = Vec::new();
+        for (spawn, record) in &self.state.spawns {
+            for sub in &record.subs {
+                for (&receipt, result) in &sub.previous_results {
+                    let conversation = self.side_of(result.conversation.as_deref());
+                    let footer = crate::agent_chat::footer(&sub.id);
+                    let text = format!("[{}] {}\n{footer}", sub.id, result.text);
+                    let source = Source::Spawn(SpawnRef {
+                        spawn: spawn.clone(),
+                        subs: vec![(sub.id.clone(), receipt)],
+                        requires_approval: result.requires_approval,
+                        quiet: false,
+                    });
+                    earlier.push((conversation, text, source));
+                }
+            }
+        }
+        for (conversation, text, source) in earlier {
+            self.queue_in(conversation, text, Vec::new(), source);
+        }
         let spawns: Vec<String> = self
             .state
             .spawns
@@ -2585,7 +2610,7 @@ impl Brain {
                     sub.status == SubStatus::Done
                         && !sub.stopped
                         && sub.report.is_some()
-                        && sub.report_run.is_some()
+                        && (sub.report_run.is_some() || sub.next_receipt > 0)
                 })
             })
             .map(|(spawn, _)| spawn.clone())
@@ -2912,6 +2937,7 @@ impl Brain {
             && !told_for.is_empty()
             && let Some(sub) = self.state.sub_mut(id)
         {
+            sub.preserve_result();
             sub.answers = told_for;
             sub.report_run = report_run;
             self.save();

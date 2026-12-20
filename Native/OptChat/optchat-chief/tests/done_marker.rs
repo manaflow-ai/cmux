@@ -631,44 +631,8 @@ fn empty_child_turn_preserves_the_queued_report_receipt() {
 fn standalone_child_activity_cannot_keep_a_consumed_side_assignment_open() {
     use optchat_chief::acpmux::AgentEvent;
     use optchat_chief::brain::Input;
-    use optchat_chief::state::{SpawnRecord, SubRecord, SubStatus};
-    let dir = tempfile::tempdir().unwrap();
-    let side = "conv_side";
-    let id = "side-assignment".to_owned();
-    let answers = vec![id.clone()];
-    let mut saved = HostState {
-        conversation: Some(CONV.to_owned()),
-        open_answers: answers.clone(),
-        relay_waiters: [(id.clone(), side.to_owned())].into(),
-        ..Default::default()
-    };
-    saved.spawns.insert(
-        "batch".into(),
-        SpawnRecord {
-            conversation: Some(side.into()),
-            turn: Some("side-run".to_owned()),
-            answers: answers.clone(),
-            subs: vec![SubRecord {
-                id: "a1".into(),
-                status: SubStatus::Done,
-                session_id: Some("child".into()),
-                answers: answers.clone(),
-                report: Some("result owed to side".into()),
-                report_run: Some((side.into(), "side-run".into())),
-                ..Default::default()
-            }],
-            ..Default::default()
-        },
-    );
-    StateFile::new(&dir.path().join("host.json"))
-        .save(&saved)
-        .unwrap();
-    let owner = std::sync::Arc::new(std::sync::Mutex::new(Owner {
-        summary: Some(summary()),
-        ..Default::default()
-    }));
-    let mut h = Harness::in_dir(dir, no_reply(), owner);
-    h.add_side(side, "user_local");
+    use optchat_chief::state::SubStatus;
+    let (mut h, side, answers) = pending_assignment();
     let session = |status: &str| {
         serde_json::from_value(
             json!({"sessionId":"child","status":status,"name":"a1","harness":"claude"}),
@@ -720,10 +684,7 @@ fn standalone_child_activity_cannot_keep_a_consumed_side_assignment_open() {
     // After restart, a later run with no new assignment has no route
     // back to the previous channel.
     drop(file);
-    let owner = h.owner.clone();
-    let dir = std::mem::replace(&mut h.dir, tempfile::tempdir().unwrap());
-    drop(h);
-    let mut h = Harness::in_dir(dir, no_reply(), owner);
+    let mut h = restart_child_harness(h);
     h.connect();
     let sent = h.owner.lock().unwrap().stores[side].ops.len();
     h.brain.step(Input::SubagentFailed {
@@ -733,4 +694,275 @@ fn standalone_child_activity_cannot_keep_a_consumed_side_assignment_open() {
     h.settle_posts();
     assert_eq!(h.owner.lock().unwrap().stores[side].ops.len(), sent);
     assert_eq!(completions(&h), 1);
+}
+
+fn pending_assignment() -> (Harness, &'static str, Vec<String>) {
+    assignment(false)
+}
+
+fn assignment(running: bool) -> (Harness, &'static str, Vec<String>) {
+    use optchat_chief::state::{SpawnRecord, SubRecord, SubStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let side = "conv_side";
+    let id = "side-assignment".to_owned();
+    let answers = vec![id.clone()];
+    let mut saved = HostState {
+        conversation: Some(CONV.to_owned()),
+        open_answers: answers.clone(),
+        relay_waiters: [(id.clone(), side.to_owned())].into(),
+        ..Default::default()
+    };
+    saved.spawns.insert(
+        "batch".into(),
+        SpawnRecord {
+            conversation: Some(side.into()),
+            turn: Some("side-run".to_owned()),
+            answers: answers.clone(),
+            subs: vec![SubRecord {
+                id: "a1".into(),
+                status: if running {
+                    SubStatus::Running
+                } else {
+                    SubStatus::Done
+                },
+                session_id: Some("child".into()),
+                answers: answers.clone(),
+                report: (!running).then(|| "result owed to side".into()),
+                report_run: Some((side.into(), "side-run".into())),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    StateFile::new(&dir.path().join("host.json"))
+        .save(&saved)
+        .unwrap();
+    let owner = std::sync::Arc::new(std::sync::Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Default::default()
+    }));
+    let script: Script = if running {
+        // A human request expects an actual reply. The relay on the
+        // side is the only recipient eligible for a silent marker.
+        Box::new(|turn, blocks| {
+            let prompt = serde_json::to_string(blocks).unwrap();
+            if prompt.contains("second answer only in Home") {
+                vec![
+                    json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                    update(
+                        "agent_message_chunk",
+                        json!({"content":{"type":"text","text":"Completed the Home followup."}}),
+                    ),
+                    json!({"dir":"mux","kind":"turn_end","msg":{}}),
+                ]
+            } else {
+                no_reply()(turn, blocks)
+            }
+        })
+    } else {
+        no_reply()
+    };
+    let h = Harness::in_dir(dir, script, owner);
+    h.add_side(side, "user_local");
+
+    (h, side, answers)
+}
+
+fn restart_child_harness(mut h: Harness) -> Harness {
+    let owner = h.owner.clone();
+    let dir = std::mem::replace(&mut h.dir, tempfile::tempdir().unwrap());
+    let chat = h.chat.clone();
+    drop(h);
+    // Turn workers can briefly retain the chat after the post reached
+    // the daemon. Wait for their handles before reopening its lock.
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::sync::Arc::strong_count(&chat) > 1 {
+        assert!(
+            std::time::Instant::now() < limit,
+            "old turn still owns chat"
+        );
+        std::thread::yield_now();
+    }
+    drop(chat);
+    Harness::in_dir(dir, no_reply(), owner)
+}
+
+#[test]
+fn a_second_child_result_cannot_overwrite_the_first_before_it_is_logged() {
+    overlapping_assignments(false);
+}
+
+#[test]
+fn a_second_child_result_cannot_overwrite_the_first_across_a_restart() {
+    overlapping_assignments(true);
+}
+
+fn overlapping_assignments(restart: bool) {
+    use optchat_chief::acpmux::AgentEvent;
+    use optchat_chief::brain::Input;
+    let (mut h, side, answers) = pending_assignment();
+    let session = |status: &str| {
+        serde_json::from_value(
+            json!({"sessionId":"child","status":status,"name":"a1","harness":"claude"}),
+        )
+        .unwrap()
+    };
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("running"))));
+    h.agents.append_events(
+        "child",
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"unrelated standalone text"}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+        ],
+    );
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    if restart {
+        h = restart_child_harness(h);
+    }
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("idle")])));
+    h.connect_home();
+    h.settle_posts();
+    let log = h.log();
+    for text in ["result owed to side", "unrelated standalone text"] {
+        assert_eq!(
+            log.iter()
+                .filter(|(_, line)| line.starts_with("[a1] ") && line.contains(text))
+                .count(),
+            1,
+            "{text}: {log:?}"
+        );
+    }
+    let owner = h.owner.lock().unwrap();
+    let target = &owner.stores[side];
+    assert_eq!(target.ops.iter().filter(|(_,op)|{
+        matches!(op,Op::MessageSend{answers:ids,answers_pending,..} if ids==&answers && answers_pending.is_empty())
+    }).count(),1);
+    assert!(
+        !serde_json::to_string(
+            &owner
+                .run_steps
+                .iter()
+                .filter(|(chat, _, _)| chat == side)
+                .collect::<Vec<_>>()
+        )
+        .unwrap()
+        .contains("unrelated standalone text")
+    );
+    assert!(h.brain.state().open_answers.is_empty() && h.brain.state().relay_waiters.is_empty());
+}
+
+#[test]
+fn a_tell_during_an_unread_side_result_binds_only_the_next_reply_to_home() {
+    use optchat_chief::acpmux::AgentEvent;
+    use optchat_chief::brain::Input;
+    let (mut h, side, answers) = assignment(true);
+    let session = |status: &str| {
+        serde_json::from_value(
+            json!({"sessionId":"child","status":status,"name":"a1","harness":"claude"}),
+        )
+        .unwrap()
+    };
+    let complete = |h: &mut Harness, body: &str| {
+        h.agents.append_events(
+            "child",
+            vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":body}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+            ],
+        );
+        h.brain
+            .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    };
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("running")])));
+    h.connect_home();
+    h.agents.hold(true);
+    let home = h.say("user_local", "Now do a separate Home followup");
+    h.step_to_prompts(1);
+    complete(&mut h, "first answer only in side");
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert!(
+        sub.report
+            .as_deref()
+            .unwrap()
+            .contains("first answer only in side")
+    );
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("running"))));
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::Tell {
+        id: "a1".into(),
+        message: "new Home assignment".into(),
+        key: None,
+        queue: true,
+        reply: tx,
+    });
+    let reply = rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap()
+        .unwrap();
+    assert!(reply.starts_with("outcome: done"), "{reply}");
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert_eq!(sub.answers, vec![home.id.clone()]);
+    assert_eq!(sub.report_run.as_ref().unwrap().0, CONV);
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert_eq!(sub.report_run.as_ref().unwrap().0, CONV);
+    assert_eq!(sub.answers, vec![home.id.clone()]);
+    assert!(sub.previous_results.is_empty());
+    complete(&mut h, "second answer only in Home");
+    h.settle_posts();
+    for text in ["first answer only in side", "second answer only in Home"] {
+        let log = h.log();
+        assert_eq!(
+            log.iter()
+                .filter(|(_, line)| line.starts_with("[a1] ") && line.contains(text))
+                .count(),
+            1,
+            "{log:?}"
+        );
+    }
+    let owner = h.owner.lock().unwrap();
+    let target = &owner.stores[side];
+    assert_eq!(target.ops.iter().filter(|(_,op)|{
+        matches!(op,Op::MessageSend{answers:ids,answers_pending,..} if ids==&answers && answers_pending.is_empty())
+    }).count(),1,"side did not receive its own completion");
+    assert!(
+        owner.ops.iter().any(
+            |(_, op)| matches!(op, Op::MessageSend{answers:ids,answers_pending,..}
+        if ids==std::slice::from_ref(&home.id) && answers_pending.is_empty())
+        ),
+        "Home never received its own completion"
+    );
+    assert_eq!(
+        owner
+            .sends()
+            .iter()
+            .filter(|(_, text)| text == "Completed the Home followup.")
+            .count(),
+        1
+    );
+    for (chat, _, step) in &owner.run_steps {
+        let body = serde_json::to_string(step).unwrap();
+        if chat == side {
+            assert!(!body.contains("second answer only in Home"));
+        }
+        if chat == CONV {
+            assert!(!body.contains("first answer only in side"));
+        }
+    }
+    assert!(h.brain.state().open_answers.is_empty() && h.brain.state().relay_waiters.is_empty());
 }
