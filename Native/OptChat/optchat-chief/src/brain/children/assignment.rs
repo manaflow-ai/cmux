@@ -107,10 +107,14 @@ impl Notifications {
     fn observe(slot: &mut Option<bool>, owned: bool) {
         *slot = Some(slot.unwrap_or(true) && owned);
     }
-    fn owns(&mut self, sources: &Sources<'_>, event: &AcpmuxEvent) -> bool {
+    fn owns(&mut self, sources: &Sources<'_>, event: &AcpmuxEvent, goal: bool) -> bool {
         let group = std::mem::take(self);
-        if event.msg.get("trigger").and_then(Value::as_str) != Some("task_notification") {
-            return true;
+        match event.msg.get("trigger").and_then(Value::as_str) {
+            Some("task_notification") => {}
+            // Only a continuing goal may take a system turn. A scheduled
+            // /loop or unrelated wake never owns the waiting assignment.
+            Some("system") => return goal,
+            _ => return false,
         }
         let origin = event
             .msg
@@ -148,6 +152,7 @@ pub(in super::super) fn assignment_events(
     let mut active = false;
     let mut consumed = None;
     let mut notifications = Notifications::default();
+    let mut goal = sub.goal_held;
     let mut background = None;
     events.retain(|e| {
         if e.dir == "in" && e.kind == "claude.system.task_notification" {
@@ -204,6 +209,9 @@ pub(in super::super) fn assignment_events(
                     active = true;
                 }
                 "turn_end" | "turn_error" => {
+                    // acpmux excludes notifications during prompted turns
+                    // from the next cause. Retain the process updates above.
+                    notifications = Notifications::default();
                     active = false;
                     if standalone {
                         consumed = Some(e.seq);
@@ -232,7 +240,7 @@ pub(in super::super) fn assignment_events(
                 "background_turn"
                     if e.msg.get("state").and_then(Value::as_str) == Some("started") =>
                 {
-                    background = Some(notifications.owns(&tasks, e));
+                    background = Some(notifications.owns(&tasks, e, goal));
                 }
                 "background_turn" => {
                     if background.take() == Some(false) {
@@ -247,6 +255,9 @@ pub(in super::super) fn assignment_events(
         }
         if standalone || background == Some(false) {
             return false;
+        }
+        if let Some(snapshot) = super::goal_of(e) {
+            goal = snapshot.get("status").and_then(Value::as_str) == Some("active");
         }
         if e.dir == "in" && e.kind == "tool_call_update" {
             let text = Value::Object(e.msg.clone()).to_string();

@@ -1341,3 +1341,54 @@ fn an_owned_claude_wake_can_launch_the_next_pending_process() {
     let text = serde_json::to_string(&h.owner.lock().unwrap().run_steps).unwrap();
     assert!(text.contains("final second process result"), "{text}");
 }
+
+#[test]
+fn private_scheduled_tasks_do_not_inherit_a_waiting_assignment() {
+    for trigger in ["scheduled", "system"] {
+        let mut h = started_waiting(false);
+        h.agents.append_events("child",vec![
+            json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-1","trigger":trigger,"state":"started"}}),
+            json!({"dir":"mux","kind":"process_update","msg":{"process":{"id":"child/other","taskId":"other","toolCallId":"callB","state":"running"}}}),
+            json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-1","state":"ended","reason":"result"}}),
+            json!({"dir":"in","kind":"claude.system.task_notification","msg":{"task_id":"other","status":"completed","tool_use_id":"callB"}}),
+            json!({"dir":"mux","kind":"process_update","msg":{"process":{"id":"child/other","taskId":"other","toolCallId":"callB","state":"exited"}}}),
+            json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-2","trigger":"task_notification","state":"started","cause":{"kind":"shell","origin":"callB","status":"completed"}}}),
+            update("agent_message_chunk",json!({"content":{"type":"text","text":"private scheduled report"}})),
+            json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-2","state":"ended","reason":"result"}}),
+        ]);
+        h = reload_after_wake(h);
+        release(&mut h);
+        let text = serde_json::to_string(&h.owner.lock().unwrap().run_steps).unwrap();
+        assert!(
+            !text.contains("private scheduled report"),
+            "{trigger}: {text}"
+        );
+        let sub = h.brain.state().sub("a1").unwrap().1;
+        assert!(sub.waiting(), "{trigger}: {sub:?}");
+        assert_eq!(sub.background, ["child/bwait1"]);
+    }
+}
+
+#[test]
+fn a_private_foreground_notification_is_outside_the_next_own_completion_group() {
+    for end in ["turn_end", "turn_error"] {
+        let mut h = started_waiting(false);
+        h.agents.append_events("child",vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"standalone"}}),
+            json!({"dir":"in","kind":"claude.system.task_notification","msg":{"task_id":"other","status":"completed","tool_use_id":"callB"}}),
+            json!({"dir":"mux","kind":end,"msg":{"stopReason":"end_turn"}}),
+            json!({"dir":"in","kind":"claude.system.task_notification","msg":{"task_id":"bwait1","status":"completed","tool_use_id":"callA"}}),
+            process("exited"),
+            json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-2","trigger":"task_notification","state":"started","cause":{"kind":"shell","origin":"callA","status":"completed"}}}),
+            update("agent_message_chunk",json!({"content":{"type":"text","text":"reported own completion for A"}})),
+            json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-2","state":"ended","reason":"result"}}),
+        ]);
+        h = reload_after_wake(h);
+        release(&mut h);
+        let text = serde_json::to_string(&h.owner.lock().unwrap().run_steps).unwrap();
+        assert!(
+            text.contains("reported own completion for A"),
+            "{end}: {text}"
+        );
+    }
+}
