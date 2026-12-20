@@ -4,11 +4,10 @@
 //! calls the Mac app's sidebar reads, then each group's sort
 //! (`sidebar_doc_listing::ordered`).
 //!
-//! - **Pinned**: this Mac's pinned workspaces as the daemon's
-//!   `workspace list --pinned` answers (`state::workspace_sidebar`): a
-//!   workspace at the top level of the Pinned band, or a member pinned inside
-//!   its group (`extra.pinned`) wherever the group sits, in display order. A
-//!   pinned group's members are not pinned by that (pinning rule 6).
+//! - **Pinned**: this Mac's workspaces at the top level of the Pinned band,
+//!   in document order, as the Mac's Pinned section draws them. A member
+//!   pinned inside its group (`extra.pinned`) stays in its group, marked; a
+//!   pinned group's members list under their group.
 //! - **Pinned groups**: a group of the Pinned band that holds this Mac's live
 //!   workspaces lists first among the rows, its members under it, where the
 //!   Mac draws it (above its machine section).
@@ -123,15 +122,10 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// Whether a view row is a pinned workspace, as the daemon reads it: at the top level of the Pinned
-/// band, or a member pinned inside its group.
-fn is_pinned(doc: &Doc, row: &view::Row) -> bool {
-    (row.section == PINNED_SECTION_ID && row.parent.is_none())
-        || row
-            .item
-            .as_deref()
-            .and_then(|id| doc.item(id))
-            .is_some_and(|item| item.pinned_in_group())
+/// Whether a view row is a tile of the Pinned section: a workspace at the top level of the Pinned
+/// band. Pins inside a group (`extra.pinned`) and a pinned group's members are not.
+fn is_pinned(row: &view::Row) -> bool {
+    row.section == PINNED_SECTION_ID && row.parent.is_none()
 }
 
 /// One Mac's view of the Pinned band's groups.
@@ -143,10 +137,10 @@ struct Band<'d, 'a> {
 }
 
 impl<'a> Band<'_, 'a> {
-    /// The live workspace of this Mac that `item` places, unless it is pinned (listed in Pinned).
+    /// The live workspace of this Mac that `item` places.
     fn member(&self, item: &Item) -> Option<&'a LiveRow> {
         let reference = item.body.workspace()?;
-        if reference.session_id != self.session || item.pinned_in_group() {
+        if reference.session_id != self.session {
             return None;
         }
         self.by_resource.get(reference.workspace_id.as_str()).copied()
@@ -199,7 +193,7 @@ impl<'a> Band<'_, 'a> {
                 Some((
                     live,
                     SortMember {
-                        pinned: false,
+                        pinned: child.pinned_in_group(),
                         archived: child.archived() || group.archived(),
                         name_rank: 0,
                         last_activity: live.last_activity,
@@ -309,7 +303,7 @@ pub fn mac_order<'a>(
     // Pinned: this Mac's live pinned workspaces, in display order.
     for row in rows.iter().filter(|row| !row.dimmed) {
         let Some(reference) = &row.reference else { continue };
-        if reference.session_id != session || !is_pinned(doc, row) {
+        if reference.session_id != session || !is_pinned(row) {
             continue;
         }
         if let Some(live) = by_resource.get(reference.workspace_id.as_str())
@@ -359,7 +353,7 @@ pub fn mac_order<'a>(
     let nodes = projection.machines.get(session).map(Vec::as_slice).unwrap_or_default();
     // Group item -> its header's entry index and whether its members are hidden.
     let mut headers: HashMap<&str, (usize, bool)> = HashMap::new();
-    // The Pinned band's groups that hold this Mac's unpinned live workspaces, above its section.
+    // The Pinned band's groups that hold this Mac's live workspaces, above its section.
     for top in doc.list(PINNED_SECTION_ID, None).filter(|item| item.body.is_group()) {
         let band = Band { doc, session, by_resource: &by_resource, folds };
         if band.holds(top, &listed, 0) {

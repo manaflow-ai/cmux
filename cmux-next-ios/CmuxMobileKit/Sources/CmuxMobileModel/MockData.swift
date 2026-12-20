@@ -327,9 +327,9 @@ extension AppStore {
     /// in Needs You): release 0.64 and design system at the top of the Pinned band, a pinned group
     /// "Launch" holding fleet (its member's order key sorts before the band's), and in the machine
     /// section Ship (cmux.com, cmux-next-ios pinned in the group) and Docs (blog pinned in the group).
-    /// The Mac's `workspace list --pinned`: release 0.64, design system, cmux-next-ios, blog.
-    /// `reordered`: design system moved above release 0.64 on the Mac; `unpinned`: cmux-next-ios
-    /// unpinned on the Mac.
+    /// The Mac's Pinned section: release 0.64, design system (cmux-next-ios and blog stay in their
+    /// groups with a pin). `reordered`: design system moved above release 0.64 on the Mac; `unpinned`:
+    /// cmux-next-ios unpinned inside Ship on the Mac.
     public static func mockPinnedParityDocument(variant: String) -> [String: Any] {
         func ws(_ id: String, _ section: String, _ order: String, parent: String? = nil, pinned: Bool = false) -> [String: Any] {
             var item: [String: Any] = ["id": "itm_w_\(id)", "section": section, "order": order,

@@ -1,8 +1,7 @@
-//! The phone's Pinned is the daemon's `workspace list --pinned` (`state::workspace_sidebar`): a
-//! workspace at the top level of the Pinned band or a member pinned inside its group, in display
-//! order. A pinned group's members are not pinned (pinning rule 6): they list under their group,
-//! above the Mac's section. The shape of a Mac whose iPhone listed a pinned group's members as
-//! pinned, ahead of the real pins, and left out the members pinned in their groups.
+//! The phone's Pinned is the Mac's Pinned section: the workspaces at the top level of the Pinned
+//! band, in their order. A workspace pinned inside a group stays in its group (marked, first in the
+//! group's sort); a pinned group's members list under their group, above the Mac's section. The
+//! shape of a Mac whose iPhone listed a pinned group's members as pinned, ahead of the real pins.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -86,32 +85,26 @@ fn pinned(doc: &Doc) -> Vec<String> {
 const BAND: [(&str, &str); 2] = [("appstore", "WW"), ("browser", "X")];
 
 #[test]
-fn pinned_is_the_band_rows_then_the_members_pinned_in_their_groups() {
-    assert_eq!(
-        pinned(&doc(&BAND, &["gmail", "composer"])),
-        ["appstore", "browser", "gmail", "composer"]
-    );
+fn pinned_is_only_the_band_rows_at_the_top_level() {
+    assert_eq!(pinned(&doc(&BAND, &["gmail", "composer"])), ["appstore", "browser"]);
 }
 
 #[test]
-fn unpin_and_pin_inside_a_group_follow_the_mark() {
-    assert_eq!(pinned(&doc(&BAND, &["composer"])), ["appstore", "browser", "composer"]);
-    assert_eq!(
-        pinned(&doc(&BAND, &["gmail", "other", "composer"])),
-        ["appstore", "browser", "gmail", "other", "composer"]
-    );
+fn a_pin_inside_a_group_never_lists_in_pinned() {
+    assert_eq!(pinned(&doc(&BAND, &[])), ["appstore", "browser"]);
+    assert_eq!(pinned(&doc(&BAND, &["gmail", "other", "composer"])), ["appstore", "browser"]);
 }
 
 #[test]
 fn reordering_the_band_reorders_pinned() {
     assert_eq!(
         pinned(&doc(&[("appstore", "Y"), ("browser", "X")], &["gmail", "composer"])),
-        ["browser", "appstore", "gmail", "composer"]
+        ["browser", "appstore"]
     );
 }
 
 #[test]
-fn a_pinned_groups_members_list_under_it_above_the_machine_section() {
+fn group_pins_stay_in_their_groups_and_a_pinned_groups_members_list_under_it() {
     let doc = doc(&BAND, &["gmail", "composer"]);
     let order = mac_order(SESSION, Some(&doc), &live(), &HashMap::new());
     let rows: Vec<String> = order
@@ -132,9 +125,11 @@ fn a_pinned_groups_members_list_under_it_above_the_machine_section() {
             "heat@",
             "loose",
             "[itm_g_feedback]",
+            "gmail@",
             "other@",
             "[itm_g_ios]",
-            "tail@"
+            "tail@",
+            "composer@"
         ]
     );
 }

@@ -1,6 +1,6 @@
 {
   "id": "workspaces-pinned-matches-mac",
-  "title": "The Workspaces list's Pinned section is the Mac's pinned list (workspace list --pinned): the Pinned band's workspaces and the members pinned inside their groups, in the Mac's display order; a pinned group's members list under their group, never in Pinned; Pin / Unpin from the phone and the Mac's reorder and unpin follow, light and dark",
+  "title": "The Workspaces list's Pinned section is the Mac's Pinned section: the workspaces at the top level of the Pinned band, in the Mac's order; a workspace pinned inside its group stays in its group with its pin, and a pinned group's members list under their group, never in Pinned; Pin / Unpin from the phone and the Mac's reorder and unpin follow, light and dark",
   "source": [
     "regression:ios-pinned-parity"
   ],
@@ -17,7 +17,6 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MockData.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceArrangement.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ArrangementReads.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
     "cmux-tui/crates/cmux-mobile-workspaces-list/src/order.rs",

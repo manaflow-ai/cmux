@@ -377,12 +377,8 @@ pub fn oracle_with(macs: &[(&FakeMac, &Doc, MacState)], folds: &mut OracleFolds)
             let children: Vec<&Item> = doc.list(machine, Some(group.id.as_str())).collect();
             // The group's sort: pinned in the group first, archived last, then by name or
             // newest activity; ties keep the document's order.
-            // A member pinned inside its group lists in Pinned, not here (the daemon's pin rule).
-            let mut members: Vec<(&Item, &FakeWorkspace)> = children
-                .iter()
-                .filter(|child| !child.pinned_in_group())
-                .filter_map(|child| Some((*child, live_ws(child)?)))
-                .collect();
+            let mut members: Vec<(&Item, &FakeWorkspace)> =
+                children.iter().filter_map(|child| Some((*child, live_ws(child)?))).collect();
             let band = |item: &Item| {
                 if item.pinned_in_group() {
                     0
@@ -427,7 +423,7 @@ pub fn oracle_with(macs: &[(&FakeMac, &Doc, MacState)], folds: &mut OracleFolds)
             .collect();
         let tail = tops.iter().rposition(|item| shown(item) && !item.archived());
         let mut slots: Vec<Slot> = Vec::new();
-        // The Pinned band's groups that hold an unpinned live workspace of this Mac, first.
+        // The Pinned band's groups that hold a live workspace of this Mac, first.
         fn holds<'a>(
             doc: &'a Doc,
             group: &'a Item,
@@ -437,7 +433,7 @@ pub fn oracle_with(macs: &[(&FakeMac, &Doc, MacState)], folds: &mut OracleFolds)
                 if child.body.is_group() {
                     holds(doc, child, live_ws)
                 } else {
-                    !child.pinned_in_group() && live_ws(child).is_some()
+                    live_ws(child).is_some()
                 }
             })
         }
@@ -464,39 +460,19 @@ pub fn oracle_with(macs: &[(&FakeMac, &Doc, MacState)], folds: &mut OracleFolds)
             slots.extend(unplaced.iter().map(|ws| Slot::Ws { ws, depth: 0, hidden: false }));
         }
         let mut listed: HashSet<&str> = HashSet::new();
-        // Pinned, as the daemon's `workspace list --pinned` (`state::workspace_sidebar`): a
-        // workspace at the top level of the Pinned band, or a member pinned inside its group, in
-        // display order (`sidebar_doc_order::order_in`). A pinned group's members are not pinned.
-        let mut pins: Vec<&FakeWorkspace> = Vec::new();
-        fn pinned_under<'a>(doc: &'a Doc, section: &str, group: &'a Item, out: &mut Vec<&'a Item>) {
-            for child in doc.list(section, Some(group.id.as_str())) {
-                if child.body.is_group() {
-                    pinned_under(doc, section, child, out);
-                } else if child.pinned_in_group() {
-                    out.push(child);
-                }
-            }
-        }
-        for section in doc.sections() {
-            for item in doc.list(&section.id, None) {
-                let mut found = Vec::new();
-                if item.body.is_group() {
-                    pinned_under(doc, &section.id, item, &mut found);
-                } else if section.id == PINNED_SECTION_ID {
-                    found.push(item);
-                }
-                pins.extend(found.into_iter().filter_map(&live_ws));
-            }
-        }
+        // Pinned: this Mac's live workspaces at the top level of the Pinned section, in document
+        // order, as the Mac's Pinned section draws them. Pins inside a group stay in the group.
+        let pins: Vec<&FakeWorkspace> = doc
+            .list(PINNED_SECTION_ID, None)
+            .filter(|item| !item.body.is_group())
+            .filter_map(&live_ws)
+            .collect();
         for ws in &pins {
             listed.insert(ws.key.as_str());
         }
         // Workspaces placed in another section: after the machine rows.
         for item in doc.items_in_order() {
-            if item.section == machine
-                || item.section == PINNED_SECTION_ID
-                || item.pinned_in_group()
-            {
+            if item.section == machine || item.section == PINNED_SECTION_ID {
                 continue;
             }
             if let Some(ws) = live_ws(item) {

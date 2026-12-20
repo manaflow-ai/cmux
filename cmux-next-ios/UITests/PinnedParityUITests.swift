@@ -1,17 +1,19 @@
 import XCTest
 
-/// The Workspaces list's Pinned section is the Mac's pinned list (`workspace list --pinned`), in its
-/// order (verify/parity-mac/2026-12-19-pinned-matches-mac-pinned-list.md). Mock mode reads the Mac
-/// Studio's sidebar document through the phone's own parser (`CMUX_MOBILE_MOCK_PINNED_PARITY`): release
-/// 0.64 and design system at the top of the Pinned band, a pinned group Launch holding fleet,
-/// cmux-next-ios pinned inside Ship and blog pinned inside Docs. The Mac lists release 0.64, design
-/// system, cmux-next-ios, blog.
+/// The Workspaces list's Pinned section is the Mac's Pinned section: the workspaces at the top level of
+/// its Pinned band, in their order (verify/parity-mac/2026-12-19-pinned-matches-mac-pinned-list.md). A
+/// workspace pinned inside a group stays in its group with its pin. Mock mode reads the Mac Studio's
+/// sidebar document through the phone's own parser (`CMUX_MOBILE_MOCK_PINNED_PARITY`): release 0.64 and
+/// design system at the top of the Pinned band, a pinned group Launch holding fleet, cmux-next-ios pinned
+/// inside Ship and blog pinned inside Docs. The Mac's Pinned shows release 0.64, design system.
 ///
 /// Before the fix the phone listed fleet (a pinned group's member, not pinned) first in Pinned, ahead of
-/// release 0.64 and design system, and left cmux-next-ios and blog out. Each step saves a frame
-/// (`pinned-parity-LOOK-N-STATE`) for the PR and the report.
+/// release 0.64 and design system. Each step saves a frame (`pinned-parity-LOOK-N-STATE`) for the PR and
+/// the report.
 final class PinnedParityUITests: XCTestCase {
     private static let launchGroup = "workspace.group.grp_mock_launch"
+    private static let shipGroup = "workspace.group.grp_mock_ship"
+    private static let docsGroup = "workspace.group.grp_mock_docs"
 
     @MainActor func testPinnedMatchesTheMacLight() { check(appearance: "light") }
 
@@ -19,15 +21,15 @@ final class PinnedParityUITests: XCTestCase {
 
     /// The Mac moves design system above release 0.64 in its Pinned band; the phone follows.
     @MainActor func testTheMacsReorderLight() { macChange("reordered", appearance: "light",
-                                                          pinned: ["ws-design", "ws-release", "ws-ios", "ws-blog"]) }
+                                                          pinned: ["ws-design", "ws-release"]) }
 
     @MainActor func testTheMacsReorderDark() { macChange("reordered", appearance: "dark",
-                                                         pinned: ["ws-design", "ws-release", "ws-ios", "ws-blog"]) }
+                                                         pinned: ["ws-design", "ws-release"]) }
 
-    /// The Mac unpins cmux-next-ios inside Ship; the phone lists it back in Ship.
-    @MainActor func testTheMacsUnpinLight() { macChange("unpinned", appearance: "light", pinned: ["ws-release", "ws-design", "ws-blog"]) }
+    /// The Mac unpins cmux-next-ios inside Ship; the phone clears its pin there and Pinned is unchanged.
+    @MainActor func testTheMacsUnpinLight() { macChange("unpinned", appearance: "light", pinned: ["ws-release", "ws-design"]) }
 
-    @MainActor func testTheMacsUnpinDark() { macChange("unpinned", appearance: "dark", pinned: ["ws-release", "ws-design", "ws-blog"]) }
+    @MainActor func testTheMacsUnpinDark() { macChange("unpinned", appearance: "dark", pinned: ["ws-release", "ws-design"]) }
 
     @MainActor
     private func launch(_ variant: String, appearance: String) -> XCUIApplication {
@@ -45,32 +47,34 @@ final class PinnedParityUITests: XCTestCase {
     private func check(appearance: String) {
         let app = launch("1", appearance: appearance)
         defer { app.terminate() }
-        expectPinned(app, ["ws-release", "ws-design", "ws-ios", "ws-blog"], "the Mac's pinned list, in its order")
+        expectPinned(app, ["ws-release", "ws-design"], "the Mac's Pinned section, in its order")
         // A pinned group's member is not pinned: fleet lists under Launch, after Pinned.
         XCTAssertGreaterThan(row(app, "ws-infra").frame.minY, header(app, Self.launchGroup).frame.minY,
                              "fleet lists under its pinned group Launch")
         expectLabel(row(app, "ws-infra"), lacks: "pinned", "fleet is not pinned")
+        // A pin inside a group stays in its group with its pin.
+        expectInGroup(app, "ws-ios", Self.shipGroup, pinned: true, "cmux-next-ios stays in Ship, pinned")
+        expectInGroup(app, "ws-blog", Self.docsGroup, pinned: true, "blog stays in Docs, pinned")
         pause(1.5, "start")
         shot(app, "pinned-parity-\(appearance)-1-mac-pins")
 
-        // Unpin a member pinned in its group from the phone: it goes back into Ship.
+        // Unpin a member pinned in its group from the phone: its pin clears, it stays in Ship.
         choose(app, on: row(app, "ws-ios"), "Unpin Workspace")
-        expectPinned(app, ["ws-release", "ws-design", "ws-blog"], "Unpin takes cmux-next-ios out of Pinned")
-        XCTAssertGreaterThan(row(app, "ws-ios").frame.minY, header(app, "workspace.group.grp_mock_ship").frame.minY,
-                             "cmux-next-ios lists in Ship again")
+        expectInGroup(app, "ws-ios", Self.shipGroup, pinned: false, "Unpin clears cmux-next-ios's pin in Ship")
+        expectPinned(app, ["ws-release", "ws-design"], "Unpin inside a group leaves Pinned as it is")
         pause(1, "unpinned")
         shot(app, "pinned-parity-\(appearance)-2-unpinned-in-group")
 
-        // Pin it again from the phone: it is pinned inside Ship, so it lists in Pinned at once, at its Mac
-        // place (Ship's pins come before Docs').
+        // Pin it again from the phone: pinned inside Ship again, never in Pinned.
         choose(app, on: row(app, "ws-ios"), "Pin Workspace")
-        expectPinned(app, ["ws-release", "ws-design", "ws-ios", "ws-blog"], "Pin lists cmux-next-ios in Pinned at once")
+        expectInGroup(app, "ws-ios", Self.shipGroup, pinned: true, "Pin pins cmux-next-ios inside Ship again")
+        expectPinned(app, ["ws-release", "ws-design"], "Pin inside a group leaves Pinned as it is")
         pause(1, "pinned")
         shot(app, "pinned-parity-\(appearance)-3-pinned-again")
 
         // Unpin a band row (ungrouped): it leaves Pinned.
         choose(app, on: row(app, "ws-release"), "Unpin Workspace")
-        expectPinned(app, ["ws-design", "ws-ios", "ws-blog"], "Unpin takes release 0.64 out of Pinned")
+        expectPinned(app, ["ws-design"], "Unpin takes release 0.64 out of Pinned")
         pause(1.5, "end")
         shot(app, "pinned-parity-\(appearance)-4-unpinned-band-row")
     }
@@ -124,6 +128,19 @@ final class PinnedParityUITests: XCTestCase {
         let item = app.buttons[title].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5), "the row menu offers \(title)\n\(app.debugDescription)")
         item.tap()
+    }
+
+    /// Row `id` lists under group header `group` (below it, outside Pinned), its pin mark as `pinned`.
+    @MainActor
+    private func expectInGroup(_ app: XCUIApplication, _ id: String, _ group: String, pinned: Bool, _ message: String) {
+        let element = row(app, id)
+        XCTAssertTrue(element.waitForExistence(timeout: 10), "\(message): \(id) shows")
+        XCTAssertGreaterThan(element.frame.minY, header(app, group).frame.minY, "\(message): under its group")
+        let deadline = Date().addingTimeInterval(6)
+        while element.label.contains("pinned") != pinned, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertEqual(element.label.contains("pinned"), pinned, "\(message): \(element.label)")
     }
 
     @MainActor

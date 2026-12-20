@@ -3,9 +3,9 @@ import Foundation
 import Testing
 @testable import CmuxMobileWorkspaces
 
-/// The Workspaces list's Pinned section is the Mac's `workspace list --pinned`: its Pinned band's
-/// workspaces and the members pinned inside their groups, in the Mac's display order; a pinned group's
-/// members list under their group, never in Pinned.
+/// The Workspaces list's Pinned section is the Mac's Pinned section: the workspaces at the top level of
+/// its Pinned band, in their order. A member pinned inside its group stays in its group with its mark;
+/// a pinned group's members list under their group, never in Pinned.
 @Suite struct WorkspaceInboxMacPinnedTests {
     let macs = [MacDevice(id: "mac", name: "Studio", isOnline: true)]
 
@@ -50,36 +50,36 @@ import Testing
         return WorkspaceInbox(scope: .all, macs: macs, workspaces: list)
     }
 
-    @Test func pinnedIsTheMacsPinnedListInItsOrder() throws {
+    @Test func pinnedIsTheMacsPinnedSectionInItsOrder() throws {
         let inbox = try inbox()
-        #expect(inbox.pinned.map(\.id) == ["appstore", "browser", "gmail", "composer"])
-        #expect(inbox.recent.map(\.id) == ["speed", "heat", "loose", "other", "tail"])
+        #expect(inbox.pinned.map(\.id) == ["appstore", "browser"])
+        #expect(inbox.recent.map(\.id) == ["speed", "heat", "loose", "gmail", "other", "tail", "composer"])
         #expect(inbox.recent.first { $0.id == "speed" }?.group?.id == "launch")
+        let gmail = try #require(inbox.recent.first { $0.id == "gmail" })
+        #expect(gmail.isPinnedInGroup && gmail.group?.id == "feedback")
     }
 
-    @Test func unpinOnTheMacMovesTheMemberBackIntoItsGroup() throws {
+    @Test func unpinInsideAGroupOnTheMacOnlyClearsTheMark() throws {
         let inbox = try inbox(Self.document(gmailPinned: false))
-        #expect(inbox.pinned.map(\.id) == ["appstore", "browser", "composer"])
-        #expect(inbox.recent.map(\.id) == ["speed", "heat", "loose", "gmail", "other", "tail"])
+        #expect(inbox.pinned.map(\.id) == ["appstore", "browser"])
+        #expect(inbox.recent.first { $0.id == "gmail" }?.isPinnedInGroup == false)
     }
 
     /// Pin from the phone marks a grouped row pinned in its group at once (before the Mac's echo): it
-    /// shows in Pinned right away, last until the Mac's echo gives it its display place.
-    @Test func aPhonePinInAGroupShowsInPinnedAtOnce() throws {
+    /// stays in its group and never shows in Pinned.
+    @Test func aPhonePinInAGroupStaysInItsGroup() throws {
         let inbox = try inbox { list in
             if let i = list.firstIndex(where: { $0.id == "other" }) { list[i].isPinnedInGroup = true }
         }
-        #expect(inbox.pinned.map(\.id) == ["appstore", "browser", "gmail", "composer", "other"])
+        #expect(inbox.pinned.map(\.id) == ["appstore", "browser"])
+        #expect(inbox.recent.first { $0.id == "other" }?.group?.id == "feedback")
     }
 
-    /// Move Up / Down keeps each run to its side: band tiles among band tiles, a group pin among its
-    /// group's pins (pinning rule 4).
-    @Test func movesStayOnTheirSide() throws {
+    /// Move Up / Down moves a band tile among the band's tiles only.
+    @Test func bandMovesStayInTheBand() throws {
         let inbox = try inbox()
         let row = { (id: String) in try #require(inbox.pinned.first { $0.id == id }) }
         #expect(inbox.macOrder(of: try row("appstore")).map(\.id) == ["appstore", "browser"])
-        #expect(inbox.macOrder(of: try row("gmail")).map(\.id) == ["gmail"])
         #expect(inbox.moves(of: try row("browser")) == (true, false))
-        #expect(inbox.moves(of: try row("composer")) == (false, false))
     }
 }
