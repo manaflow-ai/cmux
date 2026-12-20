@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import http.server
 import os
+import shlex
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -55,10 +57,28 @@ class FleetClientNoRouteTests(unittest.TestCase):
         bin_dir.mkdir()
         (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n")  # the retry backoff, not under test
         (bin_dir / "sleep").chmod(0o755)
+        # fleet_client_fetch.py sleeps in Python between tries; zero that retry backoff without altering sys.argv.
+        wrap = tmp / "_py_wrap.py"
+        wrap.write_text(
+            "import os, sys\n"
+            "args = sys.argv[1:]\n"
+            "script_idx = next((i for i, a in enumerate(args) if a.endswith('fleet_client_fetch.py')), None)\n"
+            "if script_idx is not None:\n"
+            "    runner = 'import runpy, sys, time; time.sleep = lambda _s: None; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name=\"__main__\")'\n"
+            f"    os.execv({sys.executable!r}, [{sys.executable!r}, *args[:script_idx], '-c', runner, *args[script_idx:]])\n"
+            "else:\n"
+            f"    os.execv({sys.executable!r}, [{sys.executable!r}, *args])\n"
+        )
+        (bin_dir / "python3").write_text(
+            f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(wrap))} \"$@\"\n"
+        )
+        (bin_dir / "python3").chmod(0o755)
         env = dict(os.environ, CONTROLLER=controller, RUNNER_TEMP=str(tmp), GITHUB_ENV=str(tmp / "env"),
-                   RUNNER_NAME="cmux-runner-pool-c1a-0182", GITHUB_ACTION_PATH=str(ACTION.parent), PATH=f"{bin_dir}:{os.environ['PATH']}", HOME=str(tmp))
+                   RUNNER_NAME="cmux-runner-pool-c1a-0182", GITHUB_ACTION_PATH=str(ACTION.parent), PATH=f"{bin_dir}:{os.environ['PATH']}", HOME=str(tmp),
+                   PYTHONDONTWRITEBYTECODE="1")
         return subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", fetch_step()],
-                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120,
+                              stdin=subprocess.DEVNULL)
 
     def test_a_runner_with_no_route_is_named(self) -> None:
         out = self.run_step(f"http://127.0.0.1:{closed_port()}")

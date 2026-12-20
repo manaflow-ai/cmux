@@ -13,6 +13,9 @@ by scripts/ci/lib/fleet-cache-fallback.sh.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import os
 import subprocess
 import sys
 import tempfile
@@ -39,6 +42,81 @@ def bounded_block() -> str:
     return text[start:end]
 
 
+def _usable_cpus() -> int:
+    ci_dir = str(ROOT / "scripts" / "ci")
+    if ci_dir not in sys.path:
+        sys.path.insert(0, ci_dir)
+    try:
+        import ci_process_tree  # by name: one module object per file (tests/test_script_module_loads.py)
+        return ci_process_tree.usable_cpus()
+    except (ImportError, AttributeError):
+        return os.cpu_count() or 4
+
+
+_PREWARMED: dict[str, tuple[int, str, float]] | None = None
+
+
+def _run_prepared(item: tuple[str, Path, Path, float]) -> tuple[str, tuple[int, str, float]]:
+    name, tmp, script, timeout = item
+    started = time.monotonic()
+    proc = subprocess.run(
+        ["bash", str(script)], cwd=str(tmp), capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL
+    )
+    return name, (proc.returncode, proc.stdout + proc.stderr, time.monotonic() - started)
+
+
+def _ensure_prewarmed() -> dict[str, tuple[int, str, float]]:
+    global _PREWARMED
+    if _PREWARMED is not None:
+        return _PREWARMED
+    block = bounded_block()
+    header = (
+        "set -euo pipefail\n"
+        "archive_bound_seconds=2\n"
+        "CMUX_MOBILE_ARCHIVE_POLL=0.2\n"
+        "archive_minutes=0\n"
+        + block
+    )
+    with ExitStack() as stack:
+        ci = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        # A fleet-compilation-cache.sh that routes to the fleet cache unless CMUX_CI_FLEET_CACHE_OFF=1.
+        (ci / "fleet-compilation-cache.sh").write_text(
+            '[[ "${CMUX_CI_FLEET_CACHE_OFF:-}" == 1 ]] || echo COMPILATION_CACHE_REMOTE_SERVICE_PATH=/tmp/fake\n',
+            encoding="utf-8",
+        )
+        bodies = (
+            ("hang", """
+archive_build() { sleep 300 & echo "child $!" > child.pid; wait; }
+bounded_archive_build > log.txt 2>&1 || echo "status $?"
+cat log.txt
+child=$(cut -d' ' -f2 child.pid)
+if kill -0 "$child" 2>/dev/null; then echo "child alive"; else echo "child gone"; fi
+"""),
+            ("fleet_retry", f"""
+source "{FALLBACK}"
+archive_build() {{ if [[ "${{CMUX_CI_FLEET_CACHE_OFF:-}}" == 1 ]]; then echo "local built"; else sleep 300; fi; }}
+cmux_fleet_cache_build "{ci}" archive.log bounded_archive_build > /dev/null && echo "shipped"
+cat archive.log.retry
+"""),
+            ("status", """
+archive_build() { echo built; }
+bounded_archive_build && echo "ok 0"
+archive_build() { echo broke; return 65; }
+bounded_archive_build || echo "status $?"
+"""),
+        )
+        prepared = []
+        for name, body in bodies:
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            script = tmp / "t.sh"
+            script.write_text(header + body, encoding="utf-8")
+            prepared.append((name, tmp, script, 60.0))
+        workers = min(3, max(2, _usable_cpus()))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            _PREWARMED = dict(pool.map(_run_prepared, prepared))
+    return _PREWARMED
+
+
 def run(body: str, timeout: float = 60) -> tuple[int, str, float]:
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "t.sh"
@@ -59,15 +137,7 @@ def run(body: str, timeout: float = 60) -> tuple[int, str, float]:
 
 
 def test_hang_is_stopped_with_its_children() -> None:
-    code, out, took = run(
-        """
-archive_build() { sleep 300 & echo "child $!" > child.pid; wait; }
-bounded_archive_build > log.txt 2>&1 || echo "status $?"
-cat log.txt
-child=$(cut -d' ' -f2 child.pid)
-if kill -0 "$child" 2>/dev/null; then echo "child alive"; else echo "child gone"; fi
-"""
-    )
+    code, out, took = _ensure_prewarmed()["hang"]
     check(code == 0, f"the harness ran (exit {code}): {out!r}")
     check("status 124" in out, "a hung archive fails with 124")
     check("passed its" in out and out.count("error:") >= 1, "the bound says it stopped the archive")
@@ -76,34 +146,14 @@ if kill -0 "$child" 2>/dev/null; then echo "child alive"; else echo "child gone"
 
 
 def test_finished_build_keeps_its_status() -> None:
-    code, out, _ = run(
-        """
-archive_build() { echo built; }
-bounded_archive_build && echo "ok 0"
-archive_build() { echo broke; return 65; }
-bounded_archive_build || echo "status $?"
-"""
-    )
+    code, out, _ = _ensure_prewarmed()["status"]
     check(code == 0, f"the harness ran (exit {code}): {out!r}")
     check("built" in out and "ok 0" in out, "a successful archive returns 0")
     check("status 65" in out, "a failed archive keeps xcodebuild's own status")
 
 
 def test_fleet_cache_hang_retries_on_local_cache() -> None:
-    with tempfile.TemporaryDirectory() as ci:
-        # A fleet-compilation-cache.sh that routes to the fleet cache unless CMUX_CI_FLEET_CACHE_OFF=1.
-        (Path(ci) / "fleet-compilation-cache.sh").write_text(
-            '[[ "${CMUX_CI_FLEET_CACHE_OFF:-}" == 1 ]] || echo COMPILATION_CACHE_REMOTE_SERVICE_PATH=/tmp/fake\n',
-            encoding="utf-8",
-        )
-        code, out, _ = run(
-            f"""
-source "{FALLBACK}"
-archive_build() {{ if [[ "${{CMUX_CI_FLEET_CACHE_OFF:-}}" == 1 ]]; then echo "local built"; else sleep 300; fi; }}
-cmux_fleet_cache_build "{ci}" archive.log bounded_archive_build > /dev/null && echo "shipped"
-cat archive.log.retry
-"""
-        )
+    code, out, _ = _ensure_prewarmed()["fleet_retry"]
     check(code == 0, f"the harness ran (exit {code}): {out!r}")
     check("shipped" in out and "local built" in out, "a hang on the fleet cache ships on the local-cache retry")
 

@@ -9,6 +9,7 @@ destination untouched on failure so download-artifact can take over.
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import hashlib
 import importlib.util
@@ -31,6 +32,17 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import fetch_run_artifact as fra  # noqa: E402
+
+
+def _usable_cpus() -> int:
+    ci_dir = str(ROOT / "scripts" / "ci")
+    if ci_dir not in sys.path:
+        sys.path.insert(0, ci_dir)
+    try:
+        import ci_process_tree  # by name: one module object per file (tests/test_script_module_loads.py)
+        return ci_process_tree.usable_cpus()
+    except (ImportError, AttributeError):
+        return os.cpu_count() or 4
 
 CLAIMS = {"scp": "Actions.ExampleScope Actions.Results:run-backend:job-backend"}
 TOKEN = "e30." + base64.urlsafe_b64encode(json.dumps(CLAIMS).encode()).decode().rstrip("=") + ".sig"
@@ -135,13 +147,72 @@ class Fake:
 
 
 class FetchRunArtifact(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._shared_payload = os.urandom(3 * fra.MIN_PART + 12345)
+        cls._shared_blob = make_zip({"signed-app.tar": cls._shared_payload, "appcast-arm64.xml": b"<rss/>"})
+        cls._shared_digest = "sha256:" + hashlib.sha256(cls._shared_blob).hexdigest()
+        cls._shared_chunks: list[tuple[str, bytes]] = []
+        for offset in range(0, len(cls._shared_blob), 4 << 20):
+            chunk = cls._shared_blob[offset:offset + (4 << 20)]
+            cls._shared_chunks.append((hashlib.sha256(chunk).hexdigest(), chunk))
+
+        # Prewarm the three stall-wait tests concurrently so their 1 s stall timeouts overlap.
+        base_dir = Path(tempfile.mkdtemp(prefix="fetch-artifact-stall-"))
+        cls.addClassCleanup(shutil.rmtree, base_dir, True)
+        size = -(-len(cls._shared_blob) // 4)
+
+        def run_stall_case(name: str):
+            work = base_dir / name
+            work.mkdir()
+            fake = Fake(cls._shared_blob, digest=cls._shared_digest)
+            try:
+                dest = work / "signer-app"
+                if name == "never_finishes":
+                    fake.stall_from = size
+                    started = time.monotonic()
+                    exc = None
+                    try:
+                        fra.fetch(fra.Api(fake.base + "/", TOKEN, https_only=False), "art", dest,
+                                  parts=8, stall=1.0, attempts=1, budget=10.0)
+                    except fra.Failed as err:
+                        exc = err
+                    return name, {"exc": exc, "elapsed": time.monotonic() - started}
+                if name == "stops_short":
+                    fake.stall_once.update({size, 2 * size, 3 * size})
+                    fra.fetch(fra.Api(fake.base + "/", TOKEN, https_only=False), "art", dest,
+                              parts=4, stall=1.0, attempts=1, budget=20.0)
+                    return name, {
+                        "signed_app": (dest / "signed-app.tar").read_bytes(),
+                        "blob_requests": list(fake.blob_requests),
+                    }
+                if name == "stalled_range":
+                    fake.stall_once.add(size)
+                    fra.fetch(fra.Api(fake.base + "/", TOKEN, https_only=False), "art", dest,
+                              parts=8, stall=1.0, attempts=3, budget=30.0)
+                    return name, {
+                        "signed_app": (dest / "signed-app.tar").read_bytes(),
+                        "blob_requests": list(fake.blob_requests),
+                        "url_mints": fake.url_mints,
+                    }
+                raise AssertionError(f"unknown stall case {name}")
+            finally:
+                fake.close()
+
+        order = ("never_finishes", "stops_short", "stalled_range")
+        workers = min(3, max(2, _usable_cpus()))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            cls._stall_cases = dict(pool.map(run_stall_case, order))
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.payload = os.urandom(3 * fra.MIN_PART + 12345)
-        self.blob = make_zip({"signed-app.tar": self.payload, "appcast-arm64.xml": b"<rss/>"})
+        self.payload = self._shared_payload
+        self.blob = self._shared_blob
 
     def fake(self, **kwargs) -> Fake:
+        if "digest" not in kwargs:
+            kwargs["digest"] = self._shared_digest
         fake = Fake(self.blob, **kwargs)
         self.addCleanup(fake.close)
         return fake
@@ -172,12 +243,10 @@ class FetchRunArtifact(unittest.TestCase):
         chunks.mkdir(parents=True)
         manifests.mkdir()
         entries = []
-        for offset in range(0, len(self.blob), 4 << 20):
-            payload = self.blob[offset:offset + (4 << 20)]
-            digest = hashlib.sha256(payload).hexdigest()
+        for digest, payload in self._shared_chunks:
             (chunks / digest).write_bytes(payload)
             entries.append({"sha256": digest, "size": len(payload)})
-        manifest = manifests / (hashlib.sha256(self.blob).hexdigest() + ".json")
+        manifest = manifests / (self._shared_digest.removeprefix("sha256:") + ".json")
         manifest.write_text(json.dumps({"schema": 1, "chunks": entries}))
         return root, chunks / entries[0]["sha256"]
 
@@ -224,14 +293,12 @@ class FetchRunArtifact(unittest.TestCase):
             api.blob_url.assert_not_called()
 
     def test_a_stalled_range_resumes_where_it_stopped_with_a_fresh_url(self):
-        fake = self.fake()
         size = -(-len(self.blob) // 4)
-        fake.stall_once.add(size)
-        dest = self.run_fetch(fake)
-        self.assertEqual((dest / "signed-app.tar").read_bytes(), self.payload)
-        resumed = [r for r in fake.blob_requests if r.startswith("bytes=") and size < int(r[6:].split("-")[0]) < 2 * size]
-        self.assertEqual(len(resumed), 1, fake.blob_requests)
-        self.assertGreaterEqual(fake.url_mints, 2)
+        case = self._stall_cases["stalled_range"]
+        self.assertEqual(case["signed_app"], self.payload)
+        resumed = [r for r in case["blob_requests"] if r.startswith("bytes=") and size < int(r[6:].split("-")[0]) < 2 * size]
+        self.assertEqual(len(resumed), 1, case["blob_requests"])
+        self.assertGreaterEqual(case["url_mints"], 2)
 
     def test_a_digest_mismatch_fails_and_preserves_other_producers_output(self):
         fake = self.fake(digest="sha256:" + "0" * 64)
@@ -256,23 +323,19 @@ class FetchRunArtifact(unittest.TestCase):
         # "still running past the deadline", so the fetch ended on its own bound.
         # A range that never finishes is one whose every request stalls, its resumes too: a stall once is
         # resumed by a later pass (the next test), so it no longer models "never finishes".
-        fake = self.fake()
-        size = -(-len(self.blob) // 4)
-        fake.stall_from = size
-        started = time.monotonic()
+        case = self._stall_cases["never_finishes"]
         with self.assertRaisesRegex(fra.Failed, r"range \d+-\d+ stopped at byte"):
-            self.run_fetch(fake, attempts=1, budget=10.0)
-        self.assertLess(time.monotonic() - started, 30)
+            if case["exc"] is not None:
+                raise case["exc"]
+        self.assertLess(case["elapsed"], 30)
 
     def test_a_pass_that_stops_short_resumes_only_the_unfinished_bytes(self):
         # run 48966466187, 2026-12-12: one range stopped 22 MB short and the whole blob restarted single-stream.
-        fake = self.fake()
         size = -(-len(self.blob) // 4)
-        fake.stall_once.update({size, 2 * size, 3 * size})
-        dest = self.run_fetch(fake, parts=4, attempts=1, budget=20.0)
-        self.assertEqual((dest / "signed-app.tar").read_bytes(), self.payload)
-        resumed = [r for r in fake.blob_requests if r and int(r.removeprefix("bytes=").split("-")[0]) % size]
-        self.assertTrue(resumed, fake.blob_requests)  # later passes asked from where each range stopped, not its start
+        case = self._stall_cases["stops_short"]
+        self.assertEqual(case["signed_app"], self.payload)
+        resumed = [r for r in case["blob_requests"] if r and int(r.removeprefix("bytes=").split("-")[0]) % size]
+        self.assertTrue(resumed, case["blob_requests"])  # later passes asked from where each range stopped, not its start
 
     def test_backend_ids_come_from_the_runtime_token(self):
         self.assertEqual(fra.backend_ids(TOKEN), ("run-backend", "job-backend"))

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Exercise the uploader CLI and headers received after urllib processing."""
+from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.server
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import ssl
 import subprocess
@@ -18,10 +21,22 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 
-UPLOADER = Path(__file__).resolve().parents[1] / "scripts/ci/upload-r2-object.py"
+ROOT = Path(__file__).resolve().parents[1]
+UPLOADER = ROOT / "scripts/ci/upload-r2-object.py"
 APPCASTS = ("appcast-arm64.xml", "appcast-x86_64.xml", "appcast-universal.xml", "appcast.xml")
 BODY = b'<?xml version="1.0"?><rss><channel><title>Nightly</title></channel></rss>\n'
 CACHE_CONTROL = "no-cache, no-store, must-revalidate"
+
+
+def _usable_cpus() -> int:
+    ci_dir = str(ROOT / "scripts" / "ci")
+    if ci_dir not in sys.path:
+        sys.path.insert(0, ci_dir)
+    try:
+        import ci_process_tree  # by name: one module object per file (tests/test_script_module_loads.py)
+        return ci_process_tree.usable_cpus()
+    except (ImportError, AttributeError):
+        return os.cpu_count() or 4
 
 
 class R2UploadRequestsTests(unittest.TestCase):
@@ -48,21 +63,217 @@ class R2UploadRequestsTests(unittest.TestCase):
         )
         cls.tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         cls.tls_context.load_cert_chain(cls.cert, key)
-
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")}
-        self.env.update(
+        cls._base_env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")}
+        cls._base_env.update(
             AWS_ACCESS_KEY_ID="AKIDEXAMPLE",
             AWS_SECRET_ACCESS_KEY="wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
             AWS_DEFAULT_REGION="auto",
             CMUX_R2_UPLOAD_AMZ_DATE="20260102T030405Z",
             NO_PROXY="127.0.0.1",
             no_proxy="127.0.0.1",
-            SSL_CERT_FILE=str(self.cert),
+            PYTHONDONTWRITEBYTECODE="1",
+            SSL_CERT_FILE=str(cls.cert),
         )
+        cls._prewarm_slow_cases()
+
+    @classmethod
+    def _prewarm_slow_cases(cls) -> None:
+        base_dir = Path(tempfile.mkdtemp(prefix="r2-upload-slow-"))
+        cls.addClassCleanup(shutil.rmtree, base_dir, True)
+
+        def run_slow(name: str):
+            work = base_dir / name
+            work.mkdir()
+            env = dict(cls._base_env)
+            if name == "slow_large_put":
+                env["CMUX_R2_UPLOAD_IDLE_SECONDS"] = "2"
+                env["CMUX_R2_UPLOAD_ATTEMPTS"] = "1"
+                paced = 5.0  # 2.5 idle timeouts
+                received = []
+
+                class Handler(http.server.BaseHTTPRequestHandler):
+                    def do_PUT(self):
+                        remaining = int(self.headers["Content-Length"])
+                        received.append(self.headers.get("Transfer-Encoding"))
+                        body_buf = bytearray()
+                        until = time.monotonic() + paced
+                        while remaining:
+                            piece = self.rfile.read(min(remaining, 256 << 10))
+                            if not piece:
+                                break
+                            body_buf += piece
+                            remaining -= len(piece)
+                            if time.monotonic() < until:
+                                time.sleep(0.1)
+                        received.append(bytes(body_buf))
+                        self.send_response(200)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+
+                    def log_message(self, *_args):
+                        pass
+
+                server = http.server.HTTPServer(("127.0.0.1", 0), Handler, bind_and_activate=False)
+                server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 << 10)
+                server.server_bind()
+                server.server_activate()
+                server.socket = cls.tls_context.wrap_socket(server.socket, server_side=True)
+                thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+                thread.start()
+                try:
+                    body = os.urandom(32 << 20)
+                    path = work / "cmux.dmg"
+                    path.write_bytes(body)
+                    started = time.monotonic()
+                    result = subprocess.run(
+                        [sys.executable, str(UPLOADER), "--file", str(path),
+                         "--endpoint-url", f"https://127.0.0.1:{server.server_port}", "--bucket", "cmux-binaries",
+                         "--key", "nightly/cmux.dmg", "--cache-control", CACHE_CONTROL],
+                        env=env, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                    )
+                    return name, (result, time.monotonic() - started, received, body)
+                finally:
+                    server.shutdown()
+                    thread.join()
+                    server.server_close()
+
+            if name == "download_trickles":
+                env.update(CMUX_R2_UPLOAD_RETRY_DELAY="0", CMUX_R2_UPLOAD_ATTEMPTS="2",
+                           CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1", CMUX_R2_DOWNLOAD_MIN_BYTES_PER_SECOND=str(1 << 40))
+
+                class Handler(http.server.BaseHTTPRequestHandler):
+                    def do_GET(self):
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(1 << 30))
+                        self.end_headers()
+                        try:
+                            for _ in range(100):
+                                self.wfile.write(b"x")
+                                self.wfile.flush()
+                                time.sleep(0.05)
+                        except OSError:
+                            pass
+
+                    def log_message(self, *_args):
+                        pass
+
+                server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+                server.daemon_threads = True
+                server.socket = cls.tls_context.wrap_socket(server.socket, server_side=True)
+                thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+                thread.start()
+                try:
+                    target = work / "downloaded"
+                    started = time.monotonic()
+                    result = subprocess.run(
+                        [sys.executable, str(UPLOADER), "--endpoint-url", f"https://127.0.0.1:{server.server_port}",
+                         "--bucket", "cmux-binaries", "--key", "nightly/appcast.xml", "--download-to", str(target)],
+                        env=env, capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
+                    )
+                    return name, (result, time.monotonic() - started, target.exists(), target.with_name("downloaded.partial").exists())
+                finally:
+                    server.shutdown()
+                    thread.join()
+                    server.server_close()
+
+            if name == "download_never_starts":
+                env.update(CMUX_R2_UPLOAD_RETRY_DELAY="0", CMUX_R2_UPLOAD_ATTEMPTS="2",
+                           CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1")
+
+                class Handler(http.server.BaseHTTPRequestHandler):
+                    def do_GET(self):
+                        time.sleep(5)  # sleep-ok: a server whose answer never starts within the 1 s attempt deadline
+
+                    def log_message(self, *_args):
+                        pass
+
+                server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+                server.daemon_threads = True
+                server.socket = cls.tls_context.wrap_socket(server.socket, server_side=True)
+                thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+                thread.start()
+                try:
+                    target = work / "downloaded"
+                    started = time.monotonic()
+                    result = subprocess.run(
+                        [sys.executable, str(UPLOADER), "--endpoint-url", f"https://127.0.0.1:{server.server_port}",
+                         "--bucket", "cmux-binaries", "--key", "nightly/appcast.xml", "--download-to", str(target)],
+                        env=env, capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
+                    )
+                    return name, (result, time.monotonic() - started)
+                finally:
+                    server.shutdown()
+                    thread.join()
+                    server.server_close()
+
+            if name == "write_once_trickles":
+                env.update(CMUX_R2_UPLOAD_RETRY_DELAY="0", CMUX_R2_UPLOAD_ATTEMPTS="2",
+                           CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1")
+                gets = []
+
+                class Handler(http.server.BaseHTTPRequestHandler):
+                    def do_HEAD(self):
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(BODY)))
+                        self.end_headers()
+
+                    def do_GET(self):
+                        gets.append(self.path)
+                        self.send_response(200)
+                        if len(gets) > 1:
+                            self.send_header("Content-Length", str(len(BODY)))
+                            self.end_headers()
+                            self.wfile.write(BODY)
+                            return
+                        self.send_header("Content-Length", str(1 << 30))
+                        self.end_headers()
+                        try:
+                            for _ in range(100):
+                                self.wfile.write(b"x")
+                                self.wfile.flush()
+                                time.sleep(0.05)
+                        except OSError:
+                            pass
+
+                    def do_PUT(self):
+                        raise AssertionError("an identical object is never written again")
+
+                    def log_message(self, *_args):
+                        pass
+
+                server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+                server.daemon_threads = True
+                server.socket = cls.tls_context.wrap_socket(server.socket, server_side=True)
+                thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+                thread.start()
+                try:
+                    path = work / "appcast.xml"
+                    path.write_bytes(BODY)
+                    started = time.monotonic()
+                    result = subprocess.run(
+                        [sys.executable, str(UPLOADER), "--file", str(path),
+                         "--endpoint-url", f"https://127.0.0.1:{server.server_port}", "--bucket", "cmux-binaries",
+                         "--key", "nightly/appcast.xml", "--cache-control", CACHE_CONTROL, "--write-once"],
+                        env=env, capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
+                    )
+                    return name, (result, time.monotonic() - started, len(gets))
+                finally:
+                    server.shutdown()
+                    thread.join()
+                    server.server_close()
+
+            raise AssertionError(f"unknown slow case {name}")
+
+        order = ("slow_large_put", "download_trickles", "download_never_starts", "write_once_trickles")
+        workers = min(4, max(2, _usable_cpus()))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            cls._slow_cases = dict(pool.map(run_slow, order))
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.env = dict(self._base_env)
 
     def upload(self, name="appcast.xml", *flags, endpoint="https://example.invalid", body=BODY):
         path = self.root / name
@@ -87,7 +298,7 @@ class R2UploadRequestsTests(unittest.TestCase):
         self.assertIn("content-type", signed)
         self.assertEqual(signed, sorted(signed))
 
-    def start_endpoint(self, existing=False, *, tls=True, redirects=None, put_status=200, read_statuses=None):
+    def _open_endpoint(self, existing=False, *, tls=True, redirects=None, put_status=200, read_statuses=None):
         requests = []
         pending = {method: list(codes) for method, codes in (read_statuses or {}).items()}
 
@@ -130,9 +341,15 @@ class R2UploadRequestsTests(unittest.TestCase):
             thread.join()
             server.server_close()
 
-        self.addCleanup(stop)
         scheme = "https" if tls else "http"
-        return f"{scheme}://127.0.0.1:{server.server_port}", requests
+        return f"{scheme}://127.0.0.1:{server.server_port}", requests, stop
+
+    def start_endpoint(self, existing=False, *, tls=True, redirects=None, put_status=200, read_statuses=None):
+        url, requests, stop = self._open_endpoint(
+            existing=existing, tls=tls, redirects=redirects, put_status=put_status, read_statuses=read_statuses,
+        )
+        self.addCleanup(stop)
+        return url, requests
 
     def start_flaky_endpoint(self, failures):
         """A bucket whose first PUTs fail: "503", "drop" (the connection closes
@@ -215,15 +432,23 @@ class R2UploadRequestsTests(unittest.TestCase):
             ({"HEAD": [404]}, digest, True, ["HEAD"], False),
             ({}, "0" * 64, False, ["HEAD", "GET"], None),
         )
-        for statuses, expected, success, methods, present in cases:
+        prepared = [(*case, *self.start_endpoint(existing=True, read_statuses=case[0])) for case in cases]
+
+        def run_case(item):
+            statuses, expected, success, methods, present, endpoint, requests = item
+            result = subprocess.run(
+                [sys.executable, str(UPLOADER), "--endpoint-url", endpoint,
+                 "--bucket", "cmux-binaries", "--key", "nightly/appcast.xml",
+                 "--preflight-only", "--expected-sha256", expected],
+                env=self.env, capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL,
+            )
+            return statuses, expected, success, methods, present, result, requests
+
+        workers = min(4, max(2, _usable_cpus()))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outcomes = list(pool.map(run_case, prepared))
+        for statuses, expected, success, methods, present, result, requests in outcomes:
             with self.subTest(statuses=statuses, expected=expected):
-                endpoint, requests = self.start_endpoint(existing=True, read_statuses=statuses)
-                result = subprocess.run(
-                    [sys.executable, str(UPLOADER), "--endpoint-url", endpoint,
-                     "--bucket", "cmux-binaries", "--key", "nightly/appcast.xml",
-                     "--preflight-only", "--expected-sha256", expected],
-                    env=self.env, capture_output=True, text=True, timeout=10,
-                )
                 self.assertEqual(result.returncode == 0, success, result.stderr)
                 self.assertEqual([r[0] for r in requests], methods)
                 if success:
@@ -318,16 +543,36 @@ class R2UploadRequestsTests(unittest.TestCase):
         # Run 40629788539: one PUT's "write operation timed out" failed the
         # whole cmux-tui tree publication.
         self.env["CMUX_R2_UPLOAD_RETRY_DELAY"] = "0"
-        for failures in (["503"], ["drop"], ["drop", "503", "429"]):
-            for flags in ((), ("--write-once",)):
-                with self.subTest(failures=failures, flags=flags):
-                    endpoint, requests, stored = self.start_flaky_endpoint(failures)
-                    result = self.upload("appcast.xml", *flags, endpoint=endpoint)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn("Uploaded", result.stdout)
-                    self.assertEqual(stored, {"/cmux-binaries/nightly/appcast.xml": BODY})
-                    self.assertEqual([r[0] for r in requests].count("PUT"), len(failures) + 1)
-                    self.assertIn(f"attempt 1 of 4 failed", result.stderr)
+        cases = [(failures, flags) for failures in (["503"], ["drop"], ["drop", "503", "429"])
+                 for flags in ((), ("--write-once",))]
+        path = self.root / "appcast.xml"
+        path.write_bytes(BODY)
+
+        prepared = [
+            (failures, flags, *self.start_flaky_endpoint(failures))
+            for failures, flags in cases
+        ]
+
+        def run_case(item):
+            failures, flags, endpoint, requests, stored = item
+            result = subprocess.run(
+                [sys.executable, str(UPLOADER), "--file", str(path),
+                 "--endpoint-url", endpoint, "--bucket", "cmux-binaries",
+                 "--key", "nightly/appcast.xml", "--cache-control", CACHE_CONTROL, *flags],
+                env=self.env, capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL,
+            )
+            return failures, flags, result, requests, stored
+
+        workers = min(4, max(2, _usable_cpus()))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outcomes = list(pool.map(run_case, prepared))
+        for failures, flags, result, requests, stored in outcomes:
+            with self.subTest(failures=failures, flags=flags):
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Uploaded", result.stdout)
+                self.assertEqual(stored, {"/cmux-binaries/nightly/appcast.xml": BODY})
+                self.assertEqual([r[0] for r in requests].count("PUT"), len(failures) + 1)
+                self.assertIn(f"attempt 1 of 4 failed", result.stderr)
 
     def test_dmg_put_timing_separates_setup_socket_and_response(self):
         import importlib.util
@@ -389,63 +634,9 @@ class R2UploadRequestsTests(unittest.TestCase):
         self.assertNotIn("R2 DMG ", self.upload(name + ".signature.json", "--write-once", endpoint=endpoint).stderr)
 
     def test_a_slow_large_put_is_bounded_by_idle_gaps_not_total_time(self):
-        # Run 41814490749: the nightly DMG's PUT failed four times with "The
-        # write operation timed out" because one sendall() of the whole body
-        # had 30 s in all. A transfer that keeps moving must finish however
-        # long it takes; here it takes several idle timeouts in all.
-        # The server reads slowly only for PACED seconds, then drains the rest
-        # at once. The client must still be sending when the pacing ends, or
-        # its wait for the response holds what the kernel buffered and outlasts
-        # the idle timeout (cmuxterm-hq#7079: the client handed off 12 MiB in
-        # 1.0 s; the server read it for 4.8 s). Autotuned loopback buffers
-        # reach tens of MiB on some hosts (a CI runner took the whole 32 MiB in
-        # 0.6 s), so the server fixes its receive buffer before listen(): that
-        # turns receive autotuning off and keeps the window, and with it the
-        # client's send buffer, to a few MiB whatever the host's sysctls say.
-        self.env["CMUX_R2_UPLOAD_IDLE_SECONDS"] = "2"
-        self.env["CMUX_R2_UPLOAD_ATTEMPTS"] = "1"
-        paced = 5.0  # 2.5 idle timeouts
-        received = []
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_PUT(self):
-                remaining = int(self.headers["Content-Length"])
-                received.append(self.headers.get("Transfer-Encoding"))
-                body = bytearray()
-                until = time.monotonic() + paced
-                while remaining:
-                    piece = self.rfile.read(min(remaining, 256 << 10))
-                    if not piece:
-                        break  # the client gave up mid-body; reading on would spin and hang the cleanup
-                    body += piece
-                    remaining -= len(piece)
-                    if time.monotonic() < until:
-                        time.sleep(0.1)
-                received.append(bytes(body))
-                self.send_response(200)
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-
-            def log_message(self, *_args):
-                pass
-
-        server = http.server.HTTPServer(("127.0.0.1", 0), Handler, bind_and_activate=False)
-        server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 << 10)
-        server.server_bind()
-        server.server_activate()
-        server.socket = self.tls_context.wrap_socket(server.socket, server_side=True)
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-        thread.start()
-        self.addCleanup(lambda: (server.shutdown(), thread.join(), server.server_close()))
-
-        # 2.5 MiB/s for 5 s is 12.5 MiB; 32 MiB keeps the client sending past
-        # the paced reads with the bounded buffers, so no gap is waiting on
-        # them, and the whole upload takes more than two idle timeouts.
-        body = os.urandom(32 << 20)
-        started = time.monotonic()
-        result = self.upload("cmux.dmg", endpoint=f"https://127.0.0.1:{server.server_port}", body=body)
+        result, elapsed, received, body = self._slow_cases["slow_large_put"]
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertGreater(time.monotonic() - started, 2 * 2)
+        self.assertGreater(elapsed, 2 * 2)
         self.assertEqual(received, [None, body])
 
     def test_a_write_once_put_that_landed_unanswered_reads_as_present(self):
@@ -469,117 +660,26 @@ class R2UploadRequestsTests(unittest.TestCase):
                     self.assertIn("immutable-r2-conflict", result.stdout)
 
     def test_a_download_that_trickles_is_cut_at_its_deadline(self):
-        # Never idle long enough for the socket timeout, never done.
-        # The floor rate is set so high that the object's size never stretches the 1 s deadline
-        # (_size_deadline: 1 GiB at the default 256 KiB/s would allow 4,096 s, past this test's 10 s bound).
-        self.env.update(CMUX_R2_UPLOAD_RETRY_DELAY="0", CMUX_R2_UPLOAD_ATTEMPTS="2",
-                        CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1", CMUX_R2_DOWNLOAD_MIN_BYTES_PER_SECOND=str(1 << 40))
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(200)
-                self.send_header("Content-Length", str(1 << 30))
-                self.end_headers()
-                try:
-                    # Under one 64 KiB chunk in all, a byte at a time.
-                    for _ in range(100):
-                        self.wfile.write(b"x")
-                        self.wfile.flush()
-                        time.sleep(0.05)
-                except OSError:
-                    pass
-
-            def log_message(self, *_args):
-                pass
-
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        server.socket = self.tls_context.wrap_socket(server.socket, server_side=True)
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-        thread.start()
-        self.addCleanup(lambda: (server.shutdown(), thread.join(), server.server_close()))
-        started = time.monotonic()
-        result, target = self.download(f"https://127.0.0.1:{server.server_port}")
+        result, elapsed, target_exists, partial_exists = self._slow_cases["download_trickles"]
         self.assertNotEqual(result.returncode, 0)
-        self.assertLess(time.monotonic() - started, 8)
+        self.assertLess(elapsed, 8)
         self.assertIn("too slow", result.stderr)
-        self.assertFalse(target.exists())
-        self.assertFalse(target.with_name("downloaded.partial").exists())
+        self.assertFalse(target_exists)
+        self.assertFalse(partial_exists)
 
     def test_a_download_whose_answer_never_starts_is_cut_at_its_deadline(self):
-        # The deadline covers the request too, not only the body.
-        self.env.update(CMUX_R2_UPLOAD_RETRY_DELAY="0", CMUX_R2_UPLOAD_ATTEMPTS="2",
-                        CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1")
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                time.sleep(5)  # sleep-ok: a server whose answer never starts within the 1 s attempt deadline
-
-            def log_message(self, *_args):
-                pass
-
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        server.daemon_threads = True
-        server.socket = self.tls_context.wrap_socket(server.socket, server_side=True)
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-        thread.start()
-        self.addCleanup(lambda: (server.shutdown(), thread.join(), server.server_close()))
-        started = time.monotonic()
-        result, target = self.download(f"https://127.0.0.1:{server.server_port}")
+        result, elapsed = self._slow_cases["download_never_starts"]
         self.assertNotEqual(result.returncode, 0)
-        self.assertLess(time.monotonic() - started, 5)
+        self.assertLess(elapsed, 5)
         self.assertIn("too slow", result.stderr)
 
     def test_a_write_once_read_back_that_trickles_is_cut_and_retried(self):
-        # Runs 42637934072 and 42638931588: the cmux-tui publish sat 73 min in
-        # the read-back of an object already there, and the nightly waiting for
-        # its tree failed. The first read-back trickles; the retry reads it whole.
-        self.env.update(CMUX_R2_UPLOAD_RETRY_DELAY="0", CMUX_R2_UPLOAD_ATTEMPTS="2",
-                        CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1")
-        gets = []
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_HEAD(self):
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(BODY)))
-                self.end_headers()
-
-            def do_GET(self):
-                gets.append(self.path)
-                self.send_response(200)
-                if len(gets) > 1:
-                    self.send_header("Content-Length", str(len(BODY)))
-                    self.end_headers()
-                    self.wfile.write(BODY)
-                    return
-                self.send_header("Content-Length", str(1 << 30))
-                self.end_headers()
-                try:
-                    for _ in range(100):
-                        self.wfile.write(b"x")
-                        self.wfile.flush()
-                        time.sleep(0.05)
-                except OSError:
-                    pass
-
-            def do_PUT(self):
-                raise AssertionError("an identical object is never written again")
-
-            def log_message(self, *_args):
-                pass
-
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        server.daemon_threads = True
-        server.socket = self.tls_context.wrap_socket(server.socket, server_side=True)
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-        thread.start()
-        self.addCleanup(lambda: (server.shutdown(), thread.join(), server.server_close()))
-        started = time.monotonic()
-        result = self.upload("appcast.xml", "--write-once", endpoint=f"https://127.0.0.1:{server.server_port}")
+        result, elapsed, get_count = self._slow_cases["write_once_trickles"]
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertLess(time.monotonic() - started, 8)
+        self.assertLess(elapsed, 8)
         self.assertIn("too slow", result.stderr)
         self.assertIn("Already present with matching digest", result.stdout)
-        self.assertEqual(len(gets), 2)
+        self.assertEqual(get_count, 2)
 
     def test_the_deadline_is_not_swallowed_by_a_connect_over_several_addresses(self):
         # socket.create_connection tries each resolved address and catches
@@ -692,24 +792,52 @@ class R2UploadRequestsTests(unittest.TestCase):
 
     def test_signed_requests_never_follow_redirects(self):
         self.env["AWS_SESSION_TOKEN"] = "example-session-token"
-        for target_kind in ("https", "http", "same-origin"):
-            collector, collected = self.start_endpoint(existing=True, tls=target_kind != "http")
-            target = "/redirect-target" if target_kind == "same-origin" else collector + "/redirect-target"
-            for method in ("HEAD", "GET", "PUT"):
-                for code in (301, 302, 303, 307, 308):
-                    with self.subTest(target=target_kind, method=method, code=code):
-                        collected.clear()
-                        endpoint, requests = self.start_endpoint(existing=True, redirects={method: (code, target)})
-                        flags = () if method == "PUT" else ("--write-once",)
-                        result = self.upload("appcast.xml", *flags, endpoint=endpoint)
-                        expected = ["HEAD", "GET"] if method == "GET" else [method]
-                        self.assertEqual(collected, [], "Redirect must not forward signed headers to another origin")
-                        self.assertEqual([r[0] for r in requests], expected)
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertIn(f"HTTP {code}", result.stderr)
-                        headers = {k.lower(): v for k, v in requests[-1][2].items()}
-                        self.assertIn("authorization", headers)
-                        self.assertEqual(headers["x-amz-security-token"], self.env["AWS_SESSION_TOKEN"])
+        path = self.root / "appcast.xml"
+        path.write_bytes(BODY)
+        env = dict(self.env)
+        cases = [
+            (target_kind, method, code)
+            for target_kind in ("https", "http", "same-origin")
+            for method in ("HEAD", "GET", "PUT")
+            for code in (301, 302, 303, 307, 308)
+        ]
+
+        def run_case(case):
+            target_kind, method, code = case
+            collector, collected, stop_collector = self._open_endpoint(existing=True, tls=target_kind != "http")
+            try:
+                target = "/redirect-target" if target_kind == "same-origin" else collector + "/redirect-target"
+                endpoint, requests, stop_endpoint = self._open_endpoint(
+                    existing=True, redirects={method: (code, target)},
+                )
+                try:
+                    flags = () if method == "PUT" else ("--write-once",)
+                    result = subprocess.run(
+                        [sys.executable, str(UPLOADER), "--file", str(path),
+                         "--endpoint-url", endpoint, "--bucket", "cmux-binaries",
+                         "--key", "nightly/appcast.xml", "--cache-control", CACHE_CONTROL, *flags],
+                        env=env, capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
+                    )
+                finally:
+                    stop_endpoint()
+                return case, result, requests, collected
+            finally:
+                stop_collector()
+
+        workers = min(4, max(2, _usable_cpus()))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outcomes = list(pool.map(run_case, cases))
+
+        for (target_kind, method, code), result, requests, collected in outcomes:
+            with self.subTest(target=target_kind, method=method, code=code):
+                expected = ["HEAD", "GET"] if method == "GET" else [method]
+                self.assertEqual(collected, [], "Redirect must not forward signed headers to another origin")
+                self.assertEqual([r[0] for r in requests], expected)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"HTTP {code}", result.stderr)
+                headers = {k.lower(): v for k, v in requests[-1][2].items()}
+                self.assertIn("authorization", headers)
+                self.assertEqual(headers["x-amz-security-token"], self.env["AWS_SESSION_TOKEN"])
 
     def test_repair_reader_rejects_plaintext_and_redirects(self):
         self.env["AWS_SESSION_TOKEN"] = "example-session-token"

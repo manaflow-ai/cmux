@@ -5,6 +5,7 @@ cmux#62161: a read with no bound hung the post. cmux#66163 (2026-11-29): a fixed
 was moving, the screens went silently missing, and then `gh pr view` died of SIGPIPE (-13) and lost the result."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import os
@@ -23,6 +24,17 @@ import ios_verify  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _usable_cpus() -> int:
+    ci_dir = str(ROOT / "scripts" / "ci")
+    if ci_dir not in sys.path:
+        sys.path.insert(0, ci_dir)
+    try:
+        import ci_process_tree  # by name: one module object per file (tests/test_script_module_loads.py)
+        return ci_process_tree.usable_cpus()
+    except (ImportError, AttributeError):
+        return os.cpu_count() or 4
+
+
 def evidence(names: list[str]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -32,81 +44,143 @@ def evidence(names: list[str]) -> bytes:
 
 
 class FetchReadTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        poll = mock.patch.object(ios_verify, "FETCH_POLL_S", 0.1)
-        poll.start()
-        self.addCleanup(poll.stop)
-        wait = mock.patch.object(ios_verify, "FETCH_RETRY_WAIT_S", 0.5)
-        wait.start()
-        self.addCleanup(wait.stop)
+    _RUNNER = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import ios_verify\n"
+        "ios_verify.FETCH_POLL_S = 0.1\n"
+        "ios_verify.FETCH_RETRY_WAIT_S = 0.5\n"
+        "tries = int(sys.argv[6])\n"
+        "if tries > 0:\n"
+        "    ios_verify.FETCH_TRIES = tries\n"
+        "dest = Path(sys.argv[3])\n"
+        "got, why = ios_verify.fetch_read(sys.argv[2], dest, timeout=int(sys.argv[4]), stall=int(sys.argv[5]))\n"
+        "entries = sorted(p.name for p in dest.iterdir()) if dest.exists() else []\n"
+        "print(json.dumps({'names': sorted(p.name for p in got), 'why': why, 'entries': entries}))\n"
+    )
 
-    def client(self, body: str) -> None:
-        """A `cmux-ci` on PATH that runs BODY (bash); $3 is the output path."""
-        bin_dir = self.tmp / "bin"
-        bin_dir.mkdir()
-        exe = bin_dir / "cmux-ci"
-        exe.write_text("#!/usr/bin/env bash\n" + body)
-        exe.chmod(0o755)
-        env = mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"})
-        env.start()
-        self.addCleanup(env.stop)
+    @classmethod
+    def _exec_case(cls, prepared):
+        name, case_dir, bin_dir, step_id, dest, timeout, stall, tries, stamps = prepared
+        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "PYTHONDONTWRITEBYTECODE": "1"}
+        proc = subprocess.run(
+            [sys.executable, "-c", cls._RUNNER, str(ROOT / "scripts" / "ci"), step_id, str(dest),
+             str(timeout), str(stall), str(tries)],
+            env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"{name} failed (rc={proc.returncode}): {proc.stdout}\n{proc.stderr}")
+        payload = json.loads(proc.stdout.splitlines()[-1])
+        stamps_vals = [float(x) for x in stamps.read_text().split()] if stamps is not None and stamps.exists() else []
+        return name, (payload["names"], payload["why"], payload["entries"], stamps_vals)
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        base_dir = Path(tempfile.mkdtemp(prefix="ios-verify-fetch-"))
+        cls.addClassCleanup(shutil.rmtree, base_dir, True)
+        # Pre-write every executable `cmux-ci` stub and fixture zip on the main thread before spawning workers.
+        prepared = []
+
+        def add_case(name: str, step_id: str, script_fn, *, zip_files: list[str] | None = None,
+                     timeout: float = 60, stall: float = 1, tries: int = 0, track_stamps: bool = False):
+            case_dir = base_dir / name
+            bin_dir = case_dir / "bin"
+            bin_dir.mkdir(parents=True)
+            if zip_files is not None:
+                (case_dir / "z.zip").write_bytes(evidence(zip_files))
+            stamps = (case_dir / "stamps") if track_stamps else None
+            exe = bin_dir / "cmux-ci"
+            exe.write_text("#!/usr/bin/env bash\n" + script_fn(case_dir, stamps))
+            exe.chmod(0o755)
+            prepared.append((name, case_dir, bin_dir, step_id, case_dir / step_id, timeout, stall, tries, stamps))
+
+        # Order longest cases first so all 7 overlap cleanly even on 2-CPU cgroup-throttled runners.
+        add_case(
+            "slow_moving", "s1",
+            lambda d, _: ('d=$(dirname "$3"); for i in 1 2 3 4 5 6; do echo -n x >> "$d/.fleet-download-t"; sleep 0.4; done\n'
+                          f'rm "$d/.fleet-download-t"; cp {d}/z.zip "$3"\n'),
+            zip_files=["a-attachments/one.png", "ui-video-small.mp4", "build.log"],
+            timeout=60, stall=1,
+        )
+        add_case(
+            "retry_outage", "s7",
+            lambda _d, s: f'date +%s.%N >> {s}; echo "controller unavailable (infra)" >&2; exit 69\n',
+            timeout=60, stall=5, track_stamps=True,
+        )
+        add_case(
+            "retry_stalls", "s6",
+            lambda d, _: (f'n={d}/tries; echo x >> "$n"; [[ $(wc -l < "$n") -ge 2 ]] || '
+                          '{ echo "controller unavailable (infra)" >&2; exit 69; }\n'
+                          'echo -n abc > "$(dirname "$3")/.fleet-download-t"; sleep 30\n'),
+            timeout=60, stall=1, tries=2,
+        )
+        add_case(
+            "stalled", "s2",
+            lambda _d, _: 'echo -n abc > "$(dirname "$3")/.fleet-download-t"; sleep 30\n',
+            timeout=60, stall=1,
+        )
+        add_case(
+            "ceiling", "s3",
+            lambda _d, _: 'd=$(dirname "$3"); while :; do echo -n x >> "$d/.fleet-download-t"; sleep 0.1; done\n',
+            timeout=1, stall=30,
+        )
+        add_case(
+            "retry_succeeds", "s5",
+            lambda d, _: (f'n={d}/tries; echo x >> "$n"; [[ $(wc -l < "$n") -ge 2 ]] || '
+                          '{ echo "controller HTTP 503" >&2; exit 69; }\n'
+                          f'cp {d}/z.zip "$3"\n'),
+            zip_files=["one.png"],
+            timeout=60, stall=5,
+        )
+        add_case(
+            "failed_read", "s4",
+            lambda _d, _: 'echo "cmux-ci: controller HTTP 503: the controller is starting; retry" >&2; exit 69\n',
+            timeout=10, stall=5, tries=1,
+        )
+
+        cls._cases = {}
+        workers = min(4, max(2, _usable_cpus()))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for name, outcome in pool.map(cls._exec_case, prepared):
+                cls._cases[name] = outcome
 
     def test_a_slow_read_that_keeps_moving_is_not_cut(self) -> None:
-        (self.tmp / "z.zip").write_bytes(evidence(["a-attachments/one.png", "ui-video-small.mp4", "build.log"]))
         # 2.4 s of steady bytes against a 1 s stall bound: the old fixed bound would have cut it.
-        self.client('d=$(dirname "$3"); for i in 1 2 3 4 5 6; do echo -n x >> "$d/.fleet-download-t"; sleep 0.4; done\n'
-                    f'rm "$d/.fleet-download-t"; cp {self.tmp}/z.zip "$3"\n')
-        got, why = ios_verify.fetch_read("s1", self.tmp / "s1", timeout=60, stall=1)
+        names, why, _entries, _stamps = self._cases["slow_moving"]
         self.assertIsNone(why)
-        self.assertEqual(sorted(p.name for p in got), ["one.png", "ui-video-small.mp4"])
+        self.assertEqual(names, ["one.png", "ui-video-small.mp4"])
 
     def test_a_stalled_read_stops_and_says_why(self) -> None:
-        self.client('echo -n abc > "$(dirname "$3")/.fleet-download-t"; sleep 30\n')
-        got, why = ios_verify.fetch_read("s2", self.tmp / "s2", timeout=60, stall=1)
-        self.assertEqual(got, [])
+        names, why, entries, _stamps = self._cases["stalled"]
+        self.assertEqual(names, [])
         self.assertIn("no byte for 1 s", why)
-        self.assertEqual(list((self.tmp / "s2").iterdir()), [])
+        self.assertEqual(entries, [])
 
     def test_the_ceiling_still_holds(self) -> None:
-        self.client('d=$(dirname "$3"); while :; do echo -n x >> "$d/.fleet-download-t"; sleep 0.1; done\n')
-        got, why = ios_verify.fetch_read("s3", self.tmp / "s3", timeout=1, stall=30)
-        self.assertEqual(got, [])
+        names, why, _entries, _stamps = self._cases["ceiling"]
+        self.assertEqual(names, [])
         self.assertIn("still reading after 1 s", why)
 
     def test_a_failed_read_says_its_error(self) -> None:
-        self.client('echo "cmux-ci: controller HTTP 503: the controller is starting; retry" >&2; exit 69\n')
-        with mock.patch.object(ios_verify, "FETCH_TRIES", 1):
-            got, why = ios_verify.fetch_read("s4", self.tmp / "s4", timeout=10, stall=5)
-        self.assertEqual(got, [])
+        names, why, _entries, _stamps = self._cases["failed_read"]
+        self.assertEqual(names, [])
         self.assertIn("exited 69", why)
         self.assertIn("HTTP 503", why)
 
     def test_a_read_the_client_gave_up_on_is_tried_again(self) -> None:
-        (self.tmp / "z.zip").write_bytes(evidence(["one.png"]))
-        self.client(f'n={self.tmp}/tries; echo x >> "$n"; [[ $(wc -l < "$n") -ge 2 ]] || '
-                    '{ echo "controller HTTP 503" >&2; exit 69; }\n'
-                    f'cp {self.tmp}/z.zip "$3"\n')
-        got, why = ios_verify.fetch_read("s5", self.tmp / "s5", timeout=60, stall=5)
+        names, why, _entries, _stamps = self._cases["retry_succeeds"]
         self.assertIsNone(why)
-        self.assertEqual([p.name for p in got], ["one.png"])
+        self.assertEqual(names, ["one.png"])
 
     def test_a_retry_that_stalls_keeps_the_first_error(self) -> None:
-        self.client(f'n={self.tmp}/tries; echo x >> "$n"; [[ $(wc -l < "$n") -ge 2 ]] || '
-                    '{ echo "controller unavailable (infra)" >&2; exit 69; }\n'
-                    'echo -n abc > "$(dirname "$3")/.fleet-download-t"; sleep 30\n')
-        with mock.patch.object(ios_verify, "FETCH_TRIES", 2):
-            got, why = ios_verify.fetch_read("s6", self.tmp / "s6", timeout=60, stall=1)
-        self.assertEqual(got, [])
+        names, why, _entries, _stamps = self._cases["retry_stalls"]
+        self.assertEqual(names, [])
         self.assertIn("controller unavailable (infra)", why)
         self.assertIn("read again: no byte for 1 s", why)
 
     def test_a_retry_waits_out_a_short_outage(self) -> None:
-        stamps = self.tmp / "stamps"
-        self.client(f'date +%s.%N >> {stamps}; echo "controller unavailable (infra)" >&2; exit 69\n')
-        got, why = ios_verify.fetch_read("s7", self.tmp / "s7", timeout=60, stall=5)
-        t = [float(x) for x in stamps.read_text().split()]
+        _names, why, _entries, t = self._cases["retry_outage"]
         self.assertEqual(len(t), 3)
         self.assertGreaterEqual(t[1] - t[0], 0.45)
         self.assertGreaterEqual(t[2] - t[1], 0.95)  # the wait grows with each try

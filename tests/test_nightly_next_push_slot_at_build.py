@@ -24,10 +24,15 @@ Manual lane (Lawrence 2026-10-23: no new CI tests, lifted 2026-11-18): python3 t
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import datetime as dt
 import importlib.util
 import itertools
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,6 +51,19 @@ from nightly_workflow_text import inline_scripts  # noqa: E402
 from nightly_expr_eval import evaluate  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
+
+
+def _usable_cpus() -> int:
+    ci_dir = str(ROOT / "scripts" / "ci")
+    if ci_dir not in sys.path:
+        sys.path.insert(0, ci_dir)
+    try:
+        import ci_process_tree  # by name: one module object per file (tests/test_script_module_loads.py)
+        return ci_process_tree.usable_cpus()
+    except (ImportError, AttributeError):
+        return os.cpu_count() or 4
+
+
 # inline_scripts(): decide's github-script lives in scripts/ci/nightly-steps/decide.cjs since cmux#73996 (the step
 # requires it); read it back inline so DECIDE_JS is decide's script, not the one-line require.
 failures: list[str] = []
@@ -58,8 +76,17 @@ def run_checks() -> None:
     NOTES_SCRIPT = ROOT / "scripts" / "ci" / "nightly-steps" / "publish-prepare-release-notes.sh"
 
 
+    parsed_expr: dict[str, object] = {}
+
+    def _parse(expr: str):
+        tree = parsed_expr.get(expr)
+        if tree is None:
+            tree = parse_expression(expr)
+            parsed_expr[expr] = tree
+        return tree
+
     def substitute(text: str, context: dict) -> str:
-        return gh_expressions.EXPRESSION.sub(lambda m: str(evaluate(parse_expression(m[1]), context)), text)
+        return gh_expressions.EXPRESSION.sub(lambda m: str(evaluate(_parse(m[1]), context)), text)
 
 
     def context(event: str = "push", one_job: str = "on", **extra) -> dict:
@@ -307,36 +334,181 @@ def run_checks() -> None:
             failures.append("wake-nightly-next-tick checks out scripts/cmux-next/lib (origin-net.sh, the ls-remote read)")
 
 
-    def slot_left_retry(head: str | None, tip: str, retry: str = "") -> list[str]:
-        """slot-left-retry.sh with nightly-next at `head` (None: the remote does not answer); the gh calls it made."""
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "gh").write_text(f'#!/bin/sh\necho "$*" >> {tmp}/calls\n')
-            (Path(tmp) / "gh").chmod(0o755)
-            answer = "exit 128" if head is None else f"printf '%s\\trefs/heads/nightly-next\\n' {head}"
-            (Path(tmp) / "git").write_text(f'#!/bin/sh\n[ "$1" = -C ] && shift 2\n[ "$1" = ls-remote ] || exit 1\n{answer}\n')
-            (Path(tmp) / "git").chmod(0o755)
-            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "TIP_SHA": tip, "REPOSITORY": "o/r",
-                   "RETRY": retry, "ORIGIN_NET_TRIES": "1"}
-            proc = subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/slot-left-retry.sh")], env=env,
-                                  capture_output=True, text=True, timeout=60)
-            if proc.returncode != 0:
-                return [f"exit {proc.returncode}: {proc.stderr[-200:]}"]
-            calls = Path(tmp) / "calls"
-            # The same-head publishing check (`gh api .../runs`, cmux#76588) reads; only dispatches are asks.
-            return [c for c in calls.read_text().splitlines() if not c.startswith("api ")] if calls.exists() else []
+    def prepare_slot_left_retry(stack: ExitStack, head: str | None, tip: str, retry: str = ""):
+        tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        (tmp / "gh").write_text(f'#!/bin/sh\necho "$*" >> {tmp}/calls\n')
+        (tmp / "gh").chmod(0o755)
+        answer = "exit 128" if head is None else f"printf '%s\\trefs/heads/nightly-next\\n' {head}"
+        (tmp / "git").write_text(f'#!/bin/sh\n[ "$1" = -C ] && shift 2\n[ "$1" = ls-remote ] || exit 1\n{answer}\n')
+        (tmp / "git").chmod(0o755)
+        env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "TIP_SHA": tip, "REPOSITORY": "o/r",
+               "RETRY": retry, "ORIGIN_NET_TRIES": "1"}
+        return ("slot_left_retry", tmp, ["bash", str(ROOT / "scripts/ci/nightly-steps/slot-left-retry.sh")], env, 60.0)
 
+    def prepare_leave_in_slot(stack: ExitStack, heads: list[str], tip: str, *, feat: str = "",
+                              asked_min_ago: float = 0.5, gh_prelude: str = "",
+                              admitted_min_ago: float | None = None, root: Path = ROOT,
+                              newer_building: int = 1, **env_extra):
+        asked = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=asked_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        admitted = asked
+        if admitted_min_ago is not None:
+            # Only a filter that reads nightly-next-one's start gets it, as from the real gh.
+            admitted += " " + (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=admitted_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        (tmp / "heads").write_text("\n".join(heads) + "\n")
+        fake = tmp / "gh"
+        fake.write_text(f"""#!/bin/sh
+echo "budget=${{GH_BUDGET_WAIT_MAX_SECONDS-unset}} $*" >> {tmp}/calls
+{gh_prelude}
+case "$2" in
+  */heads/nightly-next) n=$(cat {tmp}/n 2>/dev/null || echo 1); sed -n "${{n}}p" {tmp}/heads | grep . || tail -n 1 {tmp}/heads
+                        echo $((n + 1)) > {tmp}/n ;;
+  */heads/feat-cmux-next) echo {feat} ;;
+  list) echo 77 ;;
+  */actions/runs/77/jobs*) echo {newer_building} ;;
+  */actions/runs/*/jobs*) case "$*" in *'"nightly-next-one"'*) echo "{admitted}" ;; *) echo "{asked}" ;; esac ;;
+  */actions/runs/*) echo 2020-01-01T00:00:00Z ;;
+esac
+""")
+        fake.chmod(0o755)
+        git = tmp / "git"
+        git.write_text(f"""#!/bin/sh
+[ "$1" = -C ] && shift 2
+[ "$1" = ls-remote ] || exit 1
+n=$(cat {tmp}/n 2>/dev/null || echo 1); h=$(sed -n "${{n}}p" {tmp}/heads | grep .) || h=$(tail -n 1 {tmp}/heads)
+echo $((n + 1)) > {tmp}/n
+[ -n "$h" ] && printf '%s\\trefs/heads/nightly-next\\n' "$h"
+""")
+        git.chmod(0o755)
+        out, envfile = tmp / "out", tmp / "env"
+        envfile.write_text("")
+        env = {k: v for k, v in os.environ.items() if k not in ("LOOP_RETRY", "SUPERSEDE_SKIP")}
+        env.update(PATH=f"{tmp}:{os.environ['PATH']}", GITHUB_OUTPUT=str(out), GITHUB_ENV=str(envfile), TIP_SHA=tip,
+                   REPOSITORY="o/r", GITHUB_RUN_ID="1", YIELD_MINUTES="1", YIELD_POLL_SECONDS="0", IN_SLOT="1")
+        env.update(env_extra)
+        if "PATH" in env_extra:  # extra fakes (curl) go after this helper's gh and git
+            env["PATH"] = f"{tmp}:{env_extra['PATH']}"
+        return ("leave_in_slot", tmp, ["bash", str(root / "scripts/ci/nightly-steps/resolve-leave-build-slot.sh")], env, 120.0)
+
+    def exec_prepared_script(item):
+        key, (kind, tmp, cmd, env, timeout) = item
+        started = time.monotonic()
+        if kind == "slot_left_retry":
+            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+            if proc.returncode != 0:
+                return key, ([f"exit {proc.returncode}: {proc.stderr[-200:]}"], [], time.monotonic() - started)
+            calls_file = tmp / "calls"
+            # The same-head publishing check (`gh api .../runs`, cmux#76588) reads; only dispatches are asks.
+            lines = [c for c in calls_file.read_text().splitlines() if not c.startswith("api ")] if calls_file.exists() else []
+            return key, (lines, [], time.monotonic() - started)
+        try:
+            subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return key, (("still running after 120 s", ""), [], time.monotonic() - started)
+        elapsed = time.monotonic() - started
+        calls_file = tmp / "calls"
+        call_lines = calls_file.read_text().splitlines() if calls_file.exists() else []
+        return key, (((tmp / "out").read_text().strip(), (tmp / "env").read_text().strip()), call_lines, elapsed)
 
     RETRY_ASK = "workflow run nightly.yml --repo o/r --ref nightly-next -f nightly_next_loop_retry="
     OLD, NEW = "c31b2b6786669f7d25210f6496653b58bcc71dd3", "7341dd7bef6021463ef2ad54a9189502e8361adf"
-    if slot_left_retry(OLD, OLD) != [RETRY_ASK + "1"]:
+    OLD_HEAD, NEW_HEAD = OLD, NEW
+    FEAT_TIP = "fdb12f557063a1c5d4bb55b4ef47c6e70f6ef0b3"
+    TICK_ASK = "workflow run nightly-next-tick.yml --repo o/r --ref main"
+    MARKED = "e95bf246b8e95bf246b8e95bf246b8e95bf246b8"
+    COVER = "ed2fc0a4e183c18f83b175c8d49f4b57b1d4efce"
+
+    def compile_result(sha: str, state: str, by: str = "") -> tuple[int, dict]:
+        return 200, {"sha": sha, "repo": "o/r", "recipe_version": 2, "configuration": "release-onone", "state": state,
+                     "superseded_by": by or None}
+
+    BUILDS = ("superseded=false", "")
+    verdict_cases = (
+        ("a marked commit with no compile verdict yet", {}, BUILDS),
+        ("a marked commit whose compile is pending", {MARKED: compile_result(MARKED, "running")}, BUILDS),
+        ("a marked commit whose compile failed", {MARKED: compile_result(MARKED, "fail")}, BUILDS),
+        ("a marked commit superseded by a push still compiling",
+         {MARKED: compile_result(MARKED, "superseded", COVER), COVER: compile_result(COVER, "running")}, BUILDS),
+        # A run at the signer builds even for a buildable newer commit: the tick promotes it into another slot.
+        ("a marked commit that compiled", {MARKED: compile_result(MARKED, "pass")}, BUILDS),
+        ("a marked commit superseded by a push that compiled",
+         {MARKED: compile_result(MARKED, "superseded", COVER), COVER: compile_result(COVER, "pass")}, BUILDS),
+        ("a marked commit while the results service is down", {MARKED: (502, {})}, BUILDS),
+    )
+
+    def prepare_verdict_case(stack: ExitStack, verdicts: dict[str, tuple[int, dict]]):
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        for rel in ("scripts/ci/nightly-steps/resolve-leave-build-slot.sh", "scripts/ci/timeout.sh",
+                    "scripts/cmux-next/lib/origin-net.sh"):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, root / rel)
+        (root / "scripts/cmux-next/tree-commit-marker.sh").write_text(
+            f'#!/bin/sh\n[ "$2" = {MARKED} ] && exit 0\nexit 1\n')
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        for sha, (code, body) in verdicts.items():
+            (bin_dir / f"verdict-{sha}").write_text(json.dumps(body) + "\n" + str(code))
+        (bin_dir / "curl").write_text(f"""#!/bin/sh
+for a in "$@"; do case "$a" in http*) url="$a" ;; esac; done
+sha="${{url##*/}}"; sha="${{sha%%\\?*}}"
+[ -f {bin_dir}/verdict-$sha ] && cat {bin_dir}/verdict-$sha || printf '{{}}\\n404'
+""")
+        (bin_dir / "curl").chmod(0o755)
+        compare = f'*/compare/*) printf "%s\\n" {MARKED} {FEAT_TIP} ;; esac; case "$2" in'
+        return prepare_leave_in_slot(
+            stack, [OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, root=root,
+            gh_prelude=f'case "$2" in {compare} esac', PATH=f"{bin_dir}:{os.environ['PATH']}",
+        )
+
+    # Pre-write every executable stub (gh, git, curl) on the main thread before spawning workers.
+    with ExitStack() as stack:
+        prepared_scripts = [
+            # Longest case (1 s timeout bound) first so it overlaps completely with the fast cases.
+            ("leave_hang", prepare_leave_in_slot(
+                stack, [OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, gh_prelude="sleep 60", GH_CALL_SECONDS="1")),
+            ("retry_0", prepare_slot_left_retry(stack, OLD, OLD)),
+            ("retry_1", prepare_slot_left_retry(stack, OLD, OLD, "1")),
+            ("retry_2", prepare_slot_left_retry(stack, OLD, OLD, "2")),
+            ("retry_moved", prepare_slot_left_retry(stack, NEW, OLD)),
+            ("retry_unread", prepare_slot_left_retry(stack, None, OLD)),
+            ("leave_stale_feat", prepare_leave_in_slot(
+                stack, [OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, YIELD_POLL_SECONDS="30")),
+            ("leave_moved", prepare_leave_in_slot(
+                stack, [OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30)),
+            ("leave_newer_not_building", prepare_leave_in_slot(
+                stack, [OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, newer_building=0)),
+            ("leave_last_retry", prepare_leave_in_slot(
+                stack, [OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, LOOP_RETRY="2")),
+            ("leave_refused_tick", prepare_leave_in_slot(
+                stack, [OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, gh_prelude='[ "$1" = workflow ] && exit 1')),
+            ("leave_setup_10m", prepare_leave_in_slot(
+                stack, [OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=11, admitted_min_ago=10.5)),
+            ("leave_group_29m", prepare_leave_in_slot(
+                stack, [OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, admitted_min_ago=1)),
+            ("leave_fresh", prepare_leave_in_slot(
+                stack, [OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=1)),
+            ("leave_no_newer_feat", prepare_leave_in_slot(
+                stack, [OLD_HEAD], OLD_HEAD, asked_min_ago=30)),
+            ("leave_retry_moved", prepare_leave_in_slot(
+                stack, [NEW_HEAD], OLD_HEAD, LOOP_RETRY="1")),
+            ("leave_prebuilt", prepare_leave_in_slot(
+                stack, [NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=25, PREBUILT_APP="1")),
+            *((f"verdict_{idx}", prepare_verdict_case(stack, verdicts))
+              for idx, (_name, verdicts, _want) in enumerate(verdict_cases)),
+        ]
+        workers = min(6, max(2, _usable_cpus()))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            script_results = dict(pool.map(exec_prepared_script, prepared_scripts))
+
+    if script_results["retry_0"][0] != [RETRY_ASK + "1"]:
         failures.append("a push run that left the slot pending, with nightly-next still at its commit, gets retry 1")
-    if slot_left_retry(OLD, OLD, "1") != [RETRY_ASK + "2"]:
+    if script_results["retry_1"][0] != [RETRY_ASK + "2"]:
         failures.append("a first retry that left the slot pending gets retry 2")
-    if slot_left_retry(OLD, OLD, "2") != []:
+    if script_results["retry_2"][0] != []:
         failures.append("the loop never dispatches a third retry")
-    if slot_left_retry(NEW, OLD) != []:
+    if script_results["retry_moved"][0] != []:
         failures.append("no retry once nightly-next moved: the newer push's run builds it")
-    if slot_left_retry(None, OLD) != [RETRY_ASK + "1"]:
+    if script_results["retry_unread"][0] != [RETRY_ASK + "1"]:
         failures.append("an unread nightly-next counts as not moved (the retry leaves in resolve if it did move)")
 
     # Latest wins at the slot too. A push run checks for a newer push before the slot (resolve's leave step), then may
@@ -366,9 +538,9 @@ def run_checks() -> None:
             failures.append("the leave step runs right after the whole-Mac claim, before any build step")
         leave_if = str(leave_step.get("if", ""))
         for name, ctx in (("a push run", context()), ("the loop's retry", context("workflow_dispatch", **RETRY))):
-            if not evaluate(parse_expression(leave_if), ctx):
+            if not evaluate(_parse(leave_if), ctx):
                 failures.append(f"{name} must reach the leave step in nightly-next-one")
-        if evaluate(parse_expression(leave_if), {**context("workflow_dispatch"), "github.ref": "refs/heads/main"}):
+        if evaluate(_parse(leave_if), {**context("workflow_dispatch"), "github.ref": "refs/heads/main"}):
             failures.append("only nightly-next loop runs leave at nightly-next-one's slot")
         leave_env = leave_step.get("env") or {}
         if str(leave_env.get("IN_SLOT")) != "1" or "resolve-leave-build-slot.sh" not in str(leave_step.get("run", "")):
@@ -383,7 +555,7 @@ def run_checks() -> None:
             if name in CLEANUP:
                 continue
             try:
-                skipped = not evaluate(parse_expression(bare), {"env.LEFT_SLOT": "1"}) if bare else False
+                skipped = not evaluate(_parse(bare), {"env.LEFT_SLOT": "1"}) if bare else False
             except (ValueError, KeyError, IndexError, TypeError):
                 skipped = bare.endswith("&& !env.LEFT_SLOT") and ("||" not in bare or bare.startswith("("))
             if not skipped:
@@ -394,79 +566,14 @@ def run_checks() -> None:
             if "needs.nightly-next-one.outputs.left != 'true'" not in str(JOBS.get(job_id, {}).get("if", "")):
                 failures.append(f"{job_id} must not run for a nightly-next-one that left the slot")
 
-
-    def leave_in_slot(heads: list[str], tip: str, *, feat: str = "", asked_min_ago: float = 0.5, calls: list | None = None,
-                      gh_prelude: str = "", admitted_min_ago: float | None = None, root: Path = ROOT,
-                      newer_building: int = 1, **env_extra) -> tuple:
-        """resolve-leave-build-slot.sh with IN_SLOT=1: the fake gh answers `heads` for nightly-next in turn (the last one
-    repeats), `feat` for feat-cmux-next and, for the run's jobs, resolve's end `asked_min_ago` minutes ago. Every gh
-    call, with the GH_BUDGET_WAIT_MAX_SECONDS it saw, is appended to `calls`; `gh_prelude` runs first in the fake.
-    `admitted_min_ago` adds nightly-next-one's start (the slot admitted it) that many minutes ago."""
-        import datetime as dt
-        asked = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=asked_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        admitted = asked
-        if admitted_min_ago is not None:
-            # Only a filter that reads nightly-next-one's start gets it, as from the real gh.
-            admitted += " " + (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=admitted_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "heads").write_text("\n".join(heads) + "\n")
-            fake = Path(tmp) / "gh"
-            fake.write_text(f"""#!/bin/sh
-echo "budget=${{GH_BUDGET_WAIT_MAX_SECONDS-unset}} $*" >> {tmp}/calls
-{gh_prelude}
-case "$2" in
-  */heads/nightly-next) n=$(cat {tmp}/n 2>/dev/null || echo 1); sed -n "${{n}}p" {tmp}/heads | grep . || tail -n 1 {tmp}/heads
-                        echo $((n + 1)) > {tmp}/n ;;
-  */heads/feat-cmux-next) echo {feat} ;;
-  list) echo 77 ;;
-  */actions/runs/77/jobs*) echo {newer_building} ;;
-  */actions/runs/*/jobs*) case "$*" in *'"nightly-next-one"'*) echo "{admitted}" ;; *) echo "{asked}" ;; esac ;;
-  */actions/runs/*) echo 2020-01-01T00:00:00Z ;;
-esac
-""")
-            fake.chmod(0o755)
-            git = Path(tmp) / "git"
-            git.write_text(f"""#!/bin/sh
-[ "$1" = -C ] && shift 2
-[ "$1" = ls-remote ] || exit 1
-n=$(cat {tmp}/n 2>/dev/null || echo 1); h=$(sed -n "${{n}}p" {tmp}/heads | grep .) || h=$(tail -n 1 {tmp}/heads)
-echo $((n + 1)) > {tmp}/n
-[ -n "$h" ] && printf '%s\\trefs/heads/nightly-next\\n' "$h"
-""")
-            git.chmod(0o755)
-            out, envfile = Path(tmp) / "out", Path(tmp) / "env"
-            envfile.write_text("")
-            env = {k: v for k, v in os.environ.items() if k not in ("LOOP_RETRY", "SUPERSEDE_SKIP")}
-            env.update(PATH=f"{tmp}:{os.environ['PATH']}", GITHUB_OUTPUT=str(out), GITHUB_ENV=str(envfile), TIP_SHA=tip,
-                       REPOSITORY="o/r", GITHUB_RUN_ID="1", YIELD_MINUTES="1", YIELD_POLL_SECONDS="0", IN_SLOT="1")
-            env.update(env_extra)
-            if "PATH" in env_extra:  # extra fakes (curl) go after this helper's gh and git
-                env["PATH"] = f"{tmp}:{env_extra['PATH']}"
-            try:
-                subprocess.run(["bash", str(root / "scripts/ci/nightly-steps/resolve-leave-build-slot.sh")], env=env,
-                               check=True, capture_output=True, timeout=120)
-            except subprocess.TimeoutExpired:
-                return "still running after 120 s", ""
-            if calls is not None:
-                calls_file = Path(tmp) / "calls"
-                calls.extend(calls_file.read_text().splitlines() if calls_file.exists() else [])
-            return out.read_text().strip(), envfile.read_text().strip()
-
-
-    OLD_HEAD, NEW_HEAD = "c31b2b6786669f7d25210f6496653b58bcc71dd3", "7341dd7bef6021463ef2ad54a9189502e8361adf"
-    FEAT_TIP = "fdb12f557063a1c5d4bb55b4ef47c6e70f6ef0b3"
-    TICK_ASK = "workflow run nightly-next-tick.yml --repo o/r --ref main"
     # P2(C) waited 30 min at the slot while D and E landed. Admitted, it waits for nothing on the signing Mac (2026-11-19:
     # 63.5 of 83.0 Mac-minutes in 29 runs with no feed were this step waiting for the tick; run 44014825385 24.7 min). It
     # asks main's tick at once and leaves with pending=true; wake-nightly-next-tick retries the commit unless it moves.
-    slot_calls: list[str] = []
-    started = time.monotonic()
-    got = leave_in_slot([OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, calls=slot_calls,
-                        YIELD_POLL_SECONDS="30")
+    got, slot_calls, elapsed = script_results["leave_stale_feat"]
     if got != ("superseded=false", ""):
         failures.append(f"a push run admitted after 30 min at the slot, with newer commits on feat-cmux-next that nightly-next "
                         f"has not taken, builds its own commit (a run at the signer never leaves for them), got {got!r}")
-    if time.monotonic() - started > 20:
+    if elapsed > 20:
         failures.append("the leave step at the slot must not wait for the promotion on the signing Mac")
     if not any(call.endswith(TICK_ASK) for call in slot_calls):
         failures.append(f"a stale run at the slot asks main's tick at once ({TICK_ASK}), got {slot_calls!r}")
@@ -474,51 +581,46 @@ echo $((n + 1)) > {tmp}/n
         failures.append(f"every gh call of the leave step skips the rate-limit wait (GH_BUDGET_WAIT_MAX_SECONDS=0), "
                         f"got {slot_calls!r}")
     # nightly-next already moved when it is admitted: it leaves to that push, nothing pending, no ask needed.
-    moved_calls: list[str] = []
-    got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, calls=moved_calls)
+    got, moved_calls, _ = script_results["leave_moved"]
     if got != ("superseded=true", "LEFT_SLOT=1") or any(TICK_ASK in call for call in moved_calls):
         failures.append(f"a stale run whose head nightly-next already moved past leaves to it with nothing pending, got {got!r}")
     # nightly-next moved, but the newer run has not started building (2026-12-16 yield livelock): the run at the slot
     # keeps it and builds its own commit.
-    got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, newer_building=0)
+    got, _, _ = script_results["leave_newer_not_building"]
     if got[0] != "superseded=false":
         failures.append(f"a run at the slot must build when the newer nightly-next run has not started building, got {got!r}")
     # The loop's last retry has no retry after it: it asks the tick and builds its own commit, with no wait.
-    last_calls: list[str] = []
-    got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, calls=last_calls, LOOP_RETRY="2")
+    got, last_calls, _ = script_results["leave_last_retry"]
     if got != ("superseded=false", "") or not any(call.endswith(TICK_ASK) for call in last_calls):
         failures.append(f"the loop's last retry, stale at the slot, asks the tick and builds its commit, got {got!r}")
     # A failed ask never holds the Mac or stops the build (the wake job asks again).
-    got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30,
-                        gh_prelude='[ "$1" = workflow ] && exit 1')
+    got, _, _ = script_results["leave_refused_tick"]
     if got != ("superseded=false", ""):
         failures.append(f"a refused tick ask still builds its commit, got {got!r}")
     # A gh call that hangs (a rate-limit wait, a dead connection) is bounded: unknown keeps the slot and builds.
-    started = time.monotonic()
-    got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, gh_prelude="sleep 60", GH_CALL_SECONDS="1")
-    if time.monotonic() - started > 30 or got != ("superseded=false", ""):
+    got, _, elapsed = script_results["leave_hang"]
+    if elapsed > 30 or got != ("superseded=false", ""):
         failures.append(f"each gh call of the leave step is bounded (GH_CALL_SECONDS) and an unanswered read builds, "
-                        f"got {got!r} after {time.monotonic() - started:.0f} s")
+                        f"got {got!r} after {elapsed:.0f} s")
     # The slot wait ends when nightly-next-one starts, not at this step: retry 46215755555 of b9665b95 (2026-11-29) was
     # admitted at once on a fleet host, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" and left a free Mac.
-    got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=11, admitted_min_ago=10.5)
+    got, _, _ = script_results["leave_setup_10m"]
     if got != ("superseded=false", ""):
         failures.append(f"a run admitted at once whose runner set-up took 10 min builds its commit, got {got!r}")
-    got = leave_in_slot([OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, admitted_min_ago=1)
+    got, _, _ = script_results["leave_group_29m"]
     if got != ("superseded=false", ""):
         failures.append(f"a run admitted after 29 min in the group, with nightly-next not moved, builds its commit, got {got!r}")
     # Admitted at once (the slot was free): it builds, however old the run (resolve already checked its age).
-    fresh_calls: list[str] = []
-    if leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=1,
-                     calls=fresh_calls) != ("superseded=false", ""):
+    got, fresh_calls, _ = script_results["leave_fresh"]
+    if got != ("superseded=false", ""):
         failures.append("a run admitted with no wait at the slot builds its commit at once")
     if any("/heads/feat-cmux-next" in call for call in fresh_calls):
         failures.append(f"a fresh admission must not read the unused feature tip: {fresh_calls!r}")
     if sum("/heads/feat-cmux-next" in call for call in slot_calls) != 1:
         failures.append(f"a stale admission must still read the feature tip once: {slot_calls!r}")
-    if leave_in_slot([OLD_HEAD], OLD_HEAD, asked_min_ago=30) != ("superseded=false", ""):
+    if script_results["leave_no_newer_feat"][0] != ("superseded=false", ""):
         failures.append("a run at nightly-next's head with nothing newer on feat-cmux-next keeps the slot")
-    if leave_in_slot([NEW_HEAD], OLD_HEAD, LOOP_RETRY="1") != ("superseded=true", "LEFT_SLOT=1"):
+    if script_results["leave_retry_moved"][0] != ("superseded=true", "LEFT_SLOT=1"):
         failures.append("a loop retry whose head nightly-next moved past leaves at the slot too")
 
     # The next run's set-up overlaps this one's notarization. Push runs 43634178843, 43642011551 and 43644053566 waited
@@ -538,11 +640,11 @@ echo $((n + 1)) > {tmp}/n
         ask = one_steps[names.index(ASK_STEP)]
         ask_if = str(ask.get("if", ""))
         for name, ctx in (("a push run", context()), ("the loop's retry", context("workflow_dispatch", **RETRY))):
-            if not evaluate(parse_expression(ask_if), ctx):
+            if not evaluate(_parse(ask_if), ctx):
                 failures.append(f"{name} must ask main's tick at notarization")
-            if evaluate(parse_expression(ask_if), {**ctx, "env.LEFT_SLOT": "1"}):
+            if evaluate(_parse(ask_if), {**ctx, "env.LEFT_SLOT": "1"}):
                 failures.append(f"{name} that left the slot asks nothing at notarization")
-        if evaluate(parse_expression(ask_if), {**context("workflow_dispatch"), "github.ref": "refs/heads/main"}):
+        if evaluate(_parse(ask_if), {**context("workflow_dispatch"), "github.ref": "refs/heads/main"}):
             failures.append("only nightly-next loop runs ask the tick at notarization")
         ask_run = str(ask.get("run", ""))
         if "gh workflow run nightly-next-tick.yml" not in ask_run or "--ref main" not in ask_run or "-f sha=" in ask_run:
@@ -564,58 +666,8 @@ echo $((n + 1)) > {tmp}/n
         if kept not in names[release_at:]:
             failures.append(f"{kept!r} stays in nightly-next-one after the feed (the next build reuses its workspace)")
 
-    # A newer commit counts as buildable only when main's tick would promote it: its tree-commit marker and a passing
-    # Release compile (the tick's precheck). 2026-12-01: baa7ead8 left the free signing Mac at 06:19 and 06:53 for marked
-    # commits whose compile verdicts were "superseded" with no pass yet; the tick promoted nothing, retry 2 built baa7ead8
-    # from 07:00 and the NEXT feed sat 144 min behind main. The fake curl answers each commit's verdict from VERDICTS.
-    MARKED = "e95bf246b8e95bf246b8e95bf246b8e95bf246b8"
-    COVER = "ed2fc0a4e183c18f83b175c8d49f4b57b1d4efce"
-
-
-    def leave_with_verdicts(verdicts: dict[str, tuple[int, dict]]) -> tuple:
-        import json
-        import shutil
-        with tempfile.TemporaryDirectory() as tree:
-            root = Path(tree)
-            for rel in ("scripts/ci/nightly-steps/resolve-leave-build-slot.sh", "scripts/ci/timeout.sh",
-                        "scripts/cmux-next/lib/origin-net.sh"):
-                (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy(ROOT / rel, root / rel)
-            (root / "scripts/cmux-next/tree-commit-marker.sh").write_text(
-                f'#!/bin/sh\n[ "$2" = {MARKED} ] && exit 0\nexit 1\n')
-            bin_dir = root / "bin"
-            bin_dir.mkdir()
-            for sha, (code, body) in verdicts.items():
-                (bin_dir / f"verdict-{sha}").write_text(json.dumps(body) + "\n" + str(code))
-            (bin_dir / "curl").write_text(f"""#!/bin/sh
-for a in "$@"; do case "$a" in http*) url="$a" ;; esac; done
-sha="${{url##*/}}"; sha="${{sha%%\\?*}}"
-[ -f {bin_dir}/verdict-$sha ] && cat {bin_dir}/verdict-$sha || printf '{{}}\\n404'
-""")
-            (bin_dir / "curl").chmod(0o755)
-            compare = f'*/compare/*) printf "%s\\n" {MARKED} {FEAT_TIP} ;; esac; case "$2" in'
-            return leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, root=root,
-                                 gh_prelude=f'case "$2" in {compare} esac', PATH=f"{bin_dir}:{os.environ['PATH']}")
-
-
-    def compile_result(sha: str, state: str, by: str = "") -> tuple[int, dict]:
-        return 200, {"sha": sha, "repo": "o/r", "recipe_version": 2, "configuration": "release-onone", "state": state,
-                     "superseded_by": by or None}
-
-
-    BUILDS = ("superseded=false", "")
-    for name, verdicts, want in (
-            ("a marked commit with no compile verdict yet", {}, BUILDS),
-            ("a marked commit whose compile is pending", {MARKED: compile_result(MARKED, "running")}, BUILDS),
-            ("a marked commit whose compile failed", {MARKED: compile_result(MARKED, "fail")}, BUILDS),
-            ("a marked commit superseded by a push still compiling",
-             {MARKED: compile_result(MARKED, "superseded", COVER), COVER: compile_result(COVER, "running")}, BUILDS),
-            # A run at the signer builds even for a buildable newer commit: the tick promotes it into another slot.
-            ("a marked commit that compiled", {MARKED: compile_result(MARKED, "pass")}, BUILDS),
-            ("a marked commit superseded by a push that compiled",
-             {MARKED: compile_result(MARKED, "superseded", COVER), COVER: compile_result(COVER, "pass")}, BUILDS),
-            ("a marked commit while the results service is down", {MARKED: (502, {})}, BUILDS)):
-        got = leave_with_verdicts(verdicts)
+    for idx, (name, _verdicts, want) in enumerate(verdict_cases):
+        got = script_results[f"verdict_{idx}"][0]
         if got != want:
             failures.append(f"at the slot, {name}: {'build its own commit' if want == BUILDS else 'leave'} "
                             f"({want!r}), got {got!r}")
@@ -623,8 +675,7 @@ sha="${{url##*/}}"; sha="${{sha%%\\?*}}"
     # 2026-12-11 self-starvation regression: when nightly-next-build already compiled the Release app off-signer
     # (PREBUILT_APP=1), nightly-next-one must sign and publish instead of yielding when nightly-next moved to an
     # unpublished newer commit.
-    prebuilt_calls: list[str] = []
-    got = leave_in_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=25, calls=prebuilt_calls, PREBUILT_APP="1")
+    got = script_results["leave_prebuilt"][0]
     if got != ("superseded=false", ""):
         failures.append(f"with PREBUILT_APP=1, a run that already compiled off-signer must sign and publish instead of yielding, got {got!r}")
 
