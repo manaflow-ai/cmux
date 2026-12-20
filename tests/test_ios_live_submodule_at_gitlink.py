@@ -7,11 +7,15 @@ the sha by name, and that a gitlink the remote does not have fails with a messag
 """
 from __future__ import annotations
 
+import functools
+import multiprocessing
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -32,11 +36,98 @@ ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_
 
 
 def git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, env=ENV, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", *args], cwd=cwd, env=ENV, check=True, capture_output=True, text=True, timeout=60).stdout.strip()
+
+
+def _usable_cpus() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
+_FORK_RESULTS: dict[tuple[str, str], tuple[str, str] | None] = {}
+_FORK_CLASSES: dict[str, type[unittest.TestCase]] = {}
+
+
+def _fork_case(fn):
+    @functools.wraps(fn)
+    def wrapper(self):
+        if getattr(self, "_running_in_pool", False):
+            return fn(self)
+        key = (type(self).__name__, fn.__name__)
+        if key not in _FORK_RESULTS:
+            return fn(self)
+        outcome = _FORK_RESULTS[key]
+        if outcome is not None:
+            kind, detail = outcome
+            if kind == "skip":
+                self.skipTest(detail)
+            self.fail(detail)
+
+    wrapper._is_fork_case = True
+    return wrapper
+
+
+def _run_fork_case(item):
+    cls_name, method_name = item
+    cls = _FORK_CLASSES[cls_name]
+    inst = cls(methodName=method_name)
+    inst._running_in_pool = True
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
+
+
+def _run_cases_in_fork_pool(*classes: type[unittest.TestCase]) -> None:
+    if sys.platform == "win32" or threading.active_count() != 1:
+        return
+    if getattr(sys.modules.get(__name__), "_run_fork_case", None) is not _run_fork_case:
+        return
+    items = []
+    for cls in classes:
+        _FORK_CLASSES[cls.__name__] = cls
+        for name, val in vars(cls).items():
+            if getattr(val, "_is_fork_case", False) and (cls.__name__, name) not in _FORK_RESULTS:
+                items.append((cls.__name__, name))
+    if len(items) < 2:
+        return
+    workers = min(len(items), _usable_cpus())
+    if workers < 2:
+        return
+    try:
+        ctx = multiprocessing.get_context("fork")
+    except ValueError:
+        return
+    try:
+        pool = ctx.Pool(processes=workers)
+    except (OSError, ValueError):
+        return
+    try:
+        results = pool.map(_run_fork_case, items)
+        pool.close()
+        pool.join()
+    except BaseException:
+        pool.terminate()
+        pool.join()
+        raise
+    for key, outcome in results:
+        _FORK_RESULTS[key] = outcome
 
 
 class SubmoduleAtGitlinkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _run_cases_in_fork_pool(cls)
+
     def setUp(self) -> None:
+        if not getattr(self, "_running_in_pool", False) and (type(self).__name__, self._testMethodName) in _FORK_RESULTS:
+            return
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.up = self.tmp / "up"
@@ -64,8 +155,9 @@ class SubmoduleAtGitlinkTests(unittest.TestCase):
 
     def run_fn(self) -> subprocess.CompletedProcess:
         script = function_source("submodule_at_gitlink") + "\nsubmodule_at_gitlink sub\n"
-        return subprocess.run(["bash", "-c", script], cwd=self.sup, env=ENV, capture_output=True, text=True)
+        return subprocess.run(["bash", "-c", script], cwd=self.sup, env=ENV, capture_output=True, text=True, timeout=60)
 
+    @_fork_case
     def test_silent_noop_update_is_caught_and_fetched_by_sha(self) -> None:
         done = self.run_fn()
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -73,12 +165,14 @@ class SubmoduleAtGitlinkTests(unittest.TestCase):
         self.assertEqual(git(self.sup / "sub", "rev-parse", "HEAD"), self.new)
         self.assertEqual(git(self.sup, "status", "--short"), "")
 
+    @_fork_case
     def test_at_gitlink_already_is_quiet(self) -> None:
         self.assertEqual(self.run_fn().returncode, 0)
         done = self.run_fn()
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("fetching", done.stderr)
 
+    @_fork_case
     def test_gitlink_the_remote_lacks_fails_loudly(self) -> None:
         git(self.sup, "update-index", "--cacheinfo", f"160000,{'1' * 40},sub")
         done = self.run_fn()
