@@ -149,6 +149,8 @@ final class MacFileSchemeHandler: NSObject, WKURLSchemeHandler {
         var head = Data()
         var tries = 0
         var total: Int64 = 0
+        /// The read in flight: closed whenever it ends, a failed one too (its channel goes).
+        var current: (any MacFileBody)?
 
         func respond(size: Int64, tag: String?, modifiedAt: Int64?) {
             var headers = [
@@ -191,6 +193,7 @@ final class MacFileSchemeHandler: NSObject, WKURLSchemeHandler {
             do {
                 let body = try await reader.open(path: path, macID: macID, offset: offset,
                                                  length: remaining, modified: offset > 0 ? modified : nil)
+                current = body
                 guard let job = jobs[id], alive(id) else {
                     await body.cancel()
                     return
@@ -242,11 +245,15 @@ final class MacFileSchemeHandler: NSObject, WKURLSchemeHandler {
                 await body.cancel()
                 break
             } catch let refusal as MacFileRefusal where refusal.isTransient && tries < Self.resumeTries && alive(id) {
+                await current?.cancel()
+                current = nil
                 tries += 1
                 counts.resumed += 1
                 log.info("mac file read resumes after \(refusal.code, privacy: .public) at \(sent) bytes (try \(tries))")
                 continue
             } catch {
+                await current?.cancel()
+                current = nil
                 guard responded else { throw error }
                 guard alive(id) else { return }
                 counts.failed += 1
