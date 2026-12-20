@@ -1,0 +1,55 @@
+import CoreGraphics
+import Foundation
+
+/// A control drawn inside a block: a card's button, a group's disclosure, a copy button, an approve or deny. The
+/// presenter places it with the rest of the block; the view hit-tests it (hover, press, the pointing hand) and
+/// hands `action` to the host for the block's item, which runs the same action the web pane runs.
+public struct PlacedControl: Sendable {
+    /// Block coordinates.
+    public var rect: CGRect
+    /// What the host runs, e.g. "retry", "sign-in", "toggle", "approve:<id>".
+    public var action: String
+    /// What VoiceOver says.
+    public var label: String
+    public var radius: Float
+    /// Fills drawn under the control's content while hovered and while pressed (`TranscriptPalette.clear`: none).
+    public var hover: ColorIndex
+    public var pressed: ColorIndex
+
+    public init(rect: CGRect, action: String, label: String, radius: Float = 6,
+                hover: ColorIndex = TranscriptPalette.clear, pressed: ColorIndex = TranscriptPalette.clear) {
+        self.rect = rect; self.action = action; self.label = label; self.radius = radius
+        self.hover = hover; self.pressed = pressed
+    }
+}
+
+/// A control in the document: which block, and which of its controls.
+public struct TranscriptControlRef: Equatable, Sendable {
+    public var block: Int
+    public var index: Int
+    public init(block: Int, index: Int) { self.block = block; self.index = index }
+}
+
+extension LaidBlock {
+    /// The index of the control under `point` (block coordinates), the topmost when they overlap.
+    public func controlIndex(at point: CGPoint) -> Int? {
+        controls.lastIndex { $0.rect.contains(point) }
+    }
+}
+
+extension TranscriptViewport {
+    /// The control under a viewport point (only in blocks already laid out: a control is drawn, so its block is).
+    public func control(at point: CGPoint) -> TranscriptControlRef? {
+        guard let hit = hit(point), let laid = document.cachedBlock(hit.index),
+              let index = laid.controlIndex(at: hit.local) else { return nil }
+        return TranscriptControlRef(block: hit.index, index: index)
+    }
+}
+
+extension TranscriptDocument {
+    /// The control `ref` names, with its item's id (nil when the block changed since).
+    public func control(_ ref: TranscriptControlRef) -> (itemID: String, control: PlacedControl)? {
+        guard ref.block < blockCount, let laid = cachedBlock(ref.block), ref.index < laid.controls.count else { return nil }
+        return (items[Int(blocks[ref.block].item)].id, laid.controls[ref.index])
+    }
+}

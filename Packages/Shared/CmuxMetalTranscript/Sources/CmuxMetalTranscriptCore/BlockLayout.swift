@@ -83,9 +83,13 @@ public final class LaidBlock {
     public let linkRanges: [(NSRange, Int)]
     /// An image block's frame.
     public let imageFrame: CGRect?
+    /// Buttons and disclosures the reader can press (TranscriptControls.swift).
+    public let controls: [PlacedControl]
 
     public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
-                lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?) {
+                lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?,
+                controls: [PlacedControl] = []) {
+        self.controls = controls
         self.height = height; self.glyphs = glyphs; self.rects = rects; self.icons = icons; self.lines = lines
         self.text = text
         self.links = links; self.linkRanges = linkRanges; self.imageFrame = imageFrame

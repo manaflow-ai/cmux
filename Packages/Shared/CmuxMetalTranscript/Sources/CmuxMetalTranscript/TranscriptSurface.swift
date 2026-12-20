@@ -10,6 +10,9 @@ public final class TranscriptSurface {
     public let viewport: TranscriptViewport
     let renderer: TranscriptRenderer
     public var selection: TranscriptSelection? { didSet { needsDraw = true } }
+    /// The control under the pointer, and whether the press is on it (TranscriptControls.swift).
+    public var hoveredControl: TranscriptControlRef? { didSet { if hoveredControl != oldValue { needsDraw = true } } }
+    public var controlPressed = false { didSet { if controlPressed != oldValue { needsDraw = true } } }
     public private(set) var needsDraw = true
     /// Visible items as of the last frame (VoiceOver).
     public private(set) var lastVisible: [TranscriptViewport.VisibleBlock] = []
@@ -47,6 +50,8 @@ public final class TranscriptSurface {
 
     public func setItems(_ items: [TranscriptItem]) {
         document.setItems(items)
+        hoveredControl = nil
+        controlPressed = false
         selection = nil
         viewport.scrollToBottom()
         needsDraw = true
@@ -74,6 +79,8 @@ public final class TranscriptSurface {
         let firstBlock = document.firstBlock(ofItem: index)
         let oldBlocks = document.itemRange(ofItem: index)
         document.replaceItem(at: index, with: item)
+        hoveredControl = nil // block indices after the edit moved
+        controlPressed = false
         // Keep a selection on its text: blocks after the edit move by the change in the item's block count.
         if let current = selection {
             selection = current.replacingBlocks(oldBlocks, with: document.itemRange(ofItem: index).count)
@@ -119,7 +126,9 @@ public final class TranscriptSurface {
         let indicatorVisible = showsIndicator && now - lastScroll < 1.2
         guard needsDraw || indicatorVisible || inMotion else { return false }
         needsDraw = false
-        var overlay = TranscriptRenderer.Overlay(selection: selection, scrollIndicator: nil, shift: Float(-overscroll))
+        var overlay = TranscriptRenderer.Overlay(selection: selection, control: hoveredControl,
+                                                 controlPressed: controlPressed, scrollIndicator: nil,
+                                                 shift: Float(-overscroll))
         if indicatorVisible { overlay.scrollIndicator = indicatorRect(width: layer.bounds.width) }
         renderer.draw(layer: layer, viewport: viewport, overlay: overlay, active: inMotion || indicatorVisible)
         lastVisible = viewport.lastFrameVisible

@@ -87,6 +87,9 @@ final class TranscriptRenderer {
 
     struct Overlay {
         var selection: TranscriptSelection?
+        /// The control under the pointer, and whether it is held down (its hover or pressed fill).
+        var control: TranscriptControlRef?
+        var controlPressed = false
         var scrollIndicator: CGRect?
         /// Points to move every block down by (the phone's rubber band).
         var shift: Float = 0
@@ -223,6 +226,16 @@ final class TranscriptRenderer {
                     size: SIMD2(Float(rect.rect.width) * scale, Float(rect.rect.height) * scale),
                     uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: UInt32(rect.corners),
                     kind: 2, stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor)))
+            }
+            if let active = overlay.control, active.block == block.index, active.index < block.block.controls.count {
+                let control = block.block.controls[active.index]
+                let fill = overlay.controlPressed ? control.pressed : control.hover
+                if fill != TranscriptPalette.clear {
+                    instances.append(QuadInstance(
+                        origin: SIMD2(Float(control.rect.minX) * scale, (top + Float(control.rect.minY)) * scale),
+                        size: SIMD2(Float(control.rect.width) * scale, Float(control.rect.height) * scale),
+                        uv: .zero, color: color(fill), radius: control.radius * scale, corners: 15, kind: 2))
+                }
             }
             for icon in block.block.icons {
                 guard let entry = atlas.icon(named: icon.name, size: icon.rect.size) else { continue }
