@@ -270,11 +270,8 @@ fn a_disconnected_like_completes_only_after_the_same_op_is_accepted() {
     assert!(queued.starts_with("outcome: queued"), "{queued}");
     assert_eq!(h.brain.awaiting_replies().len(), 1);
     let sp = spawner(&h);
-    assert!(
-        run(&mut h, move || sp.stop_turn())
-            .unwrap_err()
-            .contains("no reply")
-    );
+    let refusal = run(&mut h, move || sp.stop_turn()).unwrap_err();
+    assert!(refusal.contains("no reply"), "{refusal}");
     h.connect();
     assert!(h.brain.awaiting_replies().is_empty());
     let sp = spawner(&h);
@@ -299,34 +296,79 @@ fn a_disconnected_like_completes_only_after_the_same_op_is_accepted() {
 
 #[test]
 fn a_tool_stop_already_reported_to_the_brain_still_yields_to_the_owners_stop() {
+    owner_stop_in_mailbox(true);
+}
+
+#[test]
+fn a_tool_stop_waiting_for_its_turn_end_still_yields_to_the_owners_stop() {
+    owner_stop_in_mailbox(false);
+}
+
+fn owner_stop_in_mailbox(stop_first: bool) {
     let mut h = harness(endless_first_turn());
     running(&mut h, "thanks");
     let line = logged(&h, "user", "thanks")[0];
     let sp = spawner(&h);
     run(&mut h, move || sp.react(line, "like")).unwrap();
-    let sp = spawner(&h);
-    run(&mut h, move || sp.stop_turn()).unwrap();
-    release_after_cancel(&mut h);
-    // Let the runner decide the run ended. The owner's Stop was ahead
-    // of this terminal update in the brain's serialized input queue.
+    // Keep the mailbox intact until we see the worker's last run update.
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::StopTurn { reply });
+    let outcome = answer.try_recv().unwrap().unwrap();
+    assert!(outcome.starts_with("outcome: done"), "{outcome}");
+    h.agents.wait_cancels(1);
+    h.agents.hold(false);
     loop {
         let input = h.rx.recv_timeout(WAIT).unwrap();
         if matches!(&input,Input::Run(u) if u.run.get("status").and_then(Value::as_str).is_some_and(|s|matches!(s,"done"|"cancelled")))
         {
             let (reply, answer) = std::sync::mpsc::channel();
-            h.brain.step(Input::Stop { reply });
+            let stop = Input::Stop { reply };
+            // Either order is possible, especially if TurnEnded is
+            // waiting for a steering receipt.
+            let queue = if stop_first {
+                [stop, input]
+            } else {
+                [input, stop]
+            };
+            for event in queue {
+                h.brain.step(event);
+            }
             assert_eq!(answer.try_recv().unwrap()["stopped"], true);
-            h.brain.step(input);
             break;
         }
         h.brain.step(input);
     }
     h.settle_posts();
     assert_run_end(&h, "cancelled");
+    assert!(h.brain.state().kept_session.is_none());
 }
 
 #[test]
 fn a_tool_stop_forced_in_the_journal_cannot_complete_a_recovered_run() {
+    replay_tool_stop(Some(true), false, false, false);
+}
+
+#[test]
+fn a_tool_stop_without_a_readable_journal_is_not_a_confirmed_completion() {
+    replay_tool_stop(Some(true), true, false, false);
+}
+
+#[test]
+fn a_tool_stop_request_alone_is_not_a_confirmed_completion() {
+    replay_tool_stop(None, false, false, false);
+}
+
+#[test]
+fn a_tool_stop_with_a_confirmed_ordinary_cancel_can_resume() {
+    replay_tool_stop(Some(false), false, false, true);
+}
+
+#[test]
+fn a_tool_stop_cannot_take_another_prompts_result_for_confirmation() {
+    replay_tool_stop(Some(false), false, true, false);
+}
+
+fn replay_tool_stop(forced: Option<bool>, unreadable: bool, other: bool, confirmed: bool) {
     let mut h = harness(endless_first_turn());
     running(&mut h, "thanks");
     let line = logged(&h, "user", "thanks")[0];
@@ -336,17 +378,29 @@ fn a_tool_stop_forced_in_the_journal_cannot_complete_a_recovered_run() {
     let sp = spawner(&h);
     run(&mut h, move || sp.stop_turn()).unwrap();
     h.agents.wait_cancels(1);
-    h.agents.append_events("s1",vec![
-        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"cancelled"}}),
-        serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"status":"cancelled","stopReason":"cancelled","cancelForced":true}}),
-    ]);
+    let prompt = if other {
+        "someone-else".to_owned()
+    } else {
+        h.agents.inner.lock().unwrap().prompt_ids[0].clone()
+    };
+    let mut journal = vec![serde_json::json!({"dir":"mux","kind":"turn_stop_requested","msg":{}})];
+    if let Some(forced) = forced {
+        journal.extend([
+            serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"cancelled"}}),
+            serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"status":"cancelled","stopReason":"cancelled","cancelForced":forced,"promptId":prompt}}),
+        ]);
+    }
+    h.agents.append_events("s1", journal);
+    if unreadable {
+        h.agents.inner.lock().unwrap().events_error = Some("journal offline".into());
+    }
     h.agents.inner.lock().unwrap().answer = Some(
         serde_json::json!({"stopReason":"cancelled","_meta":{"acpmux":{"duplicate":true,"status":"cancelled"}}}),
     );
     h.agents.hold(false);
     h.settle_posts();
-    assert_run_end(&h, "cancelled");
-    assert!(h.brain.state().kept_session.is_none());
+    assert_run_end(&h, if confirmed { "done" } else { "cancelled" });
+    assert_eq!(h.brain.state().kept_session.is_some(), confirmed);
 }
 
 #[test]

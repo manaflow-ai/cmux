@@ -1029,6 +1029,9 @@ pub struct Brain {
     /// Codex can answer the original prompt before it acknowledges a
     /// correction. Keep both answer IDs in one reply even in that order.
     deferred_turn_end: Option<(String, Box<TurnOutcome>)>,
+    // A worker can finish before the last steering receipt. Publish
+    // success only once the brain stops accepting Stop for that turn.
+    completed_run: Option<Box<crate::run::RunUpdate>>,
     /// The turn (its key) a written but unread steer was taken back from
     /// (`steer.rs`): its session is not kept (turns.rs `keep_turn_session`).
     steer_left: Option<String>,
@@ -1426,6 +1429,7 @@ impl Brain {
             interrupt: Arc::new(crate::turn::Interrupt::new()),
             steering: Vec::new(),
             deferred_turn_end: None,
+            completed_run: None,
             steer_left: None,
             withdrawing: None,
             backgrounded: None,
@@ -2034,6 +2038,16 @@ impl Brain {
                 let _ = reply.send(blocks);
             }
             Input::Draft(draft) => self.turn_draft(&draft),
+            Input::Run(update)
+                if update.run.get("status").and_then(serde_json::Value::as_str) == Some("done")
+                    && self
+                        .state
+                        .turn
+                        .as_ref()
+                        .is_some_and(|t| t.key == update.turn) =>
+            {
+                self.completed_run = Some(update);
+            }
             Input::Run(update) => self.turn_run(*update),
             Input::Steered { id, result } => {
                 self.steered(id, result);

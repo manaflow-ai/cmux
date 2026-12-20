@@ -1006,6 +1006,7 @@ pub fn run_with_drafts(
     // The prompt's answer was an error (even one after the fold ended on
     // `turn_end`): the session is not kept.
     let mut answer_failed = false;
+    let mut duplicate = false;
     let mut unconfirmed = false;
     let mut handoff_until = None;
     let mut carry_by = None;
@@ -1187,6 +1188,11 @@ pub fn run_with_drafts(
             TurnSignal::Done(answer) => {
                 answered = true;
                 answer_failed = answer.is_err();
+                duplicate = answer.as_ref().is_ok_and(|a| {
+                    a.pointer("/_meta/acpmux/duplicate")
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                });
                 forced_end |= answer.as_ref().is_ok_and(acpmux_forced_end);
                 totals = answer.as_ref().ok().and_then(answer_usage);
                 cost = answer.as_ref().ok().and_then(answer_cost);
@@ -1302,6 +1308,12 @@ pub fn run_with_drafts(
     // no session was kept (8 of ~1,400 turns, Nov 12-19): each turn started
     // a new Claude Code and wrote its whole input to the cache again.
     forced_end |= fold.forced_end;
+    // A saved answer can omit cancelForced, or record only an intent to
+    // cancel. Keep the cancellation but don't reuse or call it a success
+    // without this prompt's terminal journal entry.
+    answer_failed |= cancelled
+        && duplicate
+        && fold.cancelled_prompt.as_deref() != Some(start.prompt_id.as_str());
     let resumable = cancelled && interrupt.keeps_session() && !forced_end;
     // The owner's Stop (or a denial, an engine change) ends the session even
     // when the harness answered it `end_turn` (a turn that finished as the

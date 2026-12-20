@@ -152,6 +152,9 @@ pub struct TurnFold {
     /// The journal can retain a forced termination even when a
     /// recovered prompt answer has lost its live metadata.
     pub(crate) forced_end: bool,
+    // A duplicate receipt can be reconstructed from just the request
+    // to stop. Only a matching terminal result confirms the cancel.
+    pub(crate) cancelled_prompt: Option<String>,
     /// Inside a turn Claude Code ran on its own (acpmux `background_turn`
     /// started .. ended: a task notification, a scheduled wakeup, a hook)
     /// between two Chief turns of a kept session: its lines are not this
@@ -308,6 +311,15 @@ impl TurnFold {
             match event.kind.as_str() {
                 "turn_result" => {
                     self.result_after_end = true;
+                    if event.msg.get("status").and_then(Value::as_str) == Some("cancelled")
+                        && event.msg.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+                    {
+                        self.cancelled_prompt = event
+                            .msg
+                            .get("promptId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                    }
                     self.forced_end |=
                         event.msg.get("cancelForced").and_then(Value::as_bool) == Some(true);
                     if event.msg.get("carriedTo").is_some_and(|c| !c.is_null()) {
@@ -553,6 +565,7 @@ impl TurnFold {
         }
         self.ended = None;
         self.carries += 1;
+        self.cancelled_prompt = None;
         self.expect_carry = false;
         self.result_after_end = false;
     }
