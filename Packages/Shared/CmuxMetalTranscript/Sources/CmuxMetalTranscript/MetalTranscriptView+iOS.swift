@@ -115,7 +115,11 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
     override public func layoutSubviews() {
         super.layoutSubviews()
         metalView.frame = bounds
+        // A new frame can make UIKit move the offset (and call `scrollViewDidScroll`) before the viewport knows the
+        // new height: that is not the reader scrolling, and taken as one it stopped a chat following its bottom.
+        settingOffset = true
         scrollView.frame = bounds
+        settingOffset = false
         let scale = metalView.metalLayer.contentsScale
         metalView.metalLayer.drawableSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
         surface.resize(width: bounds.width, height: bounds.height)
