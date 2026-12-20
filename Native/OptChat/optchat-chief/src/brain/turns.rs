@@ -1946,7 +1946,10 @@ impl Brain {
         if superseded {
             (self.log)(&format!("turn {key} stopped for a newer message"));
         }
+        // An unverified final harness cannot supply an answer later
+        // through the orphan's receipt either. Still retire the session.
         if let Some(orphan) = outcome.orphan.as_ref()
+            && !outcome.refused
             && !orphan.owner_stopped
             && !owner_stopped
             && let Some(turn) = &self.state.turn

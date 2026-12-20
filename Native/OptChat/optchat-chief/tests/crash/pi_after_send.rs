@@ -179,17 +179,26 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
             state.awaiting.clear();
             state.open_answers.push("msg_1".into());
         } else if route == "own_final" || route.starts_with("own_warning") {
-            let id = &state.turn.as_ref().unwrap().key;
+            let turn = &state.turn.as_ref().unwrap().key;
+            let retry = route == "own_warning_retry_refused";
+            let id = if retry {
+                format!("delivery-{turn}")
+            } else {
+                turn.clone()
+            };
             let body = if route == "own_final" {
                 "Published ticket 216"
             } else {
                 optchat_chief::acpmux::UNCONFIRMED
             };
-            let op = json!({"kind":"message.send","client_msg_id":id,"parts":[{"type":"text","text":body}],"answers":["msg_1"],"answers_pending":["msg_1"]});
+            let mut op = json!({"kind":"message.send","client_msg_id":id,"parts":[{"type":"text","text":body}],"answers":["msg_1"],"answers_pending":["msg_1"]});
+            if retry {
+                op["answers_pending"] = json!([]);
+            }
             state.outbox.push(
                 serde_json::from_value(json!({
                     "conversation":state.conversation, "idempotency_key":id,"op":op,
-                    "coverage":{"seen":[]},"attempted":route=="own_warning_attempted"
+                    "coverage":if retry {serde_json::Value::Null} else {json!({"seen":[]})},"attempted":retry||route=="own_warning_attempted"
                 }))
                 .unwrap(),
             );
@@ -270,7 +279,7 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
     } else if sent {
         events.insert(4, talk("Published ticket 216"));
     }
-    if route == "threaded_refused" {
+    if matches!(route, "threaded_refused" | "own_warning_retry_refused") {
         h.owner.lock().unwrap().rejects.push_back(None);
     }
     if route.ends_with("refused") {
@@ -415,4 +424,23 @@ fn a_pi_warning_retraction_before_or_after_the_post_stops_the_answer() {
             assert!(posts.is_empty(), "{posts:?}")
         }
     }
+}
+
+#[test]
+fn a_pi_warning_retry_without_children_cannot_settle_the_recovered_final() {
+    let h = pi_post_send(true, "own_warning_retry_refused");
+    let owner = h.owner.lock().unwrap();
+    let posts = owner.sends();
+    assert_eq!(posts.len(), 3, "{posts:?}");
+    assert!(posts[0].0.starts_with("delivery-"));
+    assert_eq!(posts[0].1, optchat_chief::acpmux::UNCONFIRMED);
+    assert_eq!(posts[1].1, "Published ticket 216");
+    assert_eq!(posts[2].1, "Published ticket 216");
+    assert_eq!(
+        serde_json::to_string(&owner.messages)
+            .unwrap()
+            .matches("Published ticket 216")
+            .count(),
+        1
+    );
 }

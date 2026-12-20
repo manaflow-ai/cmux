@@ -282,6 +282,13 @@ impl TurnFold {
         self.ended.is_some() && self.pi.as_ref().is_some_and(|pi| pi.sealed)
     }
 
+    /// A pre-tool line is progress until the adapter seals its answer.
+    pub(crate) fn unsealed_pi_tool(&self) -> bool {
+        self.pi
+            .as_ref()
+            .is_some_and(|pi| pi.tool_after.is_some() && !pi.sealed)
+    }
+
     pub(crate) fn pi_failure(&self) -> Option<String> {
         self.pi.as_ref().and_then(pi::Retry::failure)
     }

@@ -51,6 +51,10 @@ fn resolved(exe: &str, actual: &str, events: Vec<Value>) -> (String, String) {
 }
 
 fn ready(exe: &str, actual: &str, events: Vec<Value>) -> Harness {
+    ready_with_receipt(exe, actual, events, true)
+}
+
+fn ready_with_receipt(exe: &str, actual: &str, events: Vec<Value>, sealed: bool) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let owner = Arc::new(Mutex::new(Owner {
         summary: Some(summary()),
@@ -66,7 +70,9 @@ fn ready(exe: &str, actual: &str, events: Vec<Value>) -> Harness {
         Box::new(move |_, _| {
             let mut out = vec![json!({"dir":"mux","kind":"turn_started","msg":{}})];
             out.extend(events.clone());
-            out.push(json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}));
+            if sealed {
+                out.push(json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}));
+            }
             out
         }),
         owner,
@@ -579,4 +585,86 @@ fn a_pi_retry_detaches_its_old_orphan_before_the_history_arrives() {
         "{posts:?}"
     );
     assert!(h.brain.awaiting_replies().is_empty());
+}
+
+#[test]
+fn a_pi_warning_after_tools_must_not_publish_pre_tool_progress_as_an_answer() {
+    use optchat_chief::acpmux::AgentEvent;
+    use optchat_chief::brain::Input;
+    let events = vec![
+        chunk("Checking now."),
+        update(
+            "tool_call",
+            json!({"toolCallId":"x","status":"in_progress","title":"Bash","rawInput":{"command":"publish-ticket"}}),
+        ),
+        update(
+            "tool_call_update",
+            json!({"toolCallId":"x","status":"completed","rawOutput":{"exit_code":0}}),
+        ),
+    ];
+    let mut h = ready_with_receipt("pi-acp", "pi-acp", events.clone(), false);
+    {
+        let mut agent = h.agents.inner.lock().unwrap();
+        agent.conditional_busy = true;
+        agent.answer_error = Some(optchat_chief::acpmux::UNCONFIRMED.into());
+    }
+    h.say("user_local", "Publish ticket 302 once.");
+    h.step_to_prompts(1);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while (h.brain.state().orphan_replies.is_empty() || h.owner.lock().unwrap().sends().is_empty())
+        && std::time::Instant::now() < end
+    {
+        h.poll_step();
+        h.brain.on_timer();
+    }
+    let before = h.owner.lock().unwrap().sends();
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    assert!(
+        h.brain.state().orphan_replies.contains_key(&session),
+        "{before:?}"
+    );
+    let mut all = vec![json!({"dir":"mux","kind":"turn_started","msg":{}})];
+    all.extend(events);
+    all.push(chunk("Published ticket 302"));
+    all.push(json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}));
+    h.agents.set_events(&session, all);
+    h.agents.inner.lock().unwrap().conditional_busy = false;
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.connect();
+    h.settle_posts();
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(
+        posts
+            .iter()
+            .filter(|p| p.1.contains("Published ticket 302"))
+            .count(),
+        1,
+        "{posts:?}"
+    );
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(before[0].1, optchat_chief::acpmux::UNCONFIRMED);
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(h.brain.awaiting_replies().is_empty());
+}
+
+#[test]
+fn a_pi_warning_after_a_refused_harness_switch_never_releases_the_hidden_answer() {
+    let mut h = ready("pi-acp", "pi-acp", vec![chunk("From unverified harness")]);
+    h.agents.hold(true);
+    h.agents.inner.lock().unwrap().answer_error = Some(optchat_chief::acpmux::UNCONFIRMED.into());
+    h.say("user_local", "Report the result.");
+    h.step_to_prompts(1);
+    h.agents.inner.lock().unwrap().session_harness = Some("unknown-harness".into());
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    let posts = h.owner.lock().unwrap().sends();
+    assert!(!posts.is_empty());
+    assert!(
+        !posts
+            .iter()
+            .any(|p| p.1.contains("From unverified harness")),
+        "{posts:?}"
+    );
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
 }

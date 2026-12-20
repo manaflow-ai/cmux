@@ -2027,20 +2027,21 @@ pub fn run_with_drafts(
     // Keep the cancellation for session retirement and supersession. A
     // restricted Codex turn can end at a denial without a final answer.
     // Its earlier progress text is not a reply and must not be replayed.
-    let (reply, error) = if orphan.is_some() && fold.open_draft().is_some() {
-        (None, error)
-    } else if unconfirmed {
-        (
-            (!refused && !link_unavailable)
-                .then(|| fold.final_text())
-                .flatten(),
-            error,
-        )
-    } else if !refused && orphan.is_none() {
-        turn_reply(&fold, admitted.family, interrupt, error)
-    } else {
-        (fold.final_text(), error)
-    };
+    let (reply, error) =
+        if orphan.is_some() && (fold.open_draft().is_some() || fold.unsealed_pi_tool()) {
+            (None, error)
+        } else if unconfirmed {
+            (
+                (!refused && !link_unavailable)
+                    .then(|| fold.final_text())
+                    .flatten(),
+                error,
+            )
+        } else if !refused && orphan.is_none() {
+            turn_reply(&fold, admitted.family, interrupt, error)
+        } else {
+            (fold.final_text(), error)
+        };
     TurnOutcome {
         reply,
         budget_stopped: over_budget.get(),

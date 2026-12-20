@@ -259,7 +259,6 @@ impl Brain {
         let Op::MessageSend {
             parts,
             answers,
-            answers_pending,
             reply_to,
             ..
         } = op
@@ -317,7 +316,9 @@ impl Brain {
                     && !same_delivery(key, origin)
                     && (source.is_some()
                         || coverage.is_some()
-                        || (answers_pending.contains(&a.id) && crate::pacing::pi_result(origin)))
+                        // Even an attempted warning retry without a child
+                        // can be acknowledged after the final was retained.
+                        || crate::pacing::pi_result(origin))
                 {
                     return true;
                 }
