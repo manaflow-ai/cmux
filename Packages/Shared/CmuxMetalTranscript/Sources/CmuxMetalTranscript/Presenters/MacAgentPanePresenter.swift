@@ -41,18 +41,20 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     // MARK: Column (cc:60-81)
 
     private struct Column {
-        /// The column's edges (cards and bubbles) and the prose's (14 px lead inside them).
+        /// A row's edges (`.acpmux-row`): prose, cards and bubbles all start at `left` and end at `right`.
         var left: CGFloat, right: CGFloat
-        var proseLeft: CGFloat { left + 14 }
-        var proseWidth: CGFloat { right - left - 28 }
+        var proseLeft: CGFloat { left }
+        var proseWidth: CGFloat { right - left }
     }
 
+    /// conversation.css: --cv-column clamp(720px, 100%, 800px); --cv-inset max(--cv-edge, (100% - column) / 2); a row
+    /// runs from inset + --cv-lead to the far inset. --cv-edge 17.5 and --cv-lead 12.5 are measured off the React pane
+    /// at 2x (a 428 px pane: rows 30 to 410.5).
     private func column(_ width: CGFloat) -> Column {
-        // clamp(720px, 100%, 800px), centered with at least 16 px each side (narrower than 752 px: as wide as fits).
-        let wide = max(720, min(width, 800))
-        let fitted = min(wide, width - 32)
-        let left = max(16, (width - fitted) / 2)
-        return Column(left: left, right: left + fitted)
+        let edge: CGFloat = 17.5, lead: CGFloat = 12.5
+        let measure = max(720, min(width, 800))
+        let inset = max(edge, (width - measure) / 2)
+        return Column(left: inset + lead, right: width - inset)
     }
 
     // MARK: Spacing (transcriptGrid.ts:319-395)
@@ -241,7 +243,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                                                   lineHeight: prose).maxLineWidth))
         }
         let bubbleLeft = col.right - textWidth - 32
-        let padTop: CGFloat = first ? 10 : 0
+        // 7.5 above and 7.25 below a 22.75 line: the React bubble's 37.5 px for one line (measured at 2x).
+        let padTop: CGFloat = first ? 7.5 : 0
         var builder = DisplayBuilder()
         item.text.withUnsafeBufferPointer { bytes in
             let range = Int(block.start)..<min(Int(block.end), bytes.count)
@@ -251,7 +254,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                            width: textWidth + 1, lineHeight: prose, inlineCode: inlineCodeStyle)
         // A blank line between blocks of the prompt's text (pre-wrap); none between lines of one list or fence.
         let joined = block.kind == .codeLine || block.kind == .listItem || block.kind == .table
-        let bottom = text.bottom + (last ? 10 : (joined ? 0 : 22.75))
+        let bottom = text.bottom + (last ? 7.25 : (joined ? 0 : 22.75))
         let corners: UInt8 = (first ? 3 : 0) | (last ? 12 : 0)
         let bubble = PlacedRect(rect: CGRect(x: bubbleLeft, y: top, width: textWidth + 32, height: bottom - top),
                                 color: MacColor.bubble.index, radius: corners == 0 ? 0 : 12, corners: corners)
@@ -276,8 +279,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
             if range.upperBound > at { builder.append(bytes: bytes, at..<range.upperBound, font: code, color: MacColor.codeText.index) }
             if range.isEmpty { builder.append(" ", font: code, color: MacColor.codeText.index) }
         }
-        var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 21, top: top + header,
-                                           width: col.right - col.left - 42, lineHeight: .fixed(20), wrap: false)
+        var text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.left + 22, top: top + header,
+                                           width: col.right - col.left - 44, lineHeight: .fixed(20), wrap: false)
         text.glyphs.removeAll { CGFloat($0.x) > col.right - 12 }
         let cardBottom = text.bottom + (lastLine ? 13 : 0)
         let height = cardBottom + (lastLine ? 19 + (block.flags.contains(.lastInItem) ? 0 : 12) : 0)
@@ -287,10 +290,10 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         if firstLine, language != .plain {
             var name = DisplayBuilder()
             name.append(Self.languageName(language), font: label, color: MacColor.codeText.index)
-            let title = TextLayoutEngine.layout(name, fonts: context.fonts, left: col.left + 21 + 26, top: top + 12.75,
+            let title = TextLayoutEngine.layout(name, fonts: context.fonts, left: col.left + 22 + 26, top: top + 12.75,
                                                 width: 300, lineHeight: .fixed(20), wrap: false)
             text.glyphs += title.glyphs
-            icons.append(PlacedIcon(rect: CGRect(x: col.left + 21, y: top + 14.75, width: 16, height: 16),
+            icons.append(PlacedIcon(rect: CGRect(x: col.left + 22, y: top + 14.75, width: 16, height: 16),
                                     name: "chevron.left.forwardslash.chevron.right", color: MacColor.codeText.index))
             icons.append(PlacedIcon(rect: CGRect(x: col.right - 18 - 21, y: top + 14.75, width: 16, height: 16),
                                     name: "doc.on.doc", color: MacColor.codeActions.index))
@@ -327,6 +330,8 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
     private func foldRow(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
         var builder = DisplayBuilder()
         builder.append(item.title, font: body, color: MacColor.muted.index)
+        // 7 more than the 32 under a prompt: the React row's own top padding (measured: 39 from the bubble).
+        let top = top + (context.previous?.role == .user ? 7 : 0)
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: col.proseLeft, top: top,
                                            width: col.proseWidth, lineHeight: prose, wrap: false)
         let icons = item.status == .completed
