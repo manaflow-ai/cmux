@@ -997,7 +997,7 @@ class FeatWorkflowTests(unittest.TestCase):
         ".github/workflows/cmux-next-iphone-clips.yml": {"publish": "scripts/cmux-next/media/whats-new-clips.py"},
         ".github/workflows/nightly.yml": {"publish-nightly-reel": "scripts/cmux-next/media/reel.py"},
         ".github/workflows/whats-new-gallery.yml": {"publish": "scripts/cmux-next/media/whats-new-gallery.py"},
-        ".github/workflows/cmux-next-hot-verify.yml": {"publish": "scripts/pr-media.py"},
+        ".github/workflows/cmux-next-hot-verify.yml": {"publish": "scripts/pr-media.py", "publish-web-daemon": "scripts/pr-media.py"},
     }
     # Keep removal exceptions job-scoped inside the shared dispatcher.
     REMOVES_ONLY_JOBS = {(".github/workflows/storage-maintenance.yml", "pr-media")}
