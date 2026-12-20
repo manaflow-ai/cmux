@@ -36,6 +36,28 @@ import Testing
         #expect(!view.projection.canRetryChiefTurn(HomeMapping.id(reply, aliases: view.projection.aliases)))
     }
 
+    @Test func incomingAgentReportsCannotInvokeAnOwnerRetry() async throws {
+        let (store, view) = await open(Self.chief)
+        defer { view.stop() }
+        view.onChiefRetry = { _ in Issue.record("agent report invoked Chief retry") }
+        for (name, text) in [
+            ("agent~basil~result~~n1", "[from Basil] finished"),
+            ("cli-1234567890abcdef1234567890abcdef", "[inbox] New messages from other agents in 1 thread.\n- 1 new in release from Basil: done (thread topic:release)"),
+        ] {
+            let key = IdempotencyKey(name)
+            _ = try await store.perform(.sendMessage(conversation: Self.chief, parts: [.text(text)]), key: key)
+            await HomeRetrySendTests().until {
+                store.transcript(for: Self.chief).contains { $0.key == key && $0.messageID != nil }
+            }
+            view.projection.refresh()
+            let item = try #require(view.projection.shown.first { $0.key == key && $0.messageID != nil })
+            let id = HomeMapping.id(item, aliases: view.projection.aliases)
+            #expect(HomeAgentSender(item, me: Self.me) != nil)
+            #expect(!view.projection.canRetryChiefTurn(id))
+            view.projection.retryChiefTurn(id)
+        }
+    }
+
     @Test func ordinaryConversationDoesNotOfferChiefRetry() async throws {
         let (_, view) = await open(ConversationID("conv_austin"))
         defer { view.stop() }
