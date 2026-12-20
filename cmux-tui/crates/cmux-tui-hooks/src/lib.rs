@@ -4,15 +4,14 @@
 
 mod codex_session_flag;
 
+#[cfg(all(feature = "full", test))]
+use codex_session_flag::codex_normalized_timeout;
 pub use codex_session_flag::{
     CodexSessionFlagHook, codex_hook_state_label, codex_session_flag_hook,
     codex_session_flag_hook_settings, codex_session_flag_hooks_settings,
 };
 #[cfg(feature = "full")]
-#[allow(unused_imports)]
-use codex_session_flag::{
-    codex_event_state_label, codex_identity_trust_hash, codex_normalized_timeout, codex_trust_hash,
-};
+use codex_session_flag::{codex_event_state_label, codex_identity_trust_hash, codex_trust_hash};
 
 #[cfg(feature = "full")]
 use cmux_json::JsonSet as _;
@@ -138,7 +137,7 @@ pub fn codex_hook_trust_hash(
     status_message: Option<&str>,
     additional_context_limit: Option<u64>,
 ) -> String {
-    codex_trust::codex_identity_trust_hash(
+    codex_identity_trust_hash(
         state_label,
         matcher,
         command,
@@ -435,6 +434,7 @@ struct Provider {
     events: &'static [&'static str],
 }
 
+#[cfg(feature = "full")]
 macro_rules! journal_plugin {
     ($file:literal) => {
         Format::Plugin {

@@ -115,7 +115,7 @@ pub struct CodexSessionFlagHook {
     pub setting: String,
     /// `/<session-flags>/config.toml:<event label>:0:0`.
     pub state_key: String,
-    /// Codex's hash of the hook's normalized identity (`codex_trust.rs`).
+    /// Codex's hash of the hook's normalized identity (`codex_session_flag.rs`).
     pub trusted_hash: String,
 }
 
