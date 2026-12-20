@@ -26,7 +26,26 @@ class DerivedNeverCommittedTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.derived_rows = display_suites.display_suites(ROOT)
+        # Overlap the read-only CLI subprocess run with the in-process derivation.
+        cls._cli_proc = subprocess.Popen(
+            [sys.executable, str(ROOT / "scripts/ci/display_suites.py")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        cls._cli_result = None
+        try:
+            cls.derived_rows = display_suites.display_suites(ROOT)
+        except Exception:
+            cls._cli_proc.terminate()
+            cls._cli_proc.wait(timeout=10)
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls._cli_proc is not None and cls._cli_proc.poll() is None:
+            cls._cli_proc.terminate()
+            cls._cli_proc.wait(timeout=10)
 
     def test_no_committed_list(self):
         self.assertFalse((ROOT / "scripts/ci/display-suites.txt").exists(),
@@ -58,8 +77,13 @@ class DerivedNeverCommittedTest(unittest.TestCase):
                              f"display_suites.py {mode} wrote a file")
 
     def test_the_derived_list_prints_the_rows(self):
-        done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/display_suites.py")],
-                              capture_output=True, text=True, check=True)
+        if self._cli_result is None:
+            stdout, stderr = self._cli_proc.communicate(timeout=120)
+            type(self)._cli_result = subprocess.CompletedProcess(
+                self._cli_proc.args, self._cli_proc.returncode, stdout, stderr
+            )
+        done = self._cli_result
+        self.assertEqual(done.returncode, 0, done.stderr)
         rows = [line for line in done.stdout.splitlines() if line and not line.startswith("#")]
         self.assertEqual(rows, self.derived_rows)
         self.assertTrue(all(len(row.split()) == 2 and "." in row.split()[1] for row in rows), rows)
@@ -196,6 +220,7 @@ class DerivationTest(unittest.TestCase):
         self.assertEqual(sorted(p.relative_to(tmp).as_posix() for p in tmp.rglob("*") if p.is_file()),
                          ["Packages/macOS/Loose/Tests/LooseTests/B.swift", "Packages/macOS/Pkg/Package.swift",
                           "Packages/macOS/Pkg/Tests/PkgTests/A.swift"], "deriving the list writes no file")
+
 
 if __name__ == "__main__":
     unittest.main()
