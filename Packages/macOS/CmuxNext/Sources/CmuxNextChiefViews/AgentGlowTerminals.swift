@@ -1,6 +1,5 @@
 import CmuxNextCompat
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import CmuxNextDesign
 import Observation
 
@@ -26,21 +25,17 @@ final class AgentGlowTerminals {
 
     /// How many terminal agents each machine has at each level.
     @ObservationIgnored private var counts: [BackdropAgentGlow.Agent: Int] = [:]
-    @ObservationIgnored private var daemons: [ObjectIdentifier: DaemonService] = [:]
+    @ObservationIgnored private var machines: [ObjectIdentifier: ChiefViewsHost.Machine] = [:]
     @ObservationIgnored private var feed: ObservedItemsFeed<WorkspaceModel, WorkspaceGlow>?
     @ObservationIgnored private let enabled: @MainActor () -> Bool
-    @ObservationIgnored private let workspaces: @MainActor () -> [(WorkspaceModel, DaemonService)]
-    @ObservationIgnored private let machineName: @MainActor (DaemonService) -> String?
+    @ObservationIgnored private let workspaces: @MainActor () -> [(WorkspaceModel, ChiefViewsHost.Machine)]
 
     /// - Parameters:
     ///   - enabled: whether the glow is on (`appearance.agentGlow`); off, no workspace is read.
     ///   - workspaces: every workspace on every machine (`MachineRegistry.allWorkspaces`).
-    ///   - machineName: a machine's display name, the name its color is keyed by.
-    init(enabled: @escaping @MainActor () -> Bool, workspaces: @escaping @MainActor () -> [(WorkspaceModel, DaemonService)],
-         machineName: @escaping @MainActor (DaemonService) -> String?) {
+    init(enabled: @escaping @MainActor () -> Bool, workspaces: @escaping @MainActor () -> [(WorkspaceModel, ChiefViewsHost.Machine)]) {
         self.enabled = enabled
         self.workspaces = workspaces
-        self.machineName = machineName
     }
 
     /// Starts following the workspaces (once).
@@ -65,15 +60,15 @@ final class AgentGlowTerminals {
     private func list() -> [WorkspaceModel]? {
         guard enabled() else { return nil }
         let listed = workspaces()
-        daemons = Dictionary(listed.map { (ObjectIdentifier($0.0), $0.1) }, uniquingKeysWith: { first, _ in first })
+        machines = Dictionary(listed.map { (ObjectIdentifier($0.0), $0.1) }, uniquingKeysWith: { first, _ in first })
         return listed.map(\.0)
     }
 
     /// One workspace's terminal agents that work or wait. It reads each tab's ``TabModel/agentState`` only, so a hook
     /// report's time or prompt wakes nothing.
     private func glow(of workspace: WorkspaceModel) -> WorkspaceGlow? {
-        guard let daemon = daemons[ObjectIdentifier(workspace)] else { return nil }
-        var glow = WorkspaceGlow(machine: machineName(daemon) ?? daemon.machineID, working: 0, needsYou: 0)
+        guard let machine = machines[ObjectIdentifier(workspace)] else { return nil }
+        var glow = WorkspaceGlow(machine: machine.name ?? machine.id, working: 0, needsYou: 0)
         for tab in workspace.screens.flatMap(\.panes).flatMap(\.tabs) {
             // A chat tab is an acpmux session: its lane already counts it.
             guard tab.agentSession == nil, !tab.dead, let state = tab.agentState else { continue }

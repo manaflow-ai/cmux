@@ -1,5 +1,18 @@
+public import CmuxNextActions
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
+
+/// The subset of a daemon service that remote localhost routing and personal-state writes need.
+@MainActor
+public protocol RemoteLocalhostDaemon: AnyObject, Sendable {
+    var machineID: String { get }
+    var isLocal: Bool { get }
+    var store: DaemonStore { get }
+    var identity: DaemonIdentity? { get }
+    func supports(_ capability: String) -> Bool
+    func endpoint() async throws -> DaemonEndpoint
+    func send(_ label: String, _ body: @escaping @Sendable (isolated DaemonConnection) async throws -> Void)
+    func failure(_ label: String, _ body: @Sendable (isolated DaemonConnection) async throws -> Void) async -> ActionWorkFailure?
+}
 
 /// The app's machines as remote localhost sees them (the app's
 /// `MachineRegistry`): which daemon holds a tab, each machine's badge name
@@ -7,10 +20,10 @@ public import CmuxNextDaemonService
 @MainActor
 public protocol RemoteLocalhostMachines: AnyObject {
     /// This Mac's daemon, home of personal state.
-    var local: DaemonService { get }
-    var daemons: [DaemonService] { get }
-    func daemon(forTab tab: TabModel) -> DaemonService
-    func daemon(machine machineID: String) -> DaemonService?
+    var localRemoteDaemon: any RemoteLocalhostDaemon { get }
+    var remoteDaemons: [any RemoteLocalhostDaemon] { get }
+    func remoteDaemon(forTab tab: TabModel) -> any RemoteLocalhostDaemon
+    func remoteDaemon(machine machineID: String) -> (any RemoteLocalhostDaemon)?
     func machineBadge(_ machineID: String) -> String?
     /// Workspace `id`'s personal-state address: the session that owns it and its key.
     func personalAddress(ofWorkspace id: String) -> (session: String, key: String)?

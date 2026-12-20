@@ -1,7 +1,6 @@
 import CmuxNextAgentActivity
 import CmuxNextBridge
 import CmuxNextDaemon
-import CmuxNextDaemonService
 import Foundation
 
 /// One row of the Chief view gallery (webviews/src/pages/chief-views/types.ts `ChiefAgent`): an
@@ -92,24 +91,22 @@ extension ChiefViewsAgent {
     /// One read for the page's `agents` op; the page's stream follows the rows one lane and one
     /// workspace at a time (``ChiefViewsAgentsFeed``), never through this.
     @MainActor
-    static func current(lanes: AgentLaneStore, workspaces: [(WorkspaceModel, DaemonService)],
-                        machineName: (DaemonService) -> String?) -> [ChiefViewsAgent] {
+    static func current(lanes: AgentLaneStore, workspaces: [(WorkspaceModel, ChiefViewsHost.Machine)]) -> [ChiefViewsAgent] {
         var agents = lanes.lanes.values.sorted { $0.id < $1.id }.map(ChiefViewsAgent.init(lane:))
-        for (workspace, daemon) in workspaces {
-            agents += terminals(in: workspace, daemon: daemon, machineName: machineName)
+        for (workspace, machine) in workspaces {
+            agents += terminals(in: workspace, machine: machine)
         }
         return agents
     }
 
-    /// The terminals of `workspace` (on `daemon`'s machine) with a live hook agent, in tab order. Inside an
+    /// The terminals of `workspace` (on `machine`) with a live hook agent, in tab order. Inside an
     /// observation it tracks that workspace's tabs and, of the tabs with an agent, their title, folder and branch.
     @MainActor
-    static func terminals(in workspace: WorkspaceModel, daemon: DaemonService,
-                          machineName: (DaemonService) -> String?) -> [ChiefViewsAgent] {
+    static func terminals(in workspace: WorkspaceModel, machine info: ChiefViewsHost.Machine) -> [ChiefViewsAgent] {
         // Keyed by the machine's name when it has one, the word acpmux names the same machine's
         // peer by, so its chats and terminals group together; else by its id.
-        let name = daemon.isLocal ? nil : machineName(daemon)
-        let machine = daemon.isLocal ? localMachine : name ?? daemon.machineID
+        let name = info.isLocal ? nil : info.name
+        let machine = info.isLocal ? localMachine : name ?? info.id
         var agents: [ChiefViewsAgent] = []
         for tab in workspace.screens.flatMap(\.panes).flatMap(\.tabs) {
             guard tab.agentSession == nil, !tab.dead, let status = tab.agent else { continue }

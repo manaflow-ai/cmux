@@ -739,7 +739,6 @@
         "CmuxNextDaemon",
         "CmuxNextIcons",
         "CmuxNextLayout",
-        "CmuxNextRemote",
         "CmuxNextSettings",
         "CmuxNextSidebar",
         "CmuxNextTabs"
@@ -930,7 +929,6 @@
         "CmuxNextBridge",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextHomeModel",
         "CmuxNextPages",
@@ -948,12 +946,10 @@
         "CmuxNextChiefViews",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextPages",
         "CmuxNextSettings",
-        "CmuxNextTestSupport",
-        "CmuxNextWakeups"
+        "CmuxNextTestSupport"
       ],
       "packages": [],
       "reads": []
@@ -1082,7 +1078,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextCodeRouter",
       "targets": [
-        "CmuxNextCloud",
         "CmuxNextCompat"
       ],
       "packages": [
@@ -2303,7 +2298,6 @@
         "CmuxNextRemoteLayer",
         "CmuxNextScreenshots",
         "CmuxNextSettings",
-        "CmuxNextTabs",
         "CmuxNextWakeups"
       ],
       "packages": [
@@ -2345,7 +2339,6 @@
         "CmuxNextBrowser",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextRemoteLocalhost",
         "CmuxNextSettings",
         "CmuxNextWakeups"
