@@ -40,6 +40,8 @@ internal data class ChiefBubble(
     val replyTo: String? = null,
     val tapback: String? = null,
     val attachment: String? = null,
+    /** Local picker URIs on a pending outgoing row. Remote rows use `files`. */
+    val localAttachments: List<String> = emptyList(),
     val files: List<JSONObject> = emptyList(),
     val delivery: String? = null,
     val retry: Boolean = false,
@@ -224,15 +226,26 @@ internal data class ChiefDraft(
     val reply: String?,
     val client: String = UUID.randomUUID().toString(),
     val retryParts: JSONArray? = null,
+    /** Additional local content URIs selected in one picker confirmation.
+     * `uri` remains the first item for compatibility with persisted drafts and
+     * existing callers. The protocol still receives ordinary attachment parts. */
+    val uris: List<String> = emptyList(),
 ) {
-    fun operation(attachment: JSONObject?): JSONObject {
-        require((uri != null) == (attachment != null))
-        require(text.isNotBlank() || attachment != null || retryParts != null)
+    val localUris: List<String>
+        get() = (listOfNotNull(uri) + uris).filter { it.isNotBlank() }.distinct()
+
+    fun operation(attachment: JSONObject?, additionalAttachments: List<JSONObject> = emptyList()): JSONObject {
+        val uploaded = buildList {
+            attachment?.let(::add)
+            addAll(additionalAttachments)
+        }
+        require(retryParts != null || localUris.size == uploaded.size)
+        require(text.isNotBlank() || uploaded.isNotEmpty() || retryParts != null)
         val parts = retryParts ?: JSONArray()
         if (retryParts != null) {
-            require(uri == null && chiefCanReplay(parts))
+            require(localUris.isEmpty() && uploaded.isEmpty() && chiefCanReplay(parts))
         } else {
-            attachment?.let { parts.put(it) }
+            uploaded.forEach { parts.put(it) }
             if (text.isNotEmpty()) parts.put(JSONObject().put("type", "text").put("text", text))
         }
         val op = JSONObject().put("kind", "message.send").put("client_msg_id", client).put("parts", parts)
@@ -241,7 +254,8 @@ internal data class ChiefDraft(
     }
 
     fun pending() = ChiefBubble(client, text, mine = true, time = chiefTime(), clientId = client, replyTo = reply,
-        attachment = uri, files = retryParts.chiefObjects().filter { it.text("type") == "attachment" })
+        attachment = uri, localAttachments = localUris,
+        files = retryParts.chiefObjects().filter { it.text("type") == "attachment" })
 }
 
 internal fun chiefCanReplay(parts: JSONArray): Boolean {
@@ -315,7 +329,10 @@ internal object ChiefSamples {
                 }"""))))
             }
             "chief-turn-failed", "chief-turn-failed-dark" -> {
-                val text = if (scene.endsWith("-dark")) "Failure toast check dark" else "Failure toast check light"
+                val text = when (scene) {
+                    "chief-turn-failed-dark" -> "Failure retry check dark"
+                    else -> "Failure retry check light"
+                }
                 add(ChiefBubble("ask-again", text, mine = true, seq = 9,
                     originalParts = JSONArray().put(JSONObject().put("type", "text").put("text", text))))
                 add(ChiefBubble("failed-reply", "Chief couldn't finish this reply.", seq = 10, failedTurn = "Chief didn't finish"))

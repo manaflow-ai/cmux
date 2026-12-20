@@ -75,6 +75,7 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
     var demoTeam by remember { mutableStateOf(prefs.getString("activeTeam", null)) }
     val liveTeam by LocalLive.current.teamId.collectAsState()
     val teamKey = if (demo) demoTeam ?: "demo" else liveTeam
+    val chiefInbox = LocalChiefInbox.current
     // Each root has its own stack. A Search tap also needs to replace any
     // previously saved Workspaces destination, even from a different tab.
     fun stackKey(root: RootTab) = listOf(teamKey, root.name).joinToString("/")
@@ -133,6 +134,7 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
             opened = showTeams, enabled = drawerEnabled && !immersive && !fullScreen,
             change = { showTeams = it },
             select = { id ->
+                if (id != teamKey) FeedActionCapability.invalidateTeam(teamKey.orEmpty())
                 if (demo) demoTeam = id
                 prefs.edit().putString("activeTeam", id).apply()
                 route = "chief"
@@ -146,6 +148,7 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
                         tab, feed, wide,
                         needsYou = workspaceBadge(),
                         feedCount = if (feed) feedBadge() else 0,
+                        chiefCount = if (tab == RootTab.CHIEF) 0 else chiefInbox?.session?.tabBadge ?: 0,
                         pressed = { down ->
                             if (down) {
                                 pressedRoute = route
@@ -188,11 +191,7 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
                                             DesktopViewer(route, open)
                                         }
                                     } else if (standaloneAgent) {
-                                        Box(Modifier.fillMaxSize().systemBarsPadding()) {
-                                            AgentRoute(route, "agent", open, origin = AgentChatOrigin(
-                                                back = { open("workspaces") }, workspace = "cmux",
-                                            ))
-                                        }
+                                        StandaloneAgentPage(route, open)
                                     } else WorkspacesRoute(
                                         route, menu, setImmersive, open = open, searchRequest = wideSearchRequest,
                                     ) { kind, tabId ->
@@ -218,6 +217,18 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
                 if (!wide) navigation()
             }
         }
+    }
+}
+
+@Composable
+private fun StandaloneAgentPage(route: String, open: (String) -> Unit) {
+    val backSwipeState = rememberComposerBackSwipeState()
+    ComposerBackSwipeHandler(backSwipeState, enabled = true) { open("workspaces") }
+    Box(Modifier.composerBackSwipeSurface(backSwipeState).fillMaxSize().systemBarsPadding()
+        .testTag("agent.page")) {
+        AgentRoute(route, "agent", open, manageOriginBack = false, origin = AgentChatOrigin(
+            back = { open("workspaces") }, workspace = "cmux",
+        ))
     }
 }
 
@@ -257,15 +268,16 @@ private fun RootBar(
     wide: Boolean,
     needsYou: Int,
     feedCount: Int,
+    chiefCount: Int,
     pressed: (Boolean) -> Unit,
     choose: (RootTab) -> Unit,
     search: () -> Unit,
 ) {
     if (wide) {
-        TabletRootBar(tab, feed, needsYou, feedCount, pressed, choose, search)
+        TabletRootBar(tab, feed, needsYou, feedCount, chiefCount, pressed, choose, search)
     } else {
         RootBarSlot(tab) {
-            RootBarContent(tab, feed, needsYou, feedCount, pressed, choose, search)
+            RootBarContent(tab, feed, needsYou, feedCount, chiefCount, pressed, choose, search)
         }
     }
 }
@@ -294,6 +306,7 @@ internal fun TabletRootBar(
     feed: Boolean,
     needsYou: Int,
     feedCount: Int,
+    chiefCount: Int,
     pressed: (Boolean) -> Unit,
     choose: (RootTab) -> Unit,
     search: () -> Unit,
@@ -306,14 +319,15 @@ internal fun TabletRootBar(
     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
         Row(
             Modifier.testTag("shell.tablet.bar").shadow(2.dp, CircleShape)
-                .background(background).observeTabPress(pressed)
+                .background(background)
                 .horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.selectableGroup()) {
+            Row(Modifier.selectableGroup().observeTabPress(pressed)) {
                 for (item in RootTab.shown(feed)) {
                     val selected = item == tab
                     val count = when (item) {
+                        RootTab.CHIEF -> chiefCount
                         RootTab.WORKSPACES -> needsYou
                         RootTab.FEED -> feedCount
                         else -> 0
@@ -354,6 +368,7 @@ private fun RootBarContent(
     feed: Boolean,
     needsYou: Int,
     feedCount: Int,
+    chiefCount: Int,
     pressed: (Boolean) -> Unit,
     choose: (RootTab) -> Unit,
     search: () -> Unit,
@@ -365,20 +380,14 @@ private fun RootBarContent(
     val capsule = Modifier.shadow(if (dark) 1.dp else 7.dp, CircleShape).clip(CircleShape).background(glass)
     Row(
         Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 540.dp)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-            .observeTabPress(pressed),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
-        Row(capsule.weight(1f).selectableGroup().padding(4.dp)) {
+        // Search is a separate action. Only a tab press may defer hiding the bar.
+        Row(capsule.weight(1f).selectableGroup().observeTabPress(pressed).padding(4.dp)) {
             for (item in RootTab.shown(feed)) {
                 val selected = item == tab
-                val icon = when (item) {
-                    RootTab.CHIEF -> Icons.Default.ChatBubble
-                    RootTab.WORKSPACES -> Icons.Default.Layers
-                    RootTab.FEED -> Icons.Default.Notifications
-                    RootTab.SETTINGS -> Icons.Default.Settings
-                }
                 Column(
                     Modifier.weight(1f).testTag("shell.tab.${item.route}").clip(CircleShape)
                         .background(if (selected) label.copy(alpha = .11f) else Color.Transparent)
@@ -389,6 +398,7 @@ private fun RootBarContent(
                 ) {
                     BadgedBox(badge = {
                         val count = when (item) {
+                            RootTab.CHIEF -> chiefCount
                             RootTab.WORKSPACES -> needsYou
                             RootTab.FEED -> feedCount
                             else -> 0
@@ -398,7 +408,14 @@ private fun RootBarContent(
                                 Text(count.toString(), fontSize = 10.sp)
                             }
                         }
-                    }) { Icon(icon, null, Modifier.size(24.dp), tint = label) }
+                    }) {
+                        when (item) {
+                            RootTab.CHIEF -> ChiefTabGlyph(selected, label)
+                            RootTab.WORKSPACES -> WorkspacesTabGlyph(selected, label)
+                            RootTab.FEED -> Icon(Icons.Default.Notifications, null, Modifier.size(24.dp), tint = label)
+                            RootTab.SETTINGS -> Icon(Icons.Default.Settings, null, Modifier.size(24.dp), tint = label)
+                        }
+                    }
                     Text(
                         item.title, color = label, fontWeight = FontWeight.Medium,
                         fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,

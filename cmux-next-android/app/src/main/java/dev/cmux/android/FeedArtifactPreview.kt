@@ -233,8 +233,19 @@ private fun Context.openPreviewIntent(intent: Intent, onFailure: () -> Unit) {
     }
 }
 
+/** Only the actions available at the instant More opened. Never retain the file contents
+ * in menu state. A tap still requires the current file to offer that action. */
+internal data class ArtifactPreviewMenu(
+    val available: Boolean, val hasLink: Boolean, val hasUri: Boolean, val hasText: Boolean,
+) {
+    val open get() = available && (hasLink || hasUri)
+    val share get() = available && (hasUri || hasLink || hasText)
+    val save get() = available && (hasUri || hasText)
+    val copyContents get() = available && hasText
+}
+
 @Composable
-private fun PreviewBar(
+internal fun PreviewBar(
     file: FeedArtifact,
     page: Int,
     count: Int,
@@ -253,7 +264,10 @@ private fun PreviewBar(
     val mime = file.mime ?: if (text != null) "text/plain" else "application/octet-stream"
     val link = if (file.kind == FeedArtifactKind.Link) artifactPreviewUrl(file.reference) else null
     var error by remember { mutableStateOf<String?>(null) }
-    var more by remember { mutableStateOf(false) }
+    val offered = remember(available, link != null, uri != null, text != null) {
+        ArtifactPreviewMenu(available, link != null, uri != null, text != null)
+    }
+    var more by remember(file.menuOwner()) { mutableStateOf<ArtifactPreviewMenu?>(null) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(mime)) { target ->
         if (target != null && (target.scheme != ContentResolver.SCHEME_CONTENT ||
                 target.authority == context.packageName + ".files" || target == uri)) {
@@ -313,18 +327,21 @@ private fun PreviewBar(
                 }
             }
             Box {
-                IconButton({ more = true }, Modifier.testTag("artifact.more")) {
+                IconButton({ more = offered }, Modifier.testTag("artifact.more")) {
                     Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.ios_chief_mobile_chief_menu_more))
                 }
-                DropdownMenu(more, onDismissRequest = { more = false }) {
-                    if (available && (link != null || uri != null)) DropdownMenuItem({ Text("Open in…") }, {
-                        more = false
+                DropdownMenu(more != null, onDismissRequest = { more = null }) {
+                    val shown = more ?: return@DropdownMenu
+                    if (shown.open) DropdownMenuItem({ Text("Open in…") }, {
+                        more = null
+                        if (!offered.open) return@DropdownMenuItem
                         val intent = if (link != null) Intent(Intent.ACTION_VIEW, Uri.parse(link))
                             else previewReadIntent(requireNotNull(uri), mime)
                         context.openPreviewIntent(intent) { error = "Can’t open this file." }
                     })
-                    if (available && (uri != null || link != null || text != null)) DropdownMenuItem({ Text("Share") }, {
-                        more = false
+                    if (shown.share) DropdownMenuItem({ Text("Share") }, {
+                        more = null
+                        if (!offered.share) return@DropdownMenuItem
                         if (uri == null && (link ?: text.orEmpty()).length > 250_000) {
                             error = "Too large to share as text. Use Save to Files instead."
                             return@DropdownMenuItem
@@ -341,8 +358,9 @@ private fun PreviewBar(
                         }
                         context.openPreviewIntent(share) { error = "Can’t share this file." }
                     })
-                    if (available && (uri != null || text != null)) DropdownMenuItem({ Text("Save to Files") }, {
-                        more = false
+                    if (shown.save) DropdownMenuItem({ Text("Save to Files") }, {
+                        more = null
+                        if (!offered.save) return@DropdownMenuItem
                         try {
                             save.launch(safeFeedArtifactName(file.name))
                         } catch (_: android.content.ActivityNotFoundException) {
@@ -350,13 +368,14 @@ private fun PreviewBar(
                         }
                     })
                     DropdownMenuItem({
-                        Text(if (link != null) stringResource(R.string.ios_agentchat_mobile_agentchat_menu_copylink) else "Copy Path")
+                        Text(if (shown.hasLink) stringResource(R.string.ios_agentchat_mobile_agentchat_menu_copylink) else "Copy Path")
                     }, {
-                        more = false
+                        more = null
                         clipboard.setText(AnnotatedString(file.reference))
                     })
-                    if (available && text != null) DropdownMenuItem({ Text("Copy Contents") }, {
-                        more = false
+                    if (shown.copyContents) DropdownMenuItem({ Text("Copy Contents") }, {
+                        more = null
+                        if (!available || text == null) return@DropdownMenuItem
                         // ClipboardManager sends the payload across Binder, with a 1 MiB transaction limit.
                         if (text.length > 250_000) error = "Too large to copy. Use Save to Files instead."
                         else clipboard.setText(AnnotatedString(text))

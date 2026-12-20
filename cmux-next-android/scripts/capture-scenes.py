@@ -4,6 +4,7 @@ r"""Capture debug fixtures on a dedicated, already-running Android emulator.
 Install the debug app and debug androidTest APKs first. Run from the repository root:
 
 python3 cmux-next-android/scripts/capture-scenes.py --serial emulator-5554
+python3 cmux-next-android/scripts/capture-scenes.py --serial emulator-5554 --tag review-7
 python3 cmux-next-android/scripts/capture-scenes.py --serial emulator-5554 \
     --scenes workspaces terminal --variants compact wide landscape large-text reduced-motion
 
@@ -43,7 +44,13 @@ import tarfile
 from pathlib import Path
 
 ANDROID = Path(__file__).resolve().parents[1]
-APP = "dev.cmux.android"
+# Keep package naming in lockstep with the other Android review tooling.  The
+# import is deliberately relative to this script so an invocation from any
+# checkout directory cannot accidentally resolve a different helper module.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dev_target import NAMESPACE, package_for
+
+APP = package_for(None)
 RUNNER = f"{APP}.test/androidx.test.runner.AndroidJUnitRunner"
 VARIANTS = ("default", "compact", "wide", "landscape", "large-text", "reduced-motion")
 # Interaction captures reuse SceneCaptureTest's opt-in action method.
@@ -54,7 +61,7 @@ REPORT = runpy.run_path(str(ANDROID.parent / "scripts/android-parity-report.py")
 ERRORS = (RuntimeError, OSError, subprocess.SubprocessError, tarfile.TarError, ValueError)
 
 
-def recording_command(instrument: list[str], capture_id: str, movie: str) -> str:
+def recording_command(instrument: list[str], capture_id: str, movie: str, app: str = APP) -> str:
     """Keep the recorder within ActivityScenario's lifetime, even on a failed test."""
     movie_name = movie.rsplit("/", 1)[-1]
     # The observer in SceneCaptureTest is armed before each status message. Start
@@ -100,7 +107,7 @@ esac
 [ "$3" = "{movie_name}" ] || exit 0
 [ -s "$2/$3" ] || exit 0
 [ ! -e "/data/local/tmp/{capture_id}.marked" ] || exit 0
-if run-as {APP} touch files/{capture_id}/first-frame; then
+if run-as {app} touch files/{capture_id}/first-frame; then
     touch "/data/local/tmp/{capture_id}.marked"
 fi
 WATCHER
@@ -116,11 +123,11 @@ WATCHER
                 start_first_frame_watcher
                 screenrecord --time-limit 120 --bit-rate 4000000 {movie} </dev/null >/dev/null 2>&1 &
                 recorder=$!
-                run-as {APP} touch files/{capture_id}/start
+                run-as {app} touch files/{capture_id}/start
                 ;;
             "INSTRUMENTATION_STATUS: capture={capture_id}-stop")
                 stop_recording
-                run-as {APP} touch files/{capture_id}/stop
+                run-as {app} touch files/{capture_id}/stop
                 ;;
         esac
         printf '%s\n' "$line"
@@ -218,16 +225,18 @@ class PartialCapture(RuntimeError):
 
 
 class Emulator:
-    def __init__(self, serial: str, adb: str):
+    def __init__(self, serial: str, adb: str, app: str = APP):
+        self.app = app
+        self.runner = f"{app}.test/androidx.test.runner.AndroidJUnitRunner"
         self.command = [adb, "-s", serial]
         if not re.fullmatch(r"emulator-[0-9]+", serial) or not any(
             self.shell("getprop", key) == "1" for key in ("ro.kernel.qemu", "ro.boot.qemu")
         ):
             raise RuntimeError("Use an explicit Android emulator serial")
-        for package in (APP, f"{APP}.test"):
+        for package in (self.app, f"{self.app}.test"):
             if not self.shell("pm", "path", package).startswith("package:"):
                 raise RuntimeError(f"Install the debug and androidTest APKs first ({package})")
-        self.shell("run-as", APP, "id")
+        self.shell("run-as", self.app, "id")
 
     def run(self, *parts: str, timeout: int = 30) -> bytes:
         return subprocess.run([*self.command, *parts], capture_output=True, check=True, timeout=timeout).stdout
@@ -302,6 +311,10 @@ class Emulator:
 
     def batch(self, frames: dict[str, Path], theme: str, variant: str, video: Path | None,
               *, interaction: dict | None = None):
+        # A few callers construct a shell-only fake with object.__new__ so the
+        # capture protocol can be tested without touching adb.
+        app = getattr(self, "app", APP)
+        runner = getattr(self, "runner", RUNNER)
         if video and video.exists():
             try:
                 previous = json.loads(video.with_suffix(".json").read_text())
@@ -316,7 +329,7 @@ class Emulator:
         expected = {f"{directory}/{scene}.png": path for scene, path in frames.items()}
         method = "captureInteraction" if interaction else "captureDemoScenes"
         instrument = [
-            "am", "instrument", "-w", "-r", "-e", "class", f"{APP}.SceneCaptureTest#{method}",
+            "am", "instrument", "-w", "-r", "-e", "class", f"{NAMESPACE}.SceneCaptureTest#{method}",
             "-e", "captureId", capture_id, "-e", "theme", theme, "-e", "variant", variant,
         ]
         if interaction:
@@ -333,10 +346,10 @@ class Emulator:
             instrument.extend(["-e", "scenes", "+".join(frames)])
         if video:
             instrument.extend(["-e", "record", "true"])
-        instrument.append(RUNNER)
-        command = [recording_command(instrument, capture_id, movie)] if video else instrument
+        instrument.append(runner)
+        command = [recording_command(instrument, capture_id, movie, app)] if video else instrument
         with contextlib.ExitStack() as cleanup:
-            cleanup.callback(self.shell, "run-as", APP, "rm", "-rf", directory)
+            cleanup.callback(self.shell, "run-as", app, "rm", "-rf", directory)
             if video:
                 cleanup.callback(self.shell, "rm", "-f", movie)
             try:
@@ -351,7 +364,7 @@ class Emulator:
                 # An interrupted action can leave an endpoint image in the archive.
                 # Do not let a later still-only resume treat it as a verified step.
                 raise RuntimeError(f"Instrumentation failed. {failure_kind(result)}. No interaction was published.")
-            data = self.run("exec-out", "run-as", APP, "tar", "-cf", "-", directory, timeout=90)
+            data = self.run("exec-out", "run-as", app, "tar", "-cf", "-", directory, timeout=90)
             if not data or (not success and len(data) < 1024):
                 raise RuntimeError(f"{failure_kind(result)}. No frames. Check the installed androidTest APK.")
             timeline = ""
@@ -399,6 +412,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--serial", required=True, help="Dedicated emulator serial, e.g. emulator-5554")
     parser.add_argument("--adb", default=os.environ.get("ADB", "adb"))
+    parser.add_argument("--tag", help="Optional isolated dev-build tag")
     parser.add_argument("--scenes", nargs="+", default=manifest, metavar="SCENE")
     parser.add_argument("--themes", nargs="+", choices=("dark", "light"), default=["dark", "light"])
     parser.add_argument("--variants", nargs="+", choices=VARIANTS, default=["default"])
@@ -414,6 +428,10 @@ def main() -> int:
     parser.add_argument("--interactions", type=Path, help="Opt-in JSON actions outside parity/scenes.json")
     parser.add_argument("--dry-run", action="store_true", help="Print the plan without connecting to an emulator")
     args = parser.parse_args()
+    try:
+        app = package_for(args.tag)
+    except ValueError as error:
+        parser.error(str(error))
     # Amortize archive transfer for stills, keeping recordings within screenrecord's time limit.
     if args.batch_size is None:
         args.batch_size = 24 if args.record else 48
@@ -456,7 +474,7 @@ def main() -> int:
         return 0
     if args.record and not shutil.which("ffprobe"):
         parser.error("--record requires ffprobe to verify the recorded time ranges")
-    emulator = Emulator(args.serial, args.adb)
+    emulator = Emulator(args.serial, args.adb, app)
     failures = 0
     args.output.mkdir(exist_ok=True, parents=True)
     for theme in args.themes:

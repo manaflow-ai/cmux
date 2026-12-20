@@ -130,6 +130,30 @@ class ChiefHomeDeviceTest {
         ui.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("compose.existing"))).assertTextContains("y")
     }
 
+    /** iOS photo-library-one-tap assertion: one touch dismisses the attach menu
+     * and starts the native picker without requiring a second tap. */
+    @Test fun photoLibraryOneTapClosesChiefMenuAndStartsPicker() = inBothAppearances { _ ->
+        val requested = AtomicBoolean()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                val action = intent.action ?: return null
+                if (!action.contains("PICK_IMAGES") && action != Intent.ACTION_OPEN_DOCUMENT) return null
+                requested.set(true)
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            add.performClick()
+            ui.onNodeWithText("Photos and videos").assertIsDisplayed().performTouchInput { click() }
+            ui.waitUntil(2_000) { requested.get() }
+            ui.onNodeWithText("Photos and videos").assertDoesNotExist()
+            ui.onNodeWithTag("compose.bar").assertIsDisplayed()
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
     @Test fun newMessageScrollEdges() = inBothAppearances {
         val first = ui.onNodeWithText("Chiefs")
         val rest = first.frame().top

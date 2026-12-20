@@ -45,6 +45,15 @@ class LiveSessionTest {
         assertThrows(LiveError::class.java) { LiveRpc.reply(JSONObject("""{"data":{}}"""), "data") }
     }
 
+    @Test fun legacyTerminalErrorMapsToOnlyTheKnownCode() {
+        fun failure(reply: JSONObject) = assertThrows(LiveError::class.java) { LiveRpc.reply(reply, "data") }
+        val reply = JSONObject().put("ok", false).put("error", "terminal_not_found: /private/path")
+        assertEquals("terminal_not_found", failure(reply).code)
+        assertFalse(failure(reply).toString().contains("private"))
+        assertEquals("refused", failure(reply.put("error", "private")).code)
+        assertEquals("offline", failure(reply.put("error", "terminal_not_found").put("error_code", "offline")).code)
+    }
+
     @Test fun pagingUsesHostCursorAndCatchesUpBeforePublishing() = runBlocking {
         val tree = LiveTree("mac", paging)
         val requests = mutableListOf<JSONObject>()

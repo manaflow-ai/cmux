@@ -1,6 +1,5 @@
 package dev.cmux.android
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -14,6 +13,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -21,6 +21,8 @@ import uniffi.cmux_mobile_link_ffi.ClosedTabPlace
 import uniffi.cmux_mobile_link_ffi.closeLandingTab
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 internal val LocalTabCanZoomOut = staticCompositionLocalOf<MutableState<Boolean>?> { null }
@@ -28,6 +30,8 @@ internal val LocalOpenAgentTab = staticCompositionLocalOf<((AgentConfig) -> Unit
 internal val LocalNewAgentSettings = staticCompositionLocalOf<AgentConfig?> { null }
 internal val LocalAgentTabBound = staticCompositionLocalOf<((String) -> Unit)?> { null }
 internal val LocalWorkspaceTab = staticCompositionLocalOf<WsTab?> { null }
+internal data class ShellRestart(val busy: Boolean, val restart: () -> Unit)
+internal val LocalShellRestart = compositionLocalOf<ShellRestart?> { null }
 
 internal fun WsItem.reorderTab(id: String, to: String): WsItem {
     val fromIndex = tabs.indexOfFirst { it.id == id }
@@ -58,6 +62,7 @@ internal class WorkspaceLocalTabs(
     val publicId: String? = null,
 ) {
     val panes = WorkspacePaneMemory()
+    val savedGroups = mutableMapOf<String, List<WsTab>>()
     val agents = mutableStateMapOf<String, AgentConfig>()
     val bindings = mutableStateMapOf<String, String>()
     val local = mutableStateOf(emptyList<PhoneTab>())
@@ -106,7 +111,7 @@ internal fun WorkspaceSource.tabMemory(workspace: WsItem): WorkspaceLocalTabs {
     return WorkspaceLocalTabs(workspace.generation, workspace.session, workspace.publicId).also { localTabs[id] = it }
 }
 
-private enum class TabPage { Detail, Overview, New, Panes }
+private enum class TabPage { Detail, Overview, New, Panes, Group }
 
 @Composable
 internal fun WorkspaceTabs(
@@ -160,7 +165,7 @@ internal fun WorkspaceTabs(
         picked = selection
         if (remote != workspace) onChange(remote)
     }
-    key(workspace.session, workspace.generation, workspace.publicId) {
+    key(source, workspace.session, workspace.generation, workspace.publicId) {
         CompositionLocalProvider(LocalTerminalChatMenus provides remember { TerminalChatMenus() }) {
             WorkspaceTabHost(
                 combined, start, onBack, ::changed, toggleList,
@@ -220,6 +225,12 @@ private fun WorkspaceTabHost(
         })
     }
     var returnPage by rememberSaveable { mutableStateOf(TabPage.Detail) }
+    var groupId by rememberSaveable { mutableStateOf("") }
+    var tabWrite by remember { mutableStateOf<WorkspaceTabEdit?>(null) }
+    val statuses by live.status.collectAsState()
+    val connected = demo || statuses[workspace.macId] == LiveStatus.CONNECTED &&
+        live.linkedForFeed(source.team, workspace.macId)
+    val latest by rememberUpdatedState(workspace)
     var menuId by rememberSaveable { mutableStateOf<String?>(null) }
     var historyOpen by rememberSaveable { mutableStateOf(false) }
     var history by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -272,14 +283,14 @@ private fun WorkspaceTabHost(
         if (to != TabPage.Detail) dock.clear()
         previews.freeze(previewScope)
         dismissKeyboard()
-        if (to == TabPage.New) returnPage = page
+        if (to == TabPage.New || to == TabPage.Group) returnPage = page
         page = to
     }
     fun leave() {
         dismissKeyboard()
         when (page) {
             TabPage.Detail -> back()
-            TabPage.New -> page = returnPage
+            TabPage.New, TabPage.Group -> page = returnPage
             else -> page = TabPage.Detail
         }
     }
@@ -329,11 +340,75 @@ private fun WorkspaceTabHost(
         menuId = null
         if (next != workspace) onChange(next)
     }
-    BackHandler { leave() }
+    fun notifyTab(message: String) {
+        previewScope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(message)
+        }
+    }
+    fun applyTabEdit(target: WorkspaceTabTarget, edit: WorkspaceTabEdit) {
+        if (tabWrite != null) return
+        val held = target.workspace
+        if (source.team != target.team || !held.sameDaemonRow(latest) || latest.offline || !connected) {
+            notifyTab("Reconnect to this Mac to change its tabs.")
+            return
+        }
+        tabWrite = edit
+        previewScope.launch {
+            try {
+                val next = if (demo) {
+                    if (held.tabs != latest.tabs) throw LiveError("stale_tab")
+                    source.editDemoGroup(target, edit).also { onChange(it) }
+                } else {
+                    val opened = live.editWorkspaceTab(target, edit)
+                    live.relistWorkspaces(held.macId)
+                    if (opened != null) {
+                        // A tab created on the Mac is already present in its next list.
+                        // Only select it. Feeding it to onChange would create a second tab.
+                        val listed = withTimeoutOrNull(15_000) {
+                            snapshotFlow { source.rows.firstOrNull { row ->
+                                row.sameDaemonRow(held) && row.tabs.any { it.id == opened && it.groupId == target.tab.groupId }
+                            } }.first { it != null }
+                        } ?: throw LiveError("missing_tab")
+                        live.requireWorkspaceTabLink(target.team, held.macId)
+                        source.rememberTab(listed.copy(active = opened))
+                    }
+                    null
+                }
+                when (edit.action) {
+                    WorkspaceTabOp.NewTab -> if (page == TabPage.Group) navigate(TabPage.Detail)
+                    WorkspaceTabOp.Close, WorkspaceTabOp.Ungroup, WorkspaceTabOp.Promote, WorkspaceTabOp.Workspace -> {
+                        if (next?.tabs?.isEmpty() == true ||
+                            (edit.action != WorkspaceTabOp.Ungroup && target.members.size == held.tabs.size)) back()
+                        else if (page == TabPage.Group) leave()
+                        if (edit.action == WorkspaceTabOp.Promote || edit.action == WorkspaceTabOp.Workspace) {
+                            notifyTab("Moved ${target.tab.group} to ${edit.destination?.name ?: "a new workspace"}.")
+                        }
+                    }
+                    else -> Unit
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (!demo && live.teamId.value == target.team) live.relistWorkspaces(held.macId)
+                notifyTab(edit.action.failure(error))
+            } finally {
+                tabWrite = null
+            }
+        }
+    }
+    fun mutate(ws: WsItem, tab: WsTab, action: WorkspaceTabOp) {
+        applyTabEdit(WorkspaceTabTarget(source.team, ws, tab), WorkspaceTabEdit(action))
+    }
+    val backSwipeState = rememberComposerBackSwipeState()
+    ComposerBackSwipeHandler(backSwipeState, enabled = true, onBack = ::leave)
     val pageContent: @Composable (String, String) -> Unit = { kind, tabId ->
         val tab = tabs.find { it.id == tabId }
         CompositionLocalProvider(
             LocalWorkspaceTab provides tab,
+            LocalShellRestart provides if (tab?.shellEnded == true && tab.kind == "terminal" && connected &&
+                !workspace.offline && !workspace.isHome && (demo || tab.surface != null)) {
+                ShellRestart(tabWrite != null) { mutate(workspace, tab, WorkspaceTabOp.Restart) }
+            } else null,
             LocalWorkspaceQuickActions provides actions,
             LocalOpenAgentTab provides { config ->
                 val id = "new-" + UUID.randomUUID()
@@ -366,7 +441,8 @@ private fun WorkspaceTabHost(
             }
         }
     }
-    Box(Modifier.fillMaxSize().background(ink.background)) {
+    Box(Modifier.composerBackSwipeSurface(backSwipeState).fillMaxSize().background(ink.background)
+        .testTag("workspace.tabs.surface")) {
         when (page) {
             TabPage.Detail -> if (selected == null) {
                 EmptyWorkspaceTabs(workspace.name, ::back, toggleList) { navigate(TabPage.New) }
@@ -405,9 +481,12 @@ private fun WorkspaceTabHost(
                 onClose = { close(listOf(it)) },
                 onMove = { from, to -> renderUpdate(workspace.reorderTab(from, to)) },
                 onMenu = ::menu, onNew = { navigate(TabPage.New) },
-                onBack = ::leave, onPanes = { navigate(TabPage.Panes) },
+                onBack = ::leave,
                 onCloseMany = ::close, previews = previews, toggleList = toggleList,
                 renderPage = if (demo) pageContent else null,
+            )
+            TabPage.Group -> WorkspaceTabGroupPage(
+                workspace, groupId, connected, tabWrite != null, ::leave, ::select, ::applyTabEdit, ::notifyTab,
             )
             TabPage.Panes -> WorkspacePanePage(
                 workspace, ::select, { close(listOf(it)) }, ::menu,
@@ -435,7 +514,9 @@ private fun WorkspaceTabHost(
             quickActions = actions[tab.id],
             destinations = workspace.moveDestinations(source.rows),
             move = { destination -> moveTab(tab, destination) },
-            showHistory = { historyOpen = true }, showPanes = { navigate(TabPage.Panes) },
+            showHistory = { historyOpen = true },
+            notify = ::notifyTab, connected = connected,
+            showGroup = { groupId = it; navigate(TabPage.Group) }, mutate = ::mutate,
             showOverview = { navigate(TabPage.Overview) },
             newTab = { navigate(TabPage.New) },
         )

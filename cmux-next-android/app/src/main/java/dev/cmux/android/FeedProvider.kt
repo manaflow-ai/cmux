@@ -17,6 +17,14 @@ internal fun FeedProvider(enabled: Boolean, teamKey: String?, content: @Composab
     val scope = "feed." + (teamKey ?: "default")
     val state = if (enabled) {
         val marks = remember(prefs, scope) { FeedMarks(prefs, scope) }
+        if (!demo && teamKey != null) {
+            val requests = LocalLive.current.macRequests
+            DisposableEffect(requests, teamKey) {
+                requests.enabledTeam.value = teamKey
+                onDispose { requests.enabledTeam.compareAndSet(teamKey, null) }
+            }
+            MacFeedNoticeEffect(requests, teamKey, marks.done)
+        }
         val model = rememberFeedModel("feed", scope)
         if (!demo && !model.connecting && model.error == null) FeedNoticeEffect(model.posts, marks)
         LaunchedEffect(model.posts, marks) {

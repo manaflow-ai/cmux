@@ -10,6 +10,12 @@ import java.util.Locale
  */
 internal const val DEFAULT_BROWSER_OPEN_PLACEMENT = "automatic"
 
+/** Resolve the default placement only for a tab that has not chosen its own
+ * destination. A tab-level choice survives settings changes, while new tabs
+ * and untouched restored tabs follow the live account preference. */
+internal fun browserTabMirror(url: String, preference: String?, explicitChoice: Boolean, current: Boolean): Boolean =
+    if (explicitChoice) current else BrowserUrlPolicy.mirror(url, preference)
+
 internal object BrowserUrlPolicy {
     private val scheme = Regex("^[a-zA-Z][a-zA-Z0-9.+-]*:")
     private val hostPort = Regex("^[A-Za-z0-9.-]+:[0-9]{1,5}([/?#].*)?$")

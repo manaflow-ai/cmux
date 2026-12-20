@@ -40,6 +40,14 @@ class SettingsCatalogTest {
         assertTrue(searchSettings("no such option", standard).isEmpty())
     }
 
+    @Test fun appIconSearchLandsOnAppearanceWithNoExtraPage() {
+        for (query in listOf("App Icon", "mono", "home screen", "launcher")) {
+            val icon = searchSettings(query, standard).first { it.title == "App Icon" }
+            assertEquals(listOf("appearance"), icon.path)
+        }
+        assertTrue(standard.none { it.id == "appIcon" })
+    }
+
     @Test fun accentsPreserveTheirMeaningWhenAppearanceChanges() {
         assertEquals(0, settingsAccent(0, dark = false))
         assertEquals(7, settingsSwatches.size)

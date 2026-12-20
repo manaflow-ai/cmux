@@ -109,6 +109,8 @@ internal fun IdentityService.chiefMailboxBinding(macId: String) = PairedLinks.ac
 
 internal fun IdentityService.linkPath(macId: String): String? = PairedLinks.active(macId)?.link?.path
 
+internal fun IdentityService.linkPeerScope(macId: String): String? = PairedLinks.active(macId)?.link?.peerScope
+
 internal fun IdentityService.linkReport(macId: String) = PairedLinks.active(macId)?.link?.report()
 
 /** One diagnostics reader per admitted Rust link. The active-account fence is PairedLinks. */
@@ -198,7 +200,7 @@ private suspend fun IdentityService.connectOnce(macId: String, job: Job, onWaiti
     }
     val options = DialSettings(
         transport, transport == "tailnet" && settings.getBoolean("tailscaleFallback", false),
-        settings.getBoolean("relayOnly", false), settings.getBoolean("blockUDP", false),
+        DeveloperBackend.relayOnly || settings.getBoolean("relayOnly", false), settings.getBoolean("blockUDP", false),
         settings.getBoolean("proxyOnly", false), settings.getBoolean("dropWireGuard", false),
         settings.getBoolean("forceRelay", false), settings.getBoolean("browserVideoOnChannel", false),
         settings.getString("ultra", null)?.takeIf { it in setOf("always", "off") } ?: "auto",

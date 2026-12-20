@@ -55,6 +55,9 @@ internal object LiveRpc {
     fun reply(line: JSONObject, field: String): JSONObject {
         if (line.opt("ok") != true) {
             val code = line.optJSONObject("error")?.text("code") ?: line.text("error_code")
+                // Older hosts format the missing-terminal error as a message with a path.
+                ?: (line.opt("error") as? String)?.takeIf { it.contains("terminal_not_found") }
+                    ?.let { "terminal_not_found" }
             throw LiveError(code?.takeIf { it.matches(Regex("[a-z0-9_-]{1,64}")) } ?: "refused")
         }
         if (line.isNull(field)) return JSONObject()

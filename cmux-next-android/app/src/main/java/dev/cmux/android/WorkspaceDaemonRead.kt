@@ -105,7 +105,7 @@ internal suspend fun markWorkspaceRead(live: LiveSession, seen: WsItem, unread: 
     fun stands() = synchronized(pendingReads) { pendingReads[key] === turn } &&
         live.teamId.value == team && live.macs.value.any { it.teamId == team && it.id == seen.macId }
     try {
-        retryWorkspaceRead(unread, ::stands) { retry ->
+        retryWorkspaceRead(unread, ::stands, untilAnswered = true) { retry ->
             turn.writing.withLock {
                 if (!stands()) return@withLock
                 live.withDaemon(seen.macId) { daemon ->

@@ -31,8 +31,10 @@ import tempfile
 import time
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dev_target import NAMESPACE, package_for
 
-APP = "dev.cmux.android"
+APP = package_for(None)
 RUNNER = f"{APP}.test/androidx.test.runner.AndroidJUnitRunner"
 STAGES = ("connect", "ping", "echo", "identify", "closed")
 
@@ -66,10 +68,11 @@ def verify_emulator(args):
         raise RuntimeError("Expected an emulator")
     if adb(args, "emu", "avd", "name").splitlines() not in ([args.avd], [args.avd, "OK"]):
         raise RuntimeError("AVD name does not match")
-    for package in (APP, f"{APP}.test"):
+    app = getattr(args, "app", APP)
+    for package in (app, f"{app}.test"):
         if not adb(args, "shell", "pm", "path", package).startswith("package:"):
             raise RuntimeError("Install the matching debug and androidTest APKs first")
-    adb(args, "shell", "run-as", APP, "id")
+    adb(args, "shell", "run-as", app, "id")
 
 
 @contextlib.contextmanager
@@ -130,11 +133,12 @@ def exercise(args, owner: str, mac: str, port: int):
     if not re.fullmatch(r"[0-9]{4,5}", value) or not 1024 <= int(value) <= 65535:
         raise RuntimeError("Could not allocate the fixture's reverse port")
     try:
+        app = getattr(args, "app", APP)
         result = adb(
             args, "shell", "am", "instrument", "-w", "-r",
-            "-e", "class", f"{APP}.LocalMacLinkDeviceTest#packagedLinkReachesLocalHost",
+            "-e", "class", f"{NAMESPACE}.LocalMacLinkDeviceTest#packagedLinkReachesLocalHost",
             "-e", "localFixture", owner, "-e", "localPort", value, "-e", "localMac", mac,
-            RUNNER, timeout=180,
+            f"{app}.test/androidx.test.runner.AndroidJUnitRunner", timeout=180,
         )
         # Never print raw peer messages or Android logs. A skip is a failure.
         stages = re.findall(r"^INSTRUMENTATION_STATUS: linkStage=(\w+)\s*$", result, re.M)
@@ -274,14 +278,16 @@ def supervised(args, binary, root, env, owner, mac, port):
         if not re.fullmatch(r"[0-9]{4,5}", value) or not 1024 <= int(value) <= 65535:
             raise RuntimeError("Could not allocate the fixture's reverse port")
         try:
+            app = getattr(args, "app", APP)
+            runner = f"{app}.test/androidx.test.runner.AndroidJUnitRunner"
             command = [args.adb, "-s", args.serial, "shell", "am", "instrument", "-w", "-r",
-                       "-e", "class", f"{APP}.LocalMacLinkDeviceTest#packagedLinkPerformsSupervisedPairing",
+                       "-e", "class", f"{NAMESPACE}.LocalMacLinkDeviceTest#packagedLinkPerformsSupervisedPairing",
                        "-e", "localPairing", owner, "-e", "localMac", mac, "-e", "localPhone", phone,
-                       "-e", "localPort", value, RUNNER]
+                       "-e", "localPort", value, runner]
             if args.reconnect:
                 command[command.index("localPairing")] = "localReconnect"
                 command[command.index("class") + 1] = (
-                    f"{APP}.LocalMacLinkDeviceTest#packagedLinkPerformsTrustedReconnectAndRejectsWrongKey"
+                    f"{NAMESPACE}.LocalMacLinkDeviceTest#packagedLinkPerformsTrustedReconnectAndRejectsWrongKey"
                 )
                 command[-1:-1] = ["-e", "localWrongPinned", pairing_identity(root)["public_key"]]
             with isolated_child(command, stdin=subprocess.DEVNULL) as device:
@@ -343,11 +349,16 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--avd", required=True)
     parser.add_argument("--adb", default=os.environ.get("ADB", "adb"))
+    parser.add_argument("--tag", help="Optional isolated dev-build tag")
     parser.add_argument("--bin-dir", type=Path, required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--reconnect", action="store_true", help="Check trusted reconnect, key mismatch and cleanup")
     mode.add_argument("--pair", action="store_true", help="Check the supervised phone pairing exchange")
     args = parser.parse_args()
+    try:
+        args.app = package_for(args.tag)
+    except ValueError as error:
+        parser.error(str(error))
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     os.umask(0o077)
     try:

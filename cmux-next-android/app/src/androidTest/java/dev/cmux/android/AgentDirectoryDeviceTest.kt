@@ -22,29 +22,120 @@ class AgentDirectoryDeviceTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val prefs get() = app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
 
-    private fun launch(scene: String, theme: String, verify: (ActivityScenario<MainActivity>) -> Unit) {
+    private fun launch(
+        scene: String, theme: String, embedded: Boolean = false,
+        verify: (ActivityScenario<MainActivity>) -> Unit,
+    ) {
         check(BuildConfig.DEBUG)
         val keys = listOf("tab", "agent.model", "agent.harness", "agent.mode", "agent.effort")
         val previous = keys.associateWith { prefs.getString(it, null) }
         val archived = prefs.getStringSet("demo.agentChats.archived", null)?.toSet()
+        val stopped = prefs.getStringSet("demo.agentChats.stopped", null)?.toSet()
+        val embedding = "demo.embedAgentInWorkspace"
+        val priorEmbedding = prefs.all[embedding] as? Boolean
         val intent = Intent(app, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             putExtra("screen", scene)
             putExtra("appearance", theme)
         }
         try {
-            val edit = prefs.edit().remove("demo.agentChats.archived")
+            // The directory scenes exercise the pushed header. Workspace
+            // preview tests use the same scenes with the embedded toolbar.
+            val edit = prefs.edit().remove("demo.agentChats.archived").remove("demo.agentChats.stopped")
+                .putBoolean(embedding, embedded)
             keys.forEach { edit.remove(it) }
             edit.apply()
             ActivityScenario.launch<MainActivity>(intent).use {
-                val ready = if (scene.startsWith("agent-list")) "agentChats.search" else "agent.composer.card"
-                ui.waitUntil(20_000) { ui.onAllNodesWithTag(ready).fetchSemanticsNodes().isNotEmpty() }
+                ui.waitUntil(20_000) {
+                    if (scene.startsWith("agent-list")) {
+                        (embedded || ui.onNodeWithTag("agentChats.header").isDisplayed()) &&
+                            ui.onNodeWithTag("agentChats.search").isDisplayed() &&
+                            ui.onNodeWithTag("agentChats.row.agent").isDisplayed()
+                    } else ui.onNodeWithTag("agent.composer.card").isDisplayed()
+                }
                 verify(it)
             }
         } finally {
             val edit = prefs.edit().putStringSet("demo.agentChats.archived", archived)
+                .putStringSet("demo.agentChats.stopped", stopped)
+            if (priorEmbedding == null) edit.remove(embedding) else edit.putBoolean(embedding, priorEmbedding)
             previous.forEach { (key, value) -> edit.putString(key, value) }
             edit.apply()
+        }
+    }
+
+    private fun openFilter() {
+        ui.onAllNodesWithContentDescription("Filter").assertCountEquals(1)
+        ui.onNodeWithTag("agentChats.filter").assertIsDisplayed().assertHasClickAction()
+        ui.onNodeWithContentDescription("Filter").performClick()
+        ui.onNodeWithTag("agentChats.stopAll").assertIsDisplayed()
+    }
+
+    @Test fun pushedFilterKeepsTheTitleCenteredAndSearchAcrossScopes() {
+        for (theme in listOf("light", "dark")) launch("agent-list", theme) {
+            val header = ui.onNodeWithTag("agentChats.header").fetchSemanticsNode().boundsInRoot
+            val title = ui.onNodeWithText("Agent Chats").fetchSemanticsNode().boundsInRoot
+            assertEquals(header.center.x, title.center.x, 1f)
+            ui.onNodeWithContentDescription("New chat").assertDoesNotExist()
+            ui.onNodeWithContentDescription("Back").assertDoesNotExist()
+            ui.onNodeWithTag("agentChats.row.agent").performTouchInput { longClick() }
+            ui.onNodeWithText("Archive").performClick()
+            ui.onNodeWithTag("agentChats.row.agent").assertDoesNotExist()
+            ui.onNodeWithContentDescription("Search chats").performTextInput("Refactor")
+            ui.onNodeWithText("No Results").assertIsDisplayed()
+            openFilter()
+            ui.onNodeWithText("Chats").assertIsSelected()
+            // The archived chat is the only active agent on this page.
+            ui.onNodeWithTag("agentChats.stopAll").assertIsNotEnabled()
+            ui.onNodeWithText("Archived").assertIsNotSelected().performClick()
+            ui.onNodeWithText("Archived Chats").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Search chats").assertTextContains("Refactor")
+            ui.onNodeWithTag("agentChats.row.agent").assertIsDisplayed()
+            openFilter()
+            ui.onNodeWithText("Archived").assertIsSelected()
+            ui.onNodeWithText("Chats").assertIsNotSelected().performClick()
+            ui.onNodeWithText("Agent Chats").assertIsDisplayed()
+            ui.onNodeWithText("No Results").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Clear search").performClick()
+            ui.onNodeWithTag("agentChats.row.agent-tools").assertIsDisplayed()
+        }
+    }
+
+    @Test fun stopAllConfirmsActiveChatsOutsideTheVisibleScopeAndKeepsTheirHistory() {
+        for (theme in listOf("light", "dark")) launch("agent-list", theme) {
+            openFilter()
+            ui.onNodeWithText("Archived").performClick()
+            ui.onNodeWithText("No Archived Chats").assertIsDisplayed()
+            openFilter()
+            ui.onNodeWithTag("agentChats.stopAll").assertIsEnabled().performClick()
+            ui.onNodeWithText("Stop 1 agent on Mac Studio?").assertIsDisplayed()
+            ui.onNodeWithText("Each agent stops its current turn. Its chat stays.").assertIsDisplayed()
+            ui.onNodeWithText("Cancel").performClick()
+            assertTrue(prefs.getStringSet("demo.agentChats.stopped", null).isNullOrEmpty())
+            ui.onNodeWithText("Show Older Chats").performScrollTo().performClick()
+            openFilter()
+            ui.onNodeWithTag("agentChats.stopAll").assertIsEnabled().performClick()
+            ui.onNodeWithText("Stop 2 agents on Mac Studio?").assertIsDisplayed()
+            ui.onNode(hasText("Stop All Agents") and hasAnyAncestor(isDialog())).performClick()
+            ui.onNodeWithText("Stopped 2 agents.").assertIsDisplayed()
+            ui.onNodeWithText("OK").performClick()
+            assertEquals(setOf("agent", "agent-permission"), prefs.getStringSet("demo.agentChats.stopped", null))
+            openFilter()
+            ui.onNodeWithTag("agentChats.stopAll").assertIsNotEnabled()
+            ui.onNodeWithText("Chats").performClick()
+            ui.onNodeWithTag("agentChats.row.agent").assertIsDisplayed()
+            ui.onNodeWithTag("agentChats.row.agent-tools").assertIsDisplayed()
+        }
+    }
+
+    @Test fun embeddedDirectoryKeepsOneFilterAndTheCreateButton() {
+        launch("agent-list", "dark", embedded = true) {
+            ui.onNodeWithTag("agentChats.header").assertDoesNotExist()
+            ui.onNodeWithContentDescription("New chat").assertIsDisplayed()
+            openFilter()
+            ui.onNodeWithText("Chats").assertIsSelected()
+            ui.onNodeWithText("Archived").performClick()
+            ui.onNodeWithText("No Archived Chats").assertIsDisplayed()
         }
     }
 

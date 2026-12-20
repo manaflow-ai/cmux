@@ -244,7 +244,7 @@ class WorkspaceTabsOverviewDeviceTest {
                     CompositionLocalProvider(LocalPrefs provides settings, LocalDemo provides true) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Box(if (narrow.value) Modifier.width(320.dp) else Modifier.fillMaxSize()) {
-                                WorkspaceTabGrid(item, null, {}, {}, { _, _ -> }, {}, {}, {}, {}, onCloseMany = {})
+                                WorkspaceTabGrid(item, null, {}, {}, { _, _ -> }, {}, {}, {}, onCloseMany = {})
                             }
                         }
                     }
@@ -255,6 +255,9 @@ class WorkspaceTabsOverviewDeviceTest {
         fun frames(): List<Rect> = ids.map { frame("workspace.grid.badge.$it") }
         val before = frames()
         compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Select Tabs").assertIsDisplayed()
+        compose.onNodeWithText("Panes").assertDoesNotExist()
+        compose.onNodeWithText("Screens").assertDoesNotExist()
         compose.onNodeWithText("Select Tabs").performClick()
         assertEquals(before, frames())
         for (id in ids) node("workspace.grid.card.$id").performClick().assertIsSelected()

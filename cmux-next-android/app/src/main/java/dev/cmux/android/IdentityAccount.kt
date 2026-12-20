@@ -94,37 +94,93 @@ internal suspend fun IdentityService.joinTeam(inviteLink: String) = identityIO {
     Unit
 }
 
-internal suspend fun IdentityService.inviteLink(teamID: String, email: String): String = identityIO {
-    if (!routeId.matches(teamID) || teamID.startsWith("personal-")) throw IdentityError("Select a team to send an invitation.")
-    val address = email.trim()
-    if (!IdentityProtocol.validEmail(address)) throw IdentityError("Enter a valid email address.")
-    val sent = request(session(), IdentityServer.MOBILE, "/v1/teams/$teamID/invites", "POST", JSONObject().put("email", address))
-        .value("The team couldn’t send this invitation.")
-    if (sent.opt("sent") != true) throw IdentityError("Couldn’t confirm that the invitation was sent.")
-    sent.getString("url")
+/** The mobile service accepts two distinct requests at the same endpoint. */
+internal class TeamInvitations(private val post: suspend (String, JSONObject?) -> IdentityReply) {
+    private fun path(teamID: String): String {
+        if (!routeId.matches(teamID) || teamID.startsWith("personal-")) {
+            throw IdentityError("Select a team to send an invitation.")
+        }
+        return "/v1/teams/$teamID/invites"
+    }
+
+    /** LiveAPI.invite accepts a successful status, including a response without a body.
+     * Asking for a URL here can turn a delivered email into a retry and a duplicate. */
+    suspend fun send(teamID: String, email: String) {
+        val address = email.trim()
+        if (!IdentityProtocol.validEmail(address)) throw IdentityError("Enter a valid email address.")
+        post(path(teamID), JSONObject().put("email", address)).value("The team couldn’t send this invitation.")
+    }
+
+    /** CmuxMobileAuthModel.inviteLink is reserved for hosts without a live coordinator.
+     * A failed email is never retried as a link request. */
+    suspend fun link(teamID: String): String {
+        val reply = post(path(teamID), null)
+        val failure = "Couldn’t create an invite link."
+        val raw = reply.value(failure).text("url")
+        if (reply.status != 200 || raw == null) throw IdentityError(failure)
+        val uri = runCatching { URI(raw) }.getOrNull()
+        if (uri == null || !uri.scheme.equals("https", true) || uri.host.isNullOrBlank() ||
+            uri.rawUserInfo != null || uri.port !in setOf(-1, 443)
+        ) throw IdentityError(failure)
+        return raw
+    }
+}
+
+internal fun IdentityService.teamInvitations() = TeamInvitations { path, body ->
+    identityIO {
+        val account = session()
+        val reply = request(account, IdentityServer.MOBILE, path, "POST", body)
+        requireCurrentLogin(account)
+        reply
+    }
+}
+
+/** Parse a service Mac array while preserving the legacy permissive list behavior. Bootstrap callers pass
+ * `strict = true` so malformed, cross-team, cross-owner and duplicate rows fail closed. */
+internal fun parseIdentityMacRows(
+    accountId: String,
+    list: org.json.JSONArray,
+    expectedTeam: String? = null,
+    strict: Boolean = false,
+): List<IdentityMac> {
+    val seen = hashSetOf<String>()
+    return buildList {
+        for (index in 0 until list.length()) {
+            val mac = list.optJSONObject(index)
+            if (mac == null) {
+                if (strict) throw IdentityError("Couldn’t discover your Macs.")
+                continue
+            }
+            val id = mac.text("deviceId")?.takeIf { routeId.matches(it) }
+            val placement = mac.text("teamId")?.takeIf { routeId.matches(it) }
+            val owner = mac.text("ownerUserId")
+            val valid = id != null && placement != null &&
+                (expectedTeam == null || placement == expectedTeam) &&
+                (owner == null || owner == accountId) &&
+                (!strict || owner == accountId) &&
+                (!strict || mac.text("name") != null) &&
+                (id == null || seen.add(id))
+            if (mac.optBoolean("removed")) {
+                if (strict && !valid) throw IdentityError("Couldn’t discover your Macs.")
+                continue
+            }
+            if (!valid) {
+                if (strict) throw IdentityError("Couldn’t discover your Macs.")
+                continue
+            }
+            add(IdentityMac(
+                id!!, mac.text("name") ?: "Mac", mac.identityOnline(), placement!!,
+                mac.text("lastSeenAt") ?: mac.text("offlineAt"), mac.identityOfflineReason(), mac.opt("standby") == true,
+            ))
+        }
+    }
 }
 
 internal suspend fun IdentityService.macs(teamId: String? = null): List<IdentityMac> = identityIO {
     val account = session()
-    val filter = teamId
     val list = request(account, IdentityServer.MOBILE, "/v1/me/macs")
         .value("Couldn’t discover your Macs.").getJSONArray("macs")
-    buildList {
-        for (i in 0 until list.length()) {
-            val mac = list.getJSONObject(i)
-            if (mac.optBoolean("removed")) continue
-            val id = mac.text("deviceId")?.takeIf { routeId.matches(it) } ?: continue
-            val teamId = mac.text("teamId")?.takeIf { routeId.matches(it) } ?: continue
-            if (filter != null && teamId != filter) continue
-            val owner = mac.text("ownerUserId")
-            if (owner != null && owner != account.getString("id")) continue
-            val available = mac.identityOnline()
-            add(IdentityMac(
-                id, mac.text("name") ?: "Mac", available, teamId, mac.text("lastSeenAt") ?: mac.text("offlineAt"),
-                mac.identityOfflineReason(), mac.opt("standby") == true,
-            ))
-        }
-    }.distinctBy { it.id }
+    parseIdentityMacRows(account.getString("id"), list, teamId)
 }
 
 internal suspend fun IdentityService.unpair(macId: String) = identityIO {

@@ -17,6 +17,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IdentityPresenceTest {
+    @Test fun presenceUsesTheInstalledBuildsOwnSpace() {
+        val id = BuildConfig.APPLICATION_ID
+        val expected = when {
+            !BuildConfig.DEBUG -> {
+                assertEquals("dev.cmux.android", id)
+                null
+            }
+            id == "dev.cmux.android" -> "dev:android-parity"
+            else -> {
+                assertTrue(id.matches(Regex("dev[.]cmux[.]android[.]t[a-z0-9]+(?:_[a-z0-9]+)*")))
+                "dev:" + id.substringAfterLast('.').drop(1).replace('_', '-')
+            }
+        }
+        assertEquals(expected, IdentityHttp.buildSpace)
+        val request = presenceRequest("team-1", UUID.randomUUID().toString(), "offline-fixture", IdentityHttp.buildSpace)
+        assertEquals(expected, request.header("X-Cmux-Build-Space"))
+    }
+
     @Test fun linkAndRosterNeverUseTheSameSocketIdentity() {
         val ids = IdentityPhoneIds.restore(null)
         assertNotEquals(ids.link, ids.presence)

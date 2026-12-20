@@ -150,7 +150,7 @@ internal suspend fun LiveSession.answerTerminalAsk(post: FeedPost, input: FeedSu
         val rows = ledger.optJSONArray("notifications") ?: throw FeedRefusal(refused)
         val newest = feedLedger(rows).firstOrNull { it.optInt("surface", -1) == surface }
             ?: throw FeedRefusal(refused)
-        if (newest.text("id") != expectedId) throw FeedRefusal(refused)
+        if (feedNotificationId(newest) != expectedId) throw FeedRefusal(refused)
         val fresh = feedTerminalAsk(newest, post.id) ?: throw FeedRefusal(refused)
         if (post.row.permissionFingerprint == null || fresh != post.row) {
             throw FeedRefusal(refused)

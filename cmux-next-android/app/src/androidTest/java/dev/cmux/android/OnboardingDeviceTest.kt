@@ -144,7 +144,7 @@ class OnboardingDeviceTest {
             assertTrue((view as EditText).text.isEmpty())
         }
         nativeCode().perform(replaceText("Your code is 424 242"))
-        expectText("Type, scroll back, stop a process.")
+        expectText("Ghostty terminals on your phone, with smooth scrolling.")
     }
 
     @Test fun codeErrorGoesBackWithoutReopeningTheErrorOrCallingTheService() = launch("email-error") {
@@ -188,7 +188,7 @@ class OnboardingDeviceTest {
     }
 
     @Test fun introPaginatesAndSkipStaysHiddenOnTheLastPage() = launch("setup") {
-        compose.onNodeWithText("Type, scroll back, stop a process.").assertIsDisplayed()
+        compose.onNodeWithText("Ghostty terminals on your phone, with smooth scrolling.").assertIsDisplayed()
         compose.onNodeWithText("Continue").performClick()
         compose.onNodeWithContentDescription("Your agent sessions, 2 of 4").assertIsSelected()
         compose.onNodeWithContentDescription("Your browser, 4 of 4").performClick()
@@ -201,6 +201,14 @@ class OnboardingDeviceTest {
         compose.onNodeWithText("Choose a space").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Your browser, 4 of 4").assertIsSelected()
+    }
+
+    @Test fun introCaptionIsAboveItsScreenshot() = launch("setup") {
+        val caption = compose.onNodeWithText(
+            "Ghostty terminals on your phone, with smooth scrolling.",
+        ).fetchSemanticsNode().boundsInRoot
+        val screenshot = compose.onNodeWithTag("setup.intro.tour").fetchSemanticsNode().boundsInRoot
+        assertTrue("caption should precede the screenshot", caption.bottom <= screenshot.top + 1f)
     }
 
     @Test fun aTeamLoadFailureKeepsPersonalAndRetry() = launch("teams-error") {

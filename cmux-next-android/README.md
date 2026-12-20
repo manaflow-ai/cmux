@@ -4,6 +4,191 @@ This Jetpack Compose client targets the same mobile experience as [cmux-next-ios
 
 **Parity is in progress.** The [matrix](../docs/android-parity/ios-parity-matrix.md) tracks behavior and evidence for each flow. A demo can show a workspace and transcript without a paired Mac. Live sign-in, pairing, streaming, reconnects, background delivery and gesture equivalence require separate checks.
 
+## Android workflow for iOS developers
+
+The repository's `android-live` wrapper is the Android equivalent of the iOS
+development and review helpers. Run it from this directory. It selects the
+checked-in SDK and local ADB server, clears inherited remote ADB selectors, and
+prints masked USB IDs. Use the exact commands below instead of a personal shell
+shim.
+
+### Check the host and discover targets
+
+```sh
+cd cmux-next-android
+./scripts/android-live doctor
+./scripts/android-live devices
+```
+
+`doctor` checks the Android SDK, JDK, native libraries and ABI inputs. `devices`
+returns emulator serials and masked USB IDs such as `usb-0123456789`. Keep the
+masked ID in a shell variable and use it for later commands. The tool never
+prints or accepts a raw USB identifier in a review receipt.
+
+### Use a dedicated Android emulator
+
+Start an existing dedicated AVD in one terminal. `--create` may create a
+missing `cmux-*` AVD from an image already installed in the SDK. It never
+downloads an image or replaces an existing AVD.
+
+```sh
+./scripts/android-live emulator --name cmux-postios --port 5562
+```
+
+In another terminal, build the tagged app, include the instrumentation APK, and
+run it on that emulator.
+
+```sh
+./scripts/android-live build --tag ios-parity --emulator \
+  --serial emulator-5562 --with-tests --run
+```
+
+Demo scenes are emulator-only and do not sign in or pair with a Mac.
+
+```sh
+./scripts/android-live run --tag ios-parity --emulator \
+  --serial emulator-5562 --scene workspaces --appearance dark \
+  --shot artifacts/workspaces-dark.png
+```
+
+`--run`, scenes, screenshots and test APKs are rejected for USB phones. A
+normal build or review does not launch the app unless `--run`, `--launch`, a
+scene, or a screenshot is explicitly requested.
+
+### Install on a USB phone
+
+Use a masked ID copied from `android-live devices`. A review installs one tagged
+debug APK and does not launch or change login state by default.
+
+```sh
+ANDROID_USB_ID=usb-0123456789
+./scripts/android-live review --tag ios-parity --device \
+  --serial "$ANDROID_USB_ID"
+```
+
+To launch the already-installed app once, opt in explicitly.
+
+```sh
+./scripts/android-live review --tag ios-parity --device \
+  --serial "$ANDROID_USB_ID" --launch
+```
+
+For an install-only rollout to every currently connected USB phone, use
+`--all-usb`.
+
+```sh
+./scripts/android-live review --tag ios-parity --all-usb
+```
+
+`--all-usb` cannot launch, sign in, pair, select a serial, capture a screenshot,
+or install the test APK. For an exact set of phones in one build, pass their
+masked IDs to `--phones`.
+
+```sh
+./scripts/android-live review --tag ios-parity \
+  --phones usb-0123456789 usb-abcdef0123
+```
+
+`--phones` accepts distinct masked USB IDs from the same device snapshot. It
+rejects emulator IDs, raw serials, duplicates and secondary Android users.
+
+### Sign in, pair, reconnect, and clear auth
+
+Live review commands require an isolated lowercase `--tag`. A fresh staging
+sign-in on selected phones is explicit.
+
+```sh
+./scripts/android-live review --tag ios-parity \
+  --phones "$ANDROID_USB_ID" --sign-in --backend dev
+```
+
+The emulator sign-in uses the agent profile. A USB phone uses the personal
+profile. Pairing additionally requires the matching tagged Mac development app
+and the normal approval flow.
+
+```sh
+./scripts/android-live review --tag ios-parity \
+  --phones "$ANDROID_USB_ID" --sign-in --pair \
+  --mac-app /path/to/cmux-ios-parity.app
+```
+
+Use `--manual-pairing` when the person will approve pairing in the app. Use
+`--approve-first` with `--mac-app` when an approval-first Mac is running. To
+verify a background restart of that paired tagged Mac app and the
+phone's automatic reconnection, add `--restart-mac`.
+
+```sh
+./scripts/android-live review --tag ios-parity \
+  --phones "$ANDROID_USB_ID" --sign-in --pair \
+  --mac-app /path/to/cmux-ios-parity.app --restart-mac
+```
+
+To remove auth from one explicit installed target, use `session` without
+rebuilding. `review` can do the same after installing the current tagged build.
+
+```sh
+./scripts/android-live session --tag ios-parity --device \
+  --serial "$ANDROID_USB_ID" --clear-auth
+./scripts/android-live review --tag ios-parity --device \
+  --serial "$ANDROID_USB_ID" --clear-auth
+```
+
+`--clear-auth` is isolated and cannot be combined with sign-in, pairing or
+`--no-auth`. `--restart-mac` is valid only with `--pair` and its matching
+`--mac-app`. These flows contact the selected backend and need the normal
+development network. Do not place credentials in commands, receipts or the
+repository.
+
+For an already-installed tagged app, inspect a switch without starting or
+restarting the app.
+
+```sh
+./scripts/android-live switch --tag ios-parity \
+  --serial emulator-5562 list
+```
+
+### Reuse or build the shared Rust FFI
+
+Android and iOS use the same Rust crates. The Android FFI helper verifies the
+generated Kotlin bindings, both ABI libraries and the pinned verifier AAR. It
+does not download code or trust an arbitrary generated directory.
+
+```sh
+./scripts/android-live ffi key
+./scripts/android-live ffi inspect
+./scripts/android-live ffi restore
+```
+
+`ffi restore` only restores a matching private local cache. When no cache entry
+exists, build both interfaces from source using [FFI.md](FFI.md), then run
+`ffi inspect` before the Gradle build. The generated files stay out of Git.
+
+### Run instrumentation tests
+
+The app and matching test APK must already be installed on the dedicated
+emulator, for example by the `build --with-tests --run` command above. Run a
+selected ordinary set with a new JUnit path.
+
+```sh
+./scripts/android-live test --tag ios-parity --serial emulator-5562 \
+  --junit reports/android-tests.xml \
+  --class BuildIdentityDeviceTest RustMobileApiTest DeepLinksDeviceTest
+```
+
+To exercise the full phone and tablet layout partition, provide a new results
+directory and omit both `--class` and `--junit`.
+
+```sh
+./scripts/android-live test --tag ios-parity --serial emulator-5562 \
+  --layouts --results-dir reports/android-layouts
+```
+
+Layout mode runs every ordinary method in batches, applies the phone and tablet
+overrides, restores the emulator settings, and writes one `TEST-*.xml` report
+per batch. It rejects an existing results directory, skips, and ad-hoc class or
+JUnit selectors. The test command always targets an emulator, never a USB
+phone.
+
 ## Build a debug APK
 
 Use a complete checkout. The build reads the iOS onboarding assets, agent symbols, localized strings, Temml math renderer, shared public client configuration and terminal assets from outside this directory. Set `JAVA_HOME` to a JDK 17 installation and `ANDROID_HOME` to an Android SDK with platform 35, build tools and platform tools. Prepare **both** native libraries using [the Rust build instructions](FFI.md).

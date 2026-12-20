@@ -195,12 +195,25 @@ const terminalSelection=(()=>{
     finger.time=now;
     window.scrollBy(0,Math.sign(distance)*speed*dt/1000);
     if(old===scrollY && dt>0){raf=0;return}
-    head=at(finger.x,finger.y);show();
+    extend();
     raf=requestAnimationFrame(scroll);
+  }
+  function extend(){
+    const p=at(finger.x,finger.y),initial=finger.initial;
+    if(!initial)head=p;
+    else if(order(p,initial.anchor)<0){anchor=initial.head;head=p}
+    else if(order(p,initial.head)>0){anchor=initial.anchor;head=p}
+    else {anchor=initial.anchor;head=initial.head}
+    show();
   }
   function press(){
     if(!finger || finger.drag)return;
-    word(at(finger.x,finger.y));
+    const p=at(finger.x,finger.y), link=pressedLink(p.y,p.x);
+    if(link){
+      anchor=point(link.anchor.y,link.anchor.x);
+      head=point(link.head.y,link.head.x);
+      visual=true;copy=false;show();
+    }else word(p);
     finger.initial={anchor,head};finger.drag=true;touch=null;
   }
   function begin(e){
@@ -239,14 +252,10 @@ const terminalSelection=(()=>{
     e.preventDefault();
     // Motion samples arriving during an otherwise stationary hold must not
     // shorten the word to the character under the finger.
-    if(finger.initial && Math.hypot(finger.x-p.clientX,finger.y-p.clientY)<=8)return;
+    if(finger.initial && !finger.moved && Math.hypot(finger.x-p.clientX,finger.y-p.clientY)<=8)return;
+    finger.moved=true;
     finger.x=p.clientX;finger.y=p.clientY;
-    head=at(finger.x,finger.y);
-    if(finger.initial){
-      anchor=order(head,finger.initial.anchor)<0?finger.initial.head:finger.initial.anchor;
-      finger.initial=null;
-    }
-    show();
+    extend();
     if(!raf){finger.time=performance.now();raf=requestAnimationFrame(scroll)}
   }
   function finish(e){
@@ -256,10 +265,10 @@ const terminalSelection=(()=>{
       // WebView can coalesce the final motion sample into touchend.
       // A stationary long press still owns the entire original word.
       const p=e.changedTouches?.[0];
-      if(p && !finger.initial && (p.clientX!==finger.x || p.clientY!==finger.y)){
+      if(p && (!finger.initial || finger.moved || Math.hypot(finger.x-p.clientX,finger.y-p.clientY)>8) &&
+          (p.clientX!==finger.x || p.clientY!==finger.y)){
         finger.x=p.clientX;finger.y=p.clientY;
-        head=at(finger.x,finger.y);
-        show();
+        extend();
       }
       e.preventDefault();ignoreTap=true;
       const [a,b]=ends(),link=selectedLink(a,b);

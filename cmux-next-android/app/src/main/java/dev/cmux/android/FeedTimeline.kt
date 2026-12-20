@@ -22,6 +22,10 @@ internal data class FeedPost(
     val lastSeq: Long = 0,
     val tabTitle: String? = null,
     val offersAlways: Boolean = false,
+    /** True only for a daemon `notify --reply` row. Agent hook rows use the
+     * Feed composer path and must not gain a lock-screen Reply action. */
+    val replyable: Boolean = false,
+    val macRequest: MacFeedRequest? = null,
 ) {
     val place: String get() {
         val title = tabTitle?.trim().orEmpty()
@@ -33,7 +37,8 @@ internal data class FeedPost(
     }
     val needsYou: Boolean get() = row.resolved == null &&
         (needsInput || row.kind == AgentRowKind.QUESTION || row.kind == AgentRowKind.PERMISSION)
-    val takesReply: Boolean get() = !terminal || (!needsInput && row.kind == AgentRowKind.RESPONSE)
+    val takesReply: Boolean get() = macRequest == null && (!terminal || !needsInput && row.kind == AgentRowKind.RESPONSE)
+    val hasDestination: Boolean get() = macRequest == null || macRequest.url != null
     val label: String? get() = when {
         row.kind == AgentRowKind.FAILED -> "Failed"
         !needsYou -> null
@@ -73,6 +78,7 @@ internal data class FeedPost(
     }
 
     fun swipeActions(read: Boolean): List<FeedAction> = when {
+        !hasDestination -> listOf(FeedAction.DONE)
         needsInput && needsYou -> listOf(FeedAction.DONE, FeedAction.OPEN)
         needsYou && row.kind == AgentRowKind.PERMISSION ->
             listOfNotNull(
@@ -90,6 +96,41 @@ internal enum class FeedAction(val title: String) {
     COPY("Copy"), SHARE("Share"), REPLY("Reply")
 }
 
+internal data class FeedActionLink(val token: String, val action: FeedAction)
+internal data class FeedAnswerLink(val token: String, val index: Int)
+
+/** Parse only the action links created by cmux's signed notification builder.
+ * The token is opaque and is resolved against the live Feed before submission. */
+internal fun feedActionLink(start: String): FeedActionLink? {
+    val prefix = "feed-action-"
+    if (!start.startsWith(prefix)) return null
+    val rest = start.removePrefix(prefix)
+    val separator = rest.indexOf('-')
+    if (separator <= 0 || separator == rest.lastIndex) return null
+    val action = when (rest.substring(0, separator)) {
+        "allow" -> FeedAction.ALLOW
+        "always_allow" -> FeedAction.ALWAYS_ALLOW
+        "deny" -> FeedAction.DENY
+        "always_deny" -> FeedAction.ALWAYS_DENY
+        else -> return null
+    }
+    val token = rest.substring(separator + 1)
+        .takeIf { it.matches(Regex("[A-Za-z0-9._:-]{1,512}")) } ?: return null
+    return FeedActionLink(token, action)
+}
+
+internal fun feedAnswerLink(start: String): FeedAnswerLink? {
+    val prefix = "feed-answer-"
+    if (!start.startsWith(prefix)) return null
+    val rest = start.removePrefix(prefix)
+    val separator = rest.indexOf('-')
+    if (separator <= 0 || separator == rest.lastIndex) return null
+    val index = rest.substring(0, separator).toIntOrNull()?.takeIf { it in 0..3 } ?: return null
+    val token = rest.substring(separator + 1)
+        .takeIf { it.matches(Regex("[A-Za-z0-9._:-]{1,512}")) } ?: return null
+    return FeedAnswerLink(token, index)
+}
+
 internal enum class FeedFilter(val title: String) {
     ALL("All"), NEEDS_YOU("Needs you"), FINISHED("Finished"), ERRORS("Errors");
 
@@ -102,6 +143,36 @@ internal enum class FeedFilter(val title: String) {
 }
 
 internal data class FeedStack(val head: FeedPost, val older: List<FeedPost>)
+
+/** Navigation hints grant no authority. Only a unique item in this team's
+ * actual Feed can be brought into view, even for an external cmux:// link. */
+internal fun feedEventPost(token: String, posts: List<FeedPost>): FeedPost? = posts.singleOrNull { post ->
+    val request = post.macRequest
+    when {
+        request != null -> token == request.eventId || token == macFeedToken(post.sourceMac, request.eventId)
+        post.id == token || post.id == token.removePrefix("feed-") -> true
+        else -> post.terminal && post.id == "term-${post.sourceMac}-${token.removePrefix("feed-")}"
+    }
+}
+
+internal data class FeedEventPosition(val stack: Int, val item: Int, val expand: String? = null)
+
+/** Each group contributes one head plus an optional fold control and its
+ * children. The header always occupies lazy-list slot zero. */
+internal fun feedEventPosition(stacks: List<FeedStack>, expanded: Set<String>, id: String): FeedEventPosition? {
+    var slot = 1
+    for ((index, group) in stacks.withIndex()) {
+        if (group.head.id == id) return FeedEventPosition(index, slot)
+        slot++
+        if (group.older.isEmpty()) continue
+        slot++
+        val open = group.head.id in expanded || group.older.any { it.id in expanded }
+        val child = group.older.indexOfFirst { it.id == id }
+        if (child >= 0) return FeedEventPosition(index, slot + child, if (open) null else group.head.id)
+        if (open) slot += group.older.size
+    }
+    return null
+}
 
 /** Only consecutive updates from the same chat may collapse. Never hide a pending interaction. */
 internal fun feedStacks(

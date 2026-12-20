@@ -2,6 +2,7 @@ package dev.cmux.android
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -110,6 +111,21 @@ class ChiefMediaDeviceTest {
         return bubble
     }
 
+    /** Capture after two identical frames so the media flight's final bitmap
+     * and rounded clip are both settled before comparing close/restore. */
+    private fun stableCapture(node: SemanticsNodeInteraction): Bitmap {
+        var previous: Bitmap? = null
+        var stable: Bitmap? = null
+        compose.waitUntil(2_000) {
+            val current = node.captureToImage().asAndroidBitmap()
+            val wasStable = previous?.sameAs(current) == true
+            previous = current
+            if (wasStable) stable = current
+            wasStable
+        }
+        return requireNotNull(stable ?: previous)
+    }
+
     @Test fun captionPrecedesAttachment() = bothThemes("chief-test.mp4") {
         val caption = "Recorded it on the Mac."
         val bubble = await(hasTestTag("chief.media.bubble") and hasContentDescription("chief-test.mp4"))
@@ -196,8 +212,16 @@ class ChiefMediaDeviceTest {
 
     @Test fun closeRestoresOnlyOnePhoto() = bothThemes {
         val bubble = sendPhoto()
+        // The message tile enters the tree before its background decoder has
+        // produced a bitmap. Wait for the loading tile to disappear before
+        // taking the reference capture, otherwise its animation can be
+        // compared with the later decoded image after closing the viewer.
+        compose.waitUntil(12_000) {
+            compose.onAllNodesWithTag("chief.media.loading", useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        }
         val initial = bubble.fetchSemanticsNode().boundsInRoot
-        val image = bubble.captureToImage().asAndroidBitmap()
+        val image = stableCapture(bubble)
         bubble.performClick()
         await(viewer)
         compose.onNodeWithTag("artifact.close").performClick()
@@ -205,6 +229,11 @@ class ChiefMediaDeviceTest {
         val restored = await(photo)
         compose.onAllNodesWithContentDescription("terminal.jpg").assertCountEquals(1)
         assertEquals(initial, restored.fetchSemanticsNode().boundsInRoot)
-        assertTrue("The returned photo must match its original pixels", image.sameAs(restored.captureToImage().asAndroidBitmap()))
+        compose.waitUntil(12_000) {
+            compose.onAllNodesWithTag("chief.media.loading", useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        }
+        val restoredImage = stableCapture(restored)
+        assertTrue("The returned photo must match its original pixels", image.sameAs(restoredImage))
     }
 }

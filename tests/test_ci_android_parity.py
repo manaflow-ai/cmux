@@ -7,7 +7,10 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
+from unittest.mock import Mock, patch
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -16,6 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ci"))
 import android_route  # noqa: E402
+import android_emulator as emulator  # noqa: E402
 import verify_android_debug as check  # noqa: E402
 
 
@@ -48,10 +52,13 @@ class AndroidRouteTests(unittest.TestCase):
                      "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift",
                      "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Resources/Localizable.xcstrings",
                      "cmux-next-ios/Symbols/Symbols.xcassets/cmux.agent.codex.symbolset/cmux.agent.codex.svg",
+                     "cmux-next-ios/Symbols/Symbols.xcassets/cmux.workspaces.panes.fill.symbolset/cmux.workspaces.panes.fill.svg",
                      "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/temml.min.js",
                      "cmux-tui/crates/cmux-mobile-ffi/src/lib.rs", "cmux-tui/crates/cmux-mobile-core/src/lib.rs",
                      "cmux-tui/crates/cmux-rd-core/src/lib.rs", "cmux-tui/crates/cmux-cloud-wire/Cargo.toml",
-                     "schemas/deeplinks/fixtures.json", "web/public/ghostty-vt.wasm", "ci/android_route.py"):
+                     "schemas/deeplinks/fixtures.json", "web/public/ghostty-vt.wasm", "ci/android_route.py",
+                     "ci/android_emulator.py", "ci/verify_android_debug.py",
+                     "cmux-next-android/app/src/release/java/dev/cmux/android/DeveloperReviewCommands.kt"):
             self.assertTrue(android_route.reaches_android([path]), path)
         self.assertTrue(android_route.reaches_android(None))
         self.assertTrue(android_route.reaches_android(["cmux-tui/crates/example/src/lib.rs"], ROOT / "absent"))
@@ -84,6 +91,163 @@ class AndroidRouteTests(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-android-parity.yml").read_text())
         checks = [step.get("run", "") for step in workflow["jobs"]["build"]["steps"]]
         self.assertTrue(any("VERIFY_IOS_FLOWSUITE=1" in check and "verify-ios-static.sh" in check for check in checks))
+
+    def test_inventory_lane_covers_offline_tools_and_importer(self):
+        lane = tomllib.loads((ROOT / "ci/steps.d/android-parity.toml").read_text())["step"]["android-parity"]
+        self.assertIn("cmux-next-android/scripts/**", lane["inputs"])
+        self.assertIn("cmux-next-android/app/src/debug/**", lane["inputs"])
+        self.assertIn("cmux-next-android/app/src/release/**", lane["inputs"])
+        self.assertIn("python3 -IB -m unittest discover -s cmux-next-android/scripts -p 'test_*.py'", lane["run"])
+        self.assertIn("cmux-next-android/scripts/resources/test_import_ios_strings.py", lane["run"])
+        self.assertIn("cmux-next-android/scripts/validate-parity-matrix.py", lane["run"])
+
+
+class DeveloperIsolationTests(unittest.TestCase):
+    launcher = """<intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+    </intent-filter>"""
+    alias = """<activity-alias android:name="dev.cmux.android.LauncherAutomatic"
+        android:targetActivity="dev.cmux.android.MainActivity" android:enabled="true" android:exported="true">
+        """ + launcher + "</activity-alias>"
+    release = """<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.cmux.android">
+        <application android:allowBackup="false" android:usesCleartextTraffic="false"
+                     android:networkSecurityConfig="@ref/0x123456">
+        <activity android:name="dev.cmux.android.MainActivity" android:exported="true"/>
+        <receiver android:name="androidx.profileinstaller.ProfileInstallReceiver"
+                  android:permission="android.permission.DUMP" android:exported="true"/>
+        """ + alias + "</application></manifest>"
+
+    def test_app_receivers_live_only_in_guarded_debug_source(self):
+        app = ROOT / "cmux-next-android/app/src"
+        for feature in ("Switch", "Review"):
+            file = f"java/dev/cmux/android/Developer{feature}Commands.kt"
+            self.assertFalse((app / "main" / file).exists())
+            source = (app / "debug" / file).read_text()
+            for guard in ("Manifest.permission.DUMP", "isOrderedBroadcast", "isDeviceLocked",
+                          "Lifecycle.State.RESUMED", ".DEBUG_" + feature.upper()):
+                self.assertIn(guard, source)
+            stub = (app / "release" / file).read_text()
+            self.assertNotIn("registerReceiver", stub)
+            self.assertNotIn("BroadcastReceiver", stub)
+            self.assertRegex(stub, r"\)\s*=\s*Unit\s*$")
+
+    def test_every_icon_maps_to_the_cmux_activity(self):
+        manifest = ROOT / "cmux-next-android/app/src/main/AndroidManifest.xml"
+        root = ET.parse(manifest).getroot()
+        aliases = root.findall("application/activity-alias")
+        names = {node.get(check.ANDROID + "name") for node in aliases}
+        self.assertEqual(names, check.LAUNCHERS - {check.PACKAGE + ".MainActivity"})
+        self.assertEqual(len(aliases), len(names))
+        for node in aliases:
+            self.assertIn(node.get(check.ANDROID + "targetActivity"), (".MainActivity", check.PACKAGE + ".MainActivity"))
+            self.assertEqual(node.get(check.ANDROID + "enabled"), "true" if
+                             node.get(check.ANDROID + "name").endswith(".LauncherAutomatic") else "false")
+
+    def test_packaged_manifest_security_and_all_alias_targets(self):
+        more = self.alias.replace("LauncherAutomatic", "LauncherLight").replace('enabled="true"', 'enabled="false"')
+        check.verify_manifest(self.release.replace(self.alias, self.alias + more), release=True)
+        debug = self.release.replace("<application ", '<application android:debuggable="true" ')
+        check.verify_manifest(debug.replace('package="dev.cmux.android"', 'package="dev.cmux.android.tdemo_1"'),
+                              release=False)
+        for bad in (debug, self.release.replace("allowBackup=\"false\"", "allowBackup=\"true\""),
+                    self.release.replace("usesCleartextTraffic", "other"),
+                    self.release.replace("android.permission.DUMP", ""),
+                    self.release.replace("androidx.profileinstaller.", "dev.cmux.android."),
+                    self.release.replace("android.intent.action.MAIN", "dev.cmux.android.DEBUG_REVIEW"),
+                    self.release.replace(self.alias, self.alias * 2),
+                    self.release.replace(self.alias, ""),
+                    self.release.replace(self.alias, self.alias + more.replace("LauncherLight", "Unexpected")),
+                    self.release.replace(self.alias, self.alias + more.replace("MainActivity", "OtherActivity"))):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check.verify_manifest(bad, release=True)
+
+    def test_dex_secondary_classes_and_demo_assets_do_not_escape(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "app.apk"
+
+            def apk(extra=b"", demo=False):
+                with ZipFile(path, "w") as archive:
+                    archive.writestr("classes.dex", b"release")
+                    archive.writestr("classes12.dex", extra)
+                    if demo:
+                        for asset in check.DEMO_ASSETS:
+                            archive.writestr(asset, b"fixture")
+                return path
+
+            check.verify_variant(apk(), release=True)
+            check.verify_variant(apk(b"\x00".join(check.DEBUG_COMMANDS), demo=True), release=False)
+            for marker in (*check.DEBUG_COMMANDS, b"dev:android-parity", b"cmux-mobile-api-dev."):
+                with self.subTest(marker=marker), self.assertRaises(ValueError):
+                    check.verify_variant(apk(marker), release=True)
+            with self.assertRaises(ValueError):
+                check.verify_variant(apk(demo=True), release=True)
+            with self.assertRaises(ValueError):
+                check.verify_variant(apk(demo=True), release=False)
+
+    def test_release_build_config_has_no_tag_or_debug_credential_override(self):
+        config = 'DEBUG = false; BUILD_TYPE = "release"; IDENTITY_PUBLIC_KEY = ""; CMUX_BUILD_SPACE = null;'
+        check.verify_release_config(config)
+        for key in ("DEBUG", "BUILD_TYPE", "IDENTITY_PUBLIC_KEY", "CMUX_BUILD_SPACE"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check.verify_release_config(config.replace(key + " =", key + " = override;"))
+
+
+class EmulatorGateTests(unittest.TestCase):
+    def test_unavailable_acceleration_or_image_reports_a_skip_without_an_adb_query(self):
+        with patch.object(emulator.platform, "system", return_value="Linux"), \
+                patch.object(emulator.os, "access", side_effect=[False, True, False, True, True]), \
+                patch.object(emulator.dev_device, "targets", side_effect=AssertionError("unexpected adb")):
+            self.assertIn("KVM", emulator.unavailable(ROOT))
+            self.assertIn("emulator", emulator.unavailable(ROOT))
+            self.assertIn("system image", emulator.unavailable(ROOT))
+
+    def test_random_avd_identity_is_required_before_installation(self):
+        serial = "emulator-5558"
+        device = Mock(emulator=True, serial=serial)
+        device.check.return_value = {"api": 35, "abi": "x86_64"}
+        record = {"certificate": "a" * 64, "sha256": "b" * 64}
+        args = (Path("/unused/adb"), serial, "cmux-ci-abc", ROOT, ROOT, {"HOME": "/private-avd"})
+        with patch.object(emulator.dev_device, "targets", return_value=[device]), \
+                patch.object(emulator.dev_emulator, "run", return_value=["other", "OK"]) as name, \
+                patch.object(emulator.dev_build, "inspect_apk", return_value=record) as inspect, \
+                patch.object(emulator.dev_verify, "run_layout_tests", return_value={"passed": 4}) as run:
+            with self.assertRaisesRegex(emulator.dev_device.Problem, "AVD"):
+                emulator.exercise(*args)
+            device.install.assert_not_called()
+            name.return_value = ["cmux-ci-abc", "OK"]
+            inspect.side_effect = [record, dict(record, certificate="different")]
+            with self.assertRaisesRegex(emulator.dev_device.Problem, "certificate"):
+                emulator.exercise(*args)
+            device.install.assert_not_called()
+            inspect.side_effect = None
+            self.assertEqual(emulator.exercise(*args)["passed"], 4)
+            run.assert_called_once_with(device, check.PACKAGE,
+                                        results_dir=ROOT.parent / "androidTest-results" / "cmux-ci-abc",
+                                        app_sha256=record["sha256"], test_sha256=record["sha256"])
+            self.assertEqual(device.install.call_count, 2)
+            self.assertTrue(device.install.call_args.kwargs["test"])
+
+    def test_boot_failure_and_suite_failure_stop_only_the_owned_launcher(self):
+        for ready in (False, True):
+            with self.subTest(ready=ready), tempfile.TemporaryDirectory() as folder, \
+                    patch.object(emulator.subprocess, "Popen") as popen, \
+                    patch.object(emulator.selectors, "DefaultSelector") as selector, \
+                    patch.object(emulator.secrets, "token_hex", return_value="abc"), \
+                    patch.object(emulator, "exercise", side_effect=emulator.dev_device.Problem("test failed")) as run:
+                process = popen.return_value
+                selector.return_value.__enter__.return_value.select.return_value = ready
+                process.stdout.readline.return_value = "Ready: cmux-ci-abc. Use --serial emulator-5554"
+                with self.assertRaises(emulator.dev_device.Problem):
+                    emulator.run(ROOT, ROOT, Path(folder))
+                process.terminate.assert_called_once_with()
+                process.wait.assert_called_once_with(timeout=30)
+                self.assertEqual(run.call_count, int(ready))
+                env = popen.call_args.kwargs["env"]
+                self.assertEqual(env["HOME"], folder)
+                self.assertTrue(Path(env["ANDROID_AVD_HOME"]).is_relative_to(folder))
+                if ready:
+                    self.assertEqual(run.call_args.args[-1], env)
 
 
 class AndroidBuildTests(unittest.TestCase):
@@ -180,10 +344,15 @@ class AndroidBuildTests(unittest.TestCase):
                         "cmux-next-android/scripts/build-link-ffi.sh",
                         "cmux-next-android/scripts/validate-parity-matrix.py",
                         ":app:verifySharedRustFfi", ":app:testDebugUnitTest", ":app:assembleDebug",
-                        ":app:assembleDebugAndroidTest", "ci/verify_android_debug.py"):
+                        ":app:assembleDebugAndroidTest", ":app:assembleRelease", "ci/verify_android_debug.py",
+                        "--require-release", "ci/android_emulator.py"):
             self.assertIn(command, commands)
         self.assertLess(run.index("build-link-ffi.sh"), run.index(":app:assembleDebug"))
         self.assertLess(run.index(":app:assembleDebugAndroidTest"), run.index("ci/verify_android_debug.py"))
+        self.assertLess(run.index(":app:assembleRelease"), run.index("ci/verify_android_debug.py"))
+        self.assertLess(run.index("ci/verify_android_debug.py"), run.index("ci/android_emulator.py"))
+        self.assertNotIn("connectedDebugAndroidTest", run)
+        self.assertNotIn("sudo ", run)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ import androidx.compose.ui.window.DialogProperties
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import uniffi.cmux_mobile_link_ffi.LinkOpenSide
 import uniffi.cmux_mobile_link_ffi.linkOpenSide
 
@@ -52,14 +53,23 @@ internal class TerminalLinkTarget(
     private val file: Boolean,
     private val phone: Boolean,
 ) {
-    fun actions(tapped: Boolean, hasTab: Boolean, hasMac: Boolean): List<TerminalLinkAction> = buildList {
+    /** A tap can only open the destination. It never copies, opens a menu
+     * item implicitly or forwards a private address to the system browser. */
+    fun tapAction(hasTab: Boolean, hasMac: Boolean): TerminalLinkAction? = when {
+        file -> TerminalLinkAction.PREVIEW.takeIf { hasMac }
+        phone -> TerminalLinkAction.PHONE
+        hasTab && hasMac -> TerminalLinkAction.TAB
+        else -> null
+    }
+
+    fun actions(hasTab: Boolean, hasMac: Boolean): List<TerminalLinkAction> = buildList {
         if (file) {
             if (hasMac) add(TerminalLinkAction.PREVIEW)
             add(TerminalLinkAction.PATH)
         } else {
             when {
-                phone && (tapped || !hasTab) -> add(TerminalLinkAction.PHONE)
-                hasTab -> add(TerminalLinkAction.TAB)
+                hasTab && hasMac -> add(TerminalLinkAction.TAB)
+                phone -> add(TerminalLinkAction.PHONE)
             }
             add(TerminalLinkAction.COPY)
             if (phone) add(TerminalLinkAction.BROWSER)
@@ -88,17 +98,19 @@ internal fun terminalLinkTarget(
     raw: String, classify: (String) -> LinkOpenSide = ::linkOpenSide,
 ): TerminalLinkTarget? {
     if (raw.length !in 1..8192 || raw.any(::unsafeLinkChar)) return null
-    if (raw.startsWith('/') || raw.startsWith("file://", true)) {
-        val path = if (raw.startsWith('/')) raw else {
+    if (raw.startsWith('/') || raw.startsWith("~/") || raw.startsWith("file://", true)) {
+        val path = if (raw.startsWith('/') || raw.startsWith("~/")) raw else {
             val url = runCatching { URI(raw) }.getOrNull() ?: return null
             // ls --hyperlink uses file://host/path. Only the path on this
             // terminal's Mac is meaningful, even when an authority is present.
             if (url.rawUserInfo != null || url.port >= 0 || (!url.rawAuthority.isNullOrEmpty() && url.host == null) ||
                 url.rawPath.orEmpty().contains("%2f", true)
             ) return null
-            url.path ?: return null
+            val decoded = url.path ?: return null
+            if (decoded.startsWith("/~/")) decoded.drop(1) else decoded
         }
-        if (!path.startsWith('/') || path.startsWith("//") || path.length < 2 || path.any(::unsafeLinkChar) ||
+        val absolute = path.removePrefix("~")
+        if (!absolute.startsWith('/') || absolute.startsWith("//") || absolute.length < 2 || path.any(::unsafeLinkChar) ||
             path.split('/').any { it == "." || it == ".." }
         ) return null
         if (raw.startsWith('/') && '/' !in path.drop(1)) return null
@@ -117,6 +129,38 @@ internal fun terminalLinkTarget(
     return TerminalLinkTarget(url, URI(url).rawAuthority, file = false, phone = phone)
 }
 
+/** Resolve the home marker only on explicit Open. The terminal's own home
+ * wins over other folders on that Mac. Copy Path keeps the printed tilde. */
+internal fun terminalMacPath(path: String, cwd: String?, mac: String, rows: List<JSONObject>): String? {
+    val checked = terminalLinkTarget(path) { LinkOpenSide.NOT_WEB }?.value ?: return null
+    if (checked.startsWith('/')) return checked
+    if (!checked.startsWith("~/")) return null
+    fun resolve(known: List<String>) = try {
+        agentWorkspaceDirectory(checked, known)?.takeUnless { it.any(::unsafeLinkChar) }
+    } catch (_: LiveError) { null }
+    resolve(listOfNotNull(cwd))?.let { return it }
+    val known = buildList {
+        for (row in rows) if (row.text("macId") == mac) {
+            for (screen in row.workspaceEntries("screens")) for (pane in screen.workspaceEntries("panes")) {
+                for (tab in pane.workspaceEntries("tabs")) tab.text("cwd")?.let { add(it) }
+            }
+        }
+    }
+    return resolve(known)
+}
+
+internal fun terminalFileUrl(path: String): String = URI("file", "", path, null, null).toASCIIString()
+
+/** A terminal is the only source of a Mac file tab. No web page, remote
+ * stream, Android intent or local content provider can open this path. */
+internal fun terminalMacFileAddress(origin: String, url: String): String? {
+    if (origin !in setOf("terminal", "terminal-chat") || !url.startsWith("file:///")) return null
+    val uri = runCatching { URI(url) }.getOrNull() ?: return null
+    if (uri.rawAuthority != null || uri.rawQuery != null || uri.rawFragment != null) return null
+    val path = terminalLinkTarget(url) { LinkOpenSide.NOT_WEB }?.value ?: return null
+    return if (path.startsWith('/')) terminalFileUrl(path) else null
+}
+
 private fun copyTerminalLink(context: Context, value: String): Boolean {
     val manager = context.getSystemService(ClipboardManager::class.java) ?: return false
     val clip = ClipData.newPlainText("Terminal", value)
@@ -131,6 +175,7 @@ internal fun TerminalLinkMenu(
     dismiss: () -> Unit,
     notice: (String) -> Unit,
     tapped: Boolean = false,
+    cwd: String? = null,
 ) {
     val target = remember(link) { terminalLinkTarget(link) }
     if (target == null) {
@@ -144,12 +189,12 @@ internal fun TerminalLinkMenu(
     val live = LocalLive.current
     val demo = LocalDemo.current
     val scope = rememberCoroutineScope()
-    var preview by remember(link) { mutableStateOf(false) }
+    var preview by remember(link) { mutableStateOf<String?>(null) }
     var busy by remember(link) { mutableStateOf(false) }
 
-    if (preview) {
-        val file = remember(target, source) {
-            FeedArtifact(target.value, feedArtifactKind(target.value), pathOnMac = target.value, macId = source)
+    preview?.let { path ->
+        val file = remember(path, source) {
+            FeedArtifact(path, feedArtifactKind(path), pathOnMac = path, macId = source)
         }
         Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize()) { FeedArtifactPager(listOf(file), 0, dismiss) }
@@ -165,12 +210,21 @@ internal fun TerminalLinkMenu(
                 when (action) {
                     TerminalLinkAction.PREVIEW -> {
                         if (source != null && source == workspace && (demo || live.macId.value == source)) {
-                            preview = true
-                            return@launch
-                        }
-                        false
+                            val path = terminalMacPath(target.value, cwd, source, live.workspaces.value)
+                            if (path == null) {
+                                dismiss()
+                                notice("cmux couldn't tell which folder on the Mac ~ stands for.")
+                                return@launch
+                            }
+                            if (openTab == null) {
+                                preview = path
+                                return@launch
+                            }
+                            openTab(terminalFileUrl(path), false) != null
+                        } else false
                     }
-                    TerminalLinkAction.TAB -> source == workspace && openTab?.invoke(target.value, false) != null
+                    TerminalLinkAction.TAB -> source != null && source == workspace &&
+                        (demo || live.macId.value == source) && openTab?.invoke(target.value, false) != null
                     TerminalLinkAction.COPY, TerminalLinkAction.PATH -> copyTerminalLink(context, target.value)
                     TerminalLinkAction.PHONE, TerminalLinkAction.BROWSER -> {
                         val intent = checkNotNull(target.phoneIntent(sheet = action == TerminalLinkAction.PHONE))
@@ -194,15 +248,25 @@ internal fun TerminalLinkMenu(
         }
     }
 
-    // A WebView callback can only request this menu. Each action, including a
-    // normal tap's default destination, requires an explicit user choice here.
+    // Selection and accessibility fallbacks retain the menu. A verified tap
+    // goes straight to the Rust-classified phone or Mac destination.
+    if (tapped) {
+        LaunchedEffect(target) {
+            val action = target.tapAction(openTab != null, source != null)
+            if (action != null) choose(action) else {
+                dismiss()
+                notice("Select this Mac to open this link.")
+            }
+        }
+        return
+    }
     AlertDialog(
         modifier = Modifier.testTag("terminal.link"),
         onDismissRequest = dismiss,
         title = { Text(target.title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                for (action in target.actions(tapped, openTab != null, source != null)) {
+                for (action in target.actions(openTab != null, source != null)) {
                     val icon = when (action) {
                         TerminalLinkAction.TAB -> Icons.Default.Tab
                         TerminalLinkAction.PHONE -> Icons.Default.PhoneAndroid
@@ -217,7 +281,7 @@ internal fun TerminalLinkMenu(
                                 val destination = when (action) {
                                     TerminalLinkAction.PHONE -> "On this phone"
                                     TerminalLinkAction.TAB -> "New tab in this workspace"
-                                    TerminalLinkAction.PREVIEW -> "Preview from your Mac"
+                                    TerminalLinkAction.PREVIEW -> if (openTab != null) "New tab in this workspace" else "Preview from your Mac"
                                     else -> null
                                 }
                                 if (destination != null) Text(

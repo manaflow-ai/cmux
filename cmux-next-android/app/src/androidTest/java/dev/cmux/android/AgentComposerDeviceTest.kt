@@ -83,28 +83,40 @@ class AgentComposerDeviceTest {
         var stable = 0L
         ui.waitUntil(12_000) {
             var bottom = -1
+            var windowHeight = 0
             scenario.onActivity {
-                bottom = ViewCompat.getRootWindowInsets(it.window.decorView)
-                    ?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: -1
+                val decor = it.window.decorView
+                windowHeight = decor.height
+                bottom = ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: -1
             }
             if (bottom != last) stable = SystemClock.uptimeMillis()
             last = bottom
-            bottom >= 0 && (bottom > 0) == visible && SystemClock.uptimeMillis() - stable >= 200
+            // Android publishes the destination inset before Compose finishes
+            // the animation. The visible dock must reach the keyboard too.
+            bottom >= 0 && (bottom > 0) == visible && SystemClock.uptimeMillis() - stable >= 200 &&
+                (!visible || kotlin.math.abs(bounds("dock").bottom - (windowHeight - bottom)) <= 2f)
         }
     }
 
     private fun checkDock() {
-        val list = transcript().assertIsDisplayed().fetchSemanticsNode().boundsInWindow
-        val dock = bounds("dock")
-        assertEquals("Transcript and dock must share their edge", list.bottom, dock.top, 2f)
-        assertTrue(bounds("card").bottom <= dock.bottom)
+        val list = transcript().assertIsDisplayed().fetchSemanticsNode()
+        val dock = part("dock").assertIsDisplayed().fetchSemanticsNode()
+        val card = part("card").assertIsDisplayed().fetchSemanticsNode()
+        // A query synchronizes with Compose and can cross a platform IME frame.
+        // Read all three live coordinates in the same main-thread callback.
+        ui.runOnIdle {
+            val frame = dock.boundsInWindow
+            assertEquals("Transcript and dock must share their edge", list.boundsInWindow.bottom, frame.top, 2f)
+            assertTrue(card.boundsInWindow.bottom <= frame.bottom)
+        }
     }
 
     @Test fun newestMessageTracksDock() = launch("agent-markdown") { scenario ->
         fun gap(): Float {
             checkDock()
-            val last = ui.onNodeWithText("41.0s").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
-            return bounds("card").top - last.bottom
+            val last = ui.onNodeWithText("41.0s").assertIsDisplayed().fetchSemanticsNode()
+            val card = part("card").assertIsDisplayed().fetchSemanticsNode()
+            return ui.runOnIdle { card.boundsInWindow.top - last.boundsInWindow.bottom }
         }
         val pinned = gap()
         assertTrue(pinned > 0)

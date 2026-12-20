@@ -1,17 +1,26 @@
 #!/usr/bin/env python3
-"""Check a Gradle debug build directory before reporting an Android CI pass."""
+"""Check assembled cmux APKs and the matching test results."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import re
+import shutil
+import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cmux-next-android/scripts"))
+from dev_target import ANDROID, LAUNCHERS, NAMESPACE as PACKAGE, verify_manifest  # noqa: E402,F401
+
 MACHINES = {"arm64-v8a": 183, "x86_64": 62}
 LIBRARIES = ("libcmux_mobile_ffi.so", "libcmux_mobile_link_ffi.so", "libjnidispatch.so")
+DEBUG_COMMANDS = (b".DEBUG_SWITCH", b".DEBUG_REVIEW", b"cmux.switch.v1:", b"cmux.review.v1:", b"cmux-review-")
+DEMO_ASSETS = {"assets/scenes.json", "assets/simulator-demo.avc"}
 
 
 def link_contract(source: str) -> tuple[int, dict[str, int]]:
@@ -61,6 +70,43 @@ def verify_apk(apk: Path, *, instrumentation: bool = False) -> None:
                     raise ValueError(f"{apk} has a wrong or invalid ABI for {path}")
 
 
+def verify_variant(apk: Path, *, release: bool) -> None:
+    """Check every DEX, so moving a receiver into a secondary file cannot hide it."""
+    found = set()
+    with ZipFile(apk) as archive:
+        assets = DEMO_ASSETS.intersection(archive.namelist())
+        if (release and assets) or (not release and assets != DEMO_ASSETS):
+            raise ValueError("Demo assets belong only in debug APKs")
+        for file in archive.infolist():
+            if re.fullmatch(r"classes(?:[0-9]+)?\.dex", file.filename):
+                data = archive.read(file)
+                found.update(marker for marker in DEBUG_COMMANDS if marker in data)
+                if release and (b"dev:android-parity" in data or b"cmux-mobile-api-dev." in data):
+                    raise ValueError("Development backend in release DEX")
+    if (release and found) or (not release and found != set(DEBUG_COMMANDS)):
+        raise ValueError("Developer broadcasts and review FIFO belong only in debug DEX")
+
+
+def verify_release_config(config: str) -> None:
+    for field, expected in (("CMUX_BUILD_SPACE", "null"), ("IDENTITY_PUBLIC_KEY", '""'),
+                            ("BUILD_TYPE", '"release"'), ("DEBUG", "false")):
+        if not re.search(r"\b" + field + r"\s*=\s*" + re.escape(expected) + r"\s*;", config):
+            raise ValueError(f"Unexpected release BuildConfig.{field}")
+
+
+def verify_isolation(build: Path, app: Path, release: Path) -> None:
+    sdk = Path(os.environ["ANDROID_HOME"])
+    analyzer = sdk / "cmdline-tools/latest/bin/apkanalyzer"
+    if not analyzer.is_file():
+        analyzer = Path(shutil.which("apkanalyzer") or analyzer)
+    verify_release_config((build / "generated/source/buildConfig/release/dev/cmux/android/BuildConfig.java").read_text())
+    for apk, is_release in ((app, False), (release, True)):
+        manifest = subprocess.run([analyzer, "manifest", "print", apk], capture_output=True, text=True,
+                                  stdin=subprocess.DEVNULL, timeout=90, check=True)
+        verify_manifest(manifest.stdout, release=is_release)
+        verify_variant(apk, release=is_release)
+
+
 def tested_cases(results: Path) -> int:
     passed = 0
     for report in results.glob("TEST-*.xml"):
@@ -82,12 +128,21 @@ def tested_cases(results: Path) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path, help="cmux-next-android/app/build")
-    build = parser.parse_args().build
+    parser.add_argument("--require-release", action="store_true", help="Also verify packaged release isolation")
+    args = parser.parse_args()
+    build = args.build
     apks = build / "outputs/apk"
     app = apks / "debug/app-debug.apk"
     tests = apks / "androidTest/debug/app-debug-androidTest.apk"
     verify_apk(app)
     verify_apk(tests, instrumentation=True)
+    artifacts = [app, tests]
+    if args.require_release:
+        release = apks / "release/app-release-unsigned.apk"
+        verify_apk(release)
+        verify_isolation(build, app, release)
+        artifacts.append(release)
+        print("Debug and unsigned release APKs passed the manifest, build space and DEX isolation checks.")
     project = build.resolve().parents[1]
     swift = project.parent / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
     kotlin = project / ".generated/link-ffi/kotlin/uniffi/cmux_mobile_link_ffi/cmux_mobile_link_ffi.kt"
@@ -95,8 +150,8 @@ def main() -> None:
     print(f"Swift and Kotlin match on the UniFFI contract version and {matched} mobile-link API checksums.")
     passed = tested_cases(build / "test-results/testDebugUnitTest")
     print(f"{passed} JVM tests passed. Both Rust libraries and JNA packaged for {', '.join(MACHINES)}.")
-    print("Device tests compiled. Running them requires a separate emulator.")
-    for artifact in (app, tests):
+    print("Instrumentation APK compiled. A device pass requires a separate instrumentation result.")
+    for artifact in artifacts:
         with artifact.open("rb") as file:
             print(f"\n- `{artifact.name}` SHA-256 `{hashlib.file_digest(file, 'sha256').hexdigest()}`")
 

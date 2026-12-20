@@ -5,7 +5,31 @@ import org.json.JSONObject
 
 private fun JSONArray?.rows() = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
+internal fun macFeedPosts(
+    scope: String, snapshots: Map<String, MacFeedSnapshot>, names: Map<String, String>,
+): List<FeedPost> = snapshots.flatMap { (mac, snapshot) ->
+    val name = names[mac] ?: return@flatMap emptyList()
+    if (scope != "feed.${snapshot.team}") emptyList() else snapshot.requests.map { it.post(mac, name) }
+}
+
+/** Mac requests never enter the ledger merge, archive, or agent history
+ * window. They keep their original place in time even after a reconnect. */
+internal fun mergeMacFeedPosts(history: List<FeedPost>, requests: List<FeedPost>): List<FeedPost> =
+    if (requests.isEmpty()) history else (history + requests).sortedByDescending { it.createdAt }
+
 internal data class FeedPlace(val id: String, val name: String, val tab: String? = null)
+
+/** The daemon calls this field `notification`. Older bridge snapshots used
+ * `id`, so accept both while keeping one stable string key for Feed joins. */
+internal fun feedNotificationId(entry: JSONObject): String? {
+    entry.text("id")?.let { return it }
+    return when (val value = entry.opt("notification")) {
+        is Number -> value.toLong().takeIf { it >= 0L }?.toString()
+        is String -> value.trim().takeIf { it.isNotEmpty() }
+        else -> null
+    }
+}
+
 internal class FeedPlaces(macId: String, workspaces: List<JSONObject>) {
     val sessions = mutableMapOf<String, FeedPlace>()
     val terminals = mutableMapOf<Int, FeedPlace>()
@@ -78,7 +102,7 @@ internal fun terminalPosts(
     return feedLedger(ledger).mapNotNull { entry ->
         val surface = (entry.opt("surface") as? Number)?.toInt() ?: return@mapNotNull null
         val place = places.terminals[surface] ?: return@mapNotNull null
-        val id = entry.text("id") ?: return@mapNotNull null
+        val id = feedNotificationId(entry) ?: return@mapNotNull null
         val postId = "term-$macId-$id"
         val event = events[id]?.takeIf { it.text("macId") == macId && it.optInt("surface", -1) == surface }
         val title = entry.text("title").orEmpty()
@@ -107,6 +131,7 @@ internal fun terminalPosts(
             workspaceId = place.id, sourceMac = macId, acknowledged = entry.optBoolean("acknowledged"),
             agentSession = event?.takeIf { latest && it.text("source") == "agent" }?.text("session"),
             tabTitle = place.tab,
+            replyable = entry.optBoolean("reply", false),
         )
     }
 }

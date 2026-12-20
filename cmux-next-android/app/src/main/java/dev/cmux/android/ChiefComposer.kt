@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -27,6 +28,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 @Composable
 internal fun ChiefComposer(
@@ -53,13 +57,21 @@ internal fun ChiefComposer(
         }
     }
     ChiefSkillSuggestions(ui)
-    ui.file?.let { ChiefMediaPreview(it, onClear = { ui.file = null }) }
+    val selectedFiles = remember(ui.file, ui.attachments.value) {
+        (listOfNotNull(ui.file) + ui.attachments.value).filter { it.isNotBlank() }.distinct()
+    }
+    ChiefDraftStrip(selectedFiles) { uri ->
+        ui.attachments.value = ui.attachments.value - uri
+        if (ui.file == uri) ui.file = ui.attachments.value.firstOrNull()
+    }
     val density = LocalDensity.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val keyboardVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
     val sideInset = if (keyboardVisible) {
         if (LocalConfiguration.current.screenWidthDp >= 440) 20.dp else 16.dp
     } else 26.dp
-    Row(Modifier.fillMaxWidth().testTag("chief.controls").padding(horizontal = sideInset, vertical = 3.dp),
+    Row(rememberComposerPullModifier(keyboardVisible) { keyboard?.hide() }
+        .fillMaxWidth().testTag("chief.controls").padding(horizontal = sideInset, vertical = 3.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
         ChiefAttachmentMenu(ui, embedded, open)
         ChiefMessageField(ui, title, submit)
@@ -109,6 +121,7 @@ private fun ChiefAttachmentMenu(ui: ChiefThreadState, embedded: Boolean, open: (
 
 @Composable
 private fun RowScope.ChiefMessageField(ui: ChiefThreadState, title: String, submit: () -> Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     val session = ui.session
     val colors = MaterialTheme.colorScheme
     Row(Modifier.weight(1f).testTag("chief.field").heightIn(min = 42.dp)
@@ -120,7 +133,12 @@ private fun RowScope.ChiefMessageField(ui: ChiefThreadState, title: String, subm
         .background(chiefCapsule).border(.5.dp, colors.onBackground.copy(alpha = .14f), RoundedCornerShape(22.dp))
         .padding(start = 16.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicTextField(
-            ui.draft, { ui.draft = it }, Modifier.weight(1f).testTag("chief.composer").focusRequester(ui.focus).padding(vertical = 8.dp),
+            ui.draft, { ui.draft = it }, Modifier.weight(1f).testTag("chief.composer").focusRequester(ui.focus)
+                .onFocusChanged {
+                    if (it.isFocused || lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        ui.editorFocused = it.isFocused
+                    }
+                }.padding(vertical = 8.dp),
             maxLines = 16, textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onBackground, fontSize = 17.sp),
             cursorBrush = SolidColor(colors.primary),
             decorationBox = { inner ->

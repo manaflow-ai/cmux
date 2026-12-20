@@ -1,8 +1,11 @@
 package dev.cmux.android
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -114,36 +117,41 @@ private fun ChiefDestinations(
             else -> open(destination)
         }
     }
-    BackHandler(scene != "chief" || conversation != null) {
+    val canLeave = scene != "chief" || conversation != null
+    val backSwipeState = rememberComposerBackSwipeState()
+    val leave: () -> Unit = {
         if (scene != "chief") back() else returnToRoot()
     }
-    when {
-        isCloudGallery(BuildConfig.DEBUG, demo, scene) -> ChiefCloudRoute(scene, back, navigate)
-        demo && scene.startsWith("chief-home") || scene.startsWith("chief-compose") -> {
-            ChiefHomeRoute(scene, menu, { id, name, text ->
-                if (id.startsWith("agent:")) open(id)
-                else {
+    ComposerBackSwipeHandler(backSwipeState, enabled = canLeave, onBack = leave)
+    Box(Modifier.composerBackSwipeSurface(backSwipeState).fillMaxSize().testTag("chief.page")) {
+        when {
+            isCloudGallery(BuildConfig.DEBUG, demo, scene) -> ChiefCloudRoute(scene, back, navigate)
+            demo && scene.startsWith("chief-home") || scene.startsWith("chief-compose") -> {
+                ChiefHomeRoute(scene, menu, { id, name, text ->
+                    if (id.startsWith("agent:")) open(id)
+                    else {
+                        conversation = id.ifBlank { null }
+                        draft = text
+                        title = name.ifBlank { "Chief" }
+                        back()
+                    }
+                }, back, navigate, { id, name ->
                     conversation = id.ifBlank { null }
-                    draft = text
                     title = name.ifBlank { "Chief" }
-                    back()
-                }
-            }, back, navigate, { id, name ->
-                conversation = id.ifBlank { null }
-                title = name.ifBlank { "Chief" }
-            }, initialDraft = draft)
-        }
-        BuildConfig.DEBUG && (scene.startsWith("chief-call") || demo && scene.startsWith("chief-computer")) ->
-            ChiefCallRoute(scene, back, navigate, conversation, title)
-        else -> key(conversation, demo) {
-            if (conversation == null) {
-                history.SaveableStateProvider("primary") {
-                    ChiefConversation(scene, null, title, draft, menu, navigate, onForward = forwardToNewMessage)
-                }
-            } else {
-                ChiefConversation(scene, conversation, title, draft, returnToRoot, navigate, onForward = forwardToNewMessage)
+                }, initialDraft = draft)
             }
-            SideEffect { draft = "" }
+            BuildConfig.DEBUG && (scene.startsWith("chief-call") || demo && scene.startsWith("chief-computer")) ->
+                ChiefCallRoute(scene, back, navigate, conversation, title)
+            else -> key(conversation, demo) {
+                if (conversation == null) {
+                    history.SaveableStateProvider("primary") {
+                        ChiefConversation(scene, null, title, draft, menu, navigate, onForward = forwardToNewMessage)
+                    }
+                } else {
+                    ChiefConversation(scene, conversation, title, draft, returnToRoot, navigate, onForward = forwardToNewMessage)
+                }
+                SideEffect { draft = "" }
+            }
         }
     }
 }

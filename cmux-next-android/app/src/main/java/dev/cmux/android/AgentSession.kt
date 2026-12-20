@@ -25,7 +25,7 @@ internal class AgentSession(
     initialId: String?,
     private var surface: Int? = null,
     private val pane: Long? = null,
-) {
+) : AgentParityController {
     val draftOwner get() = live.draftOwner(mac, sessionId)
     val controls = AgentControls(live, mac, scope)
     private var history by mutableStateOf<AgentHistory?>(null)
@@ -92,7 +92,7 @@ internal class AgentSession(
             AgentRow("sending-${it.id}", AgentRowKind.PROMPT, it.text, attachments = it.paths.map { path -> path.substringAfterLast('/') })
         } + failed.values.map { AgentRow("failed-${it.id}", AgentRowKind.FAILED, it.text.ifBlank { "Attachment" }) }
 
-    suspend fun follow() {
+    suspend fun follow(journal: AgentEventJournal? = null) {
         val target = sessionId ?: return
         val team = live.teamId.value
         val subscription = currentCoroutineContext().job
@@ -114,7 +114,7 @@ internal class AgentSession(
                 loading = false
             },
         ) { ready ->
-            live.agentTranscript(target, mac, controls) { attached, detail ->
+            live.agentTranscript(target, mac, controls, journal) { attached, detail ->
                 ready()
                 if (detail != null) {
                     cwd = detail.text("cwd")
@@ -254,6 +254,78 @@ internal class AgentSession(
         live.agentRequest("_acpmux/seen", JSONObject().put("sessionId", id).put("seq", seq), mac)
     }
 
+    private fun currentAgentId(): String {
+        val id = sessionId?.takeIf(String::isNotBlank) ?: throw AgentFeatureUnavailable("This chat has not started yet.")
+        if (!online || mac != live.macId.value) throw AgentFeatureUnavailable("Connect to your Mac to use this chat action.")
+        return id
+    }
+
+    /** Reads the lasting chat grant and permission groups, without treating missing fields as a grant. */
+    override suspend fun chatPermissions(): AgentChatPermissions {
+        val id = currentAgentId()
+        return agentChatPermissions(live.agentRequest("_acpmux/permission_groups", JSONObject().put("sessionId", id), mac))
+    }
+
+    /** Revokes the lasting chat grant only after the Mac explicitly confirms it became inactive. */
+    override suspend fun revokeChatPermission() {
+        val id = currentAgentId()
+        val reply = live.agentRequest("_acpmux/permission_chat_revoke", JSONObject().put("sessionId", id), mac)
+        if (reply.opt("active") != false) {
+            throw AgentFeatureUnavailable("The Mac didn’t confirm the chat permission was revoked. Refresh and try again.")
+        }
+    }
+
+    /** Lists every available continuation harness except this chat's current harness. */
+    override suspend fun handoffTargets(): List<AgentHandoffTarget> {
+        currentAgentId()
+        val params = JSONObject()
+        cwd?.takeIf { it.startsWith("/") }?.let { params.put("cwd", it) }
+        val reply = live.agentRequest("_acpmux/harnesses", params, mac)
+        return agentHandoffTargets(reply, settings?.harness.orEmpty())
+    }
+
+    /** Prepares a continuation capsule. The target is revalidated by the Mac. */
+    override suspend fun prepareHandoff(target: AgentHandoffTarget): AgentHandoffDraft {
+        val id = currentAgentId()
+        if (target.id.isBlank() || target.unavailableReason != null) throw AgentFeatureUnavailable("Choose an available agent.")
+        val reply = live.agentRequest("_acpmux/handoff_prepare", JSONObject()
+            .put("sessionId", id).put("harness", target.id)
+            .put("handoffKey", "android-$id-${target.id}"), mac)
+        return agentHandoffDraft(reply, target)
+            ?: throw AgentFeatureUnavailable("The Mac sent a continuation this app can’t read.")
+    }
+
+    /** Starts only the reviewed draft and binds the result to this Mac and session. */
+    override suspend fun startHandoff(draft: AgentHandoffDraft): AgentHandoffReceipt {
+        currentAgentId()
+        if (draft.id.isBlank() || draft.target.id.isBlank()) throw AgentFeatureUnavailable("This continuation is invalid.")
+        if (draft.checkpointReference.isNullOrBlank() || draft.capsule.isEmpty()) {
+            throw AgentFeatureUnavailable("Review the summary and add a repository checkpoint.")
+        }
+        if (agentHandoffByteCount(draft.capsule) > draft.maxBytes) {
+            throw AgentFeatureUnavailable("The continuation summary is too large. Prepare it again.")
+        }
+        val reply = live.agentRequest("_acpmux/handoff_start", JSONObject()
+            .put("handoffId", draft.id).put("revision", draft.revision)
+            .put("promptId", draft.promptId ?: draft.id)
+            .put("capsule", JSONObject().put("text", draft.capsule).put("memoryRefs", org.json.JSONArray()))
+            .put("checkpoint", JSONObject().put("ref", draft.checkpointReference.orEmpty()).put("attest", true)), mac)
+        val started = reply.text("targetSessionId")
+            ?: throw AgentFeatureUnavailable("The Mac didn’t confirm the new session. Check Agent chats before trying again.")
+        return AgentHandoffReceipt(started, draft.target.name)
+    }
+
+    override suspend fun discardHandoff(draft: AgentHandoffDraft) {
+        if (draft.id.isBlank() || mac != live.macId.value) return
+        try {
+            live.agentRequest("_acpmux/handoff_discard", JSONObject().put("handoffId", draft.id), mac)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Discard is best effort. The Mac expires an unstarted draft on its own.
+        }
+    }
+
     fun reconnect() {
         retry++
     }
@@ -312,6 +384,15 @@ internal class AgentSession(
         val workspaceId = workspace?.takeIf(String::isNotBlank) ?: throw IOException()
         val pending = pendingWorkspaceStart(mac, workspaceId)
         val picks = mergedAppTabConfig(config, pending?.second)
+        // New chats in an existing workspace use the Mac's authoritative
+        // workspace.agent_start.get folder. A pending folder from a just-created
+        // workspace remains the safe fallback, but the phone never derives a
+        // path from a display name or title.
+        val listedResource = workspaceResourceForStart(live.workspaces.value, mac, workspaceId)
+        val macStartFolder = if (pending?.first == null && listedResource != null) {
+            live.withDaemon(mac) { daemon -> daemon.workspaceAgentStartFolder(listedResource) }
+        } else null
+        val requestedFolder = pending?.first ?: macStartFolder
         val result = live.withDaemon(mac) { daemon ->
             val identify = daemon.request("identify")
             val capabilities = daemonCapabilities(identify)
@@ -327,7 +408,7 @@ internal class AgentSession(
             }
             val confirmed = acceptedFolder
             val params = appTabStartParams(target, picks.harness, picks.model,
-                confirmed?.path ?: pending?.first, homeConfirmed = confirmed != null && confirmed.path == confirmedHome)
+                confirmed?.path ?: requestedFolder, homeConfirmed = confirmed != null && confirmed.path == confirmedHome)
             daemon.agentStart(params)
         }
         if (result !is AppTabStartResult.Bound) {

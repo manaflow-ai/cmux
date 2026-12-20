@@ -109,6 +109,26 @@ class WorkspaceDialogsDeviceTest {
             closed.height >= initial.height - 1.dp && closed.height <= initial.height + 1.dp)
     }
 
+    /** compose-rows-move-as-one: the real disclosure keeps each glyph and its
+     * label in one row, including while the panel is expanded. */
+    @Test fun composeRowsKeepIconAndTitleTogether() = launch("workspaces") {
+        plus.performTouchInput { click() }
+        val row = recent.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        // The button merges its children for accessibility. Inspect the actual
+        // glyph and label bounds separately from the containing hit target.
+        val glyph = ui.onNodeWithTag("workspaces.openRecent.mark", useUnmergedTree = true)
+        val mark = glyph.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val title = ui.onNodeWithText("Open Recent", useUnmergedTree = true).assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("icon and title start in the same row", mark.center.y in title.top - 32f..title.bottom + 32f)
+        recent.performTouchInput { click() }
+        ui.onNodeWithTag("workspaces.recent.cmux").assertIsDisplayed()
+        val expanded = ui.onNodeWithTag("workspaces.openRecent").fetchSemanticsNode().boundsInRoot
+        val expandedMark = glyph.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("disclosure keeps the row's glyph inside its row", expandedMark.center.y in expanded.top..expanded.bottom)
+        assertTrue("row remains a single hit target", expanded.width >= row.width - 2f)
+    }
+
     @Test fun openingADifferentDisclosureReplacesThePreviousChoices() = launch("workspaces") {
         plus.performTouchInput { click() }
         recent.tapOption()

@@ -28,15 +28,15 @@ class NotificationTrustTest {
     private val verified = NotificationBox(PairProof.point(box), PairProof.hex(PairProof.sign(identity, statement)))
     private val trust = NotificationTrust(mac, phone, PairProof.point(identity), verified, recipient)
 
-    private fun notice(content: JSONObject = JSONObject()): JSONObject {
-        val payload = JSONObject().put("kind", "chief").put("v", 2).put("eventId", event)
+    private fun notice(content: JSONObject = JSONObject(), eventId: String = event): JSONObject {
+        val payload = JSONObject().put("kind", "chief").put("v", 2).put("eventId", eventId)
             .put("mac", mac).put("conversationId", "thread").put("postedAt", 1000L).put("body", "A reply.")
         for (name in content.keys()) payload.put(name, content.get(name))
-        val context = testApprovalBytes("cmux-mobile-push-seal-v1", listOf(mac, phone, event))
+        val context = testApprovalBytes("cmux-mobile-push-seal-v1", listOf(mac, phone, eventId))
         val sealed = PushSeal.seal(payload.toString().toByteArray(), PairProof.point(recipient), context)
-        val message = testApprovalBytes("cmux-mobile-push-v1", listOf(mac, phone, event, sealed))
+        val message = testApprovalBytes("cmux-mobile-push-v1", listOf(mac, phone, eventId, sealed))
         return JSONObject().put("cmuxMobile", JSONObject().put("v", 3).put("mac", mac)
-            .put("eventId", event).put("kind", "chief").put("box", sealed)
+            .put("eventId", eventId).put("kind", "chief").put("box", sealed)
             .put("sig", PairProof.hex(PairProof.sign(identity, message))))
     }
 
@@ -118,5 +118,124 @@ class NotificationTrustTest {
         assertNull(noticeReplyText("msg\u0000x"))
         assertEquals(4096, noticeReplyText("🙂".repeat(1024))?.toByteArray()?.size)
         assertNull(noticeReplyText("🙂".repeat(1025)))
+    }
+
+    @Test fun terminalRemoteReplyRequiresACompletedAgentTurnAndSessionBinding() {
+        val completed = FeedPost(
+            "term-mac-1-event", "Mac", "Project", "7", "Claude",
+            AgentRow("term-mac-1-event", AgentRowKind.RESPONSE, "Finished"), 1000L,
+            terminal = true, sourceMac = "mac-1", agentSession = "session-1", replyable = true,
+        )
+        assertTrue(terminalReplyEligible(completed))
+        assertFalse(terminalReplyEligible(completed.copy(replyable = false)))
+        assertTrue(terminalReplyEligible(completed.copy(name = "Terminal", agentSession = null)))
+        assertFalse(terminalReplyEligible(completed.copy(agentSession = null, replyable = false)))
+        assertFalse(terminalReplyEligible(completed.copy(needsInput = true)))
+        assertFalse(terminalReplyEligible(completed.copy(row = completed.row.copy(resolved = "Answered"))))
+    }
+
+    @Test fun terminalNotificationReplyBindsTheOpaqueRowToOneNumericLedgerId() {
+        assertEquals(42L, terminalNotificationId("term-mac-1-42", "mac-1"))
+        assertEquals(0L, terminalNotificationId("term-mac-1-0", "mac-1"))
+        assertNull(terminalNotificationId("term-mac-1-42", "mac-2"))
+        assertNull(terminalNotificationId("term-mac-1--1", "mac-1"))
+        assertNull(terminalNotificationId("term-mac-1-n42", "mac-1"))
+    }
+
+    @Test fun terminalAgentWithoutSessionOrTabTargetsSignedFeedEvent() {
+        val envelope = notice(JSONObject()
+            .put("kind", "question")
+            .put("notificationId", "42")
+            .put("questions", org.json.JSONArray())
+        )
+        envelope.getJSONObject("cmuxMobile").put("kind", "question")
+        val opened = checkNotNull(trust.open(envelope, ::testApprovalBytes))
+        assertTrue(opened.terminalAgent)
+        assertEquals("feed" to event, opened.target)
+        assertNull(noticeActionDestination(opened))
+    }
+
+    @Test fun signedQuestionActionOnlyOpensFeedAndNeverCarriesApproval() {
+        val envelope = notice(JSONObject().put("kind", "question").put("sessionId", "session-1"))
+        envelope.getJSONObject("cmuxMobile").put("kind", "question")
+        val opened = checkNotNull(trust.open(envelope, ::testApprovalBytes))
+        assertEquals("feed" to event, noticeActionDestination(opened))
+        assertEquals("session" to "session-1", opened.target)
+    }
+
+    @Test fun feedRequestEventWithoutSessionTargetsFeedAndHasNoAction() {
+        val id = "feed-held-pr-1"
+        val envelope = notice(JSONObject().put("kind", "question"), eventId = id)
+        envelope.getJSONObject("cmuxMobile").put("kind", "question")
+        val opened = checkNotNull(trust.open(envelope, ::testApprovalBytes))
+        assertEquals("feed" to id, opened.target)
+        assertNull(noticeActionDestination(opened))
+    }
+
+    @Test fun questionWithChoicesIsNotMisclassifiedAsTerminalAgent() {
+        val envelope = notice(JSONObject()
+            .put("kind", "question")
+            .put("notificationId", "42")
+            .put("tabId", "s7")
+            .put("questions", org.json.JSONArray().put(JSONObject().put("question", "Choose")))
+        )
+        envelope.getJSONObject("cmuxMobile").put("kind", "question")
+        val opened = checkNotNull(trust.open(envelope, ::testApprovalBytes))
+        assertFalse(opened.terminalAgent)
+        assertEquals("tab" to "s7", opened.target)
+    }
+
+    @Test fun staleOuterKindCannotRerouteASignedFeedEvent() {
+        val envelope = notice(JSONObject().put("kind", "question"), eventId = "feed-held-pr-2")
+        envelope.getJSONObject("cmuxMobile").put("kind", "permission")
+        assertNull(trust.open(envelope, ::testApprovalBytes))
+    }
+
+    @Test fun signedPermissionActionsCarryOnlyReducerActions() {
+        val options = org.json.JSONArray()
+            .put(JSONObject().put("kind", "allow_once").put("id", "allow-id"))
+            .put(JSONObject().put("kind", "reject_always").put("id", "deny-id"))
+        val envelope = notice(JSONObject().put("kind", "permission").put("sessionId", "session-2")
+            .put("options", options))
+        envelope.getJSONObject("cmuxMobile").put("kind", "permission")
+        val opened = checkNotNull(trust.open(envelope, ::testApprovalBytes))
+        assertEquals(listOf(FeedAction.ALLOW, FeedAction.ALWAYS_DENY), opened.actionSpecs.map { it.action })
+        assertTrue(opened.actionSpecs.all { it.action != FeedAction.OPEN })
+    }
+
+    @Test fun signedSingleChoiceQuestionCarriesOnlyBoundedOptionIndexes() {
+        val questions = org.json.JSONArray().put(JSONObject()
+            .put("question", "Which branch?")
+            .put("multiSelect", false)
+            .put("allowsOther", false)
+            .put("options", org.json.JSONArray()
+                .put(JSONObject().put("label", "main"))
+                    .put(JSONObject().put("label", "dev\u0000"))))
+        val envelope = notice(JSONObject()
+            .put("kind", "question")
+            .put("sessionId", "session-question")
+            .put("questions", questions))
+        envelope.getJSONObject("cmuxMobile").put("kind", "question")
+        val opened = checkNotNull(trust.open(envelope, ::testApprovalBytes))
+        assertEquals(listOf("main", "dev"), opened.actionSpecs.map { it.label })
+        assertEquals(listOf(0, 1), opened.actionSpecs.map { it.answerIndex })
+        assertTrue(opened.actionSpecs.all { it.action == FeedAction.ANSWER })
+    }
+
+    @Test fun signedQuestionWithOtherKeepsDirectChoicesAndViewOnlyAnswerFallback() {
+        val envelope = notice(JSONObject()
+            .put("kind", "question")
+            .put("sessionId", "session-question-other")
+            .put("questions", org.json.JSONArray().put(JSONObject()
+                .put("question", "Which branch?")
+                .put("allowsOther", true)
+                .put("options", org.json.JSONArray()
+                    .put(JSONObject().put("label", "main"))
+                    .put(JSONObject().put("label", "dev"))))))
+        envelope.getJSONObject("cmuxMobile").put("kind", "question")
+        val opened = checkNotNull(trust.open(envelope, ::testApprovalBytes))
+        assertEquals(listOf(FeedAction.ANSWER, FeedAction.ANSWER, FeedAction.OPEN),
+            opened.actionSpecs.map { it.action })
+        assertEquals("Answer…", opened.actionSpecs.last().label)
     }
 }

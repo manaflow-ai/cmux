@@ -36,6 +36,9 @@ internal class AgentViewState(val queue: Channel<JSONObject>) {
             "_acpmux/event" -> id == session
             // Loss of the chat lane is reported once for the entire link.
             "_acpmux/lagged" -> id == null || id == session
+            // Harness availability is a link-wide catalog change. Directory and handoff
+            // pickers refresh it even while a filtered transcript view is open.
+            "_acpmux/harnesses_changed" -> true
             else -> false
         }
     }
@@ -88,6 +91,8 @@ internal class AgentHub(
     private val sendOrder = Mutex()
     private val stateOrder = Mutex()
     private val initOrder = Mutex()
+    private val deltas = AcpmuxDeltas()
+    private val rowResyncs = ConcurrentHashMap.newKeySet<String>()
     private var initialized = false
     private var openSessions: Set<String> = emptySet()
     private val sessionReaders = mutableMapOf<String, Int>()
@@ -113,7 +118,8 @@ internal class AgentHub(
             "initialize",
             JSONObject().put("protocolVersion", 1)
                 .put("clientInfo", JSONObject().put("name", "cmux-android").put("version", "1"))
-                .put("clientCapabilities", JSONObject()),
+                .put("clientCapabilities", JSONObject())
+                .put("_meta", JSONObject().put("acpmux", AcpmuxDeltas.initializeMeta)),
         )
         val metadata = response.optJSONObject("_meta")?.optJSONObject("acpmux")
         personInstance = metadata?.text("personInstance")
@@ -289,16 +295,24 @@ internal class AgentHub(
                                 ?.optJSONObject("data")?.text("reason") == "remote.adopt_refused") {
                             request.reply.completeExceptionally(AgentAdoptRefused())
                         } else {
-                            request.reply.completeExceptionally(AgentRefusal())
+                            val error = packet.optJSONObject("error")
+                            val data = error?.optJSONObject("data")
+                            request.reply.completeExceptionally(AgentRefusal(
+                                reason = data?.text("reason") ?: error?.text("reason"),
+                                detail = error?.text("message"),
+                            ))
                         }
                     } else {
                         request.reply.complete(packet.optJSONObject("result") ?: JSONObject())
                     }
                 } else if (packet.has("method")) {
-                    // Each transcript queues notifications from before and after
-                    // its attach reply. Only its own consumer applies those events.
-                    for (view in views.values) {
-                        if (view.accepts(packet)) deliver(view, packet)
+                    // Rebuild compact records and rows before fan-out. Each transcript queues
+                    // notifications from before and after its attach reply, so only its own
+                    // consumer applies the resulting events.
+                    normalizedNotification(packet)?.let { notification ->
+                        for (view in views.values) {
+                            if (view.accepts(notification)) deliver(view, notification)
+                        }
                     }
                 }
             }
@@ -317,6 +331,69 @@ internal class AgentHub(
             JSONObject(bytes.toString(Charsets.UTF_8))
         } catch (_: JSONException) {
             throw IOException("Invalid agent message.")
+        }
+    }
+
+    /** Convert compact acpmux notifications and trigger a bounded row resync on a gap. */
+    private fun normalizedNotification(packet: JSONObject): JSONObject? {
+        val method = packet.optString("method")
+        val params = packet.optJSONObject("params") ?: JSONObject()
+        return when (method) {
+            "_acpmux/event" -> packetWithParams(packet, deltas.event(params))
+            "_acpmux/chunk" -> when (val result = deltas.chunk(params)) {
+                is AcpmuxDeltas.ChunkResult.Event -> packetWithParams(packet, result.params, "_acpmux/event")
+                AcpmuxDeltas.ChunkResult.UnknownRef -> {
+                    // A compact chunk has no session id. Refill every open transcript, as iOS
+                    // does, so the next attach establishes a fresh template before more chunks.
+                    deliverLagged(null, "chunk_unknown_ref")
+                    null
+                }
+            }
+            "_acpmux/session_changed" -> {
+                AcpmuxDeltas.key(params)?.let(rowResyncs::remove)
+                packetWithParams(packet, deltas.changed(params))
+            }
+            "_acpmux/session_patch" -> when (val result = deltas.patch(params)) {
+                is AcpmuxDeltas.RowResult.Changed -> packetWithParams(
+                    packet, result.params, "_acpmux/session_changed",
+                )
+                is AcpmuxDeltas.RowResult.Gap -> {
+                    scheduleRowResync(result.sessionId)
+                    null
+                }
+            }
+            else -> packet
+        }
+    }
+
+    private fun packetWithParams(packet: JSONObject, params: JSONObject, method: String? = null): JSONObject {
+        val result = JSONObject(packet.toString()).put("params", params)
+        if (method != null) result.put("method", method)
+        return result
+    }
+
+    private fun deliverLagged(sessionId: String?, reason: String) {
+        val params = JSONObject().put("dropped", 1).put("reason", reason)
+        if (!sessionId.isNullOrBlank()) params.put("sessionId", sessionId)
+        val packet = JSONObject().put("jsonrpc", "2.0").put("method", "_acpmux/lagged").put("params", params)
+        for (view in views.values) if (view.accepts(packet)) deliver(view, packet)
+    }
+
+    private fun scheduleRowResync(sessionId: String) {
+        if (sessionId.isBlank() || !rowResyncs.add(sessionId)) return
+        scope.launch {
+            val sent = try {
+                requestInternal("_acpmux/session_resync", JSONObject().put("sessionId", sessionId))
+                    .optBoolean("sent", false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (!sent) {
+                rowResyncs.remove(sessionId)
+                deliverLagged(sessionId, "row_patch_gap")
+            }
         }
     }
 

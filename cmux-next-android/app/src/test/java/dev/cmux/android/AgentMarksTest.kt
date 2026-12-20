@@ -29,4 +29,9 @@ class AgentMarksTest {
         assertEquals(51.672f, two.first, .01f)
         assertEquals(31.5f, two.second, .01f)
     }
+
+    @Test fun emptyAgentTrioHasNoPlaceholderGeometry() {
+        assertEquals(0f to 0f, agentTrioPlacements(emptyList(), 16f))
+        assertEquals(0f to 0f, agentTrioPlacements(listOf("unknown-provider"), 16f))
+    }
 }

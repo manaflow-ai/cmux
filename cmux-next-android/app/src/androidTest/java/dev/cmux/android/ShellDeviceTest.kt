@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -57,7 +58,9 @@ class ShellDeviceTest {
     @Test fun searchIsAnActionAndSettingsKeepsItsOwnStack() = launch {
         ui.onNodeWithTag("settings.appearance").performScrollTo().performClick()
         ui.onNodeWithTag("settings.appearance.dark").assertIsDisplayed()
-        ui.onNodeWithTag("shell.search").performClick()
+        // Deliver real down/up events so a press observer on the whole bar cannot
+        // silently defer hiding the tabs for Search's first half second.
+        ui.onNodeWithTag("shell.search").performTouchInput { click() }
         ui.onNodeWithContentDescription("Search workspaces").assertIsDisplayed()
         if (wide) ui.onNodeWithTag("shell.tab.workspaces").assertIsSelected()
         else ui.onNodeWithTag("shell.tab.workspaces").assertDoesNotExist()

@@ -1,6 +1,7 @@
 package dev.cmux.android
 
 import java.util.Base64
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -123,6 +124,55 @@ class TerminalProtocolTest {
         assertThrows(LiveError::class.java) { addr.input(emptySet(), body, true) }
     }
 
+    @Test fun clearHistoryAddressesTheAttachedSurfaceWithoutSendingAFallbackKey() = runBlocking {
+        val moved = addr.resolve(JSONObject("""{"surface":7,"generation":"run-B"}"""))
+        val calls = mutableListOf<JSONObject>()
+        val clear = TerminalHistoryClear(moved, setOf("clear-history-v1", "clear-history-key-v1"), { moved }) { method, params ->
+            calls += LiveRpc.command("1", method, params)
+            JSONObject()
+        }
+        assertTrue(clear.available(moved))
+        assertTrue(clear.clear())
+        val request = calls.single()
+        assertEquals("clear-history", request.getString("cmd"))
+        assertEquals(7, request.getInt("surface"))
+        assertEquals(setOf("id", "cmd", "surface"), request.keys().asSequence().toSet())
+    }
+
+    @Test fun clearHistoryRechecksTheMacAndShellBeforeSending() = runBlocking {
+        var listed: TerminalPlace? = addr
+        fun command(capabilities: Set<String>) = TerminalHistoryClear(addr, capabilities, { listed }) { _, _ ->
+            throw AssertionError("No command should reach an unsupported or replaced terminal")
+        }
+        for (unsupported in listOf(emptySet(), setOf("clear-history-key-v1"))) {
+            val old = command(unsupported)
+            assertFalse(old.available(addr))
+            assertFalse(old.clear())
+        }
+        val held = command(setOf("clear-history-v1"))
+        assertTrue(held.available(addr))
+        for (changed in listOf(null, addr.copy(mac = "other"), addr.copy(generation = "run-B"),
+            addr.copy(surface = 17), addr.copy(terminal = "term_new"))) {
+            listed = changed
+            assertFalse(held.available(changed))
+            assertFalse(held.clear())
+        }
+    }
+
+    @Test fun clearHistoryRefusalAndTimeoutNeverRetryOrSendKeys() = runBlocking {
+        for (error in listOf("refused", "reply_timeout", "closed")) {
+            var requests = 0
+            val clear = TerminalHistoryClear(addr, setOf("clear-history-v1"), { addr }) { method, params ->
+                requests++
+                assertEquals("clear-history", method)
+                assertFalse(params.has("fallback_key"))
+                throw LiveError(error)
+            }
+            assertFalse(clear.clear())
+            assertEquals(1, requests)
+        }
+    }
+
     @Test fun replayResetsOnceAndPrecedesPendingAndOutput() {
         val decoder = TerminalStream(8)
         val state = JSONObject("""{"surface":8,"event":"vt-state","cols":110,"rows":40,"data":"YQ==",
@@ -141,7 +191,98 @@ class TerminalProtocolTest {
         assertEquals("d", (decoder.read(output) as TerminalEvent.Bytes).data.decodeToString())
         assertNull(decoder.read(output.put("surface", 9)))
         assertEquals(TerminalEvent.Resync, decoder.read(JSONObject("""{"event":"overflow"}""")))
-        assertEquals(TerminalEvent.Ended, decoder.read(JSONObject("""{"event":"detached","surface":8}""")))
+        assertEquals(TerminalEvent.Detached(TerminalDetach.Ended),
+            decoder.read(JSONObject("""{"event":"detached","surface":8}""")))
+    }
+
+    @Test fun detachClassifiesTheReasonWithoutWritingIntoTheMirror() {
+        val event = JSONObject("""{"event":"detached","surface":8}""")
+        val old = TerminalStream(8)
+        val pinned = TerminalStream(8, canResolve = true)
+        fun classify(stream: TerminalStream) = (stream.read(event) as TerminalEvent.Detached).disposition
+        for (reason in listOf(null, "new-reason")) {
+            event.put("reason", reason)
+            assertEquals(TerminalDetach.Ended, classify(old))
+            assertEquals(TerminalDetach.Reattach, classify(pinned))
+        }
+        for (reason in listOf("network", "host-shutdown")) {
+            event.put("reason", reason)
+            assertEquals(TerminalDetach.Reattach, classify(old))
+            assertEquals(TerminalDetach.Reattach, classify(pinned))
+        }
+        event.put("reason", "superseded")
+        assertEquals(TerminalDetach.Held("Opened in another view"), classify(pinned))
+        event.put("reason", "disconnected-by")
+        assertEquals(TerminalDetach.Held("Taken over on another device"), classify(old))
+        val by = JSONObject().put("device_name", "Laptop").put("display_name", "Backup")
+        event.put("by", by)
+        assertEquals(TerminalDetach.Held("Taken over by Laptop"), classify(pinned))
+        by.put("device_name", " \n\u202E")
+        assertEquals(TerminalDetach.Held("Taken over by Backup"), classify(pinned))
+        assertNull(pinned.read(event.put("surface", 9)))
+    }
+
+    @Test fun aReplacementTerminalOrTabIsNeverAcceptedOnReattach() {
+        assertThrows(TerminalEnded::class.java) {
+            addr.resolve(JSONObject("""{"surface":8,"terminal_resource_id":"term_other"}"""))
+        }
+        assertThrows(TerminalEnded::class.java) {
+            addr.copy(tabResource = "tab_first").resolve(JSONObject("""{"surface":8,"tab_resource_id":"tab_other"}"""))
+        }
+        val ended = assertThrows(TerminalEnded::class.java) {
+            addr.resolve(JSONObject("""{"surface":null,"lifecycle":"tombstoned"}"""))
+        }
+        assertEquals("Process exited", ended.line)
+        val slim = addr.copy(terminal = null, tabResource = "tab_first")
+        assertTrue(slim.canResolve)
+        assertFalse(addr.copy(terminal = null).canResolve)
+        assertFalse(addr.sameTerminal(addr.copy(mac = "elsewhere")))
+    }
+
+    @Test fun retryBacksOffOnlyAfterRapidDropsOrFailedHandshakes() {
+        val policy = TerminalRetries()
+        val delays = listOf<Long?>(250, 500, 1_000, 2_000, 4_000, 8_000, null)
+        assertEquals(delays, delays.map { policy.nextDelayMs(null) })
+        assertEquals(0L, policy.nextDelayMs(0))
+        assertFalse(policy.missingOnMac)
+        assertEquals(delays, delays.map { policy.nextDelayMs(4_999_999_999L) })
+        assertEquals(0L, policy.nextDelayMs(5_000_000_000L))
+        assertEquals(250L, policy.nextDelayMs(0L))
+        assertEquals(250L, policy.nextDelayMs(null))
+        repeat(4) { policy.nextDelayMs(null) }
+        assertTrue(policy.missingOnMac)
+    }
+
+    @Test fun detachedKeystrokesLeaveOnceAndOnlyForTheSameTerminal() {
+        val held = DetachedTerminalKeys()
+        val sent = mutableListOf<String>()
+        fun accept(item: TerminalSend): Boolean = sent.add(item.data.decodeToString())
+        assertTrue(held.append(addr, "echo".toByteArray(), 0))
+        assertTrue(held.append(addr, " hello\r".toByteArray(), 100))
+        val moved = addr.copy(surface = 19, generation = "run-B")
+        assertTrue(held.drain(moved, 9_999_999_999L, ::accept))
+        assertTrue(held.drain(moved, 10_000_000_001L, ::accept))
+        assertEquals(listOf("echo hello\r"), sent)
+        assertTrue(held.append(addr, "other".toByteArray(), 0))
+        assertFalse(held.drain(addr.copy(terminal = "term_other"), 1, ::accept))
+        assertTrue(held.append(addr, "unsure".toByteArray(), 0))
+        assertFalse(held.drain(addr, 1) { false })
+        assertTrue(held.drain(addr, 2, ::accept))
+        assertEquals(1, sent.size)
+    }
+
+    @Test fun droppingACommandNeverSendsItsTail() {
+        val held = DetachedTerminalKeys()
+        assertTrue(held.append(addr, "prefix".toByteArray(), 0))
+        assertFalse(held.expire(9_999_999_999L))
+        assertTrue(held.expire(10_000_000_000L))
+        assertFalse(held.discard(keepRefusing = true))
+        assertFalse(held.append(addr, byteArrayOf(13), 10_000_000_001L))
+        assertTrue(held.drain(addr, 10_000_000_002L) { error("expired command") })
+        assertTrue(held.append(addr, ByteArray(16 * 1024), 0))
+        assertFalse(held.append(addr, byteArrayOf(13), 1))
+        assertTrue(held.drain(addr, 2) { error("oversize command") })
+        assertFalse(held.append(addr.copy(terminal = null), byteArrayOf(13), 3))
     }
 
     @Test fun invalidFramesNeverBecomeShellInput() {

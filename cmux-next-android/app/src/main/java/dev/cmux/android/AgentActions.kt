@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +75,29 @@ internal fun agentShare(text: String): Intent {
     return Intent.createChooser(send, "Share message")
 }
 
+internal fun agentRowMenu(
+    row: AgentRow, bookmarked: Boolean, hasPrompt: Boolean, canMark: Boolean, viewOnly: Boolean,
+): MenuSnapshot<String> = MenuSnapshot.capture(row.id, buildList {
+    add("Copy")
+    add("Select text")
+    add("Share")
+    if (!viewOnly) add("Reply")
+    if (!viewOnly && row.kind == AgentRowKind.PROMPT) add("Edit and resend")
+    if (!viewOnly && hasPrompt) add("Retry")
+    if (canMark && row.kind == AgentRowKind.RESPONSE) add(if (bookmarked) "Unpin reply" else "Pin reply")
+    else if (canMark) add(if (bookmarked) "Remove bookmark" else "Bookmark")
+    add("Read aloud")
+})
+
+@Composable
+private fun AgentMenuButtons(titles: List<String>, choose: (String) -> Unit) {
+    titles.forEach { title ->
+        TextButton(onClick = { choose(title) }, modifier = Modifier.fillMaxWidth()) {
+            Text(title, Modifier.fillMaxWidth())
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AgentMenu(
@@ -83,61 +107,58 @@ internal fun AgentMenu(
     canMark: Boolean,
     terminal: @Composable () -> Unit = {},
     viewOnly: Boolean = false,
+    parity: Boolean = false,
     dismiss: () -> Unit,
     action: (String) -> Unit,
 ) {
+    // One presentation owns these rows. Token and mark updates may replace the callback,
+    // but never move a button during a hold. The next presentation reads the new values.
+    val choose = rememberMenuAction(action)
+    val message = remember(row?.id, viewOnly) {
+        row?.let { it.text to agentRowMenu(it, bookmarked, hasPrompt, canMark, viewOnly) }
+    }
+    val chatActions = remember(viewOnly, parity) {
+        buildList {
+            add("Find in chat")
+            add("Jump to top")
+            add("Jump to bottom")
+            if (!viewOnly) add("Agent chats")
+            if (!viewOnly) add("Model and effort")
+            add("Session info")
+            if (parity) add("Permissions")
+            if (parity) add("Continue in…")
+            if (!viewOnly) add("Checkpoints")
+            add("Copy transcript")
+        }
+    }
     ModalBottomSheet(onDismissRequest = dismiss) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
-            if (row != null) {
+            if (message != null) {
                 Text(
-                    row.text, style = MaterialTheme.typography.titleSmall, maxLines = 2,
+                    message.first, style = MaterialTheme.typography.titleSmall, maxLines = 2,
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
                 Spacer(Modifier.height(8.dp))
-                val actions = buildList {
-                    add("Copy")
-                    add("Select text")
-                    add("Share")
-                    if (!viewOnly) add("Reply")
-                    if (!viewOnly && row.kind == AgentRowKind.PROMPT) add("Edit and resend")
-                    if (!viewOnly && hasPrompt) add("Retry")
-                    if (canMark && row.kind == AgentRowKind.RESPONSE) add(if (bookmarked) "Unpin reply" else "Pin reply")
-                    else if (canMark) add(if (bookmarked) "Remove bookmark" else "Bookmark")
-                    add("Read aloud")
-                }
-                actions.forEach { title ->
-                    TextButton(onClick = { action(title) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(title, Modifier.fillMaxWidth())
-                    }
-                }
+                AgentMenuButtons(message.second.items, choose)
                 HorizontalDivider()
             }
             terminal()
-            val chatActions = buildList {
-                add("Find in chat")
-                add("Jump to top")
-                add("Jump to bottom")
-                if (!viewOnly) add("Agent chats")
-                if (!viewOnly) add("Model and effort")
-                add("Session info")
-                if (!viewOnly) add("Checkpoints")
-                add("Copy transcript")
-            }
-            chatActions.forEach { title ->
-                TextButton(onClick = { action(title) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(title, Modifier.fillMaxWidth())
-                }
-            }
+            AgentMenuButtons(chatActions, choose)
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AgentDetail(title: String, text: String, close: () -> Unit) {
+internal fun AgentDetail(title: String, text: String, inspect: (() -> Unit)? = null, close: () -> Unit) {
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.fillMaxWidth().padding(20.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge)
+            if (inspect != null) {
+                TextButton(onClick = inspect, modifier = Modifier.testTag("chat.info.inspector")) {
+                    Text("Event Inspector")
+                }
+            }
             Spacer(Modifier.height(14.dp))
             SelectionContainer {
                 Text(

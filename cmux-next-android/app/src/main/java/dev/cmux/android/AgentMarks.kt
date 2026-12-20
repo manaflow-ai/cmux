@@ -9,6 +9,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,10 +22,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
 import kotlin.math.max
 
 /** Agent family and tone rules shared by directory rows, incoming cards and hand-off marks. */
@@ -108,6 +114,29 @@ internal fun AgentSenderMark(harness: String?, identity: String?, assignedTone: 
     }
 }
 
+/**
+ * The providers used by New Agent Workspace on one Mac. The daemon's harness
+ * catalog is authoritative when connected. An empty result keeps the chooser
+ * honest while it is loading or when that Mac has no picker harnesses.
+ */
+@Composable
+internal fun rememberAgentTrioProviders(macId: String, demo: Boolean, live: LiveSession): List<String> {
+    var providers by remember(macId, demo, live) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(macId, demo, live) {
+        providers = if (demo) {
+            listOf("claude", "codex", "gemini")
+        } else if (macId.isBlank()) {
+            emptyList()
+        } else {
+            runCatching {
+                agentMenus(live.agentRequest("_acpmux/harnesses", macId = macId), null)
+                    .map { it.choice.id }
+            }.getOrElse { emptyList() }
+        }
+    }
+    return providers.orEmpty()
+}
+
 /** One logo's geometry in the AgentTrio box, expressed in dp units. */
 internal data class AgentTrioLogoPlacement(
     val family: String,
@@ -152,9 +181,10 @@ internal fun agentTrioPlacements(harnesses: List<String>, size: Float): Pair<Flo
  * three logos legible while tucking the side marks behind the primary mark.
  */
 @Composable
-internal fun AgentTrioMark(harnesses: List<String>, size: Dp = 30.dp) {
+internal fun AgentTrioMark(harnesses: List<String>, size: Dp) {
     val providers = harnesses.mapNotNull(::agentFamily).distinct().take(3)
-    val shown = if (providers.isEmpty()) listOf("claude") else providers
+    if (providers.isEmpty()) return
+    val shown = providers
     val (boxWidth, boxHeight) = agentTrioPlacements(shown, size.value)
     val density = LocalDensity.current.density
     val side = size.value * .86f
@@ -185,14 +215,32 @@ internal fun AgentTrioMark(harnesses: List<String>, size: Dp = 30.dp) {
     Box(Modifier.size(boxWidth.dp, boxHeight.dp), contentAlignment = Alignment.Center) {
         placements.forEach { placement ->
             val optical = if (placement.family == "gemini") 1.22f else 1f
-            AgentAvatarMarkView(placement.family, size = placement.diameter.dp,
+            AgentTrioGlyph(placement.family, placement.diameter.dp, optical,
                 modifier = Modifier.graphicsLayer {
                     translationX = (placement.centerX - boxWidth / 2f) * density
                     translationY = (placement.centerY - boxHeight / 2f) * density
                     rotationZ = placement.tiltDegrees
-                    scaleX = optical
-                    scaleY = optical
                 })
+        }
+    }
+}
+
+/** Bare AgentTrio logo. Unlike an avatar row, the trio has no circular plate behind each mark. */
+@Composable
+private fun AgentTrioGlyph(family: String, diameter: Dp, optical: Float, modifier: Modifier = Modifier) {
+    val spec = remember(family) { agentMarkSpec(family) }
+    val dark = androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < .5f
+    val tint = spec?.let { if (dark) it.dark else it.light }
+    Box(modifier.size(diameter * optical), contentAlignment = Alignment.Center) {
+        if (spec != null) {
+            AgentMarkGlyph(family, diameter * optical, tint ?: Color.White)
+        } else {
+            androidx.compose.material3.Text(
+                family.take(1).uppercase(),
+                color = MaterialTheme.colorScheme.onBackground,
+                fontSize = (diameter.value * optical * .72f).sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            )
         }
     }
 }

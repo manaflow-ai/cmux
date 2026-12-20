@@ -368,7 +368,6 @@ internal fun WorkspaceTabGrid(
     onMenu: (WsTab) -> Unit,
     onNew: () -> Unit,
     onBack: () -> Unit,
-    onPanes: () -> Unit,
     onCloseMany: ((List<WsTab>) -> Unit)? = null,
     previews: WorkspaceTabPreviews? = null,
     toggleList: WorkspaceListToggle? = null,
@@ -382,6 +381,8 @@ internal fun WorkspaceTabGrid(
     var query by rememberSaveable(workspace.id) { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var options by remember { mutableStateOf(false) }
+    var menuSnapshot by remember { mutableStateOf<MenuSnapshot<WorkspaceRowAction>?>(null) }
+    var menuOwner by remember { mutableStateOf<WsItem?>(null) }
     var filters by remember { mutableStateOf(false) }
     var selecting by rememberSaveable { mutableStateOf(false) }
     var selection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -400,6 +401,10 @@ internal fun WorkspaceTabGrid(
         .border(1.dp, colors.onBackground.copy(alpha = .07f), CircleShape)
     val background = if (dark) listOf(Color(0xFF1C1C1E), Color.Black)
         else listOf(Color(0xFFF2F2F7), Color(0xFFE5E5EA))
+    val runWorkspaceAction = LocalWorkspaceAction.current
+    val liveWorkspaceActions = if (runWorkspaceAction != null && !workspace.offline && !workspace.isHome) {
+        workspaceRowActions(workspace, grid = true)
+    } else emptyList()
 
     fun dismiss() {
         when {
@@ -470,11 +475,18 @@ internal fun WorkspaceTabGrid(
                 }
                 IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "Search Tabs") }
                 Box {
-                    IconButton(onClick = { options = true }, modifier = control) {
+                    IconButton(onClick = {
+                        menuSnapshot = MenuSnapshot.capture(workspace.id, liveWorkspaceActions)
+                        menuOwner = workspace
+                        options = true
+                    }, modifier = control) {
                         Icon(Icons.Default.MoreHoriz, stringResource(R.string.ios_chief_mobile_chief_menu_more), Modifier.testTag("workspace.grid.more"))
                     }
-                    DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
-                        DropdownMenuItem(text = { Text("Panes") }, onClick = { options = false; onPanes() })
+                    DropdownMenu(expanded = options, onDismissRequest = {
+                        options = false
+                        menuSnapshot = null
+                        menuOwner = null
+                    }) {
                         if (onCloseMany != null && canClose && tabs.isNotEmpty()) {
                             DropdownMenuItem(text = { Text("Select Tabs") }, onClick = {
                                 options = false
@@ -486,6 +498,23 @@ internal fun WorkspaceTabGrid(
                                 text = { Text("Close All Tabs", color = colors.error) },
                                 onClick = { options = false; onCloseMany(closable) },
                             )
+                        }
+                        if (runWorkspaceAction != null && menuSnapshot != null) {
+                            HorizontalDivider()
+                            for (action in menuSnapshot!!.items) {
+                                DropdownMenuItem(
+                                    text = { Text(action.title) },
+                                    leadingIcon = { Icon(action.icon, null) },
+                                    modifier = Modifier.testTag("workspace.grid.menu.${action.command}")
+                                        .semantics { contentDescription = action.spoken },
+                                    onClick = {
+                                        options = false
+                                        runWorkspaceAction(action.command, menuOwner ?: workspace)
+                                        menuSnapshot = null
+                                        menuOwner = null
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -637,12 +666,15 @@ internal data class TabCardChip(val title: String, val color: Long, val icon: St
 
 private val groupRGB = Regex("#[0-9a-fA-F]{6}")
 
+internal fun tabGroupColor(token: String): Long {
+    val hex = wsSwatches[token] ?: token.takeIf(groupRGB::matches) ?: wsSwatches.getValue("grey")
+    return 0xff000000L or hex.drop(1).toLong(16)
+}
+
 internal fun WsTab.cardChips(): List<TabCardChip> = buildList {
     if (pinned) return@buildList
     group?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
-        val token = groupColor.orEmpty()
-        val hex = wsSwatches[token] ?: token.takeIf(groupRGB::matches) ?: wsSwatches.getValue("grey")
-        val color = 0xff000000L or hex.drop(1).toLong(16)
+        val color = tabGroupColor(groupColor.orEmpty())
         val icon = groupIcon?.trim()?.takeIf { it.isNotBlank() }?.let {
             if (it.startsWith("image:") || it.startsWith("svg:")) "photo" else it
         }

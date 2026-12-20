@@ -13,6 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOn
@@ -41,6 +42,14 @@ internal fun rememberFeedModel(start: String, team: String): FeedModel {
         val macId by live.macId.collectAsState()
         val connections by live.status.collectAsState()
         val status = macId?.let { connections[it] }
+        LaunchedEffect(model, live) {
+            // The Mac app's requests belong to every paired Mac on this team,
+            // independently of the selected terminal or agent connection.
+            combine(live.macRequests.snapshots, live.macs) { snapshots, macs ->
+                val names = macs.filter { "feed.${it.teamId}" == team }.associate { it.id to it.name }
+                macFeedPosts(team, snapshots, names)
+            }.flowOn(Dispatchers.Default).collect { model.replaceMacRequests(it) }
+        }
         LaunchedEffect(model, macId) { model.connect(macId) }
         LaunchedEffect(model, macId) {
             val target = macId ?: return@LaunchedEffect
@@ -81,8 +90,11 @@ internal class FeedModel(
 ) {
     private val demo = live == null
     private var offline = demo && scene == "feed-offline"
-    var posts by mutableStateOf(if (demo) demoPosts(scene) else emptyList())
-        private set
+    private var history by mutableStateOf(if (demo) demoPosts(scene) else emptyList())
+    private var requests by mutableStateOf(emptyList<FeedPost>())
+    val posts by derivedStateOf { mergeMacFeedPosts(history, requests) }
+
+    fun replaceMacRequests(next: List<FeedPost>) { requests = next }
     var mac: String? = null
         private set
     var connecting by mutableStateOf(!demo || scene == "feed-loading")
@@ -149,11 +161,11 @@ internal class FeedModel(
     }
 
     fun demoArrivals() {
-        if (demo) posts = (FeedSamples.arrivals(System.currentTimeMillis()) + posts).distinctBy { it.id }
+        if (demo) history = (FeedSamples.arrivals(System.currentTimeMillis()) + history).distinctBy { it.id }
     }
 
     fun notification(event: JSONObject) {
-        val id = event.text("id") ?: return
+        val id = feedNotificationId(event) ?: return
         if (event.text("macId") != mac) return
         events[id] = event
         if (events.size > 200) events.remove(events.keys.first())
@@ -167,7 +179,7 @@ internal class FeedModel(
         attempts.clear()
         fullReplies.clear()
         archiveSession = null
-        posts = emptyList()
+        history = emptyList()
         replies.clear()
         failures.clear()
         connecting = macId != null
@@ -181,7 +193,7 @@ internal class FeedModel(
         }
         if (mac != macId) return
         archiveSession = owner
-        if (posts.isEmpty()) posts = cached.filter { macId == null || it.sourceMac == macId }
+        if (history.isEmpty()) history = cached.filter { macId == null || it.sourceMac == macId }
         refresh()
     }
 
@@ -196,7 +208,7 @@ internal class FeedModel(
         val completed = readPart { link.completeFeedReplies(target, needed) } ?: return
         if (started != generation || mac != target || link.macId.value != target) return
         fullReplies.putAll(completed)
-        posts = posts.map(::hydrate)
+        history = history.map(::hydrate)
     }
 
     private fun hydrate(post: FeedPost): FeedPost {
@@ -204,11 +216,26 @@ internal class FeedModel(
         return post.copy(row = post.row.copy(text = text))
     }
 
-    fun canOpen(post: FeedPost) = demo || live?.macId?.value == post.sourceMac && post in posts
+    fun canReveal(post: FeedPost): Boolean {
+        val owner = live ?: return false
+        val current = owner.teamId.value ?: return false
+        if (team != "feed.$current" || !owner.ownsFeedMac(current, post.sourceMac)) return false
+        val request = post.macRequest ?: return post in history && owner.macId.value == post.sourceMac
+        val snapshot = owner.macRequests.snapshots.value[post.sourceMac] ?: return false
+        return snapshot.team == current && snapshot.live && request in snapshot.requests && post in requests
+    }
+
+    fun canOpen(post: FeedPost): Boolean {
+        val request = post.macRequest ?: return demo || live?.macId?.value == post.sourceMac && post in history
+        val owner = live ?: return false
+        val snapshot = owner.macRequests.snapshots.value[post.sourceMac] ?: return false
+        return post in requests && "feed.${snapshot.team}" == team &&
+            owner.ownsFeedMac(snapshot.team, post.sourceMac) && request in snapshot.requests && request.url != null
+    }
 
     suspend fun refresh() = readLock.withLock {
         if (demo) {
-            if (connecting) posts = demoPosts("feed")
+            if (connecting) history = demoPosts("feed")
             else if (error == null) demoArrivals()
             connecting = false
             offline = false
@@ -236,9 +263,9 @@ internal class FeedModel(
             }
             val (terminal, chats) = fresh
             val macName = live.macs.value.firstOrNull { it.id == target }?.name ?: "Mac"
-            val merged = mergeFeed(posts, terminal, chats).map { hydrate(it).copy(mac = macName) }
+            val merged = mergeFeed(history, terminal, chats).map { hydrate(it).copy(mac = macName) }
             fullReplies.keys.retainAll(merged.mapTo(mutableSetOf()) { it.id })
-            posts = merged
+            history = merged
             error = when {
                 terminal == null && chats == null -> "Couldn’t refresh. Reconnect to your Mac."
                 terminal == null -> "Couldn’t refresh terminal events."
@@ -283,7 +310,7 @@ internal class FeedModel(
                 for (entry in latest) {
                     val surface = entry.optInt("surface", -1)
                     val id = wanted[surface] ?: continue
-                    if (id != "term-$target-${entry.text("id")}") continue
+                    if (id != "term-$target-${feedNotificationId(entry)}") continue
                     if (link.macId.value != target) return@withDaemon
                     if (!entry.optBoolean("acknowledged")) {
                         daemon.request("ack-tab-notifications", JSONObject().put("surface", surface))
@@ -292,7 +319,7 @@ internal class FeedModel(
                 }
             }
             if (generation == started && sent.isNotEmpty()) {
-                posts = posts.map { if (it.id in sent) it.copy(acknowledged = true) else it }
+                history = history.map { if (it.id in sent) it.copy(acknowledged = true) else it }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -303,7 +330,7 @@ internal class FeedModel(
 
     suspend fun submit(post: FeedPost, input: FeedSubmission): Boolean {
         val id = post.id
-        if (id in pending || post !in posts) return false
+        if (id in pending || post !in history) return false
         pending = pending + id
         failures.remove(id)
         val started = generation
@@ -346,7 +373,9 @@ internal class FeedModel(
                     val lasting = input.action == FeedAction.ALWAYS_ALLOW || input.action == FeedAction.ALWAYS_DENY
                     val allow = input.action == FeedAction.ALLOW || input.action == FeedAction.ALWAYS_ALLOW
                     val decline = input.action == FeedAction.DECLINE
-                    val decision = withContext(Dispatchers.Default) { feedAnswer(if (allow) "FEED_ALLOW" else "FEED_DENY") }
+                    val decision = withContext(Dispatchers.Default) {
+                        feedAnswer(if (allow) "FEED_ALLOW" else "FEED_DENY")
+                    }
                     if (decision?.opt("allow") != allow) return false
                     if (started != generation || !canOpen(post)) return false
                     if (post.terminal) live?.answerTerminalAsk(post, input)
@@ -360,7 +389,7 @@ internal class FeedModel(
                 }
             }
             if (generation != started) return false
-            posts = posts.map { if (it.id == id) it.copy(row = it.row.copy(resolved = summary)) else it }
+            history = history.map { if (it.id == id) it.copy(row = it.row.copy(resolved = summary)) else it }
             return true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -372,6 +401,28 @@ internal class FeedModel(
             pending = pending - id
         }
         return false
+    }
+
+    /** Execute an immutable notification action only after resolving its
+     * opaque event against this team's current Feed. `submit` re-checks the
+     * selected Mac, exact row, pending options and daemon state immediately
+     * before writing. */
+    suspend fun submitAction(token: String, action: FeedAction): Boolean {
+        val post = feedEventPost(token, posts) ?: return false
+        return submit(post, FeedSubmission.Decision(action))
+    }
+
+    /** Submit one signed single-choice notification answer. The index is only
+     * a hint. The current row and daemon request are re-read by `submit`, and
+     * any changed, reordered, or already-resolved question is rejected. */
+    suspend fun submitQuestionOption(token: String, index: Int): Boolean {
+        val post = feedEventPost(token, posts) ?: return false
+        val question = post.row.questions.singleOrNull() ?: return false
+        if (question.multiple || question.allowsOther) return false
+        val choice = question.choices.getOrNull(index) ?: return false
+        return submit(post, FeedSubmission.Answers(mapOf(
+            question.id to AgentAnswer(choices = setOf(choice.id)),
+        )))
     }
 }
 
@@ -400,7 +451,7 @@ private suspend fun loadFeed(
                 // Only offer a lasting grant if this exact dialog has a lasting Yes row.
                 // The send path independently checks the ledger and screen after the tap.
                 val approvals = feedLedger(ledger).mapNotNull { entry ->
-                    val id = entry.text("id") ?: return@mapNotNull null
+                    val id = feedNotificationId(entry) ?: return@mapNotNull null
                     val approval = entry.optJSONObject("approval") ?: return@mapNotNull null
                     "term-$mac-$id" to approval
                 }.toMap()

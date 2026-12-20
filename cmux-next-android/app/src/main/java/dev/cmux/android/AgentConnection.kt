@@ -12,7 +12,17 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class AgentRefusal : IOException("The Mac refused the request.")
+internal fun agentRefusalMessage(reason: String?, fallback: String? = null): String = when (reason) {
+    "source_busy" -> "Wait for the agent to finish (no turn running, nothing queued or waiting) before continuing elsewhere."
+    "checkpoint_required" -> "Save a repository checkpoint first."
+    "permission.person_required" -> "Confirm this on your Mac to continue."
+    else -> fallback?.takeIf { it.isNotBlank() } ?: "The Mac refused the request."
+}
+
+internal class AgentRefusal(
+    val reason: String? = null,
+    detail: String? = null,
+) : IOException(agentRefusalMessage(reason, detail))
 internal class AgentAdoptRefused : IOException()
 
 /** A logical caller. Only transcript and list followers allocate a notification queue. */
@@ -100,6 +110,7 @@ internal suspend fun LiveSession.agentTranscript(
     sessionId: String,
     macId: String,
     controls: AgentControls,
+    journal: AgentEventJournal? = null,
     receive: (AgentHistory, JSONObject?) -> Unit,
 ) {
     require(sessionId.isNotBlank())
@@ -114,6 +125,7 @@ internal suspend fun LiveSession.agentTranscript(
                 canMarkSeen = rpc.capabilities.isEmpty() || "read-through-v1" in rpc.capabilities)
             val detail = result.optJSONObject("session")
             if (detail != null) history.attached(detail)
+            if (journal != null) page.events.forEach(journal::record)
             page.events.forEach(controls::accept)
             controls.attached(result)
             withContext(Dispatchers.Main.immediate) { receive(history, detail) }
@@ -121,10 +133,13 @@ internal suspend fun LiveSession.agentTranscript(
                 val message = rpc.read()
                 val params = message.optJSONObject("params") ?: continue
                 when (message.optString("method")) {
-                    "_acpmux/event" -> withContext(Dispatchers.Main.immediate) {
-                        if (history.append(params)) {
-                            controls.accept(params)
-                            receive(history, null)
+                    "_acpmux/event" -> {
+                        journal?.record(params)
+                        withContext(Dispatchers.Main.immediate) {
+                            if (history.append(params)) {
+                                controls.accept(params)
+                                receive(history, null)
+                            }
                         }
                     }
                     "_acpmux/lagged" -> {
@@ -132,6 +147,7 @@ internal suspend fun LiveSession.agentTranscript(
                         refillAgentHistory(sessionId, history.cursor, elevation,
                             request = rpc::request,
                             accept = { events ->
+                                if (journal != null) events.forEach(journal::record)
                                 withContext(Dispatchers.Main.immediate) {
                                     for (event in events) if (history.append(event)) controls.accept(event)
                                     receive(history, null)

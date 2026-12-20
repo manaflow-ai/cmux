@@ -56,6 +56,7 @@ internal fun settingsCatalog(features: SettingsFeatures) = buildList<SettingsEnt
     row("general", "Haptic feedback", "vibration touch")
     if (features.longPressMenus) row("general", "Long-Press Menus", "context menu hidden items", "long-press")
     page(5, "appearance", "Appearance", "light dark system mode theme look")
+    row("appearance", "App Icon", "home screen mono automatic tinted clear launcher")
     row("appearance", "Accent color", "tint colour", "accent")
     if (features.matchMac) row("appearance", "Match Mac theme")
     page(5, "terminal", "Terminal", "shell font ghostty")

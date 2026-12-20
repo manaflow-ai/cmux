@@ -144,4 +144,105 @@ class AgentHubTest {
         second.close()
         hub.close()
     }
+
+    @Test fun initializeAdvertisesCompactAcpmuxForms() = runBlocking {
+        val port = FakeSplitPort()
+        val hub = AgentHub(AcpmuxSplitChannel(port)) { true }
+        hub.initialize()
+        val initialize = port.sent.first { it.optString("method") == "initialize" }
+        val meta = initialize.optJSONObject("params")?.optJSONObject("_meta")?.optJSONObject("acpmux")
+        assertTrue(meta?.optBoolean("chunkDeltas") == true)
+        assertTrue(meta?.optBoolean("sessionChangedDelta") == true)
+        hub.close()
+    }
+
+    @Test fun hubRebuildsCompactChunkAsAnEvent() = runBlocking {
+        val port = FakeSplitPort()
+        val hub = AgentHub(AcpmuxSplitChannel(port)) { true }
+        hub.initialize()
+        val view = hub.view()
+        port.notification("_acpmux/event", JSONObject()
+            .put("sessionId", "s1").put("seq", 2).put("at", 100).put("chunkRef", 9)
+            .put("msg", JSONObject().put("params", JSONObject().put("update", JSONObject()
+                .put("content", JSONObject().put("text", "first"))))))
+        val first = view.receive()
+        assertEquals("_acpmux/event", first.optString("method"))
+        assertEquals("first", first.optJSONObject("params")?.optJSONObject("msg")
+            ?.optJSONObject("params")?.optJSONObject("update")?.optJSONObject("content")?.optString("text"))
+        port.notification("_acpmux/chunk", JSONObject().put("ref", 9).put("seq", 3).put("dt", 25).put("text", "next"))
+        val second = view.receive()
+        assertEquals("_acpmux/event", second.optString("method"))
+        assertEquals(125, second.optJSONObject("params")?.optInt("at"))
+        assertEquals("next", second.optJSONObject("params")?.optJSONObject("msg")
+            ?.optJSONObject("params")?.optJSONObject("update")?.optJSONObject("content")?.optString("text"))
+        view.close()
+        hub.close()
+    }
+
+    @Test fun rowPatchGapRequestsResyncAndFallsBackToTargetedLag() = runBlocking {
+        val port = FakeSplitPort()
+        val hub = AgentHub(AcpmuxSplitChannel(port)) { true }
+        hub.initialize()
+        val view = hub.view().also { it.filterSession("s1") }
+        port.response = { packet ->
+            if (packet.optString("method") == "_acpmux/session_resync") JSONObject().put("sent", false)
+            else JSONObject()
+        }
+        port.notification("_acpmux/session_changed", JSONObject().put("sessionId", "s1").put("rowSeq", 1)
+            .put("session", JSONObject().put("sessionId", "s1").put("preview", "one")))
+        port.notification("_acpmux/session_patch", JSONObject().put("sessionId", "s1")
+            .put("rowSeq", 3).put("baseRowSeq", 2).put("patch", JSONObject().put("preview", "lost")))
+        val lagged = kotlinx.coroutines.withTimeout(5_000) { view.receive() }
+        assertEquals("_acpmux/lagged", lagged.optString("method"))
+        assertEquals("s1", lagged.optJSONObject("params")?.optString("sessionId"))
+        assertEquals(1, port.sent.count { it.optString("method") == "_acpmux/session_resync" })
+        view.close()
+        hub.close()
+    }
+
+    @Test fun rowPatchResyncWholeRowClearsGapWithoutLag() = runBlocking {
+        val port = FakeSplitPort()
+        val hub = AgentHub(AcpmuxSplitChannel(port)) { true }
+        hub.initialize()
+        val view = hub.view()
+        val transcript = hub.view().also { it.filterSession("s1") }
+        port.response = { packet ->
+            if (packet.optString("method") == "_acpmux/session_resync") JSONObject().put("sent", true)
+            else JSONObject()
+        }
+        port.onSend = { packet ->
+            if (packet.optString("method") == "_acpmux/session_resync") {
+                port.notification("_acpmux/session_changed", JSONObject()
+                    .put("sessionId", "s1").put("rowSeq", 3)
+                    .put("session", JSONObject().put("sessionId", "s1").put("preview", "recovered")))
+            }
+        }
+        port.notification("_acpmux/session_changed", JSONObject().put("sessionId", "s1").put("rowSeq", 1)
+            .put("session", JSONObject().put("sessionId", "s1").put("preview", "one")))
+        kotlinx.coroutines.withTimeout(5_000) { view.receive() }
+        port.notification("_acpmux/session_patch", JSONObject().put("sessionId", "s1")
+            .put("rowSeq", 3).put("baseRowSeq", 2).put("patch", JSONObject().put("preview", "lost")))
+        val recovered = kotlinx.coroutines.withTimeout(5_000) { view.receive() }
+        assertEquals("_acpmux/session_changed", recovered.optString("method"))
+        assertEquals("recovered", recovered.optJSONObject("params")?.optJSONObject("session")?.optString("preview"))
+        assertEquals(1, port.sent.count { it.optString("method") == "_acpmux/session_resync" })
+        // A transcript subscriber must see neither directory rows nor spurious lag.
+        port.notification("_acpmux/event", JSONObject().put("sessionId", "s1"))
+        val next = kotlinx.coroutines.withTimeout(5_000) { transcript.receive() }
+        assertEquals("_acpmux/event", next.optString("method"))
+        transcript.close()
+        view.close()
+        hub.close()
+    }
+
+    @Test fun harnessChangesReachFilteredViewsAsLinkWideCatalogUpdates() = runBlocking {
+        val port = FakeSplitPort()
+        val hub = AgentHub(AcpmuxSplitChannel(port)) { true }
+        hub.initialize()
+        val view = hub.view().also { it.filterSession("s1") }
+        port.notification("_acpmux/harnesses_changed", JSONObject().put("harness", "codex"))
+        assertEquals("_acpmux/harnesses_changed", view.receive().optString("method"))
+        view.close()
+        hub.close()
+    }
 }

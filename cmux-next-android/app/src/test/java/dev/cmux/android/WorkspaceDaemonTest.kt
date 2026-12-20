@@ -15,6 +15,18 @@ class WorkspaceDaemonTest {
     private val shell = """{"kind":"pty","surface":17,"git_branch":"main","cwd":"/tmp","title":"Shell"}"""
     private val dock = """{"kind":"conversation","surface":18,"conversation":{"page":"home-dock"}}"""
 
+    @Test fun macDisplayLabelWinsOverTitleChatAndGeneratedName() {
+        val chat = """{"kind":"conversation","group":"tabs","surface":22,"title":"Selected chat",
+            "conversation":{"agent_session":{"session":"agent-1"}}}"""
+        val row = workspace(chat).put("name", "workspace-17").put("title", "Custom")
+            .put("label", "Display").put("extra", JSONObject().put("pinned", true))
+        assertEquals("Display", daemonWorkspace(row)?.name)
+        assertFalse(requireNotNull(daemonWorkspace(row)).pinnedInGroup)
+        assertEquals("Custom", daemonWorkspace(row.put("label", ""))?.name)
+        assertEquals("Selected chat", daemonWorkspace(row.put("title", JSONObject.NULL))?.name)
+        assertEquals("Project", daemonWorkspace(row.put("name", "Project"))?.name)
+    }
+
     @Test fun realWorkspaceKeyCannotBeMistakenForALegacyNumber() {
         val named = requireNotNull(daemonWorkspace(workspace(shell).put("key", "w17")))
         val legacy = requireNotNull(daemonWorkspace(workspace(shell).put("id", 17).apply { remove("key") }))

@@ -10,6 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +60,19 @@ internal fun ChiefMediaPicker(pick: Boolean, onPick: (String?) -> Unit) {
     LaunchedEffect(pick) { if (pick) picker() }
 }
 
+/** Multi-select counterpart used by the Chief composer. The system picker
+ * owns the confirmation checkmark, and returns only after the user confirms.
+ * Keep this separate from the legacy single-file callback so notification and
+ * file-picker callers retain their existing contracts. */
+@Composable
+internal fun ChiefMediaPickerMultiple(pick: Boolean, limit: Int = 10, onPick: (List<String>) -> Unit) {
+    val deliver by rememberUpdatedState(onPick)
+    val picker = rememberFeedMediaPicker(limit = limit, failure = { deliver(emptyList()) }) { uris ->
+        deliver(uris.mapNotNull { it.pickedDocument() })
+    }
+    LaunchedEffect(pick) { if (pick) picker() }
+}
+
 @Composable
 internal fun ChiefFilePicker(pick: Boolean, onPick: (String?) -> Unit) {
     val deliver by rememberUpdatedState(onPick)
@@ -69,26 +84,57 @@ internal fun ChiefFilePicker(pick: Boolean, onPick: (String?) -> Unit) {
     }
 }
 
+/** Keep the editor reachable, even with a full picker selection and an open IME. */
+@Composable
+internal fun ChiefDraftStrip(files: List<String>, remove: (String) -> Unit) {
+    if (files.isEmpty()) return
+    val previews = rememberChiefArtifacts(files)
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("chief.media.strip")
+            .horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (uri in files) key(uri) { ChiefMediaTile(previews[uri]) { remove(uri) } }
+    }
+}
+
 @Composable
 internal fun ChiefMediaPreview(uri: String, onClear: (() -> Unit)?) {
+    key(uri) { ChiefMediaTile(rememberChiefArtifacts(listOf(uri))[uri], onClear) }
+}
+
+/** Resolve a picker confirmation in order, independent of the lifetime of the
+ * individual tiles. Removing one item keeps the previews of its siblings. */
+@Composable
+private fun rememberChiefArtifacts(files: List<String>): Map<String, Result<FeedArtifact>> {
     val resolver = LocalContext.current.contentResolver
-    key(uri) {
-        val result by produceState<Result<FeedArtifact>?>(null) {
-            value = withContext(Dispatchers.IO) { runCatching { resolver.feedArtifact(Uri.parse(uri)) } }
-        }
-        val file = result?.getOrNull()
-        var showing by remember { mutableStateOf(false) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (file != null) {
-                ChiefAttachmentCard(file, file.uri, compact = onClear != null,
-                    showing = showing, close = { showing = false }) { showing = true }
-            } else if (result == null) {
-                CmuxSpinner(Modifier.size(20.dp), strokeWidth = 2.dp)
-            } else {
-                Text("Attachment unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val previews by produceState<Map<String, Result<FeedArtifact>>>(emptyMap(), files, resolver) {
+        val previous = value
+        value = withContext(Dispatchers.IO) {
+            files.associateWith { uri ->
+                ensureActive()
+                previous[uri] ?: runCatching { resolver.feedArtifact(Uri.parse(uri)) }
             }
-            if (onClear != null) IconButton(onClear) { Icon(Icons.Outlined.Close, "Remove attachment") }
         }
+    }
+    return previews
+}
+
+@Composable
+private fun ChiefMediaTile(result: Result<FeedArtifact>?, onClear: (() -> Unit)?) {
+    val file = result?.getOrNull()
+    var showing by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (file != null) {
+            ChiefAttachmentCard(file, file.uri, compact = onClear != null,
+                showing = showing, close = { showing = false }) { showing = true }
+        } else if (result == null) {
+            CmuxSpinner(Modifier.size(20.dp), strokeWidth = 2.dp)
+        } else {
+            Text("Attachment unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (onClear != null) IconButton(onClear) { Icon(Icons.Outlined.Close, "Remove attachment") }
     }
 }
 
@@ -180,7 +226,9 @@ internal fun ChiefAttachmentCard(
         // Remove the original image for the whole flight, retaining its place in the transcript.
         if (!visible) {
             if (thumb != null) {
-                Image(thumb.asImageBitmap(), file.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Image(thumb.asImageBitmap(), file.name,
+                    if (compact) Modifier.fillMaxSize().testTag("chief.media.thumbnail") else Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop)
             } else if (loading || (poster != null && result == null)) {
                 ChiefLoadingTile()
             } else {
@@ -303,6 +351,41 @@ internal fun ChiefDraftMediaDemo(attach: (String) -> Unit) {
             }
         } catch (_: java.io.IOException) {
             // Leave the regular photo picker available when the cache is full.
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { folder.deleteRecursively() }
+        }
+    }
+}
+
+/** Deterministic two-item fixture for the real composer multi-selection path.
+ * It uses FileProvider content URIs exactly like a system picker result, while
+ * keeping instrumentation independent of the user's media library. */
+@Composable
+internal fun ChiefDraftMediaMultiDemo(attach: (List<String>) -> Unit) {
+    if (!LocalDemo.current) return
+    val context = LocalContext.current.applicationContext
+    val dark = MaterialTheme.colorScheme.background.luminance() < .5f
+    val callback by rememberUpdatedState(attach)
+    LaunchedEffect(Unit) {
+        val folder = File(context.cacheDir, "previews/${UUID.randomUUID()}")
+        try {
+            val uris = withContext(Dispatchers.IO) {
+                if (!folder.mkdirs()) return@withContext emptyList<String>()
+                listOf("terminal.jpg", "terminal-copy.jpg").mapIndexedNotNull { index, name ->
+                    val file = File(folder, name)
+                    val image = if (dark xor (index == 1)) R.drawable.onboarding_terminal_dark else R.drawable.onboarding_terminal_light
+                    context.resources.openRawResource(image).use { input ->
+                        file.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    runCatching { FileProvider.getUriForFile(context, context.packageName + ".files", file).toString() }.getOrNull()
+                }
+            }
+            if (uris.isNotEmpty()) {
+                callback(uris)
+                awaitCancellation()
+            }
+        } catch (_: java.io.IOException) {
+            // Keep the regular photo picker available when the cache is full.
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { folder.deleteRecursively() }
         }

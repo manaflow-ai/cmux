@@ -65,6 +65,13 @@ internal fun chiefReplyHeading(
 
 @Composable
 internal fun BoxScope.ChiefReplyThread(ui: ChiefThreadState, target: ChiefReplyTarget, embedded: Boolean) {
+    // The Teams drawer reserves the leading 20 dp above the whole app. While
+    // replying, the transcript owns that margin for outside taps and swipes.
+    val enableDrawer = LocalDrawerEnabled.current
+    DisposableEffect(enableDrawer) {
+        enableDrawer(false)
+        onDispose { enableDrawer(true) }
+    }
     val rows = ui.session.rows
     val thread = remember(rows, target) { rows.filter(target::contains) }
     val latest = thread.lastOrNull { it.mine && !it.retracted && it.seq != null }

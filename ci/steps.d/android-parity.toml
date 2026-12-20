@@ -11,6 +11,7 @@ inputs = [
   ".github/workflows/pr-router.yml",
   ".github/workflows/pr-pipeline.yml",
   "ci/android_route.py",
+  "ci/android_emulator.py",
   "ci/verify_android_debug.py",
   "cmux-tui/Cargo.lock",
   "tests/test_ci_android_parity.py",
@@ -22,6 +23,8 @@ inputs = [
   "cmux-next-android/scripts/**",
   "cmux-next-android/app/*.gradle.kts",
   "cmux-next-android/app/src/main/**",
+  "cmux-next-android/app/src/debug/**",
+  "cmux-next-android/app/src/release/**",
   "cmux-next-android/gradle/wrapper/**",
   "cmux-next-android/app/src/test/**",
   "cmux-next-android/app/src/androidTest/**",
@@ -45,9 +48,6 @@ run = '''
 set -euo pipefail
 scripts/ci/new_red_only.sh "Android parity CI" -- python3 -B tests/test_ci_android_parity.py
 python3 -IB cmux-next-android/scripts/resources/test_import_ios_strings.py
-python3 -IB cmux-next-android/scripts/test_capture_scenes.py
-python3 -IB cmux-next-android/scripts/test_verify_local_link.py
-python3 -IB cmux-next-android/scripts/test_validate_parity_matrix.py
-python3 -IB cmux-next-android/scripts/test_android_parity_report.py
+python3 -IB -m unittest discover -s cmux-next-android/scripts -p 'test_*.py'
 python3 -IB cmux-next-android/scripts/validate-parity-matrix.py
 '''

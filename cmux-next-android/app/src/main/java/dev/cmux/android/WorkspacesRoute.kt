@@ -105,7 +105,12 @@ private fun WorkspaceHome(
     }
     var processing by remember { mutableStateOf(false) }
     var alert by remember { mutableStateOf<String?>(null) }
-    var retryCreation by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var creationNotice by remember(scene) { mutableStateOf<CreationNotice?>(null) }
+    LaunchedEffect(scene) {
+        if (demo && scene == "workspaces-create-lost-link") {
+            creationNotice = CreationNotice(workspaceCreationFailure("closed", "demo").reason) { clearScene() }
+        }
+    }
     var elapsed by remember { mutableLongStateOf(0L) }
     var refreshing by remember { mutableStateOf(false) }
     var sections by remember(source) { mutableStateOf(emptyList<WsSection>()) }
@@ -175,8 +180,9 @@ private fun WorkspaceHome(
             val (docs, personalDocs) = withContext(Dispatchers.Default) {
                 val online = macs.filter { it.online }.mapTo(mutableSetOf()) { it.id }
                 if (query.isNotBlank()) online.retainAll(filteredRows.map { it.macId }.toSet())
-                sidebar.filterKeys { it in online }.mapValues { it.value.toString().toByteArray() } to
-                    personal.mapValues { it.value.toString().toByteArray() }
+                val personalDocs = personal.mapValues { it.value.toString().toByteArray() }
+                val docs = sidebar.filterKeys { it in online }.mapValues { it.value.toString().toByteArray() }
+                docs to personalDocs
             }
             val visible = plan.sections(filteredRows.filterNot { it.offline }, selectedMac?.id, folds, docs, personalDocs)
             source.history.learn(visible)
@@ -212,7 +218,9 @@ private fun WorkspaceHome(
     fun dialog(name: String, row: WsItem?) {
         dialogGroup = null
         dialogMacId = row?.macId ?: target?.id
-        subject = row
+        // A tap can land while Rust is preparing the next frame. Resolve
+        // actions against the current row, keeping the same daemon identity.
+        subject = row?.let { shown -> rows.firstOrNull { it.sameDaemonRow(shown) } ?: shown }
         page = name
     }
     fun show(row: WsItem, entry: String = "workspaces") {
@@ -222,6 +230,7 @@ private fun WorkspaceHome(
         }
         if (!demo && source.preferredMac != row.macId) live.selectMac(row.macId)
         focus.clearFocus()
+        source.reads.open(row)
         source.rememberTab(row)
         selectedId = row.id
         selectedMacId = row.macId
@@ -270,8 +279,9 @@ private fun WorkspaceHome(
         val old = current ?: return null
         val origin = old.tabs.firstOrNull { it.id == old.active } ?: return null
         if (old.offline || processing) return null
-        val address = StreamWire.remoteAddress(url) ?: return null
-        val stream = address.startsWith("view-source:") || origin.kind == "browser" || origin.kind == "stream-browser"
+        val address = StreamWire.remoteAddress(url) ?: terminalMacFileAddress(origin.kind, url) ?: return null
+        val stream = address.startsWith("view-source:") || origin.kind == "browser" || origin.kind == "stream-browser" ||
+            address.startsWith("file:") && !BrowserUrlPolicy.isHtmlFile(address)
         val kind = if (stream) "stream-browser" else "browser"
         val title = BrowserUrlPolicy.label(address.removePrefix("view-source:"))
         val tab = WsTab("new-${java.util.UUID.randomUUID()}", title, kind,
@@ -298,6 +308,33 @@ private fun WorkspaceHome(
         action: String, value: String, row: WsItem?, mac: WsMac?, group: String?,
         groupId: String?, confirmed: List<WsItem>, creationKey: String? = null,
     ) {
+        if ((action == "read" || action == "unread") && row != null && mac != null) {
+            // A menu read waits for the Mac to come back. Other workspaces
+            // and a subsequent Mark as Unread must stay usable meanwhile.
+            scope.launch {
+                try {
+                    val unread = action == "unread"
+                    source.reads.mark(row, unread) {
+                        if (demo) source.applyDemoAction(action, value, row, mac, group)
+                        else {
+                            owner.perform(action, row)
+                            // Bridge the delay between a successful explicit
+                            // Unread and the next list event. Keep newer rows.
+                            if (unread) source.rows = source.rows.map {
+                                if (it.sameDaemonRow(row)) it.copy(unread = true) else it
+                            }
+                            live.relistWorkspaces(mac.id)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    alert = if (action == "read") "Couldn't mark this workspace as read."
+                        else "Couldn't mark this workspace as unread."
+                }
+            }
+            return
+        }
         operate {
             if (mac == null) {
                 alert = "Connect a Mac to open a workspace."
@@ -316,10 +353,9 @@ private fun WorkspaceHome(
             val id = try {
                 owner.perform(action, row, value, mac.id, group, groupId, creationKey, confirmed) { closed += it }
             } catch (error: WorkspaceCreationFailure) {
-                retryCreation = error.retryKey?.let { key ->
+                creationNotice = CreationNotice(error.reason, error.retryKey?.let { key ->
                     { perform(action, value, row, mac, group, groupId, confirmed, key) }
-                }
-                alert = error.message
+                })
                 return@operate
             } finally {
                 // A bulk close may have succeeded for only some rows. Forget their tabs
@@ -338,6 +374,15 @@ private fun WorkspaceHome(
                 if (created != null) show(created)
                 else alert = "The workspace hasn't appeared yet. Refresh the list."
             }
+        }
+    }
+
+    fun rowAction(action: String, row: WsItem) {
+        val mac = macs.singleOrNull { it.id == row.macId }
+        when {
+            row.offline || mac?.online != true -> dialog("offline", row)
+            action == "group" -> dialog("group", row)
+            else -> perform(action, "", row, mac, null, null, rows.filter { it.macId == mac.id })
         }
     }
 
@@ -436,7 +481,10 @@ private fun WorkspaceHome(
                             val section = sections.firstOrNull { it.id == id }
                             if (section != null) setFolds(folds.withWorkspaceFold(id, !section.isFolded(folds)))
                         },
-                        onOpen = { show(source.opening(it)) }, onDialog = ::dialog, onPair = { open("pair") },
+                        onOpen = { show(source.opening(it)) }, onDialog = { action, row ->
+                            if (row != null && (action == "read" || action == "unread")) rowAction(action, row)
+                            else dialog(action, row)
+                        }, onPair = { open("pair") },
                         onGroup = { section ->
                             dialog("group:${section.group}", section.rows.firstOrNull())
                             dialogGroup = section
@@ -445,6 +493,7 @@ private fun WorkspaceHome(
                         createTarget = target, knownEmpty = knownEmpty, onAccount = { open("settings-account") },
                         onPull = ::pull, pullReading = refreshing, disconnected = disconnected,
                         focusSearch = focusSearch, onSearchFocused = { focusSearch = false },
+                        showsUnread = source.reads::showsUnread,
                     )
                 }
             }
@@ -470,6 +519,7 @@ private fun WorkspaceHome(
                         CompositionLocalProvider(
                             LocalAgentWorkspace provides selected.id,
                             LocalWorkspaceMac provides selected.macId,
+                            LocalWorkspaceAction provides ::rowAction,
                             LocalOpenStreamTab provides { url, background -> openBrowser(url, background) },
                         ) {
                             WorkspaceTabs(selected, initialTab, ::back, onChange = { next ->
@@ -510,6 +560,11 @@ private fun WorkspaceHome(
             }
         }
         SnackbarHost(noticeHost, Modifier.align(Alignment.TopCenter))
+        creationNotice?.let { notice ->
+            CreationNoticeCard(notice, Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
+                creationNotice = null
+            }
+        }
         if (processing) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
     }
 
@@ -518,12 +573,15 @@ private fun WorkspaceHome(
         val mac = macs.find { it.id == dialogMacId }
         val group = name.removePrefix("group:").takeIf { name.startsWith("group:") }
         // Keep destructive actions limited to the rows shown when the menu opened.
-        val forMac = remember(name, row?.id, mac?.id) { rows.filter { it.macId == mac?.id } }
+        val forMac = remember(name, row?.id, mac?.id) { rows.filter { it.macId == mac?.id }.workspaceMenuOrder() }
         val groupSections = sections.filter { it.group != null && (it.macId == mac?.id || it.macId == null && demo) }
-        val groups = (source.groups + forMac.mapNotNull { it.group } + groupSections.mapNotNull { it.group }).distinct()
+        val groups = workspaceGroupChoices(forMac, groupSections, source.groups.takeIf { demo })
         val subjectGroup = dialogGroup
         WorkspaceDialogs(
-            name, row, mac, forMac, groups, dismiss = { page = null },
+            name, row, mac, forMac, groups, moveToGroup = { choice ->
+                page = null
+                perform("group-move", choice.name, row, mac, null, choice.id, forMac)
+            }, dismiss = { page = null },
             act = { action, value ->
                 page = null
                 when (action) {
@@ -569,15 +627,11 @@ private fun WorkspaceHome(
         )
     }
     alert?.let { message ->
-        val retry = retryCreation
-        val dismiss = { alert = null; retryCreation = null }
+        val dismiss = { alert = null }
         AlertDialog(
             onDismissRequest = dismiss,
             title = { Text("Workspaces") }, text = { Text(message) },
-            confirmButton = {
-                TextButton(onClick = { dismiss(); retry?.invoke() }) { Text(if (retry == null) "OK" else "Retry") }
-            },
-            dismissButton = { if (retry != null) TextButton(onClick = dismiss) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
+            confirmButton = { TextButton(onClick = dismiss) { Text("OK") } },
         )
     }
 }

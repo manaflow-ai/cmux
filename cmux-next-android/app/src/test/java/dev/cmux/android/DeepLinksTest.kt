@@ -59,4 +59,22 @@ class DeepLinksTest {
             JSONObject("""{"agent":{"harness":"codex","session":"s1"}}""")
         })
     }
+
+    @Test fun feedEventLinksOpenFeedWithoutAguessedSession() {
+        val event = "q-terminal-01"
+        assertEquals("feed-$event", mobileLink("cmux://feed/$event") { _, _ ->
+            error("Feed event links must not query the deep-link catalog")
+        })
+        assertEquals("feed-$event", mobileLink("cmux://feed/feed-$event") { _, _ ->
+            error("Feed event links must not query the deep-link catalog")
+        })
+        assertNull(mobileLink("cmux://feed/../secret") { _, _ -> error("unexpected catalog access") })
+        assertNull(mobileLink("cmux://feed/%2Fsecret") { _, _ -> error("unexpected catalog access") })
+        assertNull(mobileLink("cmux://feed/feed-action-allow-$event") { _, _ ->
+            error("decision links must remain private PendingIntent capabilities")
+        })
+        assertNull(mobileLink("cmux://feed/feed-answer-0-$event") { _, _ ->
+            error("answer links must remain private PendingIntent capabilities")
+        })
+    }
 }

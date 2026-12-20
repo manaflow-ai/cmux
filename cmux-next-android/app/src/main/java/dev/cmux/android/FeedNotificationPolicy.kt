@@ -24,6 +24,9 @@ internal enum class NoticeKind(val title: String, val level: NoticeLevel, val ca
 }
 
 internal fun FeedPost.noticeKind(): NoticeKind? = when {
+    // The host issues its own single signed feed-<id> push. A replayed
+    // snapshot must never become a second alert or an empty session route.
+    macRequest != null -> null
     acknowledged || row.resolved != null -> null
     needsInput -> NoticeKind.INPUT
     row.kind == AgentRowKind.PERMISSION -> NoticeKind.PERMISSION
@@ -46,6 +49,13 @@ internal fun noticeAction(kind: NoticeKind, categories: Map<String, Set<String>>
     }
 }
 
+/** A notification action never carries an approval or reply. It only opens the
+ * authenticated Feed reducer, which re-reads the pending request from the Mac
+ * before allowing any decision. */
+internal fun noticeActionDestination(notice: VerifiedNotice): Pair<String, String>? =
+    if (notice.kind.category != null && !notice.terminalAgent && notice.target?.first != "feed" &&
+        notice.event.matches(Regex("[A-Za-z0-9._:-]{1,512}"))) "feed" to notice.event else null
+
 internal fun noticeCategories(
     call: (String, String) -> String = RustMobileApi::feedPush,
 ): Map<String, Set<String>> {
@@ -65,6 +75,28 @@ internal fun noticeTag(mac: String, id: String): String =
     "cmux.events." + PairProof.hex(MessageDigest.getInstance("SHA-256").digest(
         (mac.length.toString() + ":" + mac + id).toByteArray()
     ))
+
+/** Two Macs may hold the same request id. Carry only the Mac-bound
+ * notification tag in a request link, never the poster's URL or text. */
+internal fun macFeedToken(mac: String, event: String): String =
+    "feed-request-" + noticeTag(mac, event).substringAfterLast('.')
+
+/** A delivered feed-<id> push retires only after its particular Mac has
+ * supplied a whole open set on the current link, or the row was marked done. */
+internal fun closedMacFeedBanners(
+    team: String, snapshots: Map<String, MacFeedSnapshot>, done: Set<String>,
+    delivered: List<Pair<String, String>>,
+): List<String> {
+    if (delivered.isEmpty()) return emptyList()
+    val byOwner = snapshots.filterValues { it.team == team && it.live }.map { (mac, snapshot) ->
+        noticeTag(mac, "feed-") to snapshot.requests.filterNot { it.itemId(mac) in done }
+            .mapTo(mutableSetOf()) { noticeTag(mac, it.eventId) }
+    }.toMap()
+    return delivered.mapNotNull { (owner, tag) ->
+        val open = byOwner[owner] ?: return@mapNotNull null
+        tag.takeUnless { it in open }
+    }
+}
 
 /** Never interpolate a program-controlled title into an approval banner, or show output
  * on the lock screen. Drop control characters and directional overrides from visible previews. */

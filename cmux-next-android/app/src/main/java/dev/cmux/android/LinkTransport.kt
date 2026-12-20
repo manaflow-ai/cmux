@@ -170,6 +170,7 @@ internal class MacLink(
     val isClosed: Boolean get() = synchronized(closed) { closed.get() || handle.isClosed() }
     val hasChatLane: Boolean get() = synchronized(closed) { !closed.get() && handle.hasChatLane() }
     val path: String get() = synchronized(closed) { if (closed.get()) "NO_PATH" else handle.path().name }
+    val peerScope: String get() = synchronized(closed) { if (closed.get()) "" else handle.peerScope() }
 
     fun report(): LinkReport? = synchronized(closed) { if (isClosed) null else handle.report() }
 

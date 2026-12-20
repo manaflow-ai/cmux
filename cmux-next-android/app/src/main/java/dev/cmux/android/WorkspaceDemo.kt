@@ -130,7 +130,6 @@ internal fun WorkspaceSource.applyDemoAction(
         rows = rows.filterNot { it in removals }
         forgetWorkspaces(close)
     }
-    val index = if (local != null) members.indexOf(local) else -1
     when (action) {
         "create", "directory", "agent-directory", "agent-harness" -> {
             val directory = if (action.endsWith("directory")) value else ""
@@ -154,7 +153,11 @@ internal fun WorkspaceSource.applyDemoAction(
                 "bottom" -> rows.indexOf(members.last()) + 1
                 else -> error("Unknown placement")
             }
-            return add(WorkspaceDemo.create(mac, "terminal").copy(group = anchor.group), position)
+            val beside = value == "above" || value == "below"
+            return add(WorkspaceDemo.create(mac, "terminal").copy(
+                group = anchor.group.takeIf { beside }, groupId = anchor.groupId.takeIf { beside },
+                pinned = beside && anchor.pinned,
+            ), position)
         }
         "duplicate", "duplicate-terminals" -> return add(
             WorkspaceDemo.duplicate(requireNotNull(local), action == "duplicate-terminals"),
@@ -163,29 +166,46 @@ internal fun WorkspaceSource.applyDemoAction(
         "close" -> remove(listOf(requireNotNull(local)))
         "rename" -> update { it.copy(name = value) }
         "clear-name" -> update { it.copy(name = it.folder.substringAfterLast('/').ifBlank { "Workspace" }) }
-        "pin" -> update { it.copy(pinned = !it.pinned) }
-        "archive" -> update { it.copy(archived = !it.archived) }
-        "unread" -> update { it.copy(unread = !it.unread) }
+        "pin", "unpin" -> update {
+            val pin = action == "pin"
+            it.copy(pinned = pin && it.group == null, pinnedInGroup = pin && it.group != null,
+                archived = it.archived && !pin)
+        }
+        "archive" -> update { it.copy(archived = !it.archived, pinnedInGroup = false) }
+        "unread", "read" -> update { it.copy(unread = action == "unread") }
         "color" -> update { it.copy(color = demoSwatch(value)) }
         "icon" -> update { it.copy(icon = value) }
         "clear-colors" -> rows = rows.map { if (it.macId == mac.id) it.copy(color = null) else it }
         "move" -> {
-            val to = workspaceMoveIndex(members, index, value)
-            if (index in members.indices && to in members.indices) {
-                arrange(members.toMutableList().apply { add(to, removeAt(index)) })
-            }
+            val target = requireNotNull(local)
+            val container = workspaceContainer(members, target)
+            val order = if (value == "up" || value == "down") container.stepRows() else container
+            val from = order.indexOf(target)
+            val to = workspaceMoveIndex(order, from, value)
+            if (from == to) return null
+            val next = order.toMutableList().apply { add(to, removeAt(from)) }.iterator()
+            val keys = order.mapTo(mutableSetOf()) { it.id }
+            arrange(members.map { if (it.id in keys) next.next() else it })
         }
-        "sort" -> arrange(sortWorkspaceRows(members, value))
+        "sort" -> {
+            val containers = members.filterNot { it.isHome || it.pinned }.groupBy { it.containerKey() }
+                .mapValues { (_, siblings) -> sortWorkspaceRows(siblings, value).iterator() }
+            arrange(members.map { if (it.isHome || it.pinned) it else containers.getValue(it.containerKey()).next() })
+        }
         "merge" -> {
             val from = requireNotNull(local)
             val into = members.first { it.id == value && it != from }
             remove(listOf(from))
             rows = rows.map { if (it == into) it.copy(tabs = it.tabs + from.tabs) else it }
         }
-        "bulk" -> remove(workspaceBulkTargets(members, index, value))
+        "bulk" -> {
+            val confirmed = members.workspaceMenuOrder()
+            remove(workspaceBulkTargets(confirmed, confirmed.indexOf(requireNotNull(local)), value))
+        }
         "group-create", "group-move" -> {
             if (value.isNotEmpty() && value !in groups) groups += value
-            update { it.copy(group = value.takeIf { it.isNotBlank() }) }
+            update { it.copy(group = value.takeIf { it.isNotBlank() }, groupId = null,
+                pinnedInGroup = false, pinned = false) }
         }
         "group-rename" -> {
             groups = groups.map { if (it == group) value else it }
@@ -195,7 +215,8 @@ internal fun WorkspaceSource.applyDemoAction(
         "group-delete", "group-ungroup" -> {
             require(group != null)
             groups -= group
-            rows = rows.map { if (it.macId == mac.id && it.group == group) it.copy(group = null) else it }
+            rows = rows.map { if (it.macId == mac.id && it.group == group)
+                it.copy(group = null, groupId = null, pinnedInGroup = false) else it }
         }
         "group-close" -> remove(members.filter { it.group == group })
         "group-close-others" -> remove(members.filter { it.group != null && it.group != group })

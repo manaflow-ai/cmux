@@ -84,6 +84,7 @@ internal fun WorkspaceComposePanel(
 ) {
     val source = workspaceSource()
     val prefs = LocalPrefs.current
+    val trioProviders = rememberAgentTrioProviders(mac.id, LocalDemo.current, LocalLive.current)
     val history = source.history.state.folders
     val used = history[mac.id].orEmpty()
     val recents = remember(members, used) { workspaceRecentFolders(members, used) }
@@ -206,7 +207,10 @@ internal fun WorkspaceComposePanel(
                         "A shell on ${mac.name}") { choose("create", "terminal") }
                     ComposeChoice("workspaces.newAgentWorkspace", Icons.Outlined.Code, "New Agent Workspace",
                         "In a terminal", anchor("agents"), section == "agents",
-                        click = { toggle("agents") }, mark = { AgentTrioMark(listOf("claude", "codex", "gemini")) })
+                        click = { toggle("agents") },
+                        mark = trioProviders.takeIf { it.isNotEmpty() }?.let { providers ->
+                            { AgentTrioMark(providers, size = 16.dp) }
+                        })
                     if (section == "agents") Choices { WorkspaceLaunchers(mac, ::choose) }
                     ComposeChoice("workspaces.newBrowser", Icons.Outlined.Language, "New Browser Workspace",
                         "A web page on ${mac.name}") { choose("create", "browser") }

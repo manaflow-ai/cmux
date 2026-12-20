@@ -35,6 +35,10 @@ def generate(catalog: Path, output: Path) -> None:
     for name in ("claude", "codex"):
         source = catalog / f"cmux.agent.{name}.symbolset" / f"cmux.agent.{name}.svg"
         (output / f"agent_{name}.xml").write_text(vector(source), encoding="utf-8")
+    for name in ("stack", "stack.fill", "panes.fill", "sidebar", "sidebar.fill"):
+        base = f"cmux.workspaces.{name}"
+        source = catalog / f"{base}.symbolset" / f"{base}.svg"
+        (output / f"workspaces_{name.replace('.', '_')}.xml").write_text(vector(source), encoding="utf-8")
 
 
 if __name__ == "__main__":

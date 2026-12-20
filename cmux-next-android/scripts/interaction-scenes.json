@@ -31,28 +31,28 @@
     },
     {
       "id": "interaction-workspace-tabs-overview",
-      "scene": "agent",
+      "scene": "tabs",
       "action": "tabs-overview",
       "area": "workspaces",
       "ios_key": "tabs-grid"
     },
     {
       "id": "interaction-workspace-tabs-search",
-      "scene": "agent",
+      "scene": "tabs",
       "action": "tabs-search",
       "area": "workspaces",
       "ios_key": "tabs-grid"
     },
     {
       "id": "interaction-workspace-tabs-more-menu",
-      "scene": "agent",
+      "scene": "tabs",
       "action": "tabs-more-menu",
       "area": "workspaces",
       "ios_key": "grid-more-menu"
     },
     {
       "id": "interaction-workspace-tabs-select-mode",
-      "scene": "agent",
+      "scene": "tabs",
       "action": "tabs-select-mode",
       "area": "workspaces",
       "ios_key": "grid-select-mode"
@@ -363,7 +363,7 @@
     },
     {
       "id": "interaction-workspace-tab-menu",
-      "scene": "agent",
+      "scene": "tabs",
       "steps": [
         {
           "op": "tap_tag",
@@ -375,7 +375,7 @@
     },
     {
       "id": "interaction-workspace-tab-pin",
-      "scene": "agent",
+      "scene": "tabs",
       "steps": [
         {
           "op": "tap_tag",
@@ -391,7 +391,7 @@
     },
     {
       "id": "interaction-workspace-tab-rename-alert",
-      "scene": "agent",
+      "scene": "tabs",
       "steps": [
         {
           "op": "tap_tag",
@@ -407,7 +407,7 @@
     },
     {
       "id": "interaction-workspace-tab-command-palette",
-      "scene": "agent",
+      "scene": "tabs",
       "steps": [
         {
           "op": "tap_tag",
@@ -423,7 +423,7 @@
     },
     {
       "id": "interaction-workspace-tab-command-search",
-      "scene": "agent",
+      "scene": "tabs",
       "steps": [
         {
           "op": "tap_tag",
@@ -446,7 +446,7 @@
     },
     {
       "id": "interaction-workspace-tabs-overview-search",
-      "scene": "agent",
+      "scene": "tabs",
       "steps": [
         {
           "op": "tap_content_description",
@@ -469,7 +469,7 @@
     },
     {
       "id": "interaction-workspace-tabs-overview-more",
-      "scene": "agent",
+      "scene": "tabs",
       "steps": [
         {
           "op": "tap_content_description",
@@ -485,7 +485,7 @@
     },
     {
       "id": "interaction-workspace-tabs-close-all-confirm",
-      "scene": "agent",
+      "scene": "tabs",
       "steps": [
         {
           "op": "tap_content_description",
@@ -505,7 +505,7 @@
     },
     {
       "id": "interaction-workspace-tab-new-group-alert",
-      "scene": "agent",
+      "scene": "tabs",
       "steps": [
         {
           "op": "tap_tag",
@@ -513,7 +513,7 @@
         },
         {
           "op": "tap_text",
-          "value": "New Tab Group…"
+          "value": "New Tab Group"
         }
       ],
       "area": "tabs",
@@ -521,7 +521,7 @@
     },
     {
       "id": "interaction-workspace-tab-new-tab-menu",
-      "scene": "agent",
+      "scene": "tabs",
       "steps": [
         {
           "op": "tap_content_description",
@@ -1103,19 +1103,15 @@
     },
     {
       "id": "interaction-agent-files-menu",
-      "scene": "agent",
+      "scene": "agent-markdown",
       "steps": [
         {
           "op": "tap_tag",
-          "value": "agent.composer.collapsed"
-        },
-        {
-          "op": "tap_tag",
-          "value": "agent.composer.add"
+          "value": "agent.header.title"
         },
         {
           "op": "tap_text",
-          "value": "Files"
+          "value": "Files and Artifacts"
         }
       ],
       "area": "chat",

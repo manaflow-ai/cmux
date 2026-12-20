@@ -270,16 +270,12 @@ private fun TeamProfile() {
     val demo = LocalDemo.current
     val identity = LocalIdentity.current
     val selected = if (demo) prefs.getString("activeTeam", "demo") ?: "demo" else null
-    val scope = rememberCoroutineScope()
     var team by remember(selected) { mutableStateOf<IdentityTeam?>(null) }
     var members by remember(selected) { mutableStateOf<List<IdentityMember>?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var loadingError by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf(false) }
     var inviting by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(demo, selected, retry) {
         loadingError = null
         try {
@@ -309,7 +305,7 @@ private fun TeamProfile() {
         val style = TeamBadgeStyle.read(prefs, current.id)
         SettingsGroup(footer = "Only you see these changes.") {
             Row(
-                Modifier.fillMaxWidth().clickable(enabled = members != null && !saving) { editing = true }
+                Modifier.fillMaxWidth().clickable(enabled = members != null) { editing = true }
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -318,20 +314,7 @@ private fun TeamProfile() {
                 SettingsChevron()
             }
         }
-        if (editing) TeamBadgeEditor(current.name, style, saving, { editing = false }) { draft ->
-            saving = true
-            scope.launch {
-                try {
-                    if (!demo) identity.setTeamPrefs(current.id, draft.asPatch())
-                    draft.save(prefs, current.id)
-                    editing = false
-                } catch (e: IdentityError) {
-                    error = e.message
-                } finally {
-                    saving = false
-                }
-            }
-        }
+        if (editing) TeamBadgeDialog(current.id, current.name) { editing = false }
     }
     SettingsGroup("Members") {
         when {
@@ -343,48 +326,40 @@ private fun TeamProfile() {
     }
     team?.takeUnless { it.id.startsWith("personal-") }?.let { current ->
         SettingsGroup {
-            SettingsItem("Invite to team") { inviting = true }
+            SettingsItem(stringResource(R.string.team_invite_action)) { inviting = true }
         }
-        if (inviting) {
-            var address by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { if (!saving) inviting = false },
-                title = { Text("Invite to " + current.name) },
-                text = {
-                    OutlinedTextField(
-                        address, { address = it.take(320) }, singleLine = true,
-                        label = { Text("Email address") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    )
-                },
-                confirmButton = {
-                    TextButton(enabled = !saving && address.isNotBlank(), onClick = {
-                        saving = true
-                        scope.launch {
-                            try {
-                                if (demo) notice = "Demo only. No invitation was sent."
-                                else {
-                                    identity.inviteLink(current.id, address)
-                                    notice = "Invitation sent."
-                                }
-                                inviting = false
-                            } catch (e: IdentityError) {
-                                error = e.message
-                            } finally {
-                                saving = false
-                            }
-                        }
-                    }) { Text("Send invitation") }
-                },
-                dismissButton = { TextButton(enabled = !saving, onClick = { inviting = false }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
-            )
-        }
+        if (inviting) TeamInvitationDialog(current.id, current.name) { inviting = false }
     }
-    ErrorNotice(error) { error = null }
-    ErrorNotice(notice) { notice = null }
 }
 
 @Composable
-private fun TeamBadgePreview(name: String, style: TeamBadgeStyle, side: Int) {
+internal fun TeamBadgeDialog(id: String, name: String, close: () -> Unit) {
+    val prefs = settingsPrefs()
+    val demo = LocalDemo.current
+    val identity = LocalIdentity.current
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    TeamBadgeEditor(name, TeamBadgeStyle.read(prefs, id), saving, close) { draft ->
+        if (saving) return@TeamBadgeEditor
+        saving = true
+        scope.launch {
+            try {
+                if (!demo) identity.setTeamPrefs(id, draft.asPatch())
+                draft.save(prefs, id)
+                close()
+            } catch (e: IdentityError) {
+                error = e.message
+            } finally {
+                saving = false
+            }
+        }
+    }
+    ErrorNotice(error) { error = null }
+}
+
+@Composable
+internal fun TeamBadgePreview(name: String, style: TeamBadgeStyle, side: Int) {
     val fill = if (style.transparent && !style.glyph.isNullOrBlank()) Color.Transparent
         else Color(android.graphics.Color.parseColor(style.color))
     Box(

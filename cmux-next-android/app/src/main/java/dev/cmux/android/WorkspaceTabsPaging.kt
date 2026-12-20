@@ -11,9 +11,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -30,18 +33,21 @@ internal val LocalDesktopPickerVisible = compositionLocalOf<MutableState<Boolean
 
 // Read this at the start of the drag, before the pager consumes a move.
 // An AndroidView can receive DOWN and then CANCEL when the pager wins.
-internal val LocalWorkspacePanOwner = compositionLocalOf<MutableState<((Float, Boolean) -> Boolean)?>?> { null }
+internal class WorkspacePanOwner {
+    var area: LayoutCoordinates? = null
+    var keepsDrag: ((origin: Offset, dx: Float, leadingEdge: Boolean) -> Boolean)? = null
+}
+internal val LocalWorkspacePanOwner = compositionLocalOf<WorkspacePanOwner?> { null }
 
 /** Touch ownership, page travel and release match CmuxTabsKit ContentPaging, in dp. */
 internal object WorkspaceSwipe {
     fun keepsDrag(kind: String, fromBottom: Float, desktopPickerVisible: Boolean = false): Boolean {
         val accessory = when (kind) {
-            "terminal", "terminal-chat" -> fromBottom <= 104f
             "browser", "stream-browser" -> fromBottom <= 62f
             else -> false
         }
-        // Terminal keys and streamed simulator surfaces own their horizontal drags.
-        if (kind == "terminal" || kind == "terminal-chat") return accessory
+        // The terminal hit-tests its actual key row and editor. Its composer
+        // can grow to several lines or be hidden entirely.
         if (kind == "simulator") return true
         if (kind == "screen-sharing" && !desktopPickerVisible) return true
         return !WorkspaceContentPaging.allows(kind, accessory, inKeptRegion = false)
@@ -103,7 +109,7 @@ internal fun WorkspaceSwipeArea(
         travel, animationSpec = if (travel != 0f) snap() else spring(stiffness = 620f), label = "Tab swipe"
     )
     val picker = remember(tab.id) { mutableStateOf(false) }
-    val panOwner = remember(tab.id) { mutableStateOf<((Float, Boolean) -> Boolean)?>(null) }
+    val panOwner = remember(tab.id) { WorkspacePanOwner() }
     val gesture = Modifier.pointerInput(index, tab.id, tabs.size, rtl, enabled, rail, quick, bottom, onNew != null, picker.value) {
         val count = tabs.size + if (onNew != null) 1 else 0
         val sign = if (rtl) -1f else 1f
@@ -111,6 +117,8 @@ internal fun WorkspaceSwipeArea(
         try {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                val origin = panOwner.area?.takeIf { it.isAttached }?.localToRoot(down.position)
+                val keepsDrag = panOwner.keepsDrag
                 val fromBottom = (size.height - down.position.y) / density
                 val leading = if (rtl) size.width - down.position.x else down.position.x
                 val edge = !rail && leading <= 20.dp.toPx()
@@ -127,7 +135,7 @@ internal fun WorkspaceSwipeArea(
                     while (true) {
                         // Let a nested scroller (code, tables, terminal keys) claim a
                         // non-edge drag before the workspace pager starts moving.
-                        val pass = if (edge || rail) PointerEventPass.Initial else PointerEventPass.Main
+                        val pass = if (edge || rail || keepsDrag != null) PointerEventPass.Initial else PointerEventPass.Main
                         val changes = awaitPointerEvent(pass).changes
                         val point = changes.singleOrNull { it.id == down.id } ?: break
                         if (changes.size > 1 || point.isConsumed) break
@@ -171,7 +179,7 @@ internal fun WorkspaceSwipeArea(
                                 scrubbing = true
                             }
                             if (edge && delta.x * sign <= 0) break
-                            if (!rail && panOwner.value?.invoke(delta.x, edge) == true) break
+                            if (!rail && origin != null && keepsDrag?.invoke(origin, delta.x, edge) == true) break
                             started = true
                         }
                         point.consume()
@@ -205,7 +213,7 @@ internal fun WorkspaceSwipeArea(
             tabs.getOrNull(index + 1)?.let { add(CustomAccessibilityAction("Next tab") { select(it); true }) }
         }
     }
-    Box(modifier.clipToBounds().then(gesture).then(accessible)) {
+    Box(modifier.clipToBounds().onGloballyPositioned { panOwner.area = it }.then(gesture).then(accessible)) {
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = shift }) {
             CompositionLocalProvider(
                 LocalDesktopPickerVisible provides picker,

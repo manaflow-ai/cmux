@@ -8,11 +8,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 DRIVER = runpy.run_path(str(Path(__file__).with_name("verify-local-link.py")))
+package_for = DRIVER["package_for"]
 
 
 class LocalLinkTests(unittest.TestCase):
     def setUp(self):
         self.args = argparse.Namespace(adb="/test/adb", avd="fixture", serial="emulator-5558")
+        self.expected_app = package_for(None)
         self.commands = []
         self.output = "\n".join(
             f"INSTRUMENTATION_STATUS: linkStage={s}" for s in DRIVER["STAGES"]
@@ -31,7 +33,7 @@ class LocalLinkTests(unittest.TestCase):
             response = "fixture\nOK"
         elif command[:3] == ["shell", "pm", "path"]:
             response = "package:/fixture/app.apk"
-        elif command == ["shell", "run-as", "dev.cmux.android", "id"]:
+        elif command == ["shell", "run-as", self.expected_app, "id"]:
             response = "test"
         elif command == ["reverse", "--no-rebind", "tcp:0", "tcp:7654"]:
             response = "7728"
@@ -70,6 +72,23 @@ class LocalLinkTests(unittest.TestCase):
         DRIVER["exercise"](self.args, "test", "fixture", 7654)
         self.assertIn("7728", self.commands[-2])
         self.assertEqual(self.commands[-1], ["reverse", "--remove", "tcp:7728"])
+
+    def test_tag_uses_isolated_packages_but_keeps_activity_namespace(self):
+        self.expected_app = package_for("review-7")
+        self.args.app = self.expected_app
+        DRIVER["verify_emulator"](self.args)
+        DRIVER["exercise"](self.args, "test", "fixture", 7654)
+        instrument = self.commands[-2]
+        self.assertEqual(instrument[instrument.index("class") + 1],
+                         "dev.cmux.android.LocalMacLinkDeviceTest#packagedLinkReachesLocalHost")
+        self.assertEqual(instrument[-1], f"{self.expected_app}.test/androidx.test.runner.AndroidJUnitRunner")
+
+    def test_tag_validation_rejects_shell_metacharacters_and_reserved_names(self):
+        for tag in ("", "-review", "review-", "review--7", "review/7", "review $(id)",
+                    "default", "dev", "demo", "prod", "android-parity", "a" * 65):
+            with self.subTest(tag=tag):
+                with self.assertRaises(ValueError):
+                    package_for(tag)
 
     def test_failed_cleanup_checks_only_the_assigned_mapping(self):
         for listing, attempts in [("", 2), ("emulator tcp:7728 tcp:7654", 3), ("tcp:7728 tcp:7654", 3)]:

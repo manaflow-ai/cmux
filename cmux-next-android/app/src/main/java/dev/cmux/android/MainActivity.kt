@@ -45,6 +45,9 @@ internal val LocalIdentity = staticCompositionLocalOf<IdentityService> { error("
 // These inputs can outlive recreation, but links must never be written to saved instance state.
 internal class LaunchInputs : ViewModel() {
     var link by mutableStateOf<Uri?>(null)
+    // One-shot notification decision capability consumed by MainActivity.
+    // This is intentionally not saveable across recreation or sign-in.
+    var feedAction by mutableStateOf<FeedActionLaunch?>(null)
     var authSequence by mutableIntStateOf(0)
 }
 
@@ -137,13 +140,29 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun capabilityScope(): String? = runCatching {
+        val session = identity.vault.get("session") ?: return@runCatching null
+        val owner = session.text("id") ?: return@runCatching null
+        val sessionId = session.text("sessionId") ?: return@runCatching null
+        val team = preferences.getString("activeTeam", null) ?: return@runCatching null
+        "$owner|$sessionId|$team"
+    }.getOrNull()
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         receive(intent)
     }
 
     private fun receive(input: Intent) {
-        if (input.action == Intent.ACTION_VIEW) {
+        if (input.action == FEED_ACTION_FORWARD) {
+            // The second nonce is accepted only for the account and active
+            // team that issued the signed notification. A stale tap after
+            // logout or team switching is consumed and discarded.
+            inputs.feedAction = FeedActionCapability.consume(
+                input.getStringExtra(FEED_ACTION_CAPABILITY), capabilityScope(),
+            )
+            setIntent(Intent(Intent.ACTION_MAIN))
+        } else if (input.action == Intent.ACTION_VIEW) {
             val link = input.data
             if (link?.scheme == "stack-auth-mobile-oauth-url") {
                 if (scene == null) {
@@ -179,6 +198,7 @@ private fun AppRoot(
     val view = LocalView.current
     val context = view.context
     val incoming = inputs.link
+    val incomingAction = inputs.feedAction
     // Neither an authenticated shell nor the review account can be restored from a Bundle.
     var demo by remember { mutableStateOf(scene != null) }
     var reviewAccount by remember { mutableStateOf(false) }
@@ -204,6 +224,7 @@ private fun AppRoot(
     val prefs = remember(demo, launchPrefs) {
         if (demo) context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE) else launchPrefs
     }
+    if (BuildConfig.DEBUG) DeveloperSwitchCommands(prefs, demo)
     val selection = remember(prefs) { mutableStateOf(look ?: prefs.getString("appearance", "system")) }
     var appearance by selection
     var accent by remember(prefs) { mutableIntStateOf(prefs.getInt("accent", 0)) }
@@ -244,9 +265,17 @@ private fun AppRoot(
     // Both OTP and OAuth reach this point after the vault verifies the account.
     // A new sign-in may use that account's settings, never a saved workspace route.
     fun enterAccount(account: LaunchAccount?, signedIn: Boolean) {
+        // Keep a capability only when this launch restored the same exact
+        // account/team scope. A different login or team drops it.
         val active = account?.takeIf { it.current }
         val session = active?.session
         val saved = active?.preferences
+        val scope = session?.let { owner ->
+            saved?.getString("activeTeam", null)?.let { team ->
+                listOf(owner.ownerId, owner.sessionId, team).joinToString("|")
+            }
+        }
+        if (inputs.feedAction?.scope != scope) inputs.feedAction = null
         reviewAccount = session?.review == true
         demo = reviewAccount
         verifiedMarker = active?.restorationMarker
@@ -259,6 +288,12 @@ private fun AppRoot(
             entry = pendingLink ?: destination
             pendingLink = null
         } else entry = destination
+    }
+
+    if (BuildConfig.DEBUG) {
+        DeveloperReviewCommands(identity, demo, entry != "loading", accountPrefs != null) {
+            enterAccount(it, signedIn = true)
+        }
     }
 
     LaunchedEffect(inputs.authSequence) {
@@ -274,7 +309,20 @@ private fun AppRoot(
             }
         }
     }
-    LaunchedEffect(incoming, entry == "loading") {
+    LaunchedEffect(incoming, incomingAction, entry == "loading") {
+        incomingAction?.let { launch ->
+            // A notification decision is accepted only in the currently
+            // authenticated shell. Drop it while onboarding so a tap from an
+            // older account cannot execute after a later sign-in.
+            if (entry == "loading") return@LaunchedEffect
+            inputs.feedAction = null
+            if (isOnboarding(entry) || accountPrefs == null) return@LaunchedEffect
+            val route = launch.answer?.let { "feed-answer-${it.index}-${launch.event}" }
+                ?: "feed-action-${launch.action.name.lowercase()}-${launch.event}"
+            linkSequence++
+            entry = route
+            return@LaunchedEffect
+        }
         val uri = incoming ?: return@LaunchedEffect
         if (entry == "loading") return@LaunchedEffect
         try {
@@ -307,11 +355,16 @@ private fun AppRoot(
         restoredEntry = null
         reviewAccount = false
         pendingLink = null
+        FeedActionCapability.invalidateAll()
+        inputs.feedAction = null
         invite = null
         entry = "welcome"
         demo = false
     }
     val expired by identity.sessionExpired.collectAsState()
+    LaunchedEffect(expired) {
+        if (expired) FeedActionCapability.invalidateAll()
+    }
     LaunchedEffect(expired, demo, entry == "loading") {
         if (expired && (!demo || reviewAccount) && entry != "loading") clearSession()
     }

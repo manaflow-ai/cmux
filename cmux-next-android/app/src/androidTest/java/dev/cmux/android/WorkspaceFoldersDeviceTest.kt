@@ -53,6 +53,9 @@ class WorkspaceFoldersDeviceTest {
     @Test fun labeledActionsOpenTheSelectedFolder() {
         for ((look, action) in listOf("light" to "folders.open", "dark" to "folders.openAgent")) {
             launch(look = look) {
+                // The first-use scene always asks, even with saved consent.
+                waitFor("folders.ask.ok")
+                node("folders.ask.ok").assertIsDisplayed().performClick()
                 waitFor("folders.row.Developer")
                 node("folders.row.Developer").performClick()
                 waitFor("folders.row.cmux")

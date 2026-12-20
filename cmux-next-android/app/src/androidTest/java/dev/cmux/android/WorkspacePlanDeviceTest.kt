@@ -15,8 +15,11 @@ class WorkspacePlanDeviceTest {
         val other = rows.first().copy(macId = "other", waiting = false)
         WorkspacePlan(demo = true).use { plan ->
             val first = plan.sections(rows + other, null, emptySet())
-            assertEquals(listOf("Needs You", "Recent"), first.map { it.title })
+            assertEquals(listOf("Needs You", "Recent", "Development", ""), first.map { it.title })
             assertEquals(listOf("cmux", "ghostty"), first.first().rows.map { it.id })
+            assertTrue(first[1].rows.isEmpty())
+            assertEquals(listOf("release"), first[2].rows.map { it.id })
+            assertEquals(listOf("web", "ios", "fleet", "design", "blog", "cmux"), first.last().rows.map { it.id })
             assertEquals(rows.size + 1, first.sumOf { it.rows.size })
             val scoped = plan.sections(rows + other, "other", emptySet())
             assertEquals(listOf(other), scoped.flatMap { it.rows })
@@ -31,10 +34,12 @@ class WorkspacePlanDeviceTest {
         val list = listOf(pinned, grouped, later)
         WorkspacePlan(demo = true).use { plan ->
             val original = plan.sections(list, null, emptySet())
+            assertEquals(listOf("Pinned", "Recent", "Build", ""), original.map { it.title })
             assertEquals(listOf(pinned), original.first { it.title == "Pinned" }.rows)
             val group = original.first { it.group == "Build" }
             assertEquals(listOf(grouped), group.rows)
             val folded = plan.sections(list, null, setOf(group.id))
+            assertEquals(original.map { it.title }, folded.map { it.title })
             assertTrue(folded.single { it.id == group.id }.folded)
             assertEquals(listOf(pinned, later), folded.flatMap { it.rows })
             assertEquals(original, plan.sections(list, null, setOf("open/${group.id}")))
@@ -44,6 +49,35 @@ class WorkspacePlanDeviceTest {
     private val one = WsItem("one", "Alpha", "mac", "Laptop", emptyList(), publicId = "ws_1", session = "S")
     private val two = one.copy(id = "two", name = "Beta", publicId = "ws_2")
     private val three = one.copy(id = "three", name = "Gamma", publicId = "ws_3")
+
+    @Test fun pinnedBandContainsOnlyRootTilesAndTheMacStartsWithItsPinnedGroup() = runBlocking {
+        val doc = """{"revision":"6","sections":[
+                {"id":"sec_pinned","kind":{"type":"pinned"}},
+                {"id":"sec_m_S","kind":{"type":"machine","session_id":"S"}}],
+            "items":[
+                {"id":"root","section":"sec_pinned","order":"X","body":{"type":"workspace","ref":{"session_id":"S","workspace_id":"ws_1"}}},
+                {"id":"itm_g_build","section":"sec_pinned","order":"Z","body":{"type":"group","name":"Build"}},
+                {"id":"member","section":"sec_pinned","parent":"itm_g_build","order":"A","extra":{"pinned":true},
+                    "body":{"type":"workspace","ref":{"session_id":"S","workspace_id":"ws_2"}}},
+                {"id":"loose","section":"sec_m_S","order":"B","body":{"type":"workspace","ref":{"session_id":"S","workspace_id":"ws_3"}}}
+            ]}"""
+        val sidebar = WorkspaceSidebar(org.json.JSONObject(doc), registry = "S")
+        val rows = listOf(three, two, one).map(sidebar::decorate)
+        val docs = mapOf("mac" to doc.encodeToByteArray())
+        WorkspacePlan().use { plan ->
+            val sections = plan.sections(rows, null, emptySet(), docs)
+            assertEquals(listOf("one"), sections.single { it.title == "Pinned" }.rows.map { it.id })
+            val group = sections.single { it.group == "Build" }
+            val member = group.rows.single()
+            assertEquals("two", member.id)
+            assertTrue(member.pinnedInGroup)
+            assertFalse(member.pinned)
+            assertEquals(listOf("one", "two", "three"), sections.flatMap { it.rows }.map { it.id })
+            val folded = plan.sections(rows, null, setOf(group.id), docs)
+            assertEquals(listOf("one", "three"), folded.flatMap { it.rows }.map { it.id })
+        }
+    }
+
     private val personal = mapOf("mac" to """
         {"workspaces":[{"session_id":"S","workspace_key":"one","index":0,"group":"ship"}],
          "groups":[{"id":"ship","name":"Old name","top_index":5,"collapsed":true}]}

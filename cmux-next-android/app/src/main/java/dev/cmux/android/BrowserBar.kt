@@ -25,6 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +36,73 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+internal enum class BrowserDirection { Back, Forward }
+
+internal data class BrowserHistoryPage(val index: Int, val title: String, val url: String)
+
+/** Read only the chosen side, starting with the ordinary tap's destination. */
+internal fun browserHistoryPages(
+    direction: BrowserDirection,
+    size: Int,
+    cursor: Int,
+    read: (Int) -> BrowserHistoryPage?,
+): List<BrowserHistoryPage> {
+    if (cursor !in 0 until size) return emptyList()
+    val indices = when (direction) {
+        BrowserDirection.Back -> cursor - 1 downTo 0
+        BrowserDirection.Forward -> cursor + 1 until size
+    }
+    return indices.mapNotNull(read)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BrowserHistoryButton(
+    direction: BrowserDirection,
+    enabled: Boolean,
+    step: () -> Unit,
+    pages: (BrowserDirection) -> List<BrowserHistoryPage>,
+    visit: (BrowserHistoryPage) -> Unit,
+) {
+    val back = direction == BrowserDirection.Back
+    val name = if (back) "Page Back" else "Page Forward"
+    var held by remember { mutableStateOf<List<BrowserHistoryPage>>(emptyList()) }
+    val select = rememberMenuAction<BrowserHistoryPage> {
+        held = emptyList()
+        visit(it)
+    }
+    Box {
+        Box(
+            Modifier.size(44.dp, 48.dp).clip(CircleShape).combinedClickable(
+                enabled = enabled, role = Role.Button, onClick = step,
+                onLongClickLabel = if (back) "Show back history" else "Show forward history",
+                onLongClick = { held = pages(direction) },
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (back) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                name,
+                tint = if (enabled) LocalContentColor.current else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+            )
+        }
+        DropdownMenu(expanded = held.isNotEmpty(), onDismissRequest = { held = emptyList() }) {
+            held.forEach { page ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(page.title.ifBlank { "Untitled" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(BrowserUrlPolicy.label(page.url), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                        }
+                    },
+                    onClick = { select(page) },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun BrowserBar(
     state: BrowserState,
@@ -42,6 +110,8 @@ internal fun BrowserBar(
     back: () -> Unit,
     forward: () -> Unit,
     reload: () -> Unit,
+    pages: (BrowserDirection) -> List<BrowserHistoryPage>,
+    visit: (BrowserHistoryPage) -> Unit,
     choose: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -58,12 +128,8 @@ internal fun BrowserBar(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(capsule, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(back, Modifier.width(44.dp), enabled = state.canBack) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Page Back")
-                }
-                IconButton(forward, Modifier.width(44.dp), enabled = state.canForward) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Page Forward")
-                }
+                BrowserHistoryButton(BrowserDirection.Back, state.canBack, back, pages, visit)
+                BrowserHistoryButton(BrowserDirection.Forward, state.canForward, forward, pages, visit)
             }
             Box(capsule.weight(1f)) {
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {

@@ -1,5 +1,7 @@
 package dev.cmux.android
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -12,7 +14,8 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,6 +27,7 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -142,7 +146,7 @@ internal fun teamDrawerOpens(progress: Float, pointsPerSecond: Float): Boolean =
 }
 
 private data class TeamRow(val id: String, val name: String, val dots: List<Boolean> = emptyList())
-private enum class TeamAction(val label: String) { CREATE("Create team"), JOIN("Join with invite link"), INVITE("Invite") }
+private enum class TeamAction(val label: String) { CREATE("Create team"), JOIN("Join with invite link") }
 
 @Composable
 private fun TeamDrawer(select: (String) -> Unit) {
@@ -159,7 +163,7 @@ private fun TeamDrawer(select: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var action by remember { mutableStateOf<TeamAction?>(null) }
     var text by remember { mutableStateOf("") }
-    var sent by remember { mutableStateOf(false) }
+    var inviting by remember { mutableStateOf<TeamRow?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     suspend fun perform(block: suspend () -> Unit) {
@@ -209,75 +213,49 @@ private fun TeamDrawer(select: (String) -> Unit) {
         LazyColumn(Modifier.weight(1f)) {
             items(teams, key = { it.id }) { team ->
                 val active = selected == team.id
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
-                        .background(if (active) palette.surfaceVariant else Color.Transparent)
-                        .selectable(active, enabled = !busy) {
-                            scope.launch {
-                                perform {
-                                    if (!demo && !active) live.selectTeam(team.id)
-                                    select(team.id)
-                                }
-                            }
-                        }.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    val selectedColor = prefs.getString("teamColor." + team.id, null)
-                    val custom = selectedColor?.takeIf { it.matches(Regex("#[a-fA-F0-9]{6}")) }
-                        ?.let { Color(android.graphics.Color.parseColor(it)) }
-                    val color = when {
-                        prefs.getBoolean("teamTransparent." + team.id, false) -> Color.Transparent
-                        custom != null -> custom
-                        team.id.startsWith("personal-") -> Color(0xff30bd71)
-                        team.id == "fleet" -> Color(0xfffb3e61)
-                        else -> Color(0xffbc5cec)
-                    }
-                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(color),
-                        contentAlignment = Alignment.Center) {
-                        Text(prefs.getString("teamEmoji." + team.id, null) ?: team.name.take(1).uppercase(), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                    Column {
-                        Text(team.name, color = palette.onBackground, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            val dots = if (demo) team.dots else macs.filter { it.teamId == team.id }
-                                .map { it.online }.sortedDescending().take(5)
-                            dots.forEach {
-                                Box(Modifier.size(7.dp).background(if (it) Color(0xff34c759) else palette.onSurfaceVariant, CircleShape))
-                            }
+                val dots = if (demo) team.dots else macs.filter { it.teamId == team.id }
+                    .map { it.online }.sortedDescending().take(5)
+                TeamDrawerRow(team, dots, active, enabled = !busy, invite = { inviting = team }) {
+                    scope.launch {
+                        perform {
+                            if (!demo && !active) live.selectTeam(team.id)
+                            select(team.id)
                         }
                     }
                 }
             }
         }
-        if (sent) Text("Invitation sent", color = palette.onBackground)
         error?.let {
             Text(it, color = palette.error)
             TextButton(onClick = { reload++ }) { Text(stringResource(R.string.ios_design_recovery_retry)) }
         }
-        val current = selected
-        if (current != null && !current.startsWith("personal-")) {
-            FilledTonalButton(onClick = { text = ""; action = TeamAction.INVITE }, enabled = !busy, modifier = Modifier.align(Alignment.End)) {
+        val current = teams.firstOrNull { it.id == selected && !it.id.startsWith("personal-") }
+        if (current != null) {
+            val label = stringResource(R.string.team_invite_to, current.name)
+            FilledTonalButton(
+                onClick = { inviting = current }, enabled = !busy,
+                modifier = Modifier.align(Alignment.End).testTag("sidebar.invite").semantics { contentDescription = label },
+            ) {
                 Icon(Icons.Default.PersonAdd, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Invite")
+                if (LocalDensity.current.fontScale < 1.6f) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.team_invite))
+                }
             }
         }
     }
+    inviting?.let { team -> TeamInvitationDialog(team.id, team.name) { inviting = null } }
     action?.let { item ->
         AlertDialog(
             onDismissRequest = { if (!busy) action = null },
             title = { Text(item.label) },
             text = {
                 Column {
-                    if (demo && item == TeamAction.INVITE) {
-                        Text("Invitations need a signed-in team.")
-                    } else if (demo && item == TeamAction.JOIN) {
+                    if (demo && item == TeamAction.JOIN) {
                         Text("Sign in to accept a team invitation.")
                     } else {
                         OutlinedTextField(text, { text = it }, singleLine = true, label = {
-                            Text(when (item) { TeamAction.JOIN -> "Invite link"; TeamAction.INVITE -> "Email"; else -> "Name" })
+                            Text(if (item == TeamAction.JOIN) "Invite link" else "Name")
                         })
                     }
                     error?.let { Text(it, color = palette.error) }
@@ -299,22 +277,78 @@ private fun TeamDrawer(select: (String) -> Unit) {
                                             } else identity.createTeam(name)
                                         }
                                         TeamAction.JOIN -> identity.joinTeam(text.trim())
-                                        TeamAction.INVITE -> {
-                                            identity.inviteLink(selected ?: return@perform, text.trim())
-                                            sent = true
-                                        }
                                     }
-                                    if (!demo && item != TeamAction.INVITE) live.refresh()
+                                    if (!demo) live.refresh()
                                     action = null
                                     text = ""
                                     reload++
                                 }
                             }
                         },
-                    ) { Text(if (item == TeamAction.INVITE) "Send invite" else item.label) }
+                    ) { Text(item.label) }
                 }
             },
             dismissButton = { TextButton(onClick = { action = null }, enabled = !busy) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
         )
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TeamDrawerRow(
+    team: TeamRow, dots: List<Boolean>, active: Boolean, enabled: Boolean,
+    invite: () -> Unit, select: () -> Unit,
+) {
+    val context = LocalContext.current
+    val palette = MaterialTheme.colorScheme
+    var menu by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    val style = TeamBadgeStyle.read(LocalPrefs.current, team.id)
+    Box {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+                .background(if (active) palette.surfaceVariant else Color.Transparent)
+                .semantics { selected = active }
+                .combinedClickable(enabled = enabled, onClick = select, onLongClick = { menu = true })
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            TeamBadgePreview(team.name, style, 40)
+            Column {
+                Text(team.name, color = palette.onBackground, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    dots.forEach {
+                        Box(Modifier.size(7.dp).background(if (it) Color(0xff34c759) else palette.onSurfaceVariant, CircleShape))
+                    }
+                }
+            }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.team_appearance_action)) },
+                leadingIcon = { Icon(Icons.Default.Palette, null) },
+                onClick = { menu = false; editing = true },
+            )
+            if (!team.id.startsWith("personal-")) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.team_invite_action)) },
+                    leadingIcon = { Icon(Icons.Default.PersonAdd, null) },
+                    modifier = Modifier.testTag("sidebar.team.invite"),
+                    onClick = { menu = false; invite() },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.team_copy_name)) },
+                leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                onClick = {
+                    menu = false
+                    context.getSystemService(ClipboardManager::class.java)
+                        ?.setPrimaryClip(ClipData.newPlainText("cmux", team.name))
+                },
+            )
+        }
+    }
+    if (editing) TeamBadgeDialog(team.id, team.name) { editing = false }
 }

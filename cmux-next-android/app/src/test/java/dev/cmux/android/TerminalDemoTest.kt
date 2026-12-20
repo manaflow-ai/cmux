@@ -87,6 +87,19 @@ class TerminalDemoTest {
         assertTrue(demo.write("pwd\r").contains("\r\n/Users/demo/cmux-next\r\n"))
     }
 
+    @Test fun demoControlLKeepsTheDraftCursorAndDoesNotQuitAFullScreenApp() {
+        val demo = TerminalDemo()
+        demo.intro("terminal-links")
+        demo.write("echo ab\u001b[D")
+        val frame = demo.write("\u000c")
+        assertTrue(frame.startsWith("\u001b[H\u001b[2J"))
+        assertTrue(frame.endsWith("echo ab\u001b[1D"))
+        assertTrue(demo.write("x\r").contains("\r\naxb\r\n"))
+        demo.write("htop\r")
+        assertTrue(demo.write("\u000c").isEmpty())
+        assertTrue(demo.write("q").contains("\u001b[?1049l"))
+    }
+
     @Test fun filesAndVariablesComeOnlyFromTheFixture() {
         val demo = TerminalDemo()
         assertTrue(demo.write("cd docs\rcat architecture.md\r").contains("# Architecture"))
@@ -114,6 +127,21 @@ class TerminalDemoTest {
         assertTrue(demo.resize(100, 20).isEmpty())
         assertTrue(demo.write("\u001b[21~").contains("\u001b[?1006l\u001b[?1049l"))
         assertTrue(demo.tick().isEmpty())
+    }
+
+    @Test fun demoResizeAndRedrawReachGhosttyTogetherInThatOrder() {
+        val demo = TerminalDemo()
+        demo.resize(55, 33)
+        demo.intro("terminal-vim")
+        val grid = TerminalGrid(55, 13)
+        val redraw = TerminalEvent.Bytes(demo.resize(grid.cols, grid.rows))
+        assertTrue(redraw.data.decodeToString().contains("\u001b[13;1H"))
+        assertTrue(redraw.writeScript(0, 4, grid).startsWith("localResize(55,13);write("))
+        assertTrue(redraw.writeScript(4, redraw.data.size, grid).startsWith("write("))
+        assertTrue(redraw.writeScript(0, redraw.data.size).startsWith("write("))
+
+        val shell = TerminalEvent.Bytes(byteArrayOf())
+        assertEquals("localResize(55,13);write('',0,0,false,true,false)", shell.writeScript(0, 0, grid))
     }
 
     @Test fun vimIsModalAndExitsWithoutChangingTheFixture() {

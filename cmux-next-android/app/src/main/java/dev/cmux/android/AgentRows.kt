@@ -133,7 +133,7 @@ internal fun AgentMessage(
                     // UserBubble.maxWidth in the iOS transcript. A short prompt keeps its intrinsic width.
                     val limit = minOf(maxWidth * .8f, 560.dp)
                     AgentSelection(Modifier.widthIn(max = limit).testTag("agent.prompt.bubble")) {
-                        val bubble = if (dark) Color(0xff29292b) else Color(0xffededee)
+                        val bubble = macChatBubbleColor(true, if (dark) Color(0xff29292b) else Color(0xffededee))
                         val match = query.isNotEmpty() && row.text.contains(query, true)
                         Text(
                             row.text, Modifier.clip(RoundedCornerShape(20.dp))

@@ -51,6 +51,31 @@ class LinkDiagnosticsTest {
         check(api.resets == 2)
     }
 
+    @org.junit.Test fun bandwidthNeedsLocalConsentAndALiveTimelineGrant() {
+        val recorder = TelemetryRecorder()
+        val api = FakeApi(peer = "lan")
+        val session = LinkDiagnosticsSession(api, CoroutineScope(Job()), { recorder.timelineOn.value },
+            recorder::publishLinkSample)
+        recorder.setTimelineGrant(true)
+        recorder.setEnabled(true)
+        session.heartbeat()
+        check(api.ticks == 0 && recorder.latestLink.value?.bandwidth == null)
+        recorder.setTimelineGrant(true)
+        val sample = checkNotNull(session.heartbeat())
+        check(api.ticks == 1 && recorder.latestLink.value?.bandwidth != null)
+        recorder.setTimelineGrant(null)
+        check(recorder.latestLink.value?.bandwidth == null)
+        recorder.publishLinkSample(sample)
+        check(recorder.latestLink.value?.bandwidth == null)
+        session.heartbeat()
+        check(api.ticks == 1 && api.resets == 2)
+        recorder.setTimelineGrant(true)
+        recorder.setEnabled(false)
+        recorder.setEnabled(true)
+        check(!recorder.timelineOn.value && recorder.latestLink.value == null)
+        session.retire(flush = false)
+    }
+
     @org.junit.Test fun retirementPreventsStaleCallbacksAndIsIdempotent() = runBlocking {
         val api = FakeApi(peer = "tailnet")
         val repairs = AtomicInteger()

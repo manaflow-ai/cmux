@@ -83,6 +83,7 @@ internal fun WorkspaceList(
     onAccount: (() -> Unit)? = null,
     focusSearch: Boolean = false,
     onSearchFocused: () -> Unit = {},
+    showsUnread: (WsItem) -> Boolean = { it.unread },
 ) {
     val palette = MaterialTheme.colorScheme
     val prefs = LocalPrefs.current
@@ -203,7 +204,7 @@ internal fun WorkspaceList(
                                 val key = row.macId + "/" + row.id
                                 WorkspaceInboxRow(row, clock.now, compact, layout.highlights(row),
                                     swiped == key, { swiped = if (it) key else null },
-                                    { swiped = null; onOpen(row) }, { swiped = null; onDialog(it, row) })
+                                    { swiped = null; onOpen(row) }, { swiped = null; onDialog(it, row) }, showsUnread(row))
                             }
                         }
                     }
@@ -349,11 +350,12 @@ private fun WorkspaceHeading(section: WsSection, folded: Boolean, toggle: () -> 
 @Composable
 private fun WorkspaceInboxRow(
     row: WsItem, now: Long, compact: Boolean, selected: Boolean, swiped: Boolean, slide: (Boolean) -> Unit,
-    open: () -> Unit, dialog: (String) -> Unit,
+    open: () -> Unit, dialog: (String) -> Unit, unread: Boolean = row.unread,
 ) {
     val p = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val prefs = LocalPrefs.current
+    val mark = workspaceReadAction(unread)
     val threshold = with(LocalDensity.current) { 32.dp.toPx() }
     val actions = if (row.offline) Modifier else Modifier.pointerInput(row.id, swiped, threshold) {
         var drag = 0f
@@ -389,21 +391,28 @@ private fun WorkspaceInboxRow(
                     this.selected = selected
                     customActions = if (row.offline) emptyList() else listOf(
                         CustomAccessibilityAction("Rename") { dialog("rename"); true },
+                        CustomAccessibilityAction(mark.spoken) { dialog(mark.command); true },
                         CustomAccessibilityAction("Close Workspace") { dialog("close"); true },
                     )
                 }
         ) {
             val detail = row.task.ifBlank { row.branch.ifBlank { row.folder.ifBlank { row.mac } } }
-            val twoLines = !compact && (row.status.isNotBlank() || detail.isNotBlank())
+            val status = when {
+                row.waiting || row.busy -> row.status
+                unread && !row.offline -> "Done"
+                row.status == "Done" -> ""
+                else -> row.status
+            }
+            val twoLines = !compact && (status.isNotBlank() || detail.isNotBlank())
             Row(Modifier.fillMaxWidth().padding(top = 10.dp, end = 20.dp).heightIn(min = if (twoLines) 21.dp else 32.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
                     when {
                         row.waiting -> Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFFFCC00))
                             .semantics { contentDescription = "Needs you" })
                         row.busy -> Icon(Icons.Default.MoreHoriz, "Working", Modifier.size(15.dp), tint = p.onSurfaceVariant)
-                        row.unread -> Box(Modifier.size(8.dp).clip(CircleShape).background(p.onBackground)
+                        unread -> Box(Modifier.size(8.dp).clip(CircleShape).background(p.onBackground)
                             .semantics { contentDescription = "Unread" })
-                        row.pinnedInGroup || row.pinned -> Icon(Icons.Default.PushPin, "Pinned", Modifier.size(14.dp), tint = p.onSurfaceVariant)
+                        row.pinnedAnywhere -> Icon(Icons.Default.PushPin, "Pinned", Modifier.size(14.dp), tint = p.onSurfaceVariant)
                     }
                 }
                 if (row.icon.isNotEmpty() || row.color != null) {
@@ -491,11 +500,11 @@ private fun WorkspaceInboxRow(
             }
             if (twoLines) {
                 val text = buildAnnotatedString {
-                    if (row.status.isNotBlank()) {
+                    if (status.isNotBlank()) {
                         withStyle(SpanStyle(
-                            color = if (row.waiting || row.unread) p.onBackground else p.onSurfaceVariant,
-                            fontWeight = if (row.waiting || row.unread) FontWeight.SemiBold else FontWeight.Normal,
-                        )) { append(row.status) }
+                            color = if (row.waiting || unread) p.onBackground else p.onSurfaceVariant,
+                            fontWeight = if (row.waiting || unread) FontWeight.SemiBold else FontWeight.Normal,
+                        )) { append(status) }
                         if (detail.isNotBlank()) append(" · ")
                     }
                     append(detail)
@@ -508,10 +517,17 @@ private fun WorkspaceInboxRow(
                 color = if (p.background.luminance() < .5f) Color(0xFF38383A) else Color(0xFFC6C6C8))
         }
         if (swiped) {
-            for ((action, label) in listOf("rename" to "Rename", "close" to "Close")) {
-                Box(Modifier.fillMaxHeight().background(if (action == "close") Color(0xffce3428) else p.primary)
-                    .clickable { dialog(action) }.padding(horizontal = 13.dp), contentAlignment = Alignment.Center) {
-                    Text(label, color = Color.White, fontSize = 14.sp)
+            val markLabel = stringResource(if (unread) R.string.ios_workspaces_mobile_workspacerow_swipe_read
+                else R.string.ios_workspaces_mobile_workspacerow_swipe_unread)
+            for ((action, label) in listOf("rename" to "Rename", mark.command to markLabel, "close" to "Close")) {
+                val tint = when (action) {
+                    "close" -> Color(0xffce3428)
+                    "rename" -> Color(0xff626268)
+                    else -> Color(0xff0066ca)
+                }
+                Box(Modifier.fillMaxHeight().widthIn(min = 48.dp, max = 88.dp).background(tint)
+                    .clickable(role = Role.Button) { dialog(action) }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                    Text(label, color = Color.White, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

@@ -29,6 +29,7 @@ internal class WorkspaceSource(val team: String, val demo: Boolean) {
     val macBrowserTabs = mutableStateMapOf<WorkspaceBrowserKey, Boolean>()
     val localTabs = mutableMapOf<Pair<String, String>, WorkspaceLocalTabs>()
     var preferredMac by mutableStateOf<String?>(null)
+    val reads = WorkspaceReadState()
 
     private val pendingTabs = mutableMapOf<Pair<String, String>, String?>()
     private var writeTab: ((Pair<String, String>, String?) -> Unit)? = null
@@ -60,6 +61,7 @@ internal class WorkspaceSource(val team: String, val demo: Boolean) {
         if (closed.isEmpty()) return
         val keys = closed.mapTo(mutableSetOf()) { it.macId to it.id }
         for (row in closed) {
+            reads.forget(row)
             rememberTab(row.copy(active = null))
             localTabs.remove(row.macId to row.id)
         }
@@ -176,12 +178,13 @@ internal fun WorkspaceProvider(content: @Composable () -> Unit) {
         val error by live.error.collectAsState()
         val raw by live.workspaces.collectAsState()
         val sidebar by live.sidebar.collectAsState()
+        val sidebarLayouts by live.sidebarLayouts.collectAsState()
         val personal by live.personal.collectAsState()
         val roster by live.macs.collectAsState()
         val preferredMac by live.macId.collectAsState()
         val status by live.status.collectAsState()
         val daemon = remember(live) { WorkspaceDaemon(live) }
-        LaunchedEffect(source, raw, sidebar, personal, roster, loading, error, preferredMac, status) {
+        LaunchedEffect(source, raw, sidebar, sidebarLayouts, personal, roster, loading, error, preferredMac, status) {
             val macs = roster.filter { it.teamId == team }.map { WsMac(it.id, it.name, it.online, it.offlineReason, it.lastSeen) }
             source.preferredMac = preferredMac
             source.macs = macs

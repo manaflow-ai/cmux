@@ -175,7 +175,10 @@ internal fun SettingsInfo(page: String, go: (String) -> Unit) {
                     context.startActivity(Intent.createChooser(intent, context.getString(R.string.ios_settings_mobile_diagnostics_share)))
                 }
             }
-            if (!demo) TelemetryControls()
+            if (!demo) {
+                TelemetryControls()
+                ServiceDiagnosticControls()
+            }
         }
         "acknowledgements" -> {
             SettingsGroup("Android") {

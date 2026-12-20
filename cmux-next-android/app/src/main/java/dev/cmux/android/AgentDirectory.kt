@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -195,6 +196,59 @@ internal fun applyAgentUpdate(rows: List<AgentListing>, change: JSONObject): Lis
 private const val demoArchived = "demo.agentChats.archived"
 private const val demoStopped = "demo.agentChats.stopped"
 
+private data class ChatFilterSnapshot(val archived: Boolean, val canStopAll: Boolean)
+private enum class ChatFilterChoice { Chats, Archived, StopAll, Dismiss }
+
+@Composable
+private fun ChatFilter(archived: Boolean, canStopAll: Boolean, setArchived: (Boolean) -> Unit, stopAll: () -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    var menu by remember { mutableStateOf<ChatFilterSnapshot?>(null) }
+    // Freeze what the user sees while the watch updates the list, then use current targets on tap.
+    val choose = rememberMenuAction<ChatFilterChoice> { choice ->
+        val held = menu
+        menu = null
+        if (held != null) {
+            when (choice) {
+                ChatFilterChoice.Chats -> setArchived(false)
+                ChatFilterChoice.Archived -> setArchived(true)
+                ChatFilterChoice.StopAll -> if (held.canStopAll && canStopAll) stopAll()
+                ChatFilterChoice.Dismiss -> Unit
+            }
+        }
+    }
+    Box {
+        IconButton(
+            onClick = { menu = ChatFilterSnapshot(archived, canStopAll) },
+            modifier = Modifier.size(48.dp).testTag("agentChats.filter"),
+            colors = if (archived) IconButtonDefaults.filledIconButtonColors() else IconButtonDefaults.iconButtonColors(),
+        ) {
+            Icon(Icons.Outlined.FilterList, stringResource(R.string.ios_workspaces_mobile_workspaces_filter))
+        }
+        DropdownMenu(expanded = menu != null, onDismissRequest = { choose(ChatFilterChoice.Dismiss) }) {
+            menu?.let { held ->
+                listOf(ChatFilterChoice.Chats, ChatFilterChoice.Archived).forEach { choice ->
+                    val checked = held.archived == (choice == ChatFilterChoice.Archived)
+                    DropdownMenuItem(
+                        text = { Text(if (choice == ChatFilterChoice.Chats) "Chats" else "Archived") },
+                        modifier = Modifier.semantics { selected = checked },
+                        trailingIcon = { if (checked) Icon(Icons.Outlined.Check, null) },
+                        onClick = { choose(choice) },
+                    )
+                }
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Stop All Agents") },
+                    modifier = Modifier.testTag("agentChats.stopAll"),
+                    trailingIcon = { Icon(Icons.Outlined.StopCircle, null) },
+                    colors = MenuDefaults.itemColors(textColor = palette.error, trailingIconColor = palette.error),
+                    enabled = held.canStopAll,
+                    onClick = { choose(ChatFilterChoice.StopAll) },
+                )
+            }
+        }
+    }
+}
+
 private fun exampleChats(): List<AgentListing> {
     val now = System.currentTimeMillis()
     val folder = "~/Development/cmux"
@@ -240,8 +294,7 @@ private fun ChatList(
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var archived by rememberSaveable { mutableStateOf(false) }
-    var filter by remember { mutableStateOf(false) }
-    var confirmation by remember { mutableStateOf<List<AgentListing>?>(null) }
+    var confirmation by remember { mutableStateOf<Set<String>?>(null) }
     var rows by remember { mutableStateOf<List<AgentListing>>(emptyList()) }
     var cursor by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf<String?>("initial") }
@@ -257,6 +310,8 @@ private fun ChatList(
     val cachedOnly = !demo && !hasLivePage && rows.isNotEmpty()
     fun sameTarget() = !demo && !team.isNullOrBlank() && !mac.isNullOrBlank() &&
         team == live.teamId.value && mac == live.macId.value
+    fun canStop() = busy == null && (demo || hasLivePage && sameTarget())
+    fun activeIds() = rows.filter { it.active && !it.archived }.mapTo(linkedSetOf()) { it.id }
 
     // One collector serializes writes. A burst of watch changes keeps only the newest pending
     // snapshot, and a status-only change does not rewrite the encrypted presentation list.
@@ -404,6 +459,11 @@ private fun ChatList(
                             if (busy == "load" || busy == "more") updates = (updates + params).takeLast(500)
                             else rows = applyAgentUpdate(rows, params)
                         }
+                        "_acpmux/harnesses_changed" -> withContext(Dispatchers.Main.immediate) {
+                            // The same catalog backs New Agent and handoff. Refresh the visible
+                            // directory without fabricating rows when a probe or profile changes.
+                            if (busy == null) load()
+                        }
                         "_acpmux/lagged" -> if (params.optInt("dropped") > 0) {
                             withContext(Dispatchers.Main.immediate) { load() }
                         }
@@ -423,38 +483,56 @@ private fun ChatList(
         if (busy != null) return
         if (following) scope.launch { load() } else followGeneration++
     }
-    confirmation?.let { targets ->
+    confirmation?.let { confirmed ->
+        val macName = if (demo) WorkspaceDemo.macs.first().name else
+            live.macs.value.firstOrNull { it.id == mac && it.teamId == team }?.name?.takeIf { it.isNotBlank() } ?: "your Mac"
         AlertDialog(
             onDismissRequest = { confirmation = null },
-            title = { Text(if (targets.size == 1) "Stop 1 agent?" else "Stop ${targets.size} agents?") },
+            title = { Text(if (confirmed.size == 1) "Stop 1 agent on $macName?" else "Stop ${confirmed.size} agents on $macName?") },
             text = { Text("Each agent stops its current turn. Its chat stays.") },
             dismissButton = { TextButton(onClick = { confirmation = null }) { Text(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) } },
             confirmButton = {
                 TextButton(onClick = {
                     confirmation = null
                     scope.launch {
+                        if (!canStop()) return@launch
+                        // Never include a new turn from another chat that appeared during confirmation.
+                        val targets = activeIds().intersect(confirmed)
                         busy = "stop"
+                        var stopped = 0
                         var refused = 0
+                        var failures = 0
                         try {
                             if (demo) {
-                                val stopped = prefs.getStringSet(demoStopped, emptySet()).orEmpty()
-                                prefs.edit().putStringSet(demoStopped, stopped + targets.map { it.id }).apply()
+                                val previous = prefs.getStringSet(demoStopped, emptySet()).orEmpty()
+                                prefs.edit().putStringSet(demoStopped, previous + targets).apply()
+                                stopped = targets.size
                             } else {
-                                for (target in targets) {
+                                for (id in targets) {
+                                    if (!sameTarget()) return@launch
+                                    if (rows.none { it.id == id && it.active && !it.archived }) continue
                                     try {
                                         live.agentRequest("session/cancel",
-                                            JSONObject().put("sessionId", target.id), requireNotNull(mac))
+                                            JSONObject().put("sessionId", id), requireNotNull(mac))
+                                        stopped++
                                     } catch (e: CancellationException) {
                                         throw e
+                                    } catch (e: AgentRefusal) {
+                                        if (e.reason == "remote.session_cancel_ownership") refused++ else failures++
                                     } catch (_: Exception) {
-                                        refused++
+                                        failures++
                                     }
                                 }
                             }
                         } finally {
                             busy = null
                         }
-                        if (refused > 0) alert = "Your Mac couldn’t stop $refused of ${targets.size} agents."
+                        alert = buildString {
+                            append(if (stopped == 1) "Stopped 1 agent." else "Stopped $stopped agents.")
+                            if (refused == 1) append(" 1 started on the Mac keeps running. Stop it on the Mac.")
+                            if (refused > 1) append(" $refused started on the Mac keep running. Stop them on the Mac.")
+                            if (failures > 0) append(" Couldn't stop $failures.")
+                        }
                         load()
                     }
                 }) { Text("Stop All Agents", color = palette.error) }
@@ -470,32 +548,25 @@ private fun ChatList(
         // AgentChatsScreen is pushed as its own navigation page on iOS. Its title is owned by
         // the navigation stack, so the standalone Android surface must not inherit the selected
         // workspace's conversation header or duplicate back/create controls.
-        if (standalone) {
-            Box(Modifier.fillMaxWidth().height(48.dp).testTag("agentChats.header"), contentAlignment = Alignment.Center) {
-                Text(if (archived) "Archived Chats" else "Agent Chats",
-                    color = palette.onBackground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
-                Text(if (archived) "Archived Chats" else "Agent Chats", Modifier.weight(1f),
-                    color = palette.onBackground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                IconButton(create, enabled = demo || mac != null) { Icon(Icons.Outlined.Add, "New chat") }
-                Box {
-                    IconButton({ filter = true }) { Icon(Icons.Outlined.FilterList, stringResource(R.string.ios_workspaces_mobile_workspaces_filter)) }
-                    DropdownMenu(expanded = filter, onDismissRequest = { filter = false }) {
-                        listOf("Chats", "Archived").forEachIndexed { index, title ->
-                            DropdownMenuItem(text = { Text(title) }, trailingIcon = {
-                                if (archived == (index == 1)) Icon(Icons.Outlined.Check, "Selected")
-                            }, onClick = { filter = false; archived = index == 1 })
-                        }
-                        HorizontalDivider()
-                        val targets = rows.filter { it.active && !it.archived }
-                        DropdownMenuItem(text = { Text("Stop All Agents") }, enabled = !cachedOnly && targets.isNotEmpty() && busy == null,
-                            onClick = { filter = false; confirmation = targets })
-                    }
-                }
-            }
+        Row(
+            Modifier.fillMaxWidth().then(if (standalone) Modifier.height(48.dp).testTag("agentChats.header") else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (standalone) Spacer(Modifier.width(48.dp))
+            else IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+            Text(if (archived) "Archived Chats" else "Agent Chats", Modifier.weight(1f),
+                color = palette.onBackground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                textAlign = if (standalone) TextAlign.Center else TextAlign.Start,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!standalone) IconButton(create, enabled = demo || mac != null) { Icon(Icons.Outlined.Add, "New chat") }
+            ChatFilter(
+                archived = archived,
+                canStopAll = canStop() && rows.any { it.active && !it.archived },
+                setArchived = { archived = it },
+                stopAll = {
+                    if (canStop()) confirmation = activeIds().takeIf { it.isNotEmpty() }
+                },
+            )
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("agentChats.search").clip(RoundedCornerShape(12.dp))
             .background(palette.surface).padding(horizontal = 10.dp).heightIn(min = 42.dp),
@@ -606,14 +677,49 @@ private fun AgentDirectoryStatus(status: String?, refreshing: Boolean, standalon
     }
 }
 
+internal data class AgentDirectoryMenu(
+    val id: String, val archived: Boolean, val openNew: Boolean, val canArchive: Boolean,
+) {
+    val archiveLabel get() = if (archived) "Unarchive" else "Archive"
+    fun matches(row: AgentListing) = id == row.id && archived == row.archived
+}
+
+private enum class ChatListChoice { Open, NewWorkspace, Archive, Dismiss }
+
+@Composable
+private fun ChatListRowMenu(menu: AgentDirectoryMenu?, choose: (ChatListChoice) -> Unit) {
+    DropdownMenu(expanded = menu != null, onDismissRequest = { choose(ChatListChoice.Dismiss) }) {
+        if (menu != null) {
+            DropdownMenuItem(text = { Text("Open in This Workspace") }, onClick = { choose(ChatListChoice.Open) })
+            if (menu.openNew) DropdownMenuItem(text = { Text("Open in New Workspace") },
+                onClick = { choose(ChatListChoice.NewWorkspace) })
+            DropdownMenuItem(text = { Text(menu.archiveLabel) }, enabled = menu.canArchive,
+                onClick = { choose(ChatListChoice.Archive) })
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun ChatListRow(
+internal fun ChatListRow(
     row: AgentListing, busy: Boolean, enabled: Boolean, canArchive: Boolean, select: () -> Unit,
     openNew: (() -> Unit)?, archive: () -> Unit,
 ) {
     val palette = MaterialTheme.colorScheme
-    var menu by remember { mutableStateOf(false) }
+    var menu by remember(row.id) { mutableStateOf<AgentDirectoryMenu?>(null) }
+    val choose = rememberMenuAction<ChatListChoice> { choice ->
+        val held = menu
+        menu = null
+        // Never turn a held Archive into Unarchive, or act on a stale cached chat.
+        if (enabled && held != null && held.matches(row)) {
+            when (choice) {
+                ChatListChoice.Open -> select()
+                ChatListChoice.NewWorkspace -> if (held.openNew) openNew?.invoke()
+                ChatListChoice.Archive -> if (held.canArchive && canArchive) archive()
+                ChatListChoice.Dismiss -> Unit
+            }
+        }
+    }
     val large = LocalDensity.current.fontScale >= 1.4f
     val action = if (row.archived) "Unarchive" else "Archive"
     val currentArchive by rememberUpdatedState(archive)
@@ -628,7 +734,9 @@ private fun ChatListRow(
             }
         }) {
         Row(Modifier.fillMaxWidth().background(palette.surface).combinedClickable(
-            enabled = enabled, onClick = select, onLongClick = { menu = true }, onLongClickLabel = "Chat actions",
+            enabled = enabled, onClick = select, onLongClick = {
+                menu = AgentDirectoryMenu(row.id, row.archived, openNew != null, canArchive)
+            }, onLongClickLabel = "Chat actions",
         ).semantics(mergeDescendants = true) {
             if (enabled && canArchive) customActions = listOf(CustomAccessibilityAction(action) { archive(); true })
         }.padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically) {
@@ -650,12 +758,7 @@ private fun ChatListRow(
             if (busy) CmuxSpinner(Modifier.size(18.dp))
             else if (!large && age != null) Text(age, Modifier.padding(start = 8.dp), fontSize = 13.sp,
                 color = palette.onSurfaceVariant)
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Open in This Workspace") }, onClick = { menu = false; select() })
-                if (openNew != null) DropdownMenuItem(text = { Text("Open in New Workspace") },
-                    onClick = { menu = false; openNew() })
-                DropdownMenuItem(text = { Text(action) }, enabled = enabled && canArchive, onClick = { menu = false; archive() })
-            }
+            ChatListRowMenu(menu, choose)
         }
     }
 }

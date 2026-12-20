@@ -19,7 +19,10 @@ import org.junit.runner.RunWith
 class ChiefGestureDeviceTest {
     @get:Rule val ui = createEmptyComposeRule()
 
-    private fun launch(screen: String = "chief", appearance: String = "light", verify: () -> Unit) {
+    private fun launch(
+        screen: String = "chief", appearance: String = "light", consent: Boolean = false,
+        verify: () -> Unit,
+    ) {
         check(BuildConfig.DEBUG)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
@@ -31,7 +34,10 @@ class ChiefGestureDeviceTest {
             putExtra("appearance", appearance)
         }
         try {
-            prefs.edit().remove("chief.demo.agreements").apply()
+            prefs.edit().apply {
+                if (consent) putStringSet("chief.demo.agreements", emptySet())
+                else remove("chief.demo.agreements")
+            }.apply()
             ActivityScenario.launch<MainActivity>(intent).use {
                 ui.waitForIdle()
                 verify()
@@ -223,22 +229,21 @@ class ChiefGestureDeviceTest {
         assertTrue(heading.fetchSemanticsNode().boundsInRoot == resting)
     }
 
-    @Test fun failedReplyRetriesTheSameDraftAndClearsTheBanner() {
+    @Test fun failedReplyRetriesInlineAndKeepsTheComposerDraft() {
         for (mode in listOf("light", "dark")) launch("chief-turn-failed", mode) {
-            val prompt = "Failure toast check $mode"
+            val prompt = "Failure retry check $mode"
             ui.onNodeWithText("Chief couldn't finish this reply.").assertIsDisplayed()
-            ui.onNodeWithText("Chief didn't finish").assertIsDisplayed()
             ui.onNodeWithTag("chief.composer", useUnmergedTree = true).assertIsFocused()
             // iOS keeps failed replies inline with the row retry action and does not show a floating failure toast.
             ui.onNodeWithTag("chief.failure").assertDoesNotExist()
-            ui.onNodeWithText("Send your last message again.").assertIsDisplayed()
             ui.onNodeWithText(prompt).assertIsDisplayed()
+            ui.onNodeWithTag("chief.retry.failed-reply", useUnmergedTree = true).assertIsDisplayed()
             val composer = ui.onNodeWithTag("chief.composer", useUnmergedTree = true)
             composer.performTextInput("Keep this unsent draft")
             ui.onNodeWithText("Try Again").performClick()
             composer.assertTextContains("Keep this unsent draft")
-            ui.onNodeWithText("Chief didn't finish").assertDoesNotExist()
             ui.onNodeWithTag("chief.failure").assertDoesNotExist()
+            ui.onNodeWithTag("chief.retry.failed-reply", useUnmergedTree = true).assertDoesNotExist()
             ui.onNodeWithTag("chief.composer", useUnmergedTree = true).assertIsFocused()
             ui.onAllNodesWithText(prompt).assertCountEquals(2)
             ui.waitUntil(5_000) {
@@ -246,7 +251,8 @@ class ChiefGestureDeviceTest {
             }
             ui.onNodeWithTag("chief.receipt", useUnmergedTree = true).assertIsDisplayed()
             ui.waitUntil(5_000) {
-                ui.onAllNodesWithTag("chief.typing", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                ui.onAllNodesWithTag("chief.typing", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
+                    ui.onNodeWithTag("chief.typing", useUnmergedTree = true).isDisplayed()
             }
             ui.onNodeWithTag("chief.typing", useUnmergedTree = true).assertIsDisplayed()
             ui.waitUntil(5_000) {
@@ -255,6 +261,17 @@ class ChiefGestureDeviceTest {
             ui.onNodeWithTag("chief.typing", useUnmergedTree = true).assertDoesNotExist()
             composer.assertTextContains("Keep this unsent draft")
         }
+    }
+
+    @Test fun failedReplyRetryRequiresConsentWithoutLosingDraft() = launch("chief-turn-failed", consent = true) {
+        val composer = ui.onNodeWithTag("chief.composer", useUnmergedTree = true)
+        composer.performTextInput("Keep this unsent draft")
+        ui.onNodeWithTag("chief.retry.failed-reply", useUnmergedTree = true).performClick()
+        ui.onNodeWithText("Chief Uses AI").assertIsDisplayed()
+        composer.assertTextContains("Keep this unsent draft")
+        ui.onNodeWithTag("chief.consent.agree").assertIsEnabled().performClick()
+        ui.onNodeWithTag("chief.retry.failed-reply", useUnmergedTree = true).assertDoesNotExist()
+        composer.assertTextContains("Keep this unsent draft")
     }
 
     @Test fun emptySideOfAnOutgoingRowRevealsTimesWithoutStartingAReply() = launch {

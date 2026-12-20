@@ -11,7 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** All that a restored route needs to check its owner. */
-internal data class LaunchSession(val ownerId: String, val review: Boolean)
+internal data class LaunchSession(val ownerId: String, val review: Boolean, val sessionId: String = "")
 
 /**
  * A provider code may only be exchanged once. The process owns the exchange and its

@@ -56,6 +56,7 @@ internal fun chiefText(body: String) = buildAnnotatedString {
 internal fun ChiefMessageRow(
     row: ChiefBubble, session: ChiefSession, quote: String?, accent: Color, zoom: Float,
     offset: Float, showRead: Boolean, reply: (() -> Unit)?, options: () -> Unit,
+    failedRetry: (() -> Unit)? = null,
     selecting: Boolean = false, selected: Boolean = false, toggleSelection: () -> Unit = {},
     actionAnchor: ((Rect) -> Unit)? = null,
     translatedText: String? = null,
@@ -218,7 +219,23 @@ internal fun ChiefMessageRow(
                         .testTag("chief.message.${row.id}.media")
                         .semantics { contentDescription = "${if (row.mine) "You" else "Chief"} attachment" },
                 ) { ChiefMediaPreview(row.attachment, onClear = null) }
+                row.localAttachments.drop(if (row.attachment == null) 0 else 1).forEachIndexed { index, uri ->
+                    Box(
+                        swipe.then(if (row.body.isEmpty() && row.attachment == null) anchor else Modifier)
+                            .combinedClickable(onClick = { if (selecting) toggleSelection() },
+                                onLongClick = if (selecting) null else options,
+                                onLongClickLabel = "Message actions")
+                            .testTag("chief.message.${row.id}.media.${index + 1}")
+                            .semantics { contentDescription = "${if (row.mine) "You" else "Chief"} attachment" },
+                    ) { ChiefMediaPreview(uri, onClear = null) }
+                }
                 if (!row.mine) ChiefMacRecordings(session, row.body)
+                if (failedRetry != null) {
+                    TextButton(
+                        onClick = failedRetry,
+                        modifier = Modifier.testTag("chief.retry.${row.id}"),
+                    ) { Text("Try Again") }
+                }
                 row.files.forEachIndexed { index, file ->
                     Box(
                         swipe.then(if (index == 0 && row.body.isEmpty() && row.attachment == null) anchor else Modifier)

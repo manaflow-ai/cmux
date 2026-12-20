@@ -30,7 +30,10 @@ internal data class WsItem(
     val isHome: Boolean = false,
     val groupId: String? = null,
     val legacyId: Long? = null,
+    val sidebarPlace: Int? = null,
 )
+
+internal val WsItem.pinnedAnywhere get() = pinned || pinnedInGroup
 
 internal data class WsTab(
     val id: String,
@@ -52,6 +55,10 @@ internal data class WsTab(
     val groupColor: String? = null,
     val groupIcon: String? = null,
     val harness: String? = null,
+    val shellEnded: Boolean = false,
+    val terminalIncarnation: String? = null,
+    val runningAgent: String? = null,
+    val groupState: WsTabGroupState? = null,
 )
 
 internal data class WsSection(
@@ -181,6 +188,26 @@ internal fun arrangeWorkspaceSections(
     }
 }
 
+
+/** Root pins have their own container. A pin inside a group stays in that group.
+ * The review account has group names only, whereas a Mac may reuse a name. */
+internal fun WsItem.containerKey() = Triple(macId, pinned, if (pinned) null else groupId ?: group)
+
+internal fun List<WsItem>.workspaceMenuOrder(): List<WsItem> =
+    sortedWith(compareByDescending<WsItem> { it.pinned }.thenBy { it.sidebarPlace ?: Int.MAX_VALUE })
+
+internal fun workspaceContainer(rows: List<WsItem>, row: WsItem): List<WsItem> =
+    rows.filter { !it.isHome && !it.offline && it.containerKey() == row.containerKey() }
+
+/** Move Up/Down follows the rows the inbox shows in this container. Needs You
+ * has its own section, even when its workspace belongs to this group. */
+internal fun List<WsItem>.stepRows() = filterNot { it.waiting }
+
+internal fun workspaceNeighbors(rows: List<WsItem>, index: Int, above: Boolean): List<WsItem> {
+    if (index !in rows.indices) return emptyList()
+    val alreadyBeside = if (above) index + 1 else index - 1
+    return rows.filterIndexed { i, _ -> i != index && i != alreadyBeside }
+}
 
 /** Reorder indices always refer to the selected Mac's current container. */
 internal fun workspaceMoveIndex(members: List<WsItem>, index: Int, value: String): Int {

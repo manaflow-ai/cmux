@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -39,7 +40,13 @@ import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit, origin: AgentChatOrigin? = null) {
+internal fun AgentRoute(
+    start: String,
+    tabId: String,
+    open: (String) -> Unit,
+    origin: AgentChatOrigin? = null,
+    manageOriginBack: Boolean = true,
+) {
     val demo = LocalDemo.current
     val activeMac by LocalLive.current.macId.collectAsState()
     val workspaceMac = LocalWorkspaceMac.current
@@ -76,7 +83,7 @@ internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit, or
         return
     }
     val owner = if (directoryRoot) origin?.copy(back = { directory = true }) else origin
-    BackHandler(enabled = owner != null) { owner?.back?.invoke() }
+    BackHandler(enabled = manageOriginBack && owner != null) { owner?.back?.invoke() }
     val sessionKey = "$demo/$mac/$selected/$scene"
     key(sessionKey) {
         sessions.SaveableStateProvider(sessionKey) {
@@ -109,6 +116,7 @@ private fun AgentConversation(
 ) {
     val demo = LocalDemo.current
     val palette = MaterialTheme.colorScheme
+    val macAppearance by LocalMacAppearance.current.state.collectAsState()
     val scope = rememberCoroutineScope()
     val sample = remember { if (demo) AgentDemoSession(start, scope, seed?.first) else null }
     val list = rememberLazyListState()
@@ -131,10 +139,15 @@ private fun AgentConversation(
             live, identity, mac, workspace, scope, restored, unboundSurface, pane,
         )
     }
-    LaunchedEffect(remote, remote?.sessionId, remote?.retry) {
-        if (remote != null) {
+    val parityController: AgentParityController? = remote ?: sample
+    val team by live.teamId.collectAsState()
+    val journal = remember(remote, team, remote?.sessionId) {
+        if (demo) demoAgentJournal() else remote?.sessionId?.let(::AgentEventJournal)
+    }
+    LaunchedEffect(remote, journal, remote?.retry) {
+        if (remote != null && journal != null) {
             restored = remote.sessionId
-            remote.follow()
+            remote.follow(journal)
         }
     }
     LaunchedEffect(remote, remote?.sessionId) {
@@ -182,6 +195,10 @@ private fun AgentConversation(
     var speaking by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<AgentRow?>(null) }
     var showMenu by rememberSaveable { mutableStateOf(false) }
+    var showPermissions by rememberSaveable { mutableStateOf(demo && start == "agent-permissions-sheet") }
+    var showHandoff by rememberSaveable { mutableStateOf(demo && start == "agent-handoff-sheet") }
+    var showInspector by rememberSaveable { mutableStateOf(demo && start.startsWith("agent-event-inspector")) }
+    var inspectorMore by rememberSaveable { mutableStateOf(demo && start == "agent-event-inspector-more") }
     var detail by remember { mutableStateOf<Pair<String, String>?>(null) }
     var childPath by remember { mutableStateOf(emptyList<String>()) }
     var reply by remember { mutableStateOf<AgentRow?>(null) }
@@ -214,7 +231,7 @@ private fun AgentConversation(
     val visible = turns.rows
     AgentReadingEffect(remote, list, showMenu || showConfig || preview.isNotEmpty() ||
         review != null || allEdits != null || detail != null || find || childPath.isNotEmpty() ||
-        showingCopy || showingDisplay || showArtifacts)
+        showingCopy || showingDisplay || showArtifacts || showPermissions || showHandoff || showInspector)
     val presentation = agentPacedRows(visible, busy && !find)
     val byId = remember(rows) { rows.associateBy { it.id } }
     val opacity = remember { Animatable(1f) }
@@ -516,15 +533,19 @@ private fun AgentConversation(
         )
     }
     if (showMenu) {
-        val current = selected
+        val held = selected
         AgentMenu(
-            current, current != null && bookmarked(current), current?.let { promptFor(it) } != null,
-            canMark = demo || (current?.kind == AgentRowKind.RESPONSE && remote?.controls?.canPin(current.turnId) == true)
-                || remote?.controls?.canBookmark(current?.promptId) == true,
+            held, held != null && bookmarked(held), held?.let { promptFor(it) } != null,
+            canMark = demo || (held?.kind == AgentRowKind.RESPONSE && remote?.controls?.canPin(held.turnId) == true)
+                || remote?.controls?.canBookmark(held?.promptId) == true,
+            parity = parityController != null,
             terminal = { TerminalChatReveal(remote) { next -> showMenu = false; open(next) } },
             dismiss = { showMenu = false },
         ) { action ->
             showMenu = false
+            // Resolve by message identity at tap time. A stream may have completed the
+            // answer or removed a failed prompt while the menu was visible.
+            val current = held?.let { byId[it.id] }?.takeIf { it.kind == held?.kind }
             when (action) {
                 "Copy" -> current?.let { act(it, AgentAction.COPY) }
                 "Share" -> current?.let { act(it, AgentAction.SHARE) }
@@ -541,6 +562,8 @@ private fun AgentConversation(
                 "Jump to bottom" -> scroll()
                 "Jump to top" -> jumping = true
                 "Session info" -> showInfo()
+                "Permissions" -> showPermissions = true
+                "Continue in…" -> showHandoff = true
                 "Copy transcript" -> clipboard.setText(AnnotatedString(rows.joinToString("\n\n") { it.text }))
                 "Checkpoints" -> detail = "Checkpoints" to if (demo) {
                     rows.filter { it.kind == AgentRowKind.EDIT }.joinToString("\n") { it.text }.ifEmpty { "No checkpoints yet" }
@@ -548,10 +571,23 @@ private fun AgentConversation(
             }
         }
     }
-        detail?.let { (heading, body) -> AgentDetail(heading, body) {
+    if (showPermissions) {
+        AgentPermissionsSheet(parityController) { showPermissions = false }
+    }
+    if (showHandoff) {
+        AgentHandoffSheet(parityController) { showHandoff = false }
+    }
+    if (showInspector) {
+        AgentEventInspector(journal, startWithMore = inspectorMore) {
+            showInspector = false
+            inspectorMore = false
+        }
+    } else detail?.let { (heading, body) ->
+        AgentDetail(heading, body, inspect = if (heading == "Session info") ({ showInspector = true }) else null) {
             detail = null
             remote?.cancelFullOutput()
-        } }
+        }
+    }
     if (preview.isNotEmpty()) {
         FeedArtifactPreview(preview, 0) { preview = emptyList() }
         return
@@ -581,16 +617,8 @@ private fun AgentConversation(
 
     // Keep the chat mounted while the session-scoped browser is shown over it.
     if (showArtifacts) {
-        Dialog(onDismissRequest = { artifacts.clear(); showArtifacts = false }) {
-            Surface(Modifier.fillMaxSize(), shape = MaterialTheme.shapes.large) {
-                FeedArtifacts(
-                    "agent-artifacts",
-                    { artifacts.clear(); showArtifacts = false },
-                    FeedArtifactSurface.Agent,
-                    references = artifacts.references,
-                )
-            }
-        }
+        val closeArtifacts = remember(artifacts) { { artifacts.clear(); showArtifacts = false } }
+        AgentArtifactsDialog(artifacts.references, closeArtifacts)
     }
 
     if (childPath.isNotEmpty()) {
@@ -664,7 +692,10 @@ private fun AgentConversation(
     }
 
     val displayAgent = displayAgentName(origin?.agent, config.harness, demo)
-    Column(Modifier.fillMaxSize().background(palette.background)) {
+    MacAppearanceChatBackground(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().background(
+            if (macAppearance.chatLook == null) palette.background else Color.Transparent,
+        )) {
         if (origin != null) {
             AgentChatHeader(
                 origin = origin,
@@ -859,6 +890,18 @@ private fun AgentConversation(
             commands = if (demo) demoCommands else remote?.commands.orEmpty(),
             menu = { selected = null; showMenu = true },
         )
+        }
+    }
+}
+
+// The browser collected its references when it opened. This subtree reads no transcript
+// state, so another turn streaming cannot rebuild the list or the open file's menu.
+@Composable
+private fun AgentArtifactsDialog(references: List<FeedArtifact>, close: () -> Unit) {
+    Dialog(onDismissRequest = close) {
+        Surface(Modifier.fillMaxSize(), shape = MaterialTheme.shapes.large) {
+            FeedArtifacts("agent-artifacts", close, FeedArtifactSurface.Agent, references = references)
+        }
     }
 }
 

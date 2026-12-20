@@ -123,6 +123,8 @@ internal class TelemetryRecorder(private val maxRecords: Int = 256) {
     /** Latest fixed-word link sample for the local Settings status surface. */
     val latestLink = MutableStateFlow<LinkDiagnosticsSample?>(null)
     private val consent = MutableStateFlow(false)
+    private val timeline = MutableStateFlow(false)
+    val timelineOn = timeline.asStateFlow()
     private val size = MutableStateFlow(0)
     val enabled = consent.asStateFlow()
     val count = size.asStateFlow()
@@ -133,6 +135,7 @@ internal class TelemetryRecorder(private val maxRecords: Int = 256) {
     fun setEnabled(value: Boolean) {
         consent.value = value
         if (!value) {
+            timeline.value = false
             features.value = emptyMap()
             latestLink.value = null
             held.clear()
@@ -153,9 +156,19 @@ internal class TelemetryRecorder(private val maxRecords: Int = 256) {
         return true
     }
 
+    /** Only a live account's explicit service check can grant verbose link
+     * windows. A negative or unknown response immediately drops the sample. */
+    @Synchronized
+    fun setTimelineGrant(granted: Boolean?) {
+        timeline.value = consent.value && granted == true
+        if (!timeline.value) latestLink.value = latestLink.value?.copy(bandwidth = null)
+    }
+
     @Synchronized
     fun publishLinkSample(sample: LinkDiagnosticsSample) {
-        if (consent.value) latestLink.value = sample
+        // A Rust callback may have read the previous grant before it was revoked.
+        if (consent.value) latestLink.value = if (timeline.value || sample.bandwidth == null) sample
+            else sample.copy(bandwidth = null)
     }
 
     @Synchronized

@@ -1,14 +1,19 @@
 package dev.cmux.android
 
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -53,15 +58,32 @@ class TerminalLinksDeviceTest {
         }
     }
 
-    @Test fun tappingAPublicAddressAsksBeforeLeavingTheTerminal() = demo("light") {
-        val at = point("cmux.com", select = false)
-        compose.onNodeWithTag("terminal-grid").performTouchInput {
-            click(Offset(at.x * width, at.y * height))
+    @Test fun tappingAPublicAddressOpensOnceWithoutASelectionMenu() = demo("light") {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        // Block browser launch. This assertion uses the real Android intent
+        // dispatch path and never leaves the isolated test activity.
+        val filter = IntentFilter(Intent.ACTION_VIEW).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addDataScheme("https")
+            addDataScheme("http")
         }
-        waitFor("terminal.link.phone")
-        compose.onNodeWithTag("terminal.link.browser").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
-        compose.onNodeWithTag("terminal-grid").assertIsDisplayed()
+        val monitor = instrumentation.addMonitor(filter, Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
+        try {
+            tapLink("cmux.com")
+            compose.waitUntil(8_000) { monitor.hits > 0 }
+            compose.waitForIdle()
+            assertEquals(1, monitor.hits)
+            compose.onNodeWithTag("terminal.link").assertDoesNotExist()
+            compose.onNodeWithTag("terminal-grid").assertIsDisplayed()
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test fun tappingALocalAddressOpensAnAdjacentWorkspaceTab() = demo("dark") {
+        tapLink("localhost")
+        waitFor("browser.bottomRow")
+        compose.onNodeWithTag("terminal.link").assertDoesNotExist()
     }
 
     @Test fun selectingAnOsc8LabelOffersItsDestinationWithoutOpeningIt() = demo("dark") {
@@ -81,6 +103,26 @@ class TerminalLinksDeviceTest {
         compose.onNodeWithTag("terminal.link.tab").performClick()
         waitFor("browser.bottomRow")
         compose.onNode(hasText("cmux.com") and hasAnyAncestor(hasTestTag("browser.bottomRow"))).assertIsDisplayed()
+    }
+
+    @Test fun longPressSelectsTheWholePrintedHomePathAndOpensTheMacTab() = demo("dark") {
+        val at = point("11 home", select = false)
+        val cell = checkNotNull(evaluate("measure.getBoundingClientRect().width / 10 / innerWidth")).toFloat()
+        val grid = compose.onNodeWithTag("terminal-grid")
+        grid.performTouchInput { down(Offset((at.x + 12 * cell) * width, at.y * height)) }
+        try {
+            compose.waitUntil(7_000) {
+                evaluate("holdSelection && terminalSelection.text()==='~/reports/proof.html:12:5'") == "true"
+            }
+        } finally {
+            grid.performTouchInput { up() }
+        }
+        waitFor("terminal.link.preview")
+        compose.onNodeWithText("proof.html").assertIsDisplayed()
+        compose.onNodeWithTag("terminal.link.path").assertIsDisplayed()
+        compose.onNodeWithTag("terminal.link.browser").assertDoesNotExist()
+        compose.onNodeWithTag("terminal.link.preview").performClick()
+        waitFor("browser.bottomRow")
     }
 
     /** Synthetic rows exercise the same linkAt path used by taps and selection gestures. */
@@ -120,6 +162,22 @@ class TerminalLinksDeviceTest {
         assertEquals("null", link(
             "snapshot=${rows("and/or")};cols=80;hyperlinks={destination:()=>null}",
             "linkAt(0,1)"))
+
+        val home = "~/reports/proof.html"
+        val near = "snapshot=${rows("near  !", "  $home:12:7")};cols=80;hyperlinks={destination:()=>null}"
+        assertEquals(home, link(near, "pressedLink(0,12)?.target"))
+        assertEquals("null", link(near, "pressedLink(0,6)"))
+        assertEquals("null", link(near, "linkAt(0,12)"))
+        assertEquals("[1,2,1,26]", link(near, "(()=>{const l=pressedLink(1,12);return [l.anchor.y,l.anchor.x,l.head.y,l.head.x]})()"))
+        assertEquals("~/x.html", link(
+            "snapshot=${rows("home ~/x.html")};cols=80;hyperlinks={destination:()=>null}",
+            "linkAt(0,7)"))
+        assertEquals("null", link(
+            "snapshot=${rows("name~/x.html")};cols=80;hyperlinks={destination:()=>null}",
+            "linkAt(0,7)"))
+        val split = "snapshot=${rows("file ~/reports/", "  proof.html")};cols=20;hyperlinks={destination:()=>null}"
+        assertEquals(home, link(split, "pressedLink(1,3)?.target"))
+        assertEquals("[0,5,1,11]", link(split, "(()=>{const l=pressedLink(1,3);return [l.anchor.y,l.anchor.x,l.head.y,l.head.x]})()"))
 
         val oscTarget = "https://cmux.com/blog/terminal-links"
         assertEquals(oscTarget, link(
@@ -202,6 +260,53 @@ class TerminalLinksDeviceTest {
         if (this is WebView) return this
         if (this is ViewGroup) for (i in 0 until childCount) getChildAt(i).webView()?.let { return it }
         return null
+    }
+
+    // Compose's touch dispatcher timestamps events with its virtual test
+    // clock. The native one-use tap gate compares Android uptime to the real
+    // MotionEvent timestamp. Dispatch through this activity only, after the
+    // WebView has presented the scroll to the link. No JS click or global tap.
+    private fun ActivityScenario<MainActivity>.tapLink(word: String) {
+        val at = point(word, select = false)
+        val painted = CountDownLatch(1)
+        onActivity { activity ->
+            checkNotNull(activity.window.decorView.webView()).postVisualStateCallback(
+                1L, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) { painted.countDown() }
+                },
+            )
+        }
+        check(painted.await(5, TimeUnit.SECONDS)) { "Terminal link was not painted" }
+        val finger = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        }
+        val position = MotionEvent.PointerCoords().apply { size = 1f }
+        var downTime = 0L
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            onActivity { activity ->
+                val now = SystemClock.uptimeMillis()
+                if (action == MotionEvent.ACTION_DOWN) {
+                    val web = checkNotNull(activity.window.decorView.webView())
+                    check(web.hasWindowFocus() && web.isShown)
+                    val origin = IntArray(2)
+                    web.getLocationInWindow(origin)
+                    position.x = origin[0] + at.x * web.width
+                    position.y = origin[1] + at.y * web.height
+                    downTime = now
+                }
+                position.pressure = if (action == MotionEvent.ACTION_DOWN) 1f else 0f
+                val event = MotionEvent.obtain(
+                    downTime, now, action, 1, arrayOf(finger), arrayOf(position),
+                    0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+                )
+                try {
+                    assertTrue("Terminal touch was not handled", activity.dispatchTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
+        }
     }
 
     // Find the actual fixture text in a painted row. A selection exercises the

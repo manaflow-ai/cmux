@@ -111,6 +111,47 @@ class FeedTimelineTest {
         }
         assertEquals("hello", answer?.getString("value"))
         assertNull(feedAnswer("FEED_OPEN_ON_MAC") { _, _ -> """{"answer":null}""" })
+        assertEquals(true, feedAnswer("FEED_ALLOW") { _, _ ->
+            """{"answer":{"kind":"decision","allow":true,"scope":null},"value":{"decision":"allow"}}"""
+        }?.getBoolean("allow"))
+        assertEquals(false, feedAnswer("FEED_DENY") { _, _ ->
+            """{"answer":{"kind":"decision","allow":false,"scope":null},"value":{"decision":"deny"}}"""
+        }?.getBoolean("allow"))
+    }
+
+    @Test fun notificationActionLinksKeepOnlySupportedActionsAndOpaqueTokens() {
+        assertEquals(FeedActionLink("evt-42", FeedAction.ALLOW),
+            feedActionLink("feed-action-allow-evt-42"))
+        assertEquals(FeedActionLink("evt-42", FeedAction.ALWAYS_ALLOW),
+            feedActionLink("feed-action-always_allow-evt-42"))
+        assertEquals(FeedActionLink("feed:evt.v1", FeedAction.ALWAYS_DENY),
+            feedActionLink("feed-action-always_deny-feed:evt.v1"))
+        assertNull(feedActionLink("feed-action-open-evt-42"))
+        assertNull(feedActionLink("feed-action-allow-"))
+        assertNull(feedActionLink("feed-action-allow-evt/42"))
+        assertNull(feedActionLink("feed-action-allow-evt%2F42"))
+        assertNull(feedActionLink("feed-action-allow-evt\u000042"))
+        assertEquals(FeedAnswerLink("evt-42", 2), feedAnswerLink("feed-answer-2-evt-42"))
+        assertNull(feedAnswerLink("feed-answer-4-evt-42"))
+        assertNull(feedAnswerLink("feed-answer-1-evt/42"))
+    }
+
+    @Test fun feedEventPostResolvesOnlyCurrentRowsAndMacRequestOwnerTokens() {
+        val request = MacFeedRequest(
+            id = "123", title = "Open", body = "body", kind = "question",
+            source = "cmux", url = null, createdAt = 1_000L,
+        )
+        val rows = listOf(
+            post("event-1"),
+            post("term-mac-a-session").copy(terminal = true),
+            post("request").copy(id = "ignored", macRequest = request),
+        )
+        assertEquals("event-1", feedEventPost("event-1", rows)?.id)
+        assertEquals("term-mac-a-session", feedEventPost("session", rows)?.id)
+        assertEquals("ignored", feedEventPost("feed-123", rows)?.id)
+        assertEquals("ignored", feedEventPost(macFeedToken("mac-a", "feed-123"), rows)?.id)
+        assertNull(feedEventPost("event-1", rows.take(1).map { it.copy(id = "other") }))
+        assertNull(feedEventPost("feed-123", rows.filterNot { it.id == "ignored" }))
     }
 
     @Test fun terminalHistoryDoesNotKeepAResolvedQuestionOrCrossMacSessionAuthority() {
@@ -191,5 +232,11 @@ class FeedTimelineTest {
         }
         assertEquals("/usr/local/bin/claude", feedProgram("/usr/local/bin/claude"))
         assertEquals("one\n\ttwo", feedPaste("one\r\n\t\u0000two\u001b\u007f"))
+    }
+
+    @Test fun terminalLedgerAcceptsTheDaemonNotificationFieldAndLegacyId() {
+        assertEquals("41", feedNotificationId(JSONObject("""{"notification":41}""")))
+        assertEquals("42", feedNotificationId(JSONObject("""{"id":"42","notification":41}""")))
+        assertNull(feedNotificationId(JSONObject("""{"notification":-1}""")))
     }
 }

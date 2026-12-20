@@ -72,6 +72,7 @@ internal data class DeveloperVariant(
 ) {
     val key get() = "devswitch.$name"
     fun selected(value: String?) = value?.takeIf { it in options } ?: default
+    fun availableIn(demo: Boolean) = demo || name != "billing.enabled"
 }
 
 private fun variant(name: String, title: String, default: String, vararg choices: Pair<String, String>) =
@@ -344,9 +345,9 @@ internal val developerVariants = listOf(
         "auto" to "Ask the Mac for it",
         "off" to "Off (compare without it)",
     ),
-    variant("chat.stackStill", "Chat Rows Still as the Composer Settles", "off",
-        "off" to "Composer placed by the newest change; stack frames use the last laid-out height",
+    variant("chat.stackStill", "Chat Rows Still as the Composer Settles", "on",
         "on" to "Composer placed by how the history came; stack frames use the list's height now",
+        "off" to "Composer placed by the newest change; stack frames use the last laid-out height",
     ),
     variant("compose.icons", "New Workspace Icons", "tile",
         "tile" to "Bordered tile (today)",
@@ -364,6 +365,23 @@ internal val developerVariants = listOf(
         "duotone" to "4 · Duotone",
         "prompt" to "5 · Prompt",
     ),
+    variant("tabs.workspacesIcon", "Workspaces Tab Icon", "panes",
+        "stack" to "A · Terminal stack (cmux)",
+        "panes" to "B · Split panes (cmux)",
+        "sidebar" to "C · Vertical tabs (cmux)",
+        "terminal" to "D · Terminal on window",
+        "windows" to "E · Mac windows",
+        "rail" to "F · Sidebar squares",
+        "layers" to "Stacked layers (before)",
+    ),
+    variant("tabs.chiefMark", "Chief Tab Mark", "live",
+        "live" to "Chief's avatar (live)",
+        "unset" to "No avatar (house)",
+        "letter" to "One letter (L)",
+        "letters" to "Two letters (AZ)",
+        "emoji" to "Emoji (🦊)",
+        "symbolic" to "Non-Latin (字)",
+    ),
 )
 
 private val byName = developerVariants.associateBy { it.name }
@@ -377,6 +395,7 @@ private val gateKeys = mapOf(
     "billing.enabled" to "billingDemo",
 )
 private val visualSwitches = setOf(
+    "tabs.workspacesIcon", "tabs.chiefMark",
     "tabs.history", "tabs.contentPaging", "tabs.pageMenu", "shell.toolbarPlacement",
     "compose.icons", "compose.glyphs", "palette.style", "workspaces.knob", "browser.keybar",
     "chat.indicator", "chat.jumpTop", "conversation.knob", "ui.spinner", "ui.spinner.page",
@@ -420,7 +439,7 @@ internal fun applyDevSwitchLink(uri: Uri, prefs: SharedPreferences): Boolean {
     return true
 }
 
-private fun SharedPreferences.Editor.change(entry: DeveloperVariant, value: String?) {
+internal fun SharedPreferences.Editor.change(entry: DeveloperVariant, value: String?) {
     val gate = gateKeys[entry.name]
     if (value == null || value == entry.default) {
         remove(entry.key)
@@ -540,7 +559,7 @@ private fun VariantList() {
     var lab by rememberSaveable { mutableStateOf(false) }
     SettingsGroup(footer = "A choice updates the corresponding preference. Experimental options apply only where the Android feature is available.") {
         developerVariants.forEach { item ->
-            if (item.name == "billing.enabled" && !demo) return@forEach
+            if (!item.availableIn(demo)) return@forEach
             key(item.name) {
                 val value = item.selected(stored[item.key] as? String)
                 val suffix = if (value == item.default) " (default)" else ""

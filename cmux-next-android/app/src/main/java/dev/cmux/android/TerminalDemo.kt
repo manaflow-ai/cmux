@@ -431,6 +431,11 @@ internal class TerminalDemo(private val nowMillis: () -> Long = { System.nanoTim
         line("7 punct   (see https://cmux.com/blog).")
         line("8 prose   nothing to open here")
         line("9 two     https://a.test and https://b.test")
+        line("10 codex  /Users/demo/cmux-next/.build/")
+        line("          reports/proof.html")
+        line("11 home   ~/reports/proof.html:12:5")
+        line("12 near")
+        line("          ~/reports/weekly/index.html")
     }
 
     private fun StringBuilder.git(args: List<String>) {

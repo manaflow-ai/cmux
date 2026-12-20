@@ -16,6 +16,23 @@ val onboardingResources = tasks.register<Sync>("syncOnboardingResources") {
         into("raw")
         rename { "onboarding_geist_ofl.txt" }
     }
+    // Rendered at 180 px in the shared catalog. Reuse both Home Screen looks
+    // for Automatic, and the pinned light rendition for fixed alternatives.
+    val previews = iosApp.resolve("CmuxMobileKit/Sources/CmuxMobileSettings/Resources/AppIconPreviews.xcassets")
+    listOf("Automatic", "Light", "Dark", "Mono", "Tinted", "TintedDark", "Clear", "ClearDark").forEach { style ->
+        val suffix = if (style == "Automatic") "" else "-$style"
+        val image = previews.resolve("AppIconPreview-AppIcon$suffix.imageset")
+        from(image.resolve("light.png")) {
+            into("mipmap-xxhdpi")
+            rename { "cmux_icon_${style.lowercase()}.png" }
+        }
+        if (style == "Automatic") {
+            from(image.resolve("dark.png")) {
+                into("mipmap-xxhdpi")
+                rename { "cmux_icon_automatic_night.png" }
+            }
+        }
+    }
     val catalog = kitResources.resolve("Assets.xcassets")
     from(catalog.resolve("OnboardingPushes.imageset/pushes.png")) {
         into("drawable-nodpi")
@@ -39,7 +56,9 @@ val symbolDrawables = layout.buildDirectory.dir("generated/agent-symbols/res/dra
 val importAgentSymbols by tasks.registering(Exec::class) {
     val bridge = rootProject.file("scripts/resources/agent_symbols.py")
     inputs.file(bridge)
-    inputs.files(fileTree(symbolCatalog) { include("cmux.agent.*.symbolset/*.svg") })
+    inputs.files(fileTree(symbolCatalog) {
+        include("cmux.agent.*.symbolset/*.svg", "cmux.workspaces.*.symbolset/*.svg")
+    })
     outputs.dir(symbolDrawables)
     commandLine("python3", bridge, symbolCatalog, symbolDrawables.get().asFile)
 }

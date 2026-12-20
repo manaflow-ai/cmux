@@ -144,7 +144,10 @@ internal fun workspaceSectionRows(
                 group = name, macId = group.mac, groupId = group.group.removePrefix("itm_g_"),
                 folded = group.folded, members = group.members.toInt(), groupColor = color(group.mac, group.group),
             ))
-        } else if (rows.isNotEmpty()) {
+        } else if (rows.isNotEmpty() || title.isNotEmpty()) {
+            // Rust can place a group immediately after the section title
+            // when every preceding loose workspace moved into Needs You.
+            // The title still belongs above that group, even if it is folded.
             add(WsSection("${section.name}/${run++}", title, rows.toList()))
         }
         heading = null

@@ -123,11 +123,22 @@ private fun ChiefConsentDialog(ui: ChiefThreadState, retryConfirm: Boolean, subm
         confirmButton = {
             TextButton(onClick = {
                 session.grantConsent()
-                if (retryConfirm && retryTurn != null) session.send(retryTurn) else submit()
-                ui.retryFor = null
-                ui.consent = false
-            }, enabled = if (retryConfirm) session.canSend && retryTurn != null else ui.ready) { Text(stringResource(R.string.ios_chief_mobile_chief_aiconsent_agree)) }
+                val sent = if (retryConfirm && retryTurn != null) session.send(retryTurn) else {
+                    submit()
+                    true
+                }
+                if (sent) {
+                    ui.retryFor = null
+                    ui.consent = false
+                }
+            }, enabled = if (retryConfirm) session.canSend && retryTurn != null else ui.ready,
+                modifier = Modifier.testTag("chief.consent.agree")) {
+                Text(stringResource(R.string.ios_chief_mobile_chief_aiconsent_agree))
+            }
         },
-        dismissButton = { TextButton(onClick = { ui.consent = false; ui.retryFor = null }) { Text("Not Now") } },
+        dismissButton = { TextButton(
+            onClick = { ui.consent = false; ui.retryFor = null },
+            modifier = Modifier.testTag("chief.consent.cancel"),
+        ) { Text("Not Now") } },
     )
 }

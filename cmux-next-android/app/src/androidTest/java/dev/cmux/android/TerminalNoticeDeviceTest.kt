@@ -76,6 +76,47 @@ class TerminalNoticeDeviceTest {
         ui.onNodeWithTag("terminal-message").assertTextContains("unfinished")
     }
 
+    @Test fun clearStaysDisabledInTheDrawerAndPaletteWhileDetached() = launch("terminal-disconnected", "dark") {
+        waitFor(hasText("This Mac is offline."))
+        ui.onNodeWithTag("workspace.tabs.active").performClick()
+        waitFor(hasText("Command Palette…"))
+        val clear = hasText("Clear") and !hasAnyAncestor(hasTestTag("terminal-keybar"))
+        ui.onNode(clear).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        ui.onNodeWithText("Command Palette…").performScrollTo().performClick()
+        ui.onNodeWithText("Search actions").performTextInput("clear")
+        ui.onNode(clear).assertIsDisplayed().assertIsNotEnabled()
+    }
+
+    @Test fun demoPageClearKeepsTheUnsentComposerDraft() = launch("terminal-links", "light") {
+        waitFor(hasContentDescription("Keyboard") and isEnabled() and hasAnyAncestor(hasTestTag("terminal-keybar")))
+        ui.onNodeWithTag("terminal-message").performTextInput("unfinished")
+        ui.onNodeWithTag("workspace.tabs.active").performClick()
+        waitFor(hasText("Command Palette…"))
+        val clear = hasText("Clear") and !hasAnyAncestor(hasTestTag("terminal-keybar"))
+        ui.onNode(clear).performScrollTo().assertIsEnabled().performClick()
+        waitFor(hasTestTag("workspace.tabs.active"))
+        ui.onNodeWithTag("terminal-message").assertTextContains("unfinished")
+    }
+
+    @Test fun takeoverWaitsForRetryOrTypingAndKeepsTheDraft() {
+        for (theme in listOf("dark", "light")) {
+            launch("terminal-taken-over", theme) {
+                waitFor(hasText("Taken over by MacBook Pro"))
+                assertTrue(bounds("terminal-connection").bottom < bounds("terminal-grid").center.y)
+                ui.onNodeWithTag("terminal-message").performTextInput("unfinished")
+                waitFor(hasContentDescription("Keyboard") and isEnabled() and hasAnyAncestor(hasTestTag("terminal-keybar")))
+                ui.onNodeWithTag("terminal-message").assertTextContains("unfinished")
+                ui.onNodeWithText("Taken over by MacBook Pro").assertDoesNotExist()
+            }
+            launch("terminal-superseded", theme) {
+                waitFor(hasText("Opened in another view"))
+                ui.onNodeWithText("Retry").performClick()
+                waitFor(hasContentDescription("Keyboard") and isEnabled() and hasAnyAncestor(hasTestTag("terminal-keybar")))
+                ui.onNodeWithText("Opened in another view").assertDoesNotExist()
+            }
+        }
+    }
+
     private fun chipsClearBar(tag: String) {
         val chip = ui.onNodeWithTag(tag).assertIsDisplayed().assertHeightIsAtLeast(44.dp)
             .fetchSemanticsNode().boundsInRoot

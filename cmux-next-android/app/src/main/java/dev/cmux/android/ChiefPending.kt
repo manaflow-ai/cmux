@@ -15,7 +15,10 @@ internal data class ChiefPending(
     val sentAt: Long = System.currentTimeMillis(),
 ) {
     fun encode(): JSONObject = JSONObject().put("client", draft.client).put("body", draft.text)
-        .put("retry_parts", draft.retryParts).put("sent_at", sentAt).put("uri", draft.uri).put("reply", draft.reply).put("provider", provider).put("failed", failed)
+        .put("retry_parts", draft.retryParts).put("sent_at", sentAt).put("uri", draft.uri)
+        .put("uris", JSONArray(if (draft.uri == null) draft.localUris else draft.localUris.drop(1)))
+        .put("reply", draft.reply)
+        .put("provider", provider).put("failed", failed)
 
     companion object {
         fun read(record: JSONObject): ChiefPending? {
@@ -23,11 +26,14 @@ internal data class ChiefPending(
             val provider = record.text("provider") ?: return null
             val body = record.opt("body") as? String ?: return null
             val uri = record.text("uri")
+            val uris = record.optJSONArray("uris")?.let { values ->
+                (0 until values.length()).mapNotNull { values.opt(it) as? String }
+            }.orEmpty()
             val parts = record.optJSONArray("retry_parts")
-            if (record.has("retry_parts") && (parts == null || !chiefCanReplay(parts) || uri != null)) return null
-            if (body.isBlank() && uri == null && parts == null || record.has("uri") && uri == null) return null
+            if (record.has("retry_parts") && (parts == null || !chiefCanReplay(parts) || uri != null || uris.isNotEmpty())) return null
+            if (body.isBlank() && uri == null && uris.isEmpty() && parts == null || record.has("uri") && uri == null) return null
             val timestamp = record.optLong("sent_at")
-            return ChiefPending(ChiefDraft(body, uri, record.text("reply"), client, parts), provider,
+            return ChiefPending(ChiefDraft(body, uri, record.text("reply"), client, parts, uris), provider,
                 record.optBoolean("failed") || timestamp <= 0, timestamp)
         }
     }

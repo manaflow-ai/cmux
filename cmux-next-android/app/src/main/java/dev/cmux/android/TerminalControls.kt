@@ -209,6 +209,7 @@ internal fun TerminalKeys(
     onFocusComposer: (() -> Unit)? = null,
     onHideToolbar: (() -> Unit)? = null,
     onZoom: ((Int) -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalTerminalPalette.current
     val prefs = LocalPrefs.current
@@ -337,7 +338,7 @@ internal fun TerminalKeys(
         preedit, color = palette.foreground, fontFamily = FontFamily.Monospace,
         modifier = Modifier.padding(horizontal = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
-    Box(Modifier.fillMaxWidth()) {
+    Box(modifier.fillMaxWidth()) {
         AndroidView(
             factory = { keyboard },
             modifier = Modifier.size(1.dp),

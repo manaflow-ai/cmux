@@ -41,7 +41,11 @@ class WorkspaceTabsTest {
 
     @Test
     fun pageRespectsTerminalControlsAndRemoteContent() {
-        assertTrue(WorkspaceSwipe.keepsDrag("terminal", 70f))
+        // Composer, row and bottom padding all page. The actual key row and
+        // an editing field are protected by a hit test inside TerminalPage.
+        assertFalse(WorkspaceSwipe.keepsDrag("terminal", 70f))
+        assertFalse(WorkspaceSwipe.keepsDrag("terminal", 1f))
+        assertFalse(WorkspaceSwipe.keepsDrag("terminal-chat", 40f))
         assertFalse(WorkspaceSwipe.keepsDrag("terminal", 200f))
         assertTrue(WorkspaceSwipe.keepsDrag("browser", 200f))
         assertFalse(WorkspaceSwipe.keepsDrag("browser", 42f))
@@ -167,6 +171,22 @@ class WorkspaceTabsTest {
             val link = if (tab.kind == "agent") "cmux://session/acp-8" else "cmux://tab/tab_7"
             assertEquals(link, all.single { it.title == "Copy Tab Link" }.text)
             assertEquals(tab.kind != "agent", drawer.any { it.command == TabCommand.Duplicate })
+        }
+    }
+
+    @Test
+    fun savedGroupsHaveSeparatePaletteActionsAndLayoutPagesStayOutOfMenus() {
+        val tab = shell.copy(surface = "7", pane = "2")
+        val current = workspace.editTab(tab)
+        for (demo in listOf(false, true)) {
+            val palette = current.tabCommands(tab, demo, emptyList())
+            assertTrue(palette.none { it.title == "Screens" || it.title == "Panes" })
+            val groups = palette.filter { it.command == TabCommand.SavedGroups }
+            assertEquals(listOf("Reopen Saved Tab Group…", "Delete Saved Tab Group…"), groups.map { it.title })
+            assertEquals(listOf(SavedGroupAction.Reopen, SavedGroupAction.Delete), groups.map { it.savedAction })
+            assertTrue(palette.drawerRows(tab.kind).none { it.command == TabCommand.SavedGroups })
+            assertTrue(current.copy(offline = true).tabCommands(tab, demo, emptyList())
+                .none { it.command == TabCommand.SavedGroups })
         }
     }
 

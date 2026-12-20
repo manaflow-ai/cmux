@@ -69,6 +69,35 @@ class ChiefTranscriptTest {
         assertTrue(runCatching { ChiefDraft(" ", null, null).operation(null) }.isFailure)
     }
 
+    @Test fun multiPhotoDraftPreservesPickerOrderAndWireParts() {
+        val draft = ChiefDraft(
+            "Compare these",
+            "content://photos/one",
+            null,
+            uris = listOf("content://photos/one", "content://photos/two", "content://photos/one"),
+        )
+        val first = JSONObject().put("type", "attachment").put("hash", "a")
+        val second = JSONObject().put("type", "attachment").put("hash", "b")
+        val operation = draft.operation(first, listOf(second))
+        val parts = operation.getJSONArray("parts")
+        assertEquals(3, parts.length())
+        assertEquals("a", parts.getJSONObject(0).getString("hash"))
+        assertEquals("b", parts.getJSONObject(1).getString("hash"))
+        assertEquals("Compare these", parts.getJSONObject(2).getString("text"))
+        assertEquals(listOf("content://photos/one", "content://photos/two"), draft.localUris)
+    }
+
+    @Test fun multiPhotoPendingRoundTripKeepsAllLocalUris() {
+        val draft = ChiefDraft(
+            "two photos", "content://photos/one", null,
+            uris = listOf("content://photos/one", "content://photos/two"),
+        )
+        val restored = requireNotNull(ChiefPending.read(ChiefPending(draft, "provider", false).encode()))
+        assertEquals(draft.localUris, restored.draft.localUris)
+        assertEquals(draft.text, restored.draft.text)
+        assertEquals(draft.localUris, draft.pending().localAttachments)
+    }
+
     @Test fun retractedMessagesCannotRevealTheirBodiesOrFiles() {
         val input = JSONObject("""{
             "id": "m1", "seq": 9, "author": "user_local", "client_msg_id": "abc",
@@ -158,6 +187,15 @@ class ChiefTranscriptTest {
         assertEquals("Allow Claude in cmux to run cargo test -p cmux-mobile-link?", row.body)
         assertEquals(row.body, row.pendingQuestions.single().items.single().prompt)
         assertFalse(row.mine)
+    }
+
+    @Test fun failedReplyRetryReusesTheAnsweredPromptParts() {
+        val rows = ChiefSamples.thread("chief-turn-failed")
+        val retry = requireNotNull(chiefRetryTurn(rows))
+        assertEquals("Failure retry check light", retry.text)
+        assertEquals(1, retry.retryParts?.length())
+        assertEquals("text", retry.retryParts?.getJSONObject(0)?.getString("type"))
+        assertNotEquals(rows.first { it.mine }.clientId, retry.client)
     }
 
     @Test fun questionAcceptsOnlyTheOfferedAnswer() {

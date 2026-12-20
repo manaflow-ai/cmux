@@ -7,6 +7,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -110,6 +111,26 @@ class ChiefComposerDeviceTest {
         assertTrue("composer clears the restored tabs", controls.bottom <= bar.top)
     }
 
+    /** chief-return-keeps-place counterpart: a real lifecycle background/return
+     * keeps the unsent text and restores an active editor that can take input. */
+    @Test fun chiefReturnKeepsDraftAndComposerKeyboardReadyAfterLifecycleReturn() = launch("chief") { scenario ->
+        awaitTag("chief.composer")
+        val composer = tag("chief.composer")
+        composer.performClick().performTextInput("Keep this after return")
+        assertDocked(scenario)
+        scenario.moveToState(Lifecycle.State.CREATED)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitUntil(10_000) { composer.isDisplayed() }
+        composer.assertTextContains("Keep this after return")
+        assertDocked(scenario)
+        // Lifecycle return restores the active editor. Keep that focus intent
+        // and append through the IME. Clicking again would place the caret at
+        // the tap coordinate and make the assertion depend on layout width.
+        composer.assertIsFocused()
+        composer.performTextInput(" and type")
+        composer.assertTextEquals("Keep this after return and type")
+    }
+
     @Test fun failedTurnAlsoKeepsTheComposerAboveTheKeyboard() = launch("chief-turn-failed") { scenario ->
         awaitTag("chief.composer")
         assertDocked(scenario)
@@ -128,6 +149,35 @@ class ChiefComposerDeviceTest {
         compose.onNodeWithContentDescription("Send").assertIsDisplayed().performClick()
         compose.waitForIdle()
         text("first line\nsecond line").assertIsDisplayed()
+    }
+
+    /** composer-no-scroll-indicator: Compose's BasicTextField remains a
+     * bounded editor without exposing a vertical scrollbar while a long draft
+     * is entered. */
+    @Test fun chiefComposerLongDraftHasNoScrollIndicatorSemantics() = launch("chief-keyboard") {
+        awaitTag("chief.composer")
+        tag("chief.composer").performTextReplacement((1..20).joinToString("\n") { "line $it" })
+        compose.waitForIdle()
+        val semantics = tag("chief.composer").fetchSemanticsNode().config
+        assertTrue("composer is not a scrolling container", !semantics.contains(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
+    }
+
+    /** composer-pull-follows-finger: the composer bar's production modifier
+     * follows a downward IME pull and returns to rest after release. */
+    @Test fun chiefComposerPullGestureKeepsBarWithinVisibleWindow() = launch("chief-keyboard") { scenario ->
+        awaitTag("chief.controls")
+        val before = tag("chief.controls").fetchSemanticsNode().boundsInWindow
+        tag("chief.controls").performTouchInput {
+            swipe(center, center + androidx.compose.ui.geometry.Offset(0f, 48f), 300)
+        }
+        // IME dismissal and the pull spring settle on separate frames. Wait for
+        // a measured, non-empty bar before checking its final placement.
+        compose.waitUntil(2_000) {
+            val bounds = tag("chief.controls").fetchSemanticsNode().boundsInWindow
+            bounds.bottom > bounds.top
+        }
+        val after = tag("chief.controls").fetchSemanticsNode().boundsInWindow
+        assertTrue("composer remains visible after pull", after.bottom > after.top && after.top >= before.top - 8f)
     }
 
     /** CH-02 chief-field-glass-over-messages */

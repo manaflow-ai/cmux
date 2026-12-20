@@ -81,6 +81,62 @@ class WorkspaceListDeviceTest {
         waitForRow()
     }
 
+    @Test fun swipeAndLongPressFollowThisPhonesOpenAndExplicitMarks() = launch("search") {
+        val key = "workspaces.row/studio/fleet"
+        ui.onNodeWithTag("workspaces.search").performTextInput("fleet")
+        ui.waitUntilAtLeastOneExists(hasTestTag(key), 15_000)
+        val row = ui.onNodeWithTag(key)
+        row.performClick()
+        leaveDetail()
+        row.performTouchInput { swipeLeft() }
+        ui.onNodeWithText("Unread").assertIsDisplayed().performClick()
+        ui.waitUntilAtLeastOneExists(hasText("Done", substring = true) and hasTestTag(key), 5_000)
+        row.performTouchInput { longClick() }
+        ui.onNodeWithTag("workspace.menu.read").performScrollTo()
+            .assertContentDescriptionEquals("Mark Workspace as Read").performClick()
+        ui.waitUntilDoesNotExist(hasText("Done", substring = true) and hasTestTag(key), 5_000)
+        row.performTouchInput { swipeLeft() }
+        ui.onNodeWithText("Unread").assertIsDisplayed()
+        ui.onNodeWithTag(toolbar).assertDoesNotExist()
+    }
+
+    @Test fun rowCanMoveToAnExistingGroupThenRemoveWithoutASubmenu() = launch("workspaces") {
+        waitForRow()
+        val row = ui.onNodeWithTag(first)
+        row.performTouchInput { longClick() }
+        ui.onNodeWithTag("workspace.menu.group").performScrollTo().performClick()
+        ui.onNodeWithTag("workspace.group.choice.Development").performScrollTo().performClick()
+        ui.waitUntilDoesNotExist(hasTestTag("workspace.group.choice.Development"), 5_000)
+        row.performTouchInput { longClick() }
+        ui.onNodeWithTag("workspace.menu.group-move").performScrollTo()
+            .assertContentDescriptionEquals("Remove Workspace from Group").performClick()
+        ui.waitUntilDoesNotExist(hasTestTag("workspace.menu.group-move"), 5_000)
+        row.performTouchInput { longClick() }
+        ui.onNodeWithTag("workspace.menu.group-move").assertDoesNotExist()
+        ui.onNodeWithTag("workspace.menu.group").performScrollTo().performClick()
+        ui.onNodeWithText("Move Workspace to New Group").assertIsDisplayed()
+    }
+
+    @Test fun overviewMoreSharesWorkspaceGroupPinAndReadActions() = launch("overview") {
+        val more = ui.onNodeWithTag("workspace.grid.more", useUnmergedTree = true)
+        fun open() {
+            ui.waitUntilAtLeastOneExists(hasTestTag("workspace.tabs.grid"), 15_000)
+            more.performTouchInput { click() }
+        }
+        open()
+        ui.onNodeWithTag("workspace.grid.menu.unread").performClick()
+        open()
+        ui.onNodeWithTag("workspace.grid.menu.read").assertExists()
+        ui.onNodeWithTag("workspace.grid.menu.group").performClick()
+        ui.onNodeWithTag("workspace.group.choice.Development").performClick()
+        open()
+        ui.onNodeWithTag("workspace.grid.menu.group-move").assertExists()
+        ui.onNodeWithTag("workspace.grid.menu.pin").performClick()
+        open()
+        ui.onNodeWithTag("workspace.grid.menu.unpin").assertExists()
+        ui.onNodeWithTag("workspace.grid.menu.group-move").performClick()
+    }
+
     @Test fun searchOpensMatchedWorkspaceAndBackRestoresFilteredRows() = launch("search") {
         val search = ui.onNodeWithTag("workspaces.search")
         search.performTextInput("transport")

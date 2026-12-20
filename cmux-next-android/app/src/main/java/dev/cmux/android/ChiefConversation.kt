@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 @Composable
 internal fun ChiefConversation(
@@ -157,6 +158,17 @@ private fun ChiefThreadInput(ui: ChiefThreadState, scene: String, initialDraft: 
         }
     }
     val keyboard = LocalSoftwareKeyboardController.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, ui) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && ui.editorFocused) {
+                ui.focus.requestFocus()
+                keyboard?.show()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(ui.reply, ui.selecting) {
         if (ui.reply != null && !ui.selecting) {
             focus.requestFocus()
@@ -170,8 +182,24 @@ private fun ChiefThreadInput(ui: ChiefThreadState, scene: String, initialDraft: 
         }
     }
     if (demo && scene == "chief-media") ChiefDraftMediaDemo { ui.file = it }
-    ChiefFilePicker(ui.pickingFile) { uri -> ui.pickingFile = false; if (uri != null) ui.file = uri }
-    ChiefMediaPicker(ui.picking) { uri -> ui.picking = false; if (uri != null) ui.file = uri }
+    if (demo && scene == "chief-media-multiple") ChiefDraftMediaMultiDemo {
+        ui.attachments.value = it
+        ui.file = it.firstOrNull()
+    }
+    ChiefFilePicker(ui.pickingFile) { uri ->
+        ui.pickingFile = false
+        if (uri != null) {
+            ui.attachments.value = listOf(uri)
+            ui.file = uri
+        }
+    }
+    ChiefMediaPickerMultiple(ui.picking, limit = 10) { uris ->
+        ui.picking = false
+        if (uris.isNotEmpty()) {
+            ui.attachments.value = uris.distinct()
+            ui.file = uris.first()
+        }
+    }
 }
 
 @Composable

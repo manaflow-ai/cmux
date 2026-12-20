@@ -36,6 +36,24 @@ class TerminalSizeDeviceTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun rustClaimDebounceKeepsTheOriginalDeadlineAndReleasesBackgroundImmediately() {
+        val lease = TerminalViewportLease()
+        fun update(now: Long, visible: Boolean = true, active: Boolean = true,
+            covered: Boolean = false, obscured: Boolean = false) =
+            lease.update(visible, active, covered, obscured, now)
+        assertEquals(false, update(0, visible = false).claims)
+        assertEquals(true, update(1).claims)
+        val due = 1_000_000_002L
+        assertEquals(due, update(2, covered = true).recheckAtNs)
+        assertEquals(due, update(50, obscured = true).recheckAtNs)
+        assertEquals(false, update(due, visible = false).claims)
+        assertEquals(true, update(due + 1).claims)
+        assertTrue(update(due + 2, visible = false).recheckAtNs != null)
+        assertEquals(null, update(due + 3).recheckAtNs)
+        assertEquals(false, update(due + 4, active = false).claims)
+        assertEquals(true, update(due + 5).claims)
+    }
+
     private fun launch(scene: String, theme: String, body: ActivityScenario<MainActivity>.() -> Unit) {
         check(BuildConfig.DEBUG && demoScene(true, scene) == scene)
         val demo = context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)

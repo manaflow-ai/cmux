@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -125,6 +126,47 @@ class FeedTimelineUiTest {
         compose.onNodeWithTag("feed.clearAllNotifications").assertDoesNotExist()
     }
 
+    @Test fun macRequestsHaveOneLinkAndNoAgentOrTerminalActions() = launch("feed") { activity ->
+        val payload = """{"items":[
+            {"id":"fi_review","title":"[pay](https://evil.example) **now**","body":"Review in GitHub",
+             "source":"GitHub","url":"https://github.com/acme/app/pull/1"},
+            {"id":"fi_auth","title":"Sign in to GitHub","kind":"signIn"}
+        ]}"""
+        val (review, signIn) = requireNotNull(MacFeedRequest.parse(payload.encodeToByteArray()))
+            .map { it.post("mac", "Studio") }
+        val row = mutableStateOf(review)
+        val events = mutableListOf<FeedAction>()
+        compose.runOnUiThread {
+            activity.setContent {
+                MaterialTheme {
+                    FeedCard(row.value, read = false, pending = false, replying = false, revealed = false,
+                        replies = emptyList(), failure = null, reveal = {}, action = { events += it },
+                        answer = { error("No agent") }, reply = { error("No chat") })
+                }
+            }
+        }
+        compose.onNodeWithText("[pay](https://evil.example) **now**\n\nReview in GitHub", useUnmergedTree = true)
+            .assertIsDisplayed()
+        compose.onNodeWithText("Open in Terminal").assertDoesNotExist()
+        compose.onNodeWithTag("feed.action.${review.id}.REPLY").assertDoesNotExist()
+        compose.onNodeWithTag("feed.row.${review.id}").performClick()
+        compose.onNodeWithTag("feed.action.${review.id}.OPEN").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(FeedAction.OPEN, FeedAction.OPEN), events)
+            row.value = signIn
+        }
+        compose.onNodeWithText("Continue on Studio.", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("feed.action.${signIn.id}.OPEN").assertDoesNotExist()
+        compose.onNodeWithTag("feed.action.${signIn.id}.REPLY").assertDoesNotExist()
+        compose.onNodeWithTag("feed.row.${signIn.id}").performClick()
+        compose.runOnIdle { assertEquals(FeedAction.READ, events.last()) }
+        compose.onNodeWithContentDescription("Event actions").performClick()
+        compose.onNodeWithText("Open link").assertDoesNotExist()
+        compose.onNodeWithText("Mute this workspace").assertDoesNotExist()
+        compose.onNodeWithText("Done").performClick()
+        compose.runOnIdle { assertEquals(FeedAction.DONE, events.last()) }
+    }
+
     @Test fun arrivalsPreserveVisibleReader() = launch("feed") { activity ->
         // Drive an actual arrival while the list is scrolled, between the two measurements.
         lateinit var model: FeedModel
@@ -154,8 +196,8 @@ class FeedTimelineUiTest {
     }
 
     @Test fun longMarkdownHasBoundedCollapsedHeight() {
-        // AgentMarkdown uses native text even for rich cells. Traversing many pages must
-        // never accumulate web engines, including for prefetched / hidden cards.
+        // Rich Markdown stays native. Only the two Temml displays in the math
+        // card can own web engines and scrolling away must release them.
         fun countWebViews(view: View): Int = when (view) {
             is WebView -> 1
             is ViewGroup -> (0 until view.childCount).sumOf { countWebViews(view.getChildAt(it)) }
@@ -165,7 +207,16 @@ class FeedTimelineUiTest {
             val list = compose.onNodeWithTag("feed.list")
             repeat(12) { index ->
                 list.performScrollToIndex(index * 2)
-                compose.runOnIdle { assertEquals(0, countWebViews(activity.window.decorView)) }
+                val equation = hasTestTag("math.display") or hasTestTag("math.loading")
+                val math = hasAnyAncestor(hasTestTag("feed.body.f-math"))
+                compose.onAllNodes(equation and !math, useUnmergedTree = true).assertCountEquals(0)
+                val cards = compose.onAllNodesWithTag("feed.body.f-math", useUnmergedTree = true)
+                    .fetchSemanticsNodes().size
+                compose.runOnIdle {
+                    val engines = countWebViews(activity.window.decorView)
+                    assertTrue("Unexpected WebViews at item ${index * 2}: $engines for $cards math cards",
+                        engines <= 2 * cards)
+                }
             }
         }
         launch("feed-show-more") {
@@ -232,6 +283,7 @@ class FeedTimelineUiTest {
     @Test fun anExplicitLastingChoiceDisplaysItsOwnResult() = launch("feed-permission") {
         compose.onNodeWithTag("feed.permission.f-permission.ALWAYS_ALLOW").performClick()
         compose.waitUntilAtLeastOneExists(hasText("Allowed: Always allow"), 10_000)
+        compose.onNodeWithText("Allowed: Always allow").assertIsDisplayed()
         compose.onNodeWithText("Allowed once", useUnmergedTree = true).assertDoesNotExist()
     }
 
@@ -252,6 +304,7 @@ class FeedTimelineUiTest {
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Denied", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithText("Denied", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("Allowed once", useUnmergedTree = true).assertDoesNotExist()
     }
 

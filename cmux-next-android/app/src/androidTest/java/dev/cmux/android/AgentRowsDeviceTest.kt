@@ -114,13 +114,18 @@ class AgentRowsDeviceTest {
             reads.incrementAndGet()
             org.json.JSONObject().put("mimeType", image.mimeType).put("data", image.data)
         }
+        // This isolated host replaces LiveProvider. The outgoing prompt still
+        // resolves its bubble through the appearance store.
+        val appearance = MacAppearanceThemeStore(MacAppearanceCache(app.cacheDir.resolve("test-agent-photos")))
         scenario.onActivity { activity ->
             activity.setContent {
-                MaterialTheme {
-                    Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                        AgentMessage(prompt, "", false, null, act = {
-                            if (it == AgentAction.ATTACHMENT) files.incrementAndGet()
-                        }, answer = {}, promptImages = loader)
+                CompositionLocalProvider(LocalMacAppearance provides appearance) {
+                    MaterialTheme {
+                        Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+                            AgentMessage(prompt, "", false, null, act = {
+                                if (it == AgentAction.ATTACHMENT) files.incrementAndGet()
+                            }, answer = {}, promptImages = loader)
+                        }
                     }
                 }
             }

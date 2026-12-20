@@ -202,6 +202,11 @@ internal fun TelemetrySession(session: LiveSession, lifecycle: Lifecycle) {
                     )))
                 }
                 launch {
+                    // The existing reader resets the Rust window when a grant
+                    // goes away. It never opens a second link or network probe.
+                    recorder.timelineOn.drop(1).collect { linkDiagnostics?.heartbeat() }
+                }
+                launch {
                     val ownerScope = this
                     try {
                         combine(session.macId, session.status) { id, status ->
@@ -220,7 +225,7 @@ internal fun TelemetrySession(session: LiveSession, lifecycle: Lifecycle) {
                                 val generation = Any()
                                 diagnosticsGeneration.set(generation)
                                 linkDiagnostics = session.startLinkDiagnostics(
-                                    id, ownerScope, { recorder.enabled.value },
+                                    id, ownerScope, { recorder.enabled.value && recorder.timelineOn.value },
                                     onSample = { sample ->
                                         val current = diagnosticsGeneration.get()
                                         val retiring = retiringDiagnosticsGeneration.get()

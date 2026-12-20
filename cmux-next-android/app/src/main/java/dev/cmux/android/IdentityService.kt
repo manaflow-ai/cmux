@@ -51,6 +51,13 @@ internal suspend fun <T> identityIO(operation: suspend () -> T): T = withContext
 internal class IdentityService(context: Context) {
     internal val app = context.applicationContext
     internal val vault = IdentityVault(app)
+    internal val diagnosticRelay = DiagnosticRelay()
+
+    init {
+        // Resolve a tagged debug handoff before any identity or Cloud request is made.
+        // The resolver caches the result for this process and the release stub is a no-op.
+        DeveloperBackend.initialize(app)
+    }
     val sessionExpired = expired.asStateFlow()
 
     private companion object {
@@ -85,6 +92,7 @@ internal class IdentityService(context: Context) {
 
     private fun owner(active: JSONObject) = LaunchSession(
         active.text("id") ?: throw signedOut(), active.optBoolean("demo"),
+        active.text("sessionId") ?: throw signedOut(),
     )
 
     private suspend fun bind(active: JSONObject, newLogin: Boolean = false): LaunchAccount {
@@ -207,6 +215,15 @@ internal class IdentityService(context: Context) {
         true
     }
 
+    /** A fresh staging session from the developer's Mac still goes through
+     * the same provider account check, session gate and encrypted vault as OAuth. */
+    internal suspend fun acceptDevelopmentSession(access: String, refresh: String) = identityIO {
+        check(BuildConfig.DEBUG && androidPairingBundleId() != null)
+        require(access.isNotBlank() && refresh.isNotBlank())
+        val request = begin()
+        finish(JSONObject().put("access_token", access).put("refresh_token", refresh), request)
+    }
+
     private suspend fun begin(): String = gate.withLock {
         if (vault.get(SESSION) != null) throw IdentityError("Sign out before switching accounts.")
         callbacks.reset()
@@ -238,6 +255,7 @@ internal class IdentityService(context: Context) {
             .put("email", user.text("primary_email") ?: user.text("display_name") ?: "cmux user")
             .put("selected", user.optJSONObject("selected_team")?.text("id"))
             .put("demo", reviewContentForVerifiedAccount(user))
+            .put("diagnosticTeam", diagnosticTeamAccount(user))
         gate.withLock {
             currentCoroutineContext().ensureActive()
             checkRequest(request)
@@ -524,6 +542,7 @@ internal class IdentityService(context: Context) {
         } else {
             vault.put(SESSION, null, *sessionRecords, *extra)
         }
+        diagnosticRelay.clear()
         callbacks.reset()
         expired.value = true
         IdentityPresence.stop()

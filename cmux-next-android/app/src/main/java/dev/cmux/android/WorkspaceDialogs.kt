@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +40,7 @@ private fun WorkspaceOption(
     swatch: Long? = null,
     selected: Boolean = false,
     tag: String? = null,
+    spoken: String? = null,
     click: () -> Unit,
 ) {
     val palette = MaterialTheme.colorScheme
@@ -49,6 +51,7 @@ private fun WorkspaceOption(
     }
     Row(
         Modifier.fillMaxWidth().then(if (tag == null) Modifier else Modifier.testTag(tag))
+            .then(if (spoken == null) Modifier else Modifier.semantics { contentDescription = spoken })
             .clickable(enabled = enabled, role = Role.Button, onClick = click)
             .heightIn(min = 48.dp).padding(horizontal = 18.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -165,7 +168,8 @@ internal fun WorkspaceDialogs(
     row: WsItem?,
     mac: WsMac?,
     rows: List<WsItem>,
-    groups: List<String>,
+    groupChoices: List<WorkspaceGroupChoice>,
+    moveToGroup: (WorkspaceGroupChoice) -> Unit,
     dismiss: () -> Unit,
     act: (String, String) -> Unit,
     scene: String = "",
@@ -174,6 +178,7 @@ internal fun WorkspaceDialogs(
     createAgentOn: ((String, String) -> Unit)? = null,
 ) {
     val prefs = LocalPrefs.current
+    val groups = groupChoices.map { it.name }
     val availableMacs = workspaceSource().macs.filter { it.online }
     val group = page.removePrefix("group:").takeIf { page.startsWith("group:") }
     var trail by remember(page, row?.id, mac?.id) { mutableStateOf(listOf(page)) }
@@ -215,6 +220,10 @@ internal fun WorkspaceDialogs(
     val groupRows = members.filter { it.group == group && (groupId == null || it.groupId == groupId) }
     val otherGroups = members.filter { it.group != null && it.group != group }
     val index = members.indexOfFirst { it.id == row?.id }
+    val container = row?.let { workspaceContainer(members, it) }.orEmpty()
+    val place = container.indexOfFirst { it.id == row?.id }
+    val steps = container.stepRows()
+    val stepIndex = steps.indexOfFirst { it.id == row?.id }
     val mode = settingsFolderMode(mac.id, prefs.getString("folderAccess.${mac.id}", null),
         prefs.getBoolean("folderAllowAll", true), prefs.contains("folderAllowAll"))
     val demo = LocalDemo.current
@@ -344,7 +353,7 @@ internal fun WorkspaceDialogs(
                                     send("clear-colors")
                                 }
                             }
-                            page -> if (group != null) {
+                            (if (group != null) page else "menu") -> if (group != null) {
                                 WorkspaceOption("New Workspace in Group", Icons.Outlined.Add) { send("group-new") }
                                 if (groupRows.isNotEmpty() || groupId != null || LocalDemo.current) {
                                     WorkspaceOption("Rename Group…", Icons.Outlined.Edit) { go("group-rename") }
@@ -393,21 +402,20 @@ internal fun WorkspaceDialogs(
                                 }
                             }
                             "options" -> if (row != null) {
-                                WorkspaceOption(if (row.unread) "Mark Workspace as Read" else "Mark Workspace as Unread") {
-                                    send("unread")
-                                }
                                 WorkspaceOption("Clear Workspace Name") { send("clear-name") }
                             }
                             "group" -> if (row != null) {
-                                for (name in groups) {
-                                    WorkspaceOption(name, Icons.Outlined.Folder, selected = row.group == name) {
-                                        send("group-move", name)
-                                    }
+                                val choices = groupChoices.filterNot {
+                                    if (row.groupId != null) it.id == row.groupId else row.group == it.name
                                 }
+                                for (choice in choices) {
+                                    WorkspaceOption(choice.name, Icons.Outlined.Folder,
+                                        tag = "workspace.group.choice.${choice.id ?: choice.name}") { moveToGroup(choice) }
+                                }
+                                if (choices.isNotEmpty()) HorizontalDivider()
                                 WorkspaceOption("Move Workspace to New Group", Icons.Outlined.CreateNewFolder) {
                                     go("group-create")
                                 }
-                                if (row.group != null) WorkspaceOption("Remove Workspace from Group") { send("group-move") }
                             }
                             "placement" -> for (place in listOf("above", "below", "top", "bottom")) {
                                 val edge = place.replaceFirstChar { it.uppercaseChar() }
@@ -420,16 +428,30 @@ internal fun WorkspaceDialogs(
                                 WorkspaceOption("By Directory", Icons.Outlined.Folder) { send("sort", "directory") }
                             }
                             "move" -> {
-                                WorkspaceOption("Move Workspace Up", enabled = index > 0) { send("move", "up") }
-                                WorkspaceOption("Move Workspace Down", enabled = index < members.lastIndex) { send("move", "down") }
-                                WorkspaceOption("Move Workspace Above…", more = true) { go("above") }
-                                WorkspaceOption("Move Workspace Below…", more = true) { go("below") }
-                                WorkspaceOption("Move Workspace to Top", enabled = index > 0) { send("move", "top") }
-                                WorkspaceOption("Move Workspace to Bottom", enabled = index < members.lastIndex) { send("move", "bottom") }
-                                WorkspaceOption("Sort Workspaces", more = true) { go("sort") }
+                                if (stepIndex >= 0 && steps.size > 1) {
+                                    WorkspaceOption("Move Workspace Up", enabled = stepIndex > 0) { send("move", "up") }
+                                    WorkspaceOption("Move Workspace Down", enabled = stepIndex < steps.lastIndex) { send("move", "down") }
+                                }
+                                if (workspaceNeighbors(container, place, true).isNotEmpty()) {
+                                    WorkspaceOption("Move Workspace Above…", more = true) { go("above") }
+                                }
+                                if (workspaceNeighbors(container, place, false).isNotEmpty()) {
+                                    WorkspaceOption("Move Workspace Below…", more = true) { go("below") }
+                                }
+                                if (container.size > 1) {
+                                    val grouped = row?.group != null && !row.pinned
+                                    WorkspaceOption(if (grouped) "Move to Top of Group" else "Move Workspace to Top",
+                                        enabled = place > 0) { send("move", "top") }
+                                    WorkspaceOption(if (grouped) "Move to Bottom of Group" else "Move Workspace to Bottom",
+                                        enabled = place < container.lastIndex) { send("move", "bottom") }
+                                }
+                                if (members.filterNot { it.pinned }.groupBy { it.containerKey() }.any { it.value.size > 1 }) {
+                                    WorkspaceOption("Sort Workspaces", more = true) { go("sort") }
+                                }
                                 WorkspaceOption("Merge Workspace Into…", more = true) { go("merge") }
                             }
-                            "above", "below", "merge" -> for (target in members) {
+                            "above", "below", "merge" -> for (target in
+                                if (step == "merge") members else workspaceNeighbors(container, place, step == "above")) {
                                 if (target.id == row?.id || target.offline) continue
                                 WorkspaceOption(target.name, wsIcon(target.icon), target.branch) {
                                     if (step == "merge") send("merge", target.id) else send("move", "$step:${target.id}")
@@ -470,12 +492,16 @@ private fun WorkspaceRowMenu(
     }
     if (row.isHome) return
     if (shown("arrange")) {
-        WorkspaceOption(if (row.pinned) "Unpin Workspace" else "Pin Workspace", Icons.Outlined.PushPin) { act("pin", "") }
-        WorkspaceOption(if (row.archived) "Unarchive Workspace" else "Archive Workspace", Icons.Outlined.Archive,
-            destructive = !row.archived) { act("archive", "") }
+        for (item in workspaceRowActions(row, grid = false)) {
+            WorkspaceOption(item.title, item.icon, more = item.submenu,
+                tag = "workspace.menu.${item.command}",
+                spoken = item.spoken.takeUnless { it == item.title },
+                destructive = item.command == "archive" && !row.archived) {
+                if (item.submenu) go(item.command) else act(item.command, "")
+            }
+        }
         WorkspaceOption("Appearance", Icons.Outlined.Palette, more = true) { go("appearance") }
         WorkspaceOption("Options", Icons.Outlined.MoreHoriz, more = true) { go("options") }
-        WorkspaceOption(stringResource(R.string.ios_workspaces_mobile_workspaces_group), Icons.Outlined.Folder, more = true) { go("group") }
         if (members.size > 1) WorkspaceOption("Move", Icons.Outlined.SwapVert, more = true) { go("move") }
         HorizontalDivider()
     }

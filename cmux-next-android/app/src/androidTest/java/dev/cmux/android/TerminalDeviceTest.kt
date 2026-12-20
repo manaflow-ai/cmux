@@ -1,6 +1,7 @@
 package dev.cmux.android
 
 import android.content.Intent
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -104,6 +105,67 @@ class TerminalDeviceTest {
         assertEquals("true", app.evaluate("main.firstChild.firstChild.style.color !== main.lastChild.firstChild.style.color"))
     }
 
+    @Test fun hostThemeRecolorsLiveRowsWithoutLosingTheGridOrSelection() = launch("terminal-links") { app ->
+        app.await("lines().some(line=>line.includes('ls -la'))")
+        app.onActivity { activity ->
+            val terminal = checkNotNull(activity.window.decorView.terminal())
+            assertFalse(terminal.isVerticalScrollBarEnabled)
+            assertFalse(terminal.isHorizontalScrollBarEnabled)
+        }
+        val replay = "\u001b[31mindexed\u001b[0m plain"
+        val encoded = java.util.Base64.getEncoder().encodeToString(replay.toByteArray())
+        assertEquals("true", app.evaluate("write('$encoded',48,20,true,true)"))
+        app.await("lines()[0]==='indexed plain'")
+        val theme = checkNotNull(TerminalHostTheme.parse(listOf(
+            "background=#101112", "foreground=#aabbcc", "palette=1=#ff0102",
+        )))
+        app.evaluate("terminalSelection.all(); applyHostTheme(${theme.json()})")
+        app.await("""
+            holdSelection && terminalSelection.text().includes("indexed plain") &&
+            cols===48 && rows===20 &&
+            getComputedStyle(main.firstChild.children[0]).color==="rgb(255, 1, 2)" &&
+            getComputedStyle(main.firstChild.children[1]).color==="rgb(170, 187, 204)" &&
+            getComputedStyle(main.firstChild.children[0]).backgroundColor==="rgb(16, 17, 18)"
+        """.trimIndent())
+        app.evaluate("applyHostTheme(null);releaseSelection()")
+        app.await("lines()[0]==='indexed plain' && getComputedStyle(main.firstChild.children[0]).color==='rgb(204, 102, 102)'")
+    }
+
+    @Test fun hostPaletteRepaintsHistoryAndRespectsLiteralColorsAndContrast() = launch("terminal-links") { app ->
+        app.await("lines().some(line=>line.includes('ls -la'))")
+        val replay = "\u001b[?25l\u001b[1;31mA\u001b[1;38;2;18;52;86mB\u001b[0;38;5;196mC" +
+            "\u001b[38;5;232mD\u001b[38;5;240mE\u001b[0m\r\nnext\r\nlast"
+        val encoded = java.util.Base64.getEncoder().encodeToString(replay.toByteArray())
+        assertEquals("true", app.evaluate("write('$encoded',40,2,true,true)"))
+        app.await("historyRows===1 && lines()[0]==='ABCDE'")
+        fun apply(vararg lines: String) {
+            val theme = checkNotNull(TerminalHostTheme.parse(listOf(
+                "background=#ffffff", "foreground=#000000", "palette-generate=true",
+                "palette=1=#ee3456", "palette=9=#aabbcc", "palette=240=#eeeeee", "bold-color=bright",
+            ) + lines))
+            app.evaluate("applyHostTheme(" + theme.json() + ")")
+        }
+        fun color(index: Int) = app.evaluate("getComputedStyle(main.firstChild.children[$index]).color")?.trim('"')
+        app.evaluate("terminalSelection.all();window.heldCell=main.firstChild.firstChild")
+        apply()
+        assertEquals("rgb(170, 187, 204)", color(0)) // Bold ANSI 1 takes bright 9.
+        assertEquals("rgb(18, 52, 86)", color(1)) // Bold true color stays literal.
+        assertEquals("rgb(238, 52, 86)", color(2)) // Generated red corner.
+        assertEquals("rgb(14, 14, 14)", color(3)) // Dark to light, even on a light theme.
+        assertEquals("rgb(238, 238, 238)", color(4)) // Explicit slot beats generation.
+        apply("palette-harmonious=true")
+        assertEquals("rgb(243, 243, 243)", color(3))
+        apply("palette-harmonious=true", "minimum-contrast=3")
+        assertEquals("rgb(0, 0, 0)", color(3))
+        assertEquals("rgb(0, 0, 0)", color(4))
+        assertEquals("rgb(18, 52, 86)", color(1))
+        app.evaluate("applyHostTheme(null)")
+        app.await("main.firstChild.firstChild===window.heldCell && holdSelection && terminalSelection.text().includes('ABCDE')")
+        assertEquals("rgb(204, 102, 102)", color(0))
+        assertEquals("rgb(8, 8, 8)", color(3))
+        app.evaluate("releaseSelection();delete window.heldCell")
+    }
+
     @Test fun hostGridPansWithoutReflowAndLeavesThePhoneClaimAlone() = launch("terminal-links") { app ->
         app.await("lines().some(line=>line.includes('ls -la'))")
         val phoneCols = checkNotNull(app.evaluate("viewCols")).toInt()
@@ -124,17 +186,42 @@ class TerminalDeviceTest {
             gridNote.getBoundingClientRect().top>=main.lastChild.getBoundingClientRect().bottom &&
             Math.abs(main.firstChild.getBoundingClientRect().top-4)<1
         """.trimIndent())
-        // The real drag must reach the wide WebView instead of paging to a sibling tab.
-        ui.onNodeWithTag("terminal-grid").performTouchInput {
-            swipe(center, center - Offset(width * .22f, 0f), 360)
-        }
-        app.await("$own && scrollX>0 && geometry.maxPan>0")
+        // Output alone must leave a reader's chosen column alone, even
+        // immediately after explicit input revealed the opposite edge.
         app.evaluate("window.scrollTo(geometry.maxPan/2,0)")
         app.await("Math.abs(scrollX-geometry.maxPan/2)<2")
         write("\u001b[2;${wide}H")
-        app.await("cursorY===1 && Math.abs(scrollX-geometry.maxPan/2)<2")
+        app.await("cursorY===1 && cursorX===cols-1")
+        app.await("$own && Math.abs(scrollX-geometry.maxPan/2)<2")
         app.evaluate("revealForInput()")
         app.await("$own && Math.abs(scrollX-geometry.maxPan)<2")
+        write("\u001b[3;1H")
+        app.await("cursorY===2 && cursorX===0")
+        app.await("$own && Math.abs(scrollX-geometry.maxPan)<2")
+        app.evaluate("revealForInput()")
+        app.await("$own && scrollX<1")
+
+        // Start on a painted row, above the letterbox. Compose can go idle
+        // before WebView's native fling ends. Observe the settled pan itself
+        // instead of writing a new offset over an in-flight gesture.
+        ui.onNodeWithTag("terminal-grid").performTouchInput {
+            val start = Offset(center.x, height * .24f)
+            val delta = Offset(width * .22f, 0f)
+            down(start)
+            for (step in 1..10) moveTo(start - delta * (step / 10f), delayMillis = 20)
+            advanceEventTime(180)
+            up()
+        }
+        var pan = 0.0
+        var stableAt = SystemClock.uptimeMillis()
+        ui.waitUntil(8_000) {
+            val x = app.evaluate("scrollX")?.toDoubleOrNull() ?: return@waitUntil false
+            if (x != pan) stableAt = SystemClock.uptimeMillis()
+            pan = x
+            x > 0 && SystemClock.uptimeMillis() - stableAt >= 180
+        }
+        write("\u001b[4;1H")
+        app.await("$own && cursorY===3 && cursorX===0 && !holdSelection && Math.abs(scrollX-$pan)<2")
         write("\u001b[?1049h\u001b[${tall};1H", TerminalGrid(wide, tall))
         app.await("""
             $own && alt && rowShift===12 && Math.abs(scrollY-12*rowHeight)<2 &&
@@ -165,6 +252,12 @@ class TerminalDeviceTest {
         val encoded = java.util.Base64.getEncoder().encodeToString("alpha beta gamma delta\r\nzeta".toByteArray())
         assertEquals("true", app.evaluate("write('$encoded',8,5,true,true)"))
         app.await("lines()[0]==='alpha be' && searchRows()[1][1] && searchRows()[2][1] && !searchRows()[3][1]")
+        // Use an explicit selection color to check painted runs independently
+        // of the current Mac theme or Ghostty's default search highlight.
+        val theme = checkNotNull(TerminalHostTheme.parse(listOf(
+            "background=#101112", "foreground=#ffffff", "search-selected-background=#ffe065",
+        )))
+        app.evaluate("applyHostTheme(" + theme.json() + ")")
         app.evaluate("match(0,6,3,2)")
         app.await("""
             [0,1,2,3].map(i=>Array.from(main.children[i].children)
@@ -278,6 +371,32 @@ class TerminalDeviceTest {
         ui.onNodeWithContentDescription("Previous match").performClick()
         ui.onNodeWithContentDescription("Close find").performClick()
         app.await("mark===null")
+    }
+
+    @Test fun macClearPreservesTheDraftAndDropsErasedRowsWhenHistoryRefillsInOneFrame() = launch("terminal-links") { app ->
+        app.await("lines().some(line=>line.includes('ls -la'))")
+        fun send(text: String, reset: Boolean = false) {
+            val event = TerminalEvent.Bytes(text.toByteArray(), reset = if (reset) TerminalGrid(24, 3) else null)
+            assertEquals("true", app.evaluate(event.writeScript(0, event.data.size)))
+        }
+        val prior = "old one\r\nold two\r\nold three\r\nold four\r\n> keep"
+        fun replay() {
+            send(prior, reset = true)
+            app.await("historyRows===2 && cursorY===2 && cursorX===6 && lines()[0]==='old one'")
+        }
+        // ghostty-vt clear_history_preserving_prompt with a default scrolling region.
+        val erase = "\u001b[3;1H\u001bD\u001bD\u001b[3J\u001b[1;7H"
+        replay()
+        send(erase)
+        app.await("historyRows===0 && lines().join('|')==='> keep||' && cursorY===0 && cursorX===6")
+        replay()
+        send("\u001b[3J")
+        app.await("historyRows===0 && lines().join('|')==='old three|old four|> keep' && cursorY===2 && cursorX===6")
+        replay()
+        val refill = TerminalEvent.Bytes((erase + "\r\nnew one\r\nnew two\r\nnew three\r\nnew four").toByteArray())
+        val at = erase.indexOf('J')
+        assertEquals("true", app.evaluate(refill.writeScript(0, at) + " && " + refill.writeScript(at, refill.data.size)))
+        app.await("historyRows===2 && lines().join('|')==='> keep|new one|new two|new three|new four'")
     }
 
     @Test fun hybridResizeClearsReflowedHistoryButRestoresTheCurrentScreenAndInputModes() = launch("terminal-links") { app ->

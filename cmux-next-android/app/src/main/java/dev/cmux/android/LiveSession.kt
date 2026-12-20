@@ -36,6 +36,9 @@ internal fun LiveProvider(
     val lifecycle = checkNotNull(LocalView.current.findViewTreeLifecycleOwner()).lifecycle
     if (!demo) {
         TelemetrySession(session, lifecycle)
+        DisposableEffect(session) {
+            onDispose { session.dispose() }
+        }
         val background = rememberFeedNotificationConnection(session)
         LaunchedEffect(session, background) {
             snapshotFlow { background.value }.collect { enabled ->
@@ -54,6 +57,11 @@ internal fun LiveProvider(
             }
             val settings = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                 if (key == "transport") session.refresh()
+                if (key == "matchMacTheme" || key == null) {
+                    val enabled = prefs.getBoolean("matchMacTheme", true)
+                    session.macAppearance.matchesMac = enabled
+                    if (enabled) session.appearanceFeed.focus(session.appearanceFeed.focusedMacId)
+                }
             }
             prefs.registerOnSharedPreferenceChangeListener(settings)
             lifecycle.addObserver(observer)
@@ -65,7 +73,11 @@ internal fun LiveProvider(
         }
         LaunchedEffect(session) { runSession(session) }
     }
-    CompositionLocalProvider(LocalLive provides session, content = content)
+    CompositionLocalProvider(
+        LocalLive provides session,
+        LocalMacAppearance provides session.macAppearance,
+        content = content,
+    )
 }
 
 internal enum class LiveStatus { OFFLINE, CONNECTING, CONNECTED, FAILED }
@@ -107,6 +119,14 @@ internal class LiveSession(
     private val demo: Boolean,
 ) {
     private val questionDrafts = AgentQuestionDraftStore(prefs)
+    private val appearanceCache = macAppearanceCache(identity, prefs, demo)
+    val macAppearance = MacAppearanceThemeStore(
+        appearanceCache,
+        matchesMac = !demo && prefs.getBoolean("matchMacTheme", true),
+        onMatchesMacChanged = { value -> prefs.edit().putBoolean("matchMacTheme", value).apply() },
+    )
+    val terminalThemes = TerminalHostThemes(appearanceCache.load())
+    val appearanceFeed = MacAppearanceFeed(macAppearance, terminalThemes::apply)
 
     internal fun draftOwner(mac: String, session: String?): String? {
         val team = activeTeam.value ?: return null
@@ -126,6 +146,7 @@ internal class LiveSession(
     private val startup = MutableStateFlow<Map<String, String>>(emptyMap())
     private val rows = MutableStateFlow<List<JSONObject>>(emptyList())
     private val documents = MutableStateFlow<Map<String, JSONObject>>(emptyMap())
+    private val layouts = MutableStateFlow<Map<String, JSONObject>>(emptyMap())
     private val arrangements = MutableStateFlow<Map<String, JSONObject>>(emptyMap())
     private val reports = MutableSharedFlow<JSONObject>(
         extraBufferCapacity = 128, onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -144,9 +165,11 @@ internal class LiveSession(
     val starting = startup.asStateFlow()
     val workspaces = rows.asStateFlow()
     val sidebar = documents.asStateFlow()
+    val sidebarLayouts = layouts.asStateFlow()
     val personal = arrangements.asStateFlow()
     val agentChanges = reports.asSharedFlow()
     val notifications = posts.asSharedFlow()
+    val macRequests = MacNeedsYouFeed()
 
     private val visible = MutableStateFlow(false)
     private val activity = MutableStateFlow(LiveActivity.STOPPED)
@@ -160,6 +183,11 @@ internal class LiveSession(
     private val switching = Mutex()
     @Volatile private var ownerGeneration = 0L
     @Volatile private var approved = emptySet<String>()
+
+    fun dispose() {
+        appearanceFeed.close()
+        terminalThemes.clear()
+    }
 
     /** Retain only an existing subscription for an opted-in foreground service. A stopped
      * activity cannot open more channels, make an RPC or dial a replacement connection. */
@@ -211,10 +239,16 @@ internal class LiveSession(
 
     private suspend fun resetTeam(id: String) {
         approved = emptySet()
+        macRequests.retain(emptySet())
+        appearanceFeed.retain(emptySet())
+        appearanceFeed.focus(null)
+        terminalThemes.clear()
+        macAppearance.forgetCurrent()
         closeAgentHubs()
         activeMac.value = null
         rows.value = emptyList()
         documents.value = emptyMap()
+        layouts.value = emptyMap()
         arrangements.value = emptyMap()
         connections.value = emptyMap()
         startup.value = emptyMap()
@@ -358,6 +392,17 @@ internal class LiveSession(
         val channel = channel("daemon", lane = lane, macId = id)
         val daemon = LiveDaemon(LiveLines(channel))
         val reader = launch { daemon.listen(event) }
+        val requests = if (lane == "list") launch { macRequests.read(this@LiveSession, id) } else null
+        val appearance = if (lane == "list") launch {
+            var unsupported = false
+            followLiveChannel(
+                allowed = { !unsupported && visible.value && id in approved && devices.value.any { it.id == id && it.online } },
+                onUnavailable = { if (it is LinkFailure && it.unknownService) unsupported = true },
+            ) { ready ->
+                // Other channels still own this transport when appearance closes.
+                appearanceFeed.read(this@LiveSession, id, ready)
+            }
+        } else null
         try {
             val info = LiveRpc.info(
                 identity.deviceId(), Build.MODEL.take(64).ifBlank { "Android" },
@@ -369,6 +414,8 @@ internal class LiveSession(
             daemon.request("set-client-info", info)
             block(daemon)
         } finally {
+            appearance?.cancel()
+            requests?.cancel()
             reader.cancel()
             release(channel)
         }
@@ -472,7 +519,7 @@ internal class LiveSession(
         val (team, online) = switching.withLock {
             val roster = identity.teams()
             val team = roster.firstOrNull { it.selected } ?: throw IdentityError("Choose a team.")
-            val all = identity.macs()
+            val all = identity.bootstrapMacs(team.id)
             if (activeTeam.value != team.id) resetTeam(team.id)
             this@LiveSession.roster.value = roster
             team.id to replaceDevices(team.id, all, emptySet())
@@ -513,10 +560,14 @@ internal class LiveSession(
         val targets = members.filter { it.online && it.id in known }.map { it.id }.toSet()
         devices.value = all
         approved = known
+        macRequests.retain(known)
+        appearanceFeed.retain(known)
         val choice = activeMac.value ?: prefs.getString("live.mac.$team", null)
         activeMac.value = chooseLiveMac(members, known, choice)
+        appearanceFeed.focus(activeMac.value)
         rows.update { list -> list.filter { it.text("macId")?.let(known::contains) == true } }
         documents.update { items -> items.filterKeys { it in known } }
+        layouts.update { items -> items.filterKeys { it in known } }
         arrangements.update { items -> items.filterKeys { it in known } }
         startup.update { current -> current.filterKeys { it in following && it in targets } }
         connections.update { previous ->
@@ -590,7 +641,16 @@ internal class LiveSession(
                     var raw = emptyList<JSONObject>()
                     val arrangement = LiveArrangement(
                         features,
-                        sidebar = { doc -> if (current()) documents.update { it + (mac to doc) } },
+                        sidebar = { doc ->
+                            if (current()) documents.update { current ->
+                                if (doc == null) current - mac else current + (mac to doc)
+                            }
+                        },
+                        layout = { layout ->
+                            if (current()) layouts.update { current ->
+                                if (layout == null) current - mac else current + (mac to layout)
+                            }
+                        },
                         personal = { data -> if (current()) arrangements.update { it + (mac to data) } },
                     )
                     try {

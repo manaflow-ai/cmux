@@ -16,9 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -35,7 +40,9 @@ import com.cmuxterm.mobile.ffi.terminalSizingReasonWire
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
-import uniffi.cmux_mobile_link_ffi.retryDelayMs
+import uniffi.cmux_mobile_link_ffi.TerminalSizeClaimState
+import uniffi.cmux_mobile_link_ffi.terminalSizeClaimDefaultDelayMs
+import uniffi.cmux_mobile_link_ffi.terminalSizeClaimUpdate
 
 internal data class TerminalPalette(
     val background: Color = Color.Black,
@@ -81,20 +88,29 @@ internal fun TerminalRoute(start: String, tabId: String, open: (String) -> Unit)
     val light = theme == "light"
     val font = prefs.getString("terminalFont", "monospace").orEmpty()
     val size = prefs.getInt("terminalFontSize", 12).coerceIn(9, 24) * LocalDensity.current.fontScale
-    val palette = terminalPalette(theme)
+    val themes by live.terminalThemes.frames.collectAsState()
+    val host = if (demo) null else themes[mac] ?: themes[null]
+    val fallback = terminalPalette(theme)
+    val palette = host?.let {
+        val background = Color(it.backgroundArgb)
+        val foreground = Color(it.foregroundArgb)
+        TerminalPalette(background, foreground, lerp(background, foreground, .12f), lerp(background, foreground, .62f))
+    } ?: fallback
     var restart by remember { mutableIntStateOf(0) }
     var renderer by remember { mutableIntStateOf(0) }
     val scene = if (demo && restart == 0) start.substringBefore(':') else "terminal"
     val pair = rememberTerminalChatPair(place?.surface?.toString() ?: if (pinned == null) surface else "",
         demo && scene == "terminal-chat", revealTerminal = start == "terminal:$surface")
     CompositionLocalProvider(LocalTerminalPalette provides palette) {
-        key(theme, font, size, demo, mac, surface, renderer) {
-            val screen = remember { TerminalDisplay(light, font, size, palette.background.toArgb()) }
+        key(theme, font, size, demo, mac, tabId, renderer) {
+            val screen = remember { TerminalDisplay(light, font, size, fallback.background.toArgb(), host) }
+            LaunchedEffect(screen, host) { screen.applyHostTheme(host) }
             val controller = remember { TerminalController(screen) }
             TerminalAttachment(screen, place, controller, scene, prefs, pair.shown, restart)
             TerminalPage(
                 scene, pair, place, screen, controller, open,
                 retry = {
+                    controller.phase = if (controller.previouslyAttached) TerminalPhase.RECONNECTING else TerminalPhase.CONNECTING
                     if (!demo) live.refresh()
                     if (screen.failed) renderer++
                     restart++
@@ -113,7 +129,44 @@ private class TerminalController(private val screen: TerminalDisplay) {
     var history by mutableIntStateOf(0)
     var hybridFallbacks = 0
     var previouslyAttached = false
+    var shellEnded = false
+    var lastPlace: TerminalPlace? = null
+    var connectionLine by mutableStateOf("This terminal closed.")
+    private val pending = DetachedTerminalKeys()
+    var pendingUntil by mutableStateOf<Long?>(null)
+        private set
     var fit by mutableStateOf(true)
+
+    fun holdKeys(bytes: ByteArray) {
+        val source = lastPlace ?: return
+        if (!pending.append(source, bytes, System.nanoTime())) keysNotSent()
+        pendingUntil = pending.expiresAtNs
+    }
+
+    fun expireKeys() {
+        if (pending.expire(System.nanoTime())) keysNotSent()
+        pendingUntil = pending.expiresAtNs
+    }
+
+    fun attached(next: TerminalSession) {
+        val source = next.attachedPlace ?: return
+        lastPlace = source
+        previouslyAttached = true
+        if (!pending.drain(source, System.nanoTime(), next::submit)) keysNotSent()
+        pendingUntil = null
+    }
+
+    fun stop(status: TerminalPhase, line: String) {
+        if (pending.discard(keepRefusing = true)) keysNotSent()
+        pendingUntil = null
+        connectionLine = line
+        phase = status
+        if (status == TerminalPhase.CLOSED) screen.checkpoint.clear()
+    }
+
+    private fun keysNotSent() {
+        notice = "Keys typed while the Mac was unreachable weren’t sent."
+    }
 
     fun send(item: TerminalSend, demo: Boolean) {
         val queued = phase == TerminalPhase.READY && if (demo) {
@@ -124,6 +177,23 @@ private class TerminalController(private val screen: TerminalDisplay) {
             notice = "Input wasn’t sent. Check your connection."
         }
     }
+}
+
+/** Android supplies the window flags and monotonic clock. Swift and Kotlin
+ * share the deadline, warm-neighbour and cancellation rules in Rust. */
+internal class TerminalViewportLease {
+    private val delayNs = terminalSizeClaimDefaultDelayMs().toLong() * 1_000_000L
+    private var state = TerminalSizeClaimState(
+        pageShown = false, appActive = true, covered = false, obscured = false,
+        neighbour = false, everShown = false, claims = true, releaseAtNs = null,
+    )
+
+    fun update(shown: Boolean, active: Boolean, covered: Boolean, obscured: Boolean, nowNs: Long) =
+        terminalSizeClaimUpdate(
+            state.copy(pageShown = shown, appActive = active, covered = covered,
+                obscured = obscured, neighbour = !shown),
+            delayNs, nowNs,
+        ).also { state = it.state }
 }
 
 @Composable
@@ -141,6 +211,7 @@ private fun TerminalAttachment(
     val identity = LocalIdentity.current
     val status by live.status.collectAsState()
     val connected = status[LocalWorkspaceMac.current] == LiveStatus.CONNECTED
+    val shellEnded = LocalWorkspaceTab.current?.shellEnded == true
     val lifecycle = checkNotNull(LocalView.current.findViewTreeLifecycleOwner()).lifecycle
     var stage by remember { mutableStateOf(lifecycle.currentState) }
     val shown = demo || stage.isAtLeast(Lifecycle.State.STARTED)
@@ -161,13 +232,18 @@ private fun TerminalAttachment(
     // A first attach must send the measured phone viewport even before
     // the settle effect runs. A transient sheet or tab switch keeps it
     // for one second. Backgrounding and an explicit opt-out release now.
-    val wanted = terminalClaim(settled ?: screen.viewport, controller.fit, screen.alternate,
-        stage.isAtLeast(Lifecycle.State.RESUMED), focused, tabVisible, chat)
+    val resumed = stage.isAtLeast(Lifecycle.State.RESUMED)
+    val wanted = terminalClaim(settled ?: screen.viewport, controller.fit, screen.alternate, resumed, focused, tabVisible, chat)
     val releaseNow = !shown || !controller.fit && !screen.alternate
+    val lease = remember(screen) { TerminalViewportLease() }
     var held by remember(screen) { mutableStateOf<TerminalGrid?>(null) }
-    LaunchedEffect(wanted, releaseNow) {
-        if (wanted == null && !releaseNow && held != null) delay(1_000)
-        held = wanted
+    LaunchedEffect(lease, wanted, releaseNow, resumed, focused, tabVisible, chat) {
+        while (isActive) {
+            val update = lease.update(tabVisible, !releaseNow, chat, !resumed || !focused, System.nanoTime())
+            held = if (update.state.claims) wanted ?: held else null
+            val at = update.recheckAtNs ?: break
+            delay(((at - System.nanoTime() + 999_999L) / 1_000_000L).coerceAtLeast(1))
+        }
     }
     val claim = if (releaseNow) null else wanted ?: held
     val currentClaim by rememberUpdatedState(claim)
@@ -190,8 +266,29 @@ private fun TerminalAttachment(
     LaunchedEffect(screen.failed) {
         if (screen.failed) controller.phase = TerminalPhase.RENDER_ERROR
     }
-    LaunchedEffect(ready, shown, place?.generation, place?.surface, place?.terminal, place?.tabResource, connected, controller.history, restart) {
+    LaunchedEffect(controller.pendingUntil) {
+        val until = controller.pendingUntil ?: return@LaunchedEffect
+        delay(((until - System.nanoTime() + 999_999L) / 1_000_000L).coerceAtLeast(0))
+        controller.expireKeys()
+    }
+    LaunchedEffect(ready, shown, place?.generation, place?.surface, place?.terminal, place?.tabResource, connected, controller.history, restart, shellEnded) {
         if (!ready || !shown) return@LaunchedEffect
+        if (shellEnded) {
+            controller.shellEnded = true
+            controller.stop(TerminalPhase.CLOSED, "Process exited")
+            return@LaunchedEffect
+        }
+        // A successful restart is visible only once a fresh tree lists a
+        // live shell. Keep the last frame until that shell actually exists.
+        if (controller.shellEnded && (demo || connected && place != null)) {
+            controller.shellEnded = false
+            controller.lastPlace = null
+            controller.previouslyAttached = false
+            controller.phase = TerminalPhase.CONNECTING
+        }
+        // A new link or a foreground transition never takes back a view another
+        // person claimed, nor restarts a terminal the Mac said has ended.
+        if (controller.phase == TerminalPhase.HELD || controller.phase == TerminalPhase.CLOSED) return@LaunchedEffect
         screen.enablePrediction(!demo && prefs.getBoolean("predictiveEcho", false))
         if (demo) {
             when (scene) {
@@ -209,13 +306,21 @@ private fun TerminalAttachment(
                 controller.phase = TerminalPhase.CLOSED
                 return@LaunchedEffect
             }
+            if (scene == "terminal-taken-over" || scene == "terminal-superseded") {
+                val reason = if (scene == "terminal-taken-over") "disconnected-by" else "superseded"
+                val event = org.json.JSONObject().put("reason", reason)
+                    .put("by", org.json.JSONObject().put("device_name", "MacBook Pro"))
+                val heldView = TerminalDetach.from(event, canResolve = true) as TerminalDetach.Held
+                controller.stop(TerminalPhase.HELD, heldView.line)
+                return@LaunchedEffect
+            }
             controller.phase = TerminalPhase.READY
             launch {
+                var current = grid
                 snapshotFlow { settled }.collect { next ->
-                    if (next == null) return@collect
-                    screen.script("localResize(" + next.cols + "," + next.rows + ")")
-                    val bytes = sample.resize(next.cols, next.rows)
-                    if (bytes.isNotEmpty()) screen.write(TerminalEvent.Bytes(bytes))
+                    if (next == null || next == current) return@collect
+                    screen.resizeDemo(next, sample.resize(next.cols, next.rows))
+                    current = next
                 }
             }
             launch {
@@ -235,7 +340,8 @@ private fun TerminalAttachment(
             }
             return@LaunchedEffect
         }
-        if (!connected || place == null) {
+        val requested = controller.lastPlace ?: place
+        if (!connected || requested == null) {
             if (connected) {
                 // Newly created tabs can reach the UI before their first list-workspaces event.
                 controller.phase = TerminalPhase.CONNECTING
@@ -245,25 +351,33 @@ private fun TerminalAttachment(
             } else controller.phase = TerminalPhase.OFFLINE
             return@LaunchedEffect
         }
-        var failures = 0u
+        val retries = TerminalRetries()
+        var retrying = controller.previouslyAttached || restart > 0
         while (isActive) {
+            var attempt: TerminalSession? = null
             try {
                 val hybrid = prefs.getBoolean("agentCLIHybrid", false) && controller.hybridFallbacks < 2
-                val cursor = screen.checkpoint.forAttach(place, hybrid, controller.history)
+                // Resolve from the last confirmed identity even if the next
+                // workspace event temporarily omits this terminal or renumbers it.
+                val target = controller.lastPlace ?: requested
+                val cursor = screen.checkpoint.forAttach(target, hybrid, controller.history)
                 if (cursor == null) screen.checkpoint.clear()
-                val next = TerminalSession(live, place, controller.history, identity.deviceId(), hybrid, cursor,
-                    reattaching = controller.previouslyAttached || failures > 0u || restart > 0)
+                val next = TerminalSession(live, target, controller.history, identity.deviceId(), hybrid, cursor, retrying)
+                attempt = next
                 next.viewport.value = currentClaim
                 controller.session = next
                 coroutineScope {
                     val updates = launch {
                         next.phase.collectLatest {
-                            if (it == TerminalPhase.READY) controller.previouslyAttached = true
-                            controller.phase = it
+                            if (controller.session !== next || next.detached != null) return@collectLatest
+                            if (it == TerminalPhase.READY) controller.attached(next)
+                            controller.phase = if (it == TerminalPhase.CONNECTING && controller.previouslyAttached)
+                                TerminalPhase.RECONNECTING else it
                         }
                     }
                     try {
                         next.attach { source, event ->
+                            if (controller.session !== next) return@attach
                             screen.write(event, source)
                             if (event.reset != null) withContext(Dispatchers.Main.immediate) {
                                 controller.omitted = event.omitted
@@ -274,29 +388,51 @@ private fun TerminalAttachment(
                     }
                 }
                 break
-            } catch (_: TerminalEnded) {
-                screen.checkpoint.clear()
-                controller.phase = TerminalPhase.CLOSED
-                break
             } catch (failure: Exception) {
                 ensureActive()
+                if (controller.session === attempt) controller.session = null
+                attempt?.attachedPlace?.let {
+                    controller.previouslyAttached = true
+                    controller.lastPlace = it
+                }
+                when (val detach = attempt?.detached) {
+                    TerminalDetach.Ended -> {
+                        controller.stop(TerminalPhase.CLOSED, "This terminal closed.")
+                        break
+                    }
+                    is TerminalDetach.Held -> {
+                        controller.stop(TerminalPhase.HELD, detach.line)
+                        break
+                    }
+                    TerminalDetach.Reattach -> Unit
+                    null -> if (failure is TerminalEnded ||
+                        failure is LiveError && failure.code == "terminal_not_found" && retries.missingOnMac
+                    ) {
+                        controller.stop(TerminalPhase.CLOSED, (failure as? TerminalEnded)?.line ?: TERMINAL_GONE)
+                        break
+                    }
+                }
                 if (failure is TerminalHybridLost) {
                     // One fresh keyframe attempt, then stay on PTY replay for this mirror.
                     screen.checkpoint.clear()
                     controller.hybridFallbacks++
                 }
-                if (failure is LiveError && failure.code in setOf("refused", "unpaired", "permission_denied")) {
-                    controller.phase = TerminalPhase.REFUSED
+                if (attempt?.detached == null && failure is LiveError &&
+                    failure.code in setOf("refused", "unpaired", "permission_denied")
+                ) {
+                    controller.stop(TerminalPhase.REFUSED, "The Mac refused this terminal.")
                     break
                 }
-                if (++failures > 6u) {
-                    controller.phase = TerminalPhase.ERROR
+                val wait = retries.nextDelayMs(attempt?.attachedAtNs?.let { System.nanoTime() - it })
+                if (wait == null) {
+                    controller.stop(TerminalPhase.ERROR, "Can’t reach this terminal.")
                     break
                 }
+                retrying = true
                 controller.phase = TerminalPhase.RECONNECTING
-                delay(retryDelayMs(failures).toLong())
+                delay(wait)
             } finally {
-                controller.session = null
+                if (controller.session === attempt) controller.session = null
             }
         }
     }
@@ -312,6 +448,23 @@ private fun TerminalAttachment(
     }
 }
 
+/** Resolve the original touch against the actual layout, before the pager
+ * moves the page. Only a drag inside an already focused editor moves its caret. */
+private class TerminalPanRegions {
+    var keys: LayoutCoordinates? = null
+    var field: LayoutCoordinates? = null
+    var grid: LayoutCoordinates? = null
+
+    fun keepsDrag(origin: Offset, dx: Float, edge: Boolean, editing: Boolean, display: TerminalDisplay): Boolean {
+        fun LayoutCoordinates?.hit() = this?.isAttached == true && boundsInRoot().contains(origin)
+        return when {
+            grid.hit() -> display.keepsHorizontalDrag(dx, edge)
+            keys.hit() || editing && field.hit() -> !edge
+            else -> false
+        }
+    }
+}
+
 @Composable
 private fun TerminalPage(
     scene: String,
@@ -323,6 +476,7 @@ private fun TerminalPage(
     retry: () -> Unit,
 ) {
     val palette = LocalTerminalPalette.current
+    val shellRestart = LocalShellRestart.current
     val prefs = LocalPrefs.current
     val demo = LocalDemo.current
     val scope = rememberCoroutineScope()
@@ -334,10 +488,7 @@ private fun TerminalPage(
     val selecting = display.selection != TerminalSelection.NONE
     val copying = display.selection == TerminalSelection.COPY
     val panOwner = LocalWorkspacePanOwner.current
-    DisposableEffect(panOwner, display, pair.shown) {
-        if (!pair.shown) panOwner?.value = display::keepsHorizontalDrag
-        onDispose { panOwner?.value = null }
-    }
+    val regions = remember(display) { TerminalPanRegions() }
     val copyFocus = remember { FocusRequester() }
     var sizing by remember { mutableStateOf(scene == "terminal-sizing") }
     var keyboard by remember { mutableIntStateOf(0) }
@@ -345,9 +496,24 @@ private fun TerminalPage(
     var paste by remember { mutableIntStateOf(0) }
     var dock by remember { mutableStateOf(true) }
     var editing by remember { mutableStateOf(false) }
+    DisposableEffect(panOwner, display, pair.shown, editing) {
+        val wasEditing = editing
+        if (!pair.shown) panOwner?.keepsDrag = { origin, dx, edge ->
+            regions.keepsDrag(origin, dx, edge, wasEditing, display)
+        }
+        onDispose { panOwner?.keepsDrag = null }
+    }
     var focusRequest by remember { mutableIntStateOf(0) }
-    var link by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    val tabVisible = LocalWorkspaceTabVisible.current
+    // A pending tap belongs only to the visible terminal that received it.
+    // Returning to a kept tab or closing chat must never replay navigation.
+    var link by remember(display, tabVisible, pair.shown) { mutableStateOf<Pair<String, Boolean>?>(null) }
     val enabled = controller.phase == TerminalPhase.READY
+    val acceptsKeys = enabled || !demo && controller.previouslyAttached &&
+        controller.phase in setOf(TerminalPhase.RECONNECTING, TerminalPhase.OFFLINE, TerminalPhase.HELD, TerminalPhase.ERROR)
+    fun retryOnInput() {
+        if (controller.phase == TerminalPhase.HELD || controller.phase == TerminalPhase.ERROR && controller.previouslyAttached) retry()
+    }
     val filesAllowed = demo || place != null && place.mac == mac
     val waitingForLink = controller.phase == TerminalPhase.OFFLINE || controller.phase == TerminalPhase.RECONNECTING ||
         controller.phase == TerminalPhase.CONNECTING && display.presented
@@ -362,6 +528,11 @@ private fun TerminalPage(
     fun input(bytes: ByteArray) {
         if (bytes.isEmpty() || pair.shown || copying) return
         if (selecting) done()
+        if (!demo && acceptsKeys && controller.phase != TerminalPhase.READY) {
+            controller.holdKeys(bytes)
+            retryOnInput()
+            return
+        }
         if (!demo && enabled) display.sent(bytes)
         controller.send(TerminalSend(bytes, false), demo)
     }
@@ -422,12 +593,12 @@ private fun TerminalPage(
     }
     SideEffect {
         display.onTap = {
-            if (enabled && !pair.shown) {
+            if (acceptsKeys && !pair.shown) {
                 if (dock) keyboard++ else dock = true
             }
         }
         display.onLink = { destination, tapped ->
-            if (!pair.shown) link = destination to tapped
+            if (tabVisible && !pair.shown && link == null) link = destination to tapped
         }
         display.onInput = ::input
         display.onOlder = {
@@ -437,14 +608,46 @@ private fun TerminalPage(
             }
         }
     }
-    if (!pair.shown && enabled) {
-        WorkspacePageActions(
-            "Paste" to { if (dock) paste++ else { dock = true; scope.launch { withFrameNanos { }; paste++ } }; Unit },
-            "Find…" to { if (selecting) done(); dock = true; find = true },
-            (if (copying) "Exit Copy Mode" else if (display.alternate) "Select All" else "Select Text…") to ::select,
-            "Clear" to { input(byteArrayOf(12)) },
-            "Files and Links" to ::files,
-        )
+    if (!pair.shown) {
+        val view = LocalView.current
+        val clear = controller.session?.historyClear?.collectAsState()?.value
+        // Opening the drawer obscures this page. WorkspaceTabActions already
+        // checks that the menu belongs to the active tab.
+        val canClear = enabled && (demo || clear?.available(place) == true)
+        fun clearHistory() {
+            if (!canClear || pair.shown || controller.phase != TerminalPhase.READY) return
+            if (demo) {
+                if (selecting) done()
+                controller.send(TerminalSend(byteArrayOf(12), false), demo = true)
+                return
+            }
+            if (clear == null || controller.session?.historyClear?.value !== clear) return
+            if (selecting) done()
+            scope.launch {
+                val cleared = withContext(Dispatchers.IO) { clear.clear() }
+                if (!cleared && controller.session?.historyClear?.value === clear && !pair.shown) {
+                    if (android.os.Build.VERSION.SDK_INT < 30 ||
+                        !view.performHapticFeedback(android.view.HapticFeedbackConstants.REJECT)
+                    ) controller.notice = "Couldn’t clear terminal history."
+                }
+            }
+        }
+        val selectionTitle = if (copying) "Exit Copy Mode" else if (display.alternate) "Select All" else "Select Text…"
+        // A held action belongs to this attach. Never re-target it to a new Mac connection.
+        key(clear) {
+            WorkspacePageActions(
+                "Files and Links" to ::files,
+                "Paste" to { if (dock) paste++ else { dock = true; scope.launch { withFrameNanos { }; paste++ } }; Unit },
+                "Find…" to { if (selecting) done(); dock = true; find = true },
+                "Clear" to ::clearHistory,
+                selectionTitle to ::select,
+                disabled = when {
+                    !enabled -> setOf("Files and Links", "Paste", "Find…", "Clear", selectionTitle)
+                    !canClear -> setOf("Clear")
+                    else -> emptySet()
+                },
+            )
+        }
     }
     LaunchedEffect(scene, enabled, display.presented) {
         if (demo && enabled && display.presented && scene == "terminal-select") {
@@ -468,15 +671,16 @@ private fun TerminalPage(
         Box(Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(
                 factory = display::create,
-                modifier = Modifier.fillMaxSize().alpha(if (pair.shown) 0f else 1f).testTag("terminal-grid"),
+                modifier = Modifier.fillMaxSize().onGloballyPositioned { regions.grid = it }
+                    .alpha(if (pair.shown) 0f else 1f).testTag("terminal-grid"),
             )
             if (pair.shown) TerminalChatContent(pair, open, enabled, browser)
             if (!enabled && !pair.shown && showNotice) {
                 val status = when (controller.phase) {
                     TerminalPhase.CONNECTING -> "Connecting…"
                     TerminalPhase.RECONNECTING -> "Reconnecting…"
+                    TerminalPhase.HELD, TerminalPhase.CLOSED -> controller.connectionLine
                     TerminalPhase.REFUSED -> "The Mac refused this terminal."
-                    TerminalPhase.CLOSED -> "This terminal closed."
                     TerminalPhase.ERROR -> "Can’t reach this terminal."
                     TerminalPhase.OFFLINE -> "This Mac is offline."
                     TerminalPhase.RENDER_ERROR -> "Can’t display the terminal."
@@ -494,7 +698,14 @@ private fun TerminalPage(
                             Spacer(Modifier.width(8.dp))
                         }
                         Text(status, Modifier.weight(1f, fill = false), color = palette.foreground)
-                        if (controller.phase == TerminalPhase.CONNECTING || controller.phase == TerminalPhase.CLOSED) {
+                        if (controller.phase == TerminalPhase.CLOSED && controller.shellEnded) {
+                            if (shellRestart != null) {
+                                TextButton(onClick = shellRestart.restart, enabled = !shellRestart.busy,
+                                    modifier = Modifier.testTag("terminal.restartShell")) {
+                                    Text(WorkspaceTabOp.Restart.title)
+                                }
+                            }
+                        } else if (controller.phase == TerminalPhase.CONNECTING || controller.phase == TerminalPhase.CLOSED) {
                             TextButton(onClick = { open("workspaces") }) { Text(if (controller.phase == TerminalPhase.CLOSED) "Back" else stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
                         } else TextButton(onClick = retry) { Text(stringResource(R.string.ios_design_recovery_retry)) }
                     }
@@ -532,7 +743,8 @@ private fun TerminalPage(
             }
             if (!pair.shown) controller.notice?.let { line ->
                 Surface(
-                    modifier = Modifier.align(Alignment.TopCenter).padding(12.dp).testTag("terminal-notice"),
+                    modifier = Modifier.align(if (enabled) Alignment.TopCenter else Alignment.BottomCenter)
+                        .padding(12.dp).testTag("terminal-notice"),
                     shape = MaterialTheme.shapes.large, color = palette.surface,
                 ) {
                     Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -543,9 +755,10 @@ private fun TerminalPage(
             }
         }
         if (!pair.shown && dock) TerminalKeys(
+            modifier = Modifier.onGloballyPositioned { regions.keys = it },
             onBytes = ::input, onFind = { if (selecting) done(); find = !find }, onSelect = ::select,
             onChat = if (pair.available) pair::swap else null, onFiles = ::files, onSizing = { sizing = true },
-            showCustomize = scene == "terminal-keybar", enabled = enabled, keyboardRequest = keyboard,
+            showCustomize = scene == "terminal-keybar", enabled = acceptsKeys, keyboardRequest = keyboard,
             onStroke = { if (copying) copyKey(it) else display.script(it.asScript()) },
             onPaste = { if (!copying) display.script(terminalPasteScript(it)) },
             onComposer = {
@@ -572,6 +785,8 @@ private fun TerminalPage(
             focusRequest = focusRequest,
             initialDraft = if (demo && scene == "terminal-select") "ls -la" else "",
             onFocus = { editing = it; if (it && selecting) done() },
+            onTyping = ::retryOnInput,
+            fieldModifier = Modifier.onGloballyPositioned { regions.field = it },
             notice = { controller.notice = it },
             send = { item ->
                 if (selecting) done()
@@ -588,10 +803,11 @@ private fun TerminalPage(
             close = { browser.clear(); artifacts = false },
         )
     }
-    if (!pair.shown) link?.let { (destination, tapped) ->
+    if (tabVisible && !pair.shown) link?.let { (destination, tapped) ->
         TerminalLinkMenu(
             link = destination,
             tapped = tapped,
+            cwd = if (demo) "/Users/demo/cmux-next" else place?.cwd,
             dismiss = { link = null; if (!tapped) done() },
             notice = { controller.notice = it },
         )

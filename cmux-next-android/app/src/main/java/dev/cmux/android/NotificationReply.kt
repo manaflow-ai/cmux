@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 private const val REMOTE_TEXT = "dev.cmux.android.REPLY_TEXT"
+private const val TERMINAL_TEXT = "dev.cmux.android.TERMINAL_REPLY_TEXT"
 private const val DRAFT = "dev.cmux.android.DRAFT_REPLY"
 private const val WINDOW = 15 * 60_000L
 
@@ -55,6 +56,14 @@ internal fun noticeReplyMatches(
  * never a recipient, an authenticated identity, a permission decision or a send.
  * Keep capabilities in this process, never in intents or restored instance state. */
 internal class ChiefNoticeSource(val session: ChiefSession, val live: LiveSession, val message: String)
+
+/** A signed terminal notification that may accept one guarded text reply.
+ * The source post is retained only in memory. The RemoteInput contains text,
+ * never a Mac, tab, session or notification identifier. */
+internal class TerminalNoticeSource(val live: LiveSession, val post: FeedPost)
+
+internal fun terminalReplyEligible(post: FeedPost): Boolean =
+    post.terminal && post.row.resolved == null && !post.needsInput && post.takesReply && post.replyable
 
 private class NoticeOwner(
     val live: LiveSession, val identity: IdentityService, val prefs: SharedPreferences,
@@ -117,6 +126,27 @@ private class ReplyOffer(
     }
 }
 
+private class TerminalReplyOffer(
+    val owner: NoticeOwner, val source: TerminalNoticeSource, val kind: NoticeKind,
+    val tag: String, val id: Int, val body: String,
+    val issued: Long = SystemClock.elapsedRealtime(),
+) {
+    val mac get() = source.post.sourceMac
+    val team get() = owner.live.teamId.value
+
+    fun current(context: Context): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val prefs = owner.prefs
+        val locked = context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false
+        return owner === currentOwner && owner.live === source.live && now >= issued && now - issued <= WINDOW &&
+            !owner.identity.sessionExpired.value && team != null && owner.live.macId.value == mac &&
+            owner.live.status.value[mac] == LiveStatus.CONNECTED && owner.identity.isPaired(mac) &&
+            terminalReplyEligible(source.post) && !prefs.getBoolean("lock", false) &&
+            prefs.getBoolean("notifications", true) && prefs.getBoolean(noticeMacKey(mac), true) &&
+            allowsFeedNotices(context) && !locked
+    }
+}
+
 private class ReplyDraft(val offer: ReplyOffer, val text: String) {
     val createdAt = System.currentTimeMillis() / 1000
     val entered = SystemClock.elapsedRealtime()
@@ -126,10 +156,12 @@ private class ReplyDraft(val offer: ReplyOffer, val text: String) {
 
 private var currentOwner: NoticeOwner? = null
 private val offers = linkedMapOf<Uri, ReplyOffer>()
+private val terminalOffers = linkedMapOf<Uri, TerminalReplyOffer>()
 private var pending by mutableStateOf<ReplyDraft?>(null)
 
 internal fun clearNoticeReplies() {
     offers.clear()
+    terminalOffers.clear()
     pending = null
 }
 
@@ -157,10 +189,51 @@ internal fun chiefReplyAction(
         .addRemoteInput(RemoteInput.Builder(REMOTE_TEXT).setLabel("Reply to Chief").build()).build()
 }
 
+internal fun terminalReplyAction(
+    context: Context, source: TerminalNoticeSource, kind: NoticeKind,
+    mac: String, tag: String, id: Int, body: String,
+): Notification.Action? {
+    if (Build.VERSION.SDK_INT < 31 || source.post.sourceMac != mac || !terminalReplyEligible(source.post)) return null
+    val owner = currentOwner ?: return null
+    if (owner.live !== source.live) return null
+    val offer = TerminalReplyOffer(owner, source, kind, tag, id, body)
+    if (!offer.current(context)) return null
+    val uri = Uri.fromParts("cmux-terminal-reply", UUID.randomUUID().toString(), null)
+    terminalOffers.entries.removeAll { it.value.tag == tag || offer.issued - it.value.issued > WINDOW }
+    while (terminalOffers.size >= 32) terminalOffers.remove(terminalOffers.keys.first())
+    terminalOffers[uri] = offer
+    val intent = Intent(context, NotificationReplyReceiver::class.java).setAction(DRAFT).setData(uri)
+    val reply = PendingIntent.getBroadcast(context, 0, intent,
+        PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_MUTABLE)
+    return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_cmux), "Reply", reply)
+        .setAuthenticationRequired(true)
+        .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
+        .setAllowGeneratedReplies(false)
+        .addRemoteInput(RemoteInput.Builder(TERMINAL_TEXT).setLabel("Reply to terminal").build()).build()
+}
+
+private fun activeNotice(
+    context: Context, offerTag: String, offerId: Int, issued: Long, kind: NoticeKind, body: String,
+): Notification? {
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return null
+    val banner = manager.activeNotifications.firstOrNull { it.tag == offerTag && it.id == offerId }?.notification ?: return null
+    val title = banner.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+    val shown = banner.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+    return banner.takeIf {
+        noticeReplyMatches(issued, SystemClock.elapsedRealtime(), kind.title, body, title, shown)
+    }
+}
+
 class NotificationReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != DRAFT || pending != null) return
-        val offer = offers.remove(intent.data ?: return) ?: return
+        val uri = intent.data ?: return
+        val terminal = terminalOffers.remove(uri)
+        if (terminal != null) {
+            receiveTerminal(context, intent, terminal)
+            return
+        }
+        val offer = offers.remove(uri) ?: return
         if (offer.route(context) == null) return
         val text = try {
             noticeReplyText(RemoteInput.getResultsFromIntent(intent)?.getCharSequence(REMOTE_TEXT))
@@ -169,12 +242,7 @@ class NotificationReplyReceiver : BroadcastReceiver() {
         } ?: return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         try {
-            val banner = manager.activeNotifications.firstOrNull { it.tag == offer.tag && it.id == offer.id }
-                ?.notification ?: return
-            val title = banner.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-            val body = banner.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-            if (!noticeReplyMatches(offer.issued, SystemClock.elapsedRealtime(), NoticeKind.CHIEF.title,
-                    offer.body, title, body)) return
+            val banner = activeNotice(context, offer.tag, offer.id, offer.issued, NoticeKind.CHIEF, offer.body) ?: return
             val tap = banner.contentIntent ?: return
             val review = Notification.Builder(context, banner.channelId)
                 .setSmallIcon(R.drawable.ic_cmux).setContentTitle("Reply to Chief")
@@ -187,6 +255,35 @@ class NotificationReplyReceiver : BroadcastReceiver() {
             pending = ReplyDraft(offer, text)
         } catch (_: SecurityException) {
             // Permission may have been revoked during the system reply UI.
+        }
+    }
+
+    private fun receiveTerminal(context: Context, intent: Intent, offer: TerminalReplyOffer) {
+        if (!offer.current(context)) return
+        val text = try {
+            noticeReplyText(RemoteInput.getResultsFromIntent(intent)?.getCharSequence(TERMINAL_TEXT))
+        } catch (_: RuntimeException) {
+            null
+        } ?: return
+        if (activeNotice(context, offer.tag, offer.id, offer.issued, offer.kind, offer.body) == null) return
+        val pendingResult = goAsync()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                val sent = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                    if (!offer.current(context)) false
+                    else {
+                        offer.source.live.replyToTerminalNotification(offer.source.post, text)
+                        true
+                    }
+                } == true
+                if (sent) context.getSystemService(NotificationManager::class.java)
+                    ?.cancel(offer.tag, offer.id)
+            } catch (_: Exception) {
+                // Keep the original banner. The guarded send either completed or
+                // was refused, and a later tap can inspect the terminal safely.
+            } finally {
+                pendingResult.finish()
+            }
         }
     }
 }
@@ -217,6 +314,7 @@ internal fun NotificationReplyHost(
             if (currentOwner !== owner) return@collect
             fun stale(offer: ReplyOffer) = team != offer.team || mac != offer.mac
             offers.entries.removeAll { stale(it.value) }
+            terminalOffers.entries.removeAll { team != it.value.team || mac != it.value.mac }
             if (pending?.offer?.let(::stale) == true) pending = null
         }
     }

@@ -68,7 +68,7 @@ internal fun WorkspaceSource.moveDemoTab(source: WsItem, tab: WsTab, destination
     if (target.tabs.any { it.id == tab.id }) throw LiveError("stale_tab")
     val anchor = target.tabs.firstOrNull { it.id == target.active } ?: target.tabs.firstOrNull()
     val landed = target.insertingTab(tab.copy(pane = anchor?.pane, panePublicId = anchor?.panePublicId,
-        screenLabel = anchor?.screenLabel, group = null, groupId = null, groupColor = null, groupIcon = null))
+        screenLabel = anchor?.screenLabel, group = null, groupId = null, groupColor = null, groupIcon = null, groupState = null))
     val remaining = original.tabs.filterNot { it.id == tab.id }
     val surviving = original.copy(tabs = remaining,
         active = source.active?.takeIf { id -> remaining.any { it.id == id } })

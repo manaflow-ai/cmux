@@ -58,6 +58,7 @@ internal fun daemonWorkspace(row: JSONObject, now: Long = System.currentTimeMill
             val focused = screen.optBoolean("active") && paneId != null && screen.numberText("active_pane") == paneId
             val groups = pane.workspaceEntries("tab_groups").associateBy { it.text("id") }
             val records = pane.optJSONArray("tabs") ?: continue
+            val movement by lazy(LazyThreadSafetyMode.NONE) { tabGroupMoves(pane.workspaceEntries("tabs")) }
             for (i in 0 until records.length()) {
                 val raw = records.optJSONObject(i) ?: continue
                 val conversation = raw.optJSONObject("conversation")
@@ -104,6 +105,15 @@ internal fun daemonWorkspace(row: JSONObject, now: Long = System.currentTimeMill
                     group = groupLabel,
                     groupColor = groupColor,
                     groupIcon = group?.text("icon"),
+                    groupState = if (group == null || groupId == null) null else WsTabGroupState(
+                        group.text("name"), group.text("saved_id"), group.opt("collapsed") == true, movement[groupId],
+                    ),
+                    shellEnded = type == "pty" && raw.opt("dead") == true &&
+                        raw.optJSONObject("relaunch")?.opt("on_show") != true,
+                    terminalIncarnation = raw.text("terminal_incarnation"),
+                    runningAgent = if (kind == "terminal" && state in setOf("working", "blocked")) {
+                        agent?.replaceFirstChar { it.uppercase() } ?: "The agent"
+                    } else null,
                     screenLabel = screenLabel,
                     unread = marker?.optBoolean("unread") == true || state == "blocked",
                     notification = marker?.takeIf { it.optBoolean("unread") }?.numberText("notification")?.toLong(),
@@ -142,7 +152,8 @@ internal fun daemonWorkspace(row: JSONObject, now: Long = System.currentTimeMill
         legacyId = legacy,
         macId = macId,
         mac = "",
-        name = row.text("title") ?: chat?.title ?: name ?: "Workspace",
+        // The Mac resolves its display label before falling back to the title or selected chat.
+        name = row.text("label") ?: row.text("title") ?: chat?.title ?: name ?: "Workspace",
         tabs = tabs.map { it.tab },
         active = selected?.tab?.id,
         branch = selected?.raw?.text("git_branch").orEmpty(),
@@ -161,8 +172,7 @@ internal fun daemonWorkspace(row: JSONObject, now: Long = System.currentTimeMill
         unread = row.optInt("unread_count", 0) > 0 || row.optBoolean("marked_unread"),
         pinned = row.optBoolean("pinned"),
         archived = row.optBoolean("archived") || extra?.optBoolean("archived") == true,
-        pinnedInGroup = row.optBoolean("pinnedInGroup") || extra?.optBoolean("pinnedInGroup") == true ||
-            (selected?.tab?.groupId != null && extra?.optBoolean("pinned") == true),
+        pinnedInGroup = row.optBoolean("pinnedInGroup") || extra?.optBoolean("pinnedInGroup") == true,
         icon = row.text("icon").orEmpty(),
         color = row.text("color")?.let(::storedColor),
         publicId = row.text("resource_id"),

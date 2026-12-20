@@ -2,7 +2,7 @@
 """Read the mobile xcstrings catalogs and generate Android resources.
 
 The source catalog and key determine the Android name, so a translation
-update never changes the Kotlin identifier. Skip ambiguous English phrases,
+update never changes the Kotlin identifier. Skip unassigned ambiguous English phrases,
 platform-specific copy and entries that need an explicit plural conversion.
 """
 
@@ -23,6 +23,14 @@ ADDITIONAL = ("bs", "da", "it", "km", "nb", "pl", "pt-BR", "ru", "th", "tr", "uk
 QUALIFIERS = {"zh-Hant": "b+zh+Hant", "zh-Hans": "b+zh+Hans", "pt-BR": "pt-rBR"}
 FORMAT = re.compile(r"%(?:%|(?:([1-9][0-9]*)\$)?(@|lld|d|s))")
 APPLE_ONLY = re.compile(r"\b(?:iPhones?|iPads?|iOS|App Store|Apple ID|Face ID|Touch ID)\b")
+
+
+# These Kotlin call sites selected a specific catalog key before another
+# surface acquired the same English label. Preserve that module's translations.
+EXPLICIT_OWNERS = {
+    ("AgentChat", "mobile.agentChat.menu.copyLink"),
+    ("Chief", "mobile.chief.colors.automatic"),
+}
 
 
 def _unit(entry: dict, locale: str) -> str | None:
@@ -77,7 +85,7 @@ def _resource_name(module: str, key: str) -> str:
 
 
 def collect(root: Path) -> tuple[list[dict], dict[str, int]]:
-    """Map only English phrases with a single owner across all the modules."""
+    """Resolve explicit catalog owners, otherwise require a unique English phrase."""
     entries = []
     for path in sorted(root.glob("*/Resources/Localizable.xcstrings")):
         module = path.parents[1].name.removeprefix("CmuxMobile")
@@ -97,7 +105,7 @@ def collect(root: Path) -> tuple[list[dict], dict[str, int]]:
         if not english:
             skipped["variant_or_missing_english"] += 1
             continue
-        if owners[english] != 1:
+        if owners[english] != 1 and (module, key) not in EXPLICIT_OWNERS:
             skipped["ambiguous"] += 1
             continue
         if APPLE_ONLY.search(english):

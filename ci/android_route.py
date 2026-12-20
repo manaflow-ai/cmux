@@ -12,7 +12,7 @@ WORKSPACES = {"cmux-tui/Cargo.lock": "cmux-mobile-ffi",
               "cmux-next-ios/rust/Cargo.lock": "cmux-mobile-link-ffi"}
 FILES = {
     ".github/workflows/cmux-android-parity.yml", ".github/workflows/pr-pipeline.yml",
-    ".github/workflows/pr-router.yml", "ci/android_route.py", "ci/verify_android_debug.py",
+    ".github/workflows/pr-router.yml", "ci/android_route.py", "ci/verify_android_debug.py", "ci/android_emulator.py",
     "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml",
     "Packages/Shared/CmuxAuthRuntime/Sources/CmuxAuthRuntime/Coordinator/AuthConfig.swift",
     "web/public/ghostty-vt.wasm", "THIRD_PARTY_LICENSES.md",
@@ -22,6 +22,7 @@ DIRECTORIES = (
     ".cargo/", "cmux-tui/.cargo/", "cmux-tui/vendor/", "cmux-next-ios/rust/",
     "cmux-next-ios/App/Assets.xcassets/LaunchMark.imageset/",
     "cmux-next-ios/Symbols/Symbols.xcassets/cmux.agent.",
+    "cmux-next-ios/Symbols/Symbols.xcassets/cmux.workspaces.",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Resources/",

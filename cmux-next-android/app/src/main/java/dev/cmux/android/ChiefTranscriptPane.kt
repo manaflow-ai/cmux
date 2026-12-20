@@ -84,6 +84,7 @@ private fun ChiefScrollEffects(ui: ChiefThreadState, indexed: Map<String, ChiefB
     val rows = session.rows
     val newest = rows.lastOrNull()
     val list = ui.list
+    var previousReplyRoot by remember { mutableStateOf(ui.reply?.rootID) }
     LaunchedEffect(list, session, rows, ui.reply) {
         if (ui.reply != null) return@LaunchedEffect
         snapshotFlow { list.layoutInfo.visibleItemsInfo.mapNotNull { indexed[it.key as? String]?.seq } }.collectLatest { visible ->
@@ -110,7 +111,24 @@ private fun ChiefScrollEffects(ui: ChiefThreadState, indexed: Map<String, ChiefB
     LaunchedEffect(newest?.id, session.typing, session.stream) {
         // The committed copy of an old outgoing row or new typing dots must
         // not yank a reader off a history page. submit() jumps explicitly.
-        if (ui.reply == null && ui.atEnd && !session.hasNewer) list.requestScrollToItem(0)
+        // Demo retries are an explicit submit too. Their delayed receipt can
+        // briefly leave the list one frame short of `atEnd` before typing
+        // starts, which otherwise strands the indicator just below the fold.
+        val submittedDemoReply = session.demo && (
+            session.typing || session.stream.isNotBlank() || newest?.replyTo != null
+        )
+        if (ui.reply == null && !session.hasNewer && (ui.atEnd || submittedDemoReply)) {
+            list.requestScrollToItem(0)
+        }
+    }
+    LaunchedEffect(ui.reply?.rootID) {
+        val wasReply = previousReplyRoot != null
+        previousReplyRoot = ui.reply?.rootID
+        if (wasReply && ui.reply == null) {
+            // The thread overlay owns a separate scroll position. Return to
+            // the committed transcript at its latest row when it is dismissed.
+            list.requestScrollToItem(0)
+        }
     }
 }
 
@@ -202,11 +220,23 @@ internal fun ChiefTranscriptMessage(
     quote: String? = null, covered: Boolean = false, stamp: String? = row.stamp,
 ) {
     val display = if (stamp == row.stamp) row else row.copy(stamp = stamp)
+    val failedRetry = ui.retryTurn?.takeIf {
+        row.id == latest?.id && row.failedTurn != null && ui.session.canSend && !ui.selecting
+    }?.let { retry ->
+        {
+            if (ui.session.agreed) {
+                if (ui.session.send(retry)) ui.jumpToEnd()
+            } else {
+                ui.retryFor = row.id
+            }
+        }
+    }
     CompositionLocalProvider(LocalChiefColors provides ui.paint) {
         ChiefMessageRow(
             display, ui.session, quote, ui.accent, ui.zoom, offset,
             showRead = chiefShouldShowRead(row, latest, ui.session.peerRead),
             reply = if (ui.reply == null) ({ ui.answer(row) }) else null,
+            failedRetry = failedRetry,
             selecting = ui.selecting,
             selected = row.id in ui.selectedIDs,
             toggleSelection = { ui.toggleSelection(row) },

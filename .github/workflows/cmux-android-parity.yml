@@ -97,10 +97,12 @@ jobs:
         run: |
           set -euo pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cmux-next-android/scripts/build-shared-ffi.sh
-          cmux-next-android/scripts/build-link-ffi.sh
+          # cargo-ndk copies every shared library from its output directory.
+          # Keep the workspaces separate even on runners with CARGO_TARGET_DIR.
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target" cmux-next-android/scripts/build-shared-ffi.sh
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-next-ios/rust/target" cmux-next-android/scripts/build-link-ffi.sh
 
-      - name: Build APK and run JVM tests
+      - name: Build debug, test and unsigned release APKs and run JVM tests
         working-directory: cmux-next-android
         run: |
           set -euo pipefail
@@ -108,7 +110,8 @@ jobs:
             :app:verifySharedRustFfi \
             :app:testDebugUnitTest \
             :app:assembleDebug \
-            :app:assembleDebugAndroidTest
+            :app:assembleDebugAndroidTest \
+            :app:assembleRelease
 
       # Each Rust build checks ELF load segments. Separately check the final
       # APK offsets for 16 KiB devices and verify both APKs can install together.
@@ -128,7 +131,23 @@ jobs:
             signer="$digest"
           done
 
-      - name: Verify packaged libraries, assets and test results
+      - name: Verify packaged libraries, release isolation and test results
         run: |
           set -euo pipefail
-          python3 -IB ci/verify_android_debug.py cmux-next-android/app/build | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -IB ci/verify_android_debug.py cmux-next-android/app/build --require-release | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Never change KVM permissions. Shared workers only use preinstalled images.
+      - name: Provision API 35 on accelerated hosted Linux
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux' && runner.arch == 'X64'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+            sdkmanager --install emulator 'system-images;android-35;google_apis;x86_64'
+          fi
+
+      - name: Run instrumentation on a disposable Android emulator when available
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          python3 -IB ci/android_emulator.py | tee -a "$GITHUB_STEP_SUMMARY"

@@ -74,6 +74,15 @@ class ChiefWindowTest {
         assertEquals(listOf(waiting), chiefSnapshotRows(previous, emptyList()))
     }
 
+    @Test fun chiefReturnKeepsTheReaderAnchorThroughAReconnectedSnapshot() {
+        val before = rows(1, 120)
+        val anchor = before.first { it.seq == 73L }
+        val retained = chiefSnapshotRows(before, rows(121, 180))
+        assertEquals(anchor, retained.first { it.seq == anchor.seq })
+        assertEquals(1L, retained.first().seq)
+        assertEquals(120L, retained.last().seq)
+    }
+
     @Test fun replyPanStartsInsideTheBalloonAreaAndWithinEighteenDegrees() {
         assertFalse(chiefReplyStarts(false, 27f, 220f, 40f, 0f))
         assertTrue(chiefReplyStarts(false, 28f, 220f, 40f, 0f))

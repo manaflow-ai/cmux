@@ -54,12 +54,7 @@ internal fun WorkspaceNewTab(
     val connection = statuses[workspace.macId]
     val ink = MaterialTheme.colorScheme
     var address by remember { mutableStateOf("") }
-    var chooseAgent by rememberSaveable { mutableStateOf(false) }
     val newChatLabel = stringResource(R.string.ios_workspaces_mobile_folders_newagentchat)
-    if (chooseAgent) AgentPicker(AgentConfig(), commit = { choice ->
-        chooseAgent = false
-        open("agent", newChatLabel, null, choice)
-    }, dismiss = { chooseAgent = false })
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
     fun submitAddress() {
         val url = BrowserUrlPolicy.addressOrSearch(address, prefs.getString("browserSearchEngine", "Google"))
@@ -106,7 +101,6 @@ internal fun WorkspaceNewTab(
                     Column {
                         val choices = listOf(
                             "agent" to stringResource(R.string.ios_workspaces_mobile_folders_newagentchat),
-                            "agent-choice" to "New Agent Chat With…",
                             "terminal" to stringResource(R.string.ios_workspaces_mobile_folders_newterminal),
                             "browser" to "New Browser Tab",
                             "stream-browser" to "Browser on Mac",
@@ -116,9 +110,7 @@ internal fun WorkspaceNewTab(
                         )
                         choices.forEach { (kind, label) ->
                             TabOption(label, workspaceTabIcon(kind), enabled = allowed) {
-                                if (kind == "agent-choice") {
-                                    chooseAgent = true
-                                } else if (workspaceNewTabBlockReason(workspace, kind, demo, connection) != null) {
+                                if (workspaceNewTabBlockReason(workspace, kind, demo, connection) != null) {
                                     problem = requireNotNull(workspaceNewTabBlockReason(workspace, kind, demo, connection))
                                 } else {
                                     val target = if (kind == "browser" &&

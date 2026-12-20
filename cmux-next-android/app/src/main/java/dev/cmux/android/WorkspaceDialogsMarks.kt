@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.MaterialTheme
 
 /**
@@ -60,6 +61,7 @@ internal fun WorkspaceComposeMark(tag: String, icon: ImageVector) {
     Box(
         Modifier
             .size(30.dp)
+            .testTag("$tag.mark")
             .clip(shape)
             .background(tinted)
             .then(if (iconStyle == "tile" || iconStyle == "circle") Modifier.border(1.dp, colors.outlineVariant, shape) else Modifier),

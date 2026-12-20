@@ -102,6 +102,17 @@ private fun nativeDestination(
             ?.optJSONObject("session") ?: return null
         return "conversation:" + session.getString("_0")
     }
+    if (kind == "feed") {
+        // Sealed terminal-agent pushes may have no sessionId or tabId. Their
+        // event ID is still signed and bounded. Feed resolves it after the
+        // authenticated link is available.
+        if (parts.size != 1 || !parts[0].matches(Regex("[A-Za-z0-9._:-]{1,512}"))) return null
+        // Decision links are private PendingIntent capabilities, never
+        // externally navigable cmux links. FeedActionActivity forwards a
+        // process-local one-shot token after authenticating the tap.
+        if (parts[0].startsWith("feed-action-") || parts[0].startsWith("feed-answer-")) return null
+        return parts[0].takeIf { it.startsWith("feed-") } ?: "feed-" + parts[0]
+    }
     if (kind !in setOf("workspace", "pane", "tab", "session", "chief", "agent", "group")) return null
     val suffix = fragment?.let { "#" + it }.orEmpty()
     // The phone selects by public ID. Desktop host and machine hints cannot change the destination.

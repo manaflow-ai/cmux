@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -96,7 +97,7 @@ internal fun FeedRoute(start: String, menu: () -> Unit, open: (String) -> Unit) 
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
         when {
             page == "feed-chat" -> {
-                val post = model?.posts?.firstOrNull { it.id == selected && !it.terminal }
+                val post = model?.posts?.firstOrNull { it.id == selected && !it.terminal && it.macRequest == null }
                 FeedChat(post, returnToList, open = { next ->
                     when {
                         next.startsWith("artifacts") || next.startsWith("diff") -> page = "feed-$next"
@@ -111,7 +112,7 @@ internal fun FeedRoute(start: String, menu: () -> Unit, open: (String) -> Unit) 
             )
             page.startsWith("feed-diff") -> {
                 val candidate = model?.posts?.firstOrNull {
-                    it.sourceMac == model.mac && ("diff --git" in it.row.text || "```diff" in it.row.text)
+                    it.macRequest == null && it.sourceMac == model.mac && ("diff --git" in it.row.text || "```diff" in it.row.text)
                 }
                 val changes by produceState(emptyList<FeedDiffFile>(), candidate) {
                     value = candidate?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -175,6 +176,7 @@ private fun Timeline(
     val shell = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val external = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
     val focus = LocalFocusManager.current
     val palette = MaterialTheme.colorScheme
@@ -229,6 +231,71 @@ private fun Timeline(
     }
     LaunchedEffect(atTop) { if (atTop) unseen = emptySet() }
     val dragging by list.interactionSource.collectIsDraggedAsState()
+    // A resolved decision can move from a standalone card into a group. Asking
+    // the old list to scroll synchronously selects the next card at that index.
+    // Wait for the updated groups and expand only the one holding the receipt.
+    var decisionReceipt by remember { mutableStateOf<String?>(null) }
+    decisionReceipt?.let { id ->
+        LaunchedEffect(id, stacks, openStacks, dragging) {
+            val position = feedEventPosition(stacks, openStacks, id)
+            when {
+                dragging || position == null || position.stack >= limit -> decisionReceipt = null
+                position.expand != null -> openStacks = openStacks + position.expand
+                else -> {
+                    list.scrollToItem(position.item)
+                    decisionReceipt = null
+                }
+            }
+        }
+    }
+    // Notification actions are process-local capabilities. Do not persist the
+    // decoded action or event through rotation, task switching, or saved state.
+    val actionLink = remember(start, demo) { if (!demo) feedActionLink(start) else null }
+    val answerLink = remember(start, demo) { if (!demo) feedAnswerLink(start) else null }
+    var pendingAction by remember(start, demo) { mutableStateOf(actionLink?.action?.name) }
+    var pendingAnswer by remember(start, demo) { mutableStateOf(answerLink?.index) }
+    var pendingEvent by remember(start, demo) {
+        mutableStateOf((actionLink?.token ?: answerLink?.token ?: start).takeIf { !demo && it.startsWith("feed-") })
+    }
+    pendingEvent?.let { token ->
+        val snapshots by LocalLive.current.macRequests.snapshots.collectAsState()
+        LaunchedEffect(token, stacks, posts, snapshots, openStacks, limit, dragging, filter, pendingAnswer) {
+            // Stop following a late arrival when the reader takes over.
+            if (dragging || filter != FeedFilter.ALL || replying != null || revealed != null) {
+                pendingEvent = null
+                return@LaunchedEffect
+            }
+            val target = feedEventPost(token, posts) ?: return@LaunchedEffect
+            if (!model.canReveal(target)) return@LaunchedEffect
+            val answer = pendingAnswer
+            if (answer != null) {
+                if (model.submitQuestionOption(token, answer)) marks.mark(setOf(target.id))
+                pendingAnswer = null
+                pendingEvent = null
+                return@LaunchedEffect
+            }
+            val requested = pendingAction?.let { name -> FeedAction.entries.firstOrNull { it.name == name } }
+            if (requested != null) {
+                // Mark only after the reducer accepts the exact live request.
+                // A stale notification still opens no authority and remains
+                // unread so the user can inspect the current Feed state.
+                if (model.submitAction(token, requested)) marks.mark(setOf(target.id))
+                pendingAction = null
+                pendingEvent = null
+                return@LaunchedEffect
+            }
+            val position = feedEventPosition(stacks, openStacks, target.id)
+            when {
+                position == null -> pendingEvent = null // muted or already done
+                position.stack >= limit -> limit = position.stack + 1
+                position.expand != null -> openStacks = openStacks + position.expand
+                else -> {
+                    list.requestScrollToItem(position.item)
+                    pendingEvent = null
+                }
+            }
+        }
+    }
     LaunchedEffect(dragging) {
         if (dragging) {
             revealed = null
@@ -261,13 +328,9 @@ private fun Timeline(
         shell.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
             if (model.submit(post, submission)) {
                 marks.mark(setOf(post.id))
-                if (focusPermission && post.id == "f-permission") {
-                    // A resolved permission folds into the preceding pricing
-                    // event. Keep the result visible in this review scene.
-                    openStacks = openStacks + post.id
-                    val rows = feedStacks(model.posts, filter, marks.done, marks.muted, emptySet())
-                    val head = rows.indexOfFirst { group -> group.older.any { it.id == post.id } }
-                    if (head >= 0) list.requestScrollToItem(head + 3)
+                if (submission is FeedSubmission.Decision && !list.isScrollInProgress &&
+                    list.layoutInfo.visibleItemsInfo.any { it.key == "event:${post.id}" }) {
+                    decisionReceipt = post.id
                 }
                 if (replying == post.id) {
                     focus.clearFocus()
@@ -285,7 +348,19 @@ private fun Timeline(
             FeedAction.UNREAD -> marks.unread(id)
             FeedAction.OPEN, FeedAction.ANSWER -> {
                 marks.mark(setOf(id))
-                if (model.canOpen(post)) openPost(post) else notify("Reconnect to the Mac that posted this event.")
+                val request = post.macRequest
+                when {
+                    request != null && request.url == null -> notify("Continue on ${post.mac}.")
+                    !model.canOpen(post) -> notify("Reconnect to the Mac that posted this event.")
+                    request != null -> try {
+                        external.openUri(requireNotNull(request.url))
+                    } catch (_: IllegalArgumentException) {
+                        notify("No app can open this link.")
+                    } catch (_: ActivityNotFoundException) {
+                        notify("No app can open this link.")
+                    }
+                    else -> openPost(post)
+                }
             }
             FeedAction.DONE -> {
                 if (replying == id) replying = null

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 internal class ChiefHomeComposition(
     val draft: MutableState<TextFieldValue>,
     val attachment: MutableState<String?>,
+    val attachments: MutableState<List<String>>,
     val primary: Boolean,
     val embedded: Boolean,
     val submitted: () -> Unit,
@@ -90,6 +91,7 @@ internal fun ColumnScope.ChiefHomeCompose(
     var contactsSheet by remember { mutableStateOf(demo && start == "chief-compose-picker") }
     val draft = remember(start, initialDraft) { mutableStateOf(TextFieldValue(initialDraft)) }
     val attachment = remember { mutableStateOf<String?>(null) }
+    val attachments = remember { mutableStateOf(emptyList<String>()) }
     var recipients by remember {
         val initial: List<HomeToken> = if (!demo) emptyList() else when (start) {
             "chief-compose-invalid" -> listOf(HomeToken("Unknown", null))
@@ -252,7 +254,7 @@ internal fun ColumnScope.ChiefHomeCompose(
             ChiefConversation(
                 "chief", target.id.takeUnless { target.main }, target.name, draft.value.text, menu, open,
                 composition = ChiefHomeComposition(
-                    draft, attachment, target.main, embedded = sentTo == null,
+                    draft, attachment, attachments, target.main, embedded = sentTo == null,
                     submitted = { promote(target) },
                 ),
             )
@@ -297,20 +299,30 @@ internal fun ColumnScope.ChiefHomeCompose(
         var addMenu by remember { mutableStateOf(false) }
         var photos by remember { mutableStateOf(false) }
         var files by remember { mutableStateOf(false) }
-        ChiefMediaPicker(photos) { uri ->
+        ChiefMediaPickerMultiple(photos, limit = 10) { uris ->
             photos = false
-            if (uri != null) attachment.value = uri
+            if (uris.isNotEmpty()) {
+                attachments.value = uris.distinct()
+                attachment.value = attachments.value.first()
+            }
         }
         ChiefFilePicker(files) { uri ->
             files = false
-            if (uri != null) attachment.value = uri
-        }
-        attachment.value?.let { uri ->
-            ChiefMediaPreview(uri) { attachment.value = null }
-            if (target?.agent == true) {
-                Text("Remove this attachment to continue in the agent chat.",
-                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = palette.onSurfaceVariant)
+            if (uri != null) {
+                attachments.value = listOf(uri)
+                attachment.value = uri
             }
+        }
+        val selectedFiles = remember(attachment.value, attachments.value) {
+            (listOfNotNull(attachment.value) + attachments.value).filter { it.isNotBlank() }.distinct()
+        }
+        ChiefDraftStrip(selectedFiles) { uri ->
+            attachments.value = attachments.value - uri
+            if (attachment.value == uri) attachment.value = attachments.value.firstOrNull()
+        }
+        if (selectedFiles.isNotEmpty() && target?.agent == true) {
+            Text("Remove attachments to continue in the agent chat.",
+                Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = palette.onSurfaceVariant)
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
@@ -332,7 +344,7 @@ internal fun ColumnScope.ChiefHomeCompose(
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.onSurface),
                 cursorBrush = SolidColor(palette.primary),
             )
-            if (target == null && (draft.value.text.isNotBlank() || attachment.value != null)) {
+            if (target == null && (draft.value.text.isNotBlank() || attachment.value != null || attachments.value.isNotEmpty())) {
                 IconButton(onClick = {
                     if (input.isNotBlank()) resolve(input)
                     else {

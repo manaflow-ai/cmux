@@ -2,10 +2,13 @@ package dev.cmux.android
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -66,6 +69,15 @@ class TerminalComposerDeviceTest {
         assertTrue("send remains visible", send.height >= 24f && send.right > send.left)
     }
 
+    /** composer-no-scroll-indicator: terminal's bounded BasicTextField does
+     * not expose a vertical scrollbar after overflowing its max height. */
+    @Test fun terminalComposerLongDraftHasNoScrollIndicatorSemantics() = launch("terminal") {
+        node("terminal-message").performTextReplacement((1..20).joinToString("\n") { "line $it" })
+        compose.waitForIdle()
+        val semantics = node("terminal-message").fetchSemanticsNode().config
+        assertTrue("terminal composer is not a scrolling container", !semantics.contains(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange))
+    }
+
     /** TE-04 composer-menus-stable. */
     @Test fun terminalComposerMenuExposesFilesAndPhotos() = launch("terminal") {
         node("terminal-attach").performClick()
@@ -100,11 +112,23 @@ class TerminalComposerDeviceTest {
 
     private fun fieldColors(scenario: ActivityScenario<MainActivity>): List<Color> {
         compose.waitForIdle()
+        // Window insets can still move the entire dock after Compose goes
+        // idle. Sample one committed frame at the field's settled position.
+        val field = node("terminal-field").assertIsDisplayed()
+        var last = field.fetchSemanticsNode().boundsInWindow
+        var stableAt = SystemClock.uptimeMillis()
+        compose.waitUntil(5_000) {
+            val bounds = field.fetchSemanticsNode().boundsInWindow
+            if (bounds != last) stableAt = SystemClock.uptimeMillis()
+            last = bounds
+            SystemClock.uptimeMillis() - stableAt >= 100
+        }
         awaitCommit(scenario)
-        val bitmap = node("terminal-field").captureToImage().toPixelMap()
-        // Read the straight top edge, side and interior well away from the caret,
-        // the rounded corners, text and trailing send button.
-        return listOf(bitmap[bitmap.width / 2, 0], bitmap[0, bitmap.height / 2],
+        val bitmap = field.captureToImage().toPixelMap()
+        // Sample the center of the 1 dp rim. Pixel zero at the clipping
+        // boundary can be the backdrop on a fractional-density display.
+        val rim = with(compose.density) { 0.5.dp.toPx().toInt() }
+        return listOf(bitmap[bitmap.width / 2, rim], bitmap[rim, bitmap.height / 2],
             bitmap[bitmap.width / 2, bitmap.height / 2])
     }
 
@@ -116,10 +140,14 @@ class TerminalComposerDeviceTest {
         }
     }
 
-    private fun assertFieldHeights(scenario: ActivityScenario<MainActivity>, lines: List<Int>, colored: Boolean) {
+    private fun assertFieldHeights(scenario: ActivityScenario<MainActivity>, theme: String, lines: List<Int>, colored: Boolean) {
         val message = node("terminal-message")
         message.performTextReplacement("i")
         val first = fieldColors(scenario)
+        val palette = terminalPalette(theme)
+        val rim = palette.foreground.copy(alpha = .13f).compositeOver(palette.surface)
+        val expected = listOf(rim, rim, palette.surface)
+        sameColors(expected, first)
         if (colored) {
             assertTrue("Colored backing lost its tint", first.last().blue > first.last().red)
             val attach = node("terminal-attach").captureToImage().toPixelMap()
@@ -133,19 +161,21 @@ class TerminalComposerDeviceTest {
             if (count == 1) initial = bounds.height
             if (count >= 3) assertTrue("Field did not grow", bounds.height > initial)
             assertTrue(node("terminal-send").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.bottom <= bounds.bottom + 1f)
-            sameColors(first, fieldColors(scenario))
+            val measured = fieldColors(scenario)
+            sameColors(expected, measured)
+            sameColors(first, measured)
         }
     }
 
     @Test fun rimAndFillStaySteadyAsTheFieldGrows() {
         for (theme in listOf("light", "dark")) launch("terminal", theme) {
-            assertFieldHeights(it, (1..16).toList(), colored = false)
+            assertFieldHeights(it, theme, (1..16).toList(), colored = false)
         }
     }
 
     @Test fun coloredDarkThemesKeepTheirTintAtOneThreeNineAndSixteenLines() {
         for (theme in listOf("catppuccin-frappe", "tomorrow-night-blue", "selenized-dark")) {
-            launch("terminal-theme-$theme", "dark") { assertFieldHeights(it, listOf(1, 3, 9, 16), colored = true) }
+            launch("terminal-theme-$theme", "dark") { assertFieldHeights(it, theme, listOf(1, 3, 9, 16), colored = true) }
         }
     }
 }

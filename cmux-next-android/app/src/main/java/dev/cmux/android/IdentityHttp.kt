@@ -13,12 +13,19 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
 
-internal enum class IdentityServer(val base: String) {
+internal enum class IdentityServer(private val defaultBase: String) {
     STACK(IdentityProtocol.STACK),
     MOBILE(if (BuildConfig.DEBUG) "https://cmux-mobile-api-dev.debussy.workers.dev" else "https://mobile-api.cmux.dev"),
     CLOUD(if (BuildConfig.DEBUG) "https://cloud-api-staging.cmux.dev" else "https://cloud-api.cmux.dev"),
     ACCOUNT(if (BuildConfig.DEBUG) "https://account-api-staging.cmux.dev" else "https://account-api.cmux.dev"),
-    TEAMS("https://cmux.com"),
+    TEAMS("https://cmux.com");
+
+    val base: String
+        get() = when (this) {
+            CLOUD -> DeveloperBackend.overrideOrigin ?: defaultBase
+            MOBILE -> DeveloperBackend.mobileOrigin ?: defaultBase
+            else -> defaultBase
+        }
 }
 
 internal class IdentityReply(val status: Int, val json: JSONObject, val retryAfter: String?) {
@@ -38,7 +45,7 @@ internal class IdentityReply(val status: Int, val json: JSONObject, val retryAft
 
 /** Never forward credentials across redirects or attach the refresh token to a Mac or Cloud request. */
 internal object IdentityHttp {
-    val buildSpace: String? get() = if (BuildConfig.DEBUG) "dev:android-parity" else null
+    val buildSpace: String? get() = BuildConfig.CMUX_BUILD_SPACE
 
     private fun stackHeaders(session: JSONObject?, header: (String, String) -> Unit) {
         header("x-hexclave-project-id", BuildConfig.IDENTITY_PROJECT)

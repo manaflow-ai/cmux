@@ -182,7 +182,8 @@ internal class LiveAgents {
  * change set is safe to apply, already held, or requires another authoritative read. */
 internal class LiveArrangement(
     private val features: Set<String>,
-    private val sidebar: (JSONObject) -> Unit,
+    private val sidebar: (JSONObject?) -> Unit,
+    private val layout: (JSONObject?) -> Unit,
     private val personal: (JSONObject) -> Unit,
 ) : AutoCloseable {
     private var doc: SidebarDocFollower? = null
@@ -212,13 +213,20 @@ internal class LiveArrangement(
         if (readDoc) {
             doc?.close()
             doc = null
+            // A document response supersedes the legacy layout. Clear both
+            // before the read so a failed reply cannot decorate stale rows.
+            sidebar(null)
+            layout(null)
             // Older Macs can still show a workspace tree without an arrangement.
             val value = try { daemon.resource("sidebar.get") } catch (_: LiveError) { null }
-            if (value != null) {
+            if (value != null && value.isSidebarDocument()) {
                 sidebar(value)
                 if ("sidebar-doc-deltas-v1" in features) {
                     doc = sidebarDocFollower(envelope("result", value))
                 }
+            } else {
+                val legacy = try { daemon.resource("sidebar_layout.get") } catch (_: LiveError) { null }
+                if (legacy?.isSidebarLayout() == true) layout(legacy)
             }
         }
         if (readRows) {

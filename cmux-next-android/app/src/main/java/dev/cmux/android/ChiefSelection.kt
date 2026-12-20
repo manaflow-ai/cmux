@@ -26,7 +26,13 @@ internal data class ChiefForwardDraft(val messages: List<ChiefBubble>) {
     val attachmentParts: List<JSONObject> = messages.flatMap { row ->
         row.files.filter { it.optString("type") == "attachment" }
     }
-    val pickedLocalAttachments: Int = messages.count { it.attachment != null }
+    val pickedLocalAttachments: Int = messages.sumOf {
+        when {
+            it.localAttachments.isNotEmpty() -> it.localAttachments.size
+            it.attachment != null -> 1
+            else -> 0
+        }
+    }
     val attachmentCount: Int = attachmentParts.size + pickedLocalAttachments
     /** Bytes belong to the source Mac/account. Until a same-owner download/re-upload
      * handshake exists, disabling Forward is safer than leaking or losing them. */

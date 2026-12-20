@@ -151,9 +151,13 @@ internal class ChiefSession(
     private val bootEpoch = System.currentTimeMillis() - SystemClock.elapsedRealtime()
     private fun now() = (bootEpoch + SystemClock.elapsedRealtime()).coerceAtLeast(0).toULong()
     val conversationId get() = id
+    /** Main Chief replies that arrived while another root tab was visible. */
+    val tabBadge: Int
+        get() = chiefUnreadReplyCount(rows, peerRead, muted = prefs.getBoolean(muteKey, false))
     private val consentKey = if (demo) "chief.demo.agreements" else "chief.agreements"
     private var agreements by mutableStateOf(
-        if (demo && scene == "chief-consent") emptySet() else prefs.getStringSet(consentKey, null)?.toSet()
+        if (demo && scene == "chief-consent") emptySet()
+        else prefs.getStringSet(consentKey, null)?.toSet()
     )
     val agreed get() = agreements?.containsAll(engine.consentScope) ?: demo
     fun grantConsent() {
@@ -522,7 +526,7 @@ internal class ChiefSession(
 
     fun send(draft: ChiefDraft): Boolean {
         if (!canQueue || !demo && (!agreed || outbox == null)) return false
-        if (draft.text.isBlank() && draft.uri == null && draft.retryParts == null) return false
+        if (draft.text.isBlank() && draft.localUris.isEmpty() && draft.retryParts == null) return false
         if (draft.client in drafts || drafts.size >= 100 || draft.text.toByteArray().size > 256 * 1024) {
             notice = "This message won’t fit in the outbox. Keep it here until there’s room."
             return false
@@ -580,7 +584,7 @@ internal class ChiefSession(
                 store.save(ChiefPending(draft, provider, false, startedAt.getValue(key)))
                 validate()
                 if (!canSend) throw IOException()
-                val attachment = draft.uri?.let { uri ->
+                val attachments = draft.localUris.map { uri ->
                     uploadChiefMedia({ method, params ->
                         withContext(Dispatchers.Main.immediate) {
                             validate()
@@ -589,7 +593,7 @@ internal class ChiefSession(
                     }, identity.app, destination, uri)
                 }
                 validate()
-                val reply = mutate(draft.operation(attachment), draft.client)
+                val reply = mutate(draft.operation(attachments.firstOrNull(), attachments.drop(1)), draft.client)
                 val message = reply.optJSONObject("change")?.optJSONObject("message")?.let(::projected)
                     ?: throw IOException()
                 if (!message.mine || message.clientId != null && message.clientId != key) throw IOException()

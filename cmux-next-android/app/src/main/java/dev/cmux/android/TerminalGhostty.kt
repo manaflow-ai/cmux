@@ -21,7 +21,7 @@ body {margin:0;padding:4px 6px;font:12px/16px monospace;
 #grid-note.letterbox{left:6px}
 #rows>div {height:var(--row);line-height:var(--row)}
 #measure {position:absolute;visibility:hidden;top:0;left:0}
-::selection {background:#025ac8;color:white}
+::selection {background:var(--vt-selection-background,#025ac8);color:var(--vt-selection-foreground,white)}
 mark {background:#ffe065;color:#171717}
 </style></head><body><span id="measure">0000000000</span><main id="rows" role="log" aria-label="Terminal output"></main>
 <div id="grid-note" hidden></div>
@@ -31,6 +31,7 @@ let binary, g, t, ptr, scratch, chars, cols, rows, rowHeight, viewCols, viewRows
 let alt=false, follows=true, visibleCursor=false, cursorX=0, cursorY=0, lastCount=0;
 let main=document.getElementById("rows"), measure=document.getElementById("measure");
 let light=false, prediction=null, dirty=false, historyRows=0, pendingRestore=null;
+let eraseTail="", historyInvalidated=false;
 let holdSelection=false, resetAfterSelection=false, snapshot=[], mark=null, previousTop=0, touch=null, selectionTimer=0, pinch=null;
 const inputLimit=65536, maxHistory=10000;
 let contentChanged=false, hyperlinks;
@@ -39,16 +40,28 @@ function encode(bytes) {
   for(let i=0;i<bytes.length;i+=4096) s+=String.fromCharCode(...bytes.subarray(i,i+4096));
   return btoa(s);
 }
-function decode(data) {return Uint8Array.from(atob(data), c=>c.charCodeAt(0))}
+function binaryBytes(raw) {return Uint8Array.from(raw, c=>c.charCodeAt(0))}
+function decode(data) {return binaryBytes(atob(data))}
 function input(bytes) {if(bytes.length) Phone.keys(encode(bytes))}
-let canvasBackground="#000";
-function init(wasm,size,isLight,family,background) {
+let canvasBackground="#000",fallbackBackground="#000",paint;
+// Repaint spans in place, including scrollback. Preserve the text nodes
+// underlying the selection, Ghostty's grid, queued output and shell session.
+function applyHostTheme(theme){
+  const style=document.documentElement.style;
+  canvasBackground=theme?.background||fallbackBackground;
+  const foreground=theme?.foreground||(light?"#18181a":"#e6e6e6");
+  style.background=canvasBackground;
+  style.color=foreground;
+  paint=terminalColors.create(theme||{},foreground,canvasBackground);
+  for(const row of snapshot)for(const span of row.div.children)span.style.cssText=paint(span.vtPaint);
+  if(geometry?.hint && !geometry.box)gridNote.style.backgroundColor=canvasBackground;
+}
+function init(wasm,size,isLight,family,background,hostTheme) {
   try {
     binary=new WebAssembly.Module(decode(wasm));
     light=isLight;
-    canvasBackground=background || (light?"#fff":"#000");
-    document.documentElement.style.background=canvasBackground;
-    if(light)document.documentElement.style.color="#18181a";
+    fallbackBackground=background || (light?"#fff":"#000");
+    applyHostTheme(hostTheme);
     document.body.style.fontFamily=family+",monospace";
     document.body.style.fontSize=size+"px";
     rowHeight=Math.ceil(size*1.31);
@@ -105,7 +118,7 @@ function resize(){
 // Only the VT's committed replay determines the host grid. The measured
 // viewport stays independent, including when a wide surface overflows it.
 const gridNote=document.getElementById("grid-note");
-let hostInfo={}, priorClaim="", geometry=null, rowShift=0, typing=false;
+let hostInfo={}, priorClaim="", geometry=null, rowShift=0;
 let lastShellPan=0,lastTUIPan=0, switched=false,writing=false;
 function hostContext(info){
   if(info.claim!==hostInfo.claim)priorClaim=hostInfo.claim || "";
@@ -125,7 +138,7 @@ function layoutGrid(c,r,w,h,cell,line,own){
 }
 function panToColumn(layout,col,x){
   const clamp=v=>Math.min(layout.maxPan,Math.max(0,v));
-  const pan=clamp(x), margin=Math.max(0,Math.min(4,Math.floor((layout.width/layout.cell-1)/2)));
+  const pan=clamp(x), margin=4;
   const left=(col-margin)*layout.cell, right=(col+1+margin)*layout.cell;
   if(left<pan)return clamp(left);
   if(right>pan+layout.width)return clamp(right-layout.width);
@@ -171,7 +184,8 @@ function placeGrid(){
   if(alt){
     rowShift=shiftToRow(rows,viewRows,cursorY,rowShift);
     const y=rowShift*rowHeight;
-    if(switched || Math.abs(scrollY-y)>.5)window.scrollTo(switched?lastTUIPan:scrollX,y);
+    if(switched)window.scrollTo(lastTUIPan,y);
+    else moveVertically(y);
     if(switched)Phone.scrolled(false);
   }else if(switched){
     rowShift=0;
@@ -182,7 +196,8 @@ function placeGrid(){
 }
 function revealForInput(){
   if(!geometry || holdSelection)return;
-  typing=true;
+  // The iOS input callback reveals the current column once. A later PTY
+  // frame might be unrelated output or arrive after a reader has panned.
   const x=visibleCursor?panToColumn(geometry,cursorX,scrollX):scrollX;
   if(!alt){follows=true;pendingRestore=null;Phone.scrolled(false)}
   window.scrollTo(x,alt?scrollY:document.documentElement.scrollHeight);
@@ -216,6 +231,7 @@ function reset(c,r,preserveModes=false){
   t=g.ghostty_terminal_new_with_config(c,r,scratch);
   if(!t)throw Error();
   cols=c; rows=r; historyRows=0; lastCount=0; prediction=null; mark=null;
+  eraseTail=""; historyInvalidated=false;
   snapshot=[]; follows=true; holdSelection=false;
   hyperlinks=oscLinks();
   if(restore){
@@ -240,7 +256,13 @@ function write(data,c,r,replay,last,preserveModes=false){
       if(holdSelection || !getSelection().isCollapsed)releaseSelection();
       reset(c,r,preserveModes);
     }
-    const bytes=decode(data);
+    // After the Mac's ED 3 the history can refill before the next paint.
+    // A matching byte sequence only invalidates the row cache. Ghostty
+    // still decides what to erase, including when the sequence is split.
+    const raw=atob(data), bytes=binaryBytes(raw);
+    const fragment=eraseTail+raw;
+    if(fragment.includes("\x1b[3J"))historyInvalidated=true;
+    eraseTail=fragment.slice(-3);
     hyperlinks.observe(bytes);
     contentChanged=true;
     for(let i=0;i<bytes.length;i+=inputLimit) {
@@ -257,8 +279,15 @@ function schedule(){
   dirty=true;
   requestAnimationFrame(()=>{dirty=false; try{draw()}catch(e){Phone.failed()}});
 }
+// Keep vertical follow independent of WebView's horizontal compositor
+// scroll. In particular, a letterboxed shell has no scroll to apply.
+function moveVertically(y){
+  if(Math.abs(scrollY-y)>.5)window.scrollTo({top:y});
+}
 function moveBottom() {
-  follows=true; window.scrollTo(scrollX,document.documentElement.scrollHeight); Phone.scrolled(false);
+  follows=true;
+  moveVertically(Math.max(0,document.documentElement.scrollHeight-innerHeight));
+  Phone.scrolled(false);
 }
 function nearBottom(){
   return document.documentElement.scrollHeight-innerHeight-scrollY<Math.max(2,rowHeight*0.7)
@@ -388,14 +417,15 @@ function loopbackLink(value,start){
   }catch(_){return null}
 }
 function pathLink(value,start){
-  if(value[start]!=="/" || value[start+1]==="/" || start+1>=value.length)return null;
+  const home=value[start]==="~", slash=home?start+1:start;
+  if(value[slash]!=="/" || value[slash+1]==="/" || slash+1>=value.length)return null;
   if(start>0 && !/\s/.test(value[start-1]) && !"([='\"".includes(value[start-1]))return null;
   const end=linkEnd(value,start), full=value.slice(start,end);
   let target=full;
   target=target.replace(/:\d+(?::\d+)?$/g,"");
   if(target.length<2)return null;
-  const parts=target.split("/").filter(Boolean);
-  if(parts.length<2 || parts.some(part=>!/[A-Za-z0-9]/.test(part)))return null;
+  const parts=target.slice(slash-start).split("/").filter(Boolean);
+  if(parts.length<(home?1:2) || parts.some(part=>!/[A-Za-z0-9]/.test(part)))return null;
   return {end,target};
 }
 function textLinks(value){
@@ -444,38 +474,64 @@ function logicalRows(row){
 // Resolve the selected point inside a logical line, including Ghostty soft
 // wraps and program-broken URL rows. OSC 8 ranges are checked before printed
 // URL text, matching TerminalSelectionLink's hyperlink precedence on iOS.
-function linkAt(row,col,until=col+1,seen=null){
+function linkAt(row,col,until=col+1,seen=null,cover=false){
   if(!snapshot[row])return null;
   const [left,right]=logicalRows(row);
-  let line="",at=col,linked=[];
+  let line="",at,spanEnd,linked=[],segments=[];
   for(let i=left;i<=right;i++){
-    if(i<row)at+=snapshot[i].text.length;
-    for(const span of snapshot[i].links||[]){
-      const start=line.length+span[0],end=line.length+span[1];
+    const part=snapshot[i],value=part.text;
+    // Programs can add indentation or a gutter on either side of a hard
+    // wrap. Keep original cell offsets for the selection and skip the gutter
+    // only when constructing the address.
+    const from=i>left && !part.wrap ? firstLinkWord(value)?.start??0 : 0;
+    const to=i<right && !snapshot[i+1].wrap ? lastLinkWord(value)?.end??value.length : value.length;
+    const base=line.length-from;
+    if(i===row){
+      if(until<=from || col>=to || until<=col)return null;
+      at=base+Math.max(col,from);spanEnd=base+Math.min(until,to);
+    }
+    if(cover)segments.push({y:i,base,from,to});
+    for(const span of part.links||[]){
+      const start=base+Math.max(from,span[0]),end=base+Math.min(to,span[1]);
+      if(start>=end)continue;
       const last=linked[linked.length-1];
       if(last&&last[1]===start)last[1]=end;else linked.push([start,end]);
     }
-    line+=snapshot[i].text;
+    line+=value.slice(from,to);
   }
-  // `until` is an exclusive column in the tapped row. Convert it to the
-  // joined logical line before testing a soft- or program-wrapped link.
-  const spanEnd=at+(until-col), resolved=[];
+  const resolved=[];
+  function result(start,end,target){
+    if(!cover)return target;
+    const point=offset=>{
+      const segment=segments.find(s=>offset>=s.base+s.from && offset<s.base+s.to);
+      return {y:segment.y,x:offset-segment.base};
+    };
+    return {anchor:point(start),head:point(end-1),target};
+  }
   const overlaps=(start,end)=>at<end && spanEnd>start;
   for(const [start,end] of linked){
     if(!overlaps(start,end))continue;
     const target=hyperlinks.destination(line.slice(start,end));
     if(!target)continue;
-    if(!seen)return target;
+    if(!seen)return result(start,end,target);
     seen.add(target);
     resolved.push([start,end]);
   }
   for(const match of textLinks(line)){
     if(!overlaps(match.start,match.end))continue;
-    if(!seen)return match.target;
+    if(!seen)return result(match.start,match.end,match.target);
     // An OSC 8 range owns the same cells even when its label also resembles a URL.
     if(!resolved.some(([start,end])=>match.start<end&&match.end>start))seen.add(match.target);
   }
   return null;
+}
+// A finger often lands just above a path. Only blank cells can borrow
+// the link immediately below or above. Text and punctuation keep their own hit.
+function pressedLink(row,col){
+  const covering=y=>linkAt(y,col,col+1,null,true);
+  const hit=covering(row);
+  if(hit || !/\s/.test(snapshot[row]?.text[col]||" "))return hit;
+  return covering(row+1)||covering(row-1);
 }
 function domPoint(node,offset){
   if(!node || node.nodeType!==Node.TEXT_NODE)return null;
@@ -486,6 +542,7 @@ function domPoint(node,offset){
   return {y:Array.prototype.indexOf.call(main.children,row),x:column};
 }
 main.addEventListener("click",event=>{
+  if(!event.isTrusted)return;
   if(terminalSelection.consumeTap())return;
   if(!getSelection().isCollapsed)return;
   const range=document.caretRangeFromPoint(event.clientX,event.clientY);
@@ -497,7 +554,6 @@ function distance(touches){
   return Math.hypot(touches[1].clientX-touches[0].clientX,touches[1].clientY-touches[0].clientY)
 }
 main.addEventListener("touchstart",event=>{
-  typing=false;
   pinch=event.touches.length===2
     ? {distance:distance(event.touches),size:parseFloat(document.body.style.fontSize)}:null;
   const p=event.touches[0];
@@ -539,11 +595,6 @@ document.addEventListener("selectionchange",()=>{
   },350);
 });
 function releaseSelection(){terminalSelection.clear()}
-function color(code,fg) {
-  if(code===0xcccccc && fg)return light?"#18181a":"#e6e6e6";
-  if(!fg && !code)return canvasBackground;
-  return "#"+code.toString(16).padStart(6,"0");
-}
 function glyph(view,o,y,x,old) {
   if(view[o+14]){
     const n=old?g.ghostty_terminal_get_scrollback_grapheme(t,y,x,chars,64):
@@ -555,7 +606,7 @@ function glyph(view,o,y,x,old) {
 }
 function readRow(pointer,y,old,index){
   let view=new Uint8Array(g.memory.buffer,pointer,cols*16);
-  let runs=[],text="",last="",lastText="",links=[],printed=0;
+  let runs=[],text="",last=null,lastText="",links=[],printed=0;
   let cursor=!old && visibleCursor && y===cursorY;
   for(let x=0;x<cols;x++){
     const o=x*16;
@@ -563,33 +614,30 @@ function readRow(pointer,y,old,index){
     let value=glyph(view,o,y,x,old);
     let fg=view[o+4]*65536+view[o+5]*256+view[o+6];
     let bg=view[o+7]*65536+view[o+8]*256+view[o+9];
-    let attr=view[o+10], invert=!!(attr&16);
+    let attr=view[o+10];
     if(cursor && prediction) {
       const p=prediction.glyphs.find(a=>x===cursorX+a[0]);
       if(p) {value=p[2]===2?" ":String.fromCodePoint(p[1]);if(p[2]===0)attr|=4}
     }
-    if(cursor && x===cursorX+(prediction?prediction.caret:0))invert=!invert;
     if(attr&32)value=" ";
-    let foreground=color(fg,true),background=color(bg,false);
-    let style="color:"+(invert?background:foreground)+";background:"+(invert?foreground:background);
-    if(attr&1)style+=";font-weight:bold";
-    if(attr&2)style+=";font-style:italic";
-    if(attr&4)style+=";text-decoration:underline";
-    if(attr&8)style+=";text-decoration:line-through";
-    if(attr&128)style+=";opacity:0.6";
+    if(cursor && x===cursorX+(prediction?prediction.caret:0))attr|=terminalColors.cursor;
+    if((value.length>1 || value.charCodeAt(0)>127) && terminalColors.graphicGlyph.test(value))attr|=terminalColors.graphic;
     if(view[o+12]){
       const prev=links[links.length-1],end=text.length+value.length;
       if(prev && prev[1]===text.length)prev[1]=end;else links.push([text.length,end]);
     }
     if(mark && index>=mark[0] && index<=mark[3] &&
       (index!==mark[0] || text.length+value.length>mark[1]) &&
-      (index!==mark[3] || text.length<mark[2]))style="color:#111;background:#ffe065";
-    if(style!==last){if(lastText)runs.push([last,lastText]);last=style;lastText=""}
+      (index!==mark[3] || text.length<mark[2]))attr|=terminalColors.search;
+    if(!last || fg!==last.fg || bg!==last.bg || attr!==last.flags){
+      if(lastText)runs.push([last,lastText]);
+      last={fg,bg,flags:attr,key:fg+"/"+bg+"/"+attr};lastText="";
+    }
     lastText+=value;text+=value;
     if(view[o] || view[o+1] || view[o+2] || view[o+3])printed=text.length;
   }
   if(lastText)runs.push([last,lastText]);
-  const key=runs.map(r=>r[0]+":"+r[1].length).join("|")+"/"+links.join(":");
+  const key=runs.map(r=>r[0].key+":"+r[1].length).join("|")+"/"+links.join(":");
   const current=snapshot[index];
   const trimmed=text.slice(0,Math.max(text.trimEnd().length,links.length?links[links.length-1][1]:0));
   const soft=text.slice(0,Math.max(trimmed.length,printed));
@@ -597,7 +645,7 @@ function readRow(pointer,y,old,index){
   const div=document.createElement("div");
   for(let run of runs){
     const span=document.createElement("span");
-    span.style.cssText=run[0];span.textContent=run[1];div.appendChild(span);
+    span.vtPaint=run[0];span.style.cssText=paint(run[0]);span.textContent=run[1];div.appendChild(span);
   }
   return {div,text:trimmed,key,links,soft};
 }
@@ -616,7 +664,8 @@ function draw(){
   visibleCursor=!!g.ghostty_render_state_get_cursor_visible(t);
   let oldTop=scrollY;
   let anchor=!follows?snapshot[Math.floor(oldTop/rowHeight)]:null;
-  if(count<lastCount)snapshot=[];
+  if(historyInvalidated || count<lastCount)snapshot=[];
+  historyInvalidated=false;
   let dropped=from-Math.max(0,lastCount-maxHistory);
   if(dropped>0 && snapshot.length){
     snapshot.splice(0,dropped);
@@ -650,18 +699,14 @@ function draw(){
   while(main.children.length>next.length)main.lastChild.remove();
   snapshot=next;
   placeGrid();
-  if(typing && contentChanged){
-    revealForInput();
-    typing=false;
-  }
   if(pendingRestore && !alt){
     const saved=pendingRestore;
     follows=false;
-    window.scrollTo(scrollX,Math.max(0,saved.index+snapshot.length-saved.total)*rowHeight+saved.fraction);
+    moveVertically(Math.max(0,saved.index+snapshot.length-saved.total)*rowHeight+saved.fraction);
   } else if(follows && !alt)moveBottom();
   else if(anchor && snapshot[Math.floor(oldTop/rowHeight)]!==anchor){
     const at=snapshot.findIndex(a=>a===anchor || a.text===anchor.text);
-    if(at>=0)window.scrollTo(scrollX,at*rowHeight+(oldTop%rowHeight))
+    if(at>=0)moveVertically(at*rowHeight+(oldTop%rowHeight))
   }
   pendingRestore=null;
   positionNote();

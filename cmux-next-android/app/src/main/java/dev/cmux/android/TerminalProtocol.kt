@@ -67,14 +67,28 @@ internal data class TerminalPlace(
 
     fun params(): JSONObject = JSONObject().put("surface", surface)
 
+    val canResolve: Boolean get() = terminal?.startsWith("term_") == true || tabResource?.startsWith("tab_") == true
+
+    // A daemon restart can move the same terminal to another surface. A
+    // different terminal in the old slot must never receive the queued keys.
+    fun sameTerminal(other: TerminalPlace): Boolean = mac == other.mac && when {
+        terminal != null -> terminal == other.terminal
+        else -> tabResource != null && tabResource == other.tabResource
+    }
+
     fun resolve(reply: JSONObject): TerminalPlace {
-        if (reply.text("lifecycle") in listOf("exited", "tombstoned")) throw TerminalEnded()
+        if (reply.text("lifecycle") in listOf("exited", "tombstoned")) throw TerminalEnded("Process exited")
+        val resolved = reply.text("terminal_resource_id") ?: reply.text("terminal_id")
+        if (resolved != null && terminal != null && resolved != terminal) throw TerminalEnded()
+        val tab = reply.text("tab_resource_id")
+        if (tab != null && tabResource != null && tab != tabResource) throw TerminalEnded()
         val current = (reply.opt("surface") as? Number)?.toInt()?.takeIf { it >= 0 }
             ?: throw LiveError("unknown_surface")
         return copy(
             surface = current,
             generation = reply.text("generation") ?: generation,
-            terminal = reply.text("terminal_resource_id") ?: reply.text("terminal_id") ?: terminal,
+            terminal = resolved ?: terminal,
+            tabResource = tab ?: tabResource,
         )
     }
 
@@ -112,8 +126,49 @@ internal data class TerminalPlace(
     }
 }
 
-internal class TerminalEnded : IOException()
+internal const val TERMINAL_GONE = "This terminal is no longer open on the Mac"
+internal class TerminalEnded(val line: String = TERMINAL_GONE) : IOException()
 internal class TerminalHybridLost : IOException()
+
+/** A detached view and an ended process have separate lifetimes on the Mac. */
+internal sealed interface TerminalDetach {
+    data object Reattach : TerminalDetach
+    data class Held(val line: String) : TerminalDetach
+    data object Ended : TerminalDetach
+
+    companion object {
+        fun from(event: JSONObject, canResolve: Boolean): TerminalDetach = when (event.text("reason")) {
+            "network", "host-shutdown" -> Reattach
+            "superseded" -> Held("Opened in another view")
+            "disconnected-by" -> {
+                val by = event.optJSONObject("by")
+                val name = sequenceOf("device_name", "display_name").mapNotNull { key ->
+                    by?.text(key)?.filterNot { it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }
+                        ?.trim()?.take(80)?.takeIf(String::isNotBlank)
+                }.firstOrNull()
+                Held(if (name == null) "Taken over on another device" else "Taken over by $name")
+            }
+            else -> if (canResolve) Reattach else Ended
+        }
+    }
+}
+
+/** A channel that held for five seconds earns an immediate retry. Repeated
+ * short-lived attaches back off independently of failed handshakes. */
+internal class TerminalRetries {
+    private var failures = 0
+    private var quickDrops = 0
+    private val backoff = longArrayOf(250, 500, 1_000, 2_000, 4_000, 8_000)
+    val missingOnMac get() = failures + 1 >= backoff.size
+
+    fun nextDelayMs(attachedForNs: Long?): Long? {
+        if (attachedForNs == null) return backoff.getOrNull(failures++)
+        failures = 0
+        if (attachedForNs >= 5_000_000_000L) quickDrops = 0
+        if (quickDrops++ == 0) return 0L
+        return backoff.getOrNull(quickDrops - 2)
+    }
+}
 
 internal data class TerminalGrid(val cols: Int, val rows: Int) {
     init {
@@ -136,7 +191,7 @@ internal sealed interface TerminalEvent {
         val hybridCursor: TerminalHybridCursor? = null,
     ) : TerminalEvent
     data class Sizing(val data: JSONObject) : TerminalEvent
-    data object Ended : TerminalEvent
+    data class Detached(val disposition: TerminalDetach) : TerminalEvent
     data object Resync : TerminalEvent
 }
 
@@ -145,6 +200,7 @@ internal class TerminalStream(
     private val surface: Int,
     resume: TerminalHybridCursor? = null,
     private val wantsHybrid: Boolean = resume != null,
+    private val canResolve: Boolean = false,
 ) {
     private var size: TerminalGrid? = null
     private var hybrid = TerminalHybridStream(resume)
@@ -200,7 +256,7 @@ internal class TerminalStream(
                 TerminalEvent.Bytes(data, hybridCursor = last)
             }
             "size-state" -> event.optJSONObject("state")?.let { TerminalEvent.Sizing(it) }
-            "detached" -> TerminalEvent.Ended
+            "detached" -> TerminalEvent.Detached(TerminalDetach.from(event, canResolve))
             "overflow" -> TerminalEvent.Resync
             "agent-cli-frame", "agent-cli-lean" -> {
                 val frame = hybrid.decode(event) ?: throw TerminalHybridLost()

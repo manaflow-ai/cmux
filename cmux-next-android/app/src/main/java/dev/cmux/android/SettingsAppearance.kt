@@ -63,6 +63,7 @@ internal fun SettingsAppearance(matchMac: Boolean, go: (String) -> Unit) {
             }
         }
     }
+    SettingsIconPicker()
     SettingsGroup("Color") {
         if (matchMac) SettingsToggle("Match Mac theme", "matchMacTheme", true)
         val accent = settingsAccent(prefs.getInt("accent", 0), true)

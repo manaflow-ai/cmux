@@ -3,20 +3,16 @@ package dev.cmux.android
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -107,67 +103,6 @@ private fun ChiefThreadMenu(ui: ChiefThreadState, open: (String) -> Unit) {
                 val report = Uri.parse("mailto:founders@cmux.com?subject=Report%20a%20Chief%20response")
                 runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, report)) }
                     .onFailure { session.notice = "Contact support at cmux.com/support." }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun BoxScope.ChiefFailureBanner(ui: ChiefThreadState) {
-    val session = ui.session
-    val newest = session.rows.lastOrNull()
-    val retryTurn = ui.retryTurn
-    val failureId = newest?.id?.takeIf { session.canSend && retryTurn != null }
-    var dismissed by remember(failureId) { mutableStateOf(false) }
-    LaunchedEffect(failureId) {
-        if (failureId != null) {
-            // Same lifetime as CmuxMobileToast with an action.
-            kotlinx.coroutines.delay(8_000)
-            dismissed = true
-        }
-    }
-    if (failureId != null && retryTurn != null && !dismissed) {
-        // Float the failure over history. Inserting a row above the
-        // composer would move the latest reply when the failure clears.
-        val shape = RoundedCornerShape(21.dp)
-        val ink = if (chiefDarkMode) Color.White else Color.Black
-        val glass = if (chiefDarkMode) Color(0xff343438) else Color(0xfff9f9fa)
-        Row(Modifier.align(Alignment.TopCenter).padding(start = 16.dp, end = 16.dp, top = 106.dp)
-            .fillMaxWidth().testTag("chief.failure").clip(shape)
-            .background(glass.copy(alpha = .92f))
-            .border(.75.dp, ink.copy(alpha = .13f), shape)
-            .pointerInput(failureId) {
-                var dx = 0f
-                var dy = 0f
-                detectDragGestures(
-                    onDragStart = { dx = 0f; dy = 0f },
-                    onDragEnd = { if (dy <= -40.dp.toPx() || kotlin.math.abs(dx) >= 60.dp.toPx()) dismissed = true },
-                ) { _, delta -> dx += delta.x; dy += delta.y }
-            }
-            .clickable(onClickLabel = "Dismiss") { dismissed = true }
-            .padding(start = 15.dp, end = 5.dp), verticalAlignment = Alignment.Top) {
-            Icon(Icons.Outlined.WarningAmber, null, Modifier.padding(top = 8.dp).size(16.dp), tint = ink)
-            Column(Modifier.weight(1f).padding(start = 8.dp, top = 7.dp, bottom = 7.dp)) {
-                val titleId = when (newest?.failedTurn) {
-                    "Chief’s model is busy." -> R.string.ios_chief_mobile_chief_failure_busytitle
-                    "Chief couldn’t reach its model." -> R.string.ios_chief_mobile_chief_failure_unreachabletitle
-                    "Sign in to Chief’s model on your Mac." -> R.string.ios_chief_mobile_chief_failure_signintitle
-                    else -> R.string.ios_chief_mobile_chief_failure_othertitle
-                }
-                Text(stringResource(titleId), color = ink, fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp, lineHeight = 17.sp)
-                Text(stringResource(R.string.ios_chief_mobile_chief_failure_detail),
-                    color = if (chiefDarkMode) Color(0xffb1b1b8) else Color(0xff626268),
-                    fontSize = 13.sp, lineHeight = 17.sp)
-            }
-            Box(Modifier.clip(CircleShape).clickable {
-                if (session.agreed) {
-                    session.send(retryTurn)
-                    ui.jumpToEnd()
-                } else ui.retryFor = failureId
-            }.heightIn(min = 48.dp).padding(horizontal = 11.dp, vertical = 7.dp)) {
-                Text("Try Again", color = ink, fontSize = 13.sp, lineHeight = 17.sp,
-                    fontWeight = FontWeight.SemiBold)
             }
         }
     }

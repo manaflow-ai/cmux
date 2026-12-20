@@ -47,12 +47,15 @@ class AgentTurnPresentationDeviceTest {
 
     @Test fun outgoingPromptsUseAnIntrinsicTrailingBubbleWithABoundedWidth() = chat("agent") { scenario ->
         scenario.onActivity { activity ->
+            val appearance = MacAppearanceThemeStore(MacAppearanceCache(activity.cacheDir.resolve("test-agent-bubble")))
             activity.setContent {
-                MaterialTheme {
-                    Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                        Column {
-                            for ((id, text) in listOf("short" to "OK", "long" to "long words ".repeat(20))) {
-                                AgentMessage(AgentRow(id, AgentRowKind.PROMPT, text), "", false, null, {}, {})
+                CompositionLocalProvider(LocalMacAppearance provides appearance) {
+                    MaterialTheme {
+                        Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+                            Column {
+                                for ((id, text) in listOf("short" to "OK", "long" to "long words ".repeat(20))) {
+                                    AgentMessage(AgentRow(id, AgentRowKind.PROMPT, text), "", false, null, {}, {})
+                                }
                             }
                         }
                     }

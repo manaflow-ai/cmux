@@ -28,14 +28,19 @@ internal class ChiefThreadState(
     prefs: SharedPreferences,
     text: MutableState<TextFieldValue>,
     attachment: MutableState<String?>,
+    val attachments: MutableState<List<String>>,
     info: MutableState<Boolean>,
     menu: MutableState<Boolean>,
     private val onForward: (ChiefForwardDraft) -> Unit,
     initialTranslations: ChiefTranslations,
 ) {
+    private val topTapGate = ChiefTopTapGate()
     var translations by mutableStateOf(initialTranslations)
     private val demo get() = session.demo
     val focus = FocusRequester()
+    /** Set by the editor while it owns the IME. Used to restore the same
+     * focus after Android recreates/resumes the window during a relink. */
+    var editorFocused by mutableStateOf(false)
     val atEnd by derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 60 }
     var draft by text
     var file by attachment
@@ -93,7 +98,7 @@ internal class ChiefThreadState(
     var macPicker by mutableStateOf(demo && scene == "chief-macs")
     var movement by mutableFloatStateOf(if (scene == "chief-times") -80f else 0f)
     var zoom by mutableFloatStateOf(prefs.getFloat("chief.zoom", 1f))
-    val ready get() = session.canQueue && (draft.text.isNotBlank() || file != null)
+    val ready get() = session.canQueue && (draft.text.isNotBlank() || file != null || attachments.value.isNotEmpty())
     val paintKey get() = "chief.colors.$demo.${session.macId}.${session.conversationId}"
     var paint by mutableStateOf(ChiefColors.read(prefs.getString(paintKey, null)))
     val accent get() = paint.bubble(true, Color(0xff1696fa))
@@ -105,9 +110,12 @@ internal class ChiefThreadState(
 
     fun jumpToTop() {
         if (session.rows.isEmpty()) return
+        if (!topTapGate.begin()) return
         val head = session.rows.lastIndex + (if (session.hasNewer) 1 else 0) +
             (if (session.typing || session.stream.isNotBlank()) 1 else 0)
-        scope.launch { list.scrollToItem(head) }
+        scope.launch {
+            try { list.scrollToItem(head) } finally { topTapGate.finish() }
+        }
     }
 
     fun answer(target: ChiefBubble) {
@@ -122,11 +130,13 @@ internal class ChiefThreadState(
             reply = null
             return false
         }
-        val outgoing = ChiefDraft(draft.text.trim(), file, thread?.id)
+        val selected = (listOfNotNull(file) + attachments.value).filter { it.isNotBlank() }.distinct()
+        val outgoing = ChiefDraft(draft.text.trim(), selected.firstOrNull(), thread?.id, uris = selected)
         if (!session.send(outgoing)) return false
         if (composition?.embedded == true) composition.submitted()
         draft = TextFieldValue()
         file = null
+        attachments.value = emptyList()
         // Reply mode owns its own scroll position and stays open across sends.
         if (thread == null) jumpToEnd()
         return true
@@ -146,6 +156,7 @@ internal fun rememberChiefThreadState(
     val settings = rememberSaveable { mutableStateOf(scene == "chief-info") }
     val more = rememberSaveable { mutableStateOf(scene == "chief-menu") }
     val file = composition?.attachment ?: remember { mutableStateOf<String?>(null) }
+    val attachments = composition?.attachments ?: remember { mutableStateOf(emptyList<String>()) }
     val draft = composition?.draft ?: rememberSaveable(stateSaver = TextFieldValue.Saver) {
         val text = when {
             initialDraft.isNotEmpty() -> initialDraft
@@ -166,8 +177,8 @@ internal fun rememberChiefThreadState(
         ChiefTranslations(session, scope, prefs, translationKey, translator, targetLanguage, context.applicationContext)
     }
     // Resolving a primary conversation ID must not reset selection, composer or focus.
-    val ui = remember(session, draft, file, list) {
-        ChiefThreadState(session, scene, list, scope, prefs, draft, file, settings, more, { forward(it) }, translations)
+    val ui = remember(session, draft, file, attachments, list) {
+        ChiefThreadState(session, scene, list, scope, prefs, draft, file, attachments, settings, more, { forward(it) }, translations)
     }
     DisposableEffect(translations) {
         ui.translations = translations

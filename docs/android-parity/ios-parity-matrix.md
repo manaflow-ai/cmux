@@ -45,7 +45,7 @@ or under the named shared package or crate. See the [verification guide](../../c
 | WS-08 | Tab kinds | New tab, terminal, agent chat, native browser, streamed browser, streamed simulator, screen sharing, terminal chat | `CmuxMobileWorkspaces/WorkspaceTabsSource.swift`, `CmuxMobileWorkspaces/WorkspaceTabPage.swift`, `CmuxMobileWorkspaces/TerminalTabContent.swift`, `CmuxMobileWorkspaces/NativeBrowserPage.swift` | In progress |
 | WS-09 | Content paging | Horizontal page swipe threshold/fling/rubber-band, keyboard rule, VoiceOver tab paging, developer switch off | `CmuxMobileWorkspaces/WorkspaceTabsSource+ContentPaging.swift`, `UITests/ContentPagingUITests.swift`, `CmuxMobileDesign/EdgeBackSwipe.swift` | In progress |
 | WS-10 | Back navigation | Leading 20pt edge pop, mid-screen content owns gesture, cancelled swipe preserves keyboard/dock/scroll | `CmuxMobileWorkspaces/WorkspaceBackSwipe.swift`, `CmuxMobileDesign/EdgeBackSwipe.swift`, `UITests/WorkspaceEdgeBackSwipeUITests.swift` | In progress |
-| WS-11 | New tab | Empty state, address/agent picker, default agent, unavailable/refused, plus action | `CmuxMobileWorkspaces/WorkspaceTabsSource+NewTabNow.swift`, `CmuxMobileShell/NewTabLiveProbe.swift`, `CmuxMobileWorkspaces/AgentChooser.swift` | In progress |
+| WS-11 | New tab | Empty state, address/agent picker, default agent, unavailable/refused, plus action | `CmuxMobileWorkspaces/WorkspaceTabsSource+NewTabNow.swift`, `CmuxMobileShell/NewTabLiveProbe.swift`, `CmuxMobileAgentChat/NewChatPicker.swift`, `CmuxMobileModel/AgentNewChatChoices.swift` | In progress |
 | WS-12 | Panes | Split/strip panes, pane focus, resize, close, pane toolbar and page menu | `CmuxMobileWorkspaces/PanesScreen.swift`, `CmuxMobileWorkspaces/WorkspaceTabsSource+Panes.swift`, `UITests/StripPanesMatrixUITests.swift` | In progress |
 | WS-13 | Workspace compose | New workspace button, glyph/icon picker, disabled/dimmed, team colors, keyboard behavior | `CmuxMobileWorkspaces/WorkspaceComposeButton.swift`, `CmuxMobileWorkspaces/WorkspaceIconPicker.swift`, `CmuxMobileWorkspaces/ComposeGlyphs.swift` | In progress |
 | WS-14 | Grouping | Group create/rename/move/collapse, empty folded group, group page, drag semantics | `CmuxMobileWorkspaces/TabGroupPage.swift`, `CmuxMobileWorkspaces/WorkspaceTabsSource+GroupsScreens.swift`, `UITests/EmptyGroupFoldUITests.swift` | In progress |
@@ -71,7 +71,7 @@ or under the named shared package or crate. See the [verification guide](../../c
 | ID | Surface / flow | Required states and behavior | Source | Android |
 |---|---|---|---|---|
 | AC-01 | Agent chat list | Workspaces grouped chats, empty/loading/error, search, new chat, status and unread | `CmuxMobileWorkspaces/AgentChatsScreen.swift`, `CmuxMobileAgentChat/AgentSessionDirectory.swift` | In progress |
-| AC-02 | Agent picker | Harness/model/config/effort selection, unavailable choices, empty tab, remember last picks | `CmuxMobileWorkspaces/AgentChooser.swift`, `CmuxMobileModel/AgentNewChatChoices.swift`, `CmuxMobileModel/AgentCatalog.swift` | In progress |
+| AC-02 | Agent picker | Harness/model/config/effort selection, unavailable choices, empty tab, remember last picks | `CmuxMobileAgentChat/NewChatPicker.swift`, `CmuxMobileModel/AgentNewChatChoices.swift`, `CmuxMobileModel/AgentNewChatChoices.swift`, `CmuxMobileModel/AgentCatalog.swift` | In progress |
 | AC-03 | Transcript | User/assistant turns, streaming, markdown, tables, code, links, images, video, notices | `CmuxMobileAgentChat/AgentChatScreen.swift`, `CmuxMobileAgentChat/ChatTranscriptRows.swift`, `CmuxMobileAgentChat/TurnDisplay.swift`, `CmuxMobileMarkdown/MarkdownView.swift` | In progress |
 | AC-04 | Tool calls | Read/edit/write/bash/search/web/task/todo/MCP rows, expanded/collapsed, output cut, images, failure | `CmuxMobileAgentChat/ToolViews.swift`, `CmuxMobileAgentChat/MacToolRun.swift`, `CmuxMobileAgentChat/ToolOutputCut.swift`, `UITests/AgentToolOutputParityUITests.swift` | In progress |
 | AC-05 | Approval and questions | Permission card, allow/deny, question options, free text, Face ID/push, answered summary | `CmuxMobileAgentChat/AgentIncoming.swift`, `CmuxMobileAgentChat/ChatPolishModel.swift`, `CmuxMobileAgentChat/NextStepAsk.swift`, `CmuxMobileAgentChat/QuestionDrafts.swift` | In progress |
@@ -204,6 +204,8 @@ test has been linked. The verification guide describes how to record results.
 For platform-specific build flows, the Android equivalent is a build or test of
 the corresponding shared functionality. The Android performance recording test
 checks numeric samples. The iOS flow also requires main-thread hold stacks.
+The toolbar build row links the Android geometry check. Its iOS 18 build still requires a separate Xcode result.
+Chief return checks cover lifecycle and snapshot continuity. A link interruption during the gesture needs device proof.
 The Android timeline currently captures local demo counters. Live link telemetry
 also needs verification. The guarded Cloud surfaces use isolated demo states.
 Production comparisons must also show that the gate hides their entry points.
@@ -392,3 +394,38 @@ Production comparisons must also show that the gate hides their entry points.
 | `workspaces-pull-reads-macs-at-once` | GE-08 | `WorkspaceListRefreshMacTest#workspacesPullReadsMacsAtOnce WorkspaceListRefreshMacTest#lateMacStillPublishesAfterPullTimesOut WorkspaceListRefreshMacTest#pullsJoinTheActiveListAndTwentyEditsShareJustOneMore` |
 | `workspaces-reader-under-load` | WS-03 | `WorkspacePresentationTest#readingAnchorSurvivesNewRowsStatusChangesAndFoldedSections` |
 | `workspaces-search-open-no-jump` | WS-03 | `WorkspaceListDeviceTest#searchOpensMatchedWorkspaceAndBackRestoresFilteredRows ShellDeviceTest#searchIsAnActionAndSettingsKeepsItsOwnStack` |
+| `appearance-app-icon-inline` | SE-03 | `AppearanceAndNoticeDeviceTest#inlinePickerChangesTheLauncherAndSurvivesRelaunch SettingsCatalogTest#appIconSearchLandsOnAppearanceWithNoExtraPage` |
+| `browser-open-default-every-tab` | BR-01 | `AndroidBrowserOpenDefaultParityTest#untouchedTabsFollowTheLivePreference AndroidBrowserOpenDefaultParityTest#aTabWithItsOwnChoiceDoesNotMoveWhenTheDefaultChanges` |
+| `chat-top-load-earlier` | AC-07 | `AgentReadingDeviceTest#jumpStopsOnVisitedPageAndAnExplicitOlderReadAdvancesIt` |
+| `chief-failed-reply-try-again-inline` | CH-05 | `ChiefGestureDeviceTest#failedReplyRetriesInlineAndKeepsTheComposerDraft ChiefGestureDeviceTest#failedReplyRetryRequiresConsentWithoutLosingDraft` |
+| `chief-photo-picker-confirm` | CH-07 | `ChiefParityFlowsTest#chiefPhotoPickerConfirmClosesDrawerAndKeepsBothPickedPhotos ChiefMultiPhotoDeviceTest#chiefPhotoPickerConfirmKeepsBothPickedPhotosAndRemoveOneWorks` |
+| `chief-return-keeps-place` | CH-02 | `ChiefWindowTest#chiefReturnKeepsTheReaderAnchorThroughAReconnectedSnapshot ChiefComposerDeviceTest#chiefReturnKeepsDraftAndComposerKeyboardReadyAfterLifecycleReturn` |
+| `chief-tab-unread-badge` | CH-01 | `ChiefParityFlowsTest#chiefUnreadBadgeClearsOnOpenAndRelaunchReadCursorThenCountsNewReply` |
+| `chief-top-taps-read-one-page` | CH-02 | `ChiefMultiPhotoDeviceTest#chiefTopTapsReadOnlyOneLoadedPageAndKeepComposerResponsive ChiefParityFlowsTest#chiefTopTapsCoalesceWhileLandingAndReopenAfterThePageFinishes` |
+| `compose-open-recent-one-list` | CH-03 | `WorkspaceDialogsDeviceTest#openRecentExpandsInPlaceAndCollapsesWithoutMovingThePrimary` |
+| `compose-rows-move-as-one` | CH-03 | `WorkspaceDialogsDeviceTest#composeRowsKeepIconAndTitleTogether` |
+| `composer-back-swipe` | GE-09 | `ComposerBackSwipeDeviceTest#terminalPredictiveBackCancelKeepsDraftImeAndRigidComposer ComposerBackSwipeDeviceTest#standaloneAgentPredictiveBackCancelKeepsComposerAttached ComposerBackSwipeDeviceTest#pushedChiefPredictiveBackCancelKeepsDraftAndComposerAttached ComposerBackSwipeDeviceTest#terminalPredictiveBackCommitPopsTheRealWorkspacePage` |
+| `composer-no-scroll-indicator` | GE-09 | `ChiefComposerDeviceTest#chiefComposerLongDraftHasNoScrollIndicatorSemantics TerminalComposerDeviceTest#terminalComposerLongDraftHasNoScrollIndicatorSemantics` |
+| `composer-pull-follows-finger` | GE-09 | `ChiefComposerDeviceTest#chiefComposerPullGestureKeepsBarWithinVisibleWindow ComposerBehaviorTest#composerPullFollowsMostlyDownwardFingerWhileKeyboardIsVisible` |
+| `feed-math-standin` | FE-02 | `FeedTimelineUiTest#feedEquationsReachASynchronizedWebViewPaint` |
+| `grid-more-every-workspace-action` | WS-06 | `WorkspaceListDeviceTest#overviewMoreSharesWorkspaceGroupPinAndReadActions` |
+| `grid-more-no-new` | WS-06 | `AndroidGridMoreNoNewParityDeviceTest#gridMoreOmitsNewWhileTheBottomBarOffersNew` |
+| `grid-workspace-menu` | WS-06 | `WorkspaceListDeviceTest#overviewMoreSharesWorkspaceGroupPinAndReadActions` |
+| `ios-18-toolbar-build` | RU-04 | `WorkspaceTabsOverviewDeviceTest#bottomBarKeepsTheCountCenteredAndMoreAtTheTop` |
+| `menus-hold-still` | GE-04 | `AndroidMenusHoldStillParityTest#capturedRowsRemainStableWhenTheLiveSourceChanges` |
+| `menus-hold-still-rows` | GE-04 | `AndroidMenusHoldStillRowsTest#pageHistoryUsesFreshCursorAndRejectsReplacedEntries MenusHoldStillRowsDeviceTest#chatMoreKeepsPinInPlaceAndTapsTheLatestHandler MenusHoldStillRowsDeviceTest#directoryHoldKeepsArchiveWhileTheRowUpdates MenusHoldStillRowsDeviceTest#artifactHoldSurvivesMetadataUpdates MenusHoldStillRowsDeviceTest#previewMoreKeepsTheOriginalOptionsWhileTextLoads MenusHoldStillRowsDeviceTest#tabHistoryHoldsLabelsAndResolvesCurrentSelection MenusHoldStillRowsDeviceTest#pageBackTapsOnceAndHoldsOnlyEarlierPages MenusHoldStillRowsDeviceTest#pageForwardTapsOnceAndHoldsOnlyLaterPages MenusHoldStillRowsDeviceTest#inspectorMoreHoldsThroughArrivalsAndCopiesLatestMatchesInOrder MenusHoldStillRowsDeviceTest#inspectorOpensFromSessionInfoShowsDetailAndDisablesCopyForNoMatches` |
+| `new-agent-chat-only` | AC-02 | `AndroidNewAgentChatOnlyParityDeviceTest#newTabListsOnlyNewAgentChat` |
+| `photo-library-one-tap` | AR-03 | `ChiefHomeDeviceTest#photoLibraryOneTapClosesChiefMenuAndStartsPicker FeedMediaPickerUiTest#firstAndRepeatLaunchSlideUpForSingleAndMultipleSelection AgentComposerDeviceTest#plusMenuRetainsFirstTap` |
+| `tab-grid-card-opens-at-once` | WS-06 | `AndroidTabGridCardParityDeviceTest#tappingAnotherCardLeavesTheGridForItsLivePage` |
+| `tab-select-bar` | WS-06 | `WorkspaceTabsOverviewDeviceTest#selectionTracksTabIdsAndReusesCloseButtonFramesAfterResize` |
+| `terminal-detach-reattach` | TE-01 | `TerminalProtocolTest#detachClassifiesTheReasonWithoutWritingIntoTheMirror TerminalProtocolTest#detachedKeystrokesLeaveOnceAndOnlyForTheSameTerminal TerminalNoticeDeviceTest#takeoverWaitsForRetryOrTypingAndKeepsTheDraft` |
+| `terminal-dock-page-swipe` | TE-09 | `WorkspaceTabsTest#pageRespectsTerminalControlsAndRemoteContent WorkspaceTabsDeviceTest#terminalComposerAndBottomEdgePageButKeysAndEditingStayOnTheTerminal` |
+| `terminal-open-home-path` | TE-08 | `TerminalLinksDeviceTest#longPressSelectsTheWholePrintedHomePathAndOpensTheMacTab` |
+| `terminal-rows-on-screen-while-streaming` | TE-11 | `TerminalDeviceTest#scrollingWhileStreamingKeepsPaintedRowsAndCanReturnToTheTail` |
+| `toast-action-centered-two-lines` | GE-04 | `AppearanceAndNoticeDeviceTest#retryCentersOnWholeFailureMessageInBothThemes` |
+| `top-bar-glass-match` | GE-04 | `WorkspacePresentationTest#toolbarContrastsWithThePageUnderIt` |
+| `workspace-title-sidebar-label` | WS-03 | `AndroidWorkspaceTitleParityTest#explicitAndMacLabelsWinBeforeTheFrontTabFallback AndroidWorkspaceTitleParityTest#homeDockIsExcludedFromTheWorkspaceList` |
+| `workspaces-archive-pin-in-group` | WS-03 | `WorkspaceArrangementParityTest#onlyRootPinsMoveInTheBandAndGroupPinsHonorInheritedArchive WorkspacePlanDeviceTest#pinnedBandContainsOnlyRootTilesAndTheMacStartsWithItsPinnedGroup` |
+| `workspaces-pinned-matches-mac` | WS-03 | `WorkspaceArrangementParityTest#bandOnlyMacDoesNotFallBackToItsOldPersonalGroup WorkspaceArrangementParityTest#onlyRootPinsMoveInTheBandAndGroupPinsHonorInheritedArchive WorkspacePlanDeviceTest#pinnedBandContainsOnlyRootTilesAndTheMacStartsWithItsPinnedGroup` |
+| `workspaces-read-mark-follows-row` | WS-03 | `WorkspaceArrangementParityTest#openingOnThisDeviceAndExplicitMarksShareTheRowState WorkspaceListDeviceTest#swipeAndLongPressFollowThisPhonesOpenAndExplicitMarks` |
+| `workspaces-row-move-to-group` | WS-03 | `WorkspaceListDeviceTest#rowCanMoveToAnExistingGroupThenRemoveWithoutASubmenu` |

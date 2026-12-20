@@ -5,6 +5,7 @@ import com.cmuxterm.mobile.ffi.TerminalSizingMode
 import com.cmuxterm.mobile.ffi.TerminalSizingState
 import com.cmuxterm.mobile.ffi.terminalSizingPolicy
 import com.cmuxterm.mobile.ffi.terminalSizingStateFromJson
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -24,7 +25,84 @@ internal data class TerminalSend(
 }
 
 internal enum class TerminalPhase {
-    CONNECTING, READY, OFFLINE, RECONNECTING, CLOSED, REFUSED, ERROR, RENDER_ERROR,
+    CONNECTING, READY, OFFLINE, RECONNECTING, HELD, CLOSED, REFUSED, ERROR, RENDER_ERROR,
+}
+
+/** One successful attach owns this command. The daemon decides whether the
+ * active screen can clear and delivers the erase to all mirrors as output.
+ * Omitting fallback_key leaves full-screen programs untouched. */
+internal class TerminalHistoryClear(
+    private val place: TerminalPlace,
+    private val features: Set<String>,
+    private val current: () -> TerminalPlace?,
+    private val request: suspend (String, JSONObject) -> JSONObject,
+) {
+    fun available(listed: TerminalPlace?) = "clear-history-v1" in features && place.matchesListing(listed)
+
+    suspend fun clear(): Boolean {
+        currentCoroutineContext().ensureActive()
+        if (!available(current())) return false
+        return try {
+            request("clear-history", place.params())
+            true
+        } catch (_: Exception) {
+            // Never retry a timed-out command or substitute a keystroke.
+            currentCoroutineContext().ensureActive()
+            false
+        }
+    }
+}
+
+/** Only new keystrokes typed during a gap. Bytes already handed to an attach
+ * never enter this queue, even if the Mac's acknowledgement was lost. */
+internal class DetachedTerminalKeys {
+    private val bytes = ByteArrayOutputStream()
+    private var owner: TerminalPlace? = null
+    private var refusing = false
+    var expiresAtNs: Long? = null
+        private set
+
+    fun append(place: TerminalPlace, data: ByteArray, nowNs: Long): Boolean {
+        if (refusing || !place.canResolve || owner?.sameTerminal(place) == false ||
+            expired(nowNs) || data.size > 16 * 1024 - bytes.size()
+        ) {
+            discard()
+            // Never allow a command's surviving tail to run after its prefix was dropped.
+            refusing = true
+            return false
+        }
+        if (owner == null) {
+            owner = place
+            expiresAtNs = nowNs + 10_000_000_000L
+        }
+        bytes.write(data)
+        return true
+    }
+
+    private fun expired(nowNs: Long) = expiresAtNs?.let { nowNs - it >= 0 } == true
+
+    fun expire(nowNs: Long): Boolean {
+        if (!expired(nowNs)) return false
+        discard()
+        refusing = true
+        return true
+    }
+
+    fun drain(place: TerminalPlace, nowNs: Long, submit: (TerminalSend) -> Boolean): Boolean {
+        val same = owner?.sameTerminal(place)
+        val data = if (same == true && !expired(nowNs)) bytes.toByteArray() else null
+        discard()
+        return same == null || data != null && submit(TerminalSend(data, false))
+    }
+
+    fun discard(keepRefusing: Boolean = false): Boolean {
+        val hadKeys = owner != null
+        bytes.reset()
+        owner = null
+        expiresAtNs = null
+        refusing = keepRefusing && (refusing || hadKeys)
+        return hadKeys
+    }
 }
 
 /** The dimensions we measured, clamped by the same policy the daemon uses. */
@@ -53,10 +131,17 @@ internal class TerminalSession(
     val sizing = MutableStateFlow<TerminalSizingState?>(null)
     val selfParticipant = MutableStateFlow<String?>(null)
     val phase = MutableStateFlow(TerminalPhase.CONNECTING)
+    @Volatile var detached: TerminalDetach? = null
+        private set
+    @Volatile var attachedAtNs: Long? = null
+        private set
+    @Volatile var attachedPlace: TerminalPlace? = null
+        private set
+    val historyClear = MutableStateFlow<TerminalHistoryClear?>(null)
     private val input = Channel<TerminalSend>(256, onUndeliveredElement = { it.acknowledge?.invoke(false) })
 
     fun submit(item: TerminalSend): Boolean =
-        phase.value == TerminalPhase.READY && input.trySend(item).isSuccess
+        phase.value == TerminalPhase.READY && detached == null && input.trySend(item).isSuccess
 
     private fun updateSizing(packet: JSONObject) {
         val state = try {
@@ -95,14 +180,21 @@ internal class TerminalSession(
         var place = requested
         val channel = session.channel("daemon", lane = "chat", macId = place.mac)
         val daemon = LiveDaemon(LiveLines(channel))
-        val stream = AtomicReference(TerminalStream(place.surface))
+        val stream = AtomicReference(TerminalStream(place.surface, canResolve = place.canResolve))
         val events = Channel<TerminalEvent.Bytes>(512)
         val waiting = AtomicLong()
         val reader = launch {
             try {
                 daemon.listen { line ->
                     when (val event = stream.get().read(line)) {
-                        TerminalEvent.Ended -> throw TerminalEnded()
+                        is TerminalEvent.Detached -> {
+                            // Closing the reader also fails pending RPCs. Preserve the
+                            // actual disposition even if a failed write wakes up first.
+                            detached = event.disposition
+                            historyClear.value = null
+                            input.cancel()
+                            throw IOException("Terminal view detached")
+                        }
                         TerminalEvent.Resync -> throw IOException("Terminal needs a new replay")
                         is TerminalEvent.Sizing -> updateSizing(event.data)
                         is TerminalEvent.Bytes -> {
@@ -126,25 +218,33 @@ internal class TerminalSession(
         try {
             daemon.request("set-client-info", terminalClientInfo(hybrid).put("device_id", deviceId))
             val features = terminalCapabilities(daemon.request("identify"))
-            val identity = requested.terminal?.takeIf { it.startsWith("term_") && "attach-identity-v1" in features }
-            val tabIdentity = requested.tabResource?.takeIf { WorkspaceListCapabilities.TERMINAL_BY_TAB in features }
+            val identity = requested.terminal?.takeIf { it.startsWith("term_") }
+            val tabIdentity = requested.tabResource?.takeIf {
+                it.startsWith("tab_") && WorkspaceListCapabilities.TERMINAL_BY_TAB in features
+            }
             suspend fun resolve() {
                 val params = if (identity != null) JSONObject().put("terminal_id", identity)
                 else JSONObject().put("tab", tabIdentity)
                 val answer = daemon.request("resolve-terminal", params)
                 place = requested.resolve(answer)
-                stream.set(TerminalStream(place.surface))
+                stream.set(TerminalStream(place.surface, canResolve = place.canResolve))
                 if (place != requested) session.refresh()
             }
             // A fresh list can name a parked shell that starts only at first attach.
             // Reattachments must verify the surface before accepting a replay.
             if ((identity != null || tabIdentity != null) && (reattaching || place.generation == null)) resolve()
+            else if (reattaching) {
+                // An older daemon can only identify a live slot within its original run.
+                val listed = TerminalPlace.from(session.workspaces.value, place.mac, place.surface.toString())
+                if (place.generation == null || place.generation != listed?.generation ||
+                    !place.matchesListing(listed)) throw TerminalEnded()
+            }
             suspend fun attachPage(allowance: Int?, cursor: TerminalHybridCursor? = null): JSONObject {
                 val initial = viewport.value?.hostSize()
                 val eligible = cursor?.takeIf { hybrid && requested == place }
                 val params = place.attach(features, allowance, initial, eligible)
                 // Attach events can precede the RPC response. Set up the decoder before sending.
-                stream.set(TerminalStream(place.surface, eligible?.takeIf { params.has("hybrid_frame") }, hybrid))
+                stream.set(TerminalStream(place.surface, eligible?.takeIf { params.has("hybrid_frame") }, hybrid, place.canResolve))
                 if (params.has("cols")) claimed = true
                 return daemon.request("attach-surface", params)
             }
@@ -162,6 +262,28 @@ internal class TerminalSession(
             val participant = attached.text("participant")
             selfParticipant.value = participant
             attached.optJSONObject("size_state")?.let(::updateSizing)
+            fun listed(rows: List<JSONObject>) = place.matchesListing(
+                TerminalPlace.from(rows, place.mac, place.surface.toString()),
+            )
+            fun staleListing(): Nothing {
+                if (!place.canResolve) throw TerminalEnded()
+                session.refresh()
+                throw LiveError("stale_terminal_listing")
+            }
+            if (reattaching && !listed(session.workspaces.value)) {
+                // The registry can settle before the workspace list after a Mac
+                // restart. Don't drain held input until both name the same shell.
+                session.refresh()
+                withTimeoutOrNull(2_000) { session.workspaces.first { listed(it) } } ?: staleListing()
+            }
+            currentCoroutineContext().ensureActive()
+            attachedPlace = place
+            attachedAtNs = System.nanoTime()
+            val attachment = currentCoroutineContext().job
+            historyClear.value = TerminalHistoryClear(place, features, current = {
+                if (!attachment.isActive || !reader.isActive || detached != null || phase.value != TerminalPhase.READY) null
+                else TerminalPlace.from(session.workspaces.value, place.mac, place.surface.toString())
+            }, request = daemon::request)
             phase.value = TerminalPhase.READY
             coroutineScope {
                 val inputLane = AtomicReference<LiveDaemon?>(null)
@@ -172,11 +294,8 @@ internal class TerminalSession(
                         var accepted = false
                         try {
                             // Never send the surviving tail of an expired command.
-                            if (item.stale) throw LiveError("input_expired")
-                            val listed = TerminalPlace.from(session.workspaces.value, place.mac, place.surface.toString())
-                            if (!place.matchesListing(listed)) {
-                                throw TerminalEnded()
-                            }
+                            if (item.stale || detached != null) throw LiveError("input_expired")
+                            if (!listed(session.workspaces.value)) staleListing()
                             val params = try {
                                 place.input(features, item.data, item.submit && !item.typeWithReturn)
                             } catch (failure: LiveError) {
@@ -189,9 +308,8 @@ internal class TerminalSession(
                                 // One-line TUI commands such as :q are typed, never bracketed
                                 // pastes. Return follows outside the program’s paste burst.
                                 delay(250)
-                                if (TerminalPlace.from(session.workspaces.value, place.mac, place.surface.toString()) != listed) {
-                                    throw TerminalEnded()
-                                }
+                                if (detached != null) throw LiveError("closed")
+                                if (!listed(session.workspaces.value)) staleListing()
                                 target.request("send", place.input(features, byteArrayOf(13), false))
                             }
                             accepted = true
@@ -235,6 +353,7 @@ internal class TerminalSession(
                 }
             }
         } finally {
+            historyClear.value = null
             input.cancel()
             events.cancel()
             // Disconnecting the daemon channel also releases a claim when the link died.

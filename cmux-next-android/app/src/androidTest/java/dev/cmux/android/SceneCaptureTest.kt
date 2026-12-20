@@ -199,6 +199,11 @@ class SceneCaptureTest {
                 if (args.getString("record") == "true") {
                     // Submit the initial scene before the recorder sees an action.
                     awaitCommit(scenario)
+                    // Compose can finish a frame while accessibility still reports
+                    // the launcher or the previous window. Never record either.
+                    compose.waitUntil(10_000) {
+                        runner.uiAutomation.rootInActiveWindow?.packageName == app.packageName
+                    }
                     record(destination) { timing ->
                         timing.appendLine("$key ${SystemClock.elapsedRealtime()}")
                         perform()
@@ -324,7 +329,9 @@ class SceneCaptureTest {
             compose.onNodeWithContentDescription("Tab overview").performClick()
             compose.waitUntilAtLeastOneExists(hasTestTag("workspace.tabs.grid"), 15_000)
         }
-        if (action.startsWith("agent-") && action != "agent-filter-menu") {
+        if (action in setOf("agent-filter-menu", "agent-search")) {
+            compose.waitUntilAtLeastOneExists(hasContentDescription("Search chats"), 15_000)
+        } else if (action.startsWith("agent-")) {
             compose.waitUntilAtLeastOneExists(hasTestTag("agent.composer.collapsed"), 15_000)
         }
         when (action) {
@@ -351,18 +358,26 @@ class SceneCaptureTest {
             }
             "agent-slash-suggestions" -> { tag("agent.composer.collapsed").performClick(); tag("agent.composer.field").performTextInput("/") }
             "agent-attachment-menu" -> { tag("agent.composer.collapsed").performClick(); tag("agent.composer.add").performClick() }
-            "agent-voice-mode" -> { tag("agent.composer.collapsed").performClick(); tag("agent.composer.add").performClick(); text("Voice Mode").performClick() }
+            "agent-voice-mode" -> {
+                tag("agent.composer.collapsed").performClick()
+                tag("agent.composer.add").performClick()
+                text("Voice Mode").performScrollTo().performClick()
+            }
             "agent-filter-menu" -> compose.onNodeWithContentDescription("Filter").performClick()
             "agent-search" -> compose.onNodeWithContentDescription("Search chats").performTextInput("Refactor")
             "feed-filter-menu" -> compose.onNodeWithContentDescription("Filter").performClick()
             "feed-show-more" -> {
                 // The first long entry is initially outside LazyColumn's viewport.
-                tag("feed.list").performScrollToNode(hasTestTag("feed.row.showMore"))
+                tag("feed.list").performScrollToNode(hasTestTag("feed.row.0-f-long"))
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("feed.row.showMore", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
                 compose.onAllNodesWithTag("feed.row.showMore", useUnmergedTree = true)[0]
                     .performScrollTo().performClick()
                 compose.waitUntilAtLeastOneExists(androidx.compose.ui.test.hasText("Show less"), 10_000)
             }
-            "feed-reply-draft" -> compose.onNode(hasContentDescription("Reply")).performTextInput("A review reply")
+            "feed-reply-draft" -> tag("feed.reply.field.f-pricing").performTextInput("A review reply")
             "feed-artifacts-menu" -> {
                 val more = hasContentDescription("More") and hasAnyAncestor(hasTestTag("agent.standalone.header"))
                 compose.waitUntilAtLeastOneExists(more, 15_000)
@@ -528,6 +543,11 @@ class SceneCaptureTest {
             compose.mainClock.advanceTimeBy(10_500)
             compose.onNodeWithTag("agentChats.updating").assertIsDisplayed()
         }
+        if (scene == "chief-media-multiple" && !afterInteraction) {
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag("chief.media.thumbnail", useUnmergedTree = true).fetchSemanticsNodes().size == 2
+            }
+        }
         if (scene == "simulator" && !afterInteraction) {
             // Wait for the codec to render and populate the diagnostic overlay.
             compose.waitUntil(15_000) {
@@ -594,7 +614,9 @@ class SceneCaptureTest {
                 val needsKeyboard = !afterInteraction &&
                     (composingRecipient || scene in setOf("chief-turn-failed", "chief-keyboard", "chief-reply", "email"))
                 if (needsKeyboard && !visibleIme) return@onActivity
-                if (!wantsIme && visibleIme) {
+                // Menus, dialogs, searches and drafts may own a second window
+                // with its own keyboard. Preserve its actual final state.
+                if (!afterInteraction && !wantsIme && visibleIme) {
                     ViewCompat.getWindowInsetsController(view)?.hide(ime)
                 } else {
                     ready = view.isShown && view.width > 0 && when (variant) {

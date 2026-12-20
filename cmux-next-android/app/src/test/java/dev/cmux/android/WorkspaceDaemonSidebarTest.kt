@@ -61,6 +61,65 @@ class WorkspaceDaemonSidebarTest {
         assertEquals(listOf(other, row), doc.order(listOf(row, other)))
     }
 
+    @Test fun legacyLayoutPinsUseSessionIdentityAndExcludeOtherMacs() {
+        val layout = JSONObject("""{
+            "sections":[{"id":"sec_pinned","items":[
+                {"id":"pin-a","ref":{"kind":"workspace","value":"registry:ws_a"}},
+                {"id":"pin-b","ref":{"kind":"workspace","value":"registry:ws_b"}},
+                {"id":"foreign","ref":{"kind":"workspace","value":"other:ws_a"}}
+            ]}]
+        }""")
+        val legacy = WorkspaceSidebar(null, personal, "registry", layout)
+        assertTrue(legacy.decorate(item).pinned)
+        assertEquals("pin-a", legacy.item(item)?.text("id"))
+        assertFalse(legacy.decorate(item.copy(session = "other")).pinned)
+        assertNull(legacy.item(item.copy(session = "other")))
+        assertEquals(0, legacy.legacyPinMoveIndex(item, item.copy(id = "b", publicId = "ws_b"), after = false))
+    }
+
+    @Test fun malformedOrMismatchedLegacyLayoutDoesNotChangeRows() {
+        val mismatched = JSONObject("""{
+            "sections":[{"id":"sec_pinned","items":[
+                {"id":"foreign","ref":{"kind":"workspace","value":"other:ws_a"}}
+            ]}]
+        }""")
+        val legacy = WorkspaceSidebar(null, personal, "registry", mismatched)
+        assertFalse(legacy.decorate(item).pinned)
+        assertNull(legacy.item(item))
+        assertNull(legacy.legacyPinMoveIndex(item, item.copy(id = "b", publicId = "ws_b"), after = true))
+    }
+
+    @Test fun documentDetectionKeepsLegacyLayoutOnFallbackPath() {
+        val document = JSONObject("""{"revision":"r1","items":[],"sections":[]}""")
+        val layout = JSONObject("""{"sections":[{"id":"sec_pinned","items":[]}]}""")
+        assertTrue(document.isSidebarDocument())
+        assertFalse(layout.isSidebarDocument())
+        assertTrue(layout.isSidebarLayout())
+    }
+
+    @Test fun legacyLayoutProjectionPreservesMacPinOrderAndClearsMigratedFlags() {
+        val first = item.copy(publicId = "ws_a", pinned = true)
+        val second = item.copy(id = "second", publicId = "ws_b", pinned = true)
+        val stale = item.copy(id = "stale", publicId = "ws_stale", pinned = true)
+        val layout = JSONObject("""
+            {"sections":[{"id":"sec_pinned","items":[
+                {"id":"pin-b","ref":{"kind":"workspace","value":"registry:ws_b"}},
+                {"id":"pin-a","ref":{"kind":"workspace","value":"registry:ws_a"}}
+            ]}]}
+        """)
+        val document = JSONObject(legacyLayoutPlanDocument(layout, "registry", listOf(first, second, stale), null).decodeToString())
+        val pins = (0 until document.getJSONArray("items").length()).mapNotNull { index ->
+            document.getJSONArray("items").getJSONObject(index).takeIf { it.text("section") == "sec_pinned" }
+        }.sortedBy { it.text("order") }
+        assertEquals(listOf("ws_b", "ws_a"), pins.map {
+            it.getJSONObject("body").getJSONObject("ref").getString("workspace_id")
+        })
+        assertTrue((0 until document.getJSONArray("items").length()).none { index ->
+            val item = document.getJSONArray("items").getJSONObject(index)
+            item.text("section") == "sec_pinned" && item.toString().contains("ws_stale")
+        })
+    }
+
     @Test fun placementCountsOtherRegistriesAndFollowsEachPreviousMove() {
         val legacy = WorkspaceSidebar(null, personal, "registry")
         val order = legacy.personalOrder.toMutableList()

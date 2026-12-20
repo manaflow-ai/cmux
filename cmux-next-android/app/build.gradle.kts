@@ -31,6 +31,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.cmux.android"
+        manifestPlaceholders["cmuxAppLabel"] = "@string/app_name"
         minSdk = 28
         targetSdk = 35
         versionCode = 1
@@ -44,10 +45,23 @@ android {
     }
     buildTypes {
         debug {
+            val tag = providers.gradleProperty("cmuxTag").orNull
+            if (tag != null) {
+                // Match scripts/lib/mobile-attach.sh and protect the untagged Android build's space.
+                require(tag.length <= 64 && tag.matches(Regex("[a-z0-9]+(?:-[a-z0-9]+)*")) &&
+                    tag !in setOf("default", "dev", "demo", "prod", "android-parity")) {
+                    "Use an unreserved cmuxTag of up to 64 lowercase letters or digits with single inner dashes."
+                }
+                // Keep the Kotlin class namespace stable. The prefix also allows a numeric tag.
+                applicationIdSuffix = ".t${tag.replace('-', '_')}"
+                manifestPlaceholders["cmuxAppLabel"] = "cmux $tag"
+            }
+            buildConfigField("String", "CMUX_BUILD_SPACE", buildConfigString("dev:${tag ?: "android-parity"}"))
             buildConfigField("String", "IDENTITY_PROJECT", publicConstant("developmentProjectId:"))
             buildConfigField("String", "IDENTITY_PUBLIC_KEY", publicConstant("developmentPublishableClientKey:"))
         }
         release {
+            buildConfigField("String", "CMUX_BUILD_SPACE", "null")
             buildConfigField("String", "IDENTITY_PROJECT", publicConstant("static let productionProjectId ="))
             buildConfigField("String", "IDENTITY_PUBLIC_KEY", "\"\"")
         }
@@ -110,6 +124,11 @@ dependencies {
     val bom = platform("androidx.compose:compose-bom:2025.06.01")
     implementation(bom)
     implementation("androidx.activity:activity-compose:1.9.3")
+    constraints {
+        implementation("androidx.fragment:fragment:1.8.9") {
+            because("Older transitive fragments can drop permission and activity results")
+        }
+    }
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation("com.google.firebase:firebase-messaging:24.1.0")
     implementation("androidx.compose.material3:material3")

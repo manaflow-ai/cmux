@@ -9,7 +9,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Never include arguments, paths or text returned by the Mac in the notice. */
 internal class WorkspaceCreationFailure(
     val retryKey: String?,
-    reason: String,
+    val reason: String,
 ) : IOException("Couldn’t create a workspace. $reason")
 
 private fun workspaceFailureCode(error: Exception): String = when (error) {

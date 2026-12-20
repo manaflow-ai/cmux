@@ -44,19 +44,30 @@ internal class WorkspaceDaemon(private val live: LiveSession) {
         val data = daemonWorkspace(row) ?: return null
         val doc = live.sidebar.value[data.macId]
         val personal = live.personal.value[data.macId]
-        if (doc == null && personal == null) return data
+        val layout = live.sidebarLayouts.value[data.macId]
+        if (doc == null && personal == null && layout == null) return data
         val previous = documents[data.macId]
         val index = if (previous != null && previous.document === doc && previous.personal === personal &&
-            previous.session == data.session) previous
-        else WorkspaceSidebar(doc, personal, data.session).also { documents[data.macId] = it }
+            previous.layout === layout &&
+            previous.session == data.session && previous.generation == data.generation) previous
+        else WorkspaceSidebar(doc, personal, data.session, layout, data.generation).also { documents[data.macId] = it }
         return index.decorate(data)
     }
 
     private suspend fun snapshot(daemon: LiveDaemon, mac: String): WorkspaceSnapshot {
         val raw = daemonRows(daemon, mac)
-        val doc = if (mac in live.sidebar.value) daemon.resource("sidebar.get") else null
+        val sidebar = if (mac in live.sidebar.value || mac in live.sidebarLayouts.value) {
+            try { daemon.resource("sidebar.get") } catch (_: LiveError) { null }
+        } else null
+        val doc = sidebar?.takeIf { it.isSidebarDocument() }
+        val layout = if (doc == null && mac in live.sidebarLayouts.value) {
+            (try { daemon.resource("sidebar_layout.get") } catch (_: LiveError) { null })
+                ?.takeIf { it.isSidebarLayout() }
+        } else null
         val personal = if (mac in live.personal.value) daemon.request("list-personal") else null
-        return WorkspaceSnapshot(raw, WorkspaceSidebar(doc, personal, raw.firstOrNull()?.text("registry_id")))
+        return WorkspaceSnapshot(raw, WorkspaceSidebar(
+            doc, personal, raw.firstOrNull()?.text("registry_id"), layout, raw.firstOrNull()?.text("generation"),
+        ))
     }
 
     suspend fun details(ws: WsItem): WsItem = live.withDaemon(ws.macId) { daemon ->
@@ -95,7 +106,7 @@ internal class WorkspaceDaemon(private val live: LiveSession) {
         if (ws != null && (ws.macId != mac || ws.offline || ws.isHome)) throw LiveError("offline")
         if (action == "unread" || action == "read") {
             val row = ws ?: throw LiveError("missing_workspace")
-            markWorkspaceRead(live, row, action == "unread" && !row.unread)
+            markWorkspaceRead(live, row, action == "unread")
             return null
         }
         val kind = when (action) {
@@ -134,7 +145,7 @@ internal class WorkspaceDaemon(private val live: LiveSession) {
                 "clear-name" -> edits.metadata(row, "title", JSONObject.NULL)
                 "icon" -> edits.metadata(row, "icon", value.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                 "color" -> edits.metadata(row, "color", workspacePalette(value) ?: JSONObject.NULL)
-                "pin", "unpin" -> edits.pin(row, action == "pin" && ws?.pinned != true)
+                "pin", "unpin" -> edits.pin(row, action == "pin")
                 "archive", "unarchive" -> edits.archive(row, action == "archive" && ws?.archived != true)
                 "move" -> edits.move(row, value)
                 "sort" -> edits.sort(value)
@@ -197,11 +208,23 @@ private class WorkspaceEdits(
 
     suspend fun pin(row: WsItem, pinned: Boolean) {
         val item = state.sidebar.item(row)?.text("id")
-        if (item == null) metadata(row, "pinned", pinned)
-        else write(if (pinned) "sidebar.pin" else "sidebar.unpin", JSONObject().put("items", JSONArray().put(item)))
+        when {
+            item == null -> metadata(row, "pinned", pinned)
+            state.sidebar.document != null ->
+                write(if (pinned) "sidebar.pin" else "sidebar.unpin", JSONObject().put("items", JSONArray().put(item)))
+            !pinned -> {
+                write("sidebar_layout.update", JSONObject().put("op", JSONObject()
+                    .put("kind", "item.remove").put("id", item)))
+                // Legacy pin migration may have left the row flag set. Clear
+                // it after removing the tile so the Mac cannot recreate it.
+                if (row.pinned) metadata(row, "pinned", false)
+            }
+            else -> metadata(row, "pinned", true)
+        }
     }
 
     suspend fun archive(row: WsItem, archived: Boolean) {
+        if (state.sidebar.document == null) throw LiveError("unsupported_workspace_action")
         val item = state.sidebar.item(row)?.text("id")
             ?: throw LiveError("This Mac can't archive workspaces.")
         write("sidebar.apply", JSONObject().put("ops", JSONArray().put(
@@ -275,17 +298,26 @@ private class WorkspaceEdits(
     }
 
     suspend fun move(row: WsItem, value: String) {
-        val members = state.sidebar.order(state.rows.filter { it.pinned == row.pinned && it.groupId == row.groupId })
-        val index = members.indexOf(row)
+        val old = visible[row.id] ?: throw LiveError("stale_workspace")
+        if (old.containerKey() != row.containerKey()) throw LiveError("stale_workspace")
+        val container = workspaceContainer(cached, old)
+        val members = if (value == "up" || value == "down") container.stepRows() else container
+        val index = members.indexOf(old)
+        if (index < 0) throw LiveError("stale_workspace")
         val to = workspaceMoveIndex(members, index, value)
-        if (index != to) place(row, members[to], to > index)
+        if (index == to) return
+        // A list change while the menu was open must not silently move this
+        // workspace to another group or anchor it to a different neighbour.
+        val anchor = state.current(members[to])
+        if (anchor.containerKey() != row.containerKey()) throw LiveError("stale_workspace")
+        place(row, anchor, to > index)
     }
 
     suspend fun sort(value: String) {
         val members = state.rows.map { row ->
             visible[row.id]?.takeIf { it.sameDaemonRow(row) }?.let { row.copy(lastActivityAt = it.lastActivityAt) } ?: row
         }
-        for (siblings in members.groupBy { it.pinned to it.groupId }.values) {
+        for (siblings in members.filterNot { it.pinned }.groupBy { it.groupId }.values) {
             val part = state.sidebar.order(siblings)
             val current = part.toMutableList()
             sortWorkspaceRows(part, value).forEachIndexed { i, row ->
@@ -305,8 +337,15 @@ private class WorkspaceEdits(
             if (target == null || section != "sec_pinned" || source == null || source.text("section") != section) {
                 throw LiveError("missing_pin")
             }
-            val to = JSONObject().put("section", section).put(if (after) "after" else "before", target.getString("id"))
-            write("sidebar.move", JSONObject().put("items", JSONArray().put(source.getString("id"))).put("to", to))
+            if (state.sidebar.document != null) {
+                val to = JSONObject().put("section", section).put(if (after) "after" else "before", target.getString("id"))
+                write("sidebar.move", JSONObject().put("items", JSONArray().put(source.getString("id"))).put("to", to))
+            } else {
+                val index = state.sidebar.legacyPinMoveIndex(row, anchor, after) ?: throw LiveError("stale_workspace")
+                write("sidebar_layout.update", JSONObject().put("op", JSONObject()
+                    .put("kind", "item.move").put("id", source.getString("id"))
+                    .put("section", section).put("index", index)))
+            }
             return
         }
         val session = state.session
@@ -351,7 +390,15 @@ private class WorkspaceEdits(
             return null
         }
         if (action == "group-move") {
-            putInGroup(row ?: throw LiveError("missing_workspace"), value.takeIf { it.isNotBlank() }?.let { doc.groupId(session, it) })
+            if (row == null) throw LiveError("missing_workspace")
+            val old = visible[row.id] ?: throw LiveError("stale_workspace")
+            if (row.groupId != old.groupId) throw LiveError("stale_workspace")
+            val destination = when {
+                value.isBlank() -> null
+                groupId != null -> doc.requireGroup(session, groupId, value)
+                else -> doc.groupId(session, value)
+            }
+            if (row.groupId != destination) putInGroup(row, destination)
             return null
         }
         val name = title ?: throw LiveError("missing_group")

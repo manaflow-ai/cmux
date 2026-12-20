@@ -45,6 +45,12 @@ internal fun forgetBrowserHistory(macIds: List<String>) {
     browserVisits.values.forEach { entries -> entries.keys.removeAll { (mac, _) -> mac in macIds } }
 }
 
+/** Reject a replacement entry after a redirect or history truncation, even at the same index. */
+internal fun browserHistoryMove(index: Int, cursor: Int, heldUrl: String?, currentUrl: String?): Int? {
+    if (index < 0 || cursor < 0 || index == cursor || heldUrl.isNullOrBlank() || heldUrl != currentUrl) return null
+    return index - cursor
+}
+
 @Composable
 fun BrowserRoute(start: String, tabId: String, open: (String) -> Unit) {
     val demo = LocalDemo.current
@@ -54,9 +60,28 @@ fun BrowserRoute(start: String, tabId: String, open: (String) -> Unit) {
     val initial = tab?.url.orEmpty()
     val scene = if (demo) start else "browser"
     key(tabId, mac, demo) {
+        var preferenceRevision by remember { mutableIntStateOf(0) }
+        DisposableEffect(prefs) {
+            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+                if (changed == "browserOpenDefault") preferenceRevision++
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
+        var explicitChoice by rememberSaveable { mutableStateOf(false) }
         var mirror by rememberSaveable {
-            mutableStateOf(start.startsWith("stream-browser") ||
-                (!demo && BrowserUrlPolicy.mirror(initial, prefs.getString("browserOpenDefault", DEFAULT_BROWSER_OPEN_PLACEMENT))))
+            // The browser-* demo scenes exercise the local, network-disabled
+            // WebView. Only stream-browser exercises the mirrored Mac surface.
+            mutableStateOf(start.startsWith("stream-browser") || !demo && browserTabMirror(
+                initial, prefs.getString("browserOpenDefault", DEFAULT_BROWSER_OPEN_PLACEMENT), false, false,
+            ))
+        }
+        LaunchedEffect(preferenceRevision, initial, demo) {
+            if (!demo && !explicitChoice && !start.startsWith("stream-browser")) {
+                mirror = browserTabMirror(
+                    initial, prefs.getString("browserOpenDefault", DEFAULT_BROWSER_OPEN_PLACEMENT), false, mirror,
+                )
+            }
         }
         var mirrorUrl by remember { mutableStateOf(initial) }
         var signInPrompt by remember { mutableStateOf(demo && scene == "browser-signin") }
@@ -66,7 +91,7 @@ fun BrowserRoute(start: String, tabId: String, open: (String) -> Unit) {
                     StreamRoute("stream-browser", tabId, open)
                 }
                 IconButton(
-                    onClick = { mirror = false },
+                    onClick = { explicitChoice = true; mirror = false },
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(),
                 ) { Icon(Icons.Default.LaptopMac, "Open on Android") }
@@ -369,6 +394,13 @@ private fun NativeBrowserRoute(
             TextButton({ state.notice = null }) { Text(message) }
         }
         val web = view
+        fun visit(index: Int, heldUrl: String?) {
+            if (web == null || view !== web) return
+            val current = web.copyBackForwardList()
+            if (index !in 0 until current.size) return
+            val move = browserHistoryMove(index, current.currentIndex, heldUrl, current.getItemAtIndex(index)?.url)
+            if (move != null && web.canGoBackOrForward(move)) history(move)
+        }
         if (state.panel == "find") {
             BrowserInput(
                 find = true,
@@ -400,7 +432,7 @@ private fun NativeBrowserRoute(
             )
         } else {
             val canSignIn = signInChoice != "deny" && (demo || (origin.url == state.url && origin.matches(tab)))
-            BrowserBar(state, canSignIn, { history(-1) }, { history(1) }, ::reload) { choice ->
+            fun choose(choice: String) {
                 closePanel()
                 when (choice) {
                     "copy" -> clipboard.setText(AnnotatedString(state.url))
@@ -417,12 +449,38 @@ private fun NativeBrowserRoute(
                     else -> state.panel = choice
                 }
             }
+            // A replacement renderer must dismiss old menus, even on the same tab.
+            key(web) {
+                BrowserBar(
+                    state, canSignIn, { history(-1) }, { history(1) }, ::reload,
+                    pages = { direction ->
+                        val held = web?.takeIf { it === view }?.copyBackForwardList()
+                        if (held == null) emptyList() else {
+                            browserHistoryPages(direction, held.size, held.currentIndex) { index ->
+                                held.getItemAtIndex(index)?.let { item ->
+                                    BrowserHistoryPage(index, item.title.orEmpty(), item.url.orEmpty())
+                                }
+                            }
+                        }
+                    },
+                    visit = { visit(it.index, it.url) },
+                    choose = ::choose,
+                )
+            }
         }
         if (state.panel == "history") {
-            BrowserHistory(web?.copyBackForwardList(), ::closePanel) { offset ->
-                closePanel()
-                history(offset)
+            // copyBackForwardList is already an immutable snapshot. Keep it for this dialog
+            // only, and resolve a relative move from the live cursor when a page is chosen.
+            val held = remember(web) { web?.copyBackForwardList() }
+            val closeHistory = remember(state) { { state.panel = null } }
+            val choose = rememberMenuAction<Int> { offset ->
+                closeHistory()
+                if (held != null) {
+                    val index = held.currentIndex + offset
+                    if (index in 0 until held.size) visit(index, held.getItemAtIndex(index)?.url)
+                }
             }
+            BrowserHistory(held, closeHistory, choose)
         }
         BrowserPreviewConsent(
             target = previewPending,

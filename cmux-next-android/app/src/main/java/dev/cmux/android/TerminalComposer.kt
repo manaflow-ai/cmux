@@ -24,6 +24,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -87,12 +88,16 @@ internal fun TerminalComposer(
     send: (TerminalSend) -> Unit,
     focusRequest: Int = 0,
     onFocus: (Boolean) -> Unit = {},
+    onTyping: () -> Unit = {},
+    fieldModifier: Modifier = Modifier,
     visible: Boolean = true,
     alternate: Boolean = false,
     initialDraft: String = "",
 ) {
     val palette = LocalTerminalPalette.current
     val demo = LocalDemo.current
+    val density = LocalDensity.current
+    val keyboardVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
     var menu by remember { mutableStateOf(false) }
     var dictating by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf(if (demo) initialDraft else "") }
@@ -155,7 +160,8 @@ internal fun TerminalComposer(
         }
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("terminal-composer"),
+        rememberComposerPullModifier(keyboardVisible) { keyboard?.hide() }
+            .fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("terminal-composer"),
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -188,8 +194,11 @@ internal fun TerminalComposer(
         ) {
             BasicTextField(
                 value = draft,
-                onValueChange = { draft = it },
-                modifier = Modifier.weight(1f).heightIn(max = LocalConfiguration.current.screenHeightDp.dp * .36f)
+                onValueChange = {
+                    if (it != draft) onTyping()
+                    draft = it
+                },
+                modifier = fieldModifier.weight(1f).heightIn(max = LocalConfiguration.current.screenHeightDp.dp * .36f)
                     .testTag("terminal-message")
                     .focusRequester(focus)
                     .onFocusChanged { onFocus(it.isFocused) }

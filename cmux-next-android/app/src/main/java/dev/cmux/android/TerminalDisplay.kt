@@ -2,6 +2,10 @@ package dev.cmux.android
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -21,12 +25,16 @@ import uniffi.cmux_mobile_link_ffi.TerminalPrediction
 
 /** Only the first chunk may replace the mirror. A resized hybrid keyframe
  * carries cells but the daemon leaves the input modes with the viewer. */
-internal fun TerminalEvent.Bytes.writeScript(offset: Int, end: Int): String {
+internal fun TerminalEvent.Bytes.writeScript(offset: Int, end: Int, demoResize: TerminalGrid? = null): String {
     val payload = Base64.getEncoder().encodeToString(data.copyOfRange(offset, end))
     val grid = reset ?: resize
     val begin = grid != null && offset == 0
     val preserveModes = begin && resize != null
-    return "write('$payload'," + (grid?.cols ?: 0) + "," + (grid?.rows ?: 0) +
+    // A demo's redraw uses cursor positions in the *new* grid. Submit both
+    // operations in one WebView call so no frame can paint at the old size.
+    val resizeFirst = if (offset == 0 && demoResize != null)
+        "localResize(${demoResize.cols},${demoResize.rows});" else ""
+    return resizeFirst + "write('$payload'," + (grid?.cols ?: 0) + "," + (grid?.rows ?: 0) +
         ",$begin," + (end == data.size) + ",$preserveModes)"
 }
 
@@ -48,6 +56,48 @@ internal fun terminalHostContext(claim: TerminalGrid?, state: TerminalSizingStat
 
 internal enum class TerminalSelection { NONE, TOUCH, COPY }
 
+/** A callback from JavaScript alone cannot launch an activity. Allow exactly
+ * one navigation after a short, unobscured tap on this terminal's WebView. */
+internal class TerminalLinkTap(private val slop: Int, private val longPressMs: Int) {
+    private var down: Long? = null
+    private var released: Long? = null
+    private var startX = 0f
+    private var startY = 0f
+
+    fun observe(action: Int, x: Float, y: Float, at: Long, obscured: Boolean) {
+        released = null
+        if (obscured) {
+            down = null
+            return
+        }
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                down = at
+                startX = x
+                startY = y
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_MOVE -> {
+                val start = down ?: return
+                val dx = x - startX
+                val dy = y - startY
+                if (dx * dx + dy * dy > slop * slop || at - start !in 0L until longPressMs.toLong()) {
+                    down = null
+                } else if (action == MotionEvent.ACTION_UP) {
+                    down = null
+                    released = at
+                }
+            }
+            else -> down = null
+        }
+    }
+
+    fun consume(now: Long): Boolean {
+        val at = released ?: return false
+        released = null
+        return now - at in 0L..500L
+    }
+}
+
 internal fun cleanTerminalSelection(text: String) = text.split('\n')
     .joinToString("\n") { it.trimEnd(' ', '\r') }.trimEnd('\n')
 
@@ -56,6 +106,7 @@ internal class TerminalDisplay(
     val font: String,
     val size: Float,
     private val backgroundArgb: Int,
+    private var hostTheme: TerminalHostTheme? = null,
 ) {
     private var web: WebView? = null
     // Accessed on Main. A checkpoint only lives as long as its exact mirror.
@@ -134,7 +185,22 @@ internal class TerminalDisplay(
         target.post { if (web === target) target.evaluateJavascript(code, null) }
     }
 
-    suspend fun write(event: TerminalEvent.Bytes, source: TerminalPlace? = null) = withContext(Dispatchers.Main.immediate) {
+    fun applyHostTheme(theme: TerminalHostTheme?) {
+        if (hostTheme == theme) return
+        hostTheme = theme
+        web?.setBackgroundColor(theme?.backgroundArgb ?: backgroundArgb)
+        script("applyHostTheme(${theme?.json() ?: "null"})")
+    }
+
+    suspend fun write(event: TerminalEvent.Bytes, source: TerminalPlace? = null) =
+        writeFrame(event, source, null)
+
+    suspend fun resizeDemo(grid: TerminalGrid, redraw: ByteArray) =
+        writeFrame(TerminalEvent.Bytes(redraw), null, grid)
+
+    private suspend fun writeFrame(
+        event: TerminalEvent.Bytes, source: TerminalPlace?, demoResize: TerminalGrid?,
+    ) = withContext(Dispatchers.Main.immediate) {
         // A cancellation, partial write or lost WebView invalidates the previous base.
         // An event waiting in the reader queue is not yet part of the visible mirror.
         checkpoint.clear()
@@ -145,7 +211,7 @@ internal class TerminalDisplay(
         var offset = 0
         do {
             val end = minOf(event.data.size, offset + 128 * 1024)
-            val call = event.writeScript(offset, end)
+            val call = event.writeScript(offset, end, demoResize)
             val viewer = web ?: return@withContext
             val ok = withTimeoutOrNull(15_000) {
                 suspendCancellableCoroutine<Boolean> { waiting ->
@@ -192,7 +258,7 @@ internal class TerminalDisplay(
     }
 
     /** No general JavaScript execution is exposed to the document. */
-    private inner class Callbacks {
+    private inner class Callbacks(private val tapGate: TerminalLinkTap) {
         @JavascriptInterface fun selection(active: Boolean, copy: Boolean) {
             lifetime.launch {
                 this@TerminalDisplay.selection = when {
@@ -211,7 +277,11 @@ internal class TerminalDisplay(
         }
         @JavascriptInterface fun tap() { lifetime.launch { onTap() } }
         @JavascriptInterface fun link(url: String, tapped: Boolean) {
-            if (url.length in 1..8192 && url.none(Char::isISOControl)) lifetime.launch { onLink(url, tapped) }
+            if (url.length in 1..8192 && url.none(Char::isISOControl)) lifetime.launch {
+                val direct = tapGate.consume(SystemClock.uptimeMillis()) && tapped
+                val view = web ?: return@launch
+                if (view.isShown && view.hasWindowFocus()) onLink(url, direct)
+            }
         }
         @JavascriptInterface fun older() { lifetime.launch { onOlder() } }
         @JavascriptInterface fun size(cols: Int, rows: Int) {
@@ -234,10 +304,13 @@ internal class TerminalDisplay(
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    // The observer never consumes touch events. WebView owns performClick.
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     fun create(context: Context): WebView = WebView(context).apply {
         web = this
-        setBackgroundColor(backgroundArgb)
+        isVerticalScrollBarEnabled = false
+        isHorizontalScrollBarEnabled = false
+        setBackgroundColor(hostTheme?.backgroundArgb ?: backgroundArgb)
         // Android WebView can include a wide host row in the document's
         // viewport. Supply the actual view bounds without changing the VT.
         fun reportBounds() {
@@ -261,7 +334,14 @@ internal class TerminalDisplay(
         // The painted grid has its own handles and menu. Let ordinary taps and
         // scrolling pass through while suppressing the competing WebView menu.
         setOnLongClickListener { true }
-        addJavascriptInterface(Callbacks(), "Phone")
+        val tapGate = TerminalLinkTap(ViewConfiguration.get(context).scaledTouchSlop, ViewConfiguration.getLongPressTimeout())
+        setOnTouchListener { _, event ->
+            val obscured = event.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0 ||
+                (Build.VERSION.SDK_INT >= 29 && event.flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED != 0)
+            tapGate.observe(event.actionMasked, event.x, event.y, event.eventTime, obscured)
+            false
+        }
+        addJavascriptInterface(Callbacks(tapGate), "Phone")
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -287,12 +367,14 @@ internal class TerminalDisplay(
                     wasm.chunked(100_000).forEach { script("window.vtSource+='$it';void 0") }
                     val rgb = (backgroundArgb and 0xffffff).toString(16).padStart(6, '0')
                     reportBounds()
-                    script("init(window.vtSource,$size,$light,'$face','#$rgb'); delete window.vtSource")
+                    script("init(window.vtSource,$size,$light,'$face','#$rgb',${hostTheme?.json() ?: "null"}); delete window.vtSource")
                 }
             }
         }
         // The document is built exclusively from source constants, with no untrusted origin.
-        val page = terminalGhosttyPage.replace("</script>", "\n" + terminalSelectionJS + "\n" + terminalKeyboardJS + "\n</script>")
+        val page = terminalGhosttyPage.replace(
+            "</script>", "\n$terminalColorsJS\n$terminalSelectionJS\n$terminalKeyboardJS\n</script>",
+        )
         loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
     }
 

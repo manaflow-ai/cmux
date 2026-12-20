@@ -70,7 +70,7 @@ internal fun rememberFeedArtifactBrowser(
 internal fun feedArtifactsFromPosts(posts: List<FeedPost>, macId: String?): List<FeedArtifact> {
     val id = macId ?: return emptyList()
     val seen = linkedMapOf<String, FeedArtifact>()
-    posts.filter { it.sourceMac == id }.forEach { post ->
+    posts.filter { it.sourceMac == id && it.macRequest == null }.forEach { post ->
         feedArtifactReferences((post.row.attachmentPaths + post.row.text).joinToString("\n"), null, id)
             .forEach { seen.putIfAbsent(it.reference, it) }
     }

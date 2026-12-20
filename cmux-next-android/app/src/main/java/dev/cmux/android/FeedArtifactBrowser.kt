@@ -278,15 +278,20 @@ private fun FeedArtifact.icon(): ImageVector = when (kind) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ArtifactCell(file: FeedArtifact, grid: Boolean, open: () -> Unit) {
-    var menu by remember(file) { mutableStateOf(false) }
-    var copy by remember(file) { mutableStateOf(false) }
+internal fun ArtifactCell(file: FeedArtifact, grid: Boolean, open: () -> Unit) {
+    // Metadata can finish loading while the person holds Copy Path. It does not change
+    // the action's identity. A replacement file at the same list position must dismiss it.
+    val owner = file.menuOwner()
+    var menu by remember(owner) { mutableStateOf(false) }
+    var copy by remember(owner) { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val copyPath = {
-        clipboard.setText(AnnotatedString(file.reference))
-        menu = false
-        copy = false
+    val copyPath = remember(owner, clipboard) {
+        {
+            clipboard.setText(AnnotatedString(file.reference))
+            menu = false
+            copy = false
+        }
     }
     val action = Modifier.combinedClickable(onClick = { if (copy) copy = false else open() }, onLongClick = { menu = true })
     Box {
@@ -322,9 +327,18 @@ private fun ArtifactCell(file: FeedArtifact, grid: Boolean, open: () -> Unit) {
                 else Icon(Icons.Outlined.ChevronRight, null, Modifier.padding(end = 15.dp).size(17.dp), tint = muted)
             }
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Copy Path") }, onClick = copyPath)
-        }
+        ArtifactPathMenu(menu, copyPath) { menu = false }
+    }
+}
+
+internal data class ArtifactMenuOwner(val mac: String?, val path: String?, val reference: String, val uri: Uri?)
+
+internal fun FeedArtifact.menuOwner() = ArtifactMenuOwner(macId, pathOnMac, reference, uri)
+
+@Composable
+private fun ArtifactPathMenu(open: Boolean, copyPath: () -> Unit, dismiss: () -> Unit) {
+    DropdownMenu(expanded = open, onDismissRequest = dismiss) {
+        DropdownMenuItem(text = { Text("Copy Path") }, onClick = copyPath)
     }
 }
 

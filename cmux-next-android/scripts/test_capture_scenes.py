@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 capture = runpy.run_path(str(Path(__file__).with_name("capture-scenes.py")))
 Emulator = capture["Emulator"]
+package_for = capture["package_for"]
 ADB = "/fake/adb"
 SERIAL = "emulator-5578"
 
@@ -36,6 +37,7 @@ class CaptureDiagnosticsTests(unittest.TestCase):
 class CaptureIsolationTests(unittest.TestCase):
     def setUp(self):
         self.device = {"ro.boot.qemu": "1", "size": "720x1600", "system.accelerometer_rotation": "1"}
+        self.expected_app = package_for(None)
         # Intercept the subprocess boundary. Even a regression that drops the
         # selected executable or -s cannot reach a real device.
         fake = patch.object(subprocess, "run", side_effect=self.adb)
@@ -49,9 +51,9 @@ class CaptureIsolationTests(unittest.TestCase):
         if cmd[0] == "getprop":
             reply = self.device.get(cmd[1], "")
         elif cmd[:2] == ["pm", "path"]:
-            self.assertIn(cmd[2], ("dev.cmux.android", "dev.cmux.android.test"))
+            self.assertIn(cmd[2], (self.expected_app, f"{self.expected_app}.test"))
             reply = "package:/fake/base.apk"
-        elif cmd == ["run-as", "dev.cmux.android", "id"]:
+        elif cmd == ["run-as", self.expected_app, "id"]:
             reply = "uid=fixture"
         elif cmd[:3] == ["cmd", "uimode", "night"]:
             if len(cmd) == 4:
@@ -96,6 +98,39 @@ class CaptureIsolationTests(unittest.TestCase):
             [call.args[0][4:] for call in self.commands.call_args_list],
             [["getprop", "ro.kernel.qemu"], ["getprop", "ro.boot.qemu"]],
         )
+
+    def test_tag_maps_to_isolated_application_and_test_package(self):
+        self.expected_app = package_for("nightly-42")
+        self.assertEqual(self.expected_app, "dev.cmux.android.tnightly_42")
+        emulator = Emulator(SERIAL, ADB, self.expected_app)
+        self.assertEqual(emulator.app, self.expected_app)
+        self.assertEqual(emulator.runner, f"{self.expected_app}.test/androidx.test.runner.AndroidJUnitRunner")
+
+    def test_tag_validation_rejects_shell_metacharacters_and_reserved_names(self):
+        for tag in ("", "-nightly", "nightly-", "nightly--42", "nightly/42", "nightly $(id)",
+                    "default", "dev", "demo", "prod", "android-parity", "a" * 65):
+            with self.subTest(tag=tag):
+                with self.assertRaises(ValueError):
+                    package_for(tag)
+
+    def test_tagged_instrumentation_keeps_activity_namespace(self):
+        self.expected_app = package_for("review-7")
+        emulator = Emulator(SERIAL, ADB, self.expected_app)
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(emulator, "run", return_value=b"") as invoke:
+                with self.assertRaises(RuntimeError):
+                    emulator.batch({"chief": Path(directory) / "chief.png"}, "dark", "default", None)
+                command = invoke.call_args_list[0].args
+                self.assertEqual(command[command.index("class") + 1],
+                                 "dev.cmux.android.SceneCaptureTest#captureDemoScenes")
+                self.assertEqual(command[-1], f"{self.expected_app}.test/androidx.test.runner.AndroidJUnitRunner")
+
+    def test_tagged_recording_shell_uses_only_the_isolated_package(self):
+        tagged = package_for("review-7")
+        command = capture["recording_command"](["am", "instrument"], "capture-deadbeefdeadbeef",
+                                                  "/data/local/tmp/capture-deadbeefdeadbeef.mp4", tagged)
+        self.assertIn(f"run-as {tagged} touch", command)
+        self.assertNotIn("run-as dev.cmux.android touch", command)
 
     def test_each_capture_runs_only_its_requested_junit_method(self):
         emulator = Emulator(SERIAL, ADB)

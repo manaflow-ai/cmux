@@ -46,6 +46,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -170,6 +174,11 @@ internal fun FeedCard(
     val muted = palette.onSurfaceVariant
     var menuOpen by remember { mutableStateOf(false) }
     val swipe = post.swipeActions(read)
+    val openLabel = when {
+        post.macRequest == null -> "Open tab"
+        post.hasDestination -> "Open link"
+        else -> "Mark as read"
+    }
     FeedSwipe(!pending && !replying, swipe, revealed, reveal, action) {
         Row(
             Modifier.fillMaxWidth().testTag("feed.row.${post.id}")
@@ -179,7 +188,7 @@ internal fun FeedCard(
                         !pending
                     } }
                 }
-                .clickable(onClickLabel = "Open tab") { action(FeedAction.OPEN) }
+                .clickable(onClickLabel = openLabel) { action(if (post.hasDestination) FeedAction.OPEN else FeedAction.READ) }
                 .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -213,10 +222,11 @@ internal fun FeedCard(
                             post.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 100.dp),
                         )
+                        val place = if (post.macRequest != null) post.mac else post.place
                         Text(
-                            " · ${post.place}", color = muted, fontSize = 15.sp,
+                            " · $place", color = muted, fontSize = 15.sp,
                             modifier = Modifier.weight(1f, fill = false).semantics {
-                                contentDescription = "${post.place}, ${post.mac}"
+                                contentDescription = if (post.macRequest == null) "$place, ${post.mac}" else place
                             }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         Text(" · $age", fontSize = 15.sp, color = muted, maxLines = 1,
@@ -227,13 +237,14 @@ internal fun FeedCard(
                             Icon(Icons.Outlined.MoreHoriz, "Event actions", tint = muted)
                         }
                         DropdownMenu(menuOpen, { menuOpen = false }) {
-                            val options = listOf(FeedAction.OPEN, FeedAction.COPY, FeedAction.SHARE,
-                                if (read) FeedAction.UNREAD else FeedAction.READ, FeedAction.DONE, FeedAction.MUTE)
+                            val options = listOfNotNull(FeedAction.OPEN.takeIf { post.hasDestination },
+                                FeedAction.COPY, FeedAction.SHARE, if (read) FeedAction.UNREAD else FeedAction.READ,
+                                FeedAction.DONE, FeedAction.MUTE.takeIf { post.workspaceId.isNotEmpty() })
                             options.forEach { option ->
                                 val label = when (option) {
                                     FeedAction.READ -> "Mark as read"
                                     FeedAction.UNREAD -> "Mark as unread"
-                                    FeedAction.OPEN -> "Open tab"
+                                    FeedAction.OPEN -> openLabel
                                     else -> option.title
                                 }
                                 DropdownMenuItem(text = { Text(label) }, enabled = !pending, onClick = {
@@ -274,13 +285,16 @@ internal fun FeedCard(
                         Text(it, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                if (post.row.text.isNotBlank()) FeedBody(post.row, initiallyExpanded)
+                if (post.row.text.isNotBlank()) FeedBody(post.row, initiallyExpanded, post.macRequest)
                 when {
                     pending -> Row(verticalAlignment = Alignment.CenterVertically) {
                         CmuxSpinner(Modifier.size(18.dp), strokeWidth = 2.dp, role = "button")
                         Text("Sending…", Modifier.padding(start = 8.dp), color = muted)
                     }
                     post.row.resolved != null -> Text(post.row.resolved, fontSize = 15.sp, color = muted)
+                    post.macRequest != null -> if (!post.hasDestination) Text(
+                        "Continue on ${post.mac}.", color = muted, fontSize = 15.sp,
+                    )
                     post.needsInput -> Button(onClick = { action(FeedAction.OPEN) }) { Text("Open in Terminal") }
                     post.row.kind == AgentRowKind.QUESTION -> {
                         val owner = if (LocalDemo.current || post.terminal) null
@@ -307,7 +321,7 @@ internal fun FeedCard(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     val buttons = listOfNotNull(
                         if (post.takesReply) FeedAction.REPLY to Icons.Outlined.ChatBubbleOutline else null,
-                        FeedAction.OPEN to Icons.Outlined.OpenInNew,
+                        if (post.hasDestination) FeedAction.OPEN to Icons.Outlined.OpenInNew else null,
                         FeedAction.COPY to Icons.Outlined.ContentCopy,
                         FeedAction.SHARE to Icons.Outlined.Share,
                     )
@@ -409,15 +423,30 @@ private fun FeedPermissionCard(post: FeedPost, anchor: ((Int) -> Unit)?, action:
 }
 
 @Composable
-private fun FeedBody(row: AgentRow, initiallyExpanded: Boolean) {
+private fun FeedBody(row: AgentRow, initiallyExpanded: Boolean, request: MacFeedRequest?) {
     var expanded by rememberSaveable(row.id) { mutableStateOf(initiallyExpanded) }
     val cap = with(LocalDensity.current) { 224.sp.toDp() }
     val limit = with(LocalDensity.current) { cap.roundToPx() }
     var height by remember(row.text) { mutableIntStateOf(0) }
     Box(Modifier.fillMaxWidth().testTag("feed.body.${row.id}").animateContentSize().clipToBounds()
         .then(if (expanded) Modifier else Modifier.heightIn(max = cap))) {
-        AgentMarkdown(row.text, Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true)
-            .onSizeChanged { height = it.height })
+        val body = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true)
+            .onSizeChanged { height = it.height }
+        if (request == null) AgentMarkdown(row.text, body)
+        else {
+            // An arbitrary PR title must not add a second, poster-chosen link.
+            val linkColor = MaterialTheme.colorScheme.primary
+            Text(buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(request.title) }
+                if (request.linkLabel.isNotEmpty()) {
+                    append("\n\n")
+                    if (request.url == null) append(request.body)
+                    else withStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)) {
+                        append(request.linkLabel)
+                    }
+                }
+            }, body, fontSize = 17.sp, lineHeight = 25.sp)
+        }
         if (!expanded && height > limit) {
             Box(Modifier.fillMaxWidth().height(32.dp).align(Alignment.BottomCenter).background(
                 Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background)),

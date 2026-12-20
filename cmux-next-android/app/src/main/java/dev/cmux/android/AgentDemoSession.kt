@@ -21,7 +21,7 @@ internal class AgentDemoSession(
     private val scene: String,
     private val scope: CoroutineScope,
     fork: List<AgentRow>? = null,
-) {
+) : AgentParityController {
     var rows by mutableStateOf(fork ?: AgentExamples.rows(scene))
         private set
     var queue by mutableStateOf<List<AgentDraft>>(emptyList())
@@ -32,6 +32,8 @@ internal class AgentDemoSession(
         private set
     var running by mutableStateOf(false)
         private set
+    private var chatPermission = true
+    private var preparedHandoff: String? = null
     val localFiles = mutableMapOf<String, List<Uri>>()
     private var current: Job? = null
     private var next = if (fork == null) 0 else (fork.mapNotNull { it.id.removePrefix("demo-").toIntOrNull() }.maxOrNull() ?: 0) + 1
@@ -117,6 +119,60 @@ internal class AgentDemoSession(
         val draft = queue.first()
         remove(0)
         send(draft)
+    }
+
+    // These are deliberately scoped to the offline demo. They exercise the same sheets and
+    // validation as a live Mac without claiming that a continuation or permission changed on a
+    // real workspace.
+    override suspend fun chatPermissions(): AgentChatPermissions = AgentChatPermissions(
+        allowedForChat = chatPermission,
+        openGroups = if (pending != null) 1 else 0,
+    )
+
+    override suspend fun revokeChatPermission() {
+        chatPermission = false
+    }
+
+    override suspend fun handoffTargets(): List<AgentHandoffTarget> = listOf(
+        AgentHandoffTarget("codex", "Codex", "openai", null),
+        AgentHandoffTarget("gemini", "Gemini", "google", "Not installed in the demo"),
+    )
+
+    override suspend fun prepareHandoff(target: AgentHandoffTarget): AgentHandoffDraft {
+        if (target.unavailableReason != null) throw AgentFeatureUnavailable(target.unavailableReason)
+        if (target.id != "codex") throw AgentFeatureUnavailable("This demo has no continuation target.")
+        val capsule = rows.filter { it.kind == AgentRowKind.PROMPT || it.kind == AgentRowKind.RESPONSE }
+            .takeLast(4).joinToString("\n\n") { it.text }
+            .ifBlank { "Continue this demo conversation." }
+        return AgentHandoffDraft(
+            id = "demo-handoff-${java.util.UUID.randomUUID()}",
+            revision = 1,
+            target = target,
+            capsule = capsule,
+            maxBytes = 65_536,
+            coverage = listOf(
+                AgentHandoffCoverage("transcript", AgentHandoffCoverage.Status.SUMMARIZED, "Recent demo turns"),
+                AgentHandoffCoverage("tool_output", AgentHandoffCoverage.Status.OMITTED, "Demo output is not transferred"),
+                AgentHandoffCoverage("checkpoint", AgentHandoffCoverage.Status.UNAVAILABLE, "Demo workspace has no repository"),
+            ),
+            checkpointReference = null,
+            promptId = null,
+        ).also { preparedHandoff = it.id }
+    }
+
+    override suspend fun startHandoff(draft: AgentHandoffDraft): AgentHandoffReceipt {
+        if (draft.id != preparedHandoff || draft.target.id != "codex" ||
+            draft.checkpointReference.isNullOrBlank() || draft.capsule.isEmpty() ||
+            agentHandoffByteCount(draft.capsule) > draft.maxBytes
+        ) {
+            throw AgentFeatureUnavailable("This demo continuation is no longer available.")
+        }
+        preparedHandoff = null
+        return AgentHandoffReceipt("demo-session-${draft.id.removePrefix("demo-handoff-")}", draft.target.name)
+    }
+
+    override suspend fun discardHandoff(draft: AgentHandoffDraft) {
+        if (draft.id == preparedHandoff) preparedHandoff = null
     }
 
     private fun stream(text: String) {

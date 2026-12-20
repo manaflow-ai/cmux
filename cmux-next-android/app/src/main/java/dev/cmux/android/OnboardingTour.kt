@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -33,20 +34,20 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-private enum class TourPage(
+internal enum class TourPage(
     val scene: String, val title: String, val caption: String, val description: String,
     val dark: Int, val light: Int,
 ) {
-    TERMINAL("terminal", "Your terminals", "Type, scroll back, stop a process.",
+    TERMINAL("terminal", "Your terminals", "Ghostty terminals on your phone, with smooth scrolling.",
         "Codex in a terminal on your Mac, with the key row.",
         R.drawable.onboarding_terminal_dark, R.drawable.onboarding_terminal_light),
-    AGENT("agent", "Your agent sessions", "Answer your agents' questions, review the diff.",
+    AGENT("agent", "Your agent sessions", "Agent chats, diff views and session artifacts in one place.",
         "An agent asks which transport to use, under its diff.",
         R.drawable.onboarding_agent_dark, R.drawable.onboarding_agent_light),
-    CHIEF("chief", "Chief", "Say what you want. Chief runs the agents.",
+    CHIEF("chief", "Chief", "Orchestrate your cmux experience with Chief.",
         "A conversation with Chief, which starts agents on your Mac.",
         R.drawable.onboarding_chief_dark, R.drawable.onboarding_chief_light),
-    BROWSER("browser", "Your browser", "Your Mac's tabs, streamed live.",
+    BROWSER("browser", "Your browser", "Stream your browser sessions.",
         "A browser tab on your Mac, open on the phone.",
         R.drawable.onboarding_browser_dark, R.drawable.onboarding_browser_light),
 }
@@ -74,12 +75,26 @@ internal fun OnboardingTour(start: String, plan: List<FirstRunStep>, next: () ->
             val shotLimit = (maxWidth * 1.06f).coerceIn(340.dp, 640.dp)
             Column(Modifier.verticalScroll(rememberScrollState()).heightIn(min = screen).padding(top = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
+                AnimatedContent(targetState = pages[pager.currentPage], label = "Tour caption",
+                    modifier = Modifier.widthIn(max = 360.dp).onboardingRise(0)) { page ->
+                    Text(
+                        page.caption,
+                        Modifier.heightIn(min = 52.dp).padding(horizontal = 20.dp).semantics {
+                            heading()
+                            contentDescription = "${page.title}. ${page.caption}"
+                            liveRegion = LiveRegionMode.Polite
+                        }.testTag("setup.intro.caption.${page.scene}"),
+                        color = colors.onBackground, fontSize = 20.sp, lineHeight = 25.sp,
+                        textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
                 HorizontalPager(
                     state = pager,
                     contentPadding = PaddingValues(horizontal = margin),
                     pageSpacing = 12.dp,
                     modifier = Modifier.height((screen - 140.dp).coerceIn(276.dp, 640.dp))
-                        .fillMaxWidth().onboardingRise(0),
+                        .fillMaxWidth().testTag("setup.intro.tour").onboardingRise(1),
                 ) { position ->
                     val page = pages[position]
                     val shape = RoundedCornerShape(26.dp)
@@ -94,20 +109,6 @@ internal fun OnboardingTour(start: String, plan: List<FirstRunStep>, next: () ->
                             }.shadow(12.dp, shape).clip(shape).border(.5.dp, colors.outlineVariant, shape),
                         )
                     }
-                }
-                Spacer(Modifier.height(20.dp))
-                AnimatedContent(targetState = pages[pager.currentPage], label = "Tour caption",
-                    modifier = Modifier.widthIn(max = 400.dp).onboardingRise(1)) { page ->
-                    Text(
-                        page.caption,
-                        Modifier.heightIn(min = 52.dp).padding(horizontal = 20.dp).semantics {
-                            heading()
-                            contentDescription = "${page.title}. ${page.caption}"
-                            liveRegion = LiveRegionMode.Polite
-                        },
-                        color = colors.onBackground, fontSize = 20.sp, lineHeight = 25.sp,
-                        textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold,
-                    )
                 }
                 Spacer(Modifier.weight(1f))
                 Row(Modifier.onboardingRise(2), horizontalArrangement = Arrangement.Center) {
