@@ -31,6 +31,10 @@ actor AgentPaneMetalFeed {
     private var model = AgentPaneMetalRecords()
     /// `_acpmux/chunk` refs (acpmux chunk_deltas.rs): the whole chunk record each one repeats, and its seq and time.
     private var templates: [Int: [String: Any]] = [:]
+    /// Another chat was switched to and none of its rows drew yet: the view keeps the last chat's until they do, or
+    /// until a page of its records says it has none (a new chat).
+    private var switching = false
+    private var answered = false
 
     init(apply: @escaping @Sendable (Change, Int) -> Void) {
         self.apply = apply
@@ -68,11 +72,12 @@ actor AgentPaneMetalFeed {
         // another: resetting on it blanked the seeded view on a cold launch (verify 215a408f cold-launch).
         let session = session ?? self.session
         // Another chat: its records replace this one's in one reset once read, never an empty view first.
-        var rebuild = false
         if session != self.session {
             reset(session)
-            rebuild = true
+            switching = true
+            answered = false
         }
+        var rebuild = switching
         // The chat's harness as the page names it (`summary.harness`), for a failure card's words.
         if let harness { model.harness = harness }
         var ops: [AgentPaneMetalRecords.Op] = []
@@ -97,6 +102,10 @@ actor AgentPaneMetalFeed {
             for (_, record) in records.sorted(by: { $0.key < $1.key }) {
                 for case .image(let id, let data) in model.take(record) { images.append((id, data)) }
             }
+            // The verifier's cold launch (215a408f): the window opened on another chat, the pane then switched to
+            // the reader's; an empty reset in between drew the Metal half blank for 0.7 s.
+            guard !(switching && model.items.isEmpty && !answered) else { return }
+            switching = false
             apply(.reset(model.items, images: images), newest)
         } else if !ops.isEmpty {
             apply(.ops(ops), newest)
@@ -144,7 +153,8 @@ actor AgentPaneMetalFeed {
 
     /// The session records one page frame carries.
     private func frameRecords(_ frame: String) -> [[String: Any]] {
-        guard frame.contains("\"seq\""),
+        // A page of no records (a new chat's history) carries no seq.
+        guard frame.contains("\"seq\"") || frame.contains("\"events\""),
               let object = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any] else { return [] }
         let params = object["params"] as? [String: Any] ?? [:]
         switch object["method"] as? String {
@@ -176,6 +186,7 @@ actor AgentPaneMetalFeed {
             // A reply to the page's `_acpmux/events` or `_acpmux/attach`: a page of the chat's records.
             let result = object["result"] as? [String: Any]
             if let agent = result?["agent"] as? String { model.harness = agent }
+            if result?["events"] != nil { answered = true }
             return (result?["events"] as? [[String: Any]] ?? []).flatMap(Self.unpacked)
         default:
             return []
