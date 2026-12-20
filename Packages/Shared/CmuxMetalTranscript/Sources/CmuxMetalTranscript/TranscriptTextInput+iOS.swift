@@ -215,6 +215,16 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         for case let display as UITextSelectionDisplayInteraction in interactions { display.setNeedsSelectionUpdate() }
     }
 
+    /// A hold or a double tap on a control is the control's: it selects no text (a disclosure, a card's button).
+    /// With a selection up, the system's gestures (its handles) stay free.
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer !== tracker, surface.selection == nil,
+           surface.viewport.control(at: gestureRecognizer.location(in: host)) != nil {
+            return false
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
     // MARK: Responder, menu, copy
 
     override var canBecomeFirstResponder: Bool { true }

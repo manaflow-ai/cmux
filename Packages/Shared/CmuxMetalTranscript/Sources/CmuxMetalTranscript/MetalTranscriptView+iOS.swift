@@ -32,6 +32,10 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
     public let surface: TranscriptSurface
     public let scrollView = UIScrollView()
     public var onOpenLink: ((URL) -> Void)?
+    /// A control in the transcript was tapped (item id, action): the host runs what its UIKit row runs.
+    public var onControl: ((_ itemID: String, _ action: String) -> Void)?
+    /// The control `onControl` runs for, in this view's coordinates (a menu or popover anchors on it).
+    public internal(set) var controlFrame: CGRect?
     private let metalView = MetalLayerView()
     private var link: CADisplayLink?
     private var idleTicks = 0
@@ -42,6 +46,7 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
     /// The text as UIKit's text system sees it (selection, handles, loupe, edit menu): the scroll view's content.
     private(set) lazy var textView = TranscriptTextView(host: self)
     private var accessibilityCache: [UIAccessibilityElement]?
+    private(set) lazy var controlPress = TranscriptControlPress(host: self)
 
     public init?(metrics: TranscriptMetrics = .phone, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
         guard let surface = TranscriptSurface(metrics: metrics, scale: UIScreen.main.scale, presenter: presenter) else {
@@ -64,6 +69,8 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.delegate = self
         scrollView.addGestureRecognizer(tap)
+        controlPress.addTarget(self, action: #selector(controlTapped(_:)))
+        scrollView.addGestureRecognizer(controlPress)
         surface.onFrame = { [weak self] in self?.frameDrawn() }
         // Background layout lands after the link may have paused (idle): the viewport moved (following the bottom,
         // keeping the anchor), so the link runs again to draw it. Without this the first screen of a chat kept the
@@ -229,6 +236,8 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
         startLink()
     }
 
+    public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { controlPress.cancelPress() }
+
     public func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { true }
 
     // MARK: Gestures, selection, copy
@@ -236,6 +245,8 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
     /// A tap ends a live selection (as in Safari and Notes); with none, a tap on a link opens it. The text
     /// interaction's own tap may have ended the selection a moment before this runs: that tap is not a link's.
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        // A control's tap is the control's (`TranscriptControlPress`): no link under it, and a selection stays.
+        if surface.viewport.control(at: gesture.location(in: self)) != nil { return }
         // The lift of the hold that made the selection.
         if textView.selectedThisTouch { return }
         if textView.hasSelection {
@@ -261,12 +272,17 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
     override public var accessibilityElements: [Any]? {
         get {
             if let accessibilityCache { return accessibilityCache }
-            let elements = surface.accessibilityItems(width: bounds.width).map { item -> UIAccessibilityElement in
+            let text = surface.accessibilityItems(width: bounds.width).map { item -> UIAccessibilityElement in
                 let element = UIAccessibilityElement(accessibilityContainer: self)
                 element.accessibilityLabel = item.label
                 element.accessibilityTraits = item.links.isEmpty ? .staticText : [.staticText, .link]
                 element.accessibilityFrameInContainerSpace = item.frame
                 return element
+            }
+            // In reading order: a control between the text above and below it.
+            let elements = (text + controlElements()).sorted {
+                let a = $0.accessibilityFrameInContainerSpace, b = $1.accessibilityFrameInContainerSpace
+                return a.minY != b.minY ? a.minY < b.minY : a.minX < b.minX
             }
             accessibilityCache = elements
             return elements
