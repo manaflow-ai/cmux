@@ -546,6 +546,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             pickFromNewTabMenu(option)
         }
         #if DEBUG
+        // Frame timing of each burst of page swipes (DEBUG builds: the interrupted-paging evidence).
+        .onChange(of: chrome.contentPagingActive) { _, moving in pagingFramesChanged(moving) }
         // A recording's scripted page swipe (`TabsKitDemo.pageSwipe`).
         .onReceive(NotificationCenter.default.publisher(for: TabsKitDemo.pageSwipe)) { note in
             guard let dx = note.userInfo?[TabsKitDemo.translationKey] as? CGFloat else { return }
@@ -2302,12 +2304,16 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// over `duration` seconds through the handlers a real swipe calls, a frame at a time and
     /// easing out as a hand does, then let go.
     private func demoPageSwipe(_ dx: CGFloat, duration: Double, fling: Bool = false) {
-        guard contentPagingCanBegin() else {
+        guard paging.demoFinger != nil || contentPagingCanBegin() else {
             pagingLog.debug("demo swipe refused: a landing runs")
             return
         }
         let frames = max(1, Int(duration * 60))
-        Task { @MainActor in
+        // One scripted finger at a time: the next waits for the last to lift (a finger cannot be
+        // down twice), however long a busy main thread made its frames.
+        let previous = paging.demoFinger
+        paging.demoFinger = Task { @MainActor in
+            await previous?.value
             for frame in 1...frames {
                 let t = Double(frame) / Double(frames)
                 // A flick moves at one speed; a placed drag eases out as a hand does.
@@ -2316,6 +2322,18 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 try? await Task.sleep(for: .milliseconds(16))
             }
             contentPageEnded(translation: dx, velocity: fling ? dx / CGFloat(max(0.016, duration)) : 0)
+        }
+    }
+
+    /// A burst of page swipes (the first move to the last landing, caught ones included): its frame
+    /// timing, logged when it lands (`log stream --predicate 'category == "tabs.paging"'`).
+    private func pagingFramesChanged(_ moving: Bool) {
+        if moving {
+            paging.frames.start()
+        } else {
+            let summary = paging.frames.stop()
+            pagingLog.notice("paging frames: \(summary, privacy: .public) caught \(paging.catches)")
+            paging.catches = 0
         }
     }
     #endif
@@ -2346,8 +2364,14 @@ final class ContentPagingBox {
     var catchBase: CGFloat?
     var catchTranslation: CGFloat = 0
     var heading: Int?
-    /// How many landings were caught (the strip probe's count for the UI tests).
+    /// How many landings were caught in the burst of swipes (its frame summary says so).
     var catches = 0
+    #if DEBUG
+    /// The scripted finger on the page (`TabsKitDemo.pageSwipe`), which the next one waits for.
+    var demoFinger: Task<Void, Never>?
+    /// Frame timing of a burst of page swipes.
+    let frames = QuickSlideFrameProbe()
+    #endif
 
     func endCatch() {
         catchBase = nil
