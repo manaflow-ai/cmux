@@ -12,6 +12,9 @@
 mod common;
 use common::*;
 
+#[path = "mid_turn_message/relay.rs"]
+mod relay;
+
 use std::time::Duration;
 
 use optchat_chief::voice;
