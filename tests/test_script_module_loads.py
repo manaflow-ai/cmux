@@ -205,8 +205,8 @@ def scan_file(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tu
     load("x"); any other import_module or __import__ call, or a helper call with a computed name, is unread."""
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source)
-    if not any(name in source for name in _CALL_NAMES) and \
-            not any(name in unicodedata.normalize("NFKC", source) for name in _CALL_NAMES):
+    if not any(name in source for name in _CALL_NAMES) and (
+            source.isascii() or not any(name in unicodedata.normalize("NFKC", source) for name in _CALL_NAMES)):
         # Every path load, load helper, import helper and by-name import below starts from a call of one of these
         # names (Python reads identifiers after NFKC). With none in the file, the walks below find its import
         # statements and nothing else (test_the_import_only_scan_matches_the_full_scan): about 7 in 10 files, read at
@@ -239,23 +239,74 @@ def _import_statements(tree: ast.AST) -> frozenset[str]:
 
 
 def _scan_tree(tree: ast.AST) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[int, str]]]:
-    """scan_file's full reading of a parsed file: every walk, for a file that names a loader or by-name import."""
-    assigns: dict[str, list[ast.AST]] = collections.defaultdict(list)
+    """scan_file's full reading of a parsed file: single BFS walk, for a file that names a loader or by-name import."""
+    imported: set[str] = set()
+    assign_nodes: list[tuple[list[ast.expr], ast.AST]] = []
+    calls: list[tuple[str, ast.Call]] = []
+    functions: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+    has_loader_call = False
+    has_by_name_call = False
+
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            targets = node.targets
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            targets = [node.target]
-        else:
-            continue
-        for target in targets:
-            if isinstance(target, ast.Name):
-                assigns[target.id].append(node.value)
+        node_type = type(node)
+        if node_type is ast.Import:
+            for alias in node.names:
+                imported.add(alias.name.split(".")[0])
+        elif node_type is ast.ImportFrom:
+            if node.module and not node.level:
+                imported.add(node.module.split(".")[0])
+        elif node_type is ast.Assign:
+            assign_nodes.append((node.targets, node.value))
+        elif node_type is ast.AnnAssign and node.value is not None:
+            assign_nodes.append(([node.target], node.value))
+        elif node_type is ast.Call:
+            func = node.func
+            func_type = type(func)
+            called = func.attr if func_type is ast.Attribute else (func.id if func_type is ast.Name else None)
+            if called is not None:
+                calls.append((called, node))
+                if called in LOADERS:
+                    has_loader_call = True
+                if called in BY_NAME:
+                    has_by_name_call = True
+        elif node_type in (ast.FunctionDef, ast.AsyncFunctionDef) and node.args.args:
+            functions.append(node)
+
+    if not has_loader_call and not has_by_name_call:
+        return imported, [], []
 
     def names(node: ast.AST) -> set[str]:
-        return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+        return {n.id for n in ast.walk(node) if type(n) is ast.Name}
 
+    helpers: set[str] = set()
+    import_helpers: set[str] = set()
+    forwarded: set[int] = set()
+    for function in functions:
+        first = function.args.args[0].arg
+        for n in ast.walk(function):
+            if type(n) is not ast.Call:
+                continue
+            func = n.func
+            func_type = type(func)
+            called = func.attr if func_type is ast.Attribute else (func.id if func_type is ast.Name else None)
+            if has_loader_call and called in LOADERS and first in {name for arg in n.args for name in names(arg)}:
+                helpers.add(function.name)
+            if has_by_name_call and called in BY_NAME and n.args and type(n.args[0]) is ast.Name and n.args[0].id == first:
+                import_helpers.add(function.name)
+                forwarded.add(id(n))
+
+    assigns: dict[str, list[ast.AST]] | None = None
     repo_path_names: set[str] | None = None
+
+    def get_assigns() -> dict[str, list[ast.AST]]:
+        nonlocal assigns
+        if assigns is None:
+            assigns = collections.defaultdict(list)
+            for targets, value in assign_nodes:
+                for target in targets:
+                    if type(target) is ast.Name:
+                        assigns[target.id].append(value)
+        return assigns
 
     def in_repo(node: ast.AST) -> bool:
         nonlocal repo_path_names
@@ -263,7 +314,7 @@ def _scan_tree(tree: ast.AST) -> tuple[set[str], list[tuple[int, str, str]], lis
             # Follow assignments backwards from __file__ so each reachable name is visited once,
             # including when multiple assignments or cycles lead to the same path.
             dependents: dict[str, set[str]] = collections.defaultdict(set)
-            for target, values in assigns.items():
+            for target, values in get_assigns().items():
                 for value in values:
                     for name in names(value):
                         dependents[name].add(target)
@@ -277,85 +328,49 @@ def _scan_tree(tree: ast.AST) -> tuple[set[str], list[tuple[int, str, str]], lis
 
     def file_name(node: ast.AST, seen: frozenset[str] = frozenset()) -> str | None:
         for n in ast.walk(node):
-            if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.endswith(".py"):
+            if type(n) is ast.Constant and isinstance(n.value, str) and n.value.endswith(".py"):
                 return n.value
+        table = get_assigns()
         for name in names(node) - seen:
-            for value in assigns.get(name, []):
+            for value in table.get(name, ()):
                 found = file_name(value, seen | {name})
                 if found:
                     return found
         return None
 
-    def loads_its_first_argument(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-        if not function.args.args:
-            return False
-        first = function.args.args[0].arg
-        return any(isinstance(n, ast.Call)
-                   and (n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", None)) in LOADERS
-                   and first in {name for arg in n.args for name in names(arg)}
-                   for n in ast.walk(function))
-
-    # A file's own loader helper (`def load(name): spec_from_file_location(name, ...)`), called as load("stem").
-    helpers = {node.name for node in ast.walk(tree)
-               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and loads_its_first_argument(node)}
-
-    def called_name(call: ast.Call) -> str | None:
-        return call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", None)
-
-    # A file's own import helper (`def load(name): ... importlib.import_module(name)`), called as load("stem"): an
-    # import by name, like the import_module call inside it, which reads the helper's first argument.
-    import_helpers: set[str] = set()
-    forwarded: set[int] = set()
-    for function in ast.walk(tree):
-        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) and function.args.args:
-            first = function.args.args[0].arg
-            for n in ast.walk(function):
-                if isinstance(n, ast.Call) and called_name(n) in BY_NAME and n.args \
-                        and isinstance(n.args[0], ast.Name) and n.args[0].id == first:
-                    import_helpers.add(function.name)
-                    forwarded.add(id(n))
-
     def literal(call: ast.Call) -> str | None:
         arg = call.args[0] if call.args else None
-        if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value:
+        if type(arg) is ast.Constant and isinstance(arg.value, str) and arg.value:
             return arg.value.split(".")[0]
         return None
-    unread: list[tuple[int, str]] = []
 
-    imported: set[str] = set()
+    unread: list[tuple[int, str]] = []
     loads: list[tuple[int, str, str]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imported.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            imported.add(node.module.split(".")[0])
-        elif isinstance(node, ast.Call):
-            func = node.func
-            called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
-            if called in BY_NAME or called in import_helpers:
-                name = literal(node)
-                if name:
-                    imported.add(name)
-                elif id(node) not in forwarded:
-                    unread.append((node.lineno, f"{called}()"))
-                if called in BY_NAME:
-                    continue
-            if called in helpers and node.args and isinstance(node.args[0], ast.Constant) \
-                    and isinstance(node.args[0].value, str) and IDENTIFIER.fullmatch(node.args[0].value):
-                loads.append((node.lineno, f"{called}()", node.args[0].value))
+    for called, node in calls:
+        if called in BY_NAME or called in import_helpers:
+            name = literal(node)
+            if name:
+                imported.add(name)
+            elif id(node) not in forwarded:
+                unread.append((node.lineno, f"{called}()"))
+            if called in BY_NAME:
                 continue
-            if called not in LOADERS:
-                continue
-            if called == "run_module":
-                if node.args and isinstance(node.args[0], ast.Constant):
-                    loads.append((node.lineno, called, str(node.args[0].value).split(".")[0]))
-                continue
-            target = node.args[0] if called == "run_path" else (node.args[1] if len(node.args) > 1 else None)
-            if target is None:
-                continue
-            name = file_name(target)
-            if name and in_repo(target) and IDENTIFIER.fullmatch(Path(name).stem):
-                loads.append((node.lineno, called, Path(name).stem))
+        if called in helpers and node.args and type(node.args[0]) is ast.Constant \
+                and isinstance(node.args[0].value, str) and IDENTIFIER.fullmatch(node.args[0].value):
+            loads.append((node.lineno, f"{called}()", node.args[0].value))
+            continue
+        if called not in LOADERS:
+            continue
+        if called == "run_module":
+            if node.args and type(node.args[0]) is ast.Constant:
+                loads.append((node.lineno, called, str(node.args[0].value).split(".")[0]))
+            continue
+        target = node.args[0] if called == "run_path" else (node.args[1] if len(node.args) > 1 else None)
+        if target is None:
+            continue
+        name = file_name(target)
+        if name and in_repo(target) and IDENTIFIER.fullmatch(Path(name).stem):
+            loads.append((node.lineno, called, Path(name).stem))
     return imported, loads, unread
 
 
@@ -510,6 +525,20 @@ VICTIM = "tests/test_cmux_next_route.py::LinuxLaneTests::test_a_linux_guard_test
 EXIT_CALLS = {"sys.exit", "exit", "quit", "os._exit", "SystemExit"}
 
 
+_EXIT_HINT_TOKENS = ("exit", "quit", "SystemExit")
+_EXIT_BARE_NAMES = frozenset({"exit", "quit", "SystemExit"})
+_EXIT_ATTR_PAIRS = frozenset({("sys", "exit"), ("os", "_exit")})
+
+
+def _is_exit_call(func: ast.AST) -> bool:
+    ft = type(func)
+    if ft is ast.Name:
+        return func.id in _EXIT_BARE_NAMES
+    if ft is ast.Attribute and type(func.value) is ast.Name:
+        return (func.value.id, func.attr) in _EXIT_ATTR_PAIRS
+    return False
+
+
 def exits_at_import(root: Path = ROOT) -> list[str]:
     """Test files with a top-level statement (outside a def, a class and `if __name__ == "__main__"`) that can end
     the process: imported by the driver below, one exits the whole run. Its checks may pass on cmux's tree and fail on
@@ -519,11 +548,12 @@ def exits_at_import(root: Path = ROOT) -> list[str]:
         stack = [node]
         while stack:
             x = stack.pop()
-            if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            xt = type(x)
+            if xt in (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef):
                 continue
-            if isinstance(x, ast.Call) and ast.unparse(x.func) in EXIT_CALLS:
+            if xt is ast.Call and _is_exit_call(x.func):
                 return True
-            if isinstance(x, ast.Raise) and x.exc is not None and "SystemExit" in ast.unparse(x.exc):
+            if xt is ast.Raise and x.exc is not None and "SystemExit" in ast.unparse(x.exc):
                 return True
             stack.extend(ast.iter_child_nodes(x))
         return False
@@ -531,13 +561,19 @@ def exits_at_import(root: Path = ROOT) -> list[str]:
     found = []
     for path in sorted(set(test_files(root)) | set(root.glob("scripts/**/tests/*.py"))):
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
+            source = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        if not any(tok in source for tok in _EXIT_HINT_TOKENS) and source.isascii():
+            continue
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
             continue
         for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom)):
+            if type(node) in (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom):
                 continue
-            if isinstance(node, ast.If) and "__name__" in ast.unparse(node.test):
+            if type(node) is ast.If and "__name__" in ast.unparse(node.test):
                 continue
             if ends(node):
                 found.append(f"{path.relative_to(root).as_posix()}:{node.lineno}")

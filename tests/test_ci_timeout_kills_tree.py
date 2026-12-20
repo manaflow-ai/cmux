@@ -40,7 +40,10 @@ def scan(directory: Path = SCRIPTS) -> set[str]:
     for path in sorted(directory.glob("*.py")):
         if path.name.startswith("test_"):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        text = path.read_text(encoding="utf-8")
+        if "subprocess" not in text and text.isascii():
+            continue
+        tree = ast.parse(text, filename=str(path))
 
         def visit(node: ast.AST, where: str) -> None:
             for child in ast.iter_child_nodes(node):
@@ -125,7 +128,10 @@ def scan_group_kills(root: Path = ROOT, directories: tuple[str, ...] = GROUP_DIR
         for path in sorted((root / directory).glob("*.py")):
             if path.name.startswith("test_"):
                 continue
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            text = path.read_text(encoding="utf-8")
+            if "killpg" not in text and text.isascii():
+                continue
+            tree = ast.parse(text, filename=str(path))
             parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
 
             def above(node: ast.AST):

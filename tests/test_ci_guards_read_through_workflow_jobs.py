@@ -217,29 +217,35 @@ def _raw_reads_tree(tree: ast.AST, *, has_jobs_word: bool = True) -> list[tuple[
 def _scope_reads(nodes: list[ast.AST], names: set[str], *, check_jobs_lookup: bool = True) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     for node in nodes:
-        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) and _key(node.slice):
-            if _is_job(node.value, names, check_jobs_lookup=check_jobs_lookup):
+        node_type = type(node)
+        if node_type is ast.Subscript:
+            if type(node.ctx) is ast.Load and _key(node.slice) and _is_job(node.value, names, check_jobs_lookup=check_jobs_lookup):
                 found.append((node.lineno, _text(node)))
-        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get"
-              and node.args and _key(node.args[0]) and _is_job(node.func.value, names, check_jobs_lookup=check_jobs_lookup)):
-            found.append((node.lineno, _text(node)))
-        elif (isinstance(node, ast.Compare) and _key(node.left)
-              and isinstance(node.ops[0], (ast.In, ast.NotIn))
-              and _is_job(node.comparators[0], names, check_jobs_lookup=check_jobs_lookup)):
-            found.append((node.lineno, _text(node)))
-        elif isinstance(node, ast.Dict) and any(
-                key is None and _is_job(value, names, check_jobs_lookup=check_jobs_lookup)
-                for key, value in zip(node.keys, node.values)):
-            found.append((node.lineno, _text(node)))
-        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "dict"
-              and len(node.args) == 1 and _is_job(node.args[0], names, check_jobs_lookup=check_jobs_lookup)):
-            found.append((node.lineno, _text(node)))
-        elif isinstance(node, ast.DictComp) and any(
-                isinstance(gen.iter, ast.Call) and isinstance(gen.iter.func, ast.Attribute)
-                and gen.iter.func.attr == "items"
-                and _is_one_job(gen.iter.func.value, names, check_jobs_lookup=check_jobs_lookup)
-                for gen in node.generators):
-            found.append((node.lineno, _text(node)))
+        elif node_type is ast.Call:
+            func = node.func
+            func_type = type(func)
+            if (func_type is ast.Attribute and func.attr == "get"
+                    and node.args and _key(node.args[0])
+                    and _is_job(func.value, names, check_jobs_lookup=check_jobs_lookup)):
+                found.append((node.lineno, _text(node)))
+            elif (func_type is ast.Name and func.id == "dict"
+                  and len(node.args) == 1
+                  and _is_job(node.args[0], names, check_jobs_lookup=check_jobs_lookup)):
+                found.append((node.lineno, _text(node)))
+        elif node_type is ast.Compare:
+            if (_key(node.left) and type(node.ops[0]) in (ast.In, ast.NotIn)
+                    and _is_job(node.comparators[0], names, check_jobs_lookup=check_jobs_lookup)):
+                found.append((node.lineno, _text(node)))
+        elif node_type is ast.Dict:
+            if any(key is None and _is_job(value, names, check_jobs_lookup=check_jobs_lookup)
+                   for key, value in zip(node.keys, node.values)):
+                found.append((node.lineno, _text(node)))
+        elif node_type is ast.DictComp:
+            if any(type(gen.iter) is ast.Call and type(gen.iter.func) is ast.Attribute
+                   and gen.iter.func.attr == "items"
+                   and _is_one_job(gen.iter.func.value, names, check_jobs_lookup=check_jobs_lookup)
+                   for gen in node.generators):
+                found.append((node.lineno, _text(node)))
     return found
 
 
@@ -281,15 +287,21 @@ def raw_runs_on_reads(source: str) -> list[tuple[int, str]]:
 def _raw_runs_on_reads_tree(tree: ast.AST) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) \
-                and isinstance(node.slice, ast.Constant) and node.slice.value == RUNS_ON:
-            found.append((node.lineno, _text(node)))
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _KEY_METHODS \
-                and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == RUNS_ON:
-            found.append((node.lineno, _text(node)))
-        elif isinstance(node, ast.Compare) and isinstance(node.left, ast.Constant) and node.left.value == RUNS_ON \
-                and isinstance(node.ops[0], (ast.In, ast.NotIn)):
-            found.append((node.lineno, _text(node)))
+        node_type = type(node)
+        if node_type is ast.Subscript:
+            if (type(node.ctx) is ast.Load and type(node.slice) is ast.Constant
+                    and node.slice.value == RUNS_ON):
+                found.append((node.lineno, _text(node)))
+        elif node_type is ast.Call:
+            func = node.func
+            if (type(func) is ast.Attribute and func.attr in _KEY_METHODS
+                    and node.args and type(node.args[0]) is ast.Constant
+                    and node.args[0].value == RUNS_ON):
+                found.append((node.lineno, _text(node)))
+        elif node_type is ast.Compare:
+            if (type(node.left) is ast.Constant and node.left.value == RUNS_ON
+                    and type(node.ops[0]) in (ast.In, ast.NotIn)):
+                found.append((node.lineno, _text(node)))
     return sorted(set(found))
 
 
@@ -334,11 +346,18 @@ _RUNS_ON_ESCAPES = (
 _NFKC_LATIN_PREFIXES = (b"\xef\xbc", b"\xef\xbd", b"\xf0\x9d")
 
 
+_RUNS_ON_DASH_WINDOW = (
+    b"ns-o", b"'s-o", b'"s-o', b"s-'", b's-"',
+    b"'-o", b"'-'", b"'-\"", b'"-o', b'"-\'', b'"-"',
+)
+_RUNS_ON_U_WINDOW = (b"run", b"ru'", b'ru"', b"'un", b'"un', b"'u'", b'"u"')
+
+
 def _may_read_runs_on(raw: bytes) -> bool:
     """Sound byte prefilter for _raw_runs_on_reads_tree (string constant equal to 'runs-on')."""
     if b"runs-on" in raw:
         return True
-    if b"-" in raw and (b"-on" in raw or b"runs-" in raw or b"'r'" in raw or b"\"r\"" in raw):
+    if b"-" in raw and any(w in raw for w in _RUNS_ON_DASH_WINDOW) and any(w in raw for w in _RUNS_ON_U_WINDOW):
         return True
     if b"\\" in raw and any(esc in raw for esc in _RUNS_ON_ESCAPES):
         return True

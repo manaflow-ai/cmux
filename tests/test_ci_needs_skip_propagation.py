@@ -64,12 +64,18 @@ def violations(jobs: dict) -> list[str]:
     return found
 
 
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
 class NeedsSkipPropagation(unittest.TestCase):
     def test_every_workflow(self) -> None:
         self.assertTrue(WORKFLOWS)
         problems = []
         for path in WORKFLOWS:
-            workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader) or {}
+            raw = path.read_text(encoding="utf-8")
+            if "\\" not in raw and ("needs" not in raw or not STATUS.search(raw)):
+                continue
+            workflow = yaml.load(raw, Loader=_BASE_LOADER) or {}
             problems += [f"{path.name}: {v}" for v in violations(workflow.get("jobs") or {})]
         self.assertEqual(problems, [], "\n".join(problems))
 

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import re
@@ -11,6 +12,19 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@functools.lru_cache(maxsize=8)
+def _load_base_cached(path_str: str, mtime_ns: int, size: int) -> dict:
+    return yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_BASE_LOADER)
+
+
+def _load_base(path: Path) -> dict:
+    st = path.stat()
+    return _load_base_cached(str(path), st.st_mtime_ns, st.st_size)
 sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -172,7 +186,7 @@ def linux_routes() -> list[tuple[str, str]]:
     """(job, route) for every Linux route: each matrix cell of a runs-on (`${{ matrix.runner }}` read as its
     values) is a route of its own. A runs-on with a matrix value nothing resolves fails, never drops out."""
     routes = []
-    for name, job in yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"].items():
+    for name, job in _load_base(WORKFLOW)["jobs"].items():
         cells = workflow_jobs.runs_on_cells(job)
         if cells is None:
             raise AssertionError(f"{WORKFLOW.name}#{name}: runs-on has a matrix value nothing resolves")
@@ -198,7 +212,7 @@ def context(owner: str, linux_runner: str, overflow: str, trusted: str, darwin_c
 
 class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
     def test_tree_jobs_use_the_linux_label(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=_SAFE_LOADER)["jobs"]
         for job in sorted(LINUX_LABEL_JOBS):
             with self.subTest(job=job):
                 arm = (NIGHTLY_ARM if job in NIGHTLY_CONTROL_JOBS
@@ -211,7 +225,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
 
     def test_package_jobs_keep_their_fork_routes(self) -> None:
         package = WORKFLOW.with_name("cmux-tui-build-package.yml")
-        jobs = yaml.safe_load(package.read_text())["jobs"]
+        jobs = yaml.load(package.read_text(encoding="utf-8"), Loader=_SAFE_LOADER)["jobs"]
         targets = next(step for step in jobs["plan-build"]["steps"] if step.get("id") == "targets")
         # plan-build and package take the nightly's label on attempt 1 when a nightly-path caller says so (RFD 0021).
         pin = "inputs.nightly_runner && 'cmux-need-xl' || "
@@ -310,7 +324,7 @@ class CmuxTuiArtifactsLinuxRunnerSetTest(unittest.TestCase):
         self.assertEqual({name for _, name, _ in routes}, pinned - set(HOSTED_GATE_JOBS))
         own = len(routes)
         request = "cmux-tui-tree-request.yml"
-        jobs = yaml.load((WORKFLOW.parent / request).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        jobs = _load_base(WORKFLOW.parent / request)["jobs"]
         routes.extend((request, name, job["runs-on"]) for name, job in jobs.items()
                       if "vars.LINUX_RUNNER" in str(job.get("runs-on", ""))
                       or str(job.get("runs-on", "")).rstrip().endswith(ONE_LABEL_TAIL))

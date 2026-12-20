@@ -53,6 +53,7 @@ STEP_READ = re.compile(r"repos/(?:" + EXPR_IN_PATH + r"|[^\s\"'])*/actions/runs/
 SCRIPT_RUN_ID = re.compile(r"[\"']GITHUB_RUN_ID[\"']")
 SCRIPT_READ = re.compile(r"repos/\{[^}]*\}/actions/runs/\{[^}]*\}/(?:attempts/\{[^}]*\}/)?jobs")
 SCRIPT_TOKEN = re.compile(r"GH_TOKEN|GITHUB_TOKEN")
+_GH_RUN_HINT = re.compile(r"gh\s+run\s+(?:view|download|watch)")
 
 BASELINE: set[str] = {
     "auto-resume-nightly-notarization.yml: Download exact outer recovery artifact",
@@ -131,6 +132,8 @@ def script_reads_own_run(text: str, python: bool = True) -> bool:
     The text match alone flagged a script that names GITHUB_RUN_ID only to skip or link its own run while it reads
     other runs' jobs (nightly_next_supersede_queued.py, ios_internal_builder.py, ci_receipt.py). A script that does
     not parse is judged on the text match alone."""
+    if "GITHUB_RUN_ID" not in text or "actions/runs/" not in text:
+        return False
     if not (SCRIPT_RUN_ID.search(text) and SCRIPT_READ.search(text) and SCRIPT_TOKEN.search(text)):
         return False
     if not python:
@@ -330,7 +333,7 @@ def readers(root: Path = ROOT) -> set[str]:
     scripts = Scripts(root)
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         raw = path.read_text(encoding="utf-8")
-        if "actions/runs/" not in raw and "gh" not in raw and "\\" not in raw:
+        if "actions/runs/" not in raw and "\\" not in raw and not _GH_RUN_HINT.search(raw):
             continue
         workflow = yaml.load(raw, Loader=_YAML_LOADER) or {}
         if not isinstance(workflow, dict):
@@ -343,7 +346,10 @@ def readers(root: Path = ROOT) -> set[str]:
                     found.add(f"{path.name}: {step.get('name') or f'step {index + 1}'}")
     for path in sorted((root / "scripts").rglob("*")):
         if path.suffix in (".py", ".sh") and path.is_file():
-            if script_reads_own_run(path.read_text(encoding="utf-8", errors="replace"), path.suffix == ".py"):
+            raw_bytes = path.read_bytes()
+            if b"GITHUB_RUN_ID" not in raw_bytes or b"actions/runs/" not in raw_bytes:
+                continue
+            if script_reads_own_run(raw_bytes.decode("utf-8", errors="replace"), path.suffix == ".py"):
                 found.add(str(path.relative_to(root)))
     return found
 
