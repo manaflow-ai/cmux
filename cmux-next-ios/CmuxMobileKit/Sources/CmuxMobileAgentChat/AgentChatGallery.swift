@@ -213,6 +213,7 @@ final class GallerySession: AgentSessionSource {
     private var continuation: AsyncStream<AgentSessionEvent>.Continuation?
     private var player: Task<Void, Never>?
     private var sent = 0
+    private var accountChoices: [AgentAccountChoice]
 
     init(scenario: AgentChatGalleryScenario) {
         self.scenario = scenario
@@ -220,6 +221,10 @@ final class GallerySession: AgentSessionSource {
         loadsHistory = scenario.loadsHistory
         isStarting = scenario.isStarting
         isOffline = scenario.isOffline
+        accountChoices = scenario.events.compactMap { event in
+            if case .accountsAvailable(let accounts) = event { return accounts }
+            return nil
+        }.first ?? []
     }
 
     isolated deinit { player?.cancel() }
@@ -306,6 +311,15 @@ final class GallerySession: AgentSessionSource {
             ]))
         case .setModel(let id):
             continuation?.yield(.modelsAvailable(scenario.harness.models, current: id))
+        case .setAccount(let id):
+            // The gallery exercises the same composer state transition as a live route.set. It
+            // never talks to a provider, and keeps all account metadata synthetic.
+            accountChoices = accountChoices.map { account in
+                var changed = account
+                changed.active = account.id == id
+                return changed
+            }
+            continuation?.yield(.accountsAvailable(accountChoices))
         case .setMode(let id):
             continuation?.yield(.update(.currentMode(id)))
         case .removeQueued(let id), .sendQueuedNow(let id):

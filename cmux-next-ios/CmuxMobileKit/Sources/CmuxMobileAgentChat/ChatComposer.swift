@@ -444,7 +444,7 @@ struct ChatComposer: View {
     /// showed only after the first message).
     private var hasPicker: Bool {
         store.newChatPickerLoading || store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
-            || store.effortOption?.options.isEmpty == false
+            || store.effortOption?.options.isEmpty == false || !store.accounts.isEmpty
     }
 
     /// The pill on its own row: the field is open and the text is an accessibility size.
@@ -1097,6 +1097,8 @@ struct ChatPickerModel: Equatable {
     var modes: [ACPMode]
     var currentModeID: String?
     var effortOption: ACPConfigOption?
+    /// The provider accounts this chat may run on, the one in force marked `active`.
+    var accounts: [AgentAccountChoice]
     /// The chat's harness (the one its first message starts, before it started).
     var harness: String
     var harnessName: String
@@ -1119,6 +1121,7 @@ struct ChatPickerModel: Equatable {
         modes = store.modes
         currentModeID = store.currentModeID
         effortOption = store.effortOption
+        accounts = store.accounts
         harness = store.newChatHarness ?? store.summary.harness
         harnessName = store.newChatHarness.map { AgentSessionSummary.displayName(harness: $0) } ?? store.summary.harnessDisplayName
         self.agentSwitch = agentSwitch.map { Agents(agents: $0.agents, opensNewChat: $0.opensNewChat) }
@@ -1144,6 +1147,7 @@ struct ChatPickerMenu: View, Equatable {
     let model: ChatPickerModel
     /// The composer's one actions object (the same instance on every run).
     let actions: ChatPickerMenuActions
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.store === rhs.store && lhs.actions === rhs.actions && lhs.model == rhs.model
@@ -1160,6 +1164,7 @@ struct ChatPickerMenu: View, Equatable {
             // The model row is there whenever the agent offers models, even when the current one
             // is not among them (a default the account lacks, D4).
             if model.currentModelID != nil || !model.models.isEmpty { modelSubmenu }
+            if !model.accounts.isEmpty { accountSubmenu }
             if !model.modes.isEmpty { modeSubmenu }
             if let effort = model.effortOption, !effort.options.isEmpty { effortSubmenu(effort) }
             // Above the other agents: with the keyboard up the menu is short, and below a list of
@@ -1200,11 +1205,43 @@ struct ChatPickerMenu: View, Equatable {
         .menuOrder(.fixed)
         // Nothing to open until the Mac answered.
         .disabled(model.loading)
-        .accessibilityLabel(model.loading || model.currentModelName != nil || model.currentModelID != nil ? "Model" : "Mode")
+        .accessibilityLabel(model.loading || model.currentModelName != nil || model.currentModelID != nil ? "Model" : (model.accounts.isEmpty ? "Mode" : "Account"))
         .accessibilityValue(model.loading ? Text("Loading")
-            : Text([model.currentModelName ?? model.currentModelID, currentModeName, currentEffortName]
+            : Text([model.currentModelName ?? model.currentModelID, currentAccountName, currentModeName, currentEffortName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
+    }
+
+    /// The provider accounts this chat may run on (the Mac's per-chat account route): picking one
+    /// routes the chat's next turn to it; one turned off or signed out shows disabled with why.
+    private var accountSubmenu: some View {
+        Menu {
+            ForEach(model.accounts) { account in
+                Toggle(isOn: Binding(
+                    get: { account.active },
+                    set: { if $0 { store.setAccount(account.id) } }
+                )) {
+                    Text(verbatim: account.available ? account.name : account.displayName)
+                    if !account.enabled { Text("Turned off") }
+                    else if !account.signedIn { Text("Signed out") }
+                    else if let email = account.email, account.displayName != account.name {
+                        Text(verbatim: email)
+                    }
+                }
+                .disabled(!account.available)
+            }
+        } label: {
+            Text("Account")
+            // The submenu pins this header above its scrolling rows. At accessibility
+            // sizes a long address would leave space for less than one account.
+            if !typeSize.isAccessibilitySize, let currentAccountName { Text(verbatim: currentAccountName) }
+        }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("agentChat.composer.account")
+    }
+
+    private var currentAccountName: String? {
+        model.accounts.first(where: \.active)?.displayName
     }
 
     /// The pill as the Mac's model chip draws it: the harness's mark, the model in full weight, and
@@ -1219,7 +1256,7 @@ struct ChatPickerMenu: View, Equatable {
                 AgentBrandMark(agent: family, size: 15, style: .brand)
                     .accessibilityHidden(true)
             }
-            Text(model.currentModelName ?? model.currentModelID ?? currentModeName ?? "Model")
+            Text(model.currentModelName ?? model.currentModelID ?? currentModeName ?? currentAccountName ?? "Model")
             if hasModel, let mode = model.currentModeID, mode != model.modes.first?.id, currentModeName != nil {
                 Image(systemName: ACPMode.pillSymbol(mode))
                     .font(.footnote.weight(.semibold))
