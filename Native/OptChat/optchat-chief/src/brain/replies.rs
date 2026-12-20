@@ -148,9 +148,11 @@ impl Brain {
     /// owner reply can reach the running turn first. Preserve the
     /// reference without copying the parent into the prompt or log.
     fn waiting_parent(&self, conversation: &str, id: &str) -> bool {
-        !self.turn_ask && self.state.turn.is_some() && self.queue.iter().any(|q|{
-            q.conversation.as_deref().or(self.state.conversation.as_deref())==Some(conversation)
-                && matches!(&q.source,super::Source::Message{id:other,requires_approval:true,..} if other==id)
+        // While settling there is no active turn. A parent whose
+        // steer receipt is pending can still be refused and requeued.
+        self.unread_inputs().any(|q| {
+            q.conversation.as_deref().or(self.state.conversation.as_deref()) == Some(conversation)
+                && matches!(&q.source, super::Source::Message { id: other, requires_approval: true, .. } if other == id)
         })
     }
 

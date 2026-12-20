@@ -244,3 +244,32 @@ fn a_pi_edit_after_an_active_command_cannot_inherit_a_waiting_reports_policy() {
     assert!(!answer_ids[0].contains(&report));
     assert_eq!(answer_ids[1], [report]);
 }
+
+#[test]
+fn a_threaded_correction_while_settling_cannot_promote_a_queued_report() {
+    let mut h = Harness::new(default_script());
+    h.agents.hold(true);
+    h.connect();
+    relay_update(&mut h, "RELAY-SETTLING-116");
+    let correction = threaded_correction(&mut h);
+    h.step_to_prompts(1);
+    let first = prompt_text(&h, 0);
+    assert!(!first.contains("RELAY-SETTLING-116"), "{first}");
+    assert!(first.contains("replying to") && first.contains("correct my direction"));
+    assert!(
+        !h.log()
+            .iter()
+            .any(|(_, text)| text.contains("RELAY-SETTLING-116"))
+    );
+    assert_eq!(
+        h.brain.state().turn.as_ref().unwrap().answers,
+        [correction.id]
+    );
+    h.agents.hold(false);
+    h.settle_posts();
+    assert!(prompt_text(&h, 1).contains("RELAY-SETTLING-116"));
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 2);
+    assert_eq!(inner.specs[0].policy, "approve-all");
+    assert_eq!(inner.specs[1].policy, "ask");
+}
