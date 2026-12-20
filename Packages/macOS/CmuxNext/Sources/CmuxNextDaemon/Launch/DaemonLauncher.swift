@@ -194,7 +194,15 @@ public struct DaemonLauncher: Sendable {
         }
         if let ownerEnvironment {
             return DaemonLauncher(configuration: configuration, environment: {
-                chiefEnvironment(await ownerEnvironment()).merging(filesHost()) { _, host in host }
+                let owner = await ownerEnvironment()
+                var environment = chiefEnvironment(owner)
+                // The app replaces or removes this key in its owner provider.
+                // Never opt in from the raw process environment on the other path.
+                let tunables = "CMUX_NEXT_DEBUG_TUNABLES_FILE"
+                if let path = owner[tunables], path.hasPrefix("/") {
+                    environment[tunables] = path
+                }
+                return environment.merging(filesHost()) { _, host in host }
             })
         }
         let environment = chiefEnvironment(processEnvironment)

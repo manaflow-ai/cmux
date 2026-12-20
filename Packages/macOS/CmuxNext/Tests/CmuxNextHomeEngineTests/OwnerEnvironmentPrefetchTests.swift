@@ -37,6 +37,20 @@ import Testing
         #expect(await prefetch.isStarted)
     }
 
+    @Test func anInheritedDebugFileNeverSelectsAnotherBuildsChiefSettings() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("settings-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = ChiefHome(root: root, isolated: true, buildID: "com.cmuxterm.app.debug.test")
+        let key = "CMUX_NEXT_DEBUG_TUNABLES_FILE"
+        let process = [key: "/another-build/debug-tunables.json"]
+        let off = ChiefConversationOwner.ownerEnvironment(home: home, process: process, brains: nil)
+        #expect(off[key] == nil)
+        let file = root.appendingPathComponent("debug-tunables.json")
+        let on = ChiefConversationOwner.ownerEnvironment(home: home, process: process, brains: nil, debugTunablesFile: file)
+        #expect(on[key] == file.path)
+    }
+
     @Test func theSpawnEnvironmentKeepsTheBrainsValueAndRecordsTheSpace() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("prefetch-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
