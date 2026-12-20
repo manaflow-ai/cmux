@@ -151,12 +151,28 @@ final class TranscriptTextView: UIView, UITextInput, UITextInteractionDelegate, 
         let height = max(CGFloat(document.totalHeight), host.bounds.height)
         let frame = CGRect(x: 0, y: 0, width: host.bounds.width, height: height)
         if self.frame != frame { self.frame = frame }
-        guard let selection else { return }
+        guard let selection else {
+            selectionOnScreen = false
+            return
+        }
         let geometry = (document.top(of: selection.lower.block), document.top(of: selection.upper.block))
         if geometry != lastGeometry {
             lastGeometry = geometry
             notifyChange()
         }
+        menuFollowsSelection(selection)
+    }
+
+    private var selectionOnScreen = false
+
+    /// The edit menu goes when its selection leaves the screen (a streaming reply following the bottom, the reader
+    /// scrolling away), as UITextView's does, instead of staying pinned to the top or bottom edge.
+    private func menuFollowsSelection(_ selection: TranscriptSelection) {
+        let visible = convert(host.bounds, from: host)
+        let onScreen = rects(selection.lower, selection.upper).contains { $0.rect.intersects(visible) }
+        defer { selectionOnScreen = onScreen }
+        guard selectionOnScreen, !onScreen else { return }
+        for case let menu as UIEditMenuInteraction in interactions { menu.dismissMenu() }
     }
 
     /// `setItems` clears the surface's selection; the host keeps it across one by item id and the place in the item
