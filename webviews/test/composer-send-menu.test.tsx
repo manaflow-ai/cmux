@@ -14,6 +14,8 @@ import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { CmuxCommand, CmuxCommandResult } from "../src/agent-session/acpmux/cmuxCommands";
 import type { SendChoice } from "../src/agent-session/acpmux/composer/sendMenuModel";
+import type { PopupHost } from "../src/ui/popupHost";
+import type { NativePopupEvent, NativePopupModel } from "../src/ui/popupProtocol";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -525,35 +527,34 @@ test("SendMenu native popup model includes separator and checked Queue Follow-Up
   const { SendMenu } = await import("../src/agent-session/acpmux/composer/SendMenu");
   const { UiProvider } = await import("../src/ui/UiProvider");
   const { createRoot } = await import("react-dom/client");
-  const opened: { rows: { id: string; kind: string; label: string; checked?: boolean; shortcut?: string }[] }[] = [];
+  const opened: NativePopupModel[] = [];
   let toggled = 0;
-  let emit: ((event: { type: "pick"; popupId: string; revision: number; id: string }) => void) | undefined;
-  const popupHost = {
-    open(model: {
-      id: string;
-      revision: number;
-      rows: { id: string; kind: string; label: string; checked?: boolean; shortcut?: string }[];
-    }) {
-      opened.push(model);
-      return Promise.resolve({ opened: true, revision: model.revision });
+  let emit: ((event: NativePopupEvent) => void) | undefined;
+  const popupHost: PopupHost = {
+    native: {
+      show: async (model) => {
+        opened.push(model);
+        return { shown: true };
+      },
+      update() {},
+      hide() {},
+      listen(listener) {
+        emit = listener;
+        return () => {
+          emit = undefined;
+        };
+      },
     },
-    update() {
-      return Promise.resolve({ opened: true, revision: 1 });
-    },
-    close() {
-      return Promise.resolve();
-    },
-    subscribe(listener: (event: { type: "pick"; popupId: string; revision: number; id: string }) => void) {
-      emit = listener;
-      return () => {
-        emit = undefined;
-      };
-    },
+    show: async () => ({}),
+    update() {},
+    hide() {},
+    owner: () => null,
+    listen: () => () => {},
   };
   root ??= createRoot(host);
   await act(async () =>
     root!.render(
-      <UiProvider popupHost={popupHost}>
+      <UiProvider container={host} popupHost={popupHost}>
         <SendMenu
           choices={sendMenuChoices({ draft: true, sendSteers: false, sendQueues: true, side: true })}
           onChoose={() => {}}
@@ -567,10 +568,11 @@ test("SendMenu native popup model includes separator and checked Queue Follow-Up
     ),
   );
   await rightClick(host.querySelector<HTMLButtonElement>("button.acpmux-send")!);
+  await act(async () => await Promise.resolve());
   expect(opened).toHaveLength(1);
-  const nativeRows = opened[0]!.rows;
+  const model = opened[0]!;
   expect(
-    nativeRows.map((each) => ({
+    model.rows.map((each) => ({
       id: each.id,
       kind: each.kind,
       label: each.label,
@@ -591,7 +593,7 @@ test("SendMenu native popup model includes separator and checked Queue Follow-Up
     },
   ]);
   await act(async () => {
-    emit?.({ type: "pick", popupId: (opened[0] as { id: string }).id, revision: 1, id: "queueFollowUpsOnReturn" });
+    emit?.({ type: "pick", popupId: model.id, revision: model.revision, id: "queueFollowUpsOnReturn" });
   });
   expect(toggled).toBe(1);
 });
