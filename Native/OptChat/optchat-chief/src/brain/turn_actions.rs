@@ -1,9 +1,9 @@
 //! Explicit owner actions reopen reply obligations without posting another
 //! person message. The brain serializes them with incoming messages and turns.
 
-use cmux_chief::rules::{PAGE, message_text};
+use cmux_chief::rules;
 use cmux_conversation::Message;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{Brain, Phase, Source};
 
@@ -53,7 +53,7 @@ impl Brain {
             let last = newest.seq;
             // Cloud clamps history calls even when a local owner could
             // return the entire range in one page.
-            let window = PAGE.min(crate::cloud::port::HISTORY_LIMIT);
+            let window = rules::PAGE.min(crate::cloud::port::HISTORY_LIMIT);
             let first = last.saturating_sub(u64::from(window) - 1);
             let start = pending.partition_point(|a| a.seq < first);
             let limit = (last - pending[start].seq + 1) as u32;
@@ -74,7 +74,7 @@ impl Brain {
         Ok(true)
     }
 
-    pub(super) fn owner_continue(&mut self) -> Value {
+    pub(super) fn owner_continue(&mut self) -> serde_json::Value {
         if self.phase != Phase::Idle
             || has_waking_queue(&self.queue)
             || self.resume_at.is_some()
@@ -101,7 +101,7 @@ impl Brain {
             }
         }
         self.reopen_answers(&ids);
-        super::turns::add_answers(&mut self.state.carry_answers, ids);
+        self.state.carry(&ids, requires_approval);
         self.save();
         self.queue(
             "[continue] The person pressed Continue after stopping you; pick up where you left off and answer the stopped messages.".into(),
@@ -110,7 +110,7 @@ impl Brain {
         json!({"continued": true})
     }
 
-    pub(super) fn owner_retry(&mut self, id: &str) -> Value {
+    pub(super) fn owner_retry(&mut self, id: &str) -> serde_json::Value {
         if self.phase != Phase::Idle
             || has_waking_queue(&self.queue)
             || self.resume_at.is_some()
@@ -123,7 +123,7 @@ impl Brain {
             Ok(None) => return json!({"retried": false, "reason": "invalid_message"}),
             Err(()) => return json!({"retried": false, "reason": "unavailable"}),
         };
-        let text = message_text(&message);
+        let text = rules::message_text(&message);
         let Some(daemon) = self.daemon.as_mut() else {
             return json!({"retried": false, "reason": "unavailable"});
         };
@@ -135,7 +135,7 @@ impl Brain {
         self.reopen_answers(std::slice::from_ref(&message.id));
         self.state.awaiting.retain(|a| a.id != id);
         self.await_reply(&message, &text, false);
-        super::turns::add_answers(&mut self.state.carry_answers, vec![id.into()]);
+        self.state.carry(std::slice::from_ref(&message.id), false);
         self.state.stopped_reply = None;
         self.save();
         self.queue_with_images(
@@ -174,7 +174,7 @@ impl Brain {
         }
         let conversation = self.state.conversation.as_deref().ok_or(())?;
         let daemon = self.daemon.as_mut().ok_or(())?;
-        let (summary, mut page) = daemon.snapshot(conversation, PAGE).map_err(|_| ())?;
+        let (summary, mut page) = daemon.snapshot(conversation, rules::PAGE).map_err(|_| ())?;
         loop {
             if let Some(message) = page.iter().find(|m| m.id == id) {
                 return Ok((message.conversation == conversation
@@ -184,7 +184,9 @@ impl Brain {
             let Some(before) = page.iter().map(|m| m.seq).min().filter(|n| *n > 1) else {
                 return Ok(None);
             };
-            page = daemon.history(conversation, before, PAGE).map_err(|_| ())?;
+            page = daemon
+                .history(conversation, before, rules::PAGE)
+                .map_err(|_| ())?;
             if page.iter().any(|m| m.seq >= before) {
                 return Err(());
             }

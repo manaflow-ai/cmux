@@ -404,9 +404,12 @@ impl Brain {
             .partition(|q| q.conversation == side && !(owner && q.is_report() && !q.logged));
         self.queue.extend(rest);
         self.turn_from_automation = items.iter().any(super::automations::is_automation_note);
-        self.agent_fyi_only = self.state.carry_answers.is_empty()
-            && !items.is_empty()
-            && items.iter().all(Queued::agent_fyi);
+        let conversation = side.clone().or_else(|| self.state.conversation.clone());
+        // A saved result for a different conversation can run before
+        // the replacement turn. Leave its outstanding relay IDs intact.
+        let carried = self.state.carried_in(conversation.as_deref());
+        self.agent_fyi_only =
+            carried.is_empty() && !items.is_empty() && items.iter().all(Queued::agent_fyi);
         self.scheduled_only =
             self.turn_from_automation && items.iter().all(|item| item.source == Source::Scheduled);
         // The messages, their bookkeeping (floors, children) and the pending
@@ -414,21 +417,17 @@ impl Brain {
         // restart never logs a message twice and never loses one.
         let first_id = self.chat.status().messages;
         let session = format!("{}-{first_id}", self.settings.turn_prefix);
-        let conversation = side.clone().or_else(|| self.state.conversation.clone());
-        // A saved result for a different conversation can run before
-        // the replacement turn. Leave its outstanding relay IDs intact.
-        let carried = self.state.carried_in(conversation.as_deref());
-        let carried_floor = !carried.is_empty()
-            && (self.state.carry_requires_approval
-                || self.state.awaiting.iter().any(|a| {
-                    carried.contains(&a.id)
-                        && a.retry_requires_approval.unwrap_or(true)
-                }));
+        let carried_floor =
+            !carried.is_empty()
+                && (self.state.carried_needs_approval(&carried)
+                    || self.state.awaiting.iter().any(|a| {
+                        carried.contains(&a.id) && a.retry_requires_approval.unwrap_or(true)
+                    }));
         let mut opening: Vec<Item> = items.iter().map(item).collect();
         if let Some(first) = opening.first_mut() {
             first.requires_approval |= carried_floor;
             // A cut cannot later classify unrelated carried work as a receipt.
-            first.agent_fyi &= self.state.carry_answers.is_empty();
+            first.agent_fyi &= carried.is_empty();
         }
         // The engine of this turn, read now (engine.rs): a change applies
         // from this turn on and is logged as a note after its messages.
@@ -496,12 +495,7 @@ impl Brain {
         self.chat.set_turn_active(true);
         let held_news = self.end_budget_hold(side.as_deref(), &items);
         let Some(done) = self.log_items(&items, move |next, done| {
-            next.carry_answers.retain(|id| !answers.contains(id));
-            next.carry_conversations
-                .retain(|id, _| next.carry_answers.contains(id));
-            if next.carry_answers.is_empty() {
-                next.carry_requires_approval = false;
-            }
+            next.consume_carried(&answers);
             let first = done.ids.first().copied().unwrap_or(first_id);
             let stamp = done.stamps.first().map(String::as_str).unwrap_or("");
             next.turn = Some(PendingTurn {
@@ -2069,7 +2063,6 @@ impl Brain {
         // answers them, as a superseded one does.
         if superseded || unstarted {
             if !answers.is_empty() && self.last_turn_ask {
-                self.state.carry_requires_approval = true;
                 for a in &mut self.state.awaiting {
                     if answers.contains(&a.id) {
                         a.retry_requires_approval = Some(true);
@@ -2083,7 +2076,7 @@ impl Brain {
                         .insert(id.clone(), chat.clone());
                 }
             }
-            add_answers(&mut self.state.carry_answers, answers.clone());
+            self.state.carry(&answers, self.last_turn_ask);
         } else if !answers.is_empty() {
             self.state.last_answers = answers.clone();
             self.state.last_run = conversation
@@ -2110,15 +2103,17 @@ impl Brain {
                 answers
                     .iter()
                     .filter(|id| {
-                        receipt || self.state.relay_waiters.contains_key(id.as_str())
+                        receipt
+                            || self.state.relay_waiters.contains_key(id.as_str())
                             || self.state.open_answers.contains(id)
                     })
                     .cloned(),
             );
         }
-        let closes = (receipt && !quiet && !stalled) || completed
-            .iter()
-            .any(|id| !pending.contains(id) || !self.state.open_answers.contains(id));
+        let closes = (receipt && !quiet && !stalled)
+            || completed
+                .iter()
+                .any(|id| !pending.contains(id) || !self.state.open_answers.contains(id));
         if !superseded && !unstarted {
             self.state
                 .relay_waiters

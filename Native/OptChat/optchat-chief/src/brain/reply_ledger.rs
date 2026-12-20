@@ -366,7 +366,8 @@ impl Brain {
                     return true;
                 }
                 let answered = named.contains(&a.id)
-                    || (reply_to.is_none()
+                    || (answers.is_empty()
+                        && reply_to.is_none()
                         && !crate::pacing::explicit_target(key)
                         && seen.is_some_and(|ids| ids.contains(&a.id))
                         && a.final_notice.is_none()
@@ -429,9 +430,10 @@ impl Brain {
                             && reply_to.is_none()
                             && !crate::pacing::explicit_target(key)
                             && key.starts_with("send-")
-                            && entry.coverage.as_ref().is_some_and(|post| {
-                                post.seen.iter().any(|m| m == id)
-                            })))
+                            && entry
+                                .coverage
+                                .as_ref()
+                                .is_some_and(|post| post.seen.iter().any(|m| m == id))))
             })
         };
         self.state
@@ -471,7 +473,7 @@ impl Brain {
         self.state.awaiting.retain(|a| !ids.contains(&a.id));
         // Nor does a turn carry it on (a start that stalled carried it).
         let carried = self.state.carry_answers.len();
-        self.state.carry_answers.retain(|id| !ids.contains(id));
+        self.state.consume_carried(ids);
         let mut changed = carried != self.state.carry_answers.len();
         if clear_waiters {
             let waiting = self.state.relay_waiters.len();
@@ -783,7 +785,7 @@ impl Brain {
         }
         if !removed.is_empty() {
             self.state.awaiting.retain(|a| !removed.contains(&a.id));
-            self.state.carry_answers.retain(|id| !removed.contains(id));
+            self.state.consume_carried(&removed);
         }
         unverifiable
     }
@@ -791,7 +793,7 @@ impl Brain {
     /// Posts the failure note in the original thread.
     fn post_reply_failure(&mut self, a: &Awaiting, answers: Vec<String>) {
         // Its failure note answers it: no later turn carries it on.
-        self.state.carry_answers.retain(|id| !answers.contains(id));
+        self.state.consume_carried(&answers);
         let Some(conversation) = self.state.conversation.clone() else {
             return;
         };

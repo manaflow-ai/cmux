@@ -495,9 +495,11 @@ impl Brain {
                 self.state
                     .awaiting
                     .retain(|a| !stopped.answers.contains(&a.id));
+                let home = self.state.conversation.as_ref();
                 self.state
-                    .carry_answers
-                    .retain(|id| !stopped.answers.contains(id));
+                    .relay_waiters
+                    .retain(|id, chat| Some(&*chat) != home || !stopped.answers.contains(id));
+                self.state.consume_carried(&stopped.answers);
                 // A nudge may predate the reconnect. The independent
                 // due dates of any unrelated messages remain armed.
                 self.queue.retain(|q| !super::reply_ledger::is_nudge(q));

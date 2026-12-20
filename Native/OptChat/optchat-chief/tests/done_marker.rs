@@ -1312,6 +1312,8 @@ fn an_uncertain_child_report_steer_keeps_the_originating_relay_informed() {
     assert!(owner.sends().is_empty());
 }
 
+#[path = "done_marker/priority_recovery.rs"]
+mod priority_recovery;
 #[path = "done_marker/queued.rs"]
 mod queued;
 

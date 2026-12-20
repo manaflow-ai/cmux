@@ -103,7 +103,7 @@ fn priority_start(queue: &std::collections::VecDeque<Queued>, side: Option<&str>
         // Routine notifications can arrive between a report and an
         // owner edit. Keep them queued together. An urgent note at the
         // front keeps its place, as do actions and resumes.
-        if restricted && matches!(q.source, Source::Note) {
+        if restricted && matches!(q.source, Source::Note | Source::Scheduled) {
             continue;
         }
         if !matches!(
@@ -170,7 +170,7 @@ impl Brain {
                 q.arrival != 0
                     && matches!(
                         q.source,
-                        Source::Note | Source::Child { .. } | Source::Spawn(_)
+                        Source::Note | Source::Scheduled | Source::Child { .. } | Source::Spawn(_)
                     )
             };
             let needed = items.iter().filter(|q| !can_wait(q));
@@ -449,7 +449,7 @@ impl Brain {
                 .or_else(|| self.state.conversation.clone());
             let committed = self.log_items(&steer.items, |next, _| {
                 next.awaiting.retain(|a| !ids.contains(&a.id));
-                next.carry_answers.retain(|id| !ids.contains(id));
+                next.consume_carried(&ids);
                 if let Some(conversation) = conversation.filter(|_| !ids.is_empty()) {
                     let pending: Vec<_> = ids
                         .iter()
@@ -894,8 +894,10 @@ fn owner_priority_keeps_reports_together_without_passing_another_chat_or_action(
     waiting.push_back(message(5, false));
     assert_eq!(priority_start(&waiting, None), 3);
     let mut notes = queue.clone();
-    notes[1].source = Source::Note;
-    assert_eq!(priority_start(&notes, None), 2);
+    for source in [Source::Note, Source::Scheduled] {
+        notes[1].source = source;
+        assert_eq!(priority_start(&notes, None), 2);
+    }
     notes.swap(0, 1);
     notes[0].arrival = 0;
     assert_eq!(priority_start(&notes, None), 0);

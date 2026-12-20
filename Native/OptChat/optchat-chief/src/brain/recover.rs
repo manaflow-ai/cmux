@@ -312,7 +312,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
         state.relay_waiters.retain(|id, chat| {
             Some(&*chat) != turn.conversation.as_ref() || !adopted_answers.contains(id)
         });
-        state.carry_answers.retain(|id| !adopted_answers.contains(id));
+        state.consume_carried(&adopted_answers);
     } else if !turn.pending_steer.is_empty()
         && let Some(conversation) = &turn.conversation
     {
@@ -364,7 +364,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
         }
         if !ids.is_empty() {
             state.awaiting.retain(|a| !ids.contains(&a.id));
-            state.carry_answers.retain(|id| !ids.contains(id));
+            state.consume_carried(&ids);
             state.outbox.push(super::answer_entry(
                 conversation.clone(),
                 &format!("unconfirmed-{}-restart", turn.key),

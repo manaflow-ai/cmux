@@ -9,6 +9,8 @@
 //! (`OptChat::append_with`). The old `host.json` is read into the database
 //! once (see `StateFile::attach`).
 
+mod carry;
+
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -228,6 +230,10 @@ pub struct HostState {
     /// requests it explicitly continues, even across a restart.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub carry_requires_approval: bool,
+    /// IDs behind the aggregate bit above. A legacy save can have the
+    /// bit alone, in which case its full set must still ask.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub carry_approval_ids: std::collections::BTreeSet<String>,
     /// Origin of each carried answer. Older Home corrections can be
     /// waiting when another conversation receives its saved reports.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1482,30 +1488,6 @@ pub struct SpawnRef {
 }
 
 impl HostState {
-    pub(crate) fn carried_in(&self, conversation: Option<&str>) -> Vec<String> {
-        self.carry_answers
-            .iter()
-            .filter(|id| {
-                let origin = self
-                    .carry_conversations
-                    .get(*id)
-                    .or_else(|| self.relay_waiters.get(*id))
-                    .or_else(|| {
-                        self.side
-                            .iter()
-                            .find(|(_, floor)| {
-                                floor.ids.contains(*id)
-                                    || floor.logged_ahead.values().any(|known| known == *id)
-                            })
-                            .map(|(chat, _)| chat)
-                    })
-                    .or(self.conversation.as_ref());
-                origin.map(String::as_str) == conversation
-            })
-            .cloned()
-            .collect()
-    }
-
     /// Marks the subagents of a logged report reported.
     pub fn spawn_logged(&mut self, r: &SpawnRef) {
         if let Some(record) = self.spawns.get_mut(&r.spawn) {

@@ -924,13 +924,11 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
         let mut a = reconnected.inner.lock().unwrap();
         assert_eq!(a.cancels, [session.clone()]);
         assert!(a.ended.is_empty());
-        assert!(
-            restored
-                .state()
-                .orphans
-                .iter()
-                .any(|o| o.session == session && o.owner_stopped)
-        );
+        let orphans = &restored.state().orphans;
+        let stopped = orphans
+            .iter()
+            .any(|o| o.session == session && o.owner_stopped);
+        assert!(stopped, "the reconnect lost Stop for {session}");
         a.session_status.insert(session.clone(), "idle".into());
     }
     restored.step(Input::from(optchat_chief::acpmux::AgentEvent::Up(

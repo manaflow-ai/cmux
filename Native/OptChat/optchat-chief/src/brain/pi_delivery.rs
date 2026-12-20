@@ -59,9 +59,7 @@ impl Brain {
         let mut source = String::new();
         let (conversation, mut answers) = match resume {
             Some(cut) if cut.conversation.is_some() => {
-                self.state
-                    .carry_answers
-                    .retain(|id| !cut.answers.contains(id));
+                self.state.consume_carried(&cut.answers);
                 (cut.conversation, cut.answers)
             }
             _ => {
@@ -71,9 +69,7 @@ impl Brain {
                     return false;
                 }
                 if failed.final_posted {
-                    self.state
-                        .carry_answers
-                        .retain(|id| !failed.answers.contains(id));
+                    self.state.consume_carried(&failed.answers);
                     return false;
                 }
                 source = failed.turn_key;
@@ -88,7 +84,7 @@ impl Brain {
                         || self.state.open_answers.contains(id)
                         || (!silent && self.state.awaiting.iter().any(|a| a.id == *id))
                 });
-                self.state.carry_answers.retain(|id| !answers.contains(id));
+                self.state.consume_carried(&answers);
                 if answers.is_empty() && !deliver_note {
                     return false;
                 }
