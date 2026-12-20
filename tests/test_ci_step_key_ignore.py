@@ -116,5 +116,260 @@ class StepKeyIgnoreTest(unittest.TestCase):
         self.assertTrue(ci_steps.routed(step, ["pkg/keep.md"]))
 
 
+
+class BuiltInputsTreeKeyTest(unittest.TestCase):
+    @staticmethod
+    def _init_repo(files: dict[str, str]) -> Path:
+        import subprocess
+        import tempfile
+
+        root = Path(tempfile.mkdtemp())
+        git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        for rel, content in files.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content, encoding="utf-8")
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+        return root
+
+    @staticmethod
+    def _commit_all(root: Path, msg: str = "edit") -> None:
+        import subprocess
+
+        git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", msg], check=True)
+
+    def test_unrelated_source_edits_keep_tree_key_stable(self) -> None:
+        import shutil
+
+        guards_wf = next(g for g in ci_steps.BUILT_INPUTS_SPARSE if g.endswith("ci-guards.yml"))
+        root = self._init_repo({
+            "Packages/App/Sources/View.swift": "struct View {}\n",
+            "webviews/src/app.ts": "export const x = 1;\n",
+            "docs/guide.md": "# Guide\n",
+            "tests/test_a.py": "DOC = ROOT / \"docs/guide.md\"\n",
+            "tests/test_a.sh": "cat docs/guide.md\n",
+            "tests/test-execution.d/a.toml": "[[test]]\npath = \"tests/test_a.py\"\nlane = \"linux-guard\"\n",
+            "scripts/helper.sh": "echo ok\n",
+            "scripts/ci/focused_tests.py": "# builder\n",
+            guards_wf: "run: bash tests/test_a.sh\n",
+        })
+        self.addCleanup(shutil.rmtree, root, True)
+
+        py_before = ci_steps._tree_key(root, "ci/test-reads.txt")
+        sh_before = ci_steps._tree_key(root, "ci/shell-guard-reads.txt")
+        self.assertIsNotNone(py_before)
+        self.assertIsNotNone(sh_before)
+
+        # Unstaged edits to unrelated Swift/TS/doc files leave both keys unchanged.
+        (root / "Packages/App/Sources/View.swift").write_text("struct View { let a = 1 }\n")
+        (root / "webviews/src/app.ts").write_text("export const x = 2;\n")
+        (root / "docs/guide.md").write_text("# Updated guide\n")
+        self.assertEqual(ci_steps._tree_key(root, "ci/test-reads.txt"), py_before)
+        self.assertEqual(ci_steps._tree_key(root, "ci/shell-guard-reads.txt"), sh_before)
+
+        # Committed edits to those unrelated files also leave both keys unchanged.
+        self._commit_all(root, "unrelated edits")
+        self.assertEqual(ci_steps._tree_key(root, "ci/test-reads.txt"), py_before)
+        self.assertEqual(ci_steps._tree_key(root, "ci/shell-guard-reads.txt"), sh_before)
+
+        # Adding a new tracked file changes path inventory, so both keys invalidate (fail-closed).
+        (root / "docs/new.md").write_text("# New\n")
+        self._commit_all(root, "add tracked path")
+        py_after_add = ci_steps._tree_key(root, "ci/test-reads.txt")
+        sh_after_add = ci_steps._tree_key(root, "ci/shell-guard-reads.txt")
+        self.assertNotEqual(py_after_add, py_before)
+        self.assertNotEqual(sh_after_add, sh_before)
+
+        # Editing a shell helper invalidates shell-guard-reads only, not test-reads.
+        (root / "scripts/helper.sh").write_text("echo changed\n")
+        self.assertEqual(ci_steps._tree_key(root, "ci/test-reads.txt"), py_after_add)
+        self.assertNotEqual(ci_steps._tree_key(root, "ci/shell-guard-reads.txt"), sh_after_add)
+        self._commit_all(root, "edit shell helper")
+        self.assertEqual(ci_steps._tree_key(root, "ci/test-reads.txt"), py_after_add)
+        self.assertNotEqual(ci_steps._tree_key(root, "ci/shell-guard-reads.txt"), sh_after_add)
+
+        # Editing a Python test or test registry fragment invalidates test-reads.
+        py_base = ci_steps._tree_key(root, "ci/test-reads.txt")
+        (root / "tests/test_a.py").write_text("DOC = ROOT / \"docs/new.md\"\n")
+        self.assertNotEqual(ci_steps._tree_key(root, "ci/test-reads.txt"), py_base)
+        self._commit_all(root, "edit test")
+        py_after_test = ci_steps._tree_key(root, "ci/test-reads.txt")
+        self.assertNotEqual(py_after_test, py_base)
+
+        (root / "tests/test-execution.d/a.toml").write_text(
+            "[[test]]\npath = \"tests/test_a.py\"\nlane = \"mac\"\n"
+        )
+        self.assertNotEqual(ci_steps._tree_key(root, "ci/test-reads.txt"), py_after_test)
+
+        # Editing ci-guards.yml invalidates shell-guard-reads.
+        sh_base = ci_steps._tree_key(root, "ci/shell-guard-reads.txt")
+        (root / guards_wf).write_text("run: bash tests/test_b.sh\n")
+        self.assertNotEqual(ci_steps._tree_key(root, "ci/shell-guard-reads.txt"), sh_base)
+
+
+class StepResultsOidcCacheAndPostTest(unittest.TestCase):
+    def _start_server(self, *, reject_first_token: bool = False):
+        import http.server
+        import json
+        import threading
+
+        state = {"mints": 0, "lookups": 0, "posts": [], "auth_seen": [], "lock": threading.Lock()}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                if self.path.startswith("/token"):
+                    with state["lock"]:
+                        state["mints"] += 1
+                        n = state["mints"]
+                        tok = f"tok-{n}"
+                    body = json.dumps({"value": tok}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                auth = self.headers.get("Authorization", "")
+                with state["lock"]:
+                    state["auth_seen"].append(auth)
+                    state["lookups"] += 1
+                if reject_first_token and auth == "Bearer tok-1":
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length))
+                auth = self.headers.get("Authorization", "")
+                with state["lock"]:
+                    state["auth_seen"].append(auth)
+                    state["posts"].append(payload["step"])
+                self.send_response(200)
+                self.end_headers()
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        return base, state
+
+    def test_oidc_token_is_cached_within_ttl_and_refreshed_after_ttl(self) -> None:
+        base, state = self._start_server()
+        now = [1000.0]
+        with mock.patch.object(ci_steps.time, "monotonic", side_effect=lambda: now[0]):
+            store = ci_steps.StepResults(base, True, {"repo": "o/r"}, oidc=(f"{base}/token", "req"))
+            for i in range(5):
+                self.assertIsNone(store.lookup(f"k{i}", f"step-{i}"))
+            self.assertEqual(state["mints"], 1, "one OIDC mint across all lookups within TTL")
+            self.assertTrue(all(a == "Bearer tok-1" for a in state["auth_seen"]))
+
+            ci_steps._post_many(store, [(f"k{i}", f"step-{i}", "pass", 1.0, False) for i in range(6)])
+            self.assertEqual(state["mints"], 2, "one fresh OIDC mint shared across all concurrent writes")
+            self.assertEqual(store.stored, 6)
+            self.assertEqual(sorted(state["posts"]), [f"step-{i}" for i in range(6)])
+            self.assertTrue(all(a == "Bearer tok-2" for a in state["auth_seen"][5:]))
+
+            # Advance clock past OIDC_TOKEN_TTL: next call mints a fresh token.
+            now[0] += ci_steps.OIDC_TOKEN_TTL + 1.0
+            store.post("k-after", "step-after", "pass", 1.0)
+            self.assertEqual(state["mints"], 3)
+            self.assertEqual(state["auth_seen"][-1], "Bearer tok-3")
+            self.assertEqual(store.stored, 7)
+
+    def test_401_invalidates_cached_oidc_token_and_retries(self) -> None:
+        base, state = self._start_server(reject_first_token=True)
+        store = ci_steps.StepResults(base, True, {"repo": "o/r"}, oidc=(f"{base}/token", "req"))
+        self.assertIsNone(store.lookup("k1", "s1"))
+        self.assertEqual(state["mints"], 2)
+        self.assertEqual(store.error, "")
+
+    def test_post_many_preserves_write_down_short_circuit(self) -> None:
+        store = ci_steps.StepResults("http://127.0.0.1:1", True, {"repo": "o/r"}, timeout=0.2)
+        store.write_down = True
+        with mock.patch.object(ci_steps.urllib.request, "urlopen", side_effect=AssertionError("must skip")):
+            ci_steps._post_many(store, [("k1", "s1", "pass", 1.0, False), ("k2", "s2", "pass", 1.0, False)])
+        self.assertEqual(store.stored, 0)
+
+
+class FocusedTestsSingleParseTest(unittest.TestCase):
+    def test_raw_reads_parses_once_and_matches_full_asserted_only(self) -> None:
+        import ast
+        import focused_tests
+
+        sources = [
+            (
+                "import pathlib\n"
+                "DOC = ROOT / \"docs\" / \"guide.md\"\n"
+                "def test_x(self):\n"
+                "    self.assertIn(\"plans/sub/\", out)\n"
+            ),
+            (
+                "def test_enum(self):\n"
+                "    list((ROOT / \"docs/dir\").glob(\"*\"))\n"
+                "    self.assertIn(\"plans/only-asserted/\", out)\n"
+            ),
+        ]
+        for source in sources:
+            with mock.patch.object(focused_tests.ast, "parse", wraps=ast.parse) as parse_mock:
+                declared, expected, enumerates = focused_tests._raw_reads(source)
+            self.assertEqual(parse_mock.call_count, 1)
+            self.assertEqual(declared, focused_tests.declared_reads(source))
+            if enumerates and declared:
+                self.assertEqual(expected, focused_tests.asserted_only(source) & declared)
+            else:
+                self.assertEqual(expected, set())
+
+
+class PrRouterTableMemoTest(unittest.TestCase):
+    def test_routing_table_memoizes_and_invalidates_on_edit(self) -> None:
+        import os
+        import shutil
+        import tempfile
+        import pr_router
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "ci").mkdir()
+        steps_toml = tmp / "ci/steps.toml"
+        steps_toml.write_text(
+            "[jobs]\nlinux = \"l\"\n\n[step.alpha]\njob = \"linux\"\ninputs = [\"a/**\"]\nrun = \"true\"\n",
+            encoding="utf-8",
+        )
+        pr_router._TABLE_CACHE.clear()
+        with mock.patch.object(ci_steps, "parse", wraps=ci_steps.parse) as parse_mock:
+            first = pr_router.RoutingTable(steps_toml).load()
+            second = pr_router.RoutingTable(steps_toml).load()
+            self.assertIs(first, second)
+            self.assertEqual(parse_mock.call_count, 1)
+
+            # Mutate steps.toml (bump size and mtime): must reload fresh table.
+            steps_toml.write_text(
+                "[jobs]\nlinux = \"l\"\n\n[step.alpha]\njob = \"linux\"\ninputs = [\"a/**\"]\nrun = \"true\"\n"
+                "\n[step.beta]\njob = \"linux\"\ninputs = [\"b/**\"]\nrun = \"true\"\n",
+                encoding="utf-8",
+            )
+            st = steps_toml.stat()
+            os.utime(steps_toml, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+            third = pr_router.RoutingTable(steps_toml).load()
+            self.assertIn("beta", third.steps)
+            self.assertEqual(parse_mock.call_count, 2)
+
+        # Mocked ci_steps.load bypasses memoization.
+        sentinel = object()
+        with mock.patch.object(ci_steps, "load", return_value=sentinel) as load_mock:
+            self.assertIs(pr_router.RoutingTable(steps_toml).load(), sentinel)
+            self.assertEqual(load_mock.call_count, 1)
+
 if __name__ == "__main__":
     unittest.main()

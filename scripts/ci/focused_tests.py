@@ -556,7 +556,7 @@ def _spelled(tree: ast.AST, nodes) -> set[str]:
     return set(_spellings(nodes))
 
 
-def asserted_only(text: str, index: _Index | None = None) -> set[str]:
+def asserted_only(text: str, index: _Index | None = None, candidates: set[str] | None = None) -> set[str]:
     """The paths a source spells only as a bare string handed straight to an assertion (`self.assertIn("a/b/", out)`):
     the output it expects. One names a file the test depends on (renaming it fails the test), but never a folder it
     enumerates."""
@@ -567,6 +567,8 @@ def asserted_only(text: str, index: _Index | None = None) -> set[str]:
     expected = [arg for node in index.nodes if _is_assertion(node) for arg in _call_arguments(node)
                 if isinstance(arg, ast.Constant)]
     remaining = _spelled(tree, expected)
+    if candidates is not None:
+        remaining &= candidates
     if not remaining:
         return remaining
     held = {id(arg) for arg in expected}
@@ -618,7 +620,9 @@ def _raw_reads(text: str) -> tuple[set[str], set[str], bool]:
     enumerates = bool(ENUMERATES.search(text))
     if index is None:
         return set(), set(), enumerates
-    return declared_reads(text, index), asserted_only(text, index), enumerates
+    declared = declared_reads(text, index)
+    expected = asserted_only(text, index, candidates=declared) if (enumerates and declared) else set()
+    return declared, expected, enumerates
 
 
 # Parsing is most of test_reads()' cost (the whole tests/ corpus is 12 s of ast.parse on one core), so it runs on

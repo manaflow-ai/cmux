@@ -175,6 +175,8 @@ from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
 OIDC_AUDIENCE = "cmux-ci-step-results"
+OIDC_TOKEN_TTL = 120.0
+POST_WORKERS = 4
 # A store call that timed out, could not connect or met a gateway's 5xx (Cloudflare's 530: origin unreachable) is
 # asked once more, with RETRY_TIMEOUT, before that phase (lookups, writes) leaves the store alone.
 RETRY_CALLS = 2
@@ -335,10 +337,42 @@ BUILT_INPUTS_SPARSE = (
     "scripts/**/*.bash",
     ".github/workflows/ci-guards.yml",
 )
+_BUILT_INPUTS_CONTENT_GLOBS: dict[str, tuple[str, ...]] = {
+    "ci/test-reads.txt": (
+        "scripts/ci/python_tests_reading_changes.py",
+        "scripts/ci/focused_tests.py",
+        "scripts/ci/run_python_test_lane.py",
+        "scripts/ci/test_execution_registry.py",
+        "tests/**/*.py",
+        "tests/test-execution.toml",
+        "tests/test-execution.d/**",
+        "scripts/tests/test_*.py",
+    ),
+    "ci/shell-guard-reads.txt": (
+        "scripts/ci/shell_guards_reading_changes.py",
+        "scripts/ci/ci_process_tree.py",
+        "tests/**/*.sh",
+        "tests/**/*.bash",
+        "scripts/**/*.sh",
+        "scripts/**/*.bash",
+        ".github/workflows/ci-guards.yml",
+    ),
+}
 _built_inputs: dict[tuple[str, str], tuple[str, ...]] = {}
-# The Python map parses every test (about 4 s); a tree seen before reads it back. The key is the tree itself: git's
-# index (every tracked path and blob) plus the bytes of each changed or untracked file, so a stale entry cannot match.
+# The Python map parses every test (about 4 s); a tree seen before reads it back. The key hashes every tracked path
+# (path existence/counts affect derived globs) plus blob SHAs and working-tree bytes only for files the builder reads,
+# so unrelated source edits hit the cache while any relevant edit or tracked path change misses.
 BUILT_INPUTS_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "cmux-ci-built-inputs"
+
+
+def _built_inputs_content_matcher(name: str) -> Callable[[str], bool]:
+    globs = _BUILT_INPUTS_CONTENT_GLOBS.get(name)
+    if globs is None:
+        globs = tuple(f"{g}**" if g.endswith("/") else g for g in BUILT_INPUTS_SPARSE)
+        module = BUILT_INPUTS.get(name)
+        if module:
+            globs += (f"scripts/ci/{module}.py",)
+    return input_matcher(globs)
 
 
 def _tree_key(root: Path, name: str) -> str | None:
@@ -346,18 +380,47 @@ def _tree_key(root: Path, name: str) -> str | None:
     def git(*args: str) -> bytes:
         return run_bounded(["git", "-C", str(root), *args], capture_output=True, check=True, timeout=60).stdout
 
+    content_matches = _built_inputs_content_matcher(name)
     try:
-        digest = hashlib.sha256(f"{name}\0".encode())
-        digest.update(git("ls-files", "-s", "-z"))
-        changed = git("status", "--porcelain", "-z", "--untracked-files=no").split(b"\0")
-        changed = [c[3:] for c in changed if len(c) > 3] + git(
-            "ls-files", "-o", "--exclude-standard", "-z", "--", "tests", "scripts").split(b"\0")
+        digest = hashlib.sha256(f"v2\0{name}\0".encode())
+        for entry in git("ls-files", "-s", "-z").split(b"\0"):
+            if not entry:
+                continue
+            meta, sep, path_bytes = entry.partition(b"\t")
+            if not sep:
+                continue
+            path = path_bytes.decode("utf-8", "replace")
+            if content_matches(path):
+                digest.update(b"M\0" + meta + b"\t" + path_bytes + b"\0")
+            else:
+                digest.update(b"P\0" + path_bytes + b"\0")
+        status_entries = git("status", "--porcelain", "-z", "--untracked-files=no").split(b"\0")
+        changed: list[bytes] = []
+        i = 0
+        while i < len(status_entries):
+            entry = status_entries[i]
+            i += 1
+            if len(entry) <= 3:
+                continue
+            xy = entry[:2]
+            changed.append(entry[3:])
+            if b"R" in xy or b"C" in xy:
+                if i < len(status_entries) and status_entries[i]:
+                    changed.append(status_entries[i])
+                i += 1
+        changed.extend(
+            git("ls-files", "-o", "--exclude-standard", "-z", "--",
+                "tests", "scripts", ".github/workflows/ci-guards.yml").split(b"\0")
+        )
     except (OSError, subprocess.SubprocessError):
         return None
-    for path in sorted(c for c in changed if c):
-        digest.update(b"\0" + path + b"\0")
+    for path_bytes in sorted({c for c in changed if c}):
+        path = path_bytes.decode("utf-8", "replace")
+        if not content_matches(path):
+            continue
+        digest.update(b"\0D\0" + path_bytes + b"\0")
         try:
-            digest.update((root / path.decode("utf-8", "replace")).read_bytes())
+            digest.update((root / path).read_bytes())
         except OSError:
             digest.update(b"-")
     return digest.hexdigest()
@@ -1010,29 +1073,48 @@ class StepResults:
         self.stored = 0  # writes the store took
         # Shadow keys (the module's "Shadow keys"): looked up and stored beside the real key, never a skip.
         self.shadow = os.environ.get("CI_STEP_SHADOW", "").lower() not in ("off", "0", "false")
+        self._oidc_lock = threading.Lock()
+        self._oidc_tokens: dict[str, tuple[str, float]] = {}
+        self._state_lock = threading.Lock()
 
     def failed(self, what: str, err: Exception) -> None:
-        if not self.error:
-            code = getattr(err, "code", None)
-            reason = getattr(err, "reason", None) or err
-            self.error = f"{what} {'HTTP ' + str(code) if code else 'failed'}: {str(reason)[:160]}"
+        with self._state_lock:
+            if not self.error:
+                code = getattr(err, "code", None)
+                reason = getattr(err, "reason", None) or err
+                self.error = f"{what} {'HTTP ' + str(code) if code else 'failed'}: {str(reason)[:160]}"
 
-    def headers(self) -> dict[str, str]:
-        """A fresh OIDC token per call: one lives minutes, and a job's writes come at its end.
+    def _invalidate_oidc(self, phase: str, token: str | None = None) -> None:
+        with self._oidc_lock:
+            current = self._oidc_tokens.get(phase)
+            if current is not None and (token is None or current[0] == token):
+                self._oidc_tokens.pop(phase, None)
+
+    def headers(self, phase: str = "default") -> dict[str, str]:
+        """Reuse a minted OIDC token per phase ("lookup" vs "write") for OIDC_TOKEN_TTL seconds.
+
+        Keeping lookup and write phases separate ensures end-of-job writes get a fresh token while
+        reusing one mint across all calls in a phase.
 
         Always a named User-Agent: Cloudflare in front of gh-events.cmux.com refuses Python's default
         one ("Python-urllib/3.x") with 403, error code 1010, before the controller sees the request."""
         if not self.oidc:
             return {"User-Agent": USER_AGENT}
-        url, bearer = self.oidc
-        sep = "&" if "?" in url else "?"
-        req = urllib.request.Request(f"{url}{sep}audience={OIDC_AUDIENCE}", headers={"Authorization": f"bearer {bearer}"})
-        # user-agent: GitHub's OIDC token URL, no CDN of ours
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            token = json.loads(resp.read()).get("value") or ""
-        if not token:
-            raise ValueError("the OIDC token request returned no token")
-        return {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT}
+        with self._oidc_lock:
+            now = time.monotonic()
+            cached = self._oidc_tokens.get(phase)
+            if cached and cached[0] and now < cached[1]:
+                return {"Authorization": f"Bearer {cached[0]}", "User-Agent": USER_AGENT}
+            url, bearer = self.oidc
+            sep = "&" if "?" in url else "?"
+            req = urllib.request.Request(f"{url}{sep}audience={OIDC_AUDIENCE}", headers={"Authorization": f"bearer {bearer}"})
+            # user-agent: GitHub's OIDC token URL, no CDN of ours
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                token = json.loads(resp.read()).get("value") or ""
+            if not token:
+                raise ValueError("the OIDC token request returned no token")
+            self._oidc_tokens[phase] = (token, time.monotonic() + OIDC_TOKEN_TTL)
+            return {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT}
 
     @classmethod
     def from_env(cls, env: dict[str, str]) -> "StepResults | None":
@@ -1075,14 +1157,21 @@ class StepResults:
             return None
         query = urllib.parse.urlencode({"key": key, "step": step, **({"audit": "1"} if audit else {})})
         for attempt in range(RETRY_CALLS):
+            if self.down:
+                return None
+            hdrs: dict[str, str] = {}
             try:
-                req = urllib.request.Request(f"{self.url}?{query}", headers=self.headers())
+                hdrs = self.headers("lookup")
+                req = urllib.request.Request(f"{self.url}?{query}", headers=hdrs)
                 with urllib.request.urlopen(req, timeout=self.call_timeout(attempt)) as resp:
                     found = json.loads(resp.read())
                 break
             except urllib.error.HTTPError as err:
                 if err.code == 404:  # 404 is the store's plain miss
                     return None
+                if err.code == 401 and self.oidc and attempt + 1 < RETRY_CALLS:
+                    self._invalidate_oidc("lookup", hdrs.get("Authorization", "").removeprefix("Bearer "))
+                    continue
                 if err.code in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
                     continue
                 self.failed("lookup", err)
@@ -1101,19 +1190,27 @@ class StepResults:
         body = json.dumps({"key": key, "step": step, "outcome": outcome, "seconds": round(seconds, 1),
                            "audit": audit, **self.meta}).encode()
         for attempt in range(RETRY_CALLS):
+            if self.write_down:
+                return
+            hdrs: dict[str, str] = {}
             try:
+                hdrs = self.headers("write")
                 req = urllib.request.Request(self.url, data=body, method="POST",
-                                             headers={"Content-Type": "application/json", **self.headers()})
+                                             headers={"Content-Type": "application/json", **hdrs})
                 urllib.request.urlopen(req, timeout=self.call_timeout(attempt)).close()
-                self.stored += 1
+                with self._state_lock:
+                    self.stored += 1
                 return
             except urllib.error.HTTPError as err:
+                if err.code == 401 and self.oidc and attempt + 1 < RETRY_CALLS:
+                    self._invalidate_oidc("write", hdrs.get("Authorization", "").removeprefix("Bearer "))
+                    continue
                 if err.code in RETRY_STATUS and attempt + 1 < RETRY_CALLS:
                     continue
                 self.failed("write", err)
                 return
             except (OSError, ValueError) as err:
-                if isinstance(err, OSError) and attempt + 1 < RETRY_CALLS:
+                if isinstance(err, OSError) and not self.write_down and attempt + 1 < RETRY_CALLS:
                     continue
                 self.failed("write", err)
                 self.write_down = isinstance(err, OSError)
@@ -1392,12 +1489,24 @@ def shadow_lookups(table: Table, candidates: list[Step], paths: list[str] | None
     return records
 
 
+def _post_many(store: StepResults, posts: list[tuple[str, str, str, float, bool]]) -> None:
+    """Write end-of-job results with a bounded thread pool, preserving non-fatal and write_down semantics."""
+    if not posts or not getattr(store, "write", True) or getattr(store, "write_down", False):
+        return
+    if len(posts) == 1:
+        store.post(*posts[0])
+        return
+    with ThreadPoolExecutor(max_workers=min(POST_WORKERS, len(posts))) as pool:
+        list(pool.map(lambda item: store.post(*item), posts))
+
+
 def shadow_report(records: dict, results: list[Result], store: StepResults, out=sys.stdout) -> None:
     """After the steps ran: one `step-key-shadow=` line per shadowed step that ran to a verdict, a pass stored under
     each shadow key, a shadow hit on a failed run evicted (and counted as wrong_pass), and one summary line."""
     path = os.environ.get("CI_STEP_SHADOW_OUT", "")
     totals: dict[str, dict[str, float]] = {}
     lines = []
+    posts: list[tuple[str, str, str, float, bool]] = []
     for r in results:
         rec = records.get(r.step.name)
         if rec is None or r.reused or r.skipped or r.code is None:
@@ -1416,12 +1525,13 @@ def shadow_report(records: dict, results: list[Result], store: StepResults, out=
             t["wrong_pass"] += wrong
             t["seconds"] += r.seconds if would and r.ok and not rec["hit"] else 0.0
             if r.ok:
-                store.post(key, f"{r.step.name}@shadow-{kind}", "pass", r.seconds)
+                posts.append((key, f"{r.step.name}@shadow-{kind}", "pass", r.seconds, False))
             elif wrong:
-                store.post(key, f"{r.step.name}@shadow-{kind}", "fail", r.seconds, audit=True)
+                posts.append((key, f"{r.step.name}@shadow-{kind}", "fail", r.seconds, True))
         line = "step-key-shadow=" + json.dumps(row, sort_keys=True, separators=(",", ":"))
         lines.append(line)
         print(line, file=out)
+    _post_many(store, posts)
     if path and lines:
         try:
             with open(path, "a", encoding="utf-8") as f:
@@ -1723,15 +1833,17 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                                capture_output=True, check=False)
             subprocess.run(["git", "-C", str(root), "worktree", "prune"], capture_output=True, check=False)
     if store is not None:
+        posts: list[tuple[str, str, str, float, bool]] = []
         for r in results:
             key = keys.get(r.step.name)
             if not key or r.reused or r.skipped or r.code is None:
                 continue
             if r.ok or r.step.name in audit:
-                store.post(key, r.step.name, "pass" if r.ok else "fail", r.seconds, audit=r.step.name in audit)
+                posts.append((key, r.step.name, "pass" if r.ok else "fail", r.seconds, r.step.name in audit))
             if r.step.name in audit and not r.ok:
                 print(f"::error title=Step results::step {r.step.name} failed its audit: a stored pass of the same "
                       f"inputs did not hold (the key is evicted)", file=out)
+        _post_many(store, posts)
         if shadow:
             try:
                 shadow_report(shadow, results, store, out)

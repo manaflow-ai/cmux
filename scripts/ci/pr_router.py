@@ -291,11 +291,54 @@ def reaches(config: dict, files: list[str], path: Path | RoutingAreas | None = N
     return got is None or bool(set(got) & set(wanted))
 
 
+_TABLE_CACHE: dict[tuple, tuple[object, str, dict[str, tuple[str, ...] | None]]] = {}
+
+
+def _table_cache_key(path: Path) -> tuple[tuple, str] | None:
+    """Stat-keyed signature for `ci_steps.load(path)`, or None when mocked or unreadable."""
+    if (ci_steps is None
+            or getattr(ci_steps.load, "__module__", None) != ci_steps.__name__
+            or getattr(ci_steps.built_inputs, "__module__", None) != ci_steps.__name__):
+        return None
+    try:
+        resolved = path.resolve()
+        st = resolved.stat()
+        entries_dir = resolved.parent / ci_steps.ENTRIES
+        entries_sig: tuple[tuple[str, int, int, int], ...] = ()
+        if entries_dir.is_dir():
+            entries_sig = tuple(
+                (entry.name, est.st_mtime_ns, est.st_size, est.st_ino)
+                for entry in sorted(entries_dir.glob("*.toml"))
+                for est in (entry.stat(),)
+            )
+    except OSError:
+        return None
+    return (str(resolved), st.st_mtime_ns, st.st_size, st.st_ino, entries_sig), str(resolved.parent.parent)
+
+
+def _load_table(path: Path):
+    """Load the step table, memoized in-process on file stats and built-input cache state."""
+    info = _table_cache_key(path)
+    if info is None:
+        return ci_steps.load(path)
+    key, root_str = info
+    cached = _TABLE_CACHE.get(key)
+    if cached is not None:
+        table, cached_root, built_snap = cached
+        if all(val is None or ci_steps._built_inputs.get((cached_root, name)) == val
+               for name, val in built_snap.items()):
+            return table
+    table = ci_steps.load(path)
+    built_snap = {name: ci_steps._built_inputs.get((root_str, name)) for name in ci_steps.BUILT_INPUTS}
+    _TABLE_CACHE[key] = (table, root_str, built_snap)
+    return table
+
+
 class RoutingTable:
     """One lazy step-table snapshot and path/tier selection per route invocation.
 
-    The router runs against an immutable checkout. Do not retain this across invocations:
-    tests, a new commit, or a different checkout may change the policy or its generated inputs.
+    Underlying successful table loads are memoized by file stats and built-input cache state so
+    repeated route calls in one process reuse parsed tables while mutations or mocks reload cleanly.
     A broken table is remembered for this invocation only and retains the existing fail-open
     routing (the affected jobs run and report the error themselves).
     """
@@ -311,7 +354,7 @@ class RoutingTable:
             raise self._error
         if self._table is None:
             try:
-                self._table = ci_steps.load(self.path or ci_steps.TABLE)
+                self._table = _load_table(self.path or ci_steps.TABLE)
             except Exception as err:
                 self._error = err
                 raise
@@ -998,12 +1041,13 @@ def check(callees: dict, entry_text: str, workflows: Path) -> list[str]:
         if not callees[name].get("draft") and "ready_for_review" not in callees[name].get("types", []):
             problems.append(f"{name}: skips drafts but does not listen to ready_for_review, so a draft marked"
                             " ready would never run it")
+    table_snapshot = RoutingTable()
     for name, config in callees.items():
         if "table_jobs" in config and ci_steps is None:
             problems.append(f"{name}: scripts/ci/ci_steps.py does not import, so its table_jobs cannot be read")
         elif "table_jobs" in config:
             try:
-                unknown = sorted(set(config["table_jobs"]) - set(ci_steps.load(ci_steps.TABLE).jobs))
+                unknown = sorted(set(config["table_jobs"]) - set(table_snapshot.load().jobs))
             except Exception as error:  # noqa: BLE001 - any broken table is one named problem
                 problems.append(f"{name}: the step table does not load: {error}")
             else:
