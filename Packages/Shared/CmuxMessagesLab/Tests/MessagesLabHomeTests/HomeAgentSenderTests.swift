@@ -203,7 +203,11 @@ import Testing
         #expect(HomeAgentSender(row, me: G.me) == nil)
         row.replyTo = CmuxHomeCore.PartRef(message: root)
         #expect(HomeAgentSender(row, me: G.me) == nil)
-        row.threadRoot = root
+        row.threadRoot = root // the implicit, display-only root of a reply
+        #expect(HomeAgentSender(row, me: G.me) == nil)
+        row.hasExplicitThreadRoot = true
+        #expect(HomeAgentSender(row, me: G.me)?.label == "acpmux")
+        row.parts = [.text("[from " + String(repeating: "q", count: 64) + "] on task")]
         #expect(HomeAgentSender(row, me: G.me)?.label == "acpmux")
         for bad in ["[from ] hi", "[from A\nB] hi", "[from Basil]no space", "[from [Fake] hi", "I wrote [from Basil] on task"] {
             row.parts = [.text(bad)]
@@ -211,6 +215,7 @@ import Testing
         }
         for owner in ["cmk_1", "cli-person-1234567890abcdef1234567890abcdef"] {
             var mine = Self.item(3, key: owner, text: "[from Basil] on task")
+            mine.hasExplicitThreadRoot = true
             mine.threadRoot = root
             mine.replyTo = row.replyTo
             #expect(HomeAgentSender(mine, me: G.me) == nil)

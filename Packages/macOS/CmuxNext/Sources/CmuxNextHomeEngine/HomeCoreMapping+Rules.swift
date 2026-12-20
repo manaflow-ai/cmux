@@ -106,6 +106,22 @@ nonisolated extension HomeCoreMapping {
     struct MessageRow: Decodable {
         var message: Message
 
+        // The shared mapper fills in threadRoot on old, reply-only rows.
+        // Retain whether the sender actually selected a thread.
+        func mapped(from wire: ConversationMessage) -> Message {
+            var result = message
+            if wire.id == result.id.rawValue, wire.threadRoot != nil {
+                result.hasExplicitThreadRoot = true
+            }
+            return result
+        }
+
+        static func mapped(_ rows: [MessageRow], from messages: [ConversationMessage]) -> [Message] {
+            rows.enumerated().map { index, row in
+                messages.indices.contains(index) ? row.mapped(from: messages[index]) : row.message
+            }
+        }
+
         private struct WireQuestion: Decodable {
             let partIndex: Int
             let payload: JSONValue
@@ -160,8 +176,9 @@ nonisolated extension HomeCoreMapping {
         let hasMore: Bool
         let summary: ThreadRow
 
-        var page: ThreadPage {
-            ThreadPage(root: root.message, replies: replies.map(\.message), hasMore: hasMore, summary: summary.thread)
+        func page(from wire: ConversationThread) -> ThreadPage {
+            ThreadPage(root: root.mapped(from: wire.root), replies: MessageRow.mapped(replies, from: wire.replies),
+                       hasMore: hasMore, summary: summary.thread)
         }
     }
 
@@ -169,7 +186,9 @@ nonisolated extension HomeCoreMapping {
         let messages: [MessageRow]
         let threads: [ThreadRow]
 
-        var page: HistoryPage { HistoryPage(messages: messages.map(\.message), threads: threads.map(\.thread)) }
+        func page(from wire: [ConversationMessage]) -> HistoryPage {
+            HistoryPage(messages: MessageRow.mapped(messages, from: wire), threads: threads.map(\.thread))
+        }
     }
 
     struct ConversationPageRow: Decodable {
@@ -177,8 +196,9 @@ nonisolated extension HomeCoreMapping {
         let messages: [MessageRow]
         let threads: [ThreadRow]
 
-        var page: ConversationPage {
-            ConversationPage(conversation: conversation.summary, messages: messages.map(\.message), threads: threads.map(\.thread))
+        func page(from wire: [ConversationMessage]) -> ConversationPage {
+            ConversationPage(conversation: conversation.summary, messages: MessageRow.mapped(messages, from: wire),
+                             threads: threads.map(\.thread))
         }
     }
 

@@ -22,6 +22,7 @@ public struct TranscriptItem: Hashable, Sendable, Identifiable {
     public var editedAt: Date?
     public var replyTo: PartRef?
     public var threadRoot: MessageID?
+    public var hasExplicitThreadRoot = false
     /// A thread root's object (Message.thread).
     public var thread: ThreadInfo?
     /// The owner's message id of a committed message (nil for a pending
@@ -105,7 +106,7 @@ extension TranscriptWindow {
                 replyTo: message.replyTo,
                 threadRoot: message.threadRoot,
                 messageID: message.id
-            ).withThread(message.thread)
+            ).withThread(message.thread, explicitRoot: message.hasExplicitThreadRoot == true)
         }
         let committedKeys = Set(items.map(\.key))
         for entry in pending where !committedKeys.contains(entry.intent.key) {
@@ -137,8 +138,9 @@ extension TranscriptWindow {
 
 extension TranscriptItem {
     /// The item with a thread root's object (Message.thread).
-    func withThread(_ thread: ThreadInfo?) -> TranscriptItem {
+    func withThread(_ thread: ThreadInfo?, explicitRoot: Bool) -> TranscriptItem {
         var item = self
+        item.hasExplicitThreadRoot = explicitRoot
         item.thread = thread
         return item
     }

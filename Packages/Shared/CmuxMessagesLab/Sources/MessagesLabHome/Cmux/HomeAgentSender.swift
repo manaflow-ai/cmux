@@ -84,14 +84,14 @@ struct HomeAgentSender: Hashable {
         let original = legacyText(item)
         // Old --as NAME --thread replies kept the label but lost their sender key.
         // Never identify a particular agent from that text alone.
-        if item.threadRoot != nil, item.replyTo != nil,
+        if item.hasExplicitThreadRoot, item.threadRoot != nil, item.replyTo != nil,
            let body = original ?? firstText(item), isThreadLabel(body) { return true }
         guard let original else { return false }
         let text = strippingAttribution(original)
         guard let breakAt = text.firstIndex(of: "\n") else { return false }
         let first = text.prefix(upTo: breakAt)
         let rest = text.suffix(from: text.index(after: breakAt))
-        if isGeneratedReport(first, rest, preview: item.parts.count == 2) { return true }
+        if isGeneratedReport(first, rest, preview: item.parts.count >= 2) { return true }
         if isSurgeDigest(first, rest.prefix(while: { $0 != "\n" })) { return true }
         let whole = " from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own."
         if first.hasPrefix("[inbox] "), first.hasSuffix(whole) {
@@ -215,7 +215,10 @@ struct HomeAgentSender: Hashable {
     private static func isThreadLabel(_ text: String) -> Bool {
         guard text.hasPrefix("[from "), let split = text.range(of: "] ") else { return false }
         let label = text.prefix(upTo: split.lowerBound).dropFirst(6)
-        let pieces = label.components(separatedBy: separator)
+        if !label.isEmpty, label.utf8.count <= 64,
+           label.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "_-.:/@".contains($0)) }),
+           label.contains(where: { $0 != "-" }) { return true }
+        let pieces = String(label).components(separatedBy: separator)
         return pieces.count <= 2 && pieces.allSatisfy { part in
             !part.isEmpty && part.unicodeScalars.count <= 48 &&
                 !part.contains(where: { "[]›".contains($0) }) &&
@@ -238,8 +241,8 @@ struct HomeAgentSender: Hashable {
     /// produced for a large report. A quoted notice later in a file is inert.
     private static func legacyText(_ item: TranscriptItem) -> String? {
         if item.parts.count == 1 { return firstText(item) }
-        guard item.parts.count == 2,
-              case let .attachment(file)? = item.parts.first, case let .text(text, _)? = item.parts.last,
+        guard item.parts.count >= 2,
+              case let .attachment(file)? = item.parts.dropLast().last, case let .text(text, _)? = item.parts.last,
               file.mimeType == "text/plain", file.byteCount > 64 * 1024,
               file.hash.utf8.count == 64, file.hash.allSatisfy({ $0.isASCII && $0.isHexDigit }),
               file.name == "message-\(file.hash.prefix(12)).txt",

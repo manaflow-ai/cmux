@@ -56,7 +56,7 @@ public nonisolated enum HomeCoreMapping {
         }
         struct Reply: Decodable { let message: HomeCoreMapping.MessageRow }
         return HomeCoreMapping.mappingRule("message", Request(message: message, identity: identity.map(HomeCoreMapping.Identity.init)),
-                                            fallback: Reply?.none)?.message.message
+                                            fallback: Reply?.none)?.message.mapped(from: message)
             ?? HomeCoreMapping.plainMessage(message, identity: identity)
     }
 
