@@ -188,7 +188,7 @@ struct ChiefViewsAgentsCountTests {
         try #require(await Self.until { terminals.agents.isEmpty }, "the glow kept an agent that stopped")
     }
 
-    @Observable @MainActor private final class MachineLabel {
+    @Observable @MainActor fileprivate final class MachineLabel {
         var name: String?
         init(_ name: String?) { self.name = name }
     }
