@@ -31,12 +31,12 @@ fn who_accepts_json_on_either_side_and_refuses_mixed_targets() {
     let cli = Cli::try_parse_from(["acpmux", "who", "--workspace", "current", "--json"]).unwrap();
     assert!(cli.json);
     assert!(
-        matches!(cli.command, Some(Command::Who(WhoArgs { workspace: Some(w), tab: None })) if w == "current")
+        matches!(cli.command, Some(Command::Who(WhoArgs { workspace: Some(w), tab: None, .. })) if w == "current")
     );
     let cli = Cli::try_parse_from(["acpmux", "--json", "who", "--tab", TAB]).unwrap();
     assert!(cli.json);
     assert!(
-        matches!(cli.command, Some(Command::Who(WhoArgs { tab: Some(t), workspace: None })) if t == TAB)
+        matches!(cli.command, Some(Command::Who(WhoArgs { tab: Some(t), workspace: None, .. })) if t == TAB)
     );
     assert!(Cli::try_parse_from(["acpmux", "who", "--tab", TAB, "--workspace", WS]).is_err());
 }
@@ -149,4 +149,56 @@ fn model_workspace_link_finds_hook_agent_even_before_daemon_adoption() {
             .unwrap();
     assert_eq!(row.agent_link.as_deref(), Some("cmux://agent/gemini/current"));
     assert_eq!(row.state, "live");
+}
+
+#[test]
+fn who_filters_the_same_roster_for_text_and_json() -> Result<()> {
+    let link = format!("cmux-nightly://workspace/{WS}");
+    let cli = Cli::try_parse_from([
+        "cmux",
+        "who",
+        "--workspace",
+        &link,
+        "--harness",
+        "antigravity",
+        "--model",
+        "Gemini",
+        "--failed",
+        "--json",
+    ])?;
+    let Some(Command::Who(args)) = cli.command else { bail!("expected who") };
+    assert_eq!(args.workspace.as_deref(), Some(link.as_str()));
+    assert!(cli.json);
+    let mut answer = json!({"workspace": WS, "sessions": [
+        {"session": null, "state": "unknown"},
+        {"session":"other", "harness":"gemini", "model":"gemini-pro", "lane_state":"failed"},
+        {"session":"active", "harness":"antigravity", "model":"gemini-pro", "lane_state":"working"},
+        {"session":"other-model", "harness":"antigravity", "model":"other", "lane_state":"failed"},
+        {"session":"target", "name":"review", "harness":"antigravity", "model":"gemini-pro",
+         "status":"ready", "state":"live", "lane_state":"failed", "failure":"quota",
+         "resets_at": 1735689600000_u64}
+    ]});
+    args.filter(&mut answer)?;
+    assert_eq!(answer["workspace"], WS);
+    assert_eq!(answer["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(answer["sessions"][0]["session"], "target");
+    let line = text(&answer);
+    assert_eq!(line.lines().count(), 1);
+    for part in ["review", "target", "gemini-pro", "failed", "quota", "2025-01-01T00:00:00Z"] {
+        assert!(line.contains(part), "{part} missing from {line}");
+    }
+    Ok(())
+}
+
+#[test]
+fn who_never_reports_no_failures_when_the_daemon_lacks_turn_status() -> Result<()> {
+    let cli = Cli::try_parse_from(["cmux", "who", "--failed"])?;
+    let Some(Command::Who(args)) = cli.command else { bail!("expected who") };
+    let mut answer = json!({"sessions": [{"session":"s", "state":"live", "harness":"gemini"}]});
+    assert!(args.filter(&mut answer).is_err());
+    let mut healthy = json!({"sessions": [{"session":"s", "state":"live", "lane_state":"done"}]});
+    args.filter(&mut healthy)?;
+    assert_eq!(healthy["sessions"], json!([]));
+    assert_eq!(text(&healthy), "No agents match these filters.\n");
+    Ok(())
 }

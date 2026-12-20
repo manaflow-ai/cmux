@@ -29,3 +29,12 @@ fn cmux_words_acpmux_forwards_are_cmux_words() {
         assert!(cmux_word, "{word} is no cmux word");
     }
 }
+
+#[test]
+fn workspace_roster_is_discoverable_as_plain_cmux_who() {
+    assert!(TOP_LEVEL_ENGINE_VERBS.contains(&"who"));
+    assert!(
+        crate::localization::catalog().local_server.cmux_root_help.contains("cmux who --workspace")
+    );
+    assert!(crate::cli::topology_help::WORKSPACE_HELP.contains("cmux who --workspace"));
+}
