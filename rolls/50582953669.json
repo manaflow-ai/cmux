@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50582953669",
+  "recorded_at": "2026-12-20T05:02:43Z",
+  "reason": "cmux-tui 833f040ef10f changes the image's cmux-tui (pinned 551f9541e539)",
+  "dry_run": false,
+  "cmux_tui": "833f040ef10f565efa9dc1aeff2b3c153bb4ed97",
+  "fixes": [
+    {
+      "sha": "e090bdfaee9e64899fdb6519a3bf90a8b4ce108c",
+      "mergedAt": "2026-12-19T20:12:12-08:00",
+      "subject": "iOS: the phone gets the Mac app's access, with no click on the Mac (#87121)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T05:02:43Z",
+    "snapshot_id": "sh-d1ff6e1dc829481caaa0fd21f312ed7a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50582953669): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e2570cf3911e3bd45f3cbce155cbf6151a126207",
+    "image": "cloud-native-auto-833f040e-50582953669-1",
+    "revision": "ci-50582953669-1",
+    "at": "2026-12-20T05:02:43Z"
+  },
+  "rolled_back": false
+}
