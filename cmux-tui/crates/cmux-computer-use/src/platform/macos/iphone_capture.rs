@@ -142,9 +142,9 @@ fn api() -> Option<&'static Api> {
         let cmio = open(CORE_MEDIA_IO)?;
         let cm = open(CORE_MEDIA)?;
         let cv = open(CORE_VIDEO)?;
-        let mut timebase = libc::mach_timebase_info { numer: 0, denom: 0 };
+        let mut timebase = Timebase { numer: 0, denom: 0 };
         // SAFETY: fills the struct.
-        unsafe { libc::mach_timebase_info(&raw mut timebase) };
+        unsafe { mach_timebase_info(&raw mut timebase) };
         Some(Api {
             set_property: function!(cmio, c"CMIOObjectSetPropertyData"),
             add_listener: function!(cmio, c"CMIOObjectAddPropertyListenerBlock"),
@@ -173,7 +173,15 @@ fn api() -> Option<&'static Api> {
     .as_ref()
 }
 
+/// `mach_timebase_info_data_t`.
+#[repr(C)]
+struct Timebase {
+    numer: u32,
+    denom: u32,
+}
+
 unsafe extern "C" {
+    fn mach_timebase_info(info: *mut Timebase) -> i32;
     fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> *mut c_void;
 }
 
@@ -427,7 +435,7 @@ fn delegate_class() -> Option<&'static AnyClass> {
                 objc2::sel!(captureOutput:didOutputSampleBuffer:fromConnection:),
                 did_output
                     as extern "C-unwind" fn(
-                        &AnyObject,
+                        *mut AnyObject,
                         Sel,
                         *mut AnyObject,
                         *mut c_void,
@@ -443,13 +451,13 @@ fn delegate_class() -> Option<&'static AnyClass> {
 }
 
 extern "C-unwind" fn did_output(
-    this: &AnyObject,
+    this: *mut AnyObject,
     _cmd: Sel,
     _output: *mut AnyObject,
     sample: *mut c_void,
     _connection: *mut AnyObject,
 ) {
-    let key = (this as *const AnyObject) as usize;
+    let key = this as usize;
     let Some(sink) = sinks().lock().unwrap_or_else(PoisonError::into_inner).get(&key).cloned()
     else {
         return;

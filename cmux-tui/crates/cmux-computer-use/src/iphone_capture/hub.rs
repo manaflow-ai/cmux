@@ -107,7 +107,7 @@ impl FrameSink for Sink {
             let stream = phone.stream.take();
             drop(state);
             shared.changed.notify_all();
-            drop(stream);
+            stop_elsewhere(stream);
             return;
         }
         phone.seq += 1;
@@ -127,8 +127,17 @@ impl FrameSink for Sink {
         let stream = phone.stream.take();
         drop(state);
         shared.changed.notify_all();
-        drop(stream);
+        stop_elsewhere(stream);
     }
+}
+
+/// Stops a session off the thread that noticed its end: the capture queue a frame arrived on (the
+/// platform's stop waits for that queue) or a notification's.
+fn stop_elsewhere(stream: Option<Box<dyn Stream>>) {
+    let Some(stream) = stream else { return };
+    let _ = std::thread::Builder::new()
+        .name("cmux-cu-iphone-capture-stop".into())
+        .spawn(move || drop(stream));
 }
 
 impl Hub {
