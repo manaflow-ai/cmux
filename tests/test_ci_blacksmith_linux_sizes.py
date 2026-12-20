@@ -50,11 +50,14 @@ def table() -> dict:
     return json.loads(RUNNERS.read_text(encoding="utf-8"))["linux_sizes"]
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def jobs() -> dict[str, str]:
     """`<workflow>#<job>` -> the job's whole definition as text, for every workflow job."""
     found = {}
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER) or {}
         for name, job in (document.get("jobs") or {}).items():
             found[f"{path.name}#{name}"] = json.dumps(job)
     return found

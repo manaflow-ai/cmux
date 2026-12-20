@@ -40,10 +40,16 @@ def steps_after_install(job: dict) -> list[dict]:
     return [step for step in steps[first + 1:] if "run" in step]
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def offenders() -> list[str]:
     found = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text()) or {}
+        raw = path.read_text(encoding="utf-8")
+        if "\\" not in raw and "gh_budget_wait.sh" not in raw:
+            continue
+        doc = yaml.load(raw, Loader=_YAML_LOADER) or {}
         for name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict) or not installs_shim(job):
                 continue
@@ -65,7 +71,7 @@ class WaitFitsTheJob(unittest.TestCase):
         self.assertEqual(offenders(), [])
 
     def test_the_gallery_comment_job_is_covered(self) -> None:
-        doc = yaml.safe_load((WORKFLOWS / "gallery-advisory.yml").read_text())
+        doc = yaml.load((WORKFLOWS / "gallery-advisory.yml").read_text(encoding="utf-8"), Loader=_YAML_LOADER)
         job = doc["jobs"]["comment"]
         self.assertTrue(installs_shim(job))
         self.assertLess(int(workflow_jobs.effective_env(doc, job)["GH_BUDGET_WAIT_MAX_SECONDS"]), job["timeout-minutes"] * 60)

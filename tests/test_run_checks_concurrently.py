@@ -6,6 +6,7 @@ them 55 s and 42 s (job 118379816214). Run concurrently, the step takes about as
 long as its slowest script; every script still runs, its output still prints
 whole and in order, and any failure fails the step by name.
 """
+from __future__ import annotations
 
 import os
 import re
@@ -27,6 +28,17 @@ import busy_host  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/ci/run-checks-concurrently.sh"
 WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_WORKFLOW_DOC_CACHE: tuple[tuple[str, int, int], dict] | None = None
+
+
+def _workflow_doc() -> dict:
+    global _WORKFLOW_DOC_CACHE
+    st = WORKFLOW.stat()
+    key = (str(WORKFLOW), st.st_mtime_ns, st.st_size)
+    if _WORKFLOW_DOC_CACHE is None or _WORKFLOW_DOC_CACHE[0] != key:
+        _WORKFLOW_DOC_CACHE = (key, yaml.load(inline_steps(WORKFLOW.read_text(encoding="utf-8")), Loader=_YAML_LOADER))
+    return _WORKFLOW_DOC_CACHE[1]
 
 
 def run(commands: str, *args: str, budget: str | None = None) -> subprocess.CompletedProcess:
@@ -190,7 +202,7 @@ exec "$REAL_CAT" "$@"
     def test_the_checks_job_starts_the_prepush_gate_first(self):
         # The prepush gate suite is the pool's longest command (238 s on Linux, 693 s on a mini): started first, a
         # pool as narrow as the job's share does not leave it for last.
-        document = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))
+        document = _workflow_doc()
         start = next(s for s in document["jobs"]["checks"]["steps"]
                      if "run-checks-concurrently.sh --start" in str(s.get("run", "")))
         listed = re.search(r"< (scripts/ci/\S+)\s*$", start["run"], re.M)
@@ -227,7 +239,7 @@ exec "$REAL_CAT" "$@"
         self.assertEqual(run("# nothing\n").returncode, 2)
 
     def test_the_checks_job_runs_its_script_tests_through_it(self):
-        document = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))
+        document = _workflow_doc()
         checks = document["jobs"]["checks"]["steps"]
         step = next(step for step in checks if step.get("id") == "script-tests")
         self.assertIn('scripts/ci/run-checks-concurrently.sh --wait "$RUNNER_TEMP/background-checks" script-tests',
@@ -303,7 +315,7 @@ class APoolDeadlineEndsInAVerdict(unittest.TestCase):
         self.assertIn("late", result.stdout)
 
     def test_the_checks_job_sets_a_deadline_inside_its_cap(self):
-        document = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))
+        document = _workflow_doc()
         job = document["jobs"]["checks"]
         start = next(s for s in job["steps"] if "run-checks-concurrently.sh --start" in str(s.get("run", "")))
         self.assertIn('--deadline-at "$deadline"', start["run"])

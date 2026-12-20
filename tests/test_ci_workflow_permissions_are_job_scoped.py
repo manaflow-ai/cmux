@@ -26,6 +26,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 # Workflows that knowingly keep a workflow-level write scope, by file name, each
 # with a one-line reason. Empty: every workflow that had one was moved to
@@ -45,7 +46,10 @@ def violations(paths: list[Path], allowlist: dict[str, str] = ALLOWLIST) -> list
     failures: list[str] = []
     seen: set[str] = set()
     for path in paths:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if path.name not in allowlist and "write" not in text and "\\" not in text:
+            continue
+        document = yaml.load(text, Loader=_YAML_LOADER)
         if not isinstance(document, dict):
             continue
         seen.add(path.name)

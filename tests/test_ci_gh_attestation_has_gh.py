@@ -11,6 +11,7 @@ every such job sources it in the gh step or an earlier one.
 
 GitHub-hosted jobs (RUNNER_POOLS.provenance) and macOS jobs have a current gh and are exempt.
 """
+from __future__ import annotations
 
 import sys
 import os
@@ -58,11 +59,17 @@ def violations(jobs: dict) -> list[str]:
     return found
 
 
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
 class GhAttestationHasGh(unittest.TestCase):
     def test_every_workflow(self) -> None:
         problems = []
         for path in WORKFLOWS:
-            workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader) or {}
+            raw = path.read_text(encoding="utf-8")
+            if "\\" not in raw and "attestation" not in raw:
+                continue
+            workflow = yaml.load(raw, Loader=_BASE_LOADER) or {}
             problems += [f"{path.name}: {v}" for v in violations(workflow.get("jobs") or {})]
         self.assertEqual(problems, [], "\n".join(problems))
 

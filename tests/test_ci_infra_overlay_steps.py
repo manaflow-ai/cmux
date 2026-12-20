@@ -13,10 +13,17 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci" / "_vendor"))
-import yaml  # noqa: E402
+try:
+    import yaml  # noqa: E402
+except ImportError:
+    sys.path.insert(0, str(ROOT / "scripts" / "ci" / "_vendor"))
+    import yaml  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_INLINE_LAY_RE = re.compile(r"\./(?:[\w.-]+/)*\.github/actions/ci-infra-lay")
+_SCRIPTS_CI_RE = re.compile(r"(?<![\w./$])scripts/ci/")
+_UNSAFE_FETCH_REF_RE = re.compile(r"github\.(head_ref|event\.pull_request)|inputs\.")
 GUARD = "[deterministic guard]"
 JOB = "ci-infra-overlay"
 LAY = "Lay ci-stable scripts/ci (RFD 0284)"
@@ -78,7 +85,7 @@ def cmux_tree(step: dict) -> bool:
 
 
 def findings(name: str, text: str, reads: set[str]) -> list[str]:
-    doc = yaml.safe_load(text)
+    doc = yaml.load(text, Loader=_YAML_LOADER)
     called = only_called(doc)
     out = []
     jobs = {k: j for k, j in (doc.get("jobs") or {}).items() if isinstance(j, dict)}
@@ -114,7 +121,7 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             dest = str(args.get("path", "")).rstrip("/")
             # Check the action before the label: both forms use the same name.
             # A job whose only cmux tree is nested calls the action from that checkout (./NESTED/.github/actions/...).
-            inline = (re.fullmatch(r"\./(?:[\w.-]+/)*\.github/actions/ci-infra-lay", uses) is not None or
+            inline = (_INLINE_LAY_RE.fullmatch(uses) is not None or
                       uses.startswith("manaflow-ai/cmux/.github/actions/ci-infra-lay@"))
             if inline and args.get("what", "scripts") == "tests":
                 continue
@@ -162,7 +169,7 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 for path in checkout_paths
             )
             if (tree and laid and any(p in cwd for p in checkout_paths) and
-                    re.search(r"(?<![\w./$])scripts/ci/", str(step.get("run", ""))) and
+                    _SCRIPTS_CI_RE.search(str(step.get("run", ""))) and
                     cwd.rstrip("/") + "/scripts/ci" not in destinations):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
                            f"but lays it at {sorted(destinations)!r}")
@@ -176,11 +183,10 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
 
 
 def fetch_findings(text: str) -> list[str]:
-    doc = yaml.safe_load(text)
+    doc = yaml.load(text, Loader=_YAML_LOADER)
     steps = str([step for job in (doc.get("jobs") or {}).values() for step in job.get("steps") or []
                  if isinstance(step, dict) and step.get("id") == "fetch"])
-    if "ref=ci-stable" in steps and "${{ vars.CI_INFRA_PIN }}" in steps and not re.search(
-            r"github\.(head_ref|event\.pull_request)|inputs\.", steps):
+    if "ref=ci-stable" in steps and "${{ vars.CI_INFRA_PIN }}" in steps and not _UNSAFE_FETCH_REF_RE.search(steps):
         return []
     return [f"{REUSABLE} fetches a ref other than ci-stable or vars.CI_INFRA_PIN (a pull request could pick it)"]
 
@@ -192,7 +198,9 @@ def mirror_lay_findings(name: str, text: str) -> list[str]:
     """A job that lays ci-stable with ./.github/actions/ci-infra-lay needs that action in its checkout. The fallback
     actions/checkout lists it in sparse-checkout; the host-mirror checkout before it must list it too, or every run the
     mirror serves fails at the lay step with "Can't find 'action.yml'" (cmux-tui-tree-loop.yml after #82191)."""
-    doc = yaml.safe_load(text) or {}
+    if ("mirror-checkout" not in text or LAY_ACTION not in text) and "\\" not in text:
+        return []
+    doc = yaml.load(text, Loader=_YAML_LOADER) or {}
     bad = []
     for job_name, job in (doc.get("jobs") or {}).items():
         steps = [s for s in (job or {}).get("steps") or [] if isinstance(s, dict)]

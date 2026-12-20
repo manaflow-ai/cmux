@@ -15,6 +15,7 @@ these let the status go missing with nothing red:
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -44,8 +45,25 @@ OWN_RESULT = re.compile(r"\$\{\{\s*job\.status\s*\}\}")
 LOST = "The self-hosted runner lost communication with the server. Verify the machine is running."
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=2)
+def _jobs_cached() -> dict:
+    return yaml.load(inline_steps(CMUX_NEXT.read_text(encoding="utf-8")), Loader=_YAML_LOADER)["jobs"]
+
+
 def jobs() -> dict:
-    return yaml.safe_load(inline_steps(CMUX_NEXT.read_text()))["jobs"]
+    return _clone_yaml(_jobs_cached())
 
 
 class FakeApi:
@@ -91,7 +109,10 @@ class StatusFromOutside(unittest.TestCase):
     def test_no_status_is_posted_from_inside_the_job_it_reports(self):
         found = []
         for path in sorted(WORKFLOWS.glob("*.yml")):
-            for job_id, job in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+            raw = path.read_text(encoding="utf-8")
+            if "\\" not in raw and ("/statuses/" not in raw or "job.status" not in raw):
+                continue
+            for job_id, job in ((yaml.load(raw, Loader=_YAML_LOADER) or {}).get("jobs") or {}).items():
                 for step in job.get("steps") or []:
                     text = (step.get("run") or "") + json.dumps(step.get("env") or {})
                     if STATUS_POST.search(text) and OWN_RESULT.search(text):
@@ -612,7 +633,7 @@ class DeferredTreeHasAFiller(unittest.TestCase):
         limited = pin.split("    rate-limited)\n", 1)[1].split(";;", 1)[0]
         self.assertIn("refill=1", limited)
         self.assertIn('echo "tree_refill=1"', pin)
-        artifacts = yaml.safe_load((WORKFLOWS / "cmux-tui-artifacts.yml").read_text())["jobs"]
+        artifacts = yaml.load((WORKFLOWS / "cmux-tui-artifacts.yml").read_text(encoding="utf-8"), Loader=_YAML_LOADER)["jobs"]
         steps = artifacts["notify-unpublished-tree"]["steps"]
         names = [step.get("name") for step in steps]
         report = steps[names.index("Report the unpublished tree to the cmux-next runs that wait for it")]

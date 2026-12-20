@@ -24,6 +24,7 @@ pinned by `tests/test_release_homebrew_gate.py` and is not repeated here.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import re
@@ -71,9 +72,19 @@ ON_MAIN_ONLY = {
 }
 
 
-def load(path: Path) -> dict:
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@functools.lru_cache(maxsize=512)
+def _load_cached(path_str: str, mtime_ns: int, size: int) -> dict:
+    del mtime_ns, size
+    document = yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_YAML_LOADER)
     return document if isinstance(document, dict) else {}
+
+
+def load(path: Path) -> dict:
+    st = path.stat()
+    return _load_cached(str(path), st.st_mtime_ns, st.st_size)
 
 
 def triggers(document: dict) -> dict:

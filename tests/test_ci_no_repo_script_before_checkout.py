@@ -34,6 +34,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_REPO_BARE_RE = re.compile(r"(?:\./)?(?:scripts|tests|tools|cmux-tui|webviews|Packages)/[\w./-]+")
 # A repository path at a command position: line start, after `bash`/`sh`/`python3`/`source`/`.`, or after `&&`/`;`/`|`.
 REPO_PATH = re.compile(
     r"(?:^|[;&|]\s*|\b(?:bash|sh|zsh|python3?|source|exec)\s+(?:-\S+\s+)*|^\.\s+)"
@@ -69,7 +71,7 @@ def is_owned_checkout(step: dict) -> bool:
 
 def tests_for_itself(run: str, m: re.Match) -> bool:
     """The step runs the path only after `[ -f PATH ]` (or `test -f PATH`) said it is there: #79019's claim."""
-    path = re.search(r"(?:\./)?(?:scripts|tests|tools|cmux-tui|webviews|Packages)/[\w./-]+", m.group(0)).group(0)
+    path = _REPO_BARE_RE.search(m.group(0)).group(0)
     bare = re.escape(path.removeprefix("./"))
     return bool(re.search(r"(?:\[|\btest)\s+-f\s+[\"']?(?:\./)?" + bare + r"\b", run[:m.end()]))
 
@@ -107,10 +109,19 @@ def checkout_span(steps: list) -> int:
     return last
 
 
-def shell_offenders() -> list[str]:
-    found: list[str] = []
+def _checkout_workflows() -> list[tuple[str, dict]]:
+    docs: list[tuple[str, dict]] = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text()) or {}
+        text = path.read_text(encoding="utf-8")
+        if "checkout" not in text.lower() and "\\" not in text:
+            continue
+        docs.append((path.name, yaml.load(text, Loader=_YAML_LOADER) or {}))
+    return docs
+
+
+def shell_offenders(docs: list[tuple[str, dict]] | None = None) -> list[str]:
+    found: list[str] = []
+    for fname, doc in (docs if docs is not None else _checkout_workflows()):
         workflow_shell = ((doc.get("defaults") or {}).get("run") or {}).get("shell")
         for job_id, job in (doc.get("jobs") or {}).items():
             job = job or {}
@@ -122,28 +133,31 @@ def shell_offenders() -> list[str]:
                 shell = str(step.get("shell") or job_shell or "")
                 if m := REPO_PATH.search(shell) or WORKSPACE_PATH.search(shell):
                     name = step.get("name") or str(step["run"]).splitlines()[0]
-                    found.append(f"{path.name}: job {job_id}: step {name!r} runs under shell {m.group(0).strip()!r} before checkout")
+                    found.append(f"{fname}: job {job_id}: step {name!r} runs under shell {m.group(0).strip()!r} before checkout")
     return found
 
 
-def offenders() -> list[str]:
+def offenders(docs: list[tuple[str, dict]] | None = None) -> list[str]:
     found: list[str] = []
-    for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text()) or {}
+    for fname, doc in (docs if docs is not None else _checkout_workflows()):
         for job_id, job in (doc.get("jobs") or {}).items():
             steps = (job or {}).get("steps") or []
             if not any(is_checkout(s) for s in steps if isinstance(s, dict)):
                 continue
-            found += scan(f"{path.name}: job {job_id}", steps)
+            found += scan(f"{fname}: job {job_id}", steps)
     return found
 
 
 class NoRepoScriptBeforeCheckout(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.checkout_docs = _checkout_workflows()
+
     def test_no_step_runs_a_repository_path_before_checkout(self) -> None:
-        self.assertEqual(offenders(), [], "move these steps after actions/checkout, or inline them")
+        self.assertEqual(offenders(self.checkout_docs), [], "move these steps after actions/checkout, or inline them")
 
     def test_no_step_before_checkout_runs_under_a_repository_shell(self) -> None:
-        self.assertEqual(shell_offenders(), [], "give these steps `shell: bash`")
+        self.assertEqual(shell_offenders(self.checkout_docs), [], "give these steps `shell: bash`")
 
     def test_the_detector_finds_the_2026_12_09_case(self) -> None:
         self.assertTrue(REPO_PATH.search("python3 scripts/ci/overmac-shell.py {0}"))

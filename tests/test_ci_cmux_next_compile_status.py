@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import copy
 import time
 import unittest
 from pathlib import Path
@@ -105,8 +106,22 @@ GAPS = {"PROBE_GAP": "0", "READ_GAP": "0", "POST_GAP": "0", "LIMIT_GAP": "0"}
 NO_VERDICT_LINE = re.compile(r"cmux-next/compile is not a pass for \S+ \((?!fail\))")
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_WORKFLOW_CACHE: tuple[tuple[str, int, int], dict] | None = None
+
+
+def _workflow_jobs() -> dict:
+    global _WORKFLOW_CACHE
+    st = WORKFLOW.stat()
+    key = (str(WORKFLOW), st.st_mtime_ns, st.st_size)
+    if _WORKFLOW_CACHE is None or _WORKFLOW_CACHE[0] != key:
+        doc = yaml.load(inline_steps(WORKFLOW.read_text(encoding="utf-8")), Loader=_YAML_LOADER)
+        _WORKFLOW_CACHE = (key, doc["jobs"])
+    return _WORKFLOW_CACHE[1]
+
+
 def job() -> dict:
-    return yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["compile-status"]
+    return copy.deepcopy(_workflow_jobs()["compile-status"])
 
 
 def main_step(j: dict) -> dict:
@@ -238,15 +253,16 @@ class StatusMapping(unittest.TestCase):
                 self.assertEqual(len(self.git_reads), git_reads)
 
     def test_the_superseded_gate_is_a_repo_variable_defaulting_on(self):
+        jobs = _workflow_jobs()
         for name in ("compile-status", "release-compile-fast"):
-            job = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"][name]
+            job = jobs[name]
             env = next(step["env"] for step in job["steps"] if "run" in step and "SUPERSEDED_GATE" in step.get("env", {}))
             self.assertEqual(env["SUPERSEDED_GATE"], "${{ vars.CMUX_NEXT_SUPERSEDED_COMPILE_GATE || '1' }}")
-        admission = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile-fast-admission"]
+        admission = jobs["release-compile-fast-admission"]
         self.assertIn("needs.release-compile-fast.outputs.verdict != 'superseded'", admission["if"])
 
     def test_a_stale_push_without_a_verdict_skips_the_mac_fallback_behind_a_repo_variable(self):
-        job = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile-fast"]
+        job = _workflow_jobs()["release-compile-fast"]
         env = next(step["env"] for step in job["steps"] if "run" in step and "STALE_PUSH_GATE" in step.get("env", {}))
         self.assertEqual(env["STALE_PUSH_GATE"], "${{ vars.CMUX_NEXT_STALE_PUSH_MAC_FALLBACK || '1' }}")
         script = (WORKFLOW.parents[2] / "scripts/ci/cmux-next-steps/fast-fleet-compile-check.sh").read_text(encoding="utf-8")
@@ -446,7 +462,7 @@ class StatusMapping(unittest.TestCase):
     def test_every_cmux_next_compile_post_waits_out_a_rate_limit(self):
         """The detector of this class: every step that posts cmux-next/compile uses the one post(), which reads the
         answer, names it, and waits out a GitHub rate limit; no bare curl to the statuses API sits beside it."""
-        workflow = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
+        workflow = _workflow_jobs()
         posters = {name: step["run"] for name, j in workflow.items() for step in j.get("steps", [])
                    if '"cmux-next/compile"' in step.get("run", "")}
         self.assertEqual(sorted(posters), ["compile-status", "compile-status-handoff"])
@@ -553,7 +569,7 @@ class Placement(unittest.TestCase):
         self.assertEqual(job()["outputs"]["handoff"], "${{ steps.wait.outputs.handoff }}")
         # The fallback's own conditions: release-compile runs for a push (when release-compile-fast has no verdict)
         # and for a full-ci or mac_release same-repository pull request.
-        release = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile"]["if"]
+        release = _workflow_jobs()["release-compile"]["if"]
         for needle in ("github.event_name != 'pull_request'", "contains(needs.path_route.outputs.labels, ',full-ci,')",
                        "needs.path_route.outputs.mac_release == 'true'", "(github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true')"):
             self.assertIn(needle, release)
@@ -582,7 +598,7 @@ class FastCheckLinuxRoute(unittest.TestCase):
         if reply is None or reply.get("state") == "running":
             env = {**env, "WAIT_SECONDS": "5", "READ_GAP": "1"}  # no terminal answer until the deadline: keep it short
         env = {**GAPS, **env}
-        step = next(step for step in yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
+        step = next(step for step in _workflow_jobs()
                     ["release-compile-fast"]["steps"] if step.get("id") == "compile")
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp, "bin")
@@ -635,7 +651,7 @@ class FastCheckLinuxRoute(unittest.TestCase):
             with self.subTest(env=env):
                 code, verdict, reads = self.run_step(self.reply("superseded"), WAIT_SECONDS="400", **env)
                 self.assertEqual((code, verdict, len(reads)), (0, "unavailable", 1))
-        release = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile"]["if"]
+        release = _workflow_jobs()["release-compile"]["if"]
         self.assertIn("needs.release-compile-fast.outputs.verdict == 'unavailable'", release)
 
     def test_a_gateway_runner_submits_its_own_check_and_never_reads_the_result(self):
@@ -653,7 +669,7 @@ class FastCheckLinuxRoute(unittest.TestCase):
         self.assertEqual((code, verdict, reads), (0, "unavailable", []))
 
     def test_the_wait_fits_the_job(self):
-        job = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile-fast"]
+        job = _workflow_jobs()["release-compile-fast"]
         run = next(step["run"] for step in job["steps"] if step.get("id") == "compile")
         self.assertIn("WAIT_SECONDS:-1200", run)
         self.assertLessEqual(1200 + 120, job["timeout-minutes"] * 60 - 300)
@@ -667,7 +683,7 @@ def base_red_excuse():
 
 
 def handoff_job() -> dict:
-    return yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["compile-status-handoff"]
+    return copy.deepcopy(_workflow_jobs()["compile-status-handoff"])
 
 
 class ResultsServer(http.server.ThreadingHTTPServer):
@@ -807,7 +823,7 @@ class ResultsServiceDown(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertRegex(output.strip(), r"^handoff=HTTP 000 for [3-9] s$")
         self.assertEqual([p["state"] for p in self.server.posts], ["pending", "pending"])
-        step = next(step for step in yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
+        step = next(step for step in _workflow_jobs()
                     ["release-compile-fast"]["steps"] if step.get("id") == "compile")
         self.server.reads.clear()
         started = time.monotonic()
@@ -816,7 +832,7 @@ class ResultsServiceDown(unittest.TestCase):
         self.assertEqual((code, output.strip()), (0, "verdict=unavailable"))
 
     def test_the_fast_checks_route_hands_the_push_to_the_mac(self):
-        step = next(step for step in yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
+        step = next(step for step in _workflow_jobs()
                     ["release-compile-fast"]["steps"] if step.get("id") == "compile")
         code, _, output = self.bash(step["run"], REF=SHA, GATEWAY="", PROBE_GAP="1", SUPERSEDED_GATE="0")
         self.assertEqual((code, output.strip()), (0, "verdict=unavailable"))

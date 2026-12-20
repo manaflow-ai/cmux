@@ -33,6 +33,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import github_token_budget_lint as lint  # noqa: E402
@@ -328,7 +329,10 @@ def readers(root: Path = ROOT) -> set[str]:
     found: set[str] = set()
     scripts = Scripts(root)
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        raw = path.read_text(encoding="utf-8")
+        if "actions/runs/" not in raw and "gh" not in raw and "\\" not in raw:
+            continue
+        workflow = yaml.load(raw, Loader=_YAML_LOADER) or {}
         if not isinstance(workflow, dict):
             continue
         for job in (workflow.get("jobs") or {}).values():
@@ -342,6 +346,16 @@ def readers(root: Path = ROOT) -> set[str]:
             if script_reads_own_run(path.read_text(encoding="utf-8", errors="replace"), path.suffix == ".py"):
                 found.add(str(path.relative_to(root)))
     return found
+
+
+_ROOT_READERS: set[str] | None = None
+
+
+def _cached_root_readers() -> set[str]:
+    global _ROOT_READERS
+    if _ROOT_READERS is None:
+        _ROOT_READERS = readers(ROOT)
+    return set(_ROOT_READERS)
 
 
 class Detection(unittest.TestCase):
@@ -399,7 +413,7 @@ class Detection(unittest.TestCase):
 
 class Ratchet(unittest.TestCase):
     def test_no_new_reader_and_no_stale_baseline_line(self):
-        found = readers()
+        found = _cached_root_readers()
         new = sorted(found - BASELINE)
         gone = sorted(BASELINE - found)
         self.assertEqual(new, [], "these read their own run over REST on github.token; pass the state with "
@@ -410,7 +424,7 @@ class Ratchet(unittest.TestCase):
 
 class RefusalNamed(unittest.TestCase):
     def test_every_script_reader_names_why_it_was_refused(self):
-        scripts = {name for name in readers() if name.startswith("scripts/")}
+        scripts = {name for name in _cached_root_readers() if name.startswith("scripts/")}
         silent = {name for name in scripts if not NAMES_REFUSAL.search((ROOT / name).read_text(encoding="utf-8"))}
         new = sorted(silent - SWALLOWS)
         gone = sorted(SWALLOWS - silent)

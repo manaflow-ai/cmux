@@ -11,10 +11,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci" / "_vendor"))
-import yaml  # noqa: E402
+try:
+    import yaml  # noqa: E402
+except ImportError:
+    sys.path.insert(0, str(ROOT / "scripts" / "ci" / "_vendor"))
+    import yaml  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 LAY_SCRIPTS = "Lay ci-stable scripts/ci (RFD 0284)"
 LAY_TESTS = "Lay ci-stable copied tests (RFD 0284)"
 RERUN = "A rerun lays ci-infra/stable as it is now (RFD 0284)"
@@ -22,7 +26,7 @@ EXEMPT_WORKFLOWS = {"changed-tests.yml"}
 
 
 def load(path: Path) -> dict:
-    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER) or {}
 
 
 def uploads(step: dict) -> tuple[str, str] | None:
@@ -129,6 +133,15 @@ def run_misses(doc: dict, wf: str) -> list[str]:
 
 
 class ChangedTestsLayCopiedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.changed_test_workflows: list[tuple[str, dict]] = []
+        for wf in sorted(WORKFLOWS.glob("*.yml")):
+            text = wf.read_text(encoding="utf-8")
+            if "changed_test_files.py" not in text and "\\" not in text:
+                continue
+            cls.changed_test_workflows.append((wf.name, yaml.load(text, Loader=_YAML_LOADER) or {}))
+
     @unittest.skipUnless(PRODUCER.is_file(), "artifact producer retired")
     def test_the_overlay_uploads_the_copied_tests_with_the_scripts(self) -> None:
         doc = load(PRODUCER)
@@ -143,14 +156,14 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
 
     def test_a_rerun_re_resolves_the_overlay(self) -> None:
         misses = []
-        for wf in sorted(WORKFLOWS.glob("*.yml")):
-            misses += rerun_misses(load(wf), wf.name)
+        for name, doc in self.changed_test_workflows:
+            misses += rerun_misses(doc, name)
         self.assertEqual(misses, [])
 
     def test_every_changed_tests_run_lays_the_copied_tests_last(self) -> None:
         misses = []
-        for wf in sorted(WORKFLOWS.glob("*.yml")):
-            misses += run_misses(load(wf), wf.name)
+        for name, doc in self.changed_test_workflows:
+            misses += run_misses(doc, name)
         self.assertEqual(misses, [])
 
     def test_changed_tests_runs_the_pr_checkout_without_an_overlay(self) -> None:

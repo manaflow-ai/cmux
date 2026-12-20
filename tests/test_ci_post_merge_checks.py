@@ -44,6 +44,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 LIST = ROOT / ".github" / "post-merge-checks.json"
 BASE = "feat-cmux-next"
 KINDS = ("check", "publish")
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def branch_pattern(glob: str) -> re.Pattern[str]:
@@ -173,7 +174,7 @@ def post_merge_only(workflows: dict[str, dict], base: str = BASE, table: str | N
 
 def load_workflows() -> dict[str, dict]:
     return {
-        path.name: yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        path.name: yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER) or {}
         for path in sorted(WORKFLOWS.glob("*.y*ml"))
     }
 
@@ -262,18 +263,20 @@ def folded(workflows: dict[str, dict]) -> set[str]:
 
 
 class PostMergeChecksListTest(unittest.TestCase):
-    def setUp(self) -> None:
-        workflows = load_workflows()
-        self.found = post_merge_only(workflows) - folded(workflows)
-        self.listed = load_list()
-        self.entries = self.listed["workflows"]
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.workflows = load_workflows()
+        cls.post_merge = post_merge_only(cls.workflows)
+        cls.folded_workflows = folded(cls.workflows)
+        cls.found = cls.post_merge - cls.folded_workflows
+        cls.listed = load_list()
+        cls.entries = cls.listed["workflows"]
 
     def test_each_folded_workflow_still_runs_on_the_push(self) -> None:
-        workflows = load_workflows()
-        self.assertEqual(folded(workflows), set(FOLDED), "a folded step is gone or left the pipeline's jobs")
+        self.assertEqual(self.folded_workflows, set(FOLDED), "a folded step is gone or left the pipeline's jobs")
         for name in FOLDED:
             with self.subTest(workflow=name):
-                self.assertIn(name, post_merge_only(workflows), "it runs on a pull request again: drop it from FOLDED")
+                self.assertIn(name, self.post_merge, "it runs on a pull request again: drop it from FOLDED")
 
     def test_every_post_merge_only_workflow_is_listed(self) -> None:
         for name in sorted(self.found - set(self.entries)):
@@ -304,7 +307,7 @@ class CloudProbeRequestRoutingTest(unittest.TestCase):
     """Dry-run the dispatcher shell without credentials, network or cloud machines."""
 
     def test_dispatch_and_multi_commit_push_routes(self) -> None:
-        workflow = yaml.safe_load((WORKFLOWS / "cloud-probes.yml").read_text())
+        workflow = yaml.load((WORKFLOWS / "cloud-probes.yml").read_text(encoding="utf-8"), Loader=_YAML_LOADER)
         route = next(step["run"] for step in workflow["jobs"]["probes"]["steps"]
                      if step.get("id") == "route")
         with tempfile.TemporaryDirectory() as tmp:

@@ -32,6 +32,9 @@ from pathlib import Path
 
 import yaml
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_ORIG_SAFE_LOAD = yaml.safe_load
+
 ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "scripts" / "ci" / "api_call_log"
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -57,10 +60,12 @@ def bootstrap_inventory(root: Path) -> tuple[dict[str, list[str]], list[str]]:
     """Read each workflow once; retain only the distinct values and missing-log findings."""
     values: dict[str, list[str]] = {}
     missing = []
+    use_fast = yaml.safe_load is _ORIG_SAFE_LOAD
     for path in sorted(root.glob("*.y*ml")):
         if path.name in OWN_FORM or path.name in LEO_GATED:
             continue
-        doc = yaml.safe_load(path.read_text())
+        raw = path.read_text(encoding="utf-8")
+        doc = yaml.load(raw, Loader=_YAML_LOADER) if use_fast else yaml.safe_load(raw)
         value = ((doc or {}).get("env") or {}).get("BASH_ENV") if isinstance(doc, dict) else None
         # Preserve the original behavior: .yml values are driven, while both extensions
         # are checked for missing bootstrap declarations.

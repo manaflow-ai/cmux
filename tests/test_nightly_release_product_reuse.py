@@ -12,6 +12,7 @@ The key and the record namespace are tests/test_nightly_release_product_key.py.
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 import os
@@ -362,6 +363,14 @@ class Recording(unittest.TestCase):
         self.assertEqual((owned["kind"], owned["fresh_vm"]), ("owned", False))
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@functools.lru_cache(maxsize=4)
+def _parse_yaml_text(text: str) -> dict:
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
 class Workflow(unittest.TestCase):
     def setUp(self):
         text = write_out_step_aliases(nightly_source())
@@ -379,7 +388,7 @@ class Workflow(unittest.TestCase):
                                  f"${{{{ needs.decide.outputs.{name} }}}}")
 
     def lookup_env(self) -> dict:
-        doc = yaml.safe_load(nightly_source())
+        doc = _parse_yaml_text(nightly_source())
         step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("id") == "nightly-product")
         return {k: str(v).strip() for k, v in (step.get("env") or {}).items()}
 
@@ -419,7 +428,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_xcodebuild_step_is_skipped_on_a_hit(self):
         # Read through YAML: the step's if may be a shared anchor (`if: *same-if-1`).
-        doc = yaml.safe_load(nightly_source())
+        doc = _parse_yaml_text(nightly_source())
         build = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == "Build nightly app (Release)")
         self.assertIn("steps.nightly-product.outputs.hit != 'true'", str(build.get("if")))
 

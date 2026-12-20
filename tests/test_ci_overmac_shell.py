@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+from __future__ import annotations
+
 import importlib.util
 import io
 import os
@@ -109,7 +111,7 @@ class OvermacShell(unittest.TestCase):
                      "--backend", "host-world", str(script)],
                     env={**os.environ, "TMPDIR": str(root),
                          "WORLD_RECEIPT": str(receipt), "WORLD_READY": str(ready)},
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
                 child_pid = None
                 world = None
@@ -250,8 +252,12 @@ class OvermacShell(unittest.TestCase):
         # A relative script in a job default shell resolves against each step's
         # working-directory, so a step under Packages/... cannot find it.
         offenders = []
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            doc = yaml.safe_load(path.read_text()) or {}
+            raw = path.read_text(encoding="utf-8")
+            if "\\" not in raw and "shell" not in raw:
+                continue
+            doc = yaml.load(raw, Loader=loader) or {}
             for name, job in (doc.get("jobs") or {}).items():
                 run_defaults = ((job or {}).get("defaults") or {}).get("run") or {}
                 shell = str(run_defaults.get("shell") or "")

@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github/workflows"
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 PR_EVENTS = {"pull_request", "pull_request_target"}
 FORK_GUARD = re.compile(
@@ -94,7 +95,10 @@ def gated_by_opt_in(name: str, jobs: dict, seen: set[str] | None = None) -> bool
 def violations(paths: list[Path]) -> list[str]:
     failures: list[str] = []
     for path in paths:
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if "tailscale/github-action@" not in text and "\\" not in text:
+            continue
+        document = yaml.load(text, Loader=_YAML_LOADER)
         if not isinstance(document, dict) or not (triggers(document) & PR_EVENTS):
             continue
         jobs = document.get("jobs") or {}

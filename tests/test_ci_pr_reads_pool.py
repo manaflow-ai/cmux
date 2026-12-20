@@ -25,8 +25,6 @@ import sys
 import unittest
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 sys.path.insert(0, str(ROOT / "tests"))
@@ -36,6 +34,7 @@ PR_EVENTS = {"pull_request", "merge_group"}
 GH_CALL = re.compile(r"(^|[\s;|&($])gh (api|pr|run|issue|label|release)\b", re.M)
 DISPATCH = re.compile(r"gh workflow run|/dispatches\b")
 LONE = re.compile(r"^\$\{\{\s*(github\.token|secrets\.GITHUB_TOKEN)\s*\}\}$")
+_ALWAYS_STYLE_RE = re.compile(r"\b(always|cancelled|failure)\(\)")
 SAME_REPO = "github.event.pull_request.head.repo.full_name == github.repository"
 POOL_FILES = ("scripts/ci/ci_pool_tokens.py", "scripts/ci/gh_http.py", "scripts/ci/gh_budget_wait.sh")
 
@@ -101,17 +100,27 @@ def step_name(step: dict, i: int) -> str:
     return str(step.get("name") or step.get("id") or i)
 
 
-def pr_steps():
-    """(file, job id, job, index, step) for every step of a workflow a PR event starts."""
+def _pr_workflow_docs() -> list[tuple[str, dict]]:
+    docs: list[tuple[str, dict]] = []
     for wf in sorted(WORKFLOWS.glob("*.yml")):
+        text = wf.read_text(encoding="utf-8")
+        if "pull_request" not in text and "merge_group" not in text and "\\" not in text:
+            continue
         doc = workflow_jobs.document(wf)  # each job a Job carrying the workflow env it inherits
         if not (triggers(doc) & PR_EVENTS):
             continue
+        docs.append((wf.name, doc))
+    return docs
+
+
+def pr_steps(docs: list[tuple[str, dict]] | None = None):
+    """(file, job id, job, index, step) for every step of a workflow a PR event starts."""
+    for name, doc in (docs if docs is not None else _pr_workflow_docs()):
         for jid, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
             for i, step in enumerate(job.get("steps") or []):
-                yield wf.name, jid, job, i, step
+                yield name, jid, job, i, step
 
 
 def _split_top(cond: str, op: str) -> list[str]:
@@ -163,7 +172,7 @@ def pr_jobs(doc: dict) -> set[str]:
             needs = job.get("needs") or []
             needs = [needs] if isinstance(needs, str) else needs
             cond = str(job.get("if") or "")
-            if any(n not in out for n in needs) and not re.search(r"\b(always|cancelled|failure)\(\)", cond):
+            if any(n not in out for n in needs) and not _ALWAYS_STYLE_RE.search(cond):
                 out.discard(jid)
                 changed = True
     return out
@@ -175,9 +184,15 @@ def env_of(job: dict, step: dict) -> dict:
 
 
 class PrReadsPool(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.pr_docs = _pr_workflow_docs()
+        cls.steps_list = list(pr_steps(cls.pr_docs))
+        cls.runnable = {name: pr_jobs(doc) for name, doc in cls.pr_docs}
+
     def test_no_new_step_reads_on_github_token_alone(self) -> None:
         lone = []
-        for f, jid, job, i, step in pr_steps():
+        for f, jid, job, i, step in self.steps_list:
             run = step.get("run") or ""
             if step.get("continue-on-error") is True or not GH_CALL.search(run) or DISPATCH.search(run):
                 continue
@@ -192,7 +207,7 @@ class PrReadsPool(unittest.TestCase):
                          "(see cmux-next-pr-autofix.yml generated-drift), or review them in REVIEWED with why")
 
     def test_reviewed_steps_still_exist(self) -> None:
-        live = {(f, jid, step_name(step, i)) for f, jid, _job, i, step in pr_steps()}
+        live = {(f, jid, step_name(step, i)) for f, jid, _job, i, step in self.steps_list}
         # cmux#76071 cuts backend-migrations.yml's dead merge_group trigger (RFD 0217 R27); after it no PR event
         # starts that workflow, so its two entries may be gone. Drop them from REVIEWED once cmux#76071 has landed.
         cut = {("backend-migrations.yml", "plan", "Changed files and head migrations"),
@@ -203,8 +218,8 @@ class PrReadsPool(unittest.TestCase):
 
     def test_a_pooled_read_follows_a_base_branch_mint(self) -> None:
         pooled = 0
-        runnable = {f.name: pr_jobs(yaml.safe_load(f.read_text())) for f in WORKFLOWS.glob("*.yml")}
-        for f, jid, job, i, step in pr_steps():
+        runnable = self.runnable
+        for f, jid, job, i, step in self.steps_list:
             env = env_of(job, step)
             if "env.CI_POOL_GH_TOKEN" not in " ".join(str(v) for v in env.values()) or jid not in runnable[f]:
                 continue

@@ -57,11 +57,17 @@ def unguarded(workflow: dict) -> list[str]:
     return found
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 class BunCacheWarmDetector(unittest.TestCase):
     def test_every_pool_runner_bun_restore_skips_a_warm_cache(self) -> None:
         misses = {}
         for path in sorted(WORKFLOWS.glob("*.yml")):
-            bad = unguarded(yaml.safe_load(path.read_text()))
+            raw = path.read_text(encoding="utf-8")
+            if "\\" not in raw and (BUN_CACHE not in raw or not any(label in raw for label in POOL_LABELS)):
+                continue
+            bad = unguarded(yaml.load(raw, Loader=_YAML_LOADER))
             if bad:
                 misses[path.name] = bad
         self.assertEqual(misses, {}, "add the bun-warm step (see cmux-next-compile-preflight.yml) and its guard")

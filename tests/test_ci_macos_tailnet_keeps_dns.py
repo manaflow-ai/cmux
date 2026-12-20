@@ -34,8 +34,14 @@ def on_macos(job: dict) -> bool:
     return "macos" in workflow_jobs.runs_on(job).lower()
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def problems(path: Path) -> list[str]:
-    document = yaml.safe_load(path.read_text()) or {}
+    raw = path.read_text(encoding="utf-8")
+    if "\\" not in raw and "tailscale/github-action@" not in raw:
+        return []
+    document = yaml.load(raw, Loader=_YAML_LOADER) or {}
     found = []
     for name, job in (document.get("jobs") or {}).items():
         if not isinstance(job, dict) or not on_macos(job):

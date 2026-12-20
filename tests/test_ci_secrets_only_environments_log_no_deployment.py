@@ -21,6 +21,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_ENV_CHOICE_RE = re.compile(r"(?:&&|\|\|)\s*'([^']+)'")
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 
@@ -91,37 +93,49 @@ def environment_names(name: object) -> list[str]:
     if name == DECIDED_ENVIRONMENT:
         return ["release", "release-next"]
     if isinstance(name, str) and name.startswith("${{"):
-        return re.findall(r"(?:&&|\|\|)\s*'([^']+)'", name)
+        return _ENV_CHOICE_RE.findall(name)
     return [name] if isinstance(name, str) else []
 
 
-def offenders() -> list[str]:
-    found = []
+def _env_workflows() -> list[tuple[str, dict]]:
+    docs: list[tuple[str, dict]] = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        text = path.read_text(encoding="utf-8")
+        if "environment" not in text.lower() and "\\" not in text:
+            continue
+        docs.append((path.name, yaml.load(text, Loader=_YAML_LOADER) or {}))
+    return docs
+
+
+def offenders(docs: list[tuple[str, dict]] | None = None) -> list[str]:
+    found = []
+    for fname, workflow in (docs if docs is not None else _env_workflows()):
         for name, job in (workflow.get("jobs") or {}).items():
             environment = records_deployment(workflow, job)
             if environment:
                 want = "false" if environment.casefold() in SECRETS_ONLY else BASE_ONLY_DEPLOYMENT
-                found.append(f"{path.name} {name}: environment {environment!r} needs "
+                found.append(f"{fname} {name}: environment {environment!r} needs "
                              f"`environment: {{name: ..., deployment: {want}}}`")
     return found
 
 
 class SecretsOnlyEnvironmentsLogNoDeployment(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.env_docs = _env_workflows()
+
     def test_every_plain_secrets_only_environment_skips_the_deployment(self) -> None:
-        self.assertEqual(offenders(), [])
+        self.assertEqual(offenders(self.env_docs), [])
 
     def test_deployment_false_is_used_only_where_no_protection_rule_needs_it(self) -> None:
-        for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for fname, workflow in self.env_docs:
             for name, job in (workflow.get("jobs") or {}).items():
                 environment = workflow_jobs.resolve(job).environment if isinstance(job, dict) else None
                 if environment is not None and environment.get("deployment") is False:
                     names = environment_names(environment.get("name"))
-                    self.assertTrue(names, f"{path.name} {name}")
+                    self.assertTrue(names, f"{fname} {name}")
                     for each in names:
-                        self.assertIn(each, SECRETS_ONLY | DEPLOYMENT_FALSE_EXCEPTIONS, f"{path.name} {name}")
+                        self.assertIn(each, SECRETS_ONLY | DEPLOYMENT_FALSE_EXCEPTIONS, f"{fname} {name}")
 
     def test_each_form_that_still_records_a_deployment_is_caught(self) -> None:
         self.assertEqual(records_deployment({}, {"environment": "ci-bot"}), "ci-bot")

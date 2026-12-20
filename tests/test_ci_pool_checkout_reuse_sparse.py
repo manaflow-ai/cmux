@@ -13,6 +13,7 @@ head needs the pool VM's mirror, which a test cannot have.
 """
 from __future__ import annotations
 
+import functools
 import os
 import shutil
 import subprocess
@@ -33,14 +34,17 @@ TAIL_END = "workspace=$reuse"
 SPARSE_ON = "git config core.sparseCheckout true"
 
 
-def steps() -> list[tuple[str, str, str]]:
-    """(label, SPARSE, tail script) for every reusing pool checkout step that may run without patterns."""
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
+@functools.lru_cache(maxsize=1)
+def _steps_cached() -> tuple[tuple[str, str, str], ...]:
     found = []
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
         text = path.read_text(encoding="utf-8")
-        if TAIL_END not in text:
+        if "\\" not in text and (TAIL_END not in text or GUARD not in text):
             continue
-        for job_name, job in (yaml.load(text, Loader=yaml.BaseLoader).get("jobs") or {}).items():
+        for job_name, job in ((yaml.load(text, Loader=_BASE_LOADER) or {}).get("jobs") or {}).items():
             for step in job.get("steps") or []:
                 run = step.get("run") or ""
                 if TAIL_END not in run or GUARD not in run:
@@ -52,7 +56,12 @@ def steps() -> list[tuple[str, str, str]]:
                 end = run.index("\n", run.index(TAIL_END))
                 sparse = (step.get("env") or {}).get("SPARSE", "")
                 found.append((f"{path.name}:{job_name}:{step.get('name')}", sparse, run[start:end]))
-    return found
+    return tuple(found)
+
+
+def steps() -> list[tuple[str, str, str]]:
+    """(label, SPARSE, tail script) for every reusing pool checkout step that may run without patterns."""
+    return list(_steps_cached())
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -150,19 +159,24 @@ class PoolCheckoutReuse(unittest.TestCase):
 UNSET = "git config --unset-all extensions.worktreeConfig || true"
 
 
-def reusing_steps() -> list[tuple[str, str, dict]]:
-    """(label, run, env) for every pool checkout step that reuses the last job's .git and turns sparse mode on."""
+@functools.lru_cache(maxsize=1)
+def _reusing_steps_cached() -> tuple[tuple[str, str, dict], ...]:
     found = []
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
         text = path.read_text(encoding="utf-8")
-        if "reuse=reused" not in text:
+        if "\\" not in text and ("reuse=reused" not in text or "git config core.sparseCheckout true" not in text):
             continue
-        for job_name, job in (yaml.load(text, Loader=yaml.BaseLoader).get("jobs") or {}).items():
+        for job_name, job in ((yaml.load(text, Loader=_BASE_LOADER) or {}).get("jobs") or {}).items():
             for step in job.get("steps") or []:
                 run = step.get("run") or ""
                 if "reuse=reused" in run and "git config core.sparseCheckout true" in run:
                     found.append((f"{path.name}:{job_name}:{step.get('name')}", run, step.get("env") or {}))
-    return found
+    return tuple(found)
+
+
+def reusing_steps() -> list[tuple[str, str, dict]]:
+    """(label, run, env) for every pool checkout step that reuses the last job's .git and turns sparse mode on."""
+    return [(label, run, dict(env)) for label, run, env in _reusing_steps_cached()]
 
 
 class WorktreeConfigLeftBehind(unittest.TestCase):

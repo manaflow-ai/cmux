@@ -29,9 +29,15 @@ NO_CACHE_BASE_ONLY = tuple("${{ !startsWith(github.workspace, '/home/runner/work
                            for base in BASE_ONLY)
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def setup_bun_steps():
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        raw = path.read_text(encoding="utf-8")
+        if "\\" not in raw and "oven-sh/setup-bun" not in raw:
+            continue
+        data = yaml.load(raw, Loader=_YAML_LOADER) or {}
         for job_name, job in (data.get("jobs") or {}).items():
             cells = workflow_jobs.runs_on_cells(job)  # None: a matrix nothing resolves, checked as owned
             if cells is not None and not any(OWNED_ROUTE.search(cell) for cell in cells):

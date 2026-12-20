@@ -55,10 +55,16 @@ FORK_BRANCHES = (
 )
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def workflows() -> dict[str, dict]:
     found = {}
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = path.read_text(encoding="utf-8")
+        if "\\" not in raw and not any(ctx in raw for ctx in REQUIRED):
+            continue
+        document = yaml.load(raw, Loader=_YAML_LOADER)
         if isinstance(document, dict):
             found[path.name] = document
     return found

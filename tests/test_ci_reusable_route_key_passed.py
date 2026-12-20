@@ -11,6 +11,7 @@ declares it under `on.workflow_call.secrets`, the caller passes GLAEDA_ROUTE_APP
 """
 from __future__ import annotations
 
+import functools
 import sys
 from pathlib import Path
 import unittest
@@ -31,14 +32,24 @@ ALLOWED = {
 }
 
 
-def load(path: Path) -> dict:
-    # BaseLoader keeps the `on` key a string (the default loader reads it as True).
-    doc = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
+@functools.lru_cache(maxsize=64)
+def _load_cached(path_str: str, mtime_ns: int, size: int) -> dict:
+    del mtime_ns, size
+    doc = yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_BASE_LOADER)
     return doc if isinstance(doc, dict) else {}
 
 
+def load(path: Path) -> dict:
+    # BaseLoader keeps the `on` key a string (the default loader reads it as True).
+    st = path.stat()
+    return _load_cached(str(path), st.st_mtime_ns, st.st_size)
+
+
 def declared_route_key(path: Path) -> bool:
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     if f"secrets.{KEY}" not in text:
         return False
     on = load(path).get("on")
@@ -53,6 +64,9 @@ def misses() -> list[str]:
     callees = {p.name for p in WORKFLOWS.glob("*.y*ml") if declared_route_key(p)}
     found = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        raw = path.read_text(encoding="utf-8")
+        if "\\" not in raw and "./.github/workflows/" not in raw:
+            continue
         jobs = load(path).get("jobs")
         if not isinstance(jobs, dict):
             continue

@@ -248,7 +248,7 @@ class ActionFailsFastWithNoRoute(unittest.TestCase):
 
         import yaml
 
-        steps = yaml.safe_load((ROOT / ACTION / "action.yml").read_text())["runs"]["steps"]
+        steps = yaml.load((ROOT / ACTION / "action.yml").read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["runs"]["steps"]
         script = next(s["run"] for s in steps if s.get("name") == "Fetch the fleet client")
         tmp = Path(tempfile.mkdtemp())
         env = git_fixture_env.fixture_env({
@@ -315,9 +315,13 @@ class SparseCheckoutsCarryTheFetch(unittest.TestCase):
     def test_every_checkout_of_the_action_also_has_the_fetch_script(self):
         import yaml
 
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
         bad = []
         for wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            jobs = (yaml.safe_load(wf.read_text()) or {}).get("jobs") or {}
+            raw = wf.read_text(encoding="utf-8")
+            if "\\" not in raw and ACTION not in raw:
+                continue
+            jobs = (yaml.load(raw, Loader=loader) or {}).get("jobs") or {}
             for name, job in jobs.items():
                 steps = job.get("steps") or []
                 for i, step in enumerate(steps):

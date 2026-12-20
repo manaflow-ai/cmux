@@ -87,9 +87,10 @@ def job_sets(runs_on) -> list[frozenset[str]]:
 def workflow_sets(directory: Path = WORKFLOWS) -> dict[frozenset[str], list[str]]:
     import yaml  # noqa: PLC0415
 
+    loader = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
     out: dict[frozenset[str], list[str]] = {}
     for path in sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")]):
-        doc = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader) or {}
+        doc = yaml.load(path.read_text(encoding="utf-8"), Loader=loader) or {}
         for job_id, job in ((doc.get("jobs") or {}) if isinstance(doc, dict) else {}).items():
             items = workflow_jobs.runs_on_items(job) if isinstance(job, dict) else []
             if not items:
