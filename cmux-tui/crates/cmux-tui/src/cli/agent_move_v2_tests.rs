@@ -209,9 +209,10 @@ fn the_bridge_gets_the_minted_token_and_nothing_else_of_the_answer() {
 #[test]
 fn a_pinned_move_keeps_its_scope_when_the_app_link_moves_before_discovery() {
     let dir = tempfile::tempdir().unwrap();
-    let link = dir.path().join("app.sock");
-    let first = dir.path().join("original.sock");
-    let second = dir.path().join("other.sock");
+    let root = dir.path().canonicalize().unwrap();
+    let link = root.join("app.sock");
+    let first = root.join("original.sock");
+    let second = root.join("other.sock");
     let _a = std::os::unix::net::UnixListener::bind(&first).unwrap();
     let _b = std::os::unix::net::UnixListener::bind(&second).unwrap();
     std::os::unix::fs::symlink(&first, &link).unwrap();
@@ -223,4 +224,53 @@ fn a_pinned_move_keeps_its_scope_when_the_app_link_moves_before_discovery() {
     assert!(source.owns(&link));
     assert!(source.owns(&first));
     assert!(!source.owns(&second));
+}
+
+#[test]
+fn a_daemon_probe_cannot_redirect_a_pinned_move_or_vm_to_an_unrelated_app() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    for matches in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let link = root.join("control");
+        let control = root.join("selected");
+        let other = root.join("other");
+        let daemon = root.join("daemon");
+        let _listener = UnixListener::bind(&daemon).unwrap();
+        let _app = UnixListener::bind(&control).unwrap();
+        let next = UnixListener::bind(&other).unwrap();
+        std::os::unix::fs::symlink(&control, &link).unwrap();
+        let reported = if matches { daemon.clone() } else { root.join("daemon-b") };
+        std::thread::spawn(move || {
+            // Only the app's identity query is allowed before this check.
+            for stream in next.incoming().take(2).flatten() {
+                let mut input = BufReader::new(stream);
+                let mut line = String::new();
+                if input.read_line(&mut line).unwrap() == 0 {
+                    continue;
+                }
+                let request: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(request["method"], "agent.acpmux");
+                assert_eq!(request["params"]["include_daemon"], true);
+                let answer =
+                    json!({"id":request["id"],"ok":true,"result":{"daemon_socket_path":reported}});
+                writeln!(input.get_mut(), "{answer}").unwrap();
+            }
+        });
+        let args = GlobalArgs { socket: Some(daemon.clone()), ..Default::default() };
+        let selected = move_source_using(&args, |pinned| {
+            // A daemon's negative system.ping leads connect_command to
+            // the live control link, which can have just been replaced.
+            assert_eq!(pinned.socket.as_deref(), Some(daemon.as_path()));
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(&other, &link).unwrap();
+            Ok(UnixStream::connect(&link).unwrap())
+        });
+        if matches {
+            assert_eq!(selected.unwrap().args.app_socket.as_ref(), Some(&other));
+        } else {
+            assert_eq!(selected.err().unwrap()["code"], "socket.mismatched_daemon");
+        }
+    }
 }

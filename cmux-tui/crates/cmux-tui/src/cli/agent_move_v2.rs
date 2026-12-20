@@ -292,27 +292,63 @@ impl Source {
     }
 }
 
+/// Darwin can prepend /private to an already long, valid sun_path.
+/// Only use the system alias when it still names this exact endpoint.
+fn connection_path(path: PathBuf) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if path.as_os_str().len() >= 104
+        && (path.starts_with("/private/var") || path.starts_with("/private/tmp"))
+        && let Ok(relative) = path.strip_prefix("/private")
+    {
+        let short = Path::new("/").join(relative);
+        if short.canonicalize().is_ok_and(|p| p == path) {
+            return short;
+        }
+    }
+    path
+}
+
 fn move_source(global: &GlobalArgs) -> Result<Source, Value> {
+    move_source_using(global, super::app::connect_command)
+}
+
+fn move_source_using(
+    global: &GlobalArgs,
+    connect: impl FnOnce(&GlobalArgs) -> Result<std::os::unix::net::UnixStream, Value>,
+) -> Result<Source, Value> {
     let mut pinned = global.clone();
     // Capture the ambient link and its endpoint together, before even
     // probing a --socket. The probe can outlive an app switching profiles.
     let ambient = std::env::var_os(super::chief_target::APP_CONTROL_KEY)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
-    let owner = ambient.as_ref().and_then(|p| p.canonicalize().ok());
+    let owner = ambient.as_ref().and_then(|p| p.canonicalize().ok()).map(connection_path);
     let resolve = |path: &PathBuf| {
         if Some(path) == ambient.as_ref() {
             return owner.clone().ok_or_else(|| {
                 json!({"code":"socket.no_app","message":"The owner app is unavailable.","details":{},"retryable":false})
             });
         }
-        path.canonicalize().map_err(|error| {
+        path.canonicalize().map(connection_path).map_err(|error| {
             json!({"code":"socket.no_app","message":format!("The selected app is unavailable: {error}"),"details":{},"retryable":false})
         })
     };
-    if pinned.app_socket.is_none() && (global.socket.is_some() || global.session.is_some()) {
-        pinned.socket = global.socket.as_ref().map(resolve).transpose()?;
-        let app = super::app::connect_command(&pinned)?;
+    // A daemon can refuse system.ping as the app replaces its control
+    // link. Capture the named endpoint first, then verify what the
+    // answering app actually owns before requesting any credentials.
+    let named = if global.socket.is_some() || global.session.is_some() {
+        let (path, _) = wire::resolve_socket_with_origin(global).map_err(|error| {
+            json!({"code":"socket.no_app","message":wire::resolve_failure_message(&error),"details":{},"retryable":false})
+        })?;
+        Some(resolve(&path)?)
+    } else {
+        None
+    };
+    if pinned.app_socket.is_none() && named.is_some() {
+        if global.socket.is_some() {
+            pinned.socket.clone_from(&named);
+        }
+        let app = connect(&pinned)?;
         let peer = app.peer_addr().ok();
         let path =
             peer.as_ref().and_then(|at| at.as_pathname()).filter(|p| p.is_absolute()).ok_or_else(
@@ -343,6 +379,27 @@ fn move_source(global: &GlobalArgs) -> Result<Source, Value> {
     }
     let original = pinned.app_socket.clone();
     pinned.app_socket = original.as_ref().map(resolve).transpose()?;
+    if let Some(selected) = named.as_ref()
+        && (global.session.is_some() || Some(selected) != pinned.app_socket.as_ref())
+    {
+        let answer = super::mcp::agent_app(
+            &pinned,
+            "agent.acpmux",
+            json!({"include_daemon": true}),
+            super::app::READ_TIMEOUT,
+            None,
+        )?;
+        let daemon = answer.get("daemon_socket_path").and_then(Value::as_str).map(Path::new);
+        if !daemon.is_some_and(|path| {
+            path.is_absolute() && super::agents::chat::same_socket(path, selected)
+        }) {
+            return Err(json!({
+                "code":"socket.mismatched_daemon",
+                "message":"The selected app and daemon belong to different sessions.",
+                "details":{},"retryable":false
+            }));
+        }
+    }
     let control_link =
         if owner.is_some() && pinned.app_socket == owner { ambient } else { original };
     Ok(Source { args: pinned, control_link })
