@@ -993,3 +993,23 @@ fn an_exact_wait_without_its_reply_cannot_complete_on_an_unrelated_typing_stop()
     assert!(watch.done);
     assert_eq!(watch.replies, [own]);
 }
+
+#[test]
+fn an_agents_shared_pending_receipt_never_prints_home_text_or_hides_its_own_final_reply() {
+    use cmux_conversation::agent_sender::AgentSender;
+    let agent = AgentSender::new("Basil", Some("question"), None).unwrap();
+    let mut watch = TurnWatch::new(10).answering("m0", true, Some(&agent));
+    watch.on(&cursor(10));
+    watch.on(&typing(true));
+    let mut shared = message(11, "agent_mux", "home text", "turn:optchat:10");
+    shared["answers"] = json!(["m0", "owner"]);
+    shared["answers_pending"] = json!(["m0"]);
+    assert!(watch.on(&UiEvent::Message(shared)).is_none());
+    watch.on(&typing(false));
+    assert!(!watch.done && watch.replies.is_empty());
+    let mut mine = message(12, "agent_mux", "for Basil", "turn:optchat:11");
+    mine["answers"] = json!(["m0"]);
+    assert_eq!(watch.on(&UiEvent::Message(mine.clone())), Some(mine.clone()));
+    assert!(watch.done);
+    assert_eq!(watch.replies, [mine]);
+}
