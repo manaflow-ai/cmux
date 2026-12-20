@@ -1,6 +1,8 @@
 """scripts/check-commit-authors.py: a pull request's commits are authored by someone who can sign the CLA."""
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -8,7 +10,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-import importlib.util
 _spec = importlib.util.spec_from_file_location("check_commit_authors", ROOT / "scripts/check-commit-authors.py")
 ca = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ca)
@@ -51,6 +52,7 @@ class Api(unittest.TestCase):
         self.assertIn("bbbbbbbbbbbb", res.stdout)
         self.assertIn("2 commits, 1 refused", res.stdout)
 
+
 class Git(unittest.TestCase):
     def test_range_reads_authors(self):
         with tempfile.TemporaryDirectory() as d:
@@ -89,25 +91,36 @@ def write(path, text):
 class Merges(unittest.TestCase):
     """The lander's merge of the base (cmux#79806 at 831bf99) passes only when it adds nothing beyond its parents."""
 
+    @classmethod
+    def setUpClass(cls):
+        cls._tmpl_tmp = tempfile.TemporaryDirectory()
+        cls._tmpl_src = os.path.join(cls._tmpl_tmp.name, "src")
+        os.makedirs(cls._tmpl_src)
+        sh(cls._tmpl_src, "init", "-q", "-b", "main")
+        sh(cls._tmpl_src, "config", "uploadpack.allowAnySHA1InWant", "true")
+        write(os.path.join(cls._tmpl_src, "f"), "a\nb\nc\nd\ne\n")
+        sh(cls._tmpl_src, "add", "f")
+        sh(cls._tmpl_src, "commit", "-q", "-m", "base", **LEO)
+        cls._tmpl_base = sh(cls._tmpl_src, "rev-parse", "HEAD")
+        sh(cls._tmpl_src, "checkout", "-q", "-b", "lane")
+        write(os.path.join(cls._tmpl_src, "f"), "A\nb\nc\nd\ne\n")
+        sh(cls._tmpl_src, "commit", "-q", "-am", "change", **LEO)
+        sh(cls._tmpl_src, "checkout", "-q", "main")
+        write(os.path.join(cls._tmpl_src, "f"), "a\nb\nc\nd\nE\n")  # same file, other line: a content merge
+        sh(cls._tmpl_src, "commit", "-q", "-am", "base moves", **LEO)
+        sh(cls._tmpl_src, "checkout", "-q", "lane")
+        sh(cls._tmpl_src, "merge", "-q", "--no-edit", "main", **LANDER)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmpl_tmp.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.d = self.tmp.name
         self.src = os.path.join(self.d, "src")
-        os.makedirs(self.src)
-        sh(self.src, "init", "-q", "-b", "main")
-        sh(self.src, "config", "uploadpack.allowAnySHA1InWant", "true")
-        write(os.path.join(self.src, "f"), "a\nb\nc\nd\ne\n")
-        sh(self.src, "add", "f")
-        sh(self.src, "commit", "-q", "-m", "base", **LEO)
-        self.base = sh(self.src, "rev-parse", "HEAD")
-        sh(self.src, "checkout", "-q", "-b", "lane")
-        write(os.path.join(self.src, "f"), "A\nb\nc\nd\ne\n")
-        sh(self.src, "commit", "-q", "-am", "change", **LEO)
-        sh(self.src, "checkout", "-q", "main")
-        write(os.path.join(self.src, "f"), "a\nb\nc\nd\nE\n")  # same file, other line: a content merge
-        sh(self.src, "commit", "-q", "-am", "base moves", **LEO)
-        sh(self.src, "checkout", "-q", "lane")
-        sh(self.src, "merge", "-q", "--no-edit", "main", **LANDER)
+        shutil.copytree(self._tmpl_src, self.src)
+        self.base = self._tmpl_base
         self.bin = os.path.join(self.d, "bin")
         os.makedirs(self.bin)
         write(os.path.join(self.bin, "gh"), '#!/bin/sh\necho "$FAKE_MERGE_BASE"\n')
@@ -122,11 +135,11 @@ class Merges(unittest.TestCase):
         sh(self.src, "add", "evil")
         sh(self.src, "commit", "-q", "--amend", "--no-edit", **LANDER)
 
-    def check(self, cwd, *args):
+    def check(self, cwd, *args, fetch_waits="0,0"):
         env = dict(ENV, PATH=self.bin + os.pathsep + ENV.get("PATH", ""), GITHUB_REPOSITORY="o/r",
-                   FAKE_MERGE_BASE=self.base)
+                   FAKE_MERGE_BASE=self.base, CMUX_COMMIT_AUTHORS_FETCH_WAITS=fetch_waits)
         return subprocess.run([sys.executable, "-I", str(ROOT / "scripts/check-commit-authors.py"), *args],
-                              cwd=cwd, capture_output=True, text=True, env=env)
+                              cwd=cwd, capture_output=True, text=True, env=env, timeout=60)
 
     def test_a_clean_merge_passes_and_one_carrying_a_change_fails(self):
         res = self.check(self.src, "--commits", "main..lane")
@@ -210,8 +223,13 @@ class Merges(unittest.TestCase):
         lock = os.path.join(clone, ".git", "shallow.lock")
         write(lock, "")
         import threading
-        threading.Timer(1.0, os.remove, [lock]).start()
-        res = self.check(clone, "--api", api)
+        timer = threading.Timer(0.2, lambda: os.path.exists(lock) and os.remove(lock))
+        timer.start()
+        try:
+            res = self.check(clone, "--api", api, fetch_waits="0.5,1.0")
+        finally:
+            timer.cancel()
+            timer.join()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("1 commits, 0 refused", res.stdout)
 
