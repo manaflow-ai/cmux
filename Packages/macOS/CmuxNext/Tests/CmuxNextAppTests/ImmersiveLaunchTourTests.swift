@@ -1,9 +1,28 @@
+@testable import CmuxNextApp
 @testable import CmuxNextOnboarding
 import Foundation
 import Testing
 
 @MainActor @Suite
 struct ImmersiveLaunchTourTests {
+    @Test func onlyAFreshTourGetsAnInitialWorkspace() throws {
+        let suite = "cmux.tour-workspace.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var environment = AppEnvironment.current([:], arguments: ["cmux"])
+        environment.immersiveOnboarding = true
+        environment.openFirstLaunchOnboarding(screenReader: false, defaults: defaults)
+        #expect(environment.needsInitialWorkspace)
+        #expect(!environment.setupModalOnboarding)
+        #expect(!environment.offersWorkStyle)
+
+        environment.openFirstLaunchOnboarding(screenReader: false, hasExistingInstall: true, defaults: defaults)
+        #expect(!environment.needsInitialWorkspace)
+        environment.secondCopy = true
+        environment.openFirstLaunchOnboarding(screenReader: false, defaults: defaults)
+        #expect(!environment.needsInitialWorkspace)
+    }
+
     @Test(arguments: [true, false])
     func onlyTheFirstTourDecidesWhatFollowsRestore(completed: Bool) async throws {
         let suite = "cmux.launch-tour.\(UUID().uuidString)"
