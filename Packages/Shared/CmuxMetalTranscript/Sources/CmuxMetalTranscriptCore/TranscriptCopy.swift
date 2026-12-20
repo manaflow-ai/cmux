@@ -31,6 +31,10 @@ extension TranscriptSelection {
         var block = lower.block
         while block <= last {
             let kind = blocks[block].kind
+            if document.isChrome(block: block) {
+                block += 1
+                continue
+            }
             if CopyWriter.family(kind) != nil {
                 block = writer.group(from: block, through: last)
                 continue
@@ -49,19 +53,24 @@ extension TranscriptSelection {
     /// Whether the web pane's Markdown copy takes this selection (else the page's own copy does).
     private func takesMarkdown(_ document: TranscriptDocument, last: Int) -> Bool {
         let blocks = document.blocks, items = document.items
-        let first = blocks[lower.block], end = blocks[last]
+        // An end on an action row counts from the nearest content on its side.
+        var lowerBlock = lower.block, lastBlock = last
+        while lowerBlock < lastBlock, document.isChrome(block: lowerBlock) { lowerBlock += 1 }
+        while lastBlock > lowerBlock, document.isChrome(block: lastBlock) { lastBlock -= 1 }
+        let first = blocks[lowerBlock], end = blocks[lastBlock]
         let firstItem = Int(first.item), lastItem = Int(end.item)
         if firstItem == lastItem {
             // One message: only a reply's Markdown body, never a prompt; no code card or tool output in it; not
             // wholly inside one table.
             let item = items[firstItem]
             guard item.kind == .text, item.role != .user else { return false }
-            if (lower.block...last).contains(where: { CopyWriter.family(blocks[$0].kind) != nil }) { return false }
-            return !(lower.block == last && first.kind == .table)
+            if (lowerBlock...lastBlock).contains(where: { CopyWriter.family(blocks[$0].kind) != nil }) { return false }
+            return !(lowerBlock == lastBlock && first.kind == .table)
         }
         // Across messages: message bodies only (a tool call, "Worked for", an image or a diff between them is
         // page copy), and neither end inside a code card or a table.
-        guard (firstItem...lastItem).allSatisfy({ items[$0].kind == .text }) else { return false }
+        guard (firstItem...lastItem).allSatisfy({ items[$0].kind == .text || document.presenter.isChrome(items[$0]) })
+        else { return false }
         for kind in [first.kind, end.kind] where kind == .codeLine || kind == .table { return false }
         return true
     }
@@ -73,7 +82,7 @@ extension TranscriptSelection {
         var previousItem: Int32?
         for block in lower.block...last {
             let kind = document.blocks[block].kind
-            if kind == .toolHeader || kind == .toolMore { continue }
+            if kind == .toolHeader || kind == .toolMore || document.isChrome(block: block) { continue }
             let text = document.displayText(block) as NSString
             // A block that draws no text (an action row, an image, a rule) adds no blank lines (text(in:)).
             if text.length == 0, kind != .codeLine, kind != .diffLine { continue }

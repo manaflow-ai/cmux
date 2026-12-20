@@ -353,6 +353,11 @@ public final class TranscriptDocument {
     public func firstBlock(ofItem item: Int) -> Int { itemStarts[item] }
 
     /// The blocks of item `item`.
+    /// Whether block `index` belongs to chrome (an action row) by the presenter's rule.
+    public func isChrome(block index: Int) -> Bool {
+        presenter.isChrome(items[Int(blocks[index].item)])
+    }
+
     public func itemRange(ofItem item: Int) -> Range<Int> {
         itemStarts[item]..<(item + 1 < itemStarts.count ? itemStarts[item + 1] : blocks.count)
     }
