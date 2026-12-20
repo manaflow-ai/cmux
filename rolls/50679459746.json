@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50679459746",
+  "recorded_at": "2026-12-20T21:20:07Z",
+  "reason": "cmux-tui 09edd34dccf5 changes the image's cmux-tui (pinned c366a6d7f122)",
+  "dry_run": false,
+  "cmux_tui": "09edd34dccf513f0b47df318ea7b2826d2fd33ab",
+  "fixes": [
+    {
+      "sha": "58645d6d33fc393994f001d6b63496498e08c803",
+      "mergedAt": "2026-12-20T20:38:16Z",
+      "subject": "perf(scripts,tests): speed up app_review_gate and 9 repo-owned test suites (Wave 44) (#87420)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T21:20:07Z",
+    "snapshot_id": "sh-0e09e9f6d8ce49dabbb8b1dc5f7f15ad",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50679459746): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "11e0eae92e860a131c3a5413a29534d0412b3420",
+    "image": "cloud-native-auto-09edd34d-50679459746-1",
+    "revision": "ci-50679459746-1",
+    "at": "2026-12-20T21:20:07Z"
+  },
+  "rolled_back": false
+}
