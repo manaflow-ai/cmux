@@ -765,6 +765,33 @@ fn a_claude_background_result_on_the_wait_tick_reaches_the_original_assignment()
     natural_wake("claude_tick");
 }
 
+#[test]
+fn a_disconnected_private_turn_before_the_real_wake_is_isolated() {
+    natural_wake("before");
+}
+#[test]
+fn an_early_standalone_prompt_cannot_hide_the_active_turn_end() {
+    natural_wake("prompt_early");
+}
+#[test]
+fn a_skipped_private_turn_without_a_wake_cannot_feed_a_silent_continuation() {
+    natural_wake("no_wake");
+}
+#[test]
+fn an_interrupted_background_bracket_cannot_report_partial_text() {
+    natural_wake("interrupted");
+}
+#[test]
+fn a_nested_subagent_is_not_the_author_of_a_claude_final() {
+    natural_wake("nested");
+}
+
+fn direct_prompt(h: &mut Harness) {
+    h.agents.append_events("child",vec![json!({"dir":"mux","kind":"user_message","msg":{"turnId":"private-turn","promptId":"standalone","text":"Private question"}})]);
+}
+fn direct_answer(h: &mut Harness) {
+    append_completion(h, "end_turn", "private answer for the standalone request");
+}
 fn natural_wake(followup: &'static str) {
     let script: Script = Box::new(move |turn, blocks| {
         if serde_json::to_string(blocks)
@@ -774,7 +801,16 @@ fn natural_wake(followup: &'static str) {
             if followup == "no_reply" {
                 return no_reply()(turn, blocks);
             }
-            if matches!(followup, "empty" | "reload") {
+            if matches!(
+                followup,
+                "empty"
+                    | "reload"
+                    | "no_wake"
+                    | "interrupted"
+                    | "nested"
+                    | "before"
+                    | "prompt_early"
+            ) {
                 return silent()(turn, blocks);
             }
             if matches!(followup, "ack" | "disconnected" | "missed") {
@@ -830,8 +866,54 @@ fn natural_wake(followup: &'static str) {
     control_with_message(&mut h, "restart", Some("CEDAR followup for Elm".into()));
     h.agents.append_events("child", vec![process("exited")]);
     let disconnected = matches!(followup, "disconnected" | "standalone" | "claude");
-    if disconnected || matches!(followup, "missed" | "standalone_tick" | "claude_tick") {
-        if followup.starts_with("claude") {
+    if disconnected
+        || matches!(
+            followup,
+            "missed"
+                | "standalone_tick"
+                | "claude_tick"
+                | "before"
+                | "no_wake"
+                | "interrupted"
+                | "nested"
+                | "prompt_early"
+        )
+    {
+        if followup == "before" {
+            direct_prompt(&mut h);
+            direct_answer(&mut h);
+            h.agents.append_events("child",vec![json!({"dir":"mux","kind":"user_message","msg":{"promptId":"wake","_meta":{"provenance":{"kind":"notice"}}}})]);
+        }
+        if followup == "prompt_early" {
+            h.agents.append_events("child",vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{"turnId":"owned"}}),
+                update("agent_message_chunk",json!({"content":{"type":"text","text":"only the side should see this result"}}))
+            ]);
+            direct_prompt(&mut h);
+            h.agents.append_events("child",vec![json!({"dir":"mux","kind":"turn_end","msg":{"turnId":"owned","stopReason":"end_turn"}})]);
+            direct_answer(&mut h);
+        } else if matches!(followup, "interrupted" | "nested") {
+            let mut words = update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"private answer for the standalone request"}}),
+            );
+            if followup == "nested" {
+                words["msg"]["params"]["_meta"]["acpmux"]["subagent"] = json!({"id":"nested"});
+            }
+            h.agents.append_events("child",vec![
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"bg-15","trigger":"task_notification"}}),
+                update("agent_message_chunk",json!({"content":{"type":"text","text":"only the side should see this result"}})),
+                words,
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"bg-15","trigger":"task_notification","reason":if followup=="nested" {"result"}else{"prompt"}}})
+            ]);
+            if followup == "interrupted" {
+                direct_prompt(&mut h);
+                direct_answer(&mut h);
+            }
+        } else if followup == "no_wake" {
+            direct_prompt(&mut h);
+            direct_answer(&mut h);
+        } else if followup.starts_with("claude") {
             h.agents.append_events("child",vec![
                 json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"bg-15","trigger":"task_notification","cause":{"kind":"shell","status":"completed"}}}),
                 update("agent_message_chunk",json!({"content":{"type":"text","text":"only the side should see this result"}})),
@@ -889,24 +971,39 @@ fn natural_wake(followup: &'static str) {
             .unwrap()
             .contains("private answer for the standalone request")
     );
-    assert!(!owner.run_steps.iter().any(|(chat, _, step)| {
-        chat == CONV
-            && serde_json::to_string(step)
+    if matches!(followup, "no_wake" | "interrupted") {
+        assert!(
+            !serde_json::to_string(&owner.run_steps)
                 .unwrap()
                 .contains("only the side")
-    }));
-    assert!(
-        owner.run_steps.iter().any(|(chat, _, step)| chat == SIDE
-            && serde_json::to_string(step)
+        );
+        assert!(
+            serde_json::to_string(&owner.run_steps)
                 .unwrap()
-                .contains(if followup == "substantive" {
-                    "fresh completion"
-                } else {
-                    "only the side should see this result"
-                })),
-        "{:?}",
-        owner.run_steps
-    );
+                .contains("nothing woke it"),
+            "{:?}",
+            owner.run_steps
+        );
+    } else {
+        assert!(!owner.run_steps.iter().any(|(chat, _, step)| {
+            chat == CONV
+                && serde_json::to_string(step)
+                    .unwrap()
+                    .contains("only the side")
+        }));
+        assert!(
+            owner.run_steps.iter().any(|(chat, _, step)| chat == SIDE
+                && serde_json::to_string(step)
+                    .unwrap()
+                    .contains(if followup == "substantive" {
+                        "fresh completion"
+                    } else {
+                        "only the side should see this result"
+                    })),
+            "{:?}",
+            owner.run_steps
+        );
+    }
     for (id, ops) in [(&other.id, &owner.stores[SIDE].ops), (&home, &owner.ops)] {
         assert_eq!(ops.iter().filter(|(_,op)|matches!(op,Op::MessageSend{answers,answers_pending,..} if answers.contains(id)&&answers_pending.is_empty())).count(),1,"{id}");
     }
@@ -957,4 +1054,104 @@ fn a_new_assignment_cannot_take_a_running_childs_unobserved_completion() {
     for (id, ops) in [(&first[0], &owner.stores[side].ops), (&second, &owner.ops)] {
         assert_eq!(ops.iter().filter(|(_,op)|matches!(op,Op::MessageSend{answers,answers_pending,..} if answers.contains(id)&&answers_pending.is_empty())).count(),1,"{id}");
     }
+}
+
+#[test]
+fn a_running_assignment_keeps_its_result_across_a_second_independent_turn() {
+    let (mut h, side, _) = assignment(true, false);
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("running")])));
+    h.connect_home();
+    append_completion(&mut h, "end_turn", "only the side should see this result");
+    direct_prompt(&mut h);
+    direct_answer(&mut h);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    release(&mut h);
+    let owner = h.owner.lock().unwrap();
+    let text = serde_json::to_string(&owner.run_steps).unwrap();
+    assert!(
+        !text.contains("private answer for the standalone request"),
+        "{text}"
+    );
+    assert!(
+        owner.run_steps.iter().any(|(chat, _, step)| chat == side
+            && serde_json::to_string(step)
+                .unwrap()
+                .contains("only the side")),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_wait_and_claude_notification_in_the_same_snapshot_use_the_final_result() {
+    let (mut h, side, _) = assignment(true, false);
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("running")])));
+    h.connect_home();
+    h.agents.append_events("child",vec![
+        json!({"dir":"mux","kind":"turn_started","msg":{}}),process("running"),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"The steps are still running; I report when they end."}})),
+        json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+        process("exited"),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"bg-15","trigger":"task_notification"}}),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"only the side should see this result"}})),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"bg-15","trigger":"task_notification","reason":"result"}})
+    ]);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    release(&mut h);
+    let owner = h.owner.lock().unwrap();
+    assert!(
+        owner.run_steps.iter().any(|(chat, _, step)| chat == side
+            && serde_json::to_string(step)
+                .unwrap()
+                .contains("only the side")),
+        "{:?}",
+        owner.run_steps
+    );
+}
+
+#[test]
+fn the_chiefs_own_direct_restart_can_answer_a_waiting_chat() {
+    let script: Script = Box::new(|_, blocks| {
+        if serde_json::to_string(blocks).unwrap().contains("ALDER") {
+            return extra_run(true)(2, blocks);
+        }
+        if serde_json::to_string(blocks).unwrap().contains("SAGE") {
+            return vec![
+                json!({"dir":"mux","kind":"user_message","msg":{"promptId":"optchat-tell:a1:12"}}),
+                json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"optchat-tell:a1:12"}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":"SAGE result for Home"}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+            ];
+        }
+        no_reply()(0, blocks)
+    });
+    let mut h = paused_with(false, script);
+    let first = hold_report(&mut h);
+    deliver(&mut h, "build ALDER for Home");
+    release(&mut h);
+    resume(&mut h);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    assert!(h.brain.state().sub("a1").unwrap().1.waiting());
+    control_with_message(&mut h, "restart", Some("SAGE".into()));
+    assert_eq!(prompts(&h).len(), 2);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    release(&mut h);
+    let owner = h.owner.lock().unwrap();
+    assert!(
+        owner.run_steps.iter().any(|(chat, _, step)| chat == CONV
+            && serde_json::to_string(step)
+                .unwrap()
+                .contains("SAGE result for Home")),
+        "{:?}",
+        owner.run_steps
+    );
+    assert!(owner.ops.iter().any(|(_,op)|matches!(op,Op::MessageSend{answers,answers_pending,..} if answers.contains(&first)&&answers_pending.is_empty())));
 }

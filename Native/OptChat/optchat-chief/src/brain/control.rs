@@ -1303,7 +1303,8 @@ impl Brain {
                 return;
             }
         };
-        if self.finish_sub_events(id, floor, &events) {
+        let mut events = events;
+        if self.finish_sub_events(id, floor, &mut events) {
             return;
         }
         let background = super::children::background_after(&before, &events);

@@ -1434,7 +1434,8 @@ impl Brain {
                 return;
             }
         };
-        self.finish_sub_events(id, floor, &events);
+        let mut events = events;
+        self.finish_sub_events(id, floor, &mut events);
     }
 
     /// Reconnect and the wait tick may see an entire run without ever
@@ -1444,27 +1445,23 @@ impl Brain {
         &mut self,
         id: &str,
         floor: u64,
-        events: &[AcpmuxEvent],
+        events: &mut Vec<AcpmuxEvent>,
     ) -> bool {
         let waiting = self.state.sub(id).is_some_and(|(_, s)| s.waiting_ms != 0);
-        // A user can write directly to the child after it has answered.
-        // Never fold that independent prompt into the waiting chat's
-        // result, or let its words reappear in the next assignment.
-        let mut consumed = None;
-        let mut window = events;
-        if waiting
-            && let Some(cut) = events.iter().position(|e| {
-                super::children::has_task_prompt(std::slice::from_ref(e))
-                    && e.msg.get("steer").and_then(Value::as_bool) != Some(true)
-            })
-        {
-            window = &events[..cut];
-            consumed = events.last().map(|e| e.seq);
-        }
-        let events = window;
+        let assigned = self
+            .state
+            .sub(id)
+            .is_some_and(|(_, s)| s.report_run.is_some() || s.waiting_ms != 0);
+        let consumed = if assigned {
+            super::children::assignment_events(id, events)
+        } else {
+            None
+        };
+        let events = events.as_slice();
         let (mut replies, mut last_end, cancelled) = ended_replies(events);
         let goal = super::children::has_goal(events);
-        if (goal || waiting)
+        let same_batch_wait = replies.last().is_some_and(|r| crate::sub_watch::waits(r));
+        if (goal || waiting || same_batch_wait)
             && let Some((seq, reply)) = super::children::last_background_reply(events, goal)
             && last_end.is_none_or(|end| seq > end)
         {
@@ -1473,13 +1470,26 @@ impl Brain {
         }
         // Idle before its prompt started (a new session is ready first); the
         // tick settles one that stays idle with no turn end (#7).
+        if last_end.is_none() || (replies.is_empty() && !cancelled && waiting) {
+            if let Some(to) = consumed
+                && let Some(sub) = self.state.sub_mut(id)
+            {
+                if sub.report.is_some() {
+                    sub.report_floor = Some(sub.report_floor());
+                }
+                sub.floor = sub.floor.max(to);
+                // Preserve task state from the same records as the new cursor.
+                let prefix = &events[..events.partition_point(|e| e.seq <= to)];
+                sub.background = super::children::background_after(&sub.background, prefix);
+                sub.waiting_wakes =
+                    super::children::held_wake_due(std::mem::take(&mut sub.waiting_wakes), prefix);
+                self.save();
+            }
+            return false;
+        }
         let Some(last_end) = last_end else {
             return false;
         };
-        if replies.is_empty() && !cancelled && self.state.sub(id).is_some_and(|(_, s)| s.waiting())
-        {
-            return false;
-        }
         // A cut turn with a newer prompt queued behind it (a Chief restart cut
         // the turn, then a tell reopened the session): the next turn ends
         // the run, not this one.
@@ -1564,7 +1574,7 @@ impl Brain {
             id,
             report,
             cancelled || waits,
-            consumed.or(Some(last_end)),
+            Some(last_end.max(consumed.unwrap_or(0))),
             Some(events),
             waits,
         );
