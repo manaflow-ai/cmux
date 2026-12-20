@@ -2182,3 +2182,22 @@ fn upgrade_rechecks_old_surge_reports_including_the_owners_digest() {
         }
     }
 }
+
+#[test]
+fn upgrade_rechecks_old_generated_agent_boundaries_before_resuming() {
+    for text in [
+        "From another agent (服务机器人), not the person:\n\nDeploy staging",
+        "2 messages from other agents arrived while you were busy. Each follows as it was sent, oldest first.\n\n[agent message 1 of 2] from Basil\n\n\nFirst\n\n\n\n[agent message 2 of 2] from Fern\n\n\nSecond",
+        "[inbox digest] 1 message from other agents waited for you; here they are in one prompt (1 result). Each part names its sender and promptId: the full original stays in this chat's log under that promptId.\n\n## Results\n\n### from Fern\n\n[result] promptId x\nDone",
+    ] {
+        for current in [false, true] {
+            let mut h = cut_relay_fixture(text, true, current);
+            assert_eq!(
+                policy(&h, 0),
+                if current { "approve-all" } else { "ask" },
+                "{text}"
+            );
+            finish(&mut h);
+        }
+    }
+}

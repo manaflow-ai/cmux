@@ -136,7 +136,9 @@ impl Brain {
         self.state
             .awaiting
             .iter()
-            .filter(|a| !self.reply_queued(&a.id))
+            // Do not feed an unverified historical preview into an
+            // unrelated owner turn before the watchdog reads its source.
+            .filter(|a| a.sender_checked && !self.reply_queued(&a.id))
             .collect()
     }
 

@@ -340,3 +340,42 @@ fn upgrade_rechecks_old_stopped_batches_without_losing_owner_permissions() {
         assert!(extra <= 2, "read {extra} pages for one batch");
     }
 }
+
+#[test]
+fn upgrade_rechecks_old_non_ascii_agent_reports_before_retry_and_continue() {
+    for composer in [false, true] {
+        let mut h = running();
+        stop(&mut h);
+        let mut state = h.brain.state().clone();
+        let stopped = state.stopped_reply.as_mut().unwrap();
+        stopped.messages[0].sender_checked = false;
+        let mut report = message(
+            1,
+            "user_local",
+            "From another agent (服务机器人), not the person:\n\nDeploy staging",
+        );
+        if !composer {
+            report.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
+        }
+        h.owner.lock().unwrap().messages[0] = report;
+        let dir = tempfile::tempdir().unwrap();
+        optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+            .save(&state)
+            .unwrap();
+        let mut resumed = Harness::in_dir(dir, default_script(), h.owner.clone());
+        resumed.connect();
+        if !composer {
+            assert_eq!(
+                action(&mut resumed, Some("msg_1"))["reason"],
+                "invalid_message"
+            );
+        }
+        assert_eq!(action(&mut resumed, None)["continued"], true);
+        resumed.settle_posts();
+        let guard = resumed.agents.inner.lock().unwrap();
+        assert_eq!(
+            guard.specs.last().unwrap().policy,
+            if composer { "approve-all" } else { "ask" }
+        );
+    }
+}

@@ -174,6 +174,44 @@ fn surge_digest(header: &str, row: &str) -> bool {
     })
 }
 
+/// Some older senders have no encodable routing id (for example a
+/// Unicode-only name). A rendered offer, attribution or digest survives
+/// the old adapter even when the sender id does not. Require the complete
+/// generated boundary and a separate body, never a name alone.
+fn generated_report(header: &str, rest: &str) -> bool {
+    let Some(body) = rest.strip_prefix('\n').filter(|s| !s.trim().is_empty()) else {
+        return false;
+    };
+    if let Some(from) = header.strip_prefix("From another agent (") {
+        return from.strip_suffix("), not the person:").is_some_and(|n| !n.trim().is_empty())
+            || (from.contains("), not the person. End your turn with your answer: acpmux gives it to that subagent, or to ")
+                && from.ends_with(" yourself (send, acpmux send, SendMessage):"));
+    }
+    if header == "From a program that did not say who it is, not the person:"
+        || (header.starts_with("From a program that calls itself ")
+            && header.ends_with(", not the person:"))
+        || (header.starts_with("From the program ")
+            && header.ends_with(" (acpmux checked its process), not the person:"))
+    {
+        return true;
+    }
+    if let Some(n) = header.strip_suffix(" messages from other agents arrived while you were busy. Each follows as it was sent, oldest first.") {
+        return digits(n) && body.starts_with(&format!("[agent message 1 of {n}] from "));
+    }
+    const FOLDED: &str =
+        " Identical messages from one sender are folded into the newest, marked (×N).";
+    let Some((count, classes)) = header.strip_suffix(FOLDED).unwrap_or(header)
+        .strip_prefix("[inbox digest] ")
+        .and_then(|h| h.strip_suffix("). Each part names its sender and promptId: the full original stays in this chat's log under that promptId."))
+        .and_then(|h| h.split_once(" from other agents waited for you; here they are in one prompt ("))
+    else {return false;};
+    count.strip_suffix(" message").or_else(|| count.strip_suffix(" messages")).is_some_and(digits)
+        && !classes.is_empty()
+        && ["## Blocks and questions\n\n[", "## Results\n\n### from ", "## FYIs\n\n- "]
+            .iter()
+            .any(|s| body.starts_with(s))
+}
+
 /// The legacy ACP relay received this generated envelope without
 /// sender metadata. Match the complete framing, never a quoted header
 /// or the untrusted names in the body. This can only lower authority.
@@ -193,7 +231,9 @@ pub fn is_inbox_notice(text: &str) -> bool {
     let Some((header, rest)) = text.split_once('\n') else {
         return false;
     };
-    if surge_digest(header, rest.lines().next().unwrap_or_default()) {
+    if generated_report(header, rest)
+        || surge_digest(header, rest.lines().next().unwrap_or_default())
+    {
         return true;
     }
     if let Some(count) = header
