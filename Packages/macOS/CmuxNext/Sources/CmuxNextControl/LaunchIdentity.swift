@@ -254,6 +254,8 @@ public struct LaunchIdentity: Sendable, Equatable {
             guard inherited(key) else { return false }
             if key == disableAutoUpdateKey || key == devKeepHelpersKey { return false }
             if key == captureShellHomeKey, isDebugBuild, !fromOtherCmux { return false }
+            // DEBUG: the Metal transcript prototype's launch switches (CMUX_METAL_TRANSCRIPT, _FIXTURE, _BENCH, ...).
+            if key.hasPrefix("CMUX_METAL_TRANSCRIPT"), isDebugBuild, !fromOtherCmux { return false }
             if key == liveCodeDirKey || key == noCustomizationsKey || key == egressModeKey || key == traceFileKey
                 || key == inTreePagesKey || key == resizeFenceOverrideKey, !fromOtherCmux { return false }
             if cloudSelectionKnobs.contains(key) { return fromOtherCmux && !namesThisApp }

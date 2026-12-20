@@ -31,34 +31,38 @@ final class GlyphAtlas {
     private(set) var rasterized = 0
 
     static let subpixelSteps = 4
+    private static var sRGB: CGColorSpace { CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB() }
 
-    init(device: MTLDevice, fonts: TranscriptFonts, scale: CGFloat, size: Int = 2048) {
+    init?(device: MTLDevice, fonts: TranscriptFonts, scale: CGFloat, size: Int = 2048) {
+        guard let mono = Self.texture(device, .r8Unorm, size), let color = Self.texture(device, .bgra8Unorm, size) else {
+            return nil
+        }
         self.device = device
         self.fonts = fonts
         self.scale = scale
-        mono = Self.texture(device, .r8Unorm, size)
-        color = Self.texture(device, .bgra8Unorm, size)
+        self.mono = mono
+        self.color = color
         monoPacker = ShelfPacker(size: size)
         colorPacker = ShelfPacker(size: size)
     }
 
-    private static func texture(_ device: MTLDevice, _ format: MTLPixelFormat, _ size: Int) -> MTLTexture {
+    private static func texture(_ device: MTLDevice, _ format: MTLPixelFormat, _ size: Int) -> MTLTexture? {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: size, height: size,
                                                                   mipmapped: false)
         descriptor.usage = .shaderRead
         descriptor.storageMode = .shared
-        return device.makeTexture(descriptor: descriptor)!
+        return device.makeTexture(descriptor: descriptor)
     }
 
     /// Draws an icon by name at a size in points, as a mask (the renderer tints it); the host sets it
     /// (SF Symbols through AppKit or UIKit).
-    static var iconSource: ((String, CGSize, CGFloat) -> CGImage?)?
+    var iconSource: ((String, CGSize, CGFloat) -> CGImage?)?
     private var icons: [String: Entry] = [:]
 
     func icon(named name: String, size: CGSize) -> Entry? {
         let key = "\(name)@\(Int(size.width * 4))x\(Int(size.height * 4))"
         if let entry = icons[key] { return entry.width == 0 ? nil : entry }
-        guard let image = Self.iconSource?(name, size, scale) else {
+        guard let image = iconSource?(name, size, scale) else {
             icons[key] = Entry(x: 0, y: 0, width: 0, height: 0, left: 0, top: 0, color: true)
             return nil
         }
@@ -70,12 +74,13 @@ final class GlyphAtlas {
         var pixels = [UInt8](repeating: 0, count: rowBytes * height)
         pixels.withUnsafeMutableBytes { raw in
             guard let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: rowBytes, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bytesPerRow: rowBytes, space: Self.sRGB,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
-                                              | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
+                                              | CGBitmapInfo.byteOrder32Little.rawValue),
+                  let base = raw.baseAddress else { return }
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             color.replace(region: MTLRegionMake2D(slot.0, slot.1, width, height), mipmapLevel: 0,
-                          withBytes: raw.baseAddress!, bytesPerRow: rowBytes)
+                          withBytes: base, bytesPerRow: rowBytes)
         }
         let entry = Entry(x: UInt16(slot.0), y: UInt16(slot.1), width: UInt16(width), height: UInt16(height),
                           left: 0, top: 0, color: true)
@@ -136,15 +141,16 @@ final class GlyphAtlas {
         let rowBytes = width * bytesPerPixel
         let needed = rowBytes * height
         if scratch.count < needed { scratch = [UInt8](repeating: 0, count: needed) } else {
-            scratch.withUnsafeMutableBufferPointer { _ = memset($0.baseAddress!, 0, needed) }
+            scratch.withUnsafeMutableBufferPointer { UnsafeMutableBufferPointer(rebasing: $0[0..<needed]).update(repeating: 0) }
         }
         scratch.withUnsafeMutableBytes { raw in
-            let space = isColor ? CGColorSpace(name: CGColorSpace.sRGB)! : CGColorSpaceCreateDeviceGray()
+            let space = isColor ? Self.sRGB : CGColorSpaceCreateDeviceGray()
             let info: UInt32 = isColor
                 ? CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
                 : CGImageAlphaInfo.none.rawValue
             guard let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: rowBytes, space: space, bitmapInfo: info) else { return }
+                                          bytesPerRow: rowBytes, space: space, bitmapInfo: info),
+                  let base = raw.baseAddress else { return }
             context.setAllowsFontSmoothing(false)
             context.setShouldSmoothFonts(false)
             context.setAllowsFontSubpixelPositioning(true)
@@ -157,7 +163,7 @@ final class GlyphAtlas {
             CTFontDrawGlyphs(font, &cgGlyph, &position, 1, context)
             let texture = isColor ? color : mono
             texture.replace(region: MTLRegionMake2D(ax, ay, width, height), mipmapLevel: 0,
-                            withBytes: raw.baseAddress!, bytesPerRow: rowBytes)
+                            withBytes: base, bytesPerRow: rowBytes)
         }
         return Entry(x: UInt16(ax), y: UInt16(ay), width: UInt16(width), height: UInt16(height),
                      left: Int16(x0), top: Int16(y1), color: isColor)

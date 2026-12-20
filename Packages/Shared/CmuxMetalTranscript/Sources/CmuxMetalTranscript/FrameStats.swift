@@ -4,7 +4,8 @@ import QuartzCore
 /// What frames cost while the transcript moves: CPU per frame (layout, building quads, encoding), GPU per frame,
 /// and the time between frames as they reached the screen (`presentedTime`), which is what a reader sees.
 /// Thread safe: GPU and present callbacks arrive on Metal's threads.
-public final class FrameStats: @unchecked Sendable {
+/// Shared with Metal's completion handlers on other threads: every field is read and written under `lock`.
+public final class FrameStats {
     private let lock = NSLock()
     private var cpu: [Double] = []
     private var layout: [Double] = []

@@ -25,6 +25,13 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         let point = point(event)
         mouseDownPoint = point
         pressedInsideSelection = false
+        if event.clickCount == 1, let control = surface.viewport.control(at: point) {
+            pressedControl = control
+            surface.hoveredControl = control
+            surface.controlPressed = true
+            setNeedsRedraw()
+            return
+        }
         let shift = event.modifierFlags.contains(.shift)
         let granularity: TranscriptSelectionGranularity = switch event.clickCount {
         case 2: .word
@@ -43,6 +50,12 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     override public func mouseDragged(with event: NSEvent) {
         let point = point(event)
+        if let pressed = pressedControl {
+            // Shows pressed only while the pointer is still on it.
+            surface.controlPressed = surface.viewport.control(at: point) == pressed
+            setNeedsRedraw()
+            return
+        }
         if pressedInsideSelection {
             guard let down = mouseDownPoint, hypot(point.x - down.x, point.y - down.y) >= 4,
                   let text = surface.selectedText else { return }
@@ -58,7 +71,17 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
 
     override public func mouseUp(with event: NSEvent) {
         let point = point(event)
-        defer { mouseDownPoint = nil; dragPointer = nil; pressedInsideSelection = false }
+        defer { mouseDownPoint = nil; dragPointer = nil; pressedInsideSelection = false; pressedControl = nil }
+        if let pressed = pressedControl {
+            surface.controlPressed = false
+            let released = surface.viewport.control(at: point)
+            surface.hoveredControl = released
+            if released == pressed, let (itemID, control) = surface.document.control(pressed) {
+                onControl?(itemID, control.action)
+            }
+            setNeedsRedraw()
+            return
+        }
         if pressedInsideSelection {
             surface.selection = nil
             setNeedsRedraw()
@@ -190,17 +213,32 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
     override public func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let pointerTracking { removeTrackingArea(pointerTracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
         pointerTracking = area
     }
 
     override public func cursorUpdate(with event: NSEvent) { updateCursor(at: point(event)) }
-    override public func mouseMoved(with event: NSEvent) { updateCursor(at: point(event)) }
+    override public func mouseMoved(with event: NSEvent) {
+        let point = point(event)
+        let control = surface.viewport.control(at: point)
+        if control != surface.hoveredControl {
+            surface.hoveredControl = control
+            setNeedsRedraw()
+        }
+        updateCursor(at: point)
+    }
+
+    override public func mouseExited(with event: NSEvent) {
+        if surface.hoveredControl != nil, !surface.controlPressed {
+            surface.hoveredControl = nil
+            setNeedsRedraw()
+        }
+    }
 
     private func updateCursor(at point: CGPoint) {
-        if surface.link(at: point) != nil {
+        if surface.hoveredControl != nil || surface.link(at: point) != nil {
             NSCursor.pointingHand.set()
         } else if surface.viewport.isText(at: point) {
             NSCursor.iBeam.set()

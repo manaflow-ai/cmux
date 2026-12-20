@@ -550,7 +550,7 @@ public final class AgentPaneView: NSView {
     public override func layout() {
         super.layout()
         if projectPaletteID != nil { onProjectPaletteLayout?() }
-        let frame = topBar.placeBar(pageIn: bounds)
+        let frame = metalSplit(topBar.placeBar(pageIn: bounds)) // the Metal transcript beside it (DEBUG switch)
         // A held page has the size its pane rests at, once: a pane on a spring gives it no size it leaves again.
         let shown = holdsPageAway ? heldPageFrame(of: frame) : frame
         if let page {

@@ -3,9 +3,9 @@ import Foundation
 
 /// Attribute keys layout reads back from CoreText's glyph runs.
 enum TranscriptAttribute {
-    static let role = NSAttributedString.Key("cmux.role")
-    static let link = NSAttributedString.Key("cmux.link")
-    static let inlineCode = NSAttributedString.Key("cmux.inlineCode")
+    static var role: NSAttributedString.Key { NSAttributedString.Key("cmux.role") }
+    static var link: NSAttributedString.Key { NSAttributedString.Key("cmux.link") }
+    static var inlineCode: NSAttributedString.Key { NSAttributedString.Key("cmux.inlineCode") }
 }
 
 /// Builds a block's display string: markers stripped, runs styled (font and palette color), links collected.
@@ -55,7 +55,7 @@ public struct DisplayBuilder {
 }
 
 /// The fonts and colors inline markdown draws with: one per presenter (the Mac pane's, the phone's).
-public struct MarkdownTextStyle: @unchecked Sendable {
+public struct MarkdownTextStyle {
     public var body: CTFont
     public var bold: CTFont
     public var italic: CTFont

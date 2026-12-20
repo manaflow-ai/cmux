@@ -778,6 +778,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextWindowRules",
                 .product(name: "CmuxAppAttest", package: "CmuxAppAttest"),
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
+                // DEBUG only: the Metal transcript beside the React pane (CMUX_METAL_TRANSCRIPT=1, a prototype).
+                .product(name: "CmuxMetalTranscript", package: "CmuxMetalTranscript"),
                 .product(name: "CmuxPagePushBound", package: "CmuxPagePushBound"),
             ],
             resources: [
@@ -3484,6 +3486,8 @@ let package = !targetsLinux ? Package(
         .package(path: "../../Shared/CmuxAgentQuestion"),
         // What the host may feed a chat page that does not drain (hung-page backpressure).
         .package(path: "../../Shared/CmuxPagePushBound"),
+        // The Metal agent-chat transcript prototype (DEBUG: beside the React pane; Packages/Shared/CmuxMetalTranscript).
+        .package(path: "../../Shared/CmuxMetalTranscript"),
         // The Mac Home transcript: MessagesLabAppKitNative, vendored (home-mac.md).
         .package(path: "../../Shared/CmuxMessagesLab"),
         // RFB (VNC) client for compatibility hosts in the remote view pane (remote-desktop.md 12).

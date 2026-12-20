@@ -38,8 +38,10 @@ public final class MetalTranscriptDebugWindow: NSObject, NSWindowDelegate {
     public let view: MetalTranscriptNSView
     private var bench: MetalTranscriptBench?
 
-    public init?(size: CGSize = CGSize(width: 1440, height: 900)) {
-        guard let view = MetalTranscriptNSView() else { return nil }
+    /// `presenter`: the look the window draws in (the Mac app passes the React pane's).
+    public init?(size: CGSize = CGSize(width: 1440, height: 900),
+                 presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
+        guard let view = MetalTranscriptNSView(presenter: presenter) else { return nil }
         self.view = view
         let screen = Self.screen(named: MetalTranscriptDebug.environment["CMUX_METAL_TRANSCRIPT_SCREEN"])
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: size.width, height: size.height)
@@ -62,9 +64,9 @@ public final class MetalTranscriptDebugWindow: NSObject, NSWindowDelegate {
     }
 
     /// Opens on the environment's fixture or bench, if any. Call once from the app's launch (DEBUG builds).
-    public static func openFromEnvironment() {
+    public static func openFromEnvironment(presenter: @autoclosure () -> TranscriptPresenter = DefaultTranscriptPresenter()) {
         guard MetalTranscriptDebug.fixture != nil || MetalTranscriptDebug.benchFixtures != nil else { return }
-        guard let screen = MetalTranscriptDebugWindow() else { return }
+        guard let screen = MetalTranscriptDebugWindow(presenter: presenter()) else { return }
         shared = screen
         screen.show()
         if let fixtures = MetalTranscriptDebug.benchFixtures {

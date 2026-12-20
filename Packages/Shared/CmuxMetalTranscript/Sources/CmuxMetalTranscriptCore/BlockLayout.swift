@@ -53,7 +53,7 @@ public struct PlacedIcon: Sendable {
 }
 
 /// A laid-out line: where it sits, and its CoreText line for hit testing and selection.
-public struct LaidLine: @unchecked Sendable {
+public struct LaidLine {
     public var origin: CGPoint
     public var ascent: CGFloat
     public var descent: CGFloat
@@ -71,7 +71,7 @@ public struct LaidLine: @unchecked Sendable {
 
 /// A block, laid out at one width: everything a frame needs to draw it, plus what selection, links and
 /// accessibility read. Built off the main thread; immutable after.
-public final class LaidBlock: @unchecked Sendable {
+public final class LaidBlock {
     public let height: CGFloat
     public let glyphs: [PlacedGlyph]
     public let rects: [PlacedRect]
@@ -83,9 +83,13 @@ public final class LaidBlock: @unchecked Sendable {
     public let linkRanges: [(NSRange, Int)]
     /// An image block's frame.
     public let imageFrame: CGRect?
+    /// Buttons and disclosures the reader can press (TranscriptControls.swift).
+    public let controls: [PlacedControl]
 
     public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
-                lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?) {
+                lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?,
+                controls: [PlacedControl] = []) {
+        self.controls = controls
         self.height = height; self.glyphs = glyphs; self.rects = rects; self.icons = icons; self.lines = lines
         self.text = text
         self.links = links; self.linkRanges = linkRanges; self.imageFrame = imageFrame
@@ -148,10 +152,14 @@ public final class LaidBlock: @unchecked Sendable {
 
 /// Lays out one block with CoreText at a width: line breaks (CTTypesetter), glyph runs with the fonts CoreText
 /// picked (fallbacks for emoji and other scripts included), bidi, and the block's decoration rectangles.
-public struct BlockLayoutContext: @unchecked Sendable {
+public struct BlockLayoutContext {
     public var width: CGFloat
     public var metrics: TranscriptMetrics
     public var fonts: TranscriptFonts
+    /// The item before the block's item (per block; nil for the first). An item appended later never changes it.
+    public var previous: (role: TranscriptItem.Role, kind: TranscriptItem.Kind)?
+    /// A user item's whole text when it is short (a bubble's width spans its blocks); nil otherwise.
+    public var itemText: [UInt8]?
 
     public init(width: CGFloat, metrics: TranscriptMetrics, fonts: TranscriptFonts) {
         self.width = width; self.metrics = metrics; self.fonts = fonts
@@ -427,12 +435,12 @@ enum BlockLayout {
                              into glyphs: inout [PlacedGlyph], rects: inout [PlacedRect],
                              lineTop: CGFloat, lineHeight: CGFloat,
                              inlineCode: InlineCodeStyle? = InlineCodeStyle(background: ColorRole.inlineCodeBackground.rawValue)) {
-        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
+        let runs = (CTLineGetGlyphRuns(line) as? [CTRun]) ?? []
         for run in runs {
             let count = CTRunGetGlyphCount(run)
             guard count > 0 else { continue }
             let attributes = CTRunGetAttributes(run) as NSDictionary
-            let font = attributes[kCTFontAttributeName as String] as! CTFont
+            guard let font = runFont(attributes) else { continue }
             let fontID = fonts.id(of: font)
             let color: ColorIndex = (attributes[TranscriptAttribute.role.rawValue] as? NSNumber)?.uint8Value ?? 0
             var runGlyphs = [CGGlyph](repeating: 0, count: count)
@@ -558,4 +566,13 @@ enum BlockLayout {
         }
         return ceil(height)
     }
+}
+
+/// The font CoreText chose for a run (fallbacks included). Checked by Core Foundation type rather than cast: a
+/// run always carries one, and a run without one is skipped instead of crashing the frame.
+func runFont(_ attributes: NSDictionary) -> CTFont? {
+    guard let value = attributes[kCTFontAttributeName as String] else { return nil }
+    let object = value as CFTypeRef
+    guard CFGetTypeID(object) == CTFontGetTypeID() else { return nil }
+    return unsafeBitCast(object, to: CTFont.self)
 }

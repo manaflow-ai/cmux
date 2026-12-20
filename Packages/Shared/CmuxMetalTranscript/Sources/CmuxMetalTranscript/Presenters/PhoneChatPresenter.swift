@@ -11,7 +11,7 @@ import UIKit
 /// The phone's rows carry what the item model has no field for (the row's style, its icon, the gap above it) in
 /// the item's id (`PhoneChatRowID`), so a row's look is a pure function of its item. Items without it (the
 /// fixtures, the bench) take a style from their kind and role.
-public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable {
+public final class PhoneChatPresenter: TranscriptPresenter {
     // Fonts, at the Dynamic Type size this was made at (UIKit's text styles).
     let body: CTFont, bodyBold: CTFont, bodyItalic: CTFont, bodyBoldItalic: CTFont, bodyMono: CTFont
     let subheadline: CTFont, subheadlineBold: CTFont, subheadlineSemibold: CTFont
@@ -655,7 +655,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
     private var codePitch: CGFloat { monoLine + codeSize * 0.46 }
 
     /// The inline-code attribute the core's builder sets (`TranscriptAttribute.inlineCode`).
-    static let inlineCodeKey = NSAttributedString.Key("cmux.inlineCode")
+    static var inlineCodeKey: NSAttributedString.Key { NSAttributedString.Key("cmux.inlineCode") }
     private static let filePathPattern = try? NSRegularExpression(
         pattern: #"^(?:~|\.{1,2})?/?(?:[A-Za-z0-9_.@+\-]+/)*[A-Za-z0-9_@+\-][A-Za-z0-9_.@+\-]*\.([A-Za-z][A-Za-z0-9]{0,7})(?::\d+(?::\d+)?)?$"#)
     private static let fileExtensions: Set<String> = [

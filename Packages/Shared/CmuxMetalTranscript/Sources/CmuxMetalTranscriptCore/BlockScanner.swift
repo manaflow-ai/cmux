@@ -21,6 +21,8 @@ public struct BlockFlags: OptionSet, Sendable {
     public static let lastInGroup = BlockFlags(rawValue: 8)
     /// An ordered list item.
     public static let ordered = BlockFlags(rawValue: 16)
+    /// A list item a deeper list item follows directly: the nested list sits inside it (no gap between them).
+    public static let opensList = BlockFlags(rawValue: 32)
 }
 
 /// One block: a byte range of its item's text and how to draw it. 24 bytes, so a million blocks are 24 MB.
@@ -272,6 +274,10 @@ enum BlockScanner {
                 blocks.append(Block(item: itemIndex, kind: .rule, start: Int32(offset), end: Int32(end)))
             case .listItem(let depth, let ordered):
                 closeOpen()
+                if let last = blocks.last, last.kind == .listItem, last.item == itemIndex, Int(last.end) == offset - 1,
+                   Int(last.meta) < depth {
+                    blocks[blocks.count - 1].flags.insert(.opensList)
+                }
                 // A list item is its own block; indented lines under it extend it (the `.text` case).
                 blocks.append(Block(item: itemIndex, kind: .listItem, flags: ordered ? .ordered : [],
                                     meta: UInt16(min(depth, 6)), start: Int32(offset), end: Int32(end)))

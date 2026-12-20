@@ -5,8 +5,23 @@ import UIKit
 
 /// The layer the transcript draws into, behind the scroll view.
 private final class MetalLayerView: UIView {
-    override class var layerClass: AnyClass { CAMetalLayer.self }
-    var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+    let metalLayer = CAMetalLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.addSublayer(metalLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metalLayer.frame = bounds
+        CATransaction.commit()
+    }
 }
 
 /// The phone host: a CAMetalLayer under a transparent UIScrollView, so scrolling is UIKit's own (its physics,
@@ -29,11 +44,11 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIGestur
     private var accessibilityCache: [UIAccessibilityElement]?
 
     public init?(metrics: TranscriptMetrics = .phone, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
-        GlyphAtlas.iconSource = GlyphAtlas.iconSource ?? symbolImage
         guard let surface = TranscriptSurface(metrics: metrics, scale: UIScreen.main.scale, presenter: presenter) else {
             return nil
         }
         self.surface = surface
+        surface.renderer.atlas.iconSource = symbolImage
         super.init(frame: .zero)
         addSubview(metalView)
         addSubview(scrollView)
