@@ -1,10 +1,11 @@
-// How `run` times a plan's steps (Tests/PacingTests.swift). Each event costs the phone round trip (about 30-45 ms over
-// the cable, the first one more), so sleeping a step's whole `after_ms` after it made a gesture last the plan plus the
-// cost of every event: a flick planned at 650 ms took 2.2 s. Step i is due `start + sum(after_ms before i)`; the
+// How the Cable helper's `run` times a plan's steps (CablePacingTests). Native/IPhoneCoreDevice/build.sh compiles this
+// file into the helper too, so it imports nothing. Each event costs a round trip to the phone (2 to 45 ms measured,
+// a session's first more), so sleeping a step's whole `after_ms` after it made a gesture last the plan plus the cost
+// of every event and every sleep's overshoot: a flick planned at 656 ms took 0.85 to 2.2 s. Step i is due `start + sum(after_ms before i)`; the
 // helper sleeps only what is left until then, never a negative time, so a run lasts max(plan, event cost).
 
 /// The due times of one run, in ms from its start.
-struct Pacing {
+nonisolated struct CablePacing {
     /// When the next step is due, from the run's start.
     private(set) var dueMs: Double = 0
 

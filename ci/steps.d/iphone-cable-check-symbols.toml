@@ -7,10 +7,11 @@
 job = "mac"
 timeout = 600
 title = "iPhone Cable shim binds this Xcode's CoreDevice"
-about = "Native/IPhoneCoreDevice/build.sh, the helper's pacing tests, then check-symbols.sh: the shim's CoreDevice symbols all exist in the runner's Xcode"
+about = "Native/IPhoneCoreDevice/build.sh then check-symbols.sh: the shim's CoreDevice symbols all exist in the runner's Xcode"
 inputs = [
   "ci/steps.d/iphone-cable-check-symbols.toml",
   "Native/IPhoneCoreDevice/**",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Cable/CablePacing.swift",
   "scripts/cmux-next/bundle-iphone-cable-helper.sh",
 ]
 # It builds into the checkout so `cmux-ci run --step iphone-cable-check-symbols --artifact
@@ -19,7 +20,6 @@ run = '''
 out=Native/IPhoneCoreDevice/.build/iphone-coredevice
 rm -rf "$out"
 bash Native/IPhoneCoreDevice/build.sh "$out"
-bash Native/IPhoneCoreDevice/Tests/run.sh "$out/tests"
 bash Native/IPhoneCoreDevice/check-symbols.sh "$out/libIPhoneCoreDeviceShim.dylib"
 # The helper fails soft without its shim: it answers hello with the stage, never crashes.
 CMUX_IPHONE_CABLE_SHIM=/nonexistent/libIPhoneCoreDeviceShim.dylib "$out/cmux-iphone-cable" hello | tee "$out/hello.json" || true

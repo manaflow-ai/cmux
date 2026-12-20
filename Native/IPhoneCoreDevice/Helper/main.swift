@@ -18,8 +18,9 @@
 //   {"id":4,"op":"run","udid":U,"steps":[{"touch":{"x":0.5,"y":1,"phase":"down","edge":"bottom"},"after_ms":16},
 //            {"key":{"usage":11,"down":true},"after_ms":8},{"button":{"page":12,"usage":64,"down":true},"after_ms":80}]}
 //        -> {"id":4,"ok":true,"sent":3,"ms":..,"first_ms":..,"plan_ms":..,"events_ms":..}  (failed: "step" index, "error")
-//        Steps are paced to the plan (Pacing.swift): step i is due at the sum of the earlier steps' after_ms. A touch
-//        move sends no barrier unless the plan holds after it; "barriers":"every" sends one after every event.
+//        Steps are paced to the plan (CmuxNextPhone's CablePacing.swift): step i is due at the sum of the earlier
+//        steps' after_ms. A touch move sends no barrier unless the plan holds after it or ends the run;
+//        "barriers":"every" sends one after every event.
 //   {"id":5,"op":"screenshot","udid":U,"path":P,"display":D?} -> {"id":5,"ok":true,"ms":..,"capture_ms":..,"width":..,
 //        "height":..}  (a PNG at P, through the open session; the app falls back to devicectl when this fails)
 //   {"id":6,"op":"close","udid":U}
@@ -200,14 +201,14 @@ final class Helper {
         let start = now()
         var firstMs: Double?
         var eventsMs = 0.0
-        var pacing = Pacing()
+        var pacing = CablePacing()
         var lastTouch: (x: Double, y: Double, edge: Int32)?
         for (index, step) in steps.enumerated() {
             // A gesture's own timing, from the plan, capped as before.
             let wait = Double(min(max(step["after_ms"] as? Int ?? 0, 0), 30_000))
             let eventStart = now()
             let answer = event(shim, session, step, &lastTouch) { phase in
-                everyBarrier || Pacing.barrier(phase: phase, isLast: index == steps.count - 1, waitMs: wait)
+                everyBarrier || CablePacing.barrier(phase: phase, isLast: index == steps.count - 1, waitMs: wait)
             }
             eventsMs += now() - eventStart
             firstMs = firstMs ?? answer["ms"] as? Double

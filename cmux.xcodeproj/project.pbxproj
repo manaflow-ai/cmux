@@ -596,7 +596,7 @@
 				"$(SRCROOT)/scripts/cmux-next/bundle-iphone-cable-helper.sh",
 				"$(SRCROOT)/Native/IPhoneCoreDevice/build.sh",
 				"$(SRCROOT)/Native/IPhoneCoreDevice/Helper/main.swift",
-				"$(SRCROOT)/Native/IPhoneCoreDevice/Helper/Pacing.swift",
+				"$(SRCROOT)/Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Cable/CablePacing.swift",
 				"$(SRCROOT)/Native/IPhoneCoreDevice/Shim/IPhoneCoreDeviceShim.swift",
 				"$(SRCROOT)/Native/IPhoneCoreDevice/Stubs/CoreDevice.swiftmodule/arm64-apple-macos.swiftinterface",
 				"$(SRCROOT)/Native/IPhoneCoreDevice/Stubs/CoreDeviceProtocols.swiftmodule/arm64-apple-macos.swiftinterface",
