@@ -65,4 +65,42 @@ import Testing
         }
         #expect(off.isEmpty, "\(off)")
     }
+
+    @Test func widthAccountingMatchesTheFilteredProjection() {
+        let group = TabGroupID("g")
+        let templates: [TabLayoutItem] = [
+            .init(id: "t", isPinned: true),
+            .init(id: "t"),
+            .init(id: "t", groupID: group, fixedWidth: 57.5, isGroupChip: true),
+            .init(id: "t", groupID: group, fixedWidth: 91.125, isCollapsed: true),
+            .init(id: "t", isPinned: true, fixedWidth: 77.5, isCollapsed: true),
+            .init(id: "t", groupID: group, isCollapsed: true),
+            .init(id: "t", fixedWidth: 0)
+        ]
+        let metrics = TabStripMetrics.standard
+        var rows: [[TabLayoutItem]] = [[]]
+        var level = rows
+        for _ in 0..<3 {
+            level = level.flatMap { row in
+                templates.map { template in
+                    var item = template
+                    item.id = TabID("t\(row.count)")
+                    return row + [item]
+                }
+            }
+            rows += level
+        }
+        for row in rows {
+            let pinned = row.count(where: \.isPinned)
+            let unpinned = row.filter { !$0.isPinned }
+            let flexible = unpinned.filter { $0.fixedWidth == nil && !$0.isCollapsed }.count
+            let fixed = unpinned.reduce(CGFloat(0)) { $0 + ($1.isCollapsed ? 0 : ($1.fixedWidth ?? 0)) }
+            let gap = pinned > 0 && !unpinned.isEmpty ? metrics.pinnedGroupGap : 0
+            let reserved = CGFloat(pinned) * metrics.pinnedTabWidth + gap + fixed
+            let result = TabLayoutEngine.layout(items: row, availableWidth: 800, style: .chrome, metrics: metrics)
+            #expect(result.flexibleCount == flexible)
+            #expect(result.reservedWidth == reserved)
+            #expect(result.share == TabLayoutEngine.rowShare(count: flexible, available: max(0, 800 - reserved), style: .chrome, metrics: metrics))
+        }
+    }
 }
