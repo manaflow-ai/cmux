@@ -125,6 +125,49 @@ struct WindowDockWindowTests {
         }
     }
 
+    // MARK: - No full-width frame on a switch
+
+    /// With the Dock open, every workspace switch (a cold one, a warm one, into the Dock and back out of it) gives the
+    /// incoming workspace's view only frames beside the Dock: it never draws, lays out or prepares its panes at the
+    /// content area's full width first and then shifts left when the arrangement runs. Every frame any workspace view
+    /// takes during each switch is recorded (`NSView.frameDidChangeNotification` posts in the same call).
+    @Test func aSwitchWithTheDockOpenNeverSizesTheWorkspaceFullWidth() async throws {
+        try await Self.withDocks {
+            let f = try await Fixture(keys: Self.keys, tree: Self.tree())
+            defer { f.close() }
+            f.controller.dockWorkspace("k0", at: .right)
+            f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
+            f.frame()
+            try #require(f.state.docks.dock(at: .right)?.workspace == "k0" && f.shown == ["k0", "k1"], "shown \(f.shown)")
+            let host = f.controller.root.contentHost
+            let dockFrame = try #require(f.controller.parked["k0"]?.contentView.frame)
+            let stageFrame = try #require(f.controller.content?.contentView.frame)
+            try #require(stageFrame.width < host.bounds.width && stageFrame.maxX <= dockFrame.minX, "the stage is not beside the Dock: \(stageFrame) \(dockFrame)")
+
+            var sized: [(view: ObjectIdentifier, frame: CGRect)] = []
+            let observer = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: nil, queue: nil) { note in
+                guard let view = note.object as? WorkspaceContentView else { return }
+                MainActor.assumeIsolated { sized.append((ObjectIdentifier(view), view.frame)) }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            // k2 and k3 cold, k1 warm, then into the Dock (k0 becomes the window's content) and out of it again.
+            for (id, expected) in [("k2", stageFrame), ("k3", stageFrame), ("k1", stageFrame), ("k0", dockFrame), ("k2", stageFrame)] {
+                sized.removeAll()
+                f.services.windows.show(workspaceID: id, in: f.state, from: .thisWindow) // a sidebar pick, Ctrl-Tab, Cmd-1...9
+                let view = try #require(f.controller.content?.contentView)
+                let during = sized.filter { $0.view == ObjectIdentifier(view) }.map(\.frame)
+                f.frame()
+                #expect(f.state.workspaceID == id, "the switch to \(id) did not land")
+                #expect(!during.contains { $0.width >= host.bounds.width }, "\(id) took the full width before the arrangement: \(during)")
+                #expect(during.allSatisfy { $0 == expected }, "\(id) took a frame other than its own: \(during), expected \(expected)")
+                #expect(view.frame == expected, "\(id) settled at \(view.frame), expected \(expected)")
+                #expect(view.autoresizingMask.isEmpty, "\(id) follows the host's size, not the arrangement")
+                let dock = try #require(f.controller.content?.workspace.id == "k0" ? view : f.controller.parked["k0"]?.contentView)
+                #expect(dock.frame == dockFrame && !dock.isHidden, "after \(id): the Dock moved or hid (\(dock.frame))")
+            }
+        }
+    }
+
     // MARK: - The dock's last tab (cmux#83826)
 
     /// Austin 2026-12-14: "i cmd w on the last pane in the cmd opt b dock (right) and it navigates me to another
@@ -230,8 +273,12 @@ struct WindowDockWindowTests {
 
             #expect(run("window.toggleDock"))
             f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
+            f.frame()
             #expect(f.shown == ["k1"], "Show/Hide Dock did not hide it: \(f.shown)")
             #expect(run("window.toggleDock"))
+            f.frame()
+            f.controller.root.rightDockMotion.animation.motionSettle()
             f.frame()
             #expect(f.shown == ["k0", "k1"])
 

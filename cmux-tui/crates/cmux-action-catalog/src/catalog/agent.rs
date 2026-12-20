@@ -150,7 +150,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "palette.newCloudChat",
         group: GROUP,
-        title: t("ActionCatalog", "action.palette.newCloudChat", "New Cloud Chat"),
+        title: t("ActionCatalog", "action.palette.newCloudChat", "New Cloud Chat Tab"),
         keywords: &["agent", "chat", "new", "cloud", "vm", "remote", "machine", "sleep"],
         category: "agents",
         symbol: "cloud",
@@ -836,7 +836,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "arrow.branch",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "create", 199)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "create", 199), Placement::at("tab", "create", 1)], ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation",
         ..Action::DEFAULT
     },
@@ -1123,17 +1123,6 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::CONFIRM.optional()],
         cli_name: "action chief-move-rollback",
         is_destructive: true,
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "chief.openUsage",
-        group: GROUP,
-        title: t("ActionCatalog", "action.chief.openUsage", "Chief Usage"),
-        keywords: &["chief", "usage", "cost", "tokens", "cache", "spend", "stats", "analytics"],
-        category: "agents",
-        symbol: "dollarsign.circle",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        cli_name: "action chief-open-usage",
         ..Action::DEFAULT
     },
     Action {

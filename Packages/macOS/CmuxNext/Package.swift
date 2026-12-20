@@ -44,6 +44,10 @@ import PackageDescription
 //     Chromium framework load later from another thread; plans/cmux-next/browser-isolation.md)
 //   CmuxNextRemoteLayer -> QuartzCore only (ObjC header: CALayerHost, the remote layer a layer-hosted
 //     Chromium page draws through; plans/cmux-next/cef-layer-hosting-DESIGN.md)
+//   CmuxNextRemoteLayerPane -> Compat, Control, Design, Devices, RemoteLayer, Settings, Tabs, Wakeups, CmuxRemoteLayerKit,
+//     CmuxRemoteLayerWire, CmuxTheme (any-content panes: a helper process's context in a pane, its input, crash and hang
+//     states, the helpers the person added and the control methods; the App opens its tabs; the Kit: this cmux as
+//     another cmux's helper, RemoteLayerEmbeddedApp)
 //   CmuxNextBrowserImport -> CCmuxAppFFI (imported cookies' sync), system frameworks (browser detection, parsers, importer; no UI)
 //   CmuxNextBrowserHistory -> Browser, Daemon, Compat (a browser tab's saved history across relaunches; no UI)
 //   CmuxNextOnboarding -> Design, Icons, BrowserImport (first-run window; the App supplies OnboardingServices)
@@ -200,7 +204,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 1baeb96727b093895d16c6799b14d63c1e8335124b5dce12e8464f385fd3b891
+// app-ffi-pin-checksum: 3ffb9afae31e2b2261b87cd9da72f68a29e9c63bad292d799b714f6f077dc33c
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -254,7 +258,8 @@ let uiLayerPreviewProducts: [Product] = [
     // module, so a push to one rebuilds only that module, what it needs and its small host.
     .library(name: "CmuxNextUiLayoutModules", targets: ["CmuxNextLayout"]),
     .library(name: "CmuxNextUiBrowserModules", targets: ["CmuxNextBrowser"]),
-    .library(name: "CmuxNextUiAgentPaneModules", targets: ["CmuxNextAgentPane"]),
+    // The panes' scenes: the agent pane's and any-content panes' (CmuxNextRemoteLayerPane: its states and approval card).
+    .library(name: "CmuxNextUiAgentPaneModules", targets: ["CmuxNextAgentPane", "CmuxNextRemoteLayerPane"]),
     .library(name: "CmuxNextUiScreenModules", targets: ["CmuxNextMacScreen"]),
     // The UI shell's Settings window and Cloud UI hosts (cmux-ui-settings, cmux-ui-cloud --shoot): one product per
     // module, so a push to one rebuilds only that module, what it needs and its small host.
@@ -489,6 +494,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextRemote",
                 "CmuxNextRemoteBrowser",
                 "CmuxNextRemoteFetch",
+                "CmuxNextRemoteLayerPane",
                 "CmuxNextRemoteLocalhost",
                 "CmuxNextRemoteLocalhostService",
                 "CmuxNextRemoteView",
@@ -699,7 +705,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
-                "CmuxNextDaemonService",
                 "CmuxNextHistory",
             ],
             swiftSettings: uiSwiftSettings
@@ -1058,6 +1063,30 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(name: "CmuxNextMallocZone"),
         // QuartzCore's CALayerHost, declared for a typed call (layer-hosted Chromium pages).
         .target(name: "CmuxNextRemoteLayer", linkerSettings: [.linkedFramework("QuartzCore")]),
+        // Any-content panes (Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md): a helper process's Core Animation
+        // context in a pane, the pane's input forwarded to it, and its crash, hang and empty states.
+        .target(
+            name: "CmuxNextRemoteLayerPane",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextControl",
+                "CmuxNextDaemon",
+                "CmuxNextDesign",
+                "CmuxNextDevices",
+                "CmuxNextRemoteLayer",
+                "CmuxNextScreenshots",
+                "CmuxNextSettings",
+                "CmuxNextTabs",
+                "CmuxNextWakeups",
+                .product(name: "CmuxRemoteLayerKit", package: "CmuxRemoteLayerKit"),
+                .product(name: "CmuxRemoteLayerWire", package: "CmuxRemoteLayerKit"),
+                .product(name: "CmuxTheme", package: "CmuxTheme"),
+            ],
+            resources: [
+                .process("Resources/Localizable.xcstrings"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
         // The Home models (design/home.md): the types, tunables and strings that code outside the
         // Home views reads (the engine, the App's HomeService, the Chief views, the sidebar's Chief),
         // apart from the AppKit views so those can go without them.
@@ -1580,7 +1609,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
                 "CmuxNextActions",
-                "CmuxNextBridge",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextSettings",
@@ -1729,7 +1757,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CCmuxAppFFI",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
-                "CmuxNextDaemonService",
                 "CmuxNextMobile",
                 "CmuxNextSettings",
             ],
@@ -2152,6 +2179,19 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextRemoteView",
                 "CmuxNextSettings",
                 "CmuxNextWakeupsTestSupport",
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        // An any-content pane's session against a stand-in helper (states, crash and hang handling, routes).
+        .testTarget(
+            name: "CmuxNextRemoteLayerPaneTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextControl",
+                "CmuxNextRemoteLayerPane",
+                "CmuxNextSettings",
+                "CmuxNextWakeupsTestSupport",
+                .product(name: "CmuxRemoteLayerWire", package: "CmuxRemoteLayerKit"),
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -3446,6 +3486,8 @@ let package = !targetsLinux ? Package(
         // RFB (VNC) client for compatibility hosts in the remote view pane (remote-desktop.md 12).
         .package(path: "../../Shared/CmuxVNC"),
         .package(path: "../../Shared/CmuxScreenKit"),
+        // Any-content panes: the helper protocol (CmuxRemoteLayerWire) cmux and helpers share.
+        .package(path: "../../Shared/CmuxRemoteLayerKit"),
         // The visible-rows contract: each list's work meter, and the test helper (Leo 2026-11-18, ask-1105ee4cc6).
         .package(path: "../../Shared/CmuxVisibleRows"),
         // Crash reports: the shared scrubber and the Sentry SDK at the same cap as the shared package.

@@ -27,9 +27,12 @@ test("an answer wakes its link's subscribers and aggregate readers only", async 
   const wakes = Array.from({ length: 100 }, () => 0);
   for (let i = 0; i < wakes.length; i += 1) {
     stops.push(
-      subscribeTo(() => {
-        wakes[i] = wakes[i]! + 1;
-      }, urlOf(i + 1)),
+      subscribeTo(
+        () => {
+          wakes[i] = wakes[i]! + 1;
+        },
+        urlOf(i + 1),
+      ),
     );
   }
   let sameLink = 0;

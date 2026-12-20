@@ -413,6 +413,54 @@ the commands after it) commits a change. The payload is
 refetch `list-personal`. An unchanged retry publishes nothing. Personal state
 does not advance `workspace_revision`.
 
+A subscriber that says `personal-deltas-v1` in `set-client-info` before
+`subscribe` gets two more fields, so a client that holds a `list-personal`
+reply does not read it whole after every change. The daemon compares what
+`list-personal` answers this client when the event is about to be written with
+what it answered when this subscription was last told.
+
+- `previous_revision`: the `personal_revision` this subscription was last told
+  (when it started, or by its last `personal-changed`). A client applies
+  `workspaces` only when this is the `personal_revision` of the reply it holds;
+  it ignores an event whose `personal_revision` is not above the one it holds,
+  and reads `list-personal` for any other. One event can cover several commits,
+  and `personal_revision` is the state's revision when the event is written.
+- `workspaces`: the change set of the reply's `workspaces`. `removed` names the
+  rows that are gone. `placed` has the rows that are new or moved, in the order
+  they have after the change; each goes right after the row `after` names
+  (`null`: first), and `row` is the row as `list-personal` has it without
+  `index`, which the client sets to each row's place. `count` and `order` are
+  the number of rows after the change and a digest of their keys in order
+  (FNV-1a, 64 bit, over each row's `session_id` then a `0x1f` byte and
+  `workspace_key` then a `0x1e` byte, as 16 hex digits): a client whose result
+  differs reads `list-personal` again. A client that meets a part it does not
+  know reads `list-personal` again.
+
+- `pins`: the change set of the reply's `pins`, sent with `workspaces` and only
+  when a pin changed (the Mac app pins a workspace it adds to its window's
+  room, so an add changes both). `removed` names the pins that are gone and
+  `put` has the pins that are new or name another room now, as `list-personal`
+  has them; the pins stay in the order of `session_id` then `workspace_key`
+  (bytewise). `count` and `digest` are the number of pins after the change and
+  a digest of them in order (FNV-1a, 64 bit, over each pin's `session_id` then
+  a `0x1f` byte, `workspace_key` then a `0x1e` byte and `profile` then a `0x1d`
+  byte, as 16 hex digits). A client whose result differs, or that meets a part
+  it does not know, applies nothing of the event and reads `list-personal`
+  again.
+
+`workspaces` and `pins` are left out when the change is not one of the
+workspace rows' order and the pins alone (a session, profile, group, terminal
+or browser profile record changed, or a workspace row that stays changed its
+group or theme), and all three fields when the daemon could not read the state
+it last told. A remote device
+is told nothing of a workspace it may not see, as its `list-personal` tells it
+nothing; while its rows are not numbered by their place for that reason (a
+hidden workspace comes before them), `workspaces` is left out too.
+
+```text
+object{event:"personal-changed",personal_revision:uint64,previous_revision?:uint64,workspaces?:object{removed:[object{session_id:string,workspace_key:string}],placed:[object{after:object{session_id:string,workspace_key:string}|null,row:object}],count:uint64,order:string},pins?:object{removed:[object{session_id:string,workspace_key:string}],put:[object{session_id:string,workspace_key:string,profile:string}],count:uint64,digest:string}}
+```
+
 ### sidebar-doc-changed
 
 | Field | Value |
@@ -1197,8 +1245,8 @@ object{event:"selection-changed",workspace:Id,active:bool,active_workspace:Id|nu
 | since | protocol 12 additive extension; the client echoes `tree-selection-deltas-v1` in `set-client-info` |
 
 Sent to the same subscriber, in place of `tree-changed`, after a
-`workspace.update` of a workspace's title, color or icon (no workspace
-revision). `entity` is the workspace as `list-workspaces` has it when the
+`workspace.update` of a workspace's title, color or icon, or a
+`set-workspace-label` that changes its `label` (no workspace revision). `entity` is the workspace as `list-workspaces` has it when the
 event is written.
 
 ```text

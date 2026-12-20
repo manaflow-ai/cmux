@@ -28,6 +28,9 @@ impl Brain {
     pub(super) fn on_agents(&mut self, event: AgentEvent) {
         match event {
             AgentEvent::Up(sessions) => {
+                if self.phase == super::Phase::Running {
+                    self.reconnected_during_turn = true;
+                }
                 self.agents_up = true;
                 self.reap_closed_compactor_sessions(&sessions);
                 self.reap_idle_turn_sessions(&sessions);
@@ -98,13 +101,7 @@ impl Brain {
                 self.prewarm_next_turn();
             }
             AgentEvent::Down => self.agents_up = false,
-            AgentEvent::Ended => {
-                // home-state-ownership.md section 3: the host lives inside its
-                // acpmux daemon's lifetime; the next Home open starts both.
-                self.agents_up = false;
-                self.fatal =
-                    Some("the acpmux daemon ended (sessions were ended); the host stops".into());
-            }
+            AgentEvent::Ended => self.daemon_ended(),
             AgentEvent::SessionChanged(session) => self.on_session(session),
             AgentEvent::BackgroundTurn { session_id, state } => {
                 self.on_background_turn(&session_id, &state)
@@ -369,6 +366,7 @@ impl Brain {
     /// (`on_session`) or `ORPHAN_WAIT` passes; `force` (that deadline) folds
     /// and ends it anyway.
     pub(super) fn adopt_orphans(&mut self, force: bool) {
+        self.orphan_retry = None;
         if self.state.orphans.is_empty() {
             self.orphan_wait = None;
             return;
@@ -380,7 +378,8 @@ impl Brain {
         let mut gone = Vec::new();
         let mut running = false;
         for orphan in orphans {
-            let still_runs = !force
+            let still_runs = !orphan.owner_stopped
+                && !force
                 && matches!(
                     self.agents.session(&orphan.session),
                     Ok(Some(s)) if busy(s.status)
@@ -405,6 +404,11 @@ impl Brain {
                 }
                 Err(e) => {
                     (self.log)(&format!("orphan turn session {}: {e}", orphan.session));
+                    // Losing the first history/kill RPC is not proof
+                    // that the old session stopped. Retry without waiting
+                    // for a second reconnect or racing a replacement.
+                    self.orphan_retry =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                     self.state.orphans.push(orphan);
                 }
             }

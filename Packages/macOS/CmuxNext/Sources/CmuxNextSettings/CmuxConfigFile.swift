@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import Foundation
 import os
 
@@ -61,27 +61,67 @@ public actor CmuxConfigFile {
     public nonisolated struct LaunchFile: Sendable {
         public let url: URL
         public let createdEmpty: Bool
+        /// cmux ran on this Mac before (``EarlierCmuxInstall``): an update, also when this launch made the file.
+        public var earlierCmux = false
+        /// The once-only repair of an update's window background is due on this launch
+        /// (``LaunchWindowBackground``, ``updateRepairMarker``).
+        public var repairsUpdatedWindowBackground = false
+
+        /// A new install: this launch made the file and cmux never ran here before. Only a new install
+        /// takes a new install's defaults (the Glass window): an update from classic makes the file too.
+        public var isNewInstall: Bool { createdEmpty && !earlierCmux }
     }
 
+    /// The marker file beside the settings file that records the update repair of the window background
+    /// was decided, so it runs at most once per settings file, whichever channel launches first (every
+    /// channel shares the file): Material Glass chosen after it stays.
+    public static let updateRepairMarker = ".window-background-update-repair-v1"
+
     /// Creates NEXT's own empty settings file when needed. This method deliberately does not
-    /// inspect Classic's settings file, so a normal NIGHTLY launch has no Classic content read.
+    /// inspect Classic's settings file, so a normal NIGHTLY launch has no Classic content read; it only
+    /// checks whether classic's files exist (``EarlierCmuxInstall``), so an update is not taken for a new install.
+    ///
+    /// `classic` says where classic's folders are. With `repairs`, the ``updateRepairMarker`` beside the file
+    /// decides the window background repair: an earlier cmux and an existing file with no marker asks for it,
+    /// and every launch that decides leaves the marker. Without it (an overridden file) none is asked.
     public static func prepareLaunchFile(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        classic: BuildStatePaths = .current,
+        repairs: Bool = false
     ) throws -> LaunchFile {
         let next = defaultURL(home: home, environment: environment)
         if environment[overrideKey]?.isEmpty == false {
             return LaunchFile(url: next, createdEmpty: false)
         }
-        guard !fileManager.fileExists(atPath: next.path) else { return LaunchFile(url: next, createdEmpty: false) }
+        let earlier = EarlierCmuxInstall.found(paths: classic, environment: environment, fileManager: fileManager)
+        guard !fileManager.fileExists(atPath: next.path) else { return existing(next, earlier: earlier, repairs: repairs) }
         try fileManager.createDirectory(at: next.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
             try Data("{}\n".utf8).write(to: next, options: .withoutOverwriting)
-            return LaunchFile(url: next, createdEmpty: true)
+            // A file made now gets no Glass on an update, so there is nothing to repair later.
+            if repairs { markRepairDecided(beside: next) }
+            return LaunchFile(url: next, createdEmpty: true, earlierCmux: earlier)
         } catch CocoaError.fileWriteFileExists {
-            return LaunchFile(url: next, createdEmpty: false)
+            return existing(next, earlier: earlier, repairs: repairs)
         }
+    }
+
+    /// The launch file for a settings file that was already there.
+    private static func existing(_ url: URL, earlier: Bool, repairs: Bool) -> LaunchFile {
+        var file = LaunchFile(url: url, createdEmpty: false, earlierCmux: earlier)
+        // The launch that makes the marker decides: two channels launching at once repair at most once.
+        guard repairs, markRepairDecided(beside: url) else { return file }
+        file.repairsUpdatedWindowBackground = earlier
+        return file
+    }
+
+    /// Makes ``updateRepairMarker`` beside `settings`; false when it was already there or cannot be made.
+    @discardableResult
+    private static func markRepairDecided(beside settings: URL) -> Bool {
+        let marker = settings.deletingLastPathComponent().appending(path: updateRepairMarker)
+        return (try? Data().blockingWrite(to: marker, options: .withoutOverwriting)) != nil
     }
 
     /// The stable source path for an explicit Classic settings import.
@@ -98,7 +138,7 @@ public actor CmuxConfigFile {
     /// ``launchURL()`` and whether this launch made the file from nothing (``LaunchFile``).
     public static func launchFile() -> LaunchFile {
         do {
-            return try prepareLaunchFile()
+            return try prepareLaunchFile(repairs: true)
         } catch {
             Logger(subsystem: "com.cmuxterm.app.next", category: "app")
                 .error("cmux-next config bootstrap failed: \(String(describing: error), privacy: .public)")

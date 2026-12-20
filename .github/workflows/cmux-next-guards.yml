@@ -461,6 +461,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          # check-pinned-assets.sh diffs git trees for *.pin.json/cef-manifest.json and calls scripts/cmux-next/
+          # verifiers; skipping the rest of the tree avoids downloading ~700 MiB of unrelated files.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/cmux-next/
+            /scripts/ci/
+            /.gitmodules
 
       - name: Resolve the previous revision
         id: base
@@ -1404,6 +1412,27 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.gitignore
+            /.github/actions/
+            /.cargo/
+            /THIRD_PARTY_LICENSES.md
+            /scripts/ci/
+            /cmux-tui/
+            /first-party-apps/cloud/server/
+            /workers/cmux-vm/cli/
+            /Native/DiffSidecar/
+            /Native/OptChat/
+            /cmux-next-ios/rust/
+            /Resources/ghostty/themes/
+            /scripts/cmux-next/generate-third-party-notices.sh
+            /scripts/cmux-next/notices/
+            /scripts/cmux-next/lib/
+            /scripts/cmux-next/remote-browser-host.pin.json
+            /Packages/macOS/CmuxNext/Package.resolved
 
       - name: Changed notice inputs
         id: inputs
@@ -1651,8 +1680,22 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
         with:
           persist-credentials: false
+          # ios_placeholder_bounds.py scans only iOS app sources, design/placeholders.json, and UITests;
+          # skipping unrelated paths and verify media cuts the checkout from ~721 MiB to ~18 MiB.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/
+            /tests/test_ios_placeholder_bounds.py
+            /cmux-next-ios/App/
+            /cmux-next-ios/CmuxMobileKit/Sources/
+            /cmux-next-ios/NotificationContent/
+            /cmux-next-ios/design/
+            /cmux-next-ios/UITests/
+            /.gitmodules
 
       - name: Every iOS placeholder has a listed bound (ios-placeholder-bounds)
         timeout-minutes: 5
@@ -1718,6 +1761,35 @@ jobs:
           persist-credentials: false
           # A pull request's merge commit and its first parent: a red check runs again on the base's tree.
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /.github/workflows/cmux-next-guards.yml
+            /scripts/ci/
+            /tests/test_ci_spec_checks.py
+            /tests/git_fixture_env.py
+            /tests/fleet_test_host.py
+            /cmux-tui/spec/
+            /cmux-tui/bindings/
+            /cmux-tui/docs/
+            /cmux-tui/scripts/
+            /cmux-tui/frontends/README*.md
+            /cmux-tui/frontends/web/README*.md
+            /cmux-tui/frontends/web/src/lib/protocol.ts
+            /cmux-tui/Cargo.toml
+            /cmux-tui/crates/**/*.rs
+            /cmux-tui/crates/**/Cargo.toml
+            /cmux-tui/crates/cmux-tailnet/go-version
+            /Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/
+            /Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules/
+            /Packages/macOS/CmuxNext/**/*.swift
+            /webviews/src/pages/shared/generated/pageRouter.ts
+            /plans/cmux-next/daemon-capabilities.json
+            /scripts/cmux-next/check-daemon-capabilities-fresh.py
+            /scripts/cmux-next/check-app-capability-references.py
+            /scripts/cmux-next/gen-daemon-capabilities.py
 
       - name: The spec checks' own tests
         timeout-minutes: 2

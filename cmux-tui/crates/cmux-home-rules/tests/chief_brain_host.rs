@@ -412,7 +412,11 @@ fn the_owner_connecting_adopts_a_running_or_handed_off_host_without_home() {
         "a host that ran here and handed off for an update starts again"
     );
     let r = owner_connected(false, false, json!({"canStart": true}));
-    assert_eq!(r, json!({"answer": "no", "effects": []}), "a Chief never run stays off until Home opens");
+    assert_eq!(
+        r,
+        json!({"answer": "no", "effects": []}),
+        "a Chief never run stays off until Home opens"
+    );
     let r = owner_connected(true, false, json!({"canStart": true}));
     assert_eq!(r["effects"], json!([{"kind": "start"}]), "Home opened: as before");
     let r = owner_connected(false, true, json!({"canStart": true, "shutdownMarker": true}));
@@ -423,4 +427,28 @@ fn the_owner_connecting_adopts_a_running_or_handed_off_host_without_home() {
         json!({"canStart": true, "hasWatch": true, "watchWatching": true}),
     );
     assert_eq!(r, json!({"answer": "yes", "effects": []}), "a watched host needs nothing");
+}
+
+#[test]
+fn the_review_override_reaches_the_private_host_only_when_explicit() {
+    let model = "direct:morph-ultra/morph-kimik31";
+    for explicit in [false, true] {
+        let mut process = json!({"OPTCHAT_COMPACTOR_MODEL":"direct:morph-ultra/morph-dsv41flash",
+            "PI_AUTH_TOKEN":"not-for-the-host", "OPTCHAT_MEMORY_REVIEW_SECRET":"no"});
+        if explicit {
+            process["OPTCHAT_MEMORY_REVIEW_MODEL"] = json!(model);
+            process["OPTCHAT_MEMORY_REVIEW"] = json!("0");
+        }
+        let reply = op(
+            "host_environment",
+            json!({"process":process,"home":"/u","muxHome":"/m","userName":"User",
+                   "chiefTitle":"Chief","appLinks":{},"usesAppAcpmux":false}),
+        );
+        let env = &reply["environment"];
+        assert_eq!(env["OPTCHAT_MEMORY_REVIEW_MODEL"].as_str(), explicit.then_some(model));
+        assert_eq!(env["OPTCHAT_MEMORY_REVIEW"].as_str(), explicit.then_some("0"));
+        assert_eq!(env["OPTCHAT_COMPACTOR_MODEL"], Value::Null);
+        assert_eq!(env["PI_AUTH_TOKEN"], Value::Null);
+        assert_eq!(env["OPTCHAT_MEMORY_REVIEW_SECRET"], Value::Null);
+    }
 }

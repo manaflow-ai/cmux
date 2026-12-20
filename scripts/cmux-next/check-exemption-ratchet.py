@@ -15,7 +15,9 @@ origin/feat-cmux-next. A marker whose total is above its baseline fails and name
 below asks for `--update-baseline` (a note, never a failure, so a fix never waits on this file). A marker moved
 between files is net zero and passes. `--update-baseline` only lowers totals; it never raises one.
 
-The count is a `git grep` over tracked source (MARKERS' paths), so it has no noise: it blocks.
+The count is a `git grep` over tracked source (MARKERS' paths), so it has no noise: it blocks. main-actor-ok has no
+comment any more (RFD 0226 piece 3): its count is the rows of scripts/cmux-next/main-actor-exemptions.toml per file,
+a row without a ui_type counting the code lines it covers (`lines`, 1 unless it says more).
 Override (a reviewed new exemption that cannot move off the hot path): a PR body line
 `exemption-raise: <marker> <reason>` (read from --pr-body-file or $PR_BODY) lets that marker grow in this PR;
 the run prints the reason so the reviewer sees it.
@@ -32,11 +34,16 @@ import re
 import subprocess
 import sys
 
+try:
+    from toml_compat import load as load_toml
+except ModuleNotFoundError:
+    # `python -I script.py` omits the script directory from sys.path.
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    from toml_compat import load as load_toml
+
 BASELINE = "scripts/cmux-next/exemption-ratchet-baseline.json"
 SOURCE = ["Packages", "webviews/src", "cmux-tui/crates", "cmux-next-ios"]
 # Checker fixtures and tests quote markers on purpose.
-# A test file beside its source (`list/readerFeatures.test.tsx`) plays the browser's own scroll on purpose: its
-# markers exempt no hot path (2026-12-14: 11 scroll-writer-ok in acpmux/list/*.test.tsx read as raises).
 EXCLUDE = [":(exclude,glob)**/Tests/**", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/test/**",
            ":(exclude,glob)**/__fixtures__/**", ":(exclude,glob)**/*.test.ts", ":(exclude,glob)**/*.test.tsx",
            ":(exclude,glob)**/*.test.mjs", ":(exclude,glob)**/*.spec.ts", ":(exclude,glob)**/*.spec.tsx"]
@@ -49,30 +56,83 @@ MARKERS = {
     "scroll-writer-ok": "webviews scroll-writer check",
     "whole-list-ok": "webviews/scripts whole-list-rows check",
 }
+# RFD 0226 piece 3: main-actor-ok exemptions are rows of one owned file, not comments.
+ROW_FILES = {"main-actor-ok": "scripts/cmux-next/main-actor-exemptions.toml"}
 RAISE = re.compile(r"^\s*exemption-raise:\s*(?P<marker>[a-z-]+)\s+(?P<reason>\S.*)$", re.M)
 
 
-# POSIX classes, not \s and \S: git grep -E hands the pattern to the platform regex library, and macOS's has no
-# \s, so there every count read 0 and --update-baseline would have dropped every row (2026-12-14).
-def counts(root: str, marker: str) -> dict[str, int]:
-    """{file: number of `// MARKER: <reason>` comments} over tracked source."""
-    pattern = rf"(//|#|/\*|\*)[[:space:]]*{re.escape(marker)}:[[:space:]]*[^[:space:]]"
-    out = subprocess.run(["git", "-C", root, "grep", "-cE", pattern, "--", *SOURCE, *EXCLUDE],
-                         capture_output=True, text=True)
+def rows(root: str, marker: str) -> list[dict]:
+    """MARKER's rows in its ROW_FILES file ([] when it has none)."""
+    path = os.path.join(root, ROW_FILES[marker])
+    if not os.path.exists(path):
+        return []
+    with open(path, "rb") as handle:
+        return load_toml(handle).get("exemption", [])
+
+
+_MARKER_RE_CACHE: dict[str, re.Pattern[str]] = {}
+
+
+def _marker_re(marker: str) -> re.Pattern[str]:
+    pat = _MARKER_RE_CACHE.get(marker)
+    if pat is None:
+        # Matches POSIX ERE `(//|#|/\*|\*)[[:space:]]*<marker>:[[:space:]]*[^[:space:]]` on a line.
+        pat = _MARKER_RE_CACHE[marker] = re.compile(
+            rf"(?://|#|/\*|\*)[ \t\r\f\v]*{re.escape(marker)}:[ \t\r\f\v]*[^ \t\r\f\v]"
+        )
+    return pat
+
+
+def _grep_comment_markers(
+    root: str, markers: list[str], *, strict: bool = True
+) -> tuple[dict[str, dict[str, int]], dict[str, list[str]]]:
+    """One fixed-string `git grep -nF` pass for all comment markers, filtered by the exact comment regex."""
+    counts_by: dict[str, dict[str, int]] = {m: {} for m in markers}
+    listings_by: dict[str, list[str]] = {m: [] for m in markers}
+    if not markers:
+        return counts_by, listings_by
+    cmd = ["git", "-c", "core.quotePath=false", "-C", root, "grep", "-nF"]
+    for m in markers:
+        cmd.extend(["-e", f"{m}:"])
+    cmd.extend(["--", *SOURCE, *EXCLUDE])
+    out = subprocess.run(cmd, capture_output=True, text=True)
     if out.returncode not in (0, 1):
-        raise SystemExit(f"check-exemption-ratchet: git grep failed: {out.stderr.strip()}")
-    result: dict[str, int] = {}
+        if strict:
+            raise SystemExit(f"check-exemption-ratchet: git grep failed: {out.stderr.strip()}")
+        return counts_by, listings_by
+    compiled = [(m, f"{m}:", _marker_re(m)) for m in markers]
     for line in out.stdout.splitlines():
-        path, _, n = line.rpartition(":")
-        result[path] = int(n)
-    return dict(sorted(result.items()))
+        path, sep, rest = line.partition(":")
+        if not sep:
+            continue
+        _, sep2, content = rest.partition(":")
+        if not sep2:
+            continue
+        for m, needle, pat in compiled:
+            if needle in content and pat.search(content):
+                per_file = counts_by[m]
+                per_file[path] = per_file.get(path, 0) + 1
+                listings_by[m].append(line)
+    return {m: dict(sorted(per_file.items())) for m, per_file in counts_by.items()}, listings_by
+
+
+def counts(root: str, marker: str) -> dict[str, int]:
+    """{file: number of `// MARKER: <reason>` comments} over tracked source, or of MARKER's rows."""
+    if marker in ROW_FILES:
+        result: dict[str, int] = {}
+        # A typed row (ui_type, Lawrence's rule) was never counted here: `main-actor-ok(NSView):` did not match.
+        for row in rows(root, marker):
+            if row.get("ui_type"):
+                continue
+            result[row["file"]] = result.get(row["file"], 0) + int(row.get("lines", 1))
+        return dict(sorted(result.items()))
+    return _grep_comment_markers(root, [marker], strict=True)[0][marker]
 
 
 def listing(root: str, marker: str) -> list[str]:
-    pattern = rf"(//|#|/\*|\*)[[:space:]]*{re.escape(marker)}:[[:space:]]*[^[:space:]]"
-    out = subprocess.run(["git", "-C", root, "grep", "-nE", pattern, "--", *SOURCE, *EXCLUDE],
-                         capture_output=True, text=True)
-    return out.stdout.splitlines()
+    if marker in ROW_FILES:
+        return [f"{row['file']}: {row['site']}" for row in rows(root, marker)]
+    return _grep_comment_markers(root, [marker], strict=False)[1][marker]
 
 
 def main() -> int:
@@ -98,7 +158,12 @@ def main() -> int:
             body = handle.read()
     raises = {m.group("marker"): m.group("reason").strip() for m in RAISE.finditer(body)}
 
-    now = {marker: counts(root, marker) for marker in MARKERS}
+    comment_markers = [m for m in MARKERS if m not in ROW_FILES]
+    grepped_counts, grepped_listings = _grep_comment_markers(root, comment_markers, strict=True)
+    now = {
+        marker: (counts(root, marker) if marker in ROW_FILES else grepped_counts[marker])
+        for marker in MARKERS
+    }
     if args.update_baseline:
         written = {}
         for marker, files in now.items():
@@ -118,9 +183,12 @@ def main() -> int:
               + ", ".join(f"{m} {w['total']}" for m, w in sorted(written.items())))
         return 0
 
+    def marker_listing(marker: str) -> list[str]:
+        return listing(root, marker) if marker in ROW_FILES else grepped_listings[marker]
+
     if args.list:
         for marker in MARKERS:
-            for line in listing(root, marker):
+            for line in marker_listing(marker):
                 print(f"{marker}: {line}")
 
     failures, lowered = 0, []
@@ -156,10 +224,12 @@ def main() -> int:
             failures += 1
             print(f"exemption-ratchet violation: {marker} ({entry['check']}): {total} marker(s), baseline "
                   f"{entry['total']}")
+            lines_for_marker = marker_listing(marker)
             for f, n, was in grew:
                 print(f"    {f}: {was} -> {n}")
-                for line in listing(root, marker):
-                    if line.startswith(f + ":"):
+                prefix = f + ":"
+                for line in lines_for_marker:
+                    if line.startswith(prefix):
                         print(f"        {line}")
         elif total < entry["total"]:
             lowered.append(f"{marker} {entry['total']} -> {total}")

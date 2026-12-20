@@ -1,0 +1,678 @@
+//! Live transcript tailing and cross-turn lifecycle reconciliation for Antigravity (`agy acp`)
+//! subagents.
+//!
+//! `agy acp` completes `invoke_subagent` ~1 s after spawning a child and does not stream child
+//! conversation events over the parent's ACP connection, but writes each child's live steps to
+//! `<antigravity_home>/brain/<conversationId>/.system_generated/logs/transcript.jsonl`.
+//!
+//! - While a chat has running Antigravity subagents with known `conversationId`s
+//!   (`SubagentTree::antigravity_running`), one lightweight per-session task polls their
+//!   transcripts incrementally (`TranscriptTail`) and emits standard `subagent_progress` and
+//!   `subagent_state_update` records into the chat's log.
+//! - When no live tailer is active (e.g. during an aged sweep or after restart),
+//!   [`Hub::reconcile_antigravity_subagents`] checks each running background child's transcript
+//!   tail synchronously so finished or failed children settle cleanly instead of staying live
+//!   forever.
+
+use super::super::*;
+use crate::antigravity_transcript::{ChildState, Snapshot, TranscriptTail};
+use crate::subagents::expiry::Ended;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+/// How often an active Antigravity chat checks its running subagents' `transcript.jsonl` files.
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Maximum `TranscriptTail::poll_file` chunks drained during one reconciliation pass.
+const MAX_RECONCILE_CHUNKS: usize = 64;
+
+/// Maximum tail bytes read from a parent `transcript.jsonl` when resolving omitted `conversationId`s.
+const TAIL_BYTES: u64 = 128 * 1024;
+
+/// Maximum poll ticks spent solely waiting to discover a `conversationId` for unlinked foreground
+/// Antigravity subagents when no linked child is running.
+const MAX_UNLINKED_POLL_TICKS: u32 = 15;
+
+/// Active per-(Hub, session) tailer keys so at most one tailer runs per session.
+fn active_tailers() -> &'static StdMutex<HashSet<(usize, String)>> {
+    static ACTIVE: OnceLock<StdMutex<HashSet<(usize, String)>>> = OnceLock::new();
+    ACTIVE.get_or_init(|| StdMutex::new(HashSet::new()))
+}
+
+struct TailerGuard {
+    key: Option<(usize, String)>,
+}
+
+impl Drop for TailerGuard {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            active_tailers().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        }
+    }
+}
+
+/// Active per-(Hub, session) async reconciliation keys so rapid tap lines do not pile up tasks.
+fn active_reconcilers() -> &'static StdMutex<HashSet<(usize, String)>> {
+    static ACTIVE: OnceLock<StdMutex<HashSet<(usize, String)>>> = OnceLock::new();
+    ACTIVE.get_or_init(|| StdMutex::new(HashSet::new()))
+}
+
+struct ReconcileGuard {
+    key: Option<(usize, String)>,
+}
+
+impl Drop for ReconcileGuard {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            active_reconcilers().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        }
+    }
+}
+
+/// Per-subagent incremental tail state held only while the tailer task runs.
+#[derive(Default)]
+pub(super) struct TailEntry {
+    pub(super) conversation_id: String,
+    pub(super) tail: TranscriptTail,
+    pub(super) emitted: Option<Snapshot>,
+}
+
+/// One change discovered while polling a child transcript off the async runtime.
+struct Delta {
+    subagent_id: String,
+    conversation_id: String,
+    snapshot: Snapshot,
+}
+
+/// Inspects `<home>/brain/<conv_id>/.system_generated/logs/transcript.jsonl` across candidate
+/// Antigravity stores using [`TranscriptTail`] and returns its latest snapshot.
+pub(super) fn inspect_transcript(
+    homes: &[PathBuf],
+    conv_id: &str,
+    parent_id: Option<&str>,
+) -> Snapshot {
+    if !super::super::subagent_transcript::plain_id(conv_id) {
+        return Snapshot::default();
+    }
+    let Some(mut file) = open_child_transcript(homes, conv_id) else {
+        return Snapshot::default();
+    };
+    let mut tail = TranscriptTail::default();
+    for _ in 0..MAX_RECONCILE_CHUNKS {
+        match tail.poll_file(&mut file, parent_id) {
+            Ok(true) => {}
+            Ok(false) | Err(_) => break,
+        }
+    }
+    tail.snapshot().clone()
+}
+
+fn reconcile_children(
+    homes: &[PathBuf],
+    parent_id: Option<&str>,
+    children: Vec<(String, String, Option<u64>)>,
+) -> (Vec<Ended>, bool) {
+    let mut ended = Vec::new();
+    let mut still_running = false;
+    for (id, conv_id, started_at) in children {
+        let snap = inspect_transcript(homes, &conv_id, parent_id);
+        match snap.state {
+            ChildState::Running => {
+                still_running = true;
+            }
+            ChildState::Completed => {
+                ended.push(Ended {
+                    id,
+                    state: "completed",
+                    reason: "antigravity_transcript",
+                    ended_at: snap.last_activity_ms,
+                    started_at,
+                });
+            }
+            ChildState::Failed(_) => {
+                ended.push(Ended {
+                    id,
+                    state: "failed",
+                    reason: "antigravity_transcript",
+                    ended_at: snap.last_activity_ms,
+                    started_at,
+                });
+            }
+            ChildState::Cancelled => {
+                ended.push(Ended {
+                    id,
+                    state: "cancelled",
+                    reason: "antigravity_transcript",
+                    ended_at: snap.last_activity_ms,
+                    started_at,
+                });
+            }
+        }
+    }
+    (ended, still_running)
+}
+
+impl Hub {
+    /// Whether a live Antigravity transcript tailer task is currently active for `session`.
+    pub(super) fn has_antigravity_subagent_tailer(&self, session: &Session) -> bool {
+        let key = (std::ptr::from_ref(self) as usize, session.id.clone());
+        active_tailers().lock().unwrap_or_else(|e| e.into_inner()).contains(&key)
+    }
+
+    /// Starts the per-session live transcript tailer if `session` has running Antigravity
+    /// subagents with known `conversationId`s and no tailer is already active for it.
+    pub(in crate::hub) fn ensure_antigravity_subagent_tailer(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+    ) {
+        if session.purged.load(Ordering::SeqCst)
+            || self.stopping.load(Ordering::SeqCst)
+            || !session.read_meta(super::super::stream::is_antigravity_meta)
+        {
+            return;
+        }
+        let has_parent = session.read_meta(|m| m.agent_session_id.is_some());
+        let has_work = {
+            let tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+            !tree.antigravity_running().is_empty()
+                || (has_parent && !tree.antigravity_unlinked_running().is_empty())
+        };
+        if !has_work {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let key = (Arc::as_ptr(self) as usize, session.id.clone());
+        {
+            let mut active = active_tailers().lock().unwrap_or_else(|e| e.into_inner());
+            if !active.insert(key.clone()) {
+                return;
+            }
+        }
+        let hub_weak = Arc::downgrade(self);
+        let session_weak = Arc::downgrade(session);
+        handle.spawn(async move {
+            let mut guard = TailerGuard { key: Some(key) };
+            let mut tails: HashMap<String, TailEntry> = HashMap::new();
+            let mut unlinked_only_ticks: u32 = 0;
+            loop {
+                let (Some(hub), Some(session)) = (hub_weak.upgrade(), session_weak.upgrade())
+                else {
+                    break;
+                };
+                if hub.stopping.load(Ordering::SeqCst) {
+                    break;
+                }
+                let keep = hub.poll_antigravity_subagents(&session, &mut tails).await;
+                let keep = if keep {
+                    let has_linked = !session
+                        .subagents
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .antigravity_running()
+                        .is_empty();
+                    if has_linked {
+                        unlinked_only_ticks = 0;
+                        true
+                    } else {
+                        unlinked_only_ticks = unlinked_only_ticks.saturating_add(1);
+                        unlinked_only_ticks < MAX_UNLINKED_POLL_TICKS
+                    }
+                } else {
+                    false
+                };
+                if !keep {
+                    let mut active = active_tailers().lock().unwrap_or_else(|e| e.into_inner());
+                    let restarted = !session.purged.load(Ordering::SeqCst)
+                        && !hub.stopping.load(Ordering::SeqCst)
+                        && !session
+                            .subagents
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .antigravity_running()
+                            .is_empty();
+                    if !restarted {
+                        if let Some(k) = guard.key.take() {
+                            active.remove(&k);
+                        }
+                        break;
+                    }
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(POLL_INTERVAL) => {}
+                    _ = hub.shutdown.notified() => {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Runs one poll pass for `session`'s running Antigravity subagents. Returns `true` while at
+    /// least one Antigravity subagent remains running.
+    pub(super) async fn poll_antigravity_subagents(
+        &self,
+        session: &Session,
+        tails: &mut HashMap<String, TailEntry>,
+    ) -> bool {
+        if session.purged.load(Ordering::SeqCst) {
+            return false;
+        }
+        let parent_id = session.read_meta(|m| m.agent_session_id.clone());
+        let (mut running, unlinked, already_bound) = {
+            let tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                tree.antigravity_running(),
+                tree.antigravity_unlinked_running(),
+                tree.antigravity_bound_conversations(),
+            )
+        };
+        if running.is_empty() && (unlinked.is_empty() || parent_id.is_none()) {
+            return false;
+        }
+        let homes = self.antigravity_homes_for(session).await;
+        let mut newly_bound: Vec<(String, String)> = Vec::new();
+        if !unlinked.is_empty()
+            && let Some(parent_cid) = parent_id.clone()
+        {
+            let brain_dirs: Vec<PathBuf> = {
+                let mut dirs: Vec<PathBuf> = homes.iter().map(|h| h.join("brain")).collect();
+                for d in self.antigravity_brain_dirs() {
+                    if !dirs.contains(&d) {
+                        dirs.push(d);
+                    }
+                }
+                dirs
+            };
+            let discovered = tokio::task::spawn_blocking(move || {
+                resolve::discover_unlinked_from_parent_transcript(
+                    &brain_dirs,
+                    &parent_cid,
+                    &unlinked,
+                    &already_bound,
+                )
+            })
+            .await
+            .unwrap_or_default();
+            if !discovered.is_empty() {
+                let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+                for (call_id, conv_id) in discovered {
+                    if tree.bind_antigravity_conversation(&call_id, &conv_id) {
+                        newly_bound.push((call_id, conv_id));
+                    }
+                }
+                running = tree.antigravity_running();
+            }
+        }
+        if running.is_empty() {
+            return parent_id.is_some()
+                && !session
+                    .subagents
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .antigravity_unlinked_running()
+                    .is_empty();
+        }
+        let mut work = std::mem::take(tails);
+        let running_keys: HashSet<String> = running.iter().map(|(id, _)| id.clone()).collect();
+        work.retain(|id, _| running_keys.contains(id));
+
+        let parent_for_tail = parent_id.clone();
+        let (updated_tails, deltas) = tokio::task::spawn_blocking(move || {
+            let mut deltas = Vec::new();
+            for (subagent_id, conv_id) in running {
+                if !super::super::subagent_transcript::plain_id(&conv_id) {
+                    continue;
+                }
+                let entry = work.entry(subagent_id.clone()).or_default();
+                if entry.conversation_id != conv_id {
+                    entry.conversation_id = conv_id.clone();
+                    entry.tail = TranscriptTail::default();
+                    entry.emitted = None;
+                }
+                let Some(mut file) = open_child_transcript(&homes, &conv_id) else {
+                    continue;
+                };
+                if entry.tail.poll_file(&mut file, parent_for_tail.as_deref()).is_err() {
+                    continue;
+                }
+                let snap = entry.tail.snapshot().clone();
+                if snap.tokens == 0
+                    && snap.tool_uses == 0
+                    && snap.action.is_none()
+                    && snap.model.is_none()
+                    && snap.parent_messages.is_empty()
+                    && snap.state == ChildState::Running
+                {
+                    continue;
+                }
+                if entry.emitted.as_ref() != Some(&snap) {
+                    entry.emitted = Some(snap.clone());
+                    deltas.push(Delta { subagent_id, conversation_id: conv_id, snapshot: snap });
+                }
+            }
+            (work, deltas)
+        })
+        .await
+        .unwrap_or_default();
+        *tails = updated_tails;
+
+        if !newly_bound.is_empty() {
+            let covered: HashSet<&str> = deltas.iter().map(|d| d.subagent_id.as_str()).collect();
+            let remaining: Vec<(String, String)> =
+                newly_bound.into_iter().filter(|(id, _)| !covered.contains(id.as_str())).collect();
+            if !remaining.is_empty() {
+                self.emit_antigravity_bound(session, remaining);
+            }
+        }
+        if !deltas.is_empty() {
+            self.emit_antigravity_deltas(session, deltas);
+        }
+
+        let tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        !tree.antigravity_running().is_empty()
+            || (parent_id.is_some() && !tree.antigravity_unlinked_running().is_empty())
+    }
+
+    /// Reconciles every running Antigravity background child of `session` against its
+    /// `transcript.jsonl`, settling completed, failed, or cancelled children into the session log.
+    /// Returns `true` while at least one tracked Antigravity child is still running.
+    pub(in crate::hub) async fn reconcile_antigravity_subagents(&self, session: &Session) -> bool {
+        if !session.read_meta(super::super::stream::is_antigravity_meta) {
+            return false;
+        }
+        let children = session
+            .subagents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .running_antigravity_children();
+        if children.is_empty() {
+            return false;
+        }
+        let homes = self.antigravity_homes_for(session).await;
+        let parent_id = session.read_meta(|m| m.agent_session_id.clone());
+        let (ended, still_running) = tokio::task::spawn_blocking(move || {
+            reconcile_children(&homes, parent_id.as_deref(), children)
+        })
+        .await
+        .unwrap_or((Vec::new(), true));
+        if !ended.is_empty() {
+            self.end_subagents(session, ended);
+        }
+        still_running
+    }
+
+    /// Synchronous reconciliation over already-resolved `homes` (used only when no Tokio runtime
+    /// is available, such as sync unit tests).
+    pub(super) fn reconcile_antigravity_subagents_in(
+        &self,
+        session: &Session,
+        homes: &[PathBuf],
+    ) -> bool {
+        if !session.read_meta(super::super::stream::is_antigravity_meta) {
+            return false;
+        }
+        let children = session
+            .subagents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .running_antigravity_children();
+        if children.is_empty() {
+            return false;
+        }
+        let parent_id = session.read_meta(|m| m.agent_session_id.clone());
+        let (ended, still_running) = reconcile_children(homes, parent_id.as_deref(), children);
+        if !ended.is_empty() {
+            self.end_subagents(session, ended);
+        }
+        still_running
+    }
+
+    /// Reconciles `session`'s Antigravity children on `handle` (at most one pass in flight per
+    /// session), then runs the aged-out sweep so transcript state settles before `aged_out`.
+    pub(super) fn spawn_antigravity_reconcile_and_sweep(
+        self: &Arc<Self>,
+        handle: tokio::runtime::Handle,
+        session: &Arc<Session>,
+        force: bool,
+    ) {
+        let key = (Arc::as_ptr(self) as usize, session.id.clone());
+        {
+            let mut active = active_reconcilers().lock().unwrap_or_else(|e| e.into_inner());
+            if !active.insert(key.clone()) {
+                return;
+            }
+        }
+        let hub_weak = Arc::downgrade(self);
+        let session_weak = Arc::downgrade(session);
+        handle.spawn(async move {
+            let _guard = ReconcileGuard { key: Some(key) };
+            let (Some(hub), Some(session)) = (hub_weak.upgrade(), session_weak.upgrade()) else {
+                return;
+            };
+            if hub.stopping.load(Ordering::SeqCst) || session.purged.load(Ordering::SeqCst) {
+                return;
+            }
+            if hub.reconcile_antigravity_subagents(&session).await {
+                hub.ensure_antigravity_subagent_tailer(&session);
+            }
+            hub.finish_sweep_aged_subagents(&session, force);
+        });
+    }
+
+    pub(super) fn antigravity_brain_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = vec![self.harness_homes().antigravity.join("brain")];
+        if let Some(home) = dirs::home_dir() {
+            let gui_brain = home.join(".gemini/antigravity/brain");
+            if !dirs.contains(&gui_brain) {
+                dirs.push(gui_brain);
+            }
+        }
+        dirs
+    }
+
+    /// Candidate Antigravity stores for `session`: an isolated `HOME` in the chat's spawn profile
+    /// env (when configured), followed by `hub.harness_homes().antigravity`.
+    pub(in crate::hub) async fn antigravity_homes_for(&self, session: &Session) -> Vec<PathBuf> {
+        let mut homes = Vec::with_capacity(2);
+        let meta = session.meta();
+        let resolved = {
+            let cfg = self.config.read().await;
+            super::super::resolve::session_profile(
+                &cfg,
+                &meta.harness,
+                &meta.cwd,
+                meta.remote_origin,
+            )
+            .ok()
+            .map(|profile| (profile, cfg.defaults_for(&meta.harness)))
+        };
+        let spawned_home = if let Some((profile, defaults)) = resolved {
+            self.spawn_profile_for(&meta, &profile, &defaults.env)
+                .await
+                .ok()
+                .and_then(|spawned| env_antigravity_home(&spawned.env))
+        } else {
+            None
+        };
+        if let Some(isolated) = spawned_home.or_else(|| env_antigravity_home(&meta.session_env)) {
+            homes.push(isolated);
+        }
+        let default_home = self.harness_homes().antigravity;
+        if !homes.contains(&default_home) {
+            homes.push(default_home);
+        }
+        homes
+    }
+
+    /// Best-effort synchronous store lookup when no Tokio runtime is available.
+    pub(super) fn antigravity_homes_for_sync(&self, session: &Session) -> Vec<PathBuf> {
+        let mut homes = Vec::with_capacity(2);
+        let meta = session.meta();
+        let isolated = env_antigravity_home(&meta.session_env).or_else(|| {
+            let cfg = self.config.try_read().ok()?;
+            let profile = super::super::resolve::session_profile(
+                &cfg,
+                &meta.harness,
+                &meta.cwd,
+                meta.remote_origin,
+            )
+            .ok()?;
+            env_antigravity_home(&profile.env)
+                .or_else(|| env_antigravity_home(&cfg.defaults_for(&meta.harness).env))
+        });
+        if let Some(isolated) = isolated {
+            homes.push(isolated);
+        }
+        let default_home = self.harness_homes().antigravity;
+        if !homes.contains(&default_home) {
+            homes.push(default_home);
+        }
+        homes
+    }
+
+    fn emit_antigravity_deltas(&self, session: &Session, deltas: Vec<Delta>) {
+        let now = crate::store::now_ms();
+        let (records, before, after) = {
+            let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+            let before = tree.running_count();
+            tree.set_clock(now);
+            let mut records = Vec::with_capacity(deltas.len());
+            for delta in deltas {
+                let (kind, update) = build_update(&delta, now);
+                let mut params = json!({"sessionId": session.id, "update": update});
+                tree.annotate_live(&mut params, true);
+                let record =
+                    json!({"jsonrpc": "2.0", "method": method::SESSION_UPDATE, "params": params});
+                records.push((kind, record));
+            }
+            (records, before, tree.running_count())
+        };
+        for (kind, record) in records {
+            self.append(session, "in", kind, record);
+        }
+        if after != before {
+            self.subagents_running(session, after);
+        }
+        self.refresh_work_below(session);
+    }
+}
+
+fn env_antigravity_home(env: &std::collections::BTreeMap<String, String>) -> Option<PathBuf> {
+    env.get("HOME")
+        .filter(|v| !v.contains('$'))
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|home| home.join(".gemini/antigravity-cli"))
+}
+
+fn open_child_transcript(homes: &[PathBuf], conv_id: &str) -> Option<std::fs::File> {
+    let parts: [OsString; 5] = [
+        "brain".into(),
+        conv_id.into(),
+        ".system_generated".into(),
+        "logs".into(),
+        "transcript.jsonl".into(),
+    ];
+    for home in homes {
+        if let Ok(file) = super::super::media_read::open_regular_below(home, &parts) {
+            return Some(file);
+        }
+    }
+    None
+}
+
+fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
+    let mut update = serde_json::Map::new();
+    update.insert("subagentSessionId".into(), json!(delta.subagent_id));
+    update.insert("agentId".into(), json!(delta.conversation_id));
+    if delta.snapshot.tokens > 0 {
+        update.insert("tokens".into(), json!(delta.snapshot.tokens));
+    }
+    if let Some(model) = &delta.snapshot.model {
+        update.insert("model".into(), json!(model));
+    }
+    if !delta.snapshot.parent_messages.is_empty() {
+        let msgs: Vec<Value> = delta
+            .snapshot
+            .parent_messages
+            .iter()
+            .map(|m| {
+                let id = if m.call_index == 0 {
+                    format!("{}:{}", delta.subagent_id, m.step)
+                } else {
+                    format!("{}:{}:{}", delta.subagent_id, m.step, m.call_index)
+                };
+                let mut obj = serde_json::Map::new();
+                obj.insert("id".into(), json!(id));
+                if let Some(at) = m.at_ms {
+                    obj.insert("at".into(), json!(at));
+                }
+                obj.insert("text".into(), json!(m.text));
+                Value::Object(obj)
+            })
+            .collect();
+        update.insert("parentMessages".into(), Value::Array(msgs));
+    }
+    match &delta.snapshot.state {
+        ChildState::Running => {
+            update.insert("sessionUpdate".into(), json!("subagent_progress"));
+            if delta.snapshot.tool_uses > 0 {
+                update.insert("toolUses".into(), json!(delta.snapshot.tool_uses));
+            }
+            if let Some(started) = delta.snapshot.started_at_ms {
+                update.insert("elapsedMs".into(), json!(now_ms.saturating_sub(started)));
+            }
+            if let Some(action) = &delta.snapshot.action {
+                update.insert("action".into(), json!(action));
+            }
+            if let Some(last) = &delta.snapshot.last_message {
+                update.insert("lastMessage".into(), json!(last));
+            }
+            ("subagent_progress", Value::Object(update))
+        }
+        ChildState::Completed => {
+            update.insert("sessionUpdate".into(), json!("subagent_state_update"));
+            update.insert("state".into(), json!("completed"));
+            if let Some(ended_at) = delta.snapshot.last_activity_ms {
+                update.insert("endedAt".into(), json!(ended_at));
+            }
+            if let Some(last) = &delta.snapshot.last_message {
+                update.insert("lastMessage".into(), json!(last));
+            }
+            if let Some(result) = &delta.snapshot.result {
+                update.insert("result".into(), json!(result));
+            }
+            ("subagent_state_update", Value::Object(update))
+        }
+        ChildState::Failed(err) => {
+            update.insert("sessionUpdate".into(), json!("subagent_state_update"));
+            update.insert("state".into(), json!("failed"));
+            if let Some(ended_at) = delta.snapshot.last_activity_ms {
+                update.insert("endedAt".into(), json!(ended_at));
+            }
+            if let Some(err) = err {
+                update.insert("error".into(), json!(err));
+            }
+            ("subagent_state_update", Value::Object(update))
+        }
+        ChildState::Cancelled => {
+            update.insert("sessionUpdate".into(), json!("subagent_state_update"));
+            update.insert("state".into(), json!("cancelled"));
+            if let Some(ended_at) = delta.snapshot.last_activity_ms {
+                update.insert("endedAt".into(), json!(ended_at));
+            }
+            ("subagent_state_update", Value::Object(update))
+        }
+    }
+}
+
+#[path = "antigravity_subagent_resolve.rs"]
+mod resolve;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "antigravity_subagents_tests.rs"]
+mod tests;

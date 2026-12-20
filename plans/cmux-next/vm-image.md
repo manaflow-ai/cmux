@@ -350,7 +350,7 @@ Settings: `cloud.machines.channel` (`stable` default, `beta`), `cloud.machines.d
 
 Sent to the coordinator with recommendations (lane report): chief in the base image; signing key custody for the channel manifest; whether the 30 s network announce is removed in production; live versus dated apt sources for users; keep or remove the provider's Python; desktop off by default.
 
-## 13. Production promotion plan (ready to run; needs Lawrence's approval)
+## 13. Production promotion plan (ready to run through the release rails)
 
 Status 2026-10-02: prototype only. Lawrence decided that nothing reaches production before he approves this plan. No production snapshot was made and the production default did not change. This section promotes today's devbox recipe on `main` with the terminal-host idle-wakeup fix. The rest of this proposal (layers, store, bind agent) comes later and gets its own plan.
 

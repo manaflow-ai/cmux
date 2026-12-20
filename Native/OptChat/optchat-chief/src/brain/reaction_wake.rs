@@ -68,6 +68,13 @@ pub struct JudgeAsk {
     pub prompt: String,
 }
 
+/// A one-shot request uses the same isolated session machinery for both jobs.
+#[derive(Clone, Copy, Debug)]
+pub enum JudgePurpose {
+    Reaction,
+    MemoryReview,
+}
+
 /// The cheap model that answers `WAKE: reason` or `SKIP: reason`; a call
 /// blocks (the brain calls it on a thread of its own).
 pub trait ReactionJudge: Send + Sync {
@@ -75,6 +82,14 @@ pub trait ReactionJudge: Send + Sync {
     /// `judge` and what the call cost in dollars, when the route says.
     fn judge_priced(&self, ask: &JudgeAsk) -> Result<(String, Option<f64>), String> {
         self.judge(ask).map(|t| (t, None))
+    }
+    /// Keep the purpose separate from the prompt so diagnostics need no prompt text.
+    fn judge_for(
+        &self,
+        ask: &JudgeAsk,
+        _purpose: JudgePurpose,
+    ) -> Result<(String, Option<f64>), String> {
+        self.judge_priced(ask)
     }
 }
 
@@ -121,8 +136,10 @@ impl ReactionWakeConfig {
         };
         let configured_model =
             own(&choice.classifier_model).or_else(|| text("chief.reactionClassifier.model"));
-        let model = crate::compactor::sanitize_model_for_family(family, configured_model)
-            .or_else(|| (family == crate::acpmux::Family::Claude).then(|| DEFAULT_MODEL.to_owned()));
+        let model =
+            crate::compactor::sanitize_model_for_family(family, configured_model).or_else(|| {
+                (family == crate::acpmux::Family::Claude).then(|| DEFAULT_MODEL.to_owned())
+            });
         ReactionWakeConfig {
             can_wake: choice
                 .reactions_can_wake
@@ -311,8 +328,8 @@ impl super::Brain {
         let target_harness = raw
             .harness
             .clone()
+            .or_else(|| self.auxiliary_harness.as_ref().map(|route| route()))
             .or_else(|| self.compactor_harness())
-            .or_else(|| choice.compactor_harness.clone())
             .unwrap_or_else(|| self.resolve_engine(choice).harness);
         let family = if self.settings.families.is_empty() {
             crate::acpmux::Family::from_name(

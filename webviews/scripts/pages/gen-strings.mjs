@@ -217,7 +217,7 @@ export const PAGES = {
       // Settings > Accounts' device sign-in and account list (logins done right).
       { file: "webviews/src/pages/shared/signIn/Localizable.xcstrings" },
       {
-        // Connect Claude's one click and its progress line, the chat's connect card's own words.
+        // Share the chat connect card with Settings.
         file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
         keys: (all) => all.filter((key) => key.startsWith("connect.")),
       },
@@ -575,15 +575,112 @@ export const PAGES = {
   },
 };
 
+const SELF_PATH = fileURLToPath(import.meta.url);
+
 /** The `{name}` placeholders of a value, as a comparable string. @param {string} value */
-const namedTokens = (value) =>
-  [...value.matchAll(/\{(\w+)\}/g)]
+const namedTokens = (value) => {
+  if (!value.includes("{")) return "";
+  return [...value.matchAll(/\{(\w+)\}/g)]
     .map((match) => match[1])
     .sort()
     .join(",");
+};
 
 /** CLDR's plural categories. A plural string is `key#<category>` for each, in every locale. */
 const PLURAL_CATEGORIES = ["zero", "one", "two", "few", "many", "other"];
+const pluralCategoriesCache = new Map();
+
+function pluralCategoriesFor(locale) {
+  let categories = pluralCategoriesCache.get(locale);
+  if (!categories) {
+    categories = new Intl.PluralRules(locale).resolvedOptions().pluralCategories;
+    pluralCategoriesCache.set(locale, categories);
+  }
+  return categories;
+}
+
+/**
+ * Per-call cache for a single `writeStrings()` invocation. Multiple pages read the same
+ * `.xcstrings.d/` directories (thousands of per-key files), and each page also hashes and stats
+ * its inputs for stamps and mtime checks. Scoping the cache to one invocation keeps every input
+ * file read/parsed/statted at most once per run without ever leaking stale reads across calls.
+ */
+function createRunCache() {
+  const fileBytes = new Map();
+  const catalogFilesCache = new Map();
+  const catalogCache = new Map();
+  const mtimeCache = new Map();
+  const inputsCache = new Map();
+  const newestInputCache = new Map();
+
+  const readBytes = (file) => {
+    let buf = fileBytes.get(file);
+    if (buf === undefined) {
+      buf = fs.readFileSync(file);
+      fileBytes.set(file, buf);
+    }
+    return buf;
+  };
+
+  const getCatalogFiles = (file) => {
+    let files = catalogFilesCache.get(file);
+    if (files === undefined) {
+      files = catalogFiles(file);
+      catalogFilesCache.set(file, files);
+    }
+    return files;
+  };
+
+  const getCatalog = (file) => {
+    let table = catalogCache.get(file);
+    if (table === undefined) {
+      if (!file.endsWith(".xcstrings.d")) {
+        table = JSON.parse(readBytes(file).toString("utf8"));
+      } else {
+        table = { sourceLanguage: "en", strings: {}, version: "1.0" };
+        for (const entry of getCatalogFiles(file)) {
+          const one = JSON.parse(readBytes(entry).toString("utf8"));
+          table.sourceLanguage = one.sourceLanguage;
+          table.version = one.version;
+          Object.assign(table.strings, one.strings);
+        }
+      }
+      catalogCache.set(file, table);
+    }
+    return table;
+  };
+
+  const getInputs = (page) => {
+    let inputs = inputsCache.get(page);
+    if (inputs === undefined) {
+      inputs = [
+        SELF_PATH,
+        ...page.catalogs.flatMap((c) => getCatalogFiles(path.join(repo, c.file))),
+        ...(page.inputs ?? []).map((f) => path.join(repo, f)),
+      ];
+      inputsCache.set(page, inputs);
+    }
+    return inputs;
+  };
+
+  const getMtime = (file) => {
+    if (mtimeCache.has(file)) return mtimeCache.get(file);
+    const value = mtime(file);
+    mtimeCache.set(file, value);
+    return value;
+  };
+
+  const getNewestInput = (page) => {
+    let value = newestInputCache.get(page);
+    if (value === undefined) {
+      value = Math.max(...getInputs(page).map((f) => getMtime(f) ?? Infinity));
+      newestInputCache.set(page, value);
+    }
+    return value;
+  };
+
+  return { readBytes, getCatalog, getInputs, getNewestInput };
+}
 
 /**
  * A catalog entry's text in `locale`: its string, or for a plural entry (`variations.plural`, as
@@ -597,27 +694,31 @@ function localized(entry, locale) {
   const forms = Object.fromEntries(
     Object.entries(plural).map(([category, form]) => [category, form?.stringUnit?.value]),
   );
-  const used = new Intl.PluralRules(locale).resolvedOptions().pluralCategories;
+  const used = pluralCategoriesFor(locale);
   if (used.some((category) => typeof forms[category] !== "string" || forms[category].trim() === "")) return undefined;
   return Object.fromEntries(PLURAL_CATEGORIES.map((category) => [category, forms[category] ?? forms.other]));
 }
 
-export function generate(page) {
+export function generate(page, runCache) {
   const wanted = [];
   for (const catalog of page.catalogs) {
-    const strings = readCatalog(path.join(repo, catalog.file)).strings;
+    const catalogPath = path.join(repo, catalog.file);
+    const strings = (runCache ? runCache.getCatalog(catalogPath) : readCatalog(catalogPath)).strings;
     const keys = catalog.keys ? [...catalog.keys(Object.keys(strings))] : Object.keys(strings);
     for (const key of keys) wanted.push([key, strings[key]]);
   }
   wanted.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const prepared = wanted.map(([key, entry]) => {
+    const english = localized(entry, "en");
+    const englishTokens = namedTokens(typeof english === "object" ? english.other : (english ?? ""));
+    return [key, entry, english, englishTokens];
+  });
   const errors = [];
   const out = {};
   for (const locale of LOCALES) {
     out[locale] = {};
-    for (const [key, entry] of wanted) {
-      const value = localized(entry, locale);
-      const english = localized(entry, "en");
-      const englishTokens = namedTokens(typeof english === "object" ? english.other : (english ?? ""));
+    for (const [key, entry, english, englishTokens] of prepared) {
+      const value = locale === "en" ? english : localized(entry, locale);
       if (value === undefined || (typeof value === "string" && value.trim() === ""))
         errors.push(`${key}: missing ${locale}`);
       else if (typeof value === "string") {
@@ -630,19 +731,19 @@ export function generate(page) {
       else for (const category of PLURAL_CATEGORIES) out[locale][`${key}#${category}`] = value[category];
     }
   }
-  return { json: `${JSON.stringify(out, null, 2)}\n`, errors };
+  return { json: `${JSON.stringify(out, null, 2)}\n`, tables: out, errors };
 }
 
 /** Every file `generate(page)` writes, with its content. */
-function outputsOf(page, json) {
+function outputsOf(page, json, tables) {
   const target = path.join(repo, page.out);
   const outputs = new Map([[target, json]]);
   if (page.splitLocales) {
-    const tables = JSON.parse(json);
+    const resolved = tables ?? JSON.parse(json);
     for (const locale of LOCALES)
       outputs.set(
         path.join(path.dirname(target), "locales", `${locale}.json`),
-        `${JSON.stringify(tables[locale], null, 2)}\n`,
+        `${JSON.stringify(resolved[locale], null, 2)}\n`,
       );
     // English is the small eager fallback; only the selected translation is fetched.
     const loaders = LOCALES.filter((locale) => locale !== "en")
@@ -660,16 +761,18 @@ function outputsOf(page, json) {
 }
 
 /** What a page's tables are made from: its catalogs, the settings schema when it reads keys from it, and this script. */
-function inputsOf(page) {
+function inputsOf(page, runCache) {
+  if (runCache) return runCache.getInputs(page);
   return [
-    fileURLToPath(import.meta.url),
+    SELF_PATH,
     ...page.catalogs.flatMap((c) => catalogFiles(path.join(repo, c.file))),
     ...(page.inputs ?? []).map((f) => path.join(repo, f)),
   ];
 }
 
 /** The newest modification time of `page`'s inputs; Infinity when one is missing. */
-const newestInput = (page) => Math.max(...inputsOf(page).map((f) => mtime(f) ?? Infinity));
+const newestInput = (page, runCache) =>
+  runCache ? runCache.getNewestInput(page) : Math.max(...inputsOf(page).map((f) => mtime(f) ?? Infinity));
 
 const mtime = (file) => {
   try {
@@ -698,10 +801,11 @@ export function writeStrings({
   only = [],
   log = console.error,
 } = {}) {
+  const runCache = createRunCache();
   let failed = 0;
   for (const [name, page] of Object.entries(PAGES)) {
     if (only.length && !only.includes(name)) continue;
-    if (ifUnchanged && !check && stampCurrent(name, page)) continue;
+    if (ifUnchanged && !check && stampCurrent(name, page, runCache)) continue;
     if (ifStale && !check) {
       const target = path.join(repo, page.out);
       const outs = page.splitLocales
@@ -712,11 +816,11 @@ export function writeStrings({
           ]
         : [target];
       const oldest = Math.min(...outs.map((f) => mtime(f) ?? -Infinity));
-      if (oldest >= newestInput(page)) continue;
+      if (oldest >= newestInput(page, runCache)) continue;
     }
     let generated;
     try {
-      generated = generate(page);
+      generated = generate(page, runCache);
     } catch (error) {
       // A catalog or the schema is missing (a sparse checkout): best effort skips the page.
       log(`${name}: ${error.message}`);
@@ -724,13 +828,13 @@ export function writeStrings({
       if (bestEffort && !check) continue;
       throw error;
     }
-    const { json, errors } = generated;
+    const { json, tables, errors } = generated;
     if (errors.length) {
       log(`${name}: ${errors.length} strings missing\n  ${errors.slice(0, 20).join("\n  ")}`);
       failed++;
       if (!bestEffort || check) continue;
     }
-    const outputs = outputsOf(page, json);
+    const outputs = outputsOf(page, json, tables);
     for (const [file, content] of outputs) {
       if (check) {
         const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
@@ -745,7 +849,7 @@ export function writeStrings({
         const temp = `${file}.${process.pid}.tmp`;
         fs.writeFileSync(temp, content);
         fs.renameSync(temp, file);
-      } else if ((mtime(file) ?? -Infinity) < newestInput(page)) {
+      } else if ((mtime(file) ?? -Infinity) < newestInput(page, runCache)) {
         // Unchanged content older than its inputs: touch it so `ifStale` sees it as current. Never
         // touch a table that is already current: test/preload.ts rewrites the agent pane's table in
         // every `bun test` process, and each touch is a change to the dev servers that watch it,
@@ -754,7 +858,7 @@ export function writeStrings({
         fs.utimesSync(file, now, now);
       }
     }
-    if (!check) writeStamp(name, page, outputs);
+    if (!check) writeStamp(name, page, outputs, runCache);
   }
   return failed;
 }
@@ -782,22 +886,27 @@ function digest(files, read = (file) => fs.readFileSync(file)) {
 }
 
 /** Whether `page`'s stamp names these inputs and the outputs now on disk. */
-function stampCurrent(name, page) {
+function stampCurrent(name, page, runCache) {
   let stamp;
   try {
     stamp = JSON.parse(fs.readFileSync(stampFile(name), "utf8"));
   } catch {
     return false;
   }
-  if (!stamp?.inputs || !Array.isArray(stamp.outputs) || stamp.inputs !== digest(inputsOf(page))) return false;
+  if (
+    !stamp?.inputs ||
+    !Array.isArray(stamp.outputs) ||
+    stamp.inputs !== digest(inputsOf(page, runCache), runCache?.readBytes)
+  )
+    return false;
   const outputs = digest(stamp.outputs.map((file) => path.join(repo, file)));
   return outputs !== null && outputs === stamp.digest;
 }
 
 /** Records that `outputs` (file -> content, now on disk) are what this script makes from `page`'s inputs. */
-function writeStamp(name, page, outputs) {
+function writeStamp(name, page, outputs, runCache) {
   if (!fs.existsSync(path.join(webviews, "node_modules"))) return;
-  const inputs = digest(inputsOf(page));
+  const inputs = digest(inputsOf(page, runCache), runCache?.readBytes);
   if (!inputs) return;
   const files = [...outputs.keys()];
   const stamp = {

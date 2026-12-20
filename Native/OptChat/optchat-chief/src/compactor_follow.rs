@@ -27,12 +27,13 @@ use optchat_host::{CompactModel, CompactRequest, Followup, ModelError, NodeId, R
 use crate::acpmux::Family;
 use crate::engine::EngineChoice;
 
-/// The harness, family and model one compactor builds with.
+/// A compactor and its warm sessions keep the model and service tier they started with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
     pub harness: String,
     pub family: Family,
     pub model: Option<String>,
+    pub fast: bool,
 }
 
 /// What a route is chosen from, besides engine.json.
@@ -42,6 +43,8 @@ pub struct RouteInputs {
     pub set_harness: Option<String>,
     /// `OPTCHAT_COMPACTOR_MODEL`: the compactor's model, always.
     pub set_model: Option<String>,
+    /// An explicit host speed overrides a saved choice at every route change.
+    pub set_speed: Option<String>,
     /// The harnesses compaction may follow: those acpmux admits, open-source
     /// brains left out (their own turn presets; a deny-all compactor session
     /// is not what they run).
@@ -56,6 +59,10 @@ pub struct RouteInputs {
 }
 
 impl RouteInputs {
+    fn fast(&self, family: Family, saved: Option<&str>) -> bool {
+        family == Family::Codex && crate::engine::is_fast(self.set_speed.as_deref().or(saved))
+    }
+
     fn family(&self, harness: &str) -> Family {
         self.followable
             .get(harness)
@@ -72,6 +79,21 @@ impl RouteInputs {
 /// Claude Haiku on a Claude route; else the turns' model on the turns' own
 /// harness; else the harness's default.
 pub fn route(choice: &EngineChoice, inputs: &RouteInputs) -> Route {
+    // A direct choice names the account file. Keep that identity even if
+    // its harness disappeared on restart, so for_node can refuse the call.
+    if inputs.set_harness.is_none()
+        && inputs.set_model.is_none()
+        && let Some(model) = choice.compactor_model.as_deref()
+        && model.starts_with("direct:morph-ultra/")
+        && let Some(harness) = &choice.compactor_harness
+    {
+        return Route {
+            harness: harness.clone(),
+            family: inputs.family(harness),
+            model: Some(model.to_owned()),
+            fast: false,
+        };
+    }
     // A set harness only when its presets are there: a followable one, or
     // the Claude route (an open-source brain or a family whose slots could
     // not be prepared compacts on the Claude route).
@@ -110,6 +132,7 @@ pub fn route(choice: &EngineChoice, inputs: &RouteInputs) -> Route {
         harness,
         family,
         model,
+        fast: inputs.fast(family, choice.compactor_speed.as_deref()),
     }
 }
 
@@ -134,6 +157,7 @@ pub type Build = Box<dyn Fn(&Route) -> Arc<dyn RouteCompactor> + Send + Sync>;
 /// compactor of the route `pick` gives at its first call.
 pub struct FollowingCompactor {
     pick: Pick,
+    auxiliary: Option<Pick>,
     build: Build,
     inputs: Option<RouteInputs>,
     built: Mutex<Vec<(Route, Arc<dyn RouteCompactor>)>>,
@@ -146,6 +170,7 @@ impl FollowingCompactor {
     pub fn new(pick: Pick, build: Build, log: crate::compactor::Log) -> FollowingCompactor {
         FollowingCompactor {
             pick,
+            auxiliary: None,
             build,
             inputs: None,
             built: Mutex::new(Vec::new()),
@@ -163,8 +188,17 @@ impl FollowingCompactor {
         log: crate::compactor::Log,
     ) -> FollowingCompactor {
         let saved_inputs = inputs.clone();
+        let auxiliary_engine = engine.clone();
         let pick: Pick = Box::new(move || route(&crate::engine::load(&engine), &inputs));
         let mut following = FollowingCompactor::new(pick, build, log);
+        let auxiliary_inputs = saved_inputs.clone();
+        following.auxiliary = Some(Box::new(move || {
+            let mut choice = crate::engine::load(&auxiliary_engine);
+            choice.compactor_harness = None;
+            choice.compactor_model = None;
+            choice.compactor_speed = None;
+            route(&choice, &auxiliary_inputs)
+        }));
         following.inputs = Some(saved_inputs);
         following
     }
@@ -183,6 +217,21 @@ impl FollowingCompactor {
     /// The route the next call runs on.
     pub fn route(&self) -> Route {
         (self.pick)()
+    }
+
+    /// Picking a text summarizer is not consent to send attachments,
+    /// reactions or the nightly review to that provider.
+    pub(crate) fn auxiliary_route(&self) -> Route {
+        self.auxiliary.as_ref().unwrap_or(&self.pick)()
+    }
+
+    /// Only offer a writable choice when the host has prepared its slots
+    /// and no environment setting overrides the person's selection.
+    pub(crate) fn selectable_harnesses(&self) -> Option<Vec<String>> {
+        self.inputs
+            .as_ref()
+            .filter(|i| i.set_model.is_none() && i.set_harness.is_none())
+            .map(|i| i.followable.keys().cloned().collect())
     }
 
     /// The cached or newly built compactor for `route`.
@@ -218,29 +267,34 @@ impl FollowingCompactor {
         model
     }
 
-    /// The current active route and its compactor, logging once on route switch.
-    fn current(&self) -> (Route, Arc<dyn RouteCompactor>) {
-        let route = self.route();
-        let model = self.for_route_logged(&route);
-        (route, model)
-    }
-
-    /// The compactor `node` runs on: the one it took, else the current
-    /// route's (built the first time, and logged when the route changes).
-    fn for_node(&self, node: NodeId) -> Arc<dyn RouteCompactor> {
+    /// Each node stays on the route of its first call, including followups.
+    fn for_node(&self, node: NodeId) -> Result<Arc<dyn RouteCompactor>, ModelError> {
         if let Some(model) = lock(&self.nodes).get(&node) {
-            return model.clone();
+            return Ok(model.clone());
         }
-        let (_, model) = self.current();
+        let route = self.route();
+        if route
+            .model
+            .as_deref()
+            .is_some_and(|m| m.starts_with("direct:morph-ultra/"))
+            && self
+                .inputs
+                .as_ref()
+                .is_some_and(|i| !i.followable.contains_key(&route.harness))
+        {
+            return Err(ModelError::setup(
+                "The selected Morph Ultra API profile is unavailable. Check the memory summary model.",
+            ));
+        }
+        let model = self.for_route_logged(&route);
         lock(&self.nodes).insert(node, model.clone());
-        model
+        Ok(model)
     }
 }
 
 impl crate::brain::images::Describe for FollowingCompactor {
     fn describe(&self, blocks: Vec<serde_json::Value>) -> Result<String, String> {
-        let (_, model) = self.current();
-        model.describe(blocks)
+        self.for_route(&self.auxiliary_route()).describe(blocks)
     }
 }
 
@@ -253,11 +307,19 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
         &self,
         ask: &crate::brain::reaction_wake::JudgeAsk,
     ) -> Result<(String, Option<f64>), String> {
+        self.judge_for(ask, crate::brain::reaction_wake::JudgePurpose::Reaction)
+    }
+
+    fn judge_for(
+        &self,
+        ask: &crate::brain::reaction_wake::JudgeAsk,
+        purpose: crate::brain::reaction_wake::JudgePurpose,
+    ) -> Result<(String, Option<f64>), String> {
         let (route, model) = match ask.harness.as_deref() {
             Some(h) => {
-                let current = self.route();
+                let current = self.auxiliary_route();
                 if h == current.harness {
-                    let backend = self.for_route_logged(&current);
+                    let backend = self.for_route(&current);
                     (current, backend)
                 } else if let Some(inputs) = &self.inputs {
                     let Some(&family) = inputs.followable.get(h) else {
@@ -269,15 +331,20 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
                         harness: h.to_owned(),
                         family,
                         model: crate::compactor::compactor_model_for(family),
+                        fast: inputs.fast(family, None),
                     };
                     let backend = self.for_route(&explicit);
                     (explicit, backend)
                 } else {
-                    let backend = self.for_route_logged(&current);
+                    let backend = self.for_route(&current);
                     (current, backend)
                 }
             }
-            None => self.current(),
+            None => {
+                let route = self.auxiliary_route();
+                let model = self.for_route(&route);
+                (route, model)
+            }
         };
         let sanitized = crate::brain::reaction_wake::JudgeAsk {
             harness: ask.harness.clone(),
@@ -285,13 +352,13 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
             effort: ask.effort.clone(),
             prompt: ask.prompt.clone(),
         };
-        model.judge_priced(&sanitized)
+        model.judge_for(&sanitized, purpose)
     }
 }
 
 impl CompactModel for FollowingCompactor {
     fn call(&self, request: &CompactRequest, followups: &[Followup]) -> Result<Reply, ModelError> {
-        self.for_node(request.node).call(request, followups)
+        self.for_node(request.node)?.call(request, followups)
     }
 
     fn call_started(
@@ -300,8 +367,21 @@ impl CompactModel for FollowingCompactor {
         followups: &[Followup],
         started: &dyn Fn(),
     ) -> Result<Reply, ModelError> {
-        self.for_node(request.node)
+        self.for_node(request.node)?
             .call_started(request, followups, started)
+    }
+
+    fn route_changed(&self) {
+        // Do not hold the cache lock while waking admission waiters.
+        let current = self.route();
+        let previous: Vec<_> = lock(&self.built)
+            .iter()
+            .filter(|(route, _)| *route != current)
+            .map(|(_, model)| model.clone())
+            .collect();
+        for model in previous {
+            model.route_changed();
+        }
     }
 
     fn end(&self, request: &CompactRequest) {
@@ -390,6 +470,45 @@ mod tests {
 
     fn haiku() -> Option<String> {
         Some(crate::compactor::CLAUDE_CODE_COMPACTOR_MODEL.to_owned())
+    }
+
+    #[test]
+    fn resetting_the_summary_speed_releases_a_fast_codex_route() {
+        let inputs = inputs();
+        let mut selected = choice(Some("codex"), Some("gpt-6-sol"));
+        let ordinary = route(&selected, &inputs);
+        selected.compactor_speed = Some("fast".into());
+        let fast = route(&selected, &inputs);
+        assert_ne!(ordinary, fast);
+        selected.compactor_speed = None;
+        assert_eq!(route(&selected, &inputs), ordinary);
+        assert!(fast.fast && !ordinary.fast);
+        let forced = RouteInputs {
+            set_speed: Some("fast".into()),
+            ..inputs
+        };
+        assert_eq!(route(&selected, &forced), fast);
+        assert!(!route(&choice(Some("claude"), None), &forced).fast);
+    }
+
+    #[test]
+    fn an_api_only_summary_choice_does_not_start_an_agent_probe_after_restart() {
+        for agent in ["pi", "opencode"] {
+            let mut selected = choice(Some("codex"), None);
+            selected.compactor_harness = Some(agent.into());
+            selected.compactor_model = Some("direct:morph-ultra/morph-kimik31".into());
+            let probes = |chat, sub| {
+                crate::host::probe_harnesses(chat, None, sub, &selected)
+                    .split(',')
+                    .any(|h| h == agent)
+            };
+            assert!(!probes(None, None));
+            assert!(probes(Some(agent), None));
+            assert!(probes(None, Some(agent)));
+            selected.compactor_model = None;
+            let asked = crate::host::probe_harnesses(None, None, None, &selected);
+            assert!(asked.split(',').any(|h| h == agent));
+        }
     }
 
     #[test]
@@ -614,6 +733,87 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_direct_provider_never_sends_summaries_to_the_chat_account() {
+        for harness in ["pi", "opencode"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("engine.json");
+            let mut settings = choice(Some("codex"), Some("chat"));
+            settings.compactor_harness = Some(harness.into());
+            settings.compactor_model = Some("direct:morph-ultra/morph-kimik31".into());
+            crate::engine::save(&path, &settings).unwrap();
+            let follower = FollowingCompactor::from_engine(
+                path,
+                inputs(),
+                Box::new(|r| {
+                    Arc::new(Fake {
+                        name: r.harness.clone(),
+                        seen: Arc::default(),
+                    })
+                }),
+                Arc::new(|_| {}),
+            );
+            let result = follower.call(&request(NodeId::new(0, 1)), &[]);
+            assert!(matches!(result, Err(error) if error.setup));
+            assert_eq!(follower.route().harness, harness);
+            assert_eq!(follower.route().model, settings.compactor_model);
+            assert_eq!(follower.auxiliary_route().harness, "codex");
+        }
+    }
+
+    #[test]
+    fn a_memory_pick_does_not_send_attachments_or_reactions_to_the_summary_provider() {
+        use crate::brain::ReactionJudge;
+        use crate::brain::images::Describe;
+        use crate::brain::reaction_wake::JudgeAsk;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("engine.json");
+        let mut settings = choice(Some("codex"), Some("chat"));
+        settings.compactor_harness = Some("pi".into());
+        settings.compactor_model = Some("morph-ultra/morph-kimik31".into());
+        crate::engine::save(&path, &settings).unwrap();
+        let mut inputs = inputs();
+        inputs.followable.insert("pi".into(), Family::Other);
+        let expected_fallback = inputs.claude.clone();
+        let follower = FollowingCompactor::from_engine(
+            path.clone(),
+            inputs,
+            Box::new(|r| {
+                Arc::new(Fake {
+                    name: r.harness.clone(),
+                    seen: Arc::default(),
+                })
+            }),
+            Arc::new(|_| {}),
+        );
+        assert_eq!(follower.route().harness, "pi");
+        assert_eq!(follower.route().model, settings.compactor_model);
+        assert_eq!(follower.describe(vec![]).unwrap(), "described by codex");
+        let answer = follower
+            .judge(&JudgeAsk {
+                harness: None,
+                model: None,
+                effort: None,
+                prompt: "reaction".into(),
+            })
+            .unwrap();
+        assert_eq!(answer, "SKIP: codex");
+        // Restart with a turn backend without deny-all presets. A saved
+        // memory route must never become the default auxiliary route.
+        settings.harness = Some("openclaw".into());
+        crate::engine::save(&path, &settings).unwrap();
+        assert_eq!(follower.route().harness, "pi");
+        assert_eq!(follower.auxiliary_route().harness, expected_fallback);
+        settings.compactor_harness = None;
+        settings.compactor_model = None;
+        crate::engine::save(&path, &settings).unwrap();
+        assert_eq!(follower.route(), follower.auxiliary_route());
+        settings.harness = Some("codex".into());
+        crate::engine::save(&path, &settings).unwrap();
+        assert_eq!(follower.route().harness, "codex");
+        assert_eq!(follower.route().model.as_deref(), Some("chat"));
+    }
+
+    #[test]
     fn describe_and_reaction_judge_follow_active_harness_and_strip_claude_models() {
         use crate::brain::ReactionJudge;
         use crate::brain::images::Describe;
@@ -743,11 +943,16 @@ mod slot_range_tests {
                 .all(|p| p.harness == "antigravity" && p.args.is_empty())
         );
         for preset in &other {
-            assert_eq!(preset.env.get("ACPMUX_AGENT_TOOLS").map(String::as_str), Some("0"));
+            assert_eq!(
+                preset.env.get("ACPMUX_AGENT_TOOLS").map(String::as_str),
+                Some("0")
+            );
             assert!(
                 !preset.env.contains_key("CLAUDE_CODE_DISABLE_AUTO_MEMORY")
                     && !preset.env.contains_key("SUBROUTER_SESSION_KEY")
-                    && !preset.env.contains_key(crate::session_dir::AUTO_MODE_SERVER_ENV),
+                    && !preset
+                        .env
+                        .contains_key(crate::session_dir::AUTO_MODE_SERVER_ENV),
                 "Family::Other compactor preset must not carry Claude-only env vars: {:?}",
                 preset.env
             );

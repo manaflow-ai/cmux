@@ -334,7 +334,7 @@ class ProfileBudget(unittest.TestCase):
     def test_unmarked_profile_is_kept(self):
         # No build has marked its live units (the profile predates the mark, or every push since skipped cargo):
         # oldest-first would drop the dependency units the next build reuses.
-        dep = self.put("deps/libserde-aaaaaaaaaaaaaaaa.rlib", 4, 30)
+        dep = self.put("deps/libserde-aaaaaaaaaaaaaaaa.rlib", 4, 2)  # inside UNMARKED_KEEP_H
         own = self.put("deps/cmux_tui-bbbbbbbbbbbbbbbb", 4, 0.1)
         report = []
         self.assertEqual(loop.budget_profile(self.p, report, cap_gb=4 / 1024), 0)
@@ -388,7 +388,8 @@ class ProfileBudget(unittest.TestCase):
         (self.prof / loop.LIVE_STAMP).write_text(f"{old}\n")
         loop.touch_live_units(self.prof, '{"filenames":["%s"]}' % pr)  # then the push
         self.assertEqual(loop.live_marks(self.prof)[0], old)
-        loop.budget_profile(self.p, [], cap_gb=4 / 1024)  # 4 MiB budget, 12 MiB present
+        # 10 MiB budget, 12 MiB present: only the stale unit goes; the two builds' 8 MiB fit the 80% goal
+        loop.budget_profile(self.p, [], cap_gb=10 / 1024)
         self.assertFalse(stale.exists())
         self.assertTrue(tip.exists())
         self.assertTrue(pr.exists())
@@ -536,7 +537,8 @@ class PushPreemptsKeepWarm(unittest.TestCase):
             seen["wait_s"] = wait_s
             raise Stop
 
-        args = mock.Mock(slot="a", background=background, owner=owner, branch=owner, lease=None, holder=None)
+        args = mock.Mock(slot="a", background=background, owner=owner, branch=owner, lease=None, holder=None,
+                         bundle_stdin=False)
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch.object(loop, "slot_paths", return_value={"cache": Path(d)}), \
                 mock.patch.object(loop, "load_state", return_value={"ready": True}), \
@@ -847,7 +849,7 @@ class SwiftPatchLogRead(unittest.TestCase):
 
 class TreeStore(unittest.TestCase):
     def test_build_env_names_the_host_tree_store(self):
-        p = {"bin": Path(tempfile.mkdtemp()), "cargo": Path("/tmp/c"), "dd": Path("/tmp/dd"), "cache": Path("/tmp/x")}
+        p = {"checkout": Path(tempfile.mkdtemp()), "bin": Path(tempfile.mkdtemp()), "cargo": Path("/tmp/c"), "dd": Path("/tmp/dd"), "cache": Path("/tmp/x")}
         with mock.patch.object(loop, "ensure_shim"), mock.patch.object(loop, "slot_rustup_home", return_value=None), \
                 mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("CMUX_TUI_TREE_STORE", None)
@@ -893,3 +895,49 @@ class DevBuildReceipt(unittest.TestCase):
             "edit_to_running_target_met"])
         self.assertFalse(loop.annotate_dev_build_receipt({"ok": True, "total_s": 300.01})[
             "edit_to_running_target_met"])
+
+
+class ResolveAcpmuxTimeout(unittest.TestCase):
+    def test_a_timed_out_resolve_builds_the_daemons_locally(self):
+        # A published-acpmux fetch past the 300 s bound raised TimeoutExpired out of the lease: a slot Mac refused to
+        # lease at all. A timeout is a miss, so the slot builds the daemons itself.
+        p = {"checkout": Path(tempfile.mkdtemp())}
+        state = {}
+        boom = subprocess.TimeoutExpired(["resolve-acpmux.sh"], 300)
+        with mock.patch.object(loop, "build_env", return_value={}), \
+                mock.patch.object(loop, "tree_key_substitute", return_value=("miss", None)), \
+                mock.patch.object(loop, "run", side_effect=boom), \
+                mock.patch.object(loop, "cargo_build") as built:
+            self.assertEqual(loop._resolve_daemons(p, state, "sha", False), "local")
+        built.assert_called_once()
+        self.assertEqual(state["daemons"], "local")
+
+
+class InstallHeadCli(unittest.TestCase):
+    """`side-instance.sh cli` runs the side instance's copy of the app, not the build product: both get the head's CLI."""
+
+    def test_the_side_copy_and_the_build_product_both_get_the_built_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            built_dir = td / "out"
+            built_dir.mkdir()
+            (built_dir / "cmux-tui").write_bytes(b"head cli " * 50)
+            apps = {}
+            for name in ("product", "copy"):
+                b = td / f"{name}.app/Contents/Resources/bin"
+                b.mkdir(parents=True)
+                (b / "cmux").write_bytes(b"stale")
+                apps[name] = td / f"{name}.app"
+            res = mock.Mock(stdout=str(apps["copy"]) + "\n")
+            with mock.patch.object(loop, "cargo_out", return_value=built_dir), \
+                    mock.patch.object(loop, "side", return_value=res), \
+                    mock.patch.object(loop, "side_name", return_value="warm-a"):
+                out = loop.install_head_cli({}, {"app": str(apps["product"]), "slot": "a"})
+            self.assertTrue(out["installed"])
+            for app in apps.values():
+                self.assertEqual((app / "Contents/Resources/bin/cmux").read_bytes(), b"head cli " * 50)
+            with mock.patch.object(loop, "cargo_out", return_value=built_dir), \
+                    mock.patch.object(loop, "side", return_value=res), \
+                    mock.patch.object(loop, "side_name", return_value="warm-a"):
+                again = loop.install_head_cli({}, {"app": str(apps["product"]), "slot": "a"})
+            self.assertFalse(again["installed"])

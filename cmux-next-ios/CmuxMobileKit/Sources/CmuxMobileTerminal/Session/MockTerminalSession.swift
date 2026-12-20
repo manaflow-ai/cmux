@@ -246,7 +246,39 @@ public final class MockTerminalSession: TerminalSession {
             "7 punct   (see https://cmux.com/blog).",
             "8 prose   nothing to open here",
             "9 two     https://a.test and https://b.test",
-        ].joined(separator: "\r\n") + "\r\n"
+        ].joined(separator: "\r\n") + "\r\n" + codexWrappedPath(columns: columns) + homePaths
+    }
+
+    /// Rows 11 and 12: paths under the Mac's home folder as Claude Code prints them (T124), one
+    /// after a label and one on a row of its own under a short row, ending a sentence. A blank
+    /// row first: row 10's path ends at the edge, and a number on the next row reads as its tail.
+    nonisolated static let homePaths = [
+        "",
+        "11 home   Report: ~/Development/reports/agent-triple-logo.html",
+        "12 near   material moved to",
+        "  ~/Development/reports/agent-triple-logo-mac-dropped/.",
+    ].joined(separator: "\r\n") + "\r\n"
+
+    /// Row 10: a path in Codex's plain reply, wrapped the way its word wrapper does it: after
+    /// a `/` where the next piece (`Development/`) does not fit, 8 cells short of the right
+    /// edge, the rest under the text with a hanging indent (greedy, after `/` or `-`).
+    nonisolated static func codexWrappedPath(columns: Int) -> String {
+        let head = "• HTML proof (/Users/example/"
+        let pad = max(1, columns - 8 - "10 codex".count - head.count)
+        var rows = ["10 codex" + String(repeating: " ", count: pad) + head]
+        var pieces: [String] = [], piece = ""
+        for character in "Development/cmux-v2-record-club/world/proof.html)" {
+            piece.append(character)
+            if character == "/" || character == "-" { pieces.append(piece); piece = "" }
+        }
+        pieces.append(piece)
+        rows.append("    ")
+        let width = max(columns, 24)
+        for piece in pieces {
+            if rows[rows.count - 1].count + piece.count > width, rows[rows.count - 1].count > 4 { rows.append("    ") }
+            rows[rows.count - 1] += piece
+        }
+        return rows.joined(separator: "\r\n") + "\r\n"
     }
 
     // MARK: Output
@@ -478,7 +510,8 @@ public final class MockTerminalSession: TerminalSession {
         case "links":
             // Link fixtures for the selection's Open Link (TerminalLinkDemo): a plain URL, one
             // the terminal wraps, one a program broke at the edge itself, an OSC 8 link, a dev
-            // server, a file path, trailing punctuation, prose and two links on one row.
+            // server, a file path, trailing punctuation, prose, two links on one row, a path
+            // Codex's word wrapper broke short of the edge and paths under the home folder.
             write(Self.linkFixtures(columns: columns))
         case "clear": write("\u{1B}[H\u{1B}[2J")
         case "echo": write(MockOutput.expand(arguments.joined(separator: " "), directory: directory) + "\r\n")

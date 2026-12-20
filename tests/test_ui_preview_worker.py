@@ -39,6 +39,42 @@ def request(**over) -> dict:
     return req
 
 
+class ProfileTokenAdmissionTests(unittest.TestCase):
+    def test_display_worker_refuses_registration_without_a_host_bound_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = mock.Mock(state=tmp, public=None, send=None, publish_receipts=None, no_swift=False,
+                             swift_pull=False, swift_peer=None, swift_reach=None, bind="127.0.0.1", port=0,
+                             no_warm=True, follow=False)
+            worker = mock.Mock()
+            worker.swift_on = True
+            worker.public = ""
+            with mock.patch.object(w, "Worker", return_value=worker), \
+                 mock.patch.object(w, "profile_token_admission", return_value=(False, "host-bound profile token missing")):
+                self.assertEqual(w.command_serve(args), 3)
+            worker.start_prewarm.assert_not_called()
+
+    def test_profile_token_probe_rejects_missing_file_before_controller_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = mock.Mock()
+            admitted, reason = w.profile_token_admission(str(Path(tmp) / "profile-token"), run=probe)
+            self.assertFalse(admitted)
+            self.assertIn("missing", reason)
+            probe.assert_not_called()
+
+    def test_profile_token_probe_rejects_controller_refusal_without_leaking_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token_path = Path(tmp) / "profile-token"
+            token_path.write_text("cmuxpt_" + ("t" * 43) + "\n")
+            token_path.chmod(0o600)
+            refused = subprocess.CompletedProcess(["cmux-ci"], 3, "", "controller HTTP 403: wrong host")
+            probe = mock.Mock(return_value=refused)
+            admitted, reason = w.profile_token_admission(str(token_path), run=probe)
+            self.assertFalse(admitted)
+            self.assertIn("not admitted", reason)
+            self.assertNotIn("cmuxpt_" + ("t" * 43), reason)
+            probe.assert_called_once()
+
+
 class PlanTests(unittest.TestCase):
     def test_a_tabs_file_shoots_the_tabs_scene(self):
         p = w.plan(["Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Playground/TabBarPlaygroundView.swift"])
@@ -373,6 +409,125 @@ class LookTests(unittest.TestCase):
             self.assertEqual(worker.shot, [])
             self.assertIn("shoots web scenes only", receipt["error"])
 
+
+
+class PrSectionTests(unittest.TestCase):
+    """post_section: every look reaches its PR's body (the broker's pr_edit ui_preview_section), pictures or why not.
+    Leo, 2026-12-16: "they aren't being automatically done"; 0 of 356 looks in 36 h reached a PR before this."""
+
+    def worker(self, tmp):
+        worker = FakeWorker(Path(tmp))
+        worker.section_on = worker.media_on = True
+        worker.calls = []
+
+        def lane_gh(argv, stdin):
+            worker.calls.append((argv[1], json.loads(stdin)))
+            if argv[1] == "get":
+                return "4242\n"
+            if argv[1] == "media":
+                return f"https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/4242/{json.loads(stdin)['name']}\n"
+            return "{}"
+        worker.lane_gh = lane_gh
+        return worker
+
+    def test_a_branch_with_no_open_pr_is_no_pr_not_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+
+            def lane_gh(argv, stdin):
+                raise w.LookError("lane-gh get exited 1: lane-gh: --field 0.number: the data is a list of 0")
+            worker.lane_gh = lane_gh
+            self.assertIsNone(worker.open_pr("lane/x"))
+
+            def broken(argv, stdin):
+                raise w.LookError("lane-gh get exited 1: broker unreachable")
+            worker.lane_gh = broken
+            with self.assertRaises(w.LookError):
+                worker.open_pr("lane/x")
+
+    def test_a_look_writes_its_pictures_into_the_prs_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            receipt = worker.look(request(ui_files=["webviews/src/a.tsx"]))
+            self.assertIsNotNone(receipt.get("section_posted_at"), receipt.get("section_error"))
+            [(tool, args)] = [c for c in worker.calls if c[0] == "pr_edit"]
+            self.assertEqual((args["number"], args["head_sha"]), (4242, HEAD))
+            text = args["ui_preview_section"]
+            self.assertTrue(text.startswith("## UI preview"))
+            self.assertRegex(text, r"\*\*web entry\.a[^*\n]*: before\*\*\n\n!\[")
+            self.assertIn("](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/4242/", text)
+            self.assertNotIn("|", text)  # pictures full width, never a table
+            self.assertNotIn("100.1.2.3", text)
+            self.assertNotIn("preview-test", text)
+            self.assertIn("cmux app try .", text)
+
+    def test_a_look_with_no_change_still_shows_one_after_picture(self):
+        # Leo, on a PR without a picture: "i have no idea what that does and there's no screenshot and no way to try
+        # out the thing".
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            pics = Path(tmp) / "pics"
+            pics.mkdir()
+            rows = []
+            for scene in ("agent-pane.transcript", "agent-pane.empty"):
+                for side in ("before", "after"):
+                    (pics / f"{side}-{scene}.png").write_bytes(b"same-pixels")
+                rows.append({"kind": "web", "scene": scene, "appearance": "light", "changed": False,
+                             "before": "http://x/b.png", "after": "http://x/a.png",
+                             "before_path": str(pics / f"before-{scene}.png"),
+                             "after_path": str(pics / f"after-{scene}.png")})
+            receipt = {"scenes": rows}
+            worker.publish_media(request(), rows, receipt)
+            media = [args["name"] for tool, args in worker.calls if tool == "media"]
+            self.assertEqual(len(media), 1, media)  # one picture: the first unchanged scene's after
+            self.assertIn("-after-", media[0])
+            self.assertIn("agent-pane.transcript", media[0])
+            self.assertNotIn("after_public", rows[1])
+            text = w.section_text(request(), rows, receipt)
+            self.assertIn("**web agent-pane.transcript, light: after (same as before)**\n\n![", text)
+            self.assertIn("](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/4242/", text)
+            self.assertIn("No visible change: web agent-pane.transcript, light, web agent-pane.empty, light.", text)
+            self.assertNotIn("|", text)  # full width, never a table
+            self.assertEqual(text.count("!["), 1)
+            # A look where a scene changed pictures that one and sends no extra unchanged after.
+            rows[1]["changed"] = True
+            self.assertIsNone(w.nochange_shot(rows))
+
+    def test_a_refused_look_writes_why_with_no_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            receipt = worker.refuse(request(), "no ui-preview-swift-standby holder could be leased (cmux37, cmux38) "
+                                               "from /Users/cmux/x.log at 100.64.0.1:22")
+            worker.post_refusal_section(request(), receipt)
+            [(tool, args)] = [c for c in worker.calls if c[0] == "pr_edit"]
+            text = args["ui_preview_section"]
+            self.assertIn("Not pictured: no ui-preview-swift-standby holder could be leased", text)
+            for leak in ("cmux37", "/Users/", "100.64.0.1"):
+                self.assertNotIn(leak, text)
+            self.assertIn("ui-preview-worker.py", text)
+
+    def test_a_needs_build_push_says_a_dev_build_shows_it(self):
+        text = w.section_text(request(), [], {"error": "needs an app build (Swift outside the UI shell's modules)"})
+        self.assertIn("DEV build of this head", text)
+
+    def test_no_pr_or_a_refusal_is_kept_in_the_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            worker.open_pr = lambda branch: None
+            receipt = worker.refuse(request(), "no scene shows these files")
+            worker.post_section(request(), receipt)
+            self.assertIn("no open PR", receipt["section_error"])
+            worker.open_pr = lambda branch: 7
+
+            def refused(argv, stdin):
+                raise w.LookError("lane-gh pr_edit exited 1: refused: PR 7's head is ffff")
+            worker.lane_gh = refused
+            worker.post_section(request(), receipt)
+            self.assertIn("head is ffff", receipt["section_error"])
+
+    def test_a_test_worker_posts_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertFalse(FakeWorker(Path(tmp)).section_on)  # no --send: outbox only
 
 class SettledShotCacheTests(unittest.TestCase):
     """A web before shot the old way (a fixed 300 ms after ready, so mid-fade) is never paired with an after shot the
@@ -817,6 +972,31 @@ class FollowTests(unittest.TestCase):
             self.assertEqual(w.lane_gh_call("state_put", {"name": "now-census"}, 5, repo="manaflow-ai/cmuxterm-hq"),
                              body["data"])
 
+    def test_a_look_a_stopped_worker_left_started_is_looked_at_again_or_closed(self):
+        # 2026-12-15/16: 77 of 357 receipts ended started-only, the worker restarted mid-look: no post, no error.
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            web = ["webviews/src/a.tsx"]
+            old = (w.dt.datetime.now(w.dt.timezone.utc) - w.dt.timedelta(seconds=w.REPLAY_MAX_S + 60))
+            fresh = worker.new_receipt(request(head_sha="1" * 40, ui_files=web))
+            stale = worker.new_receipt(request(head_sha="2" * 40, ui_files=web,
+                                               pushed_at=old.strftime("%Y-%m-%dT%H:%M:%SZ")))
+            posted = dict(worker.new_receipt(request(head_sha="3" * 40, ui_files=web)),
+                          posted_at=w.utc_now(), stages={"queue": 0.0})
+            for r in (fresh, stale, posted):
+                worker.write_receipt(r)
+            jobs = w.queue.Queue()
+            self.assertEqual(sorted(w.resume_interrupted(worker, jobs)), ["1" * 40, "2" * 40])
+            req, _ = jobs.get_nowait()
+            self.assertEqual((req["head_sha"], req["schema"]), ("1" * 40, w.SCHEMA_REQUEST))
+            self.assertTrue(jobs.empty())
+            rows = {r["head_sha"]: r for r in json.loads(worker.receipts_path.read_text())["receipts"]}
+            self.assertIn("stopped mid-look", rows["2" * 40]["error"])
+            self.assertIn("REPLAY_MAX_S", rows["2" * 40]["error"])
+            self.assertIsNotNone(rows["2" * 40].get("stages"))
+            self.assertTrue(rows["3" * 40]["posted_at"])
+            self.assertEqual(w.resume_interrupted(worker, w.queue.Queue()), ["1" * 40])  # still started: once more
+
     def test_a_host_taking_the_lease_over_posts_nothing_its_predecessor_had(self):
         # Host A led and posted 7614..7616; host B, last leading at 7613, takes the lease over and resumes there.
         with tempfile.TemporaryDirectory() as tmp:
@@ -964,6 +1144,30 @@ class WarmBaseTests(unittest.TestCase):
             with mock.patch.object(w, "git", return_value=HEAD):
                 worker.warm_bases(w.queue.Queue(), stop)
             self.assertEqual(fetched, [(w.BASE_BRANCH,)])
+
+    def test_warm_base_skips_remaining_scenes_of_a_product_whose_build_failed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            worker.swift_on = True
+            seen = []
+
+            def fail_shell_build(sha, scenes, branch=None):
+                seen.extend(scenes)
+                product = w.HEAVY_SCENES.get(scenes[0], w.SHELL_PRODUCT)
+                if product == w.SHELL_PRODUCT:
+                    raise w.LookError(f"the {w.SHELL_PRODUCT} swift build exited 1: There is no XCFramework found")
+                return FakeWorker.swift_side(worker, sha, scenes, branch)
+
+            worker.swift_side = fail_shell_build
+            done = worker.warm_base(BASE, lambda: False)
+            shell_scenes = [s for s in w.ALL_SWIFT_SCENES if w.HEAVY_SCENES.get(s, w.SHELL_PRODUCT) == w.SHELL_PRODUCT]
+            other_scenes = [s for s in w.ALL_SWIFT_SCENES if w.HEAVY_SCENES.get(s, w.SHELL_PRODUCT) != w.SHELL_PRODUCT]
+            # Shell product attempted exactly ONCE, not once per shell scene
+            self.assertEqual([s for s in seen if s in shell_scenes], [shell_scenes[0]])
+            # Other products still warmed normally
+            self.assertEqual(done["shot"], other_scenes)
+            self.assertEqual(len(done["errors"]), len(shell_scenes))
+            self.assertTrue(any("skipped" in e for e in done["errors"]))
 
 
 class SpeedTests(unittest.TestCase):

@@ -13,14 +13,7 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// cmux 2.0 first-launch onboarding (``FirstLaunchOnboarding``) and in-onboarding cmux Classic import:
-/// - Every shipping channel (updating from classic, updating from an earlier NEXT build, or fresh install)
-///   opens v2.0 onboarding once, independent of classic/v1 first-run keys.
-/// - Finishing or skipping marks `onboarding.v2.finished` and wakes the post-onboarding launch steps
-///   (`untilImmersiveOnboardingFinished()`).
-/// - Demo workspace sweeping closes only IDs created by the tour (persisted across crashes) and never
-///   deletes a person's real workspace even if named like a demo (`webapp`, `~`).
-/// - Stage 4 (`Import`) probes cmux Classic metadata-only and runs the consented import cleanly.
+/// Automatic setup and the explicitly launched demo have independent completion markers.
 @MainActor @Suite(.serialized)
 struct FirstLaunchOnboardingTests {
     private func withTempDefaults(_ label: String, _ body: (UserDefaults) async throws -> Void) async throws {
@@ -39,31 +32,40 @@ struct FirstLaunchOnboardingTests {
         "com.cmuxterm.app.rc",
         "com.cmuxterm.app.staging",
     ])
-    func everyShippingChannelOpensOnceEvenWithClassicAndV1DefaultsSet(bundleID: String) async throws {
-        try await withTempDefaults("shipping") { defaults in
-            // Simulate an upgrader from classic or an earlier NEXT build with every v1 marker set.
-            defaults.set("ended", forKey: FirstRunSetup.stateKey)
-            defaults.set(true, forKey: OnboardingWindowPresenter.agentsShownKey)
-            defaults.set(true, forKey: OnboardingWindowPresenter.historyShownKey)
-
+    func existingV2GetsANoticeAndFreshGetsOnlySetup(bundleID: String) async throws {
+        try await withTempDefaults("shipping-existing") { defaults in
             let build = BuildIdentity(bundleID: bundleID, bundledTag: nil)
-            let isShipping = FirstLaunchOnboarding.isShippingChannel(build, isDebugBuild: false)
-            #expect(isShipping, "\(bundleID) should be treated as shipping")
+            defaults.set(true, forKey: FirstLaunchOnboarding.finishedKey)
+            for _ in 0..<2 {
+                #expect(FirstLaunchOnboarding.resolveAtLaunch(build: build, steps: .standard, hasExistingInstall: true, defaults: defaults) == .sidebarNotice)
+                #expect(!FirstLaunchOnboarding(defaults: defaults).isSetupModalFinished)
+            }
+            FirstLaunchOnboarding(defaults: defaults).markSetupModalFinished()
+            #expect(FirstLaunchOnboarding.resolveAtLaunch(build: build, steps: .standard, hasExistingInstall: true, defaults: defaults) == .none)
+        }
 
-            let first = FirstLaunchOnboarding.Facts(
-                finished: FirstLaunchOnboarding(defaults: defaults).isFinished,
-                shipping: isShipping,
-                steps: .standard
+        try await withTempDefaults("shipping-fresh") { defaults in
+            let build = BuildIdentity(bundleID: bundleID, bundledTag: nil)
+            // A fresh install starts with setup and can resume if interrupted.
+            let first = FirstLaunchOnboarding.resolveAtLaunch(
+                build: build, steps: .standard, hasExistingInstall: false, defaults: defaults, isDebugBuild: false
             )
-            #expect(FirstLaunchOnboarding.opensAtLaunch(first))
+            #expect(first == .setupModal)
+            #expect(FirstLaunchOnboarding(defaults: defaults).isFreshInstallClaimed)
 
-            FirstLaunchOnboarding(defaults: defaults).markFinished()
-            let second = FirstLaunchOnboarding.Facts(
-                finished: FirstLaunchOnboarding(defaults: defaults).isFinished,
-                shipping: isShipping,
-                steps: .standard
+            // Demo state does not control setup.
+            FirstLaunchOnboarding(defaults: defaults).markDemoFinished()
+            let second = FirstLaunchOnboarding.resolveAtLaunch(
+                build: build, steps: .standard, hasExistingInstall: false, defaults: defaults, isDebugBuild: false
             )
-            #expect(!FirstLaunchOnboarding.opensAtLaunch(second))
+            #expect(second == .setupModal)
+
+            // Completing or skipping the Setup Modal ends onboarding permanently.
+            FirstLaunchOnboarding(defaults: defaults).markSetupModalFinished()
+            let third = FirstLaunchOnboarding.resolveAtLaunch(
+                build: build, steps: .standard, hasExistingInstall: false, defaults: defaults, isDebugBuild: false
+            )
+            #expect(third == .none)
         }
     }
 
@@ -84,8 +86,8 @@ struct FirstLaunchOnboardingTests {
         let isShipping = FirstLaunchOnboarding.isShippingChannel(build, isDebugBuild: false)
         #expect(!isShipping, "\(bundleID) should not auto-open onboarding")
 
-        #expect(!FirstLaunchOnboarding.opensAtLaunch(.init(finished: false, shipping: isShipping, steps: .standard)))
-        #expect(FirstLaunchOnboarding.opensAtLaunch(.init(finished: false, shipping: isShipping, steps: .firstRun)))
+        #expect(FirstLaunchOnboarding.launchAction(.init(finished: false, shipping: isShipping, steps: .standard)) == .none)
+        #expect(FirstLaunchOnboarding.launchAction(.init(finished: false, shipping: isShipping, steps: .firstRun)) == .setupModal)
     }
 
     @Test(arguments: [
@@ -99,8 +101,8 @@ struct FirstLaunchOnboardingTests {
     func debugCompilesAndExtraShippedTagsStayOffUnlessOptedIn(bundleID: String) throws {
         let plain = BuildIdentity(bundleID: bundleID, bundledTag: nil)
         #expect(!FirstLaunchOnboarding.isShippingChannel(plain, isDebugBuild: true), "DEBUG compile of \(bundleID) should not auto-open")
-        #expect(!FirstLaunchOnboarding.opensAtLaunch(.init(finished: false, shipping: false, steps: .standard)))
-        #expect(FirstLaunchOnboarding.opensAtLaunch(.init(finished: false, shipping: false, steps: .firstRun)))
+        #expect(FirstLaunchOnboarding.launchAction(.init(finished: false, shipping: false, steps: .standard)) == .none)
+        #expect(FirstLaunchOnboarding.launchAction(.init(finished: false, shipping: false, steps: .firstRun)) == .setupModal)
 
         let tagged = BuildIdentity(bundleID: bundleID, bundledTag: "pr-999")
         #expect(!FirstLaunchOnboarding.isShippingChannel(tagged, isDebugBuild: false), "extra CMUX_TAG on \(bundleID) should not auto-open")
@@ -112,39 +114,73 @@ struct FirstLaunchOnboardingTests {
             var sideEnv = AppEnvironment.current([:], arguments: ["cmux"], launch: sideLaunch)
             sideEnv.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false)
             #expect(!sideEnv.immersiveOnboarding, "side-instance copy of NIGHTLY must not auto-open onboarding")
+            #expect(sideEnv.needsInitialWorkspace)
 
             var sideOptIn = AppEnvironment.current([:], arguments: ["cmux", "--onboarding"], launch: sideLaunch)
             sideOptIn.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false)
-            #expect(sideOptIn.immersiveOnboarding, "explicit --onboarding still opens immersive onboarding on dev/side builds")
+            #expect(sideOptIn.setupModalOnboarding && !sideOptIn.immersiveOnboarding)
 
             let nightlyLaunch = LaunchIdentity(bundleID: "com.cmuxterm.app.nightly", tag: nil, socketPath: "/tmp/nightly.sock")
             var debugNightly = AppEnvironment.current([:], arguments: ["cmux"], launch: nightlyLaunch)
             debugNightly.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: true)
             #expect(!debugNightly.immersiveOnboarding, "DEBUG compile must not auto-open onboarding even on a shipping bundle id")
+            #expect(debugNightly.needsInitialWorkspace)
 
             var releaseNightly = AppEnvironment.current([:], arguments: ["cmux"], launch: nightlyLaunch)
             releaseNightly.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: false)
-            #expect(releaseNightly.immersiveOnboarding, "Release shipping channel still auto-opens onboarding on first launch")
+            #expect(releaseNightly.setupModalOnboarding && !releaseNightly.immersiveOnboarding)
+            #expect(releaseNightly.needsInitialWorkspace)
+
+            for bundleID in ["com.cmuxterm.app", "com.cmuxterm.app.rc", "com.cmuxterm.app.debug.test", "com.cmuxterm.app.staging"] {
+                let launch = LaunchIdentity(bundleID: bundleID, tag: nil, socketPath: "/tmp/launch.sock")
+                var env = AppEnvironment.current([:], arguments: ["cmux"], launch: launch)
+                env.openFirstLaunchOnboarding(screenReader: false, defaults: defaults)
+                #expect(env.needsInitialWorkspace, "expected a first workspace on \(bundleID)")
+                env.openFirstLaunchOnboarding(screenReader: false, hasExistingInstall: true, defaults: defaults)
+                #expect(!env.needsInitialWorkspace)
+            }
+            var background = AppEnvironment.current(["CMUX_NEXT_NO_ACTIVATE": "1"], arguments: ["cmux"], launch: nightlyLaunch)
+            background.openFirstLaunchOnboarding(screenReader: false, defaults: defaults)
+            #expect(background.needsInitialWorkspace)
+            #expect(!background.setupModalOnboarding && !background.offersWorkStyle)
+            var simulation = AppEnvironment.current([
+                "CMUX_CAPTURE_SHELL_HOME": FileManager.default.temporaryDirectory.path,
+                "CMUX_NEXT_NO_ACTIVATE": "1",
+                "CMUX_NEXT_TEST_WINDOW_SCREEN": "0",
+            ], arguments: ["cmux"], launch: sideLaunch)
+            #expect(simulation.captureShellHome != nil)
+            simulation.openFirstLaunchOnboarding(screenReader: false, defaults: defaults, isDebugBuild: true)
+            #expect(simulation.needsInitialWorkspace)
+            #expect(!simulation.setupModalOnboarding && !simulation.offersWorkStyle)
+        }
+    }
+
+    @Test func recordedLaunchDoesNotRequestAnotherFirstWorkspace() async throws {
+        try await withTempDefaults("prior-profile") { defaults in
+            let store = FirstLaunchOnboarding(defaults: defaults)
+            #expect(!store.hasPriorInstall(hasVersionRecord: false))
+            _ = store.classicUpgrade(steps: .standard, classicSessions: nil, currentVersion: "2.0.1")
+            #expect(store.hasPriorInstall(hasVersionRecord: false))
         }
     }
 
     @Test func backgroundAutomationAndVoiceOverSuppressLaunchWithoutMarkingFinished() async throws {
         try await withTempDefaults("suppress") { defaults in
             let base = FirstLaunchOnboarding.Facts(finished: false, shipping: true, steps: .standard)
-            #expect(FirstLaunchOnboarding.opensAtLaunch(base))
+            #expect(FirstLaunchOnboarding.launchAction(base) == .setupModal)
 
             var skipped = base; skipped.steps = .none
-            #expect(!FirstLaunchOnboarding.opensAtLaunch(skipped))
+            #expect(FirstLaunchOnboarding.launchAction(skipped) == .none)
             var noAct = base; noAct.noActivate = true
-            #expect(!FirstLaunchOnboarding.opensAtLaunch(noAct))
+            #expect(FirstLaunchOnboarding.launchAction(noAct) == .none)
             var testWin = base; testWin.testWindow = true
-            #expect(!FirstLaunchOnboarding.opensAtLaunch(testWin))
+            #expect(FirstLaunchOnboarding.launchAction(testWin) == .none)
             var behind = base; behind.relaunchBehind = true
-            #expect(!FirstLaunchOnboarding.opensAtLaunch(behind))
+            #expect(FirstLaunchOnboarding.launchAction(behind) == .none)
             var copy = base; copy.secondCopy = true
-            #expect(!FirstLaunchOnboarding.opensAtLaunch(copy))
+            #expect(FirstLaunchOnboarding.launchAction(copy) == .none)
             var vo = base; vo.screenReader = true
-            #expect(!FirstLaunchOnboarding.opensAtLaunch(vo))
+            #expect(FirstLaunchOnboarding.launchAction(vo) == .none)
 
             #expect(!FirstLaunchOnboarding(defaults: defaults).isFinished)
         }
@@ -163,10 +199,68 @@ struct FirstLaunchOnboardingTests {
 
             services.onboarding.immersiveOnboardingDidFinish(completed: true)
 
-            #expect(FirstLaunchOnboarding(defaults: defaults).isFinished)
+            #expect(FirstLaunchOnboarding(defaults: defaults).isDemoFinished)
+            #expect(!FirstLaunchOnboarding(defaults: defaults).isSetupModalFinished)
             #expect(services.onboarding.immersiveFinishedThisLaunch)
             await services.onboarding.untilImmersiveOnboardingFinished()
         }
+    }
+
+    @Test func backgroundLaunchWaitsForVisibleSetupDespiteTheVersionRecord() async throws {
+        try await withTempDefaults("audience") { defaults in
+            let store = FirstLaunchOnboarding(defaults: defaults)
+            #expect(!store.hasPriorInstall(hasVersionRecord: false))
+            #expect(store.hasPriorInstall(hasVersionRecord: true))
+            store.claimFreshInstall()
+            #expect(!store.hasPriorInstall(hasVersionRecord: true))
+            store.markSetupModalFinished()
+            #expect(store.hasPriorInstall(hasVersionRecord: true))
+        }
+    }
+
+    @Test func classicWelcomeOpensSetupWithoutCommittingAndCancellingSwitchKeepsWelcome() async {
+        let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours)
+        let state = SetupModalState(model: model)
+        defer { state.stop() }
+        let initial = state.selectedWorkStyle
+        var requests = 0
+        state.onSwitchToClassic = { requests += 1; return nil }
+        await state.requestClassic()
+        #expect(requests == 0)
+        state.upgradingClassic = true
+        await state.requestClassic()
+        #expect(requests == 1)
+        #expect(state.upgradingClassic && !state.switchingToClassic)
+        await state.beginSetup()
+        #expect(!state.upgradingClassic)
+        #expect(state.step == .workStyle && state.confirmedSteps.isEmpty)
+        #expect(state.selectedWorkStyle == initial)
+        await state.requestClassic()
+        #expect(requests == 1)
+    }
+
+    @Test func workStyleIsOnlyAppliedByContinue() {
+        let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours)
+        let state = SetupModalState(model: model)
+        let initial = state.selectedWorkStyle
+        let pick: WorkStyle = initial == .terminal ? .gui : .terminal
+        state.selectWorkStyle(pick)
+        #expect(state.selectedWorkStyle == pick)
+        #expect(model.makeItYours.choices.workStyle == initial)
+        state.skipStep()
+        state.goBack()
+        #expect(state.selectedWorkStyle == initial)
+        state.selectWorkStyle(pick)
+        state.selectStep(.mobileQR)
+        state.selectStep(.workStyle)
+        #expect(state.selectedWorkStyle == initial)
+        state.selectWorkStyle(pick)
+        state.dismiss(completed: false)
+        #expect(model.makeItYours.choices.workStyle == initial)
+        state.selectWorkStyle(pick)
+        state.advancePrimary()
+        #expect(model.makeItYours.choices.workStyle == pick)
+        #expect(state.step == .makeItYours)
     }
 
     @Test func demoWorkspaceSweepClosesOnlyRecordedDemoIDsNeverRealUserWorkspaces() async throws {

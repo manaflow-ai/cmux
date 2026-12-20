@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextActions
 import CmuxNextDesign
 import CmuxNextPages
@@ -31,14 +32,14 @@ import Testing
         }
     }
 
-    private static func until(_ condition: () -> Bool) async {
+    static func until(_ condition: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(5)
         while !condition(), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
     }
 
-    private func clicked(_ event: TimeInterval) -> PageCallContext {
+    func clicked(_ event: TimeInterval) -> PageCallContext {
         PageCallContext(page: "cmux.onboarding", userGesture: true, gestureEvent: event)
     }
 
@@ -92,6 +93,8 @@ import Testing
         #expect(step.setBackground(nil))
         #expect(source.applied.map(\.new.background).compactMap { $0 }.last == "hokusai-great-wave")
         #expect(source.current.background == nil)
+        #expect(source.current.material == nil)
+        #expect(source.current.opacity == nil)
     }
 
     /// Skip (and Escape) keeps the person's settings: every pick the window made live is put back in
@@ -259,7 +262,7 @@ import Testing
     }
 
     /// A settings owner over a temporary cmux.json holding `text`, counting its publishes.
-    private func countedSettings(_ text: String) async throws -> (SettingsController, CountingWriter, URL) {
+    func countedSettings(_ text: String) async throws -> (SettingsController, CountingWriter, URL) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cnc-make-yours-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appending(path: "cmux.json")

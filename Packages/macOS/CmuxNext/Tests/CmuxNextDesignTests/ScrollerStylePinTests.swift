@@ -36,3 +36,22 @@ struct ScrollerStylePinTests {
         }
     }
 }
+
+/// AppKit's window-state saves stay off (each one a synchronous WindowServer round trip on the main
+/// thread that cmux never reads back), and the pin keeps the other launch arguments.
+@Suite(.serialized)
+struct WindowPersistencePinTests {
+    @Test func applePersistenceReadsFalseAfterThePin() {
+        let defaults = UserDefaults(suiteName: "WindowPersistencePinTests-\(UUID().uuidString)")!
+        let saved = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+        defaults.setVolatileDomain(saved.merging(["WindowPersistencePinTestsOther": "kept"]) { $1 }, forName: UserDefaults.argumentDomain)
+        defer {
+            defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+            defaults.setVolatileDomain(saved, forName: UserDefaults.argumentDomain)
+        }
+        WindowPersistencePin().apply(to: defaults)
+        #expect(defaults.object(forKey: WindowPersistencePin.key) as? Bool == false)
+        #expect(defaults.string(forKey: "WindowPersistencePinTestsOther") == "kept")
+    }
+}

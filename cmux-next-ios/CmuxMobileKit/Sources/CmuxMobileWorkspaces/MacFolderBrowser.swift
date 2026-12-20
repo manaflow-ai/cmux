@@ -1,4 +1,6 @@
 #if os(iOS)
+import CmuxAgentBrands
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
@@ -180,7 +182,7 @@ struct MacFolderPage: View {
                     .accessibilityIdentifier("folders.more")
                 }
             }
-            .safeAreaBar(edge: .bottom) { openBar }
+            .cmuxMobileSafeAreaBar(edge: .bottom) { openBar }
             // Reads until it has an answer, again and again with backoff while the page is shown
             // (no Try Again: `MacFolderRetry`); leaving the page cancels it.
             .task(id: showsHidden) { await keepReading() }
@@ -285,11 +287,18 @@ struct MacFolderPage: View {
         Button {
             if let listing { open(listing.path, true) }
         } label: {
-            Text(Self.newAgentChatTitle)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The person's most used agents' trio leads the title, as on every New Agent Chat button.
+            HStack(spacing: 8) {
+                let agents = NewChatTrios.shared.agents(mac: session.macID)
+                if !agents.isEmpty {
+                    AgentTrioMark(agents: agents, size: 15)
+                }
+                Text(Self.newAgentChatTitle)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .buttonStyle(.glass)
+        .cmuxMobileGlassButtonStyle()
         .disabled(listing == nil)
         .accessibilityIdentifier("folders.openAgent")
         .accessibilityHint(Text(Self.newAgentChatHint(session.macName)))
@@ -304,7 +313,7 @@ struct MacFolderPage: View {
                 .modifier(OnAccentInk())
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .buttonStyle(.glassProminent)
+        .cmuxMobileGlassButtonStyle(prominent: true)
         // The accent fill and its ink, a pair: the default accent is white in dark mode, where the
         // style's own white title vanished on it.
         .tint(theme.colors.accent.color)

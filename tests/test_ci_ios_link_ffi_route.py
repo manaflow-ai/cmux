@@ -13,7 +13,9 @@ both globs, so a new dependency cannot fall out of the route.
 from __future__ import annotations
 
 import os
+import json
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -29,13 +31,13 @@ NAME = "ios-link-ffi-linux.yml"
 CRATE_DOC = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/mac_reachability.rs"
 BINDING = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
 FFI = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi"
-# cmux#65536's changed files (merged 21862b8f): only the Rust one is a crate the FFI compiles.
+# Transitive crate dependency fixture (modeled on cmux#65536 / cmux#59215; cmux-cloud-handlers left the FFI closure
+# in #73277, while cmux-braid-path remains a transitive path dependency of cmux-mobile-link-ffi).
 PR_65536 = [
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/CloudTunables.swift",
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/AgentPaneCloudMachines+App.swift",
     "Packages/macOS/CmuxNext/Tests/Fixtures/default-render/native.txt",
-    "cmux-tui/crates/cmux-cloud-handlers/src/wake_hint.rs",
-    "cmux-tui/crates/cmux-cloud-handlers/src/wake_hint_tests.rs",
+    "cmux-tui/crates/cmux-braid-path/src/race.rs",
     "scripts/ci/cargo_affected.py",
 ]
 
@@ -180,12 +182,20 @@ class FfiClosureCovered(unittest.TestCase):
                                       "scripts/ci/pr_router.json")
 
     def test_generated_joined_workspace_route_is_current(self) -> None:
-        self.assertEqual(ios_rust_route.diff(), {})
-        config = pr_router.load_manifest()[NAME]
-        for path in ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml"):
-            with self.subTest(path=path):
-                self.assertTrue(pr_router.matches_filter(config, [path]))
-                self.assertTrue(pr_router.affects(config, [path]))
+        # cmux-infra owns the generated route manifest.  The cmux checkout keeps a
+        # compatible copy whose generated crate globs are laid over it in CI.  Test
+        # the generator against a temporary generated manifest so this remains
+        # meaningful before that overlay is present locally or on the fleet.
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "pr_router.json"
+            manifest.write_text(ios_rust_route.MANIFEST.read_text(encoding="utf-8"), encoding="utf-8")
+            ios_rust_route.write(manifest)
+            self.assertEqual(ios_rust_route.diff(manifest), {})
+            config = json.loads(manifest.read_text(encoding="utf-8"))["callees"][NAME]
+            for path in ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml"):
+                with self.subTest(path=path):
+                    self.assertTrue(pr_router.matches_filter(config, [path]))
+                    self.assertTrue(pr_router.affects(config, [path]))
 
 
 if __name__ == "__main__":

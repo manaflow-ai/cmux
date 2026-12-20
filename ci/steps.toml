@@ -131,6 +131,24 @@ ar rcs "$CI_TOOLS/zlib/lib/libz.a" "${objs[@]}"
 # manifest). A runner with no rustup gets it the way setup-cmux-tui-rust does, from a checksummed rustup-init.
 rust = '''
 cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+# Every runner user's jobs on one host share one rustup home, and rustup empties its downloads/ after each install:
+# two jobs installing at once removed each other's .partial ("could not rename 'downloaded' file ... No such file or
+# directory", pr pipeline / ios, run 49901504095). Each install here holds the lock setup-cmux-tui-rust's install holds
+# (RUSTUP_HOME/cmux-toolchain.lock, fcntl flock: macOS has no flock(1)), so one host installs one toolchain at a time.
+rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+rustup_locked() {
+  mkdir -p "$rustup_home"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o666)
+fcntl.flock(fd, fcntl.LOCK_EX)
+os.set_inheritable(fd, True)
+os.execvp(sys.argv[2], sys.argv[2:])' "$rustup_home/cmux-toolchain.lock" "$@"
+  else
+    echo "::warning::no python3 to lock $rustup_home; installing without the lock" >&2
+    "$@"
+  fi
+}
 if [ ! -x "$cargo_bin/rustup" ]; then
   # The ios job runs on a Mac: rustup-init for its triple, checked with the shasum macOS ships.
   case "$(uname -s)" in
@@ -143,7 +161,7 @@ if [ ! -x "$cargo_bin/rustup" ]; then
   echo "$sum  $CI_TOOLS/rustup-init" | sha256 -c -
   chmod +x "$CI_TOOLS/rustup-init"
   # A system rustc/cargo on PATH makes rustup-init refuse ("cannot install while Rust is installed"); skip that check.
-  RUSTUP_INIT_SKIP_PATH_CHECK=yes "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
+  RUSTUP_INIT_SKIP_PATH_CHECK=yes rustup_locked "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
 fi
 rust_version=1.94.0
 # Use a complete pinned toolchain on a warm runner without syncing the release channel.
@@ -151,8 +169,22 @@ rust_version=1.94.0
 if ! components="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$rust_version" --installed 2>/dev/null)" \
   || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$components" \
   || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$components"; then
-  "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
+  rustup_locked "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
 fi
+# A cold runner (an overflow VM) has none of the toolchains the tree's rust-toolchain.toml files pin. Two steps of one
+# wave that each need one installed it through the proxy at once and raced on rustup's download cache ("could not
+# rename 'downloaded' file", phone-speed-icount, pr pipeline / linux on blacksmith-16vcpu, run 49526752885): install
+# each here, one at a time. A warm runner only probes (no install, no channel sync).
+git ls-files -- '*rust-toolchain.toml' 2>/dev/null | while IFS= read -r f; do
+  sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$f"
+done | sort -u | while IFS= read -r ch; do
+  ch_comp="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$ch" --installed 2>/dev/null || true)"
+  if ! RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" run "$ch" rustc -V >/dev/null 2>&1 \
+    || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$ch_comp" \
+    || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$ch_comp"; then
+    rustup_locked "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt || true
+  fi
+done
 mkdir -p "$CI_TOOLS/bin"
 for tool in rustup cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
   ln -sf "$cargo_bin/$tool" "$CI_TOOLS/bin/$tool"
@@ -1784,6 +1816,7 @@ inputs = [
   "Packages/macOS/CmuxNext/Package.swift",
   "scripts/cmux-next/check-main-actor-work.py",
   "scripts/cmux-next/main-actor-work-baseline.json",
+  "scripts/cmux-next/main-actor-exemptions.toml",
   "scripts/ci/new_red_only.sh",
 ]
 run = '''
@@ -3748,6 +3781,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/complete/*",
   "cmux-tui/crates/acpmux/src/computer_use/*",
   "cmux-tui/crates/acpmux/src/config/*",
+  "cmux-tui/crates/acpmux/src/config/chief_builtins/*",
   "cmux-tui/crates/acpmux/src/cpu_class/*",
   "cmux-tui/crates/acpmux/src/daemon/*",
   "cmux-tui/crates/acpmux/src/daemon/handoff/*",
@@ -3765,6 +3799,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/fleet/*",
   "cmux-tui/crates/acpmux/src/hub/handoff/*",
   "cmux-tui/crates/acpmux/src/hub/hosts/*",
+  "cmux-tui/crates/acpmux/src/hub/hosts/journal/*",
   "cmux-tui/crates/acpmux/src/hub/journal_restore/*",
   "cmux-tui/crates/acpmux/src/hub/ledger/*",
   "cmux-tui/crates/acpmux/src/hub/mcp_connect/*",
@@ -3779,6 +3814,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/remote_sandbox/*",
   "cmux-tui/crates/acpmux/src/hub/spawn/*",
   "cmux-tui/crates/acpmux/src/hub/start_gate/*",
+  "cmux-tui/crates/acpmux/src/hub/steer_end/*",
   "cmux-tui/crates/acpmux/src/hub/turns/*",
   "cmux-tui/crates/acpmux/src/hub/v1_source/*",
   "cmux-tui/crates/acpmux/src/hub/views/*",
@@ -3926,6 +3962,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/journal_checkpoint/*",
   "cmux-tui/crates/cmux-tui-core/src/journal_ingress/*",
   "cmux-tui/crates/cmux-tui-core/src/language_packs/*",
+  "cmux-tui/crates/cmux-tui-core/src/launch_credential/*",
   "cmux-tui/crates/cmux-tui-core/src/live_auto/*",
   "cmux-tui/crates/cmux-tui-core/src/model/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/*",
@@ -3951,6 +3988,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_reap/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_reap/tests/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_respawn/*",
+  "cmux-tui/crates/cmux-tui-core/src/mux/terminal_respawn/shown/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_sizing/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/terminal_work/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/tests/*",
@@ -3975,7 +4013,6 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/resource_selector/*",
   "cmux-tui/crates/cmux-tui-core/src/resource_selector/id_forms/*",
   "cmux-tui/crates/cmux-tui-core/src/scripts/*",
-  "cmux-tui/crates/cmux-tui-core/src/program_resume/*",
   "cmux-tui/crates/cmux-tui-core/src/server/*",
   "cmux-tui/crates/cmux-tui-core/src/server/activity/*",
   "cmux-tui/crates/cmux-tui-core/src/server/agent_inventory_watch/*",
@@ -3983,6 +4020,8 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/server/client_registry/*",
   "cmux-tui/crates/cmux-tui-core/src/server/connection_frame/*",
   "cmux-tui/crates/cmux-tui-core/src/server/message_writer/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/origin_gate/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/origin_gate/helper_control/*",
   "cmux-tui/crates/cmux-tui-core/src/server/remote_relay/*",
   "cmux-tui/crates/cmux-tui-core/src/server/takeover/*",
   "cmux-tui/crates/cmux-tui-core/src/server/tests/*",
@@ -4512,6 +4551,7 @@ inputs = [
   "Packages/macOS/CmuxNext/Package.swift",
   "scripts/cmux-next/check-concurrency.sh",
   "scripts/cmux-next/check-main-actor-work.py",
+  "scripts/cmux-next/main-actor-exemptions.toml",
   "scripts/cmux-next/swift_scope.py",
   "tests/test_check_concurrency_generic_deinit.py",
   "tests/test_check_concurrency_pipe_reads.py",

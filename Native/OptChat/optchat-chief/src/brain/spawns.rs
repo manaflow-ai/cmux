@@ -4320,6 +4320,7 @@ fn brief_prompt(
         while let Ok(signal) = rx.recv() {
             match signal {
                 crate::acpmux::TurnSignal::Changed
+                | crate::acpmux::TurnSignal::Handoff
                 | crate::acpmux::TurnSignal::Noted
                 | crate::acpmux::TurnSignal::Streamed => {}
                 crate::acpmux::TurnSignal::Done(mut answer) => {
@@ -4358,6 +4359,7 @@ fn tell_prompt(
         while let Ok(signal) = rx.recv() {
             match signal {
                 crate::acpmux::TurnSignal::Changed
+                | crate::acpmux::TurnSignal::Handoff
                 | crate::acpmux::TurnSignal::Noted
                 | crate::acpmux::TurnSignal::Streamed => {}
                 crate::acpmux::TurnSignal::Done(answer) => {

@@ -72,6 +72,12 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
             cursor.armIdleHide(after: played + Self.idleHideDelay)
         case let .confine(session, bounds):
             cursor(for: session).confinement = bounds
+        case let .touch(session):
+            // The model touches only a cursor it placed; the tip stays where it is (mid-glide too).
+            guard let cursor = cursors[session] else { return }
+            show(cursor, indicates: false)
+            cursor.layOutTag(tip: cursor.tip)
+            cursor.armIdleHide(after: Self.idleHideDelay)
         case let .pulse(session):
             // A pulse follows its action's place or glide, which armed the idle hide.
             let speed = self.speed
@@ -110,7 +116,7 @@ public final class AgentCursorLayerHost: AgentCursorLayerHosting {
             cursor.root.removeFromSuperlayer()
         }
         switch command {
-        case .place, .glide, .indicate, .reposition, .hide, .remove: onTagsChange?()
+        case .place, .glide, .touch, .indicate, .reposition, .hide, .remove: onTagsChange?()
         case .pulse, .caption, .setPaused, .confine: break
         }
     }

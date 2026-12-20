@@ -22,7 +22,7 @@ pub const SUBROUTER_KEY: &str = "subrouter";
 /// The compactor model: Claude Haiku 5.5 (the reference client's), at
 /// `DEFAULT_EFFORT` (section 4.2 uses Sonnet at medium). About half the time
 /// per node and a fraction of the cost; it writes over-long lines more
-/// often, which the ruler and the "Too long" retry handle.
+/// often, which the host measures and the "Too long" retry handles.
 /// `OPTCHAT_COMPACTOR_MODEL` (or engine.json's `compactor-model`) picks
 /// another, e.g. `claude-sonnet-5-5`.
 pub const DEFAULT_MODEL: &str = "claude-haiku-5-5";
@@ -67,6 +67,9 @@ pub struct Config {
     pub http_timeout: Duration,
     /// The view's byte budget.
     pub budget: usize,
+    /// Optional total active summary workers across live and imported messages.
+    /// None preserves the core's per-side JOBS scheduling for other hosts.
+    pub compactor_jobs: Option<usize>,
     /// The turns' tool list for the API compactor (spec 4: a compaction
     /// sends the turns' system prompt and tools, never called, so it reads
     /// them from the turns' cache entry). None sends no tools.
@@ -97,6 +100,7 @@ impl Default for Config {
             max_tokens: 16_000,
             http_timeout: Duration::from_secs(240),
             budget: VIEW,
+            compactor_jobs: None,
             tools: None,
             retry: RETRY_BASE,
             reporter: stderr_reporter(),

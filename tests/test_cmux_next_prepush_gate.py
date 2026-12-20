@@ -242,8 +242,8 @@ class PrePushGateTests(unittest.TestCase):
                     if not key.startswith("GIT_") and key not in AGENT_VARS}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.global_config),
                         HOME=str(self.root), CMUX_LINT_TOOLS_DIR=str(TOOLS),
-                        # An idle host for the hook: on a loaded one it leaves the CI layers to CI (--defer-ci-layers).
-                        CMUX_PREPUSH_LOAD_FOR_TEST="0")
+                        # An idle host for the hook: on a busy one it leaves the CI layers to CI (--defer-ci-layers).
+                        CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
         git_fixture_env.without_auto_maintenance(self.env)
 
         # The base (repository and origin, before the hook installs) is the same for every test of a class's
@@ -4518,6 +4518,152 @@ class GodFileWarningTests(unittest.TestCase):
         head = self.commit("scripts/other.swift", self.lines(900))
         self.assertEqual(self.warn(base, head)[0], [])
 
+
+
+class PrepushHotpathSpeedupTests(unittest.TestCase):
+    """Per-range diff caching, unchanged-input short-circuits, and sparse surface-materials checks."""
+
+    def setUp(self):
+        self.gate = load_gate_tools()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = git_fixture_env.init_repo(Path(self.tmp.name) / "repo")
+
+    commit = MergeUpstreamRunTests.commit
+
+    def _copy_script(self, rel: str) -> None:
+        dest = self.repo / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(SOURCE / rel, dest)
+
+    def test_diff_cache_runs_one_git_diff_across_gate(self):
+        base = self.commit("README.md", "hello\n")
+        head = self.commit("README.md", "hello world\n")
+        diff_calls: list[tuple] = []
+        orig_git = self.gate.git
+
+        def spy_git(repo, *args, **kw):
+            if args and args[0] == "diff":
+                diff_calls.append(args)
+            return orig_git(repo, *args, **kw)
+
+        with unittest.mock.patch.object(self.gate, "git", side_effect=spy_git):
+            found = self.gate.gate(self.repo, base, head, None, False,
+                                   swiftformat_layer=True, highlights_layer=True)
+        self.assertEqual(found, [])
+        name_status_calls = [a for a in diff_calls if "--name-status" in a]
+        name_only_calls = [a for a in diff_calls if "--name-only" in a]
+        self.assertEqual(len(name_status_calls), 1, f"expected 1 cached diff --name-status call, got {diff_calls}")
+        self.assertEqual(name_only_calls, [], f"unexpected uncached diff --name-only calls: {name_only_calls}")
+
+    def test_diff_names_respects_filters_and_prefixes(self):
+        self.commit("a/keep.swift", "let a = 1\n")
+        base = self.commit("a/drop.swift", "let b = 2\n")
+        (self.repo / "a/drop.swift").unlink()
+        (self.repo / "a/keep.swift").write_text("let a = 3\n", encoding="utf-8")
+        (self.repo / "b").mkdir(exist_ok=True)
+        (self.repo / "b/new.txt").write_text("hi\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-C", str(self.repo), "commit", "-q", "-m", "mix"], check=True, capture_output=True)
+        head = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+                              check=True, capture_output=True, text=True).stdout.strip()
+        with self.gate._diff_cache():
+            self.assertEqual(sorted(self.gate.diff_names(self.repo, base, head)),
+                             ["a/drop.swift", "a/keep.swift", "b/new.txt"])
+            self.assertEqual(self.gate.diff_names(self.repo, base, head, diff_filter="D"), ["a/drop.swift"])
+            self.assertEqual(self.gate.diff_names(self.repo, base, head, diff_filter="A"), ["b/new.txt"])
+            self.assertEqual(sorted(self.gate.diff_names(self.repo, base, head, diff_filter="d")),
+                             ["a/keep.swift", "b/new.txt"])
+            self.assertEqual(sorted(self.gate.diff_names(self.repo, base, head, diff_filter="ACMRT", prefixes=("a/",))),
+                             ["a/keep.swift"])
+
+    def test_reserved_keys_and_ratchet_rows_short_circuit_when_unchanged(self):
+        self._copy_script("scripts/cmux-next/check-ghostty-reserved-keys.py")
+        (self.repo / "schemas/keybindings").mkdir(parents=True, exist_ok=True)
+        (self.repo / "schemas/keybindings/ghostty-reserved-keys.json").write_text('{"reserved": []}\n', encoding="utf-8")
+        (self.repo / "plans/cmux-next").mkdir(parents=True, exist_ok=True)
+        (self.repo / "plans/cmux-next/action-surfaces.json").write_text('{"actions": []}\n', encoding="utf-8")
+        base = self.commit("README.md", "v1\n")
+        head = self.commit("README.md", "v2\n")
+        with unittest.mock.patch.object(self.gate, "reserved_keys", side_effect=AssertionError("must not run reserved_keys when unchanged")):
+            self.assertEqual(self.gate.gate(self.repo, base, head, None, False, checks={self.gate.RESERVED_CHECK}), [])
+        with unittest.mock.patch.object(self.gate.git_batch, "cat_file",
+                                        side_effect=AssertionError("must not batch-read unchanged baselines")):
+            self.assertEqual(self.gate.ratchet_row_files(self.repo, base, head), [])
+
+    def test_surface_materials_uses_sparse_trees_on_swift_edits_and_still_catches_regressions(self):
+        self._copy_script("scripts/cmux-next/check-surface-materials.py")
+        manifest = {
+            "kinds": {"panel": {"materials": ["real-glass"]}, "sidebar-card": {"materials": ["card-veil"]}},
+            "native": {
+                "Mod/Untouched.swift": "panel",
+                "Mod/Tracked.swift": "panel",
+            },
+            "web_floating_pending": {},
+        }
+        (self.repo / "schemas/surface-materials").mkdir(parents=True, exist_ok=True)
+        (self.repo / "schemas/surface-materials/surface-materials.json").write_text(
+            json.dumps(manifest) + "\n", encoding="utf-8")
+        untouched = f"{PKG}/Sources/Mod/Untouched.swift"
+        tracked = f"{PKG}/Sources/Mod/Tracked.swift"
+        plain = f"{PKG}/Sources/Mod/Plain.swift"
+        for rel, body in (
+            (untouched, "let v = GlassPanelView()\n"),
+            (tracked, "let v = GlassPanelView()\n"),
+            (plain, "let x = 1\n"),
+        ):
+            fp = self.repo / rel
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text(body, encoding="utf-8")
+        base = self.commit(f"{PKG}/Package.swift", "// swift-tools-version: 6.2\n")
+
+        # 1) Plain edit adding no glass: skips full materials tree AND produces no false positives from Untouched.swift.
+        clean_head = self.commit(plain, "let x = 2\n")
+        build_calls: list[Path] = []
+        orig_build = self.gate.build_trees
+
+        def spy_build(*args, **kw):
+            build_calls.append(Path(args[4]))
+            return orig_build(*args, **kw)
+
+        with unittest.mock.patch.object(self.gate, "build_trees", side_effect=spy_build):
+            found = self.gate.gate(self.repo, base, clean_head, {"scanners"}, False,
+                                   checks={self.gate.SURFACE_MATERIALS_CHECK})
+        self.assertEqual(found, [])
+        self.assertFalse(any(p.name == "materials" for p in build_calls),
+                         f"must not build full materials tree on plain Swift edit: {build_calls}")
+
+        # 2) Edit adding unlisted glass: still caught on the sparse tree without full materials build.
+        unlisted_head = self.commit(plain, "let v = GlassPanelView()\n")
+        build_calls.clear()
+        with unittest.mock.patch.object(self.gate, "build_trees", side_effect=spy_build):
+            found = self.gate.gate(self.repo, clean_head, unlisted_head, {"scanners"}, False,
+                                   checks={self.gate.SURFACE_MATERIALS_CHECK})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("[native-unlisted]", "\n".join(found[0][1]))
+        self.assertFalse(any(p.name == "materials" for p in build_calls))
+
+        # 3) Removing glass from a manifest-listed file: still caught as [native-stale] on the sparse tree.
+        stale_head = self.commit(tracked, "let v = 0\n")
+        build_calls.clear()
+        with unittest.mock.patch.object(self.gate, "build_trees", side_effect=spy_build):
+            found = self.gate.gate(self.repo, unlisted_head, stale_head, {"scanners"}, False,
+                                   checks={self.gate.SURFACE_MATERIALS_CHECK})
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("[native-stale]", "\n".join(found[0][1]))
+        self.assertFalse(any(p.name == "materials" for p in build_calls))
+
+        # 4) Manifest edit: DOES build the full materials tree so stale/new entries are judged against all files.
+        manifest["native"]["Mod/Untouched.swift"] = "sidebar-card"
+        manifest_head = self.commit("schemas/surface-materials/surface-materials.json", json.dumps(manifest) + "\n")
+        build_calls.clear()
+        with unittest.mock.patch.object(self.gate, "build_trees", side_effect=spy_build):
+            found = self.gate.gate(self.repo, stale_head, manifest_head, {"scanners"}, False,
+                                   checks={self.gate.SURFACE_MATERIALS_CHECK})
+        self.assertTrue(any(p.name == "materials" for p in build_calls),
+                        f"manifest edit must build full materials tree: {build_calls}")
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("[native-material]", "\n".join(found[0][1]))
 
 if __name__ == "__main__":
     # `--shard I/N`: the checks job runs this file as four pool commands (tests/unittest_shard.py).

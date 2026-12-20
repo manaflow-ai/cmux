@@ -839,3 +839,62 @@ fn phone_sub_view_identity_names_no_user_or_device() {
     let bare = br#"{"cmd":"resize-attached-view","id":"r2","surface":7,"view":"v","cols":40,"rows":20}"#;
     assert_eq!(policy().evaluate(bare), Verdict::Forward);
 }
+
+/// Archive / Unarchive Workspace from a phone: the Mac row menu's own `sidebar.apply` of one
+/// `archive` or `unarchive` op on one workspace item of this session, forwarded as sent and
+/// checked against the Mac's live workspaces like Pin. Any other op, a second op or item, a
+/// group or section, or an extra field is refused (cmux-next-ios/SECURITY.md "Workspace archive").
+#[test]
+fn a_phone_archives_and_unarchives_one_workspace_and_nothing_else() {
+    const ITEM: &str = "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e";
+    const OTHER: &str = "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_0f8576ed65ae551cbf3e28d87418b20b";
+    let apply = |ops: Value| {
+        resource(
+            "sidebar.apply",
+            json!({"machine": "current", "session": "current", "ops": ops}),
+            Some("cmux-next-ios-archive-1"),
+        )
+    };
+    for op in ["archive", "unarchive"] {
+        let line = apply(json!([{"op": op, "items": [ITEM]}]));
+        let Verdict::Rewrite(sent) = policy().evaluate(&line) else {
+            panic!("not forwarded {}", String::from_utf8_lossy(&line));
+        };
+        assert_eq!(
+            serde_json::from_slice::<Value>(&sent).unwrap(),
+            serde_json::from_slice::<Value>(&line).unwrap()
+        );
+        assert_eq!(
+            ownership(&line),
+            Some(Ownership::DocumentWorkspaceItem {
+                session: "5a73805b-4338-4e9d-a123-15c110317cfc".into(),
+                workspace: "ws_b2c3483ae996a3f7f8f21c42d17f407e".into(),
+            }),
+            "{op} is checked against the Mac's live workspaces"
+        );
+    }
+    for ops in [
+        json!([]),
+        json!([{"op": "archive", "items": [ITEM]}, {"op": "archive", "items": [OTHER]}]),
+        json!([{"op": "archive", "items": [ITEM, OTHER]}]),
+        json!([{"op": "archive", "items": []}]),
+        json!([{"op": "archive", "items": ["itm_g_group1"]}]),
+        json!([{"op": "archive", "items": ["sec_pinned"]}]),
+        json!([{"op": "move", "items": [ITEM], "to": {"section": "sec_pinned"}}]),
+        json!([{"op": "item.remove", "id": ITEM}]),
+        json!([{"op": "machine.forget", "session": "5a73805b-4338-4e9d-a123-15c110317cfc"}]),
+        json!([{"op": "archive", "items": [ITEM], "to": {"section": "sec_pinned"}}]),
+        json!({"op": "archive", "items": [ITEM]}),
+    ] {
+        let answer = refused(&apply(ops.clone()));
+        assert_eq!(answer["ok"], false, "{ops}");
+    }
+    // A mutation without its idempotency key, or another machine or session.
+    let ops = json!([{"op": "archive", "items": [ITEM]}]);
+    assert_eq!(refused(&resource("sidebar.apply", json!({"ops": ops.clone()}), None))["ok"], false);
+    assert_eq!(
+        refused(&resource("sidebar.apply", json!({"machine": "other", "ops": ops.clone()}), Some("k")))["ok"],
+        false
+    );
+    assert_eq!(refused(&resource("sidebar.apply", json!({"ops": ops, "base": 3}), Some("k")))["ok"], false);
+}

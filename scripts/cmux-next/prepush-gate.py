@@ -217,6 +217,7 @@ import sys
 import sysconfig
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.request
 import zipfile
@@ -254,6 +255,7 @@ CONTEXT = (
     "cmux.xcodeproj/project.pbxproj",
     "cmux-next-ios/project.yml",
     "schemas/motion-scale/motion-scale.json",  # check-motion-tokens.py reads the scale's steps
+    "schemas/surface-materials/surface-materials.json",  # check-surface-materials.py reads the manifest
     "backend/apps/api/wrangler.jsonc",  # check-build-spaces.py reads every Durable Object binding
     "backend/apps/api/src/build-space.ts",  # and its two lists of them
     PKG + "/app-ffi-pin.json",  # check-app-ffi-manifest.py reads the pin
@@ -280,6 +282,7 @@ RATCHETED_RULE_PREFIX = "visible-only-"
 SURFACE_MATERIALS_CHECK = "Each surface's material is one its kind allows (design/surface-materials.md)"
 # The check reads its manifest and every file it judges, not only the changed ones: it gets each side's whole set.
 SURFACE_MATERIALS_DATA = "schemas/surface-materials/"
+SURFACE_MATERIALS_CHECKER = "scripts/cmux-next/check-surface-materials.py"
 SURFACE_MATERIALS_SOURCES = (PKG + "/Sources/", "webviews/src/ui/", "webviews/src/agent-session/")
 # Its finding that a baseline import is gone, and the hint line it prints under any finding.
 STALE_PAIR = re.compile(r": IMPORT_BASELINE lists (.+?), which is declared or gone now")
@@ -858,6 +861,94 @@ def rev_ok(repo: Path, rev: str) -> bool:
                           capture_output=True).returncode == 0
 
 
+_DIFF_CACHE_LOCK = threading.Lock()
+_DIFF_CACHE_DEPTH = 0
+_DIFF_CACHE: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
+
+
+@contextlib.contextmanager
+def _diff_cache():
+    """Reuse one `git diff --name-status --no-renames -z base head` per (repo, base, head) across a gate run."""
+    global _DIFF_CACHE_DEPTH
+    with _DIFF_CACHE_LOCK:
+        _DIFF_CACHE_DEPTH += 1
+    try:
+        yield
+    finally:
+        with _DIFF_CACHE_LOCK:
+            _DIFF_CACHE_DEPTH -= 1
+            if _DIFF_CACHE_DEPTH == 0:
+                _DIFF_CACHE.clear()
+
+
+def diff_name_status(repo: Path, base: str, head: str, check: bool = True) -> list[tuple[str, str]]:
+    """[(status, path)] for `git diff --name-status --no-renames -z base head`, cached while _diff_cache() runs."""
+    key = (str(absolute(repo)), base, head)
+    with _DIFF_CACHE_LOCK:
+        active = _DIFF_CACHE_DEPTH > 0
+        if active and key in _DIFF_CACHE:
+            return _DIFF_CACHE[key]
+    if check:
+        out = git(repo, "diff", "--name-status", "--no-renames", "-z", base, head)
+        ok = True
+    else:
+        done = subprocess.run(["git", "-C", str(repo), "diff", "--name-status", "--no-renames", "-z", base, head],
+                              capture_output=True)
+        ok = done.returncode == 0
+        out = done.stdout if ok else b""
+    tokens = out.decode("utf-8", "surrogateescape").split("\0")
+    entries: list[tuple[str, str]] = []
+    i = 0
+    while i + 1 < len(tokens):
+        status = tokens[i]
+        if not status:
+            i += 1
+            continue
+        code = status[0]
+        if code in ("R", "C") and i + 2 < len(tokens):
+            entries.append((code, tokens[i + 2]))
+            i += 3
+        else:
+            entries.append((code, tokens[i + 1]))
+            i += 2
+    if active and ok:
+        with _DIFF_CACHE_LOCK:
+            if _DIFF_CACHE_DEPTH > 0:
+                _DIFF_CACHE[key] = entries
+    return entries
+
+
+def _path_matches_prefixes(path: str, prefixes: tuple[str, ...]) -> bool:
+    for prefix in prefixes:
+        clean = prefix.rstrip("/")
+        if not clean or path == clean or path.startswith(clean + "/"):
+            return True
+    return False
+
+
+def diff_names(repo: Path, base: str, head: str, *, diff_filter: str | None = None,
+               prefixes: tuple[str, ...] | None = None, check: bool = True) -> list[str]:
+    """Changed paths between BASE and HEAD, matching `git diff --name-only --no-renames [--diff-filter=...] [-- ...]`."""
+    entries = diff_name_status(repo, base, head, check=check)
+    if diff_filter:
+        include = {c for c in diff_filter if c.isupper()}
+        exclude = {c.upper() for c in diff_filter if c.islower()}
+    else:
+        include, exclude = None, None
+    out: list[str] = []
+    for status, path in entries:
+        if not path:
+            continue
+        if include and status not in include:
+            continue
+        if exclude and status in exclude:
+            continue
+        if prefixes is not None and not _path_matches_prefixes(path, prefixes):
+            continue
+        out.append(path)
+    return out
+
+
 PUSH_RANGE = "push_range.py"
 PUSH_RANGE_MODULE = "cmux_next_push_range"
 
@@ -880,14 +971,20 @@ def load_push_range(repo: Path, trusted_scripts: Path | None):
 
 
 def changed_files(repo: Path, base: str, head: str) -> list[str]:
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", "-z", base, head).decode()
-    return sorted(n for n in names.split("\0") if n and n.startswith(CHANGED_SCOPES + (BUILD_SPACES_SCOPE,)))
+    names = diff_names(repo, base, head, diff_filter="ACMRT")
+    return sorted(n for n in names if n.startswith(CHANGED_SCOPES + (BUILD_SPACES_SCOPE,)))
 
 
 def ratchet_row_files(repo: Path, base: str, head: str) -> list[str]:
     """Files whose RATCHET_BASELINES row the push adds or changes, present at both revs. The trees hold only changed
     files, so a row added for an untouched file (a base red's fix: a reviewed row for sites already on base) read 0
     sites against its row and was refused as "fewer than the baseline" (#37531, fast gates on the merge)."""
+    # Fast path: when no ratchet baseline TSV or entry-dir file changed between base and head, no row can differ.
+    baseline_paths = {f"{SCRIPTS}/{name}" for name in RATCHET_BASELINES}
+    entry_prefixes = tuple(f"{SCRIPTS}/{folder}/" for folder in RATCHET_ENTRY_DIRS.values())
+    touched = diff_names(repo, base, head, prefixes=(SCRIPTS + "/",))
+    if not any(p in baseline_paths or p.startswith(entry_prefixes) for p in touched):
+        return []
     # Two batch reads, not a `git show` a file: each cost about 0.5 s on a Linux workstation's cmux mirror (2026-11-21: 11 s).
     try:
         blobs = git_batch.cat_file(repo, [f"{rev}:{SCRIPTS}/{name}" for name in RATCHET_BASELINES for rev in (base, head)])
@@ -914,8 +1011,8 @@ def ratchet_row_files(repo: Path, base: str, head: str) -> list[str]:
 def deleted_package_swift(repo: Path, base: str, head: str) -> list[str]:
     """Package Swift files the push deletes (a rename's old path too). Deleting a baseline import's last file makes its
     IMPORT_BASELINE line stale, so the dependency check runs on them: the base tree holds them, the head tree not."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", base, head).decode()
-    return sorted(n for n in names.split("\0") if n.startswith(MANIFEST_SOURCES) and n.endswith(".swift"))
+    names = diff_names(repo, base, head, diff_filter="D")
+    return sorted(n for n in names if n.startswith(MANIFEST_SOURCES) and n.endswith(".swift"))
 
 
 # ---------------------------------------------------------------- pinned tools
@@ -1084,10 +1181,17 @@ def build_trees(repo: Path, base: str, head: str, changed: list[str], work: Path
     # release and harness subfolders are not read by any check and would only slow the copy.
     scripts = [] if trusted_scripts else [p for p in ls_tree(repo, head, SCRIPTS + "/")
                                           if "/" not in p[len(SCRIPTS) + 1:] or p.startswith(SCRIPTS + "/lint/")]
-    base_data = set(ls_tree(repo, base, SCRIPTS + "/"))
+    base_data = set(ls_tree(repo, base, SCRIPTS + "/")) if scripts else set()
     moved = baseline_moves(repo, base, head, trusted_scripts) if trusted_scripts else {}
-    trees = []
-    for side, rev in (("base", base), ("head", head)):
+    if trusted_scripts:
+        # The hook never takes check code from the push: an install without the masker the push's head has
+        # refuses, never falls back to the pushed scripts/swift_source_mask.py.
+        missing = [p for p in CHECK_CODE if not (trusted_scripts / Path(p).name).is_file()
+                   and blob_at(repo, head, p) is not None]
+        if missing:
+            raise CannotDecide(f"prepush-gate: {STALE_INSTALL} (it has no {', '.join(Path(p).name for p in missing)}).")
+
+    def materialize(side: str, rev: str) -> tuple[Path, list[str]]:
         files = {p: head for p in scripts}  # the check code is the head's on both sides
         for p in scripts:
             if p.endswith(DATA_SUFFIXES) and side == "base":
@@ -1100,28 +1204,31 @@ def build_trees(repo: Path, base: str, head: str, changed: list[str], work: Path
             files[p] = rev
         dest = work / side
         write_tree(repo, dest, files, index)
+        notes: list[str] = []
         if trusted_scripts:
-            # The hook never takes check code from the push: an install without the masker the push's head has
-            # refuses, never falls back to the pushed scripts/swift_source_mask.py.
-            missing = [p for p in CHECK_CODE if not (trusted_scripts / Path(p).name).is_file()
-                       and blob_at(repo, head, p) is not None]
-            if missing:
-                raise CannotDecide(f"prepush-gate: {STALE_INSTALL} (it has no {', '.join(Path(p).name for p in missing)}).")
             shutil.copytree(trusted_scripts, dest / SCRIPTS, dirs_exist_ok=True)
             lowered = lower_ratchet_baselines(repo, rev, dest / SCRIPTS, moved if side == "head" else None)
             if lowered and side == "head":
-                log("prepush-gate: these ratchet rows read the push's own lower values (or moved with a renamed file):\n  " + "\n  ".join(lowered))
+                notes.append("prepush-gate: these ratchet rows read the push's own lower values (or moved with a renamed file):\n  " + "\n  ".join(lowered))
             if side == "head":
                 taken = apply_reviewed_crash_data(repo, base, head, dest / SCRIPTS)
                 if taken:
-                    log("prepush-gate: Crash safety reads these reviewed raises of the pushed crash data:\n  "
-                        + "\n  ".join(taken))
+                    notes.append("prepush-gate: Crash safety reads these reviewed raises of the pushed crash data:\n  "
+                                 + "\n  ".join(taken))
                 carried = carry_crash_moves(repo, base, head, moved, dest / SCRIPTS, work / "crash-moves")
                 if carried:
-                    log("prepush-gate: Crash safety reads these hits as moved with their files, not new:\n  "
-                        + "\n  ".join(carried))
-        trees.append(dest)
-    return trees[0], trees[1]
+                    notes.append("prepush-gate: Crash safety reads these hits as moved with their files, not new:\n  "
+                                 + "\n  ".join(carried))
+        return dest, notes
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_base = pool.submit(materialize, "base", base)
+        f_head = pool.submit(materialize, "head", head)
+        base_dest, base_notes = f_base.result()
+        head_dest, head_notes = f_head.result()
+    for note in base_notes + head_notes:
+        log(note)
+    return base_dest, head_dest
 
 
 
@@ -2016,8 +2123,7 @@ def panic_allow_reasons(repo: Path, base: str, head: str, trusted_scripts: Path 
     commit only to add a reason (#47140, #55721, #54225). CI fails such an allow in any file the change touches, a
     base allow too (#56273 spared only untouched files), so this does as well: the push's own files are the change's.
     """
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", base, head, "--",
-                *PANIC_ALLOW_SCOPES).decode("utf-8", "surrogateescape").split("\0")
+    names = diff_names(repo, base, head, diff_filter="d", prefixes=PANIC_ALLOW_SCOPES)
     rust = [p for p in names if p.endswith(".rs")]
     if not rust:
         return []
@@ -2172,8 +2278,7 @@ def prepare_crash_ratchet(repo: Path, base: str, head: str, head_tree: Path, tru
     started = time.monotonic()
     on_main = main_based(repo, head, head_tree)
     ratchet = load_crash_ratchet(repo, head_tree, trusted_scripts, on_main, work)
-    deleted = [p for p in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", base, head, "--",
-                               RUST_CRATES).decode().split("\0") if p.endswith(".rs")]
+    deleted = [p for p in diff_names(repo, base, head, diff_filter="D", prefixes=(RUST_CRATES,)) if p.endswith(".rs")]
     return on_main, ratchet, deleted, time.monotonic() - started
 
 
@@ -2281,7 +2386,7 @@ def check_script(repo: Path, head: str, path: str, trusted_scripts: Path | None,
     if malformed:
         raise SystemExit(f"prepush-gate: {path} must be a regular file at the pushed head; refusing the check.")
     at_head = blob_at(repo, head, path)
-    deleted = base is not None and bool(deleted_inputs(repo, base, head, path))
+    deleted = at_head is None and base is not None and bool(deleted_inputs(repo, base, head, path))
     if trusted_scripts is None:
         return blob_at(repo, base, path) if at_head is None and deleted else at_head
     if at_head is None and not deleted:
@@ -2423,9 +2528,8 @@ def ui_font(repo: Path, base: str, head: str, trusted_scripts: Path | None = Non
                 f"({' | '.join(inputs)[:200]!r}); running the check")
             inputs = None
         if inputs is not None:
-            names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head)
-            names = names.decode("utf-8", "surrogateescape")
-            if not any(path.startswith((*inputs, UI_FONT_SCRIPT)) for path in names.split("\0") if path):
+            names = diff_names(repo, base, head)
+            if not any(path.startswith((*inputs, UI_FONT_SCRIPT)) for path in names):
                 return []
 
         shape = ui_font_finding(inputs or UI_FONT_INPUTS)
@@ -2545,8 +2649,7 @@ def main_twin_drift(repo: Path, base: str, head: str, main_ref: str = MAIN_TWIN_
     job ids or triggers, _twin_identity) is held by its crons only, like a main dispatcher: no twin of a job change
     can exist there. A scheduled file main lacks that base already had with the same crons is base's drift too: a
     warning on a hook run (HOOK_RUN; any other run refuses it, as before). A push when main cannot be read passes (local only: not a CI gate)."""
-    names = [n for n in git(repo, "diff", "--name-only", "--no-renames", base, head, "--", MAIN_TWIN_DIR,
-                            check=False).decode(errors="replace").split()
+    names = [n for n in diff_names(repo, base, head, prefixes=(MAIN_TWIN_DIR,), check=False)
              if n.endswith((".yml", ".yaml")) and "/" not in n[len(MAIN_TWIN_DIR):]]
     if not names:
         return []
@@ -2628,6 +2731,10 @@ def job_bounds_drift(repo: Path, base: str, head: str) -> list[str]:
     always() with no !cancelled() that .github/workflow-job-bounds.json (at head) does not list. A finding base already
     had is not the push's. The reader is the trusted hook copy beside this gate (install-git-hooks.sh), else
     scripts/ci's; a push passes when neither is there."""
+    names = [n for n in diff_names(repo, base, head, prefixes=(MAIN_TWIN_DIR,), check=False)
+             if n.endswith((".yml", ".yaml")) and "/" not in n[len(MAIN_TWIN_DIR):]]
+    if not names:
+        return []
     here = Path(__file__).resolve()
     module_path = next((p for p in (here.with_name("workflow_job_bounds.py"),
                                     here.parent.parent / "ci" / "workflow_job_bounds.py") if p.is_file()), None)
@@ -2636,11 +2743,6 @@ def job_bounds_drift(repo: Path, base: str, head: str) -> list[str]:
     spec = importlib.util.spec_from_file_location("cmux_workflow_job_bounds", module_path)
     bounds = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bounds)
-    names = [n for n in git(repo, "diff", "--name-only", "--no-renames", base, head, "--", MAIN_TWIN_DIR,
-                            check=False).decode(errors="replace").split()
-             if n.endswith((".yml", ".yaml")) and "/" not in n[len(MAIN_TWIN_DIR):]]
-    if not names:
-        return []
 
     def read(rev: str, name: str) -> str | None:
         done = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{name}"], capture_output=True)
@@ -2681,16 +2783,15 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
     """What head adds to REUSABLE_PERMS_CHECK: a local `uses: ./.github/workflows/...` call that GitHub would reject at
     startup, when base..head changes a workflow file. A failure base already had is not the push's. The reader is the
     trusted hook copy beside this gate (install-git-hooks.sh), else scripts/ci's; a push passes when neither is there."""
+    names = [n for n in diff_names(repo, base, head, prefixes=(MAIN_TWIN_DIR,), check=False)
+             if n.endswith((".yml", ".yaml")) and "/" not in n[len(MAIN_TWIN_DIR):]]
+    if not names:
+        return []
     here = Path(__file__).resolve()
     module_path = next((p for p in (here.with_name("check_reusable_workflow_permissions.py"),
                                     here.parent.parent / "ci" / "check_reusable_workflow_permissions.py")
                         if p.is_file()), None)
     if module_path is None:
-        return []
-    names = [n for n in git(repo, "diff", "--name-only", "--no-renames", base, head, "--", MAIN_TWIN_DIR,
-                            check=False).decode(errors="replace").split()
-             if n.endswith((".yml", ".yaml")) and "/" not in n[len(MAIN_TWIN_DIR):]]
-    if not names:
         return []
     spec = importlib.util.spec_from_file_location("cmux_reusable_workflow_permissions", module_path)
     perms = importlib.util.module_from_spec(spec)
@@ -2748,11 +2849,7 @@ def port_drift(repo: Path, base: str, head: str, trusted_scripts: Path | None = 
     the old pin lacked into drift: that export was step A's, its caller is step B's, and the re-pin (the bot's, or
     one by hand) cannot add it. The full check names it from the re-pin on. A push that moves the pin and also
     changes one of the paths above is judged as any other."""
-    script = check_script(repo, head, PORT_DRIFT_SCRIPT, trusted_scripts)
-    if script is None:
-        return []  # a commit older than this check
-    names = [n for n in git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode(
-        "utf-8", "surrogateescape").split("\0") if n]
+    names = diff_names(repo, base, head)
     if not any(PORT_DRIFT_HEADER.match(n) or n in (PORT_DRIFT_SCRIPT, SCRIPTS + "/ffi-caller-baseline.txt")
                for n in names):
         swift = [n for n in names if n.startswith("Packages/") and n.endswith(".swift")]
@@ -2764,6 +2861,9 @@ def port_drift(repo: Path, base: str, head: str, trusted_scripts: Path | None = 
         if not any(PORT_DRIFT_NAME.search(line) or "/*" in line or "*/" in line for line in diff.splitlines()
                    if line[:1] in "+-" and not line.startswith(("+++", "---"))):
             return []
+    script = check_script(repo, head, PORT_DRIFT_SCRIPT, trusted_scripts)
+    if script is None:
+        return []  # a commit older than this check
     with tempfile.TemporaryDirectory(prefix="cmux-port-drift-") as tmp:
         check = Path(tmp) / "check.py"
         check.write_bytes(script)
@@ -2822,8 +2922,8 @@ def cargo_lock_drift(repo: Path, base: str, head: str, trusted_scripts: Path | N
     uncommitted edits; it refuses only on cargo's own lock error and lets the push through on any other (no cargo,
     an uncached index, a timeout).
     """
-    names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode("utf-8", "surrogateescape")
-    if not any(CARGO_FILE.search(p) for p in names.split("\0") if p) or shutil.which("cargo") is None:
+    names = diff_names(repo, base, head)
+    if not any(CARGO_FILE.search(p) for p in names) or shutil.which("cargo") is None:
         return []
     if not has_work_tree(repo):
         # cargo resolves the checkout itself; a clone with no work tree (a bare mirror) has none to resolve.
@@ -2872,8 +2972,8 @@ def new_crate_versions(repo: Path, base: str, head: str, trusted_scripts: Path |
     """`<lock>: <crate> <version>` of each downloaded crate version a Cargo.lock changed in base..head has and no
     Cargo.lock at base has (NEW_VERSIONS_CHECK), unless a commit in base..head has a `Cargo-Lock-New-Versions: <why>`
     line. It reads git objects only (no cargo, no network), and runs only when the range changes a Cargo.lock."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode("utf-8", "surrogateescape")
-    if not any(p == "Cargo.lock" or p.endswith("/Cargo.lock") for p in names.split("\0") if p):
+    names = diff_names(repo, base, head)
+    if not any(p == "Cargo.lock" or p.endswith("/Cargo.lock") for p in names):
         return []
     script = check_script(repo, head, NEW_VERSIONS_SCRIPT, trusted_scripts, base)
     if script is None:
@@ -2898,8 +2998,8 @@ def settings_export_keys(repo: Path, base: str, head: str, trusted_scripts: Path
     changes a settings source or export. Compared with HEAD's merge base with feat-cmux-next, like xcstrings_rewrites:
     a base merge that takes the base's export (CI's generated-drift check demands that copy) brings back keys the
     branch's previous push removed, and those are the base's, not this push's (cmux#55721)."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode("utf-8", "surrogateescape")
-    if not any(p.startswith(SETTINGS_KEYS_PATHS) for p in names.split("\0") if p):
+    names = diff_names(repo, base, head)
+    if not any(p.startswith(SETTINGS_KEYS_PATHS) for p in names):
         return []
     # When BASE already descends from the merge base (no base merge in the range), BASE is closer.
     fork = git(repo, "merge-base", head, DEFAULT_BASE_REFS[0], check=False).decode().strip()
@@ -2926,9 +3026,7 @@ def xcstrings_rewrites(repo: Path, base: str, head: str, trusted_scripts: Path |
     """`<catalog>: ...` per string catalog the push re-serializes (moved keys, entries rewritten with no value change,
     changed separators) instead of adding, removing or editing entries (XCSTRINGS_CHECK). Compared with HEAD's merge base
     with feat-cmux-next, the diff a pull request shows. Git objects only, and only when the push changes a catalog."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--", "*.xcstrings").decode(
-        "utf-8", "surrogateescape")
-    if not any(names.split("\0")):
+    if not any(p.endswith(".xcstrings") for p in diff_names(repo, base, head)):
         return []
     # The push's merge base with feat-cmux-next, so a base merge's own changes never count. When BASE already
     # descends from it (no base merge in the range; CI's BASE..MERGE with a stale or missing ref), BASE is closer.
@@ -2961,8 +3059,8 @@ def new_generated_files(repo: Path, base: str, head: str, trusted_scripts: Path 
     into a SwiftPM build plugin (settings-sources, status "build"), and the package stopped compiling. CI's full
     guard (cmux-next-guards.yml) judges a feat-cmux-next pull request only with full-ci and a push once per
     30-minute window, so the merge landed unjudged."""
-    added = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", base, head)
-    if not added.strip(b"\0"):
+    added = diff_names(repo, base, head, diff_filter="A")
+    if not added:
         return []
     script = check_script(repo, head, GENERATED_SCRIPT, trusted_scripts, base)
     helper = check_script(repo, head, GENERATED_HELPER, trusted_scripts, base)
@@ -3041,7 +3139,7 @@ def generated_freshness(repo: Path, base: str, head: str, trusted_scripts: Path 
     Mistakes this mechanical are fixed, not only refused (Leo, 2026-11-23: "Mistakes should also be auto fixed and
     ran properly a lot of these are pretty mechanical"): a stale generator is run for real in the checkout, and the
     refusal names the files it rewrote, to commit and push again."""
-    changed = [n for n in git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode().split("\0") if n]
+    changed = diff_names(repo, base, head)
     picked = fresh_generators(repo, base, head, changed)
     if not picked:
         return []
@@ -3168,8 +3266,8 @@ def test_redefinition_problems(repo: Path, base: str, head: str, trusted_scripts
     The checker is the installed reviewed copy on a hook run, HEAD's own on a plain run; a checker that gives no
     verdict (a crash, a timeout, an exit other than 0 or 1, a file it could not parse) refuses, and its refusal is a
     NoVerdict, so gate_own never takes it off against an upstream range that failed alike."""
-    names = [n for n in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", "-z", base, head,
-                            "--", "tests/").decode().split("\0") if n and REDEFINITION_FILE.match(n)]
+    names = [n for n in diff_names(repo, base, head, diff_filter="ACMRT", prefixes=("tests/",))
+             if REDEFINITION_FILE.match(n)]
     if restrict is not None:
         names = [n for n in names if n in restrict]
     if not names:
@@ -3270,8 +3368,8 @@ def cargo_manifest_problems(repo: Path, base: str, head: str, restrict: set[str]
     Constant cost: only the manifests the range changes, read from git objects with tomllib (tomli on Python 3.9 and
     3.10). Only the head counts, as with the workflow parse: cargo loads the pushed head's file. Not skippable by
     CMUX_NEXT_CHECKS_SKIP_REASON (main())."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", "-z", base, head).decode().split("\0")
-    files = sorted(n for n in names if n and (n == "Cargo.toml" or n.endswith("/Cargo.toml"))
+    names = diff_names(repo, base, head, diff_filter="ACMRT")
+    files = sorted(n for n in names if (n == "Cargo.toml" or n.endswith("/Cargo.toml"))
                    and (restrict is None or n in restrict))
     if not files:
         return []
@@ -3302,9 +3400,8 @@ def workflow_problems(repo: Path, base: str, head: str, restrict: set[str] | Non
 
     Only the head counts: GitHub loads the pushed head's file, so a broken commit fixed later in the push passes, and
     a file the push does not change is never read. Not skippable by CMUX_NEXT_CHECKS_SKIP_REASON (main())."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", "-z", base, head, "--",
-                ".github/").decode().split("\0")
-    files = sorted(n for n in names if n and WORKFLOW_FILE.match(n) and (restrict is None or n in restrict))
+    names = diff_names(repo, base, head, diff_filter="ACMRT", prefixes=(".github/",))
+    files = sorted(n for n in names if WORKFLOW_FILE.match(n) and (restrict is None or n in restrict))
     actionlint = shutil.which("actionlint")
     found, unchecked = [], []
     for path in files:
@@ -3449,8 +3546,8 @@ def single_host_fallback_problems(repo: Path, base: str, head: str, trusted_scri
     with a string key, a string message and a known status; anything else (`[{"key": [], "message": {}}]`, which
     str() made equal on both sides) is a checker failure and refuses. A base that gives no verdict, or an incomplete
     one, subtracts nothing."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--", ".github/").decode().split("\0")
-    if not any(n == FALLBACKS_DECLARATION or n.startswith(".github/workflows/") for n in names if n):
+    names = diff_names(repo, base, head, prefixes=(".github/",))
+    if not any(n == FALLBACKS_DECLARATION or n.startswith(".github/workflows/") for n in names):
         return []
     malformed = non_regular_inputs(repo, head, FALLBACKS_DECLARATION)
     if malformed:
@@ -3547,9 +3644,8 @@ def highlight_problems(repo: Path, base: str, head: str, trusted_scripts: Path |
     No validator at that ref (a clone without the base, a validator older than the rules) prints a warning and refuses
     nothing: CI's release-notary test still judges it. A validator that ran and crashed, exited non-zero or wrote no
     result gave no verdict on the highlight, and refuses (a NoVerdict): a highlight that crashes it passed before."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=ACMRT", "-z", base, head, "--",
-                HIGHLIGHTS_DIR).decode()
-    files = sorted(n for n in names.split("\0") if n.endswith(".md") and "/" not in n[len(HIGHLIGHTS_DIR):]
+    names = diff_names(repo, base, head, diff_filter="ACMRT", prefixes=(HIGHLIGHTS_DIR,))
+    files = sorted(n for n in names if n.endswith(".md") and "/" not in n[len(HIGHLIGHTS_DIR):]
                    and (restrict is None or n in restrict))
     if not files:
         return []
@@ -3612,9 +3708,8 @@ def picture_problems(repo: Path, base: str, head: str, restrict: set[str] | None
     marked as the old look (PICTURES_BEFORE_MARK): its before is otherwise the same state at the commit before it,
     where the file is not (agent-file-result-cards and agent-web-result-cards shipped with none, 2026-11-09). Fixed and Security entries need no picture; a highlight
     already on the base is never judged. It fails open, with a warning."""
-    names = git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", base, head, "--",
-                HIGHLIGHTS_DIR).decode()
-    files = sorted(n for n in names.split("\0") if n.endswith(".md") and "/" not in n[len(HIGHLIGHTS_DIR):]
+    names = diff_names(repo, base, head, diff_filter="A", prefixes=(HIGHLIGHTS_DIR,))
+    files = sorted(n for n in names if n.endswith(".md") and "/" not in n[len(HIGHLIGHTS_DIR):]
                    and (restrict is None or n in restrict))
     if not files:
         return []
@@ -3713,21 +3808,25 @@ def sidebar_owner_by_commit(repo: Path, base: str, head: str, ack_rev: str | Non
     run; dcd4316ef5c, 2026-10-23) is reviewed once instead of failing every later sweep.
     """
     found: list[tuple[str, str]] = []
-    note = subprocess.run(["git", "-C", str(repo), "show", f"{ack_rev or head}:{SIDEBAR_NOTE}"], capture_output=True)
-    logged = note.stdout.decode(errors="replace") if note.returncode == 0 else ""
-    # Every entry file's lines in one call (`git grep` over the tree at that revision, names left off).
-    entries = subprocess.run(["git", "-C", str(repo), "grep", "-h", "-I", "-e", "", f"{ack_rev or head}", "--",
-                              SIDEBAR_ENTRIES], capture_output=True)
-    logged += entries.stdout.decode(errors="replace") if entries.returncode == 0 else ""
     # One `git log` for the whole range (a CI sweep reads every commit since the check landed): per commit a
     # record separator, the sha, the message, then the files it changes.
     out = git(repo, "log", "--reverse", "--no-merges", "--name-only", "--format=%x1e%H%x1f%B%x1f",
               f"{base}..{head}", "--", check=False).decode(errors="replace")
+    logged: str | None = None
     for record in out.split("\x1e")[1:]:
         sha, message, names = (record.split("\x1f") + ["", ""])[:3]
         files = [f for f in names.split("\n") if f]
         views = sorted(f for f in files if f.startswith(SIDEBAR_CODE) and not f.startswith(SIDEBAR_EXEMPT))
-        if not views or sha[:11] in logged:
+        if not views:
+            continue
+        if logged is None:
+            note = subprocess.run(["git", "-C", str(repo), "show", f"{ack_rev or head}:{SIDEBAR_NOTE}"], capture_output=True)
+            logged = note.stdout.decode(errors="replace") if note.returncode == 0 else ""
+            # Every entry file's lines in one call (`git grep` over the tree at that revision, names left off).
+            entries = subprocess.run(["git", "-C", str(repo), "grep", "-h", "-I", "-e", "", f"{ack_rev or head}", "--",
+                                      SIDEBAR_ENTRIES], capture_output=True)
+            logged += entries.stdout.decode(errors="replace") if entries.returncode == 0 else ""
+        if sha[:11] in logged:
             continue
         subject = message.strip().splitlines()[0] if message.strip() else ""
         trailer = SIDEBAR_TRAILER.search(message)
@@ -3948,6 +4047,15 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
     SWIFTFORMAT_LAYER: run SwiftFormat (main() sets it for the local pre-push hook and a plain local run only), or
     when `--only` names swiftformat. HIGHLIGHTS_LAYER: validate the What's New highlights the push changes (set
     like SWIFTFORMAT_LAYER), or when `--only` names highlights."""
+    with _diff_cache():
+        return _gate(repo, base, head, only, timings, trusted_scripts, ack_rev, restrict,
+                     swiftformat_layer, highlights_layer, checks)
+
+
+def _gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
+          trusted_scripts: Path | None = None, ack_rev: str | None = None,
+          restrict: set[str] | None = None, swiftformat_layer: bool = False,
+          highlights_layer: bool = False, checks: set[str] | None = None) -> list[tuple[str, list[str]]]:
     repo = absolute(repo)
     trusted_scripts = absolute(trusted_scripts) if trusted_scripts is not None else None
 
@@ -3956,8 +4064,11 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
 
     reserved: list[tuple[str, list[str]]] = []
     if (only is None or "reserved" in only) and want(RESERVED_CHECK):
-        fresh = reserved_keys(repo, base, head, trusted_scripts)
-        reserved = [(RESERVED_CHECK, fresh)] if fresh else []
+        # On a normal run (`only is None`), skip spawning the checker when neither its inputs nor its script changed.
+        if only is not None or any(p in (RESERVED_LIST, RESERVED_SURFACES, RESERVED_SCRIPT)
+                                   for p in diff_names(repo, base, head)):
+            fresh = reserved_keys(repo, base, head, trusted_scripts)
+            reserved = [(RESERVED_CHECK, fresh)] if fresh else []
     if (only is None or "ui-font" in only) and want(UI_FONT_CHECK):
         fresh = ui_font(repo, base, head, trusted_scripts)
         reserved += [(UI_FONT_CHECK, fresh)] if fresh else []
@@ -4094,10 +4205,8 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
     dropped = dropped_baseline_pairs(repo, head, trusted_scripts) if only is None or "scanners" in only else ()
     # The surface materials manifest lies outside SCOPES too: a push that only edits it, or only deletes a file the
     # check judges (an entry then goes stale), still runs its check.
-    materials_data = [n for n in git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--",
-                                     SURFACE_MATERIALS_DATA).decode().split("\0") if n]
-    materials_data += [n for n in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", base, head,
-                                      "--", *SURFACE_MATERIALS_SOURCES).decode().split("\0")
+    materials_data = diff_names(repo, base, head, prefixes=(SURFACE_MATERIALS_DATA,))
+    materials_data += [n for n in diff_names(repo, base, head, diff_filter="D", prefixes=SURFACE_MATERIALS_SOURCES)
                        if n.endswith((".swift", ".tsx"))]
     if not changed and not dropped and not deleted and not materials_data:
         return reserved
@@ -4145,9 +4254,10 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
             # Not indexed: the check reads files, never ls-files, and indexing 9,000 files twice was most of the cost.
             trees_for[DEPS_CHECK] = build_trees(repo, base, head, package, absolute(Path(tmp)) / "deps", trusted_scripts,
                                                 index=False)
-        if SURFACE_MATERIALS_CHECK in jobs:
-            # Each side's manifest and every file the check judges, so a finding both sides have cancels out and an
-            # entry for an untouched file never reads as stale.
+        if SURFACE_MATERIALS_CHECK in jobs and (materials_data or SURFACE_MATERIALS_CHECKER in changed):
+            # A manifest edit, source deletion/rename or checker change needs every file the check judges.
+            # Plain edits to Swift/TSX files run on the shared sparse trees (which carry surface-materials.json
+            # via CONTEXT): untouched manifest entries report identical stale lines on both sides and cancel out.
             judged = sorted({p for rev in (base, head) for prefix in SURFACE_MATERIALS_SOURCES
                              for p in ls_tree(repo, rev, prefix) if p.endswith((".swift", ".tsx"))}
                             | {p for rev in (base, head) for p in ls_tree(repo, rev, SURFACE_MATERIALS_DATA)})
@@ -4334,35 +4444,35 @@ def gate_own(repo: Path, own, only: set[str] | None, timings: bool,
     findings is."""
     if own.base == own.head:
         return []  # every pushed commit is already on the remote: the push adds nothing to judge
-    found = gate(repo, own.base, own.head, only, timings, trusted_scripts, swiftformat_layer=swiftformat_layer,
-                 highlights_layer=highlights_layer)
-    if not own.before or not found:
-        return found
-    # Every path the own range changes, added or deleted, in any folder: each restricted layer keeps only its own
-    # files from it. A list cut to SCOPES left tests/ and .github/ out, so the upstream runs of the redefinition and
-    # workflow layers read nothing, subtracted nothing, and blamed the push for upstream's debt (#41818 review, F1).
-    changed = {p for p in git(repo, "diff", "--name-only", "--no-renames", "-z", own.base, own.head)
-               .decode("utf-8", "surrogateescape").split("\0") if p}
-    # Only the checks the own run found something in (CHECKS): no other check's findings are read below, and on
-    # 2026-11-21 the upstream run's other checks (whole-package trees among them) cost 293 s of a 798 s merge push.
-    wanted = {name for name, _ in found}
-    before = [dict(gate(repo, b, a, only, timings, trusted_scripts, restrict=changed, swiftformat_layer=swiftformat_layer,
-                        highlights_layer=highlights_layer, checks=wanted))
-              for b, a in own.before]
-    push_range = sys.modules[PUSH_RANGE_MODULE]
-    kept = []
-    for name, fresh in found:
-        # A run of the check that gave no verdict over an upstream range takes nothing off: what it printed is not
-        # its findings. A NoVerdict of the push's own range is never taken off (its key matches nothing).
-        sides = [run.get(name, []) for run in before]
-        mine = push_range.less(fresh, [[] if any(isinstance(r, NoVerdict) for r in side) else side for side in sides],
-                               key=finding_key)
-        if (any(LOCATION.search(r) for r in fresh) and not any(LOCATION.search(r) for r in mine)
-                and not any(isinstance(r, NoVerdict) for r in mine)):
-            mine = []
-        if mine:
-            kept.append((name, mine))
-    return kept
+    with _diff_cache():
+        found = gate(repo, own.base, own.head, only, timings, trusted_scripts, swiftformat_layer=swiftformat_layer,
+                     highlights_layer=highlights_layer)
+        if not own.before or not found:
+            return found
+        # Every path the own range changes, added or deleted, in any folder: each restricted layer keeps only its own
+        # files from it. A list cut to SCOPES left tests/ and .github/ out, so the upstream runs of the redefinition and
+        # workflow layers read nothing, subtracted nothing, and blamed the push for upstream's debt (#41818 review, F1).
+        changed = set(diff_names(repo, own.base, own.head))
+        # Only the checks the own run found something in (CHECKS): no other check's findings are read below, and on
+        # 2026-11-21 the upstream run's other checks (whole-package trees among them) cost 293 s of a 798 s merge push.
+        wanted = {name for name, _ in found}
+        before = [dict(gate(repo, b, a, only, timings, trusted_scripts, restrict=changed, swiftformat_layer=swiftformat_layer,
+                            highlights_layer=highlights_layer, checks=wanted))
+                  for b, a in own.before]
+        push_range = sys.modules[PUSH_RANGE_MODULE]
+        kept = []
+        for name, fresh in found:
+            # A run of the check that gave no verdict over an upstream range takes nothing off: what it printed is not
+            # its findings. A NoVerdict of the push's own range is never taken off (its key matches nothing).
+            sides = [run.get(name, []) for run in before]
+            mine = push_range.less(fresh, [[] if any(isinstance(r, NoVerdict) for r in side) else side for side in sides],
+                                   key=finding_key)
+            if (any(LOCATION.search(r) for r in fresh) and not any(LOCATION.search(r) for r in mine)
+                    and not any(isinstance(r, NoVerdict) for r in mine)):
+                mine = []
+            if mine:
+                kept.append((name, mine))
+        return kept
 
 
 CHECKS_IN_USE = ".in-use"
@@ -4468,7 +4578,7 @@ def perf_cron_tests(repo: Path, ranges: list) -> None:
         head = own.head
         try:
             # changed_files keeps only the app's source scopes; the cron is under scripts/.
-            changed = [{p for p in git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode().split("\0") if p}
+            changed = [set(diff_names(repo, base, head))
                        for base in [own.base, *(a for _, a in own.before)]]
         except (Exception, SystemExit) as error:  # SystemExit: git() exits on a failed git call
             log(f"prepush-gate: WARNING: could not tell whether {head[:12]} changes the perf cron "
@@ -4559,8 +4669,8 @@ def god_file_warning(repo: Path, ranges: list) -> list[str]:
     rows: list[str] = []
     for own in ranges:
         try:
-            changed = [{p for p in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", b, a)
-                        .decode().split("\0") if p} for b, a in [(own.base, own.head), *own.before]]
+            changed = [set(diff_names(repo, b, a, diff_filter="AM"))
+                       for b, a in [(own.base, own.head), *own.before]]
             found = god_file_rows(repo, own.base, own.head, sorted(set.intersection(*changed)))
         except (Exception, SystemExit) as error:  # SystemExit: git() exits on a failed git call
             log(f"prepush-gate: WARNING: god-file line check skipped for {own.head[:12]} ({type(error).__name__}: {error}).")
@@ -5220,7 +5330,8 @@ def _main(argv: list[str] | None = None) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        return _main(argv)
+        with _diff_cache():
+            return _main(argv)
     except ToolOutputNoVerdict as error:
         if not HOOK_RUN:
             print(f"prepush-gate: no verdict: {error}")
@@ -5327,43 +5438,64 @@ def start_watchdog(limit: float) -> None:
     timer.start()
 
 
-GATE_LIMIT_MAX_SECONDS = 3600.0  # the most a loaded Mac's gate gets; past it the push goes through another Mac
+GATE_LIMIT_MAX_SECONDS = 3600.0  # the most a busy Mac's gate gets; past it the push goes through another Mac
+BUSY_CPU_PCT = 90.0  # CPU % busy at or past which a host is busy and a check's limit stretches
+BUSY_STRETCH = 10.0  # how much longer a check gets on a busy host
 
 
-def loaded_limit(base: float, load: float, cpus: int) -> float:
-    """BASE on a Mac with a free core, and BASE times the runnable processes per core on a loaded one, up to
-    GATE_LIMIT_MAX_SECONDS. The limit is there to refuse a hang, and a check that shares each core with LOAD/CPUS
-    others is slow, not hung: on 2026-11-10 (load average 300-770 on 18 cores) every push's gate ran to 600 s and
-    was refused with nothing wrong in it, while the same push's gate took 8 s on an idle Mac."""
-    if cpus <= 0 or load <= cpus:
+def loaded_limit(base: float, cpu_busy_pct: float | None) -> float:
+    """BASE on a host with CPU to spare, and BASE times BUSY_STRETCH on one at BUSY_CPU_PCT % busy or more, up to
+    GATE_LIMIT_MAX_SECONDS. The limit is there to refuse a hang, and a check sharing every core is slow, not hung:
+    on 2026-11-10 (every one of 18 cores busy) every push's gate ran to 600 s and was refused with nothing wrong in
+    it, while the same push's gate took 8 s on an idle Mac. Measured CPU, never a load average: Leo, 2026-12-16:
+    "\"load \" is meaningless we cant keep doing load"."""
+    if cpu_busy_pct is None or cpu_busy_pct < BUSY_CPU_PCT:
         return base
-    return max(base, min(base * load / cpus, GATE_LIMIT_MAX_SECONDS))
+    return max(base, min(base * BUSY_STRETCH, GATE_LIMIT_MAX_SECONDS))
+
+
+_CPU_BUSY: list = []
+
+
+def cpu_busy_pct() -> float | None:
+    """This host's CPU % busy, read once a process (a gate runs minutes; its checks ask often): Linux /proc/stat over
+    0.2 s (I/O wait counts idle), macOS the processes' CPU % (`ps`) over the cores. None when unread."""
+    if _CPU_BUSY:
+        return _CPU_BUSY[0]
+    got = None
+    try:
+        def ticks():
+            with open("/proc/stat", encoding="ascii") as f:
+                v = [int(x) for x in f.readline().split()[1:9]]
+            return sum(v), v[3] + v[4]
+        (t1, i1), _, (t2, i2) = ticks(), time.sleep(0.2), ticks()
+        got = round(100.0 * (1 - (i2 - i1) / (t2 - t1)), 1) if t2 > t1 else None
+    except (OSError, ValueError, IndexError):
+        try:
+            out = subprocess.run(["ps", "-A", "-o", "%cpu="], capture_output=True, text=True, timeout=10).stdout
+            got = round(min(100.0, sum(float(x) for x in out.split()) / (os.cpu_count() or 1)), 1)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            got = None
+    _CPU_BUSY.append(got)
+    return got
 
 
 def loaded_timeout(seconds: float) -> float:
-    """One check's SECONDS for this host's load (loaded_limit), so a check refuses a hang, not a busy host: on
-    2026-11-17 a 2-core lane VM at load 26 took 133 s of wall time for the single-host fallback checker's 30 s of
-    CPU, past run()'s fixed 120 s, and refused three pushes in a row with nothing wrong in them."""
-    try:
-        load = os.getloadavg()[0]
-    except OSError:
-        return seconds
-    return loaded_limit(seconds, load, os.cpu_count() or 1)
+    """One check's SECONDS for this host's CPU (loaded_limit), so a check refuses a hang, not a busy host: on
+    2026-11-17 a 2-core lane VM with both cores busy took 133 s of wall time for the single-host fallback checker's
+    30 s of CPU, past run()'s fixed 120 s, and refused three pushes in a row with nothing wrong in them."""
+    return loaded_limit(seconds, cpu_busy_pct())
 
 
 def gate_limit() -> float:
-    """CMUX_NEXT_GATE_LIMIT_SECONDS as given (a set limit is never scaled), else GATE_LIMIT_SECONDS for this load."""
+    """CMUX_NEXT_GATE_LIMIT_SECONDS as given (a set limit is never scaled), else GATE_LIMIT_SECONDS for this CPU."""
     raw = os.environ.get("CMUX_NEXT_GATE_LIMIT_SECONDS", "").strip()
     try:
         if raw:
             return float(raw)
     except ValueError:
         pass
-    try:
-        load = os.getloadavg()[0]
-    except OSError:
-        return GATE_LIMIT_SECONDS
-    return loaded_limit(GATE_LIMIT_SECONDS, load, os.cpu_count() or 1)
+    return loaded_limit(GATE_LIMIT_SECONDS, cpu_busy_pct())
 
 
 # The gate's scratch: the base and head trees it checks out (about 200 MB a run) in the temp dir. A `with

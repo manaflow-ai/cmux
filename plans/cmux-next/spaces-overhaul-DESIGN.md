@@ -94,7 +94,7 @@ macOS uses Ctrl-arrows and Ctrl-digits for Mission Control. The asked keys clash
 
 | Asked | Clash | Picked (nearest free) |
 | --- | --- | --- |
-| Ctrl-Cmd-Left / Right: previous / next space | Ghostty's pane resize `resize_split` (reserved, schemas/keybindings/ghostty-reserved-keys.json; changing it needs Lawrence's OK) | **Ctrl-Opt-Cmd-Left / Right** |
+| Ctrl-Cmd-Left / Right: previous / next space | Ghostty's pane resize `resize_split` (reserved, schemas/keybindings/ghostty-reserved-keys.json; changing it needs a `Ghostty-defaults-OK:` trailer, prepush-gate) | **Ctrl-Opt-Cmd-Left / Right** |
 | Ctrl-Cmd-1…9: space N | Focus Pane by Number (`focusPaneByNumber`) | **Ctrl-Opt-Cmd-1…9** |
 
 Nov 7 follow-up (Lawrence: "do ctrl option cmd hl for navigating spaces"): **Ctrl-Opt-Cmd-H / L** are now the

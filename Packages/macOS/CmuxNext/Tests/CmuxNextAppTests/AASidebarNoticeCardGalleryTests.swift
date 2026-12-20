@@ -44,6 +44,11 @@ import Testing
                                          detail: "cmux can title a new workspace from its first message.",
                                          actions: [SidebarNoticeCard.Action(id: "yes", title: "Name Them", prominent: true),
                                                    SidebarNoticeCard.Action(id: "no", title: "Not Now")], dismissLabel: "Not Now")
+        let classic = SidebarNoticeCard(id: SidebarCardFeed.classicCardID, symbol: "arrow.uturn.backward.circle",
+                                        title: "Switch to cmux Classic", detail: "Go back to cmux Classic 0.65.2.",
+                                        actions: [SidebarNoticeCard.Action(id: SidebarCardFeed.classicSwitchAction,
+                                                                            title: "Switch to Classic cmux", prominent: true)],
+                                        dismissLabel: "Hide")
         return [
             ("card-1-hang-reports", SidebarNoticeCardColumnTests.hangReportsAsk()),
             ("card-2-cloud-ask", SidebarNoticeCardColumnTests.cloudAsk),
@@ -53,6 +58,7 @@ import Testing
             ("card-6-tidy-up-switch", tidy),
             ("card-7-downloading", AAUpdateDownloadCardGalleryTests.downloading(rateSeconds: 3)),
             ("card-8-star-prompt", starPrompt()),
+            ("card-9-classic-switch", classic),
         ]
     }
 

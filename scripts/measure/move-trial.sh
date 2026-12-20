@@ -159,8 +159,9 @@ if [[ -z "$ref" ]]; then
   git -C "$repo" fetch -q --no-tags --no-recurse-submodules origin feat-cmux-next || die "cannot fetch feat-cmux-next"
   ref="$(git -C "$repo" rev-parse FETCH_HEAD)"
 fi
-git -C "$repo" cat-file -e "$ref^{commit}" 2>/dev/null || git -C "$repo" fetch -q --no-tags --no-recurse-submodules origin "$ref" \
-  || die "cannot fetch $ref"
+# shellcheck source=fetch-commit.sh
+. "$repo/scripts/measure/fetch-commit.sh"
+measure_fetch_commit "$repo" "$ref" || die "cannot fetch $ref"
 ref="$(git -C "$repo" rev-parse "$ref^{commit}")"
 for c in "${must[@]+"${must[@]}"}"; do
   git -C "$repo" merge-base --is-ancestor "$c" "$ref" || die "$ref does not contain $c"

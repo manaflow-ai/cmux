@@ -107,6 +107,8 @@ on:
       - "cmux-tui/crates/cmux-motion/**"
       - "cmux-tui/crates/cmux-interactivity/**"
       - "cmux-tui/crates/cmux-wallpaper/**"
+      - "cmux-tui/crates/cmux-wallpaper-manifest/**"
+      - "cmux-tui/crates/cmux-wallpaper-signature/**"
       - "cmux-tui/crates/cmux-rd-core/**"
       - "cmux-tui/crates/cmux-rd-engine/**"
       - "cmux-tui/crates/cmux-rd-proto/**"
@@ -428,7 +430,7 @@ jobs:
     # stalled or full label. Without one, and for rescue=owned (the switch off), it takes its rescue_pool, another
     # owned pool than the one the earlier build sat on. A rescue never reaches Blacksmith macOS any other way.
     # FFI_POOL: vars.CI_FFI_RELEASE_POOL, when set, is this build's own owned pool (one trusted runner that
-    # refuses PR jobs: glaeda-promote-trusted-light-xcode-26.6), every attempt, push or dispatch. Only this
+    # refuses PR jobs: mac-promote-trusted-light), every attempt, push or dispatch. Only this
     # workflow reads it, so cmux-next.yml's push Release compile keeps vars.CI_NEXT_PROMOTE_POOL. Unset keeps
     # the routes below.
     # RELEASE_FIRST (claude-sr2-coord, 2026-11-16: "release and pin jobs ...
@@ -757,7 +759,7 @@ jobs:
     # or a small overflow (nscloud 4x8, job 147579285205: rustc SIGKILL) killed the compile. cmux-need-l is the owned
     # l pool (8 cores, 32 GiB ceiling, RFD 0106), not the release's reserved cmux-need-xl lane, which a compare-only
     # job must not take (tests/test_app_ffi_release_linux_route.py); the overflow route takes only its large size.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-need-l' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || 'cmux-need-l' }}
     timeout-minutes: 45
     continue-on-error: true
     permissions:

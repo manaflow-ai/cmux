@@ -191,6 +191,27 @@ struct LaunchShellTests {
         #expect(shell.layoutCache?.restoredFrame(for: "w-fs") == nil)
         #expect(shell.launchFrame == nil)
     }
+
+    /// When stage 0 is already dismissed or swapped before a content wait expires, its timers are
+    /// cancelled and no stale swap runs afterwards.
+    @Test func dismissCancelsPendingTimersCleanly() async {
+        _ = NSApplication.shared
+        let marks = LaunchShellMarks()
+        let support = FileManager.default.temporaryDirectory.appending(path: "launch-shell-dismiss-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let shell = LaunchShell.prepare(support: support, build: "build+1", showsWindow: true, mark: { marks.append($0) })
+        shell.content.bare = { frame, _ in NSView(frame: frame) }
+        shell.content.bareReady = { _ in }
+        shell.show(title: "cmux")
+        #expect(shell.window != nil)
+        let real = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        real.isReleasedWhenClosed = false
+        defer { real.orderOut(nil); real.close() }
+        shell.presented(real)
+        shell.dismiss(swappedTo: real)
+        #expect(shell.window == nil)
+        #expect(marks.all.contains { $0.hasPrefix("launch_shell.swapped") })
+    }
 }
 
 private nonisolated final class LaunchShellMarks: @unchecked Sendable {

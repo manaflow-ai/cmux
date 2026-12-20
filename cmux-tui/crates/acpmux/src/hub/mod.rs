@@ -181,6 +181,7 @@ mod harness_sandbox;
 mod harness_view;
 mod harness_watch;
 mod health_view;
+mod new_chat_trio;
 // What appending a held tool output snapshot costs, small chat and god chat (manual, `--ignored`).
 #[cfg(test)]
 mod held_append_bench;
@@ -376,7 +377,7 @@ pub(crate) mod prefetch;
 pub mod presence;
 /// `presence.live` followed into the presence table (RFD 0141 Live opt-in, off by default).
 pub(crate) mod presence_setting;
-mod processes;
+pub(crate) mod processes;
 mod profile_respawn;
 #[cfg(test)]
 mod prompt_accept_tests;

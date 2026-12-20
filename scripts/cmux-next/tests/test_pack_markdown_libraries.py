@@ -38,6 +38,8 @@ def test_every_library_unpacks_to_itself(d: Path) -> None:
     folder = copy_libraries(d)
     r = run(str(folder), "--cache", str(d / "cache"))
     assert r.returncode == 0, r.stderr
+    lines = [line for line in r.stdout.splitlines() if line.startswith("packed ")]
+    assert [line.split()[1].rstrip(":") for line in lines] == list(NAMES), lines
     raw_total = packed_total = 0
     for name in NAMES:
         assert not (folder / name).exists(), f"{name} still raw"

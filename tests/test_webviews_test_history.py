@@ -1032,6 +1032,89 @@ class Fetch(unittest.TestCase):
         self.assertIn("steps.history-restore.outcome == 'success'", record[:record.index("run: |")])
 
 
+SHA = "a1" * 20
+
+
+def verdict_zip(*shards, sha=SHA) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for shard, files in shards:
+            archive.writestr(f"early-verdict-{shard}.json", json.dumps({"sha": sha, "files": files, "results": {}}))
+        archive.writestr("notes.txt", "ignored")
+    return out.getvalue()
+
+
+class FetchVerdict(unittest.TestCase):
+    """react-apps-base-check reads the base's verdict (webviews-base-verdict.yml) instead of replaying a red base."""
+
+    def serve(self, listings, zips, runs=()):
+        calls = []
+        listings = list(listings)
+        runs = list(runs)
+
+        def get(url, token):
+            calls.append(url)
+            if "/actions/artifacts?" in url:
+                return 200, {}, listings.pop(0) if len(listings) > 1 else listings[0]
+            if "/actions/workflows/webviews-base-verdict.yml/runs?" in url:
+                status = runs.pop(0) if runs else "completed"
+                return 200, {}, json.dumps({"workflow_runs": [{"status": status}]}).encode()
+            for id, body in zips.items():
+                if url == f"https://api.example/artifacts/{id}/zip":
+                    return 302, {"Location": f"https://blob.example/{id}"}, b""
+                if url == f"https://blob.example/{id}":
+                    return 200, {}, body
+            return 404, {}, b""
+        return get, calls
+
+    def verdict(self, id, created="2026-12-09T10:00:00Z", **kw):
+        return item(id, created, name=history.verdict_name(SHA), **kw)
+
+    def test_the_shards_land_where_early_known_reads(self):
+        get, calls = self.serve([listed(self.verdict(1))], {1: verdict_zip((1, ["a.test.ts"]), (2, ["b.test.ts"]))})
+        with tempfile.TemporaryDirectory() as tmp:
+            written, said = history.fetch_verdict("o/r", SHA, Path(tmp), "tok", get=get)
+            self.assertEqual(written, 2, said)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["early-verdict-1.json", "early-verdict-2.json"])
+            early = [json.loads(p.read_text()) for p in sorted(Path(tmp).glob("early-*.json"))]
+        self.assertEqual([e["files"] for e in early], [["a.test.ts"], ["b.test.ts"]])
+        self.assertIn(f"name={history.verdict_name(SHA)}", calls[0])
+
+    def test_another_commits_shards_and_forks_are_not_read(self):
+        get, _ = self.serve([listed(self.verdict(1, head_repo=9))], {})
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(history.fetch_verdict("o/r", SHA, Path(tmp), None, get=get)[0], 0)
+        get, _ = self.serve([listed(self.verdict(2))], {2: verdict_zip((1, ["a.test.ts"]), sha="b2" * 20)})
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(history.fetch_verdict("o/r", SHA, Path(tmp), None, get=get)[0], 0)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+        self.assertEqual(history.fetch_verdict("o/r", "HEAD", Path("/nonexistent"), None, get=get)[0], 0)
+
+    def test_an_unfinished_verdict_run_is_waited_on(self):
+        get, calls = self.serve([listed(), listed(self.verdict(3))], {3: verdict_zip((1, ["a.test.ts"]))},
+                                runs=["in_progress"])
+        slept = []
+        with tempfile.TemporaryDirectory() as tmp:
+            written, said = history.fetch_verdict("o/r", SHA, Path(tmp), None, wait=600, get=get,
+                                                  sleep=slept.append, clock=lambda: 0.0)
+        self.assertEqual(written, 1, said)
+        self.assertEqual(slept, [history.VERDICT_POLL_S])
+
+    def test_no_run_or_no_wait_answers_at_once(self):
+        get, calls = self.serve([listed()], {}, runs=["completed"])
+        slept = []
+        with tempfile.TemporaryDirectory() as tmp:
+            written, said = history.fetch_verdict("o/r", SHA, Path(tmp), None, wait=600, get=get, sleep=slept.append)
+        self.assertEqual((written, slept), (0, []))
+        self.assertIn("no webviews-base-verdict-", said)
+        clock = iter([0.0, 601.0, 601.0])
+        get, _ = self.serve([listed()], {}, runs=["in_progress"] * 5)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(history.fetch_verdict("o/r", SHA, Path(tmp), None, wait=600, get=get, sleep=slept.append,
+                                                   clock=lambda: next(clock))[0], 0)
+        self.assertEqual(slept, [])
+
+
 class PassedBefore(unittest.TestCase):
     """A newer head's shard reads the files its previous head passed (ci-web.yml reuses those its change cannot reach)."""
 
@@ -1156,6 +1239,81 @@ class SharedBaseReplay(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_base_materializes_only_for_replay_or_unreadable_results(self):
+        import yaml
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["react-apps-base-check"]["steps"]
+        by_name = {s["name"]: s for s in steps}
+        sparse = by_name["Checkout the sparse merge commit"]
+        full = by_name["Checkout the full merge commit"]
+        self.assertEqual(sparse["if"], "${{ steps.plan.outputs.paths != '' }}")
+        self.assertEqual(full["if"], "${{ !(steps.plan.outputs.paths != '') }}")
+        self.assertEqual(sparse["with"]["sparse-checkout"], (
+            "/.github/actions/\n"
+            "/.node-version\n"
+            "/scripts/ci/\n"
+            "/scripts/cmux-next/private-bun.sh\n"
+            "/scripts/cmux-next/web-bundle-key.py\n"
+            "/scripts/cmux-next/build-web-bundles.sh\n"
+            "/webviews/package.json\n"
+        ))
+        self.assertIs(sparse["with"]["sparse-checkout-cone-mode"], False)
+        self.assertNotIn("sparse-checkout", full["with"])
+        self.assertEqual(by_name["Download the early base results"]["if"], "${{ steps.head.outputs.reds != '0' }}")
+        # Preserve the planner's fail-safe full checkout when a shard map cannot be decoded.
+        for data, count in [("{}", "0"), ('{"a.ts": true}', "0"), ('{"a.ts": false}', "1"), ("{", "unknown")]:
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:
+                root = git_fixture_env.init_repo(Path(tmp) / "repo")
+                env = git_fixture_env.fixture_env(dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=tmp + "/outputs"))
+
+                def git(*args):
+                    return subprocess.check_output(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",
+                                                    *args], cwd=root, env=env, text=True).strip()
+
+                for path in (".node-version", ".github/actions/ci-infra-lay/action.yml", "webviews/package.json",
+                             "webviews/a.ts", "scripts/ci/pin-browser-test-font.sh", "scripts/ci/apt-no-service-restarts.sh",
+                             "scripts/ci/playwright-install.sh", "scripts/ci/compile_preflight.py", "scripts/ci/ci_process_tree.py"):
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_text("base")
+                (root / "scripts/ci/webviews_test_results.py").write_bytes(SCRIPT.with_name("webviews_test_results.py").read_bytes())
+                (root / "scripts/ci/pin-browser-test-font.sh").chmod(0o755)
+                (root / "scripts/ci/result-link.py").symlink_to("webviews_test_results.py")
+                git("add", ".")
+                git("commit", "-qm", "base")
+                base = git("rev-parse", "HEAD")
+                (root / "webviews/a.ts").write_text("head")
+                git("commit", "-qam", "head")
+                env["GITHUB_SHA"] = git("rev-parse", "HEAD")
+                raw = Path(tmp) / "head-shards"
+                raw.mkdir()
+                (raw / "webviews-head-results.json").write_text(data)
+                subprocess.run(["bash", "-e", "-c", by_name["Plan the replay checkout"]["run"]], cwd=root, env=env,
+                               capture_output=True, check=True)
+                lines = Path(env["GITHUB_OUTPUT"]).read_text().splitlines()
+                self.assertEqual(bool(lines), count == "0")
+                if lines:
+                    git("sparse-checkout", "set", "--no-cone", *lines[1:-1])
+                self.assertTrue((root / ".github/actions/ci-infra-lay/action.yml").exists())
+                results = Path(tmp) / "head-results"
+                results.mkdir()
+                (results / "webviews-head-results.json").write_text(data)
+
+                def run(name):
+                    subprocess.run(["bash", "-e", "-c", by_name[name]["run"]], cwd=root, env=env,
+                                   capture_output=True, check=True)
+
+                run("Use the merge parent as the base")
+                self.assertIn("reds=" + count, Path(env["GITHUB_OUTPUT"]).read_text().splitlines())
+                self.assertEqual(git("rev-parse", "HEAD"), base)
+                self.assertEqual(git("write-tree"), git("rev-parse", "HEAD^{tree}"))
+                self.assertTrue((root / "webviews/package.json").exists())
+                self.assertEqual((root / "webviews/a.ts").exists(), count != "0")
+                self.assertTrue(os.access(root / "scripts/ci/pin-browser-test-font.sh", os.X_OK))
+                self.assertEqual(os.readlink(root / "scripts/ci/result-link.py"), "webviews_test_results.py")
+                run("Check out the head again")
+                self.assertEqual((root / "webviews/a.ts").read_text(), "head")
+                self.assertTrue(os.access(root / "scripts/ci/pin-browser-test-font.sh", os.X_OK))
+                self.assertEqual(os.readlink(root / "scripts/ci/result-link.py"), "webviews_test_results.py")
+
     def job(self, name):
         text = WORKFLOW.read_text(encoding="utf-8")
         start = text.index(f"\n  {name}:\n") + 1

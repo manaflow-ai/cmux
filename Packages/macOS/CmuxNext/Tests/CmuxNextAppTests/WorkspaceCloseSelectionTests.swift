@@ -124,6 +124,19 @@ struct WorkspaceCloseSelectionTests {
         ActionRunScope.carrying(ActionRunScope(origin: .user, allowsViewChange: false)) { #expect(new.closeRelation(setting: after) == none) }
     }
 
+    /// Settings > General > Work style: Terminals. The person's Cmd-N opens a terminal, not the New Tab page, and
+    /// is still their own New Workspace: closing it goes back to the workspace they came from.
+    @Test func aPersonsCmdNWithTerminalsReportsACreate() {
+        let after = NewWorkspaceDefaultSlot(placement: .afterCurrent), end = NewWorkspaceDefaultSlot(placement: .bottom)
+        var terminal = WorkspaceSpawn(newTabPage: false)
+        terminal.personsTerminalWorkspace = true
+        #expect(terminal.closeRelation(setting: after) == .task)
+        #expect(terminal.closeRelation(setting: end) == .quick)
+        ActionRunScope.carrying(ActionRunScope(origin: .cli, allowsViewChange: true)) {
+            #expect(terminal.closeRelation(setting: after) == WindowCloseSelection.Relation.none)
+        }
+    }
+
     /// The codes of `cmux_window_close_selection_relation` are not `CloseSelection.Kind`'s raw values (review of
     /// #40920): each case maps to Rust's constant by name. From Rust: the three answers. To Rust: a create with
     /// no relation holds nothing (the task and the quick relation each have their tests above).

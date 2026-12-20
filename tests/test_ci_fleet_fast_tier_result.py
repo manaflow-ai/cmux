@@ -184,7 +184,11 @@ class Workflow(unittest.TestCase):
     def test_fast_tier_fleet_runs_on_linux_and_reads_the_verdict(self):
         job = self.jobs["fast-tier-fleet"]
         self.assertEqual(job["name"], "cmux-next fast tier (build fleet)")
-        self.assertEqual(job["runs-on"], "cmux-linux")
+        # cmux#79936: manaflow-ai runs it on its CI_LINUX_SPLIT label, else cmux-linux; forks on ubuntu-24.04.
+        runs_on = job["runs-on"]
+        self.assertTrue(runs_on.startswith("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "), runs_on)
+        self.assertIn("fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/fast-tier-fleet']", runs_on)
+        self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
         self.assertIn("verdict", job["outputs"])
         text = "\n".join(step_run(s) for s in job["steps"])
         self.assertIn("fleet_fast_tier_result.py", text)
@@ -195,7 +199,9 @@ class Workflow(unittest.TestCase):
         self.assertNotEqual(job["name"], "cmux-next fast tier (build fleet)")
         self.assertIn("fast-tier-fleet", job["needs"])
         self.assertIn("needs.fast-tier-fleet.outputs.verdict == 'unavailable'", job["if"])
-        self.assertIn("mac-gateway", str(job["runs-on"]))
+        # cmux#78954: the thin gateway client runs on the RFD 0030 packed controller slot, in a container.
+        self.assertTrue(str(job["runs-on"]).endswith("|| 'cmux-ctl-linux-x64' }}"), job["runs-on"])
+        self.assertEqual(job.get("container"), "ubuntu:24.04")
         text = "\n".join(step_run(s) for s in job["steps"])
         self.assertIn("::warning title=mac fallback::", text)
         self.assertIn("verdict", job["outputs"])
