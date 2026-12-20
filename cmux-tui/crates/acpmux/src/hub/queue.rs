@@ -1604,7 +1604,7 @@ impl Hub {
             if pending || self.logged_prompt(session, &prompt_id).is_some() {
                 continue;
             }
-            let Some(queued) = self.queued_copy_of(session, &e, &turn_id) else {
+            let Ok(Some(queued)) = self.queued_copy_of(session, &e, &turn_id) else {
                 tracing::warn!(session = %session.id, prompt = %prompt_id, "an unstarted prompt cannot be rebuilt; a resend runs it");
                 continue;
             };
@@ -1625,9 +1625,9 @@ impl Hub {
         session: &Session,
         msg: &Value,
         turn_id: &str,
-    ) -> Option<Value> {
+    ) -> Result<Option<Value>, crate::rpc::RpcError> {
         let field = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-        let blocks = self.logged_prompt_blocks(session, msg)?;
+        let Some(blocks) = self.read_prompt_blocks(session, msg)? else { return Ok(None) };
         let mut queued = json!({
             "text": field("text"),
             "client": msg.get("client").cloned().unwrap_or(json!("acpmux")),
@@ -1647,7 +1647,7 @@ impl Hub {
                 queued.set(k, v.clone());
             }
         }
-        Some(queued)
+        Ok(Some(queued))
     }
 
     /// Runs the prompts `restore_queue` put back, each in its place in the queue (after any

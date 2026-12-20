@@ -246,6 +246,10 @@ fn fake_agy() -> &'static str {
 }
 
 fn agy_daemon(tag: &str) -> Daemon {
+    steering_daemon(tag, "1")
+}
+
+fn steering_daemon(tag: &str, mode: &str) -> Daemon {
     let mut daemon = Daemon::with_env(tag, "approve-all", &[]);
     daemon.sigterm();
     let record = daemon.home.join("agy-record");
@@ -255,7 +259,7 @@ fn agy_daemon(tag: &str) -> Daemon {
         format!("FAKE_AGY_RECORD={}", record.display()),
         format!("FAKE_AGY_LOGS={}", logs.display()),
         "FAKE_AGY_NO_LOG=1".to_owned(),
-        "FAKE_AGY_STEER=1".to_owned(),
+        format!("FAKE_AGY_STEER={mode}"),
         "python3".to_owned(),
         fake_agy().to_owned(),
     ];
@@ -574,7 +578,14 @@ async fn guarded_yield_reaches_the_latest_antigravity_prompt_on_adoption() {
 }
 
 async fn yield_after_handoff(restart: bool) {
-    let mut daemon = agy_daemon(if restart { "agy-yield-re" } else { "agy-yield" });
+    // A tool in flight is deliberately not a safe yield point. Model
+    // streaming text and an explicit steer while that reply is open.
+    let mut daemon = steering_daemon(if restart { "agy-yield-re" } else { "agy-yield" }, "text");
+    let working = |e: &Value| {
+        e["kind"] == "agent_message_chunk"
+            && e["msg"].pointer("/params/update/content/text").and_then(Value::as_str)
+                == Some("working")
+    };
     let session = new_session(&daemon).await;
     let mut base = daemon.rpc().await;
     base.send(
@@ -582,13 +593,13 @@ async fn yield_after_handoff(restart: bool) {
         json!({"sessionId":session,"prompt":[{"type":"text","text":"go"}]}),
     )
     .await;
-    daemon.wait_event(&session, "initial reply", |e| chunk(e, "working"));
+    daemon.wait_event(&session, "initial reply", working);
     let mut steer = daemon.rpc().await;
     steer
         .send(
             "session/prompt",
             json!({"sessionId":session,"prompt":[{"type":"text","text":"new direction"}],
-        "_meta":{"acpmux":{"steer":true,"promptId":"p-yield"}}}),
+        "_meta":{"acpmux":{"steer":true,"steerOnly":true,"promptId":"p-yield"}}}),
         )
         .await;
     let early = daemon.wait_event(&session, "initial response", |e| {
@@ -597,7 +608,7 @@ async fn yield_after_handoff(restart: bool) {
             && e["msg"].pointer("/result/stopReason").and_then(Value::as_str) == Some("end_turn")
     });
     daemon.wait_event(&session, "replacement reply", |e| {
-        chunk(e, "working") && e["seq"].as_u64() > early["seq"].as_u64()
+        working(e) && e["seq"].as_u64() > early["seq"].as_u64()
     });
     if restart {
         daemon.sigkill();

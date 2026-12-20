@@ -110,9 +110,9 @@ impl Hub {
         session: &Arc<Session>,
         prompt_id: &str,
         cancels: Option<u64>,
-        rebuild: impl FnOnce(&EventRecord, &str) -> Option<Value>,
+        rebuild: impl FnOnce(&EventRecord, &str) -> Result<Option<Value>, crate::rpc::RpcError>,
     ) {
-        if self.store_unread_steer(session, prompt_id, cancels, rebuild) == Some(true) {
+        if self.store_unread_steer(session, prompt_id, cancels, None, rebuild) == Some(true) {
             self.restore_queue_only(session, Some(prompt_id));
             if !self.hold_in_protected_folder(session) {
                 self.start_restored(session);
@@ -129,7 +129,8 @@ impl Hub {
         session: &Arc<Session>,
         prompt_id: &str,
         cancels: Option<u64>,
-        rebuild: impl FnOnce(&EventRecord, &str) -> Option<Value>,
+        expected: Option<u64>,
+        rebuild: impl FnOnce(&EventRecord, &str) -> Result<Option<Value>, crate::rpc::RpcError>,
     ) -> Option<bool> {
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
             return Some(false);
@@ -188,6 +189,9 @@ impl Hub {
         });
         scanned.ok()?;
         let Some(steer) = steer else { return Some(false) };
+        if expected.is_some_and(|seq| seq != steer.seq) {
+            return Some(false);
+        }
         let provenance = crate::prompt_provenance::recorded(&steer.msg);
         let declared = steer.msg.get("fromAgent").and_then(Value::as_str);
         let agent = steer.msg.get("sendNow") != Some(&Value::Bool(true))
@@ -204,14 +208,13 @@ impl Hub {
                 .then_some(false);
         }
         let turn_id = uuid::Uuid::now_v7().to_string();
-        let Some(mut queued) = rebuild(&steer, &turn_id) else {
-            tracing::warn!(session = %session.id, prompt = %prompt_id, "an unread steer cannot be rebuilt; a resend runs it");
-            return None;
-        };
-        if let Some(name) = declared.filter(|_| agent) {
-            crate::no_panic::JsonExt::set(&mut queued, "fromAgent", json!(name));
+        let mut queued = rebuild(&steer, &turn_id).ok()?;
+        if let Some(copy) = &mut queued {
+            if let Some(name) = declared.filter(|_| agent) {
+                crate::no_panic::JsonExt::set(copy, "fromAgent", json!(name));
+            }
+            crate::no_panic::JsonExt::set(copy, "recoveredSteerSeq", json!(steer.seq));
         }
-        crate::no_panic::JsonExt::set(&mut queued, "recoveredSteerSeq", json!(steer.seq));
         // Rebuilding may read files. Keep it outside the journal lock.
         // Serialize only the final check and publication with Stop and
         // with a second refusal receipt from the same adopted host.
@@ -275,6 +278,28 @@ impl Hub {
                 );
                 return stored.1.then_some(false);
             }
+            let Some(queued) = queued else {
+                // The log deliberately omits some content. Never execute
+                // a partial correction or block unrelated later ones.
+                let failure = json!({
+                    "promptId":prompt_id, "turnId":steer.msg.get("turnId"),
+                    "rerunOnResend":true, "status":"failed",
+                    "error":"The correction could not be restored in full. Please resend it."
+                });
+                return self
+                    .append_at_locked(
+                        session,
+                        "mux",
+                        "prompt_refused",
+                        failure,
+                        None,
+                        None,
+                        false,
+                        true,
+                    )
+                    .1
+                    .then_some(false);
+            };
             self.append_at_locked(session, "mux", "queued", queued, None, None, false, true).1
         };
         if !stored {

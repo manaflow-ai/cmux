@@ -92,12 +92,10 @@ impl Hub {
         let mut corrections: Vec<_> = refused.into_iter().collect();
         corrections.sort_unstable_by_key(|(_, seq)| *seq);
         for (prompt, seq) in corrections {
-            let decision = self.store_unread_steer(session, &prompt, None, |steer, id| {
-                if steer.seq != seq {
-                    return None;
-                }
-                self.queued_copy_of(session, steer, id)
-            });
+            let decision =
+                self.store_unread_steer(session, &prompt, None, Some(seq), |steer, id| {
+                    self.queued_copy_of(session, steer, id)
+                });
             if decision.is_none() {
                 return false;
             }

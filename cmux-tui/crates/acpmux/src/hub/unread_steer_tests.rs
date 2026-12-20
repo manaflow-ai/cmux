@@ -262,7 +262,7 @@ async fn a_person_stop_while_rebuilding_an_unread_correction_wins() {
             // Stop has fenced the turn after the scan, before the queued record.
             session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             hub.stop_auto_resume(&session);
-            Some(copy)
+            Ok(copy)
         });
         assert_eq!(queued(&hub, &session), 0, "refusal with epoch {epoch:?}");
         assert!(hub.events(&session.id, 0, 1_000_000).unwrap().iter().any(|e| {
@@ -279,7 +279,7 @@ async fn a_logged_refusal_cannot_repeat_a_live_correction_while_rebuilding() {
         let copy = hub.queued_copy_of(&session, e, id).unwrap();
         let log = json!({"jsonrpc":"2.0","id":7,"result":{"outcome":"promptRequired"}});
         hub.steer_answered_unread(&session, Some("p-1"), &log, true);
-        Some(copy)
+        Ok(copy)
     });
     assert_eq!(queued(&hub, &session), 1);
 }
@@ -519,7 +519,7 @@ async fn stopping_a_subsequent_turn_during_rebuild_keeps_the_earlier_correction(
         let copy = hub.queued_copy_of(&session, e, id).unwrap();
         session.record_cancel(Some("t-2"));
         hub.append(&session, "mux", "stopping", json!({"turnId":"t-2"}));
-        Some(copy)
+        Ok(copy)
     });
     assert_eq!(queued(&hub, &session), 1);
     hub.shutdown_all().await;

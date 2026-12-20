@@ -480,6 +480,7 @@ impl Hub {
         let mut stopped_turns = HashSet::new();
         let mut started = false;
         let mut steered = false;
+        let mut refused_steer = None;
         let mut ended: Option<Value> = None;
         // The owner declined it (`queue_approve.rs`): its resend is told so, after a restart too.
         let mut declined = false;
@@ -596,6 +597,25 @@ impl Hub {
                 {
                     ended = Some(rec.msg);
                 }
+                // A refused steer with omitted context can run only
+                // when its sender supplies the whole prompt again. Do
+                // not clear its parent or any other steer on that turn.
+                ("prompt_refused", Some(id))
+                    if field("promptId") == Some(prompt_id)
+                        && field("turnId") == Some(id.as_str())
+                        && rec.msg.get(super::open_delivery::RERUN_ON_RESEND)
+                            == Some(&Value::Bool(true)) =>
+                {
+                    started = false;
+                    steered = false;
+                    declined = false;
+                    digest = None;
+                    if outcome {
+                        refused_steer = Some((id.clone(), rec.msg));
+                    }
+                    turn_id = None;
+                    ended = None;
+                }
                 ("prompt_refused", _)
                     if outcome
                         && rec.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id) =>
@@ -703,6 +723,12 @@ impl Hub {
         } else {
             let mut keep = keep_prompt(prompt_id);
             let _ = self.store.scan_kinds_keyed(&session.id, kinds, &mut keep, &mut visit);
+        }
+        if turn_id.is_none()
+            && let Some((id, failure)) = refused_steer
+        {
+            turn_id = Some(id);
+            ended = Some(failure);
         }
         let Some(turn_id) = turn_id else {
             return if outcome { self.last_turn_outcome(session, prompt_id) } else { None };

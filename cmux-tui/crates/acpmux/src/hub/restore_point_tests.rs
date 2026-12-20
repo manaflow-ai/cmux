@@ -710,3 +710,80 @@ fn a_confirmed_yield_remains_cancelled_on_resend_after_restart() {
         }
     }
 }
+
+#[test]
+fn a_refused_private_steer_does_not_strand_next_input_or_the_yielded_parent() {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    hub.append(
+        &s,
+        "mux",
+        "user_message",
+        json!({"turnId":"t1","promptId":"p1","client":"acpmux","text":"old"}),
+    );
+    hub.append(&s, "mux", "turn_started", json!({"turnId":"t1","promptId":"p1"}));
+    for (request, prompt) in [(17, "private"), (18, "public")] {
+        let mut msg = json!({"turnId":"t1","promptId":prompt,"steer":true,"client":"acpmux","control":"local","text":prompt});
+        if request == 17 {
+            msg["hiddenContext"] = json!(true);
+        }
+        hub.append(&s, "mux", "user_message", msg);
+        hub.append_logged(
+            &s,
+            "out",
+            crate::protocol::SESSION_STEERING,
+            json!({"id":request,"params":{"_meta":{"steer":true,"promptId":prompt}}}),
+            Some(request),
+        );
+    }
+    hub.append_logged(
+        &s,
+        "out",
+        "session/cancel",
+        json!({"params":{"_meta":{"acpmux":{"yieldedTurn":"t1"}}}}),
+        Some(19),
+    );
+    for request in [17, 18] {
+        hub.append_logged(
+            &s,
+            "in",
+            "response",
+            json!({"id":request,"result":{"outcome":"promptRequired"}}),
+            Some(request + 3),
+        );
+    }
+    hub.save_meta(&s);
+    for _ in 0..2 {
+        let (reopened, chat) = store.start();
+        reopened.load_session_log(&chat);
+        let ids: Vec<_> = chat.queue.lock().unwrap().iter().map(|q| q.prompt_id.clone()).collect();
+        assert_eq!(ids, ["public"]);
+        assert_eq!(
+            reopened.logged_prompt(&chat, "p1").unwrap().unwrap()["stopReason"],
+            "cancelled"
+        );
+        assert!(reopened.logged_prompt(&chat, "private").is_none());
+        reopened.save_restore_point_now(&chat);
+        reopened.save_meta(&chat);
+    }
+    let (again, chat) = store.start();
+    again.load_session_log(&chat);
+    assert!(!again.knows_prompt(&chat, "private", true));
+    again.append(
+        &chat,
+        "mux",
+        "user_message",
+        json!({"turnId":"t2","promptId":"private","client":"acpmux","text":"resubmitted"}),
+    );
+    again.append(&chat, "mux", "turn_started", json!({"turnId":"t2","promptId":"private"}));
+    again.append(
+        &chat,
+        "mux",
+        "turn_result",
+        json!({"turnId":"t2","promptId":"private","stopReason":"end_turn","status":"completed"}),
+    );
+    let result = again.logged_prompt(&chat, "private").unwrap().unwrap();
+    assert_eq!(result["stopReason"], "end_turn", "{result}");
+    assert_eq!(result["_meta"]["acpmux"]["turnId"], "t2");
+}
