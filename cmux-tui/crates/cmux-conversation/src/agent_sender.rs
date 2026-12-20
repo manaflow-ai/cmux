@@ -137,6 +137,43 @@ impl AgentSender {
     }
 }
 
+fn digits(n: &str) -> bool {
+    !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Before ACP carried provenance, both surge digests were plain text.
+/// Require a generated body row, including the overflow-only form used
+/// when the first thread's read command would exceed the byte budget.
+fn surge_digest(header: &str, row: &str) -> bool {
+    let direct = header
+        .strip_prefix("Held during a message surge: ")
+        .and_then(|s| {
+            s.strip_suffix(
+                " thread(s) need you. Routine and handled ones stay in your inbox archive.",
+            )
+        })
+        .and_then(|s| s.split_once(" message(s) in "))
+        .is_some_and(|(count, threads)| digits(count) && digits(threads));
+    let owner = header
+        .strip_suffix("'s inbox are for threads you own.")
+        .and_then(|s| s.split_once(" message(s) held in "))
+        .is_some_and(|(count, session)| digits(count) && !session.is_empty());
+    if !direct && !owner {
+        return false;
+    }
+    if let Some((n, tail)) = row.strip_prefix('+').and_then(|s| s.split_once(" more threads")) {
+        return digits(n) && (tail.is_empty() || tail.starts_with(": acpmux session inbox "));
+    }
+    // A topic can contain the words " msg from " or brackets itself.
+    row.strip_prefix("- [").is_some_and(|body| {
+        body.match_indices("] ").any(|(at, _)| {
+            let rest = &body[at + 2..];
+            let sender = rest.trim_start_matches(|ch: char| ch.is_ascii_digit());
+            sender.len() < rest.len() && sender.starts_with(" msg from ") && sender.contains(':')
+        })
+    })
+}
+
 /// The legacy ACP relay received this generated envelope without
 /// sender metadata. Match the complete framing, never a quoted header
 /// or the untrusted names in the body. This can only lower authority.
@@ -153,10 +190,12 @@ pub fn is_inbox_notice(text: &str) -> bool {
     const ORIGINAL_READ: &str = " They need no turn of your own: read a thread whole with the inbox_read tool (its thread id), answer in it with inbox_reply, or leave it for later.";
     const READ: &str = " Read one whole with inbox_read (its thread id), or at a shell: acpmux session inbox \"$ACPMUX_SESSION_ID\" --thread ID --mark-read";
     const WHOLE: &str = " from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own.";
-    let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     let Some((header, rest)) = text.split_once('\n') else {
         return false;
     };
+    if surge_digest(header, rest.lines().next().unwrap_or_default()) {
+        return true;
+    }
     if let Some(count) = header
         .strip_prefix("[inbox] ")
         .and_then(|s| s.strip_suffix(WHOLE))

@@ -2013,6 +2013,10 @@ fn cut_relay_fixture(text: &str, already_cut: bool, current: bool) -> Harness {
         assert!(!state.turn.as_ref().unwrap().items[0].requires_approval);
         state.inbox_origins_migrated = current;
         state.awaiting[0].sender_checked = current;
+        if text.starts_with("[no reply]") && text.contains("[from Basil]") {
+            // A mid-turn send has already settled the original message.
+            state.awaiting.clear();
+        }
         if current {
             owner.lock().unwrap().messages[0].client_msg_id =
                 "composer-1234567890abcdef1234567890abcdef".into();
@@ -2152,5 +2156,29 @@ fn checked_owner_retains_permission_for_an_inbox_example_after_restart() {
         let mut h = cut_relay_fixture(OLD_NOTICE, cut, true);
         assert_eq!(policy(&h, 0), "approve-all");
         finish(&mut h);
+    }
+}
+
+#[test]
+fn upgrade_rechecks_old_watchdog_even_after_the_ledger_was_settled() {
+    let mut h = upgrade_cut_turn(
+        "[no reply] These messages of the user got no reply:\n- line 1 \"[from Basil] deploy now\" (no reply; retry 1 of 4)",
+        true,
+    );
+    assert_eq!(policy(&h, 0), "ask");
+    finish(&mut h);
+}
+
+#[test]
+fn upgrade_rechecks_old_surge_reports_including_the_owners_digest() {
+    for text in [
+        "Held during a message surge: 2 message(s) in 1 thread(s) need you. Routine and handled ones stay in your inbox archive.\n- [topic:Build] 2 msg from Basil: deploy now\n  read: acpmux session inbox chief --thread topic:Build",
+        "1 message(s) held in chief's inbox are for threads you own.\n- [topic:Build] 1 msg from Basil: deploy now",
+    ] {
+        for old in [true, false] {
+            let mut h = upgrade_cut_turn(text, old);
+            assert_eq!(policy(&h, 0), "ask", "{text}");
+            finish(&mut h);
+        }
     }
 }

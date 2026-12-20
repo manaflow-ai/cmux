@@ -300,3 +300,43 @@ fn upgrade_rechecks_old_stopped_replies_from_the_original_row() {
         }
     }
 }
+
+#[test]
+fn upgrade_rechecks_old_stopped_batches_without_losing_owner_permissions() {
+    for has_relay in [false, true] {
+        let mut h = running();
+        stop(&mut h);
+        let mut state = h.brain.state().clone();
+        let stopped = state.stopped_reply.as_mut().unwrap();
+        state.logged_seq = 18;
+        stopped.messages[0].sender_checked = false;
+        for seq in 2..=18 {
+            let mut row = message(seq, "user_local", "more details");
+            if has_relay && seq == 12 {
+                row.client_msg_id = "cli-1234567890abcdef1234567890abcdef".into();
+                row.parts=vec![cmux_conversation::Part::Text{text:"[inbox] New messages from other agents in 1 thread.\n- 1 new in Build from Basil: finished (thread topic:Build)".into(),runs:None}];
+            }
+            let mut pending = stopped.messages[0].clone();
+            pending.seq = row.seq;
+            pending.id = row.id.clone();
+            stopped.messages.insert(1, pending);
+            h.owner.lock().unwrap().messages.push(row);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        optchat_chief::state::StateFile::new(&dir.path().join("host.json"))
+            .save(&state)
+            .unwrap();
+        let mut resumed = Harness::in_dir(dir, default_script(), h.owner.clone());
+        resumed.connect();
+        let reads = h.owner.lock().unwrap().reads.len();
+        assert_eq!(action(&mut resumed, None)["continued"], true);
+        let extra = h.owner.lock().unwrap().reads.len() - reads;
+        resumed.settle_posts();
+        let guard = resumed.agents.inner.lock().unwrap();
+        assert_eq!(
+            guard.specs.last().unwrap().policy,
+            if has_relay { "ask" } else { "approve-all" }
+        );
+        assert!(extra <= 2, "read {extra} pages for one batch");
+    }
+}

@@ -64,7 +64,6 @@ pub(super) fn restrict_legacy_inbox(state: &mut HostState) {
         // A record with no saved message cannot be verified on Continue.
         stopped.requires_approval |= stopped.messages.is_empty();
     }
-    let unchecked = state.awaiting.iter().any(|a| !a.sender_checked);
     for resume in &mut state.resumes {
         resume.requires_approval |= resume.messages.iter().any(|text| {
             let contents = text
@@ -75,8 +74,9 @@ pub(super) fn restrict_legacy_inbox(state: &mut HostState) {
                 .map_or(text.as_str(), |(_, body)| body);
             cmux_conversation::agent_sender::logged_inbox_notice(contents)
                 || text.starts_with("[continue] The person pressed Continue after stopping you")
-                || (text.starts_with(super::NO_REPLY_TAG)
-                    && (unchecked || text.contains("\"[inbox] ")))
+                // A mid-turn send can settle the ledger before a cut.
+                // Its absence does not authenticate the saved preview.
+                || text.starts_with(super::NO_REPLY_TAG)
         });
     }
 }

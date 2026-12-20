@@ -32,6 +32,44 @@ pub(super) fn retry_owner(
 }
 
 impl Brain {
+    /// Older hosts could stop a whole batch of unverified messages.
+    /// Read each occupied history page once, even for an unsorted batch.
+    /// A missing, changed or unpaired row keeps the entire turn restricted.
+    fn checked_stopped_messages(&mut self, messages: &[crate::state::Awaiting]) -> bool {
+        let mut pending: Vec<_> = messages.iter().filter(|a| !a.sender_checked).collect();
+        if pending.is_empty() {
+            return true;
+        }
+        let (Some(daemon), Some(main), Some(summary)) =
+            (&mut self.daemon, &self.state.conversation, &self.summary)
+        else {
+            return false;
+        };
+        pending.sort_unstable_by_key(|a| a.seq);
+        while let Some(newest) = pending.last() {
+            let last = newest.seq;
+            let first = last.saturating_sub(u64::from(PAGE) - 1);
+            let start = pending.partition_point(|a| a.seq < first);
+            let limit = (last - pending[start].seq + 1) as u32;
+            let Ok(page) = daemon.history(main, last.saturating_add(1), limit) else {
+                return false;
+            };
+            let rows: std::collections::HashMap<_, _> = page.iter().map(|m| (m.seq, m)).collect();
+            if !pending[start..].iter().all(|a| {
+                rows.get(&a.seq).is_some_and(|m| {
+                    m.conversation == *main
+                        && m.id == a.id
+                        && m.edited_at.is_none()
+                        && retry_owner(&self.settings.membership, summary, m)
+                })
+            }) {
+                return false;
+            }
+            pending.truncate(start);
+        }
+        true
+    }
+
     pub(super) fn owner_continue(&mut self) -> Value {
         if self.phase != Phase::Idle
             || has_waking_queue(&self.queue)
@@ -44,30 +82,10 @@ impl Brain {
             return json!({"continued": false});
         };
         let mut ids = Vec::new();
-        let mut requires_approval = stopped.requires_approval;
-        let mut remaining = 8;
+        let requires_approval =
+            stopped.requires_approval || !self.checked_stopped_messages(&stopped.messages);
         for mut awaiting in stopped.messages {
-            if !awaiting.sender_checked && !requires_approval {
-                let verified = match (&mut self.daemon, &self.state.conversation, &self.summary) {
-                    (Some(daemon), Some(main), Some(summary)) if remaining > 0 => {
-                        remaining -= 1;
-                        daemon
-                            .history(main, awaiting.seq.saturating_add(1), 1)
-                            .is_ok_and(|rows| {
-                                rows.iter().any(|m| {
-                                    m.conversation == *main
-                                        && m.seq == awaiting.seq
-                                        && m.id == awaiting.id
-                                        && m.edited_at.is_none()
-                                        && retry_owner(&self.settings.membership, summary, m)
-                                })
-                            })
-                    }
-                    _ => false,
-                };
-                requires_approval |= !verified;
-                awaiting.sender_checked = verified;
-            }
+            awaiting.sender_checked |= !requires_approval;
             ids.push(awaiting.id.clone());
             awaiting.tries = 0;
             awaiting.due_ms = None;
