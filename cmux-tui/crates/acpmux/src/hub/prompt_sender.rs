@@ -28,6 +28,7 @@ pub(super) fn run_params(
     prompt: Value,
     run: &super::queue::PromptRun,
     provenance: Option<&Value>,
+    chief_relay: bool,
 ) -> Value {
     let class = run.class.map(crate::prompt_class::PromptClass::as_str);
     let mut params = turn_params(
@@ -40,6 +41,11 @@ pub(super) fn run_params(
     );
     if person_turn(run, provenance) {
         mark_person_turn(&mut params);
+        // Only this relay path skips restoring team and session
+        // context. Older personTurn prompts could contain both.
+        if chief_relay && run.agent.is_none() && run.provenance.is_none() && provenance.is_none() {
+            params["_meta"]["acpmux"]["directChiefMessage"] = json!(true);
+        }
     }
     params
 }

@@ -487,8 +487,15 @@ async fn a_chief_relay_cannot_present_team_information_as_the_next_persons_promp
             .find(|e| e.dir == "out" && e.kind == "session/prompt")
             .unwrap()
             .msg["params"]["prompt"];
+        let params = &events
+            .iter()
+            .find(|e| e.dir == "out" && e.kind == "session/prompt")
+            .unwrap()
+            .msg["params"];
+        let direct = params.pointer("/_meta/acpmux/directChiefMessage") == Some(&json!(true));
         let pending = hub.take_team_messages(&session);
         hub.shutdown_all().await;
+        assert_eq!(direct, chief, "{params}");
         if chief {
             assert_eq!(prompt.as_array().unwrap().len(), 1, "{prompt}");
             assert_eq!(prompt[0]["text"], "check the weather");

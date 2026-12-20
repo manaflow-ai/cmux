@@ -1166,7 +1166,13 @@ impl Hub {
             json!({"sessionId": agent_sid, "prompt": [], "_meta": {"carried": true}})
         } else {
             // The effective provenance: a fan-in turn's is its digest's (above), not its head's.
-            super::prompt_sender::run_params(&agent_sid, json!(wire), &run, provenance.as_ref())
+            super::prompt_sender::run_params(
+                &agent_sid,
+                json!(wire),
+                &run,
+                provenance.as_ref(),
+                relay,
+            )
         };
         crate::gauges::prompt_leg(|l| &l.to_agent);
         let hook = super::steer_end::agent_prompt_hook(
@@ -1384,6 +1390,7 @@ impl Hub {
                                             json!(wire),
                                             &run,
                                             provenance.as_ref(),
+                                            relay,
                                         ),
                                         &turn_id,
                                         false,

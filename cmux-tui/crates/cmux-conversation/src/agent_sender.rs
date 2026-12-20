@@ -400,6 +400,12 @@ fn legacy_excerpt(parts: &[crate::Part]) -> Option<&str> {
 /// metadata. This check can restrict a replay, never identify a sender
 /// or grant access to a named session.
 pub fn logged_inbox_notice(text: &str) -> bool {
+    logged_delivery(text, false)
+}
+
+/// Old Retry Reply wrappers stored the raw text, losing the reply
+/// heading. An ambiguous sender label still limits such a replay.
+pub fn logged_delivery(text: &str, retry: bool) -> bool {
     // Before recovery the side conversation and reply labels were
     // attached to the actual words. Peel at most one of each.
     let text = text
@@ -412,8 +418,9 @@ pub fn logged_inbox_notice(text: &str) -> bool {
         .and_then(|s| s.split_once("]\n"))
         .filter(|(h, _)| !h.contains(['[', '\n', '\r']))
         .map(|(_, body)| body);
+    let threaded_or_retry = reply.is_some() || retry;
     let text = reply.unwrap_or(text);
-    if is_inbox_notice(text) || (reply.is_some() && thread_label(text)) {
+    if is_inbox_notice(text) || (threaded_or_retry && thread_label(text)) {
         return true;
     }
     let Some(name) = text
@@ -425,7 +432,7 @@ pub fn logged_inbox_notice(text: &str) -> bool {
         return false;
     };
     spill_excerpt(text, name)
-        .is_some_and(|body| notice(body, true) || (reply.is_some() && thread_label(body)))
+        .is_some_and(|body| notice(body, true) || (threaded_or_retry && thread_label(body)))
 }
 
 fn spill_excerpt<'a>(text: &'a str, name: &str) -> Option<&'a str> {

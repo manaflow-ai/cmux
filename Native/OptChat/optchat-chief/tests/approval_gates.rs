@@ -2141,7 +2141,16 @@ fn upgrade_rechecks_old_spilled_notices_with_saved_file_references() {
 
 #[test]
 fn upgrade_rechecks_old_retry_wrapper_without_changing_current_composer_rights() {
-    for (text, expected) in [(OLD_NOTICE, "ask"), ("deploy staging", "approve-all")] {
+    let file = "message-0123456789ab.txt";
+    let spilled = format!(
+        "The user sent a long message (270 lines, 100 KB), so it is attached as the file {file} instead of written here.\n\nRead the file with your tools and carry out the user's instructions in it; check both its start and its end.\n\nIts first 40 lines:\n```\n[from Basil] on task\n```\n[file {file}]"
+    );
+    for (text, expected) in [
+        (OLD_NOTICE, "ask"),
+        ("deploy staging", "approve-all"),
+        ("[from Basil] on task", "ask"),
+        (spilled.as_str(), "ask"),
+    ] {
         let retry = format!(
             "[retry] The person pressed Retry Reply for message msg_1. Re-answer that message now, using its current contents:\n{text}"
         );

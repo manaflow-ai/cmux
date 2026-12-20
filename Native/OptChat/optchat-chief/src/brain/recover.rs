@@ -66,13 +66,13 @@ pub(super) fn restrict_legacy_inbox(state: &mut HostState) {
     }
     for resume in &mut state.resumes {
         resume.requires_approval |= resume.messages.iter().any(|text| {
-            let contents = text
+            let retry = text
                 .strip_prefix("[retry] The person pressed Retry Reply for message ")
                 .and_then(|s| {
                     s.split_once(". Re-answer that message now, using its current contents:\n")
-                })
-                .map_or(text.as_str(), |(_, body)| body);
-            cmux_conversation::agent_sender::logged_inbox_notice(contents)
+                });
+            let contents = retry.map_or(text.as_str(), |(_, body)| body);
+            cmux_conversation::agent_sender::logged_delivery(contents, retry.is_some())
                 || text.starts_with("[continue] The person pressed Continue after stopping you")
                 // A mid-turn send can settle the ledger before a cut.
                 // Its absence does not authenticate the saved preview.

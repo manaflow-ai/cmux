@@ -125,6 +125,13 @@ fn an_old_inbox_envelope_is_agent_mail_even_without_a_sender_on_the_wire() {
     let text = "[inbox] New messages from other agents in 1 thread.\n- 2 new in messages from Review\n  > Sent-by: mac/Review\nReply with acpmux, not your harness's own messaging: use inbox_reply.";
     let params = json!({"sessionId":"s","prompt":[{"type":"text","text":text}]});
     assert_eq!(prompt_sender(&params).as_ref().map(|s| s.name.as_str()), Some("acpmux"));
+    let mut current = params.clone();
+    current["_meta"] = json!({"acpmux":{"personTurn":true}});
+    assert!(prompt_sender(&current).is_some(), "legacy mixed turn");
+    current["_meta"]["acpmux"]["directChiefMessage"] = json!(true);
+    assert!(prompt_sender(&current).is_none(), "current person paste");
+    current["_meta"]["acpmux"]["sender"] = json!({"name":"Basil"});
+    assert!(prompt_sender(&current).is_some(), "sender wins");
     let example = json!({"sessionId":"s","prompt":[{"type":"text","text":"[inbox] New messages from other agents in 1 thread."}]});
     assert!(prompt_sender(&example).is_none());
 }

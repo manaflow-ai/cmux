@@ -252,6 +252,13 @@ const UNVERIFIED_SENDER: &str = "unverified";
 /// for the person's prompt (no `sender`).
 fn prompt_sender(params: &Value) -> Option<AgentSender> {
     let Some(sender) = params.pointer("/_meta/acpmux/sender") else {
+        // A current clean person turn may quote an entire old
+        // envelope. A sender, when present, always takes precedence.
+        if params.pointer("/_meta/acpmux/personTurn") == Some(&Value::Bool(true))
+            && params.pointer("/_meta/acpmux/directChiefMessage") == Some(&Value::Bool(true))
+        {
+            return None;
+        }
         // Older daemons omitted the sender on generated inbox notices.
         // Keep direct user prompts compatible without promoting a
         // delivery from the relay's inbox to the local owner.
