@@ -569,6 +569,8 @@ struct AgentChatsList: View {
     /// Holds "Updating…" until the newest page has been read for ``QuietStatusGate/threshold``: it
     /// has nothing to tap, so a quick read says nothing.
     @State private var updatingGate = QuietStatusGate()
+    /// The rows' taps and menu choices, kept for the list's life (``AgentChatsListRow``).
+    @State private var rowActions = MenuActions<AgentChatsRowAction>()
 
     /// The list's one status line, in the same top toast as every connection line (Aziz,
     /// 2026-12-05: "we already have a toast in the app that's also used in chief and says
@@ -595,13 +597,28 @@ struct AgentChatsList: View {
     }
 
     var body: some View {
-        let rows = model.visible
+        setRowActions()
+        // The list from its rows' keys (id, archived) and whether a chat is busy, not from the
+        // chats: a working chat's status and age change several times a second, and each run of the
+        // view holding the list reconfigured every row and built its hold menu again, open or not
+        // (each row's label reads its live chat itself, ``AgentChatsRowLabel``).
+        let model = model
+        return MenuSnapshotHost(read: {
+            AgentChatsListRows(keys: model.visible.map(AgentChatsRowKey.init), disabled: model.busyID != nil)
+        }) { rows, _ in
+            list(rows)
+        }
+    }
+
+    private func list(_ rows: AgentChatsListRows) -> some View {
         List {
             // The kept rows show while the Mac's newest page loads, with no line over them: the top
             // toast says it (``statusToast``). Their explicit section keeps the rounded group.
             Section {
-                ForEach(rows) { chat in
-                    row(chat)
+                ForEach(rows.keys) { key in
+                    AgentChatsListRow(model: model, id: key.id, archived: key.archived,
+                                      disabled: rows.disabled, actions: rowActions)
+                        .equatable()
                 }
             }
             if model.nextCursor != nil {
@@ -624,7 +641,7 @@ struct AgentChatsList: View {
         }
         .listStyle(.insetGrouped)
         .overlay {
-            if rows.isEmpty, model.nextCursor == nil {
+            if rows.keys.isEmpty, model.nextCursor == nil {
                 // Touches go through to the list under it, so a pull on the empty state refreshes.
                 emptyState.allowsHitTesting(false)
             }
@@ -653,32 +670,111 @@ struct AgentChatsList: View {
         }
     }
 
-    private func row(_ chat: AgentChatListing) -> some View {
-        Button {
-            Task { await model.run(chat) { await openHere(chat) } }
-        } label: {
-            AgentChatRow(chat: chat, busy: model.busyID == chat.id)
-        }
-        .disabled(model.busyID != nil)
-        .contextMenu {
-            Button("Open in This Workspace", systemImage: "plus.square.on.square") {
-                Task { await model.run(chat) { await openHere(chat) } }
+    /// Runs a row's choice on the chat as it is now (the rows' views hold only its id).
+    private func setRowActions() {
+        let model = model
+        let openHere = openHere
+        let openNew = openNew
+        rowActions.run = { action in
+            guard let chat = model.chats.first(where: { $0.id == action.id }) else { return }
+            Task {
+                switch action.kind {
+                case .openHere: await model.run(chat) { await openHere(chat) }
+                case .openNew: await model.run(chat) { await openNew(chat) }
+                case .toggleArchived: await model.setArchived(chat, !chat.archived)
+                }
             }
-            Button("Open in New Workspace", systemImage: "rectangle.stack.badge.plus") {
-                Task { await model.run(chat) { await openNew(chat) } }
-            }
-            Divider()
-            archiveButton(chat)
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            archiveButton(chat).tint(chat.archived ? .blue : .indigo)
-        }
-        .accessibilityIdentifier("agentChats.row.\(chat.id)")
+    }
+}
+
+/// What the Chats list draws its rows from: their keys, in order, and whether a chat is busy.
+struct AgentChatsListRows: Equatable {
+    let keys: [AgentChatsRowKey]
+    let disabled: Bool
+}
+
+/// A Chats row as the list knows it: what its menu shows.
+struct AgentChatsRowKey: Identifiable, Hashable {
+    let id: String
+    let archived: Bool
+
+    init(_ chat: AgentChatListing) {
+        id = chat.id
+        archived = chat.archived
+    }
+}
+
+/// A choice on one row of the Chats list (its tap, its hold menu, its swipe).
+struct AgentChatsRowAction {
+    enum Kind { case openHere, openNew, toggleArchived }
+    let id: String
+    let kind: Kind
+}
+
+/// One row of the Chats list with its hold menu and swipe. Its fields are what the menu shows
+/// (the chat's id and whether it is archived) and kept objects, so the list's runs for live
+/// updates (a working chat's status and age, several times a second) skip it and its menu holds
+/// still; the row's label reads the live chat itself (``AgentChatsRowLabel``).
+struct AgentChatsListRow: View, Equatable {
+    let model: AgentChatsModel
+    let id: String
+    let archived: Bool
+    /// Another chat is opening or archiving: rows take no tap.
+    let disabled: Bool
+    let actions: MenuActions<AgentChatsRowAction>
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.id == rhs.id && lhs.archived == rhs.archived
+            && lhs.disabled == rhs.disabled && lhs.actions === rhs.actions
     }
 
-    private func archiveButton(_ chat: AgentChatListing) -> some View {
-        Button(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
-            Task { await model.setArchived(chat, !chat.archived) }
+    var body: some View {
+        let id = id
+        let actions = actions
+        Button {
+            actions(AgentChatsRowAction(id: id, kind: .openHere))
+        } label: {
+            AgentChatsRowLabel(model: model, id: id)
+        }
+        .disabled(disabled)
+        .contextMenu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("agentChats.row")
+            let _ = MenuBuildProbe.built("agentChats.row.\(id)")
+            #endif
+            Button("Open in This Workspace", systemImage: "plus.square.on.square") {
+                actions(AgentChatsRowAction(id: id, kind: .openHere))
+            }
+            Button("Open in New Workspace", systemImage: "rectangle.stack.badge.plus") {
+                actions(AgentChatsRowAction(id: id, kind: .openNew))
+            }
+            Divider()
+            archiveButton
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            archiveButton.tint(archived ? .blue : .indigo)
+        }
+        .accessibilityIdentifier("agentChats.row.\(id)")
+    }
+
+    private var archiveButton: some View {
+        let id = id
+        let actions = actions
+        return Button(archived ? "Unarchive" : "Archive", systemImage: archived ? "tray.and.arrow.up" : "archivebox") {
+            actions(AgentChatsRowAction(id: id, kind: .toggleArchived))
+        }
+    }
+}
+
+/// A Chats row's label from the live chat: only this view re-runs when the Mac updates it.
+struct AgentChatsRowLabel: View {
+    let model: AgentChatsModel
+    let id: String
+
+    var body: some View {
+        if let chat = model.chats.first(where: { $0.id == id }) {
+            AgentChatRow(chat: chat, busy: model.busyID == id)
         }
     }
 }
