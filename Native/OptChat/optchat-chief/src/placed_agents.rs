@@ -291,6 +291,14 @@ impl AgentPort for PlacedPort {
     ) -> Result<crate::acpmux::Retirement, String> {
         self.port(session).retire_session(session, after)
     }
+    fn retire_verified(
+        &self,
+        session: &str,
+        after: u64,
+        watch: Option<&crate::acpmux::ProfileWatch>,
+    ) -> Result<crate::acpmux::Retirement, String> {
+        self.port(session).retire_verified(session, after, watch)
+    }
 
     fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
         self.port(session).end_moved_if_idle(session, after)

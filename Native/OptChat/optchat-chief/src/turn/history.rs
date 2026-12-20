@@ -368,7 +368,7 @@ fn verify_saved_answer(
     let key = crate::state::pending_profile_key(session);
     let disk = chat.state(&key).map_err(|e| e.to_string())?;
     let watch = agents.recovery_profile(session)?;
-    let live = watch.harness();
+    let live = watch.remember(session, revisions);
     let checked = CheckedProfile {
         watch,
         admitted: live.clone(),
@@ -381,7 +381,7 @@ fn verify_saved_answer(
         return Ok(Some(checked));
     };
     let result = agents.recovery_catalog(session, profile);
-    checked.validate(chat, session)?;
+    checked.validate(chat, session, revisions)?;
     let catalog = result?;
     // Keep the observation until forget_fold commits delivery. A
     // partial retirement may require another pass before then.
@@ -391,11 +391,10 @@ fn verify_saved_answer(
         let notice = crate::harness_gate::refusal(&reason);
         writes.push((crate::state::pi_failed_key(session), Some(notice)));
     }
-    if writes.is_empty() {
-        return Ok(Some(checked));
+    if !writes.is_empty() {
+        chat.put_state(&writes).map_err(|e| e.to_string())?;
     }
-    chat.put_state(&writes).map_err(|e| e.to_string())?;
-    Ok(None)
+    Ok(Some(checked))
 }
 
 /// Hold the same watch until the last RPC needed for retirement has
@@ -406,9 +405,14 @@ struct CheckedProfile {
     admitted: Option<String>,
 }
 impl CheckedProfile {
-    fn validate(&self, chat: &OptChat, session: &str) -> Result<(), String> {
-        let latest = self.watch.harness();
-        if latest == self.admitted {
+    fn validate(
+        &self,
+        chat: &OptChat,
+        session: &str,
+        revisions: &mut HashMap<String, (u64, String)>,
+    ) -> Result<(), String> {
+        let latest = self.watch.remember(session, revisions);
+        if latest == self.admitted && self.watch.live() {
             return Ok(());
         }
         if latest.is_some() {
@@ -441,9 +445,9 @@ fn recover(
     }
     if !orphan.owner_stopped {
         let checked = verify_saved_answer(agents, chat, &orphan.session, false, revisions, log)?;
-        let recheck = || {
+        let mut recheck = || {
             if let Some(profile) = &checked {
-                profile.validate(chat, &orphan.session)?;
+                profile.validate(chat, &orphan.session, revisions)?;
             }
             Ok::<_, String>(())
         };
@@ -526,7 +530,11 @@ fn recover(
         // The daemon holds the admission locks while checking both
         // revision and idleness. Status alone can be stale until a
         // live host has been adopted and all events have arrived.
-        let retained = match agents.retire_session(&orphan.session, revision) {
+        let retained = match agents.retire_verified(
+            &orphan.session,
+            revision,
+            checked.as_ref().map(|profile| &profile.watch),
+        ) {
             Ok(Retirement::Closed) => {
                 recheck()?;
                 return finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None));

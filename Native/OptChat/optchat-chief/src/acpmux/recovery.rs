@@ -252,6 +252,77 @@ mod tests {
     use std::os::unix::net::UnixStream;
 
     #[test]
+    fn a_pi_result_cannot_retire_a_replacement_link_with_an_old_watch() {
+        use super::super::AgentPort;
+        let port = Acpmux::new(Default::default(), None, Vec::new());
+        let (a, _original) = UnixStream::pair().unwrap();
+        let (b, _other) = UnixStream::pair().unwrap();
+        port.link_up(
+            RpcClient::over(a, |_| {}).unwrap(),
+            true,
+            true,
+            false,
+            Default::default(),
+        );
+        let watch = port.recovery_profile("chief").unwrap();
+        // The replacement link has no guarded close support. A stale
+        // verification must ask for re-adoption before using that link.
+        port.link_up(
+            RpcClient::over(b, |_| {}).unwrap(),
+            false,
+            true,
+            false,
+            Default::default(),
+        );
+        assert_eq!(
+            port.retire_verified("chief", 2, Some(&watch)),
+            Err(READING.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_pi_result_keeps_the_last_revision_through_queued_changes() {
+        use super::super::AgentPort;
+        let port = Acpmux::new(Default::default(), None, Vec::new());
+        let (a, _original) = UnixStream::pair().unwrap();
+        let profiles = Arc::new(super::super::profiles::Profiles::default());
+        port.link_up(
+            RpcClient::over(a, |_| {}).unwrap(),
+            true,
+            true,
+            false,
+            profiles.clone(),
+        );
+        let row = |h: &str, n| {
+            serde_json::from_value(
+                json!({"sessionId":"s","name":"s","status":"idle","harness":h,"stateSeq":n}),
+            )
+            .unwrap()
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let chat =
+            crate::browse::open_offline(temp.path(), &temp.path().join("chat.sqlite3")).unwrap();
+        let mut seen = HashMap::new();
+        crate::turn::observe_profile(&chat, &mut seen, &row("claude", 1), true).unwrap();
+        profiles.observe(&row("claude", 1), true);
+        let watch = port.recovery_profile("s").unwrap();
+        profiles.observe(&row("claude-sr", 5), false);
+        profiles.observe(&row("unknown-harness", 6), false);
+        profiles.remove("s");
+        let latest = watch.remember("s", &mut seen);
+        chat.put_state(&[(crate::state::pending_profile_key("s"), latest)])
+            .unwrap();
+        crate::turn::observe_profile(&chat, &mut seen, &row("claude-sr", 5), false).unwrap();
+        assert_eq!(
+            chat.state(&crate::state::pending_profile_key("s"))
+                .unwrap()
+                .as_deref(),
+            Some("unknown-harness")
+        );
+        assert_eq!(seen["s"].0, 6);
+    }
+
+    #[test]
     fn catalog_poll_cannot_restart_a_peers_expired_deadline() {
         let (side, _peer) = UnixStream::pair().unwrap();
         let rpc = RpcClient::over(side, |_| {}).unwrap();
@@ -284,6 +355,7 @@ mod tests {
         let rpc = RpcClient::over(side, |_| {}).unwrap();
         let port = Acpmux::new(Default::default(), None, Vec::new());
         *port.client.lock().unwrap() = Some(super::super::ActiveClient {
+            profile_epoch: Default::default(),
             profiles: Default::default(),
             rpc: rpc.clone(),
             stop_if_idle: true,

@@ -468,6 +468,14 @@ pub trait AgentPort: Send + Sync {
             }
         })
     }
+    fn retire_verified(
+        &self,
+        session: &str,
+        after: u64,
+        _watch: Option<&ProfileWatch>,
+    ) -> Result<Retirement, String> {
+        self.retire_session(session, after)
+    }
     /// Ask to stop generation only if the exact folded revision is
     /// still text-only. A different or older daemon never gets a Stop.
     fn interrupt_text(&self, _session: &str, _revision: u64) -> Result<(), String> {
@@ -785,6 +793,7 @@ impl Drop for Receipt {
 /// Capabilities and event subscriptions belong to a single transport.
 /// A watch on another daemon only reports session summaries.
 struct ActiveClient {
+    profile_epoch: Arc<()>,
     profiles: Arc<profiles::Profiles>,
     rpc: Arc<RpcClient>,
     stop_if_idle: bool,
@@ -2230,13 +2239,31 @@ impl AgentPort for Acpmux {
     }
 
     fn retire_session(&self, session: &str, after: u64) -> Result<Retirement, String> {
+        self.retire_verified(session, after, None)
+    }
+    fn retire_verified(
+        &self,
+        session: &str,
+        after: u64,
+        watch: Option<&ProfileWatch>,
+    ) -> Result<Retirement, String> {
         let (client, supported) = self
             .client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .map(|link| (link.rpc.clone(), link.stop_if_idle))
-            .ok_or("acpmux is not connected")?;
+            .map(|link| {
+                if let Some(watch) = watch
+                    && !watch
+                        .link
+                        .as_ref()
+                        .is_some_and(|id| id.ptr_eq(&Arc::downgrade(&link.profile_epoch)))
+                {
+                    return Err(READING);
+                }
+                Ok((link.rpc.clone(), link.stop_if_idle))
+            })
+            .ok_or("acpmux is not connected")??;
         // An older daemon silently ignores ifIdle. Do not send it
         // a destructive request even after an apparently clean read.
         if !supported {
@@ -2264,11 +2291,27 @@ impl AgentPort for Acpmux {
             Err(RpcError::Remote { message, .. }) if message.contains("no session matches") => {}
             Err(e) => return Err(format!("conditional close: {e}")),
         }
-        self.turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(session);
-        self.forget_listener(session);
+        // link_up also locks the routes before installing a new
+        // client. An old purge may not erase its replacement's state.
+        {
+            let mut routes = self
+                .turns
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = self
+                .client
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let link = guard
+                .as_mut()
+                .filter(|link| Arc::ptr_eq(&link.rpc, &client))
+                .ok_or(READING)?;
+            routes.remove(session);
+            link.profiles.remove(session);
+            link.listening.remove(session);
+            link.stopped_during_recovery.remove(session);
+        }
+        self.recovery.remove(session);
         Ok(Retirement::Closed)
     }
 
@@ -2324,7 +2367,9 @@ impl AgentPort for Acpmux {
             .as_ref()
             .filter(|l| !l.rpc.is_closed())
             .ok_or(READING)?;
-        Ok(link.profiles.watch(id))
+        let mut watch = link.profiles.watch(id);
+        watch.link = Some(Arc::downgrade(&link.profile_epoch));
+        Ok(watch)
     }
 
     fn rearm_recovery_stop(&self, session: &str) {

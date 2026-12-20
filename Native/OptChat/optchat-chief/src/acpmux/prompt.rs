@@ -58,6 +58,7 @@ impl Acpmux {
             .client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(super::ActiveClient {
+            profile_epoch: Default::default(),
             rpc: client,
             profiles,
             stop_if_idle,
