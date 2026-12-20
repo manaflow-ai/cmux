@@ -124,11 +124,9 @@ impl Hub {
         let mut withdrawn = false;
         let mut parent = None;
         let mut active_turn = None;
-        let mut recovered = std::collections::HashMap::new();
         // Unindexed kinds: the whole log, off the runtime's workers (`qos::off_worker`).
         let scanned = crate::qos::off_worker(|| {
             self.scan_for_rebuild(session, STEER_KINDS, &mut |e: EventRecord| {
-                remember_order(&e, &mut recovered);
                 if e.dir == "mux" && e.kind == "turn_started" {
                     active_turn = e
                         .msg
@@ -207,7 +205,6 @@ impl Hub {
                         if e.dir != "mux" || e.seq <= steer.seq {
                             return true;
                         }
-                        remember_order(&e, &mut recovered);
                         withdrawn |= prompt_cancelled(&e, prompt_id);
                         if matches!(
                             e.kind.as_str(),
@@ -258,31 +255,9 @@ impl Hub {
             );
         }
         self.restore_queue_only(session, Some(prompt_id));
-        // Two late refusals can arrive in either order, even on
-        // different adapters. Keep the acceptance order, not the
-        // order of the stringified JSON-RPC request IDs.
-        let index = session
-            .queue()
-            .iter()
-            .filter(|q| {
-                q.prompt_id != prompt_id
-                    && recovered.get(&q.turn_id).is_some_and(|seq| *seq < steer.seq)
-            })
-            .count();
-        let _ = self.move_queued(session, prompt_id, index, None);
         if !self.hold_in_protected_folder(session) {
             self.start_restored(session);
         }
-    }
-}
-
-fn remember_order(e: &EventRecord, recovered: &mut std::collections::HashMap<String, u64>) {
-    if e.dir == "mux"
-        && e.kind == "queued"
-        && let Some(seq) = e.msg.get("recoveredSteerSeq").and_then(Value::as_u64)
-        && let Some(id) = e.msg.get("turnId").and_then(Value::as_str)
-    {
-        recovered.insert(id.to_owned(), seq);
     }
 }
 

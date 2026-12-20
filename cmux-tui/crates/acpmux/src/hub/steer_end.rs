@@ -835,6 +835,8 @@ mod race_tests;
 /// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
 #[derive(Default)]
 pub(super) struct SteerNow {
+    /// Live queued corrections by turn, pruned on the next insertion.
+    pub(super) recovered: std::collections::HashMap<String, u64>,
     /// Sent to the agent and not answered yet: it reads them when its current step ends. Each
     /// with the person who sent it (`author.rs`), `None` for the owner.
     pub(super) waiting: std::collections::HashMap<String, Option<String>>,
@@ -889,13 +891,13 @@ impl Session {
     /// Check targeted steering against the same turn snapshot that
     /// controls delivery. A steer-only request can refuse on the wire,
     /// but a queueable correction needs to claim the handoff now.
-    pub(super) fn claim_steer(
+    pub(super) fn correction_target<'a>(
         &self,
         steer: bool,
         opts: &PromptOptions,
-        running: Option<&TurnInfo>,
+        running: Option<&'a TurnInfo>,
         capped: bool,
-    ) -> Result<Option<tokio::sync::OwnedRwLockReadGuard<()>>, RpcError> {
+    ) -> Result<Option<&'a str>, RpcError> {
         if steer
             && opts.steer_only
             && opts
@@ -905,11 +907,27 @@ impl Session {
         {
             return Err(super::turn_cap::steer_unavailable(capped));
         }
-        Ok(running
-            .filter(|_| steer && !opts.steer_only)
-            .and_then(|t| self.begin_correction(&t.turn_id)))
+        let Some(t) = running.filter(|_| steer && !opts.steer_only) else { return Ok(None) };
+        Ok(Some(&t.turn_id))
     }
 
+    /// The host can still decline an in-flight yield. Wait only for
+    /// this turn's verdict before deciding to switch to queue delivery.
+    pub(super) async fn await_correction(
+        &self,
+        turn: &str,
+    ) -> Result<Option<tokio::sync::OwnedRwLockReadGuard<()>>, RpcError> {
+        let epoch = self.cancels.load(std::sync::atomic::Ordering::SeqCst);
+        let claim = self.delivery_gate(turn).read_owned().await;
+        if self.cancels.load(std::sync::atomic::Ordering::SeqCst) != epoch {
+            return Err(super::turns::stopped_before_prompt());
+        }
+        Ok((self.turn().is_some_and(|t| t.turn_id == turn)
+            && !super::stop_cause::yielded(self, turn))
+        .then_some(claim))
+    }
+
+    #[cfg(all(test, acpmux_tests_hub))]
     pub(super) fn begin_correction(
         &self,
         turn: &str,

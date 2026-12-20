@@ -143,6 +143,10 @@ impl Hub {
                         {
                             order.prioritize_restart(id);
                         }
+                        if let Some(seq)=e.msg.get("recoveredSteerSeq").and_then(Value::as_u64)
+                            && let Some(id)=e.msg.get("promptId").and_then(Value::as_str){
+                            order.recover_steer(id,seq);
+                        }
                         // An inbox digest holds the queue's order with it in it, as its
                         // `queue_order` record does.
                         if super::digest::inbox_digest::is_digest_record(&e.msg)
@@ -270,6 +274,16 @@ impl Hub {
                             && let Some(id) = e.msg.get("promptId").and_then(Value::as_str)
                         {
                             held.remove(id);
+                            if let Some(run)=e.msg.get("updatedRun")
+                                && let Some(q)=waiting.first_of_turn(e.msg.get("promptTurnId"))
+                                && q.msg.get("promptId").and_then(Value::as_str)==Some(id){
+                                for k in ["control","trustGate",phone_sender::KEY]{
+                                    if let Some(value)=run.get(k){
+                                        crate::surge_triage::set_key(&mut q.msg,k,value.clone());
+                                    }
+                                }
+                                crate::surge_triage::set_key(&mut q.msg,EDITED_AT,json!(e.at));
+                            }
                         }
                         let ids = e.msg.get("order").and_then(Value::as_array);
                         order.set(ids.into_iter().flatten());
@@ -466,7 +480,28 @@ impl Hub {
                     json!({"held":[prompt_id],"reason":"stop"}),
                 );
             }
-            queue.push(recovered);
+            if let Some(seq) = e.msg.get("recoveredSteerSeq").and_then(Value::as_u64) {
+                // The journal scans of two independent refusal handlers
+                // can overlap. Insert against the live rows while holding
+                // their lock, without a second reorder or a crash window.
+                let mut now =
+                    session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                now.recovered.retain(|turn, _| queue.iter().any(|q| &q.turn_id == turn));
+                let at = if only.is_some() {
+                    queue
+                        .iter()
+                        .take_while(|q| {
+                            now.recovered.get(&q.turn_id).is_some_and(|prev| *prev < seq)
+                        })
+                        .count()
+                } else {
+                    queue.len()
+                };
+                now.recovered.insert(recovered.turn_id.clone(), seq);
+                queue.insert(at, recovered);
+            } else {
+                queue.push(recovered);
+            }
             restored_any = true;
             session.queued.fetch_add(1, Ordering::SeqCst);
             ledger.push_back((prompt_id, Arc::new(tokio::sync::watch::channel(None).0)));

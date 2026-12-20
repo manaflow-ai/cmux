@@ -489,6 +489,8 @@ impl Hub {
         // Who sent a Local turn: the phone served as the app it or a steer into it names
         // (`phone_sender.rs`), else the Mac app, as an adopted turn is; and when that was logged.
         let (mut phone, mut phone_at) = (Value::Null, 0);
+        let mut pending_input = Vec::new();
+        let mut retracted = std::collections::HashSet::new();
         let mut prompts: Vec<String> = Vec::new();
         let mut images: Vec<Value> = Vec::new();
         // A Web steer made the turn a Web turn (`web_control.rs` `check_steer`).
@@ -531,6 +533,8 @@ impl Hub {
                     | "remote_floor_cancel"
                     | "turn_result"
                     | "turn_stop_requested"
+                    | "prompt_stop_requested"
+                    | "steer_withdrawn"
                     | "auto_resume_scheduled"
             ) || (head.dir == "out"
                 && crate::hub::stop_cause::is_session_cancel(kind));
@@ -582,6 +586,11 @@ impl Hub {
                         steered.insert(id, (text, named.cloned().unwrap_or_default()));
                     }
                 }
+                "prompt_stop_requested" | "steer_withdrawn" if e.dir == "mux" => {
+                    if let Some(id) = field("promptId") {
+                        retracted.insert(split_attempt(&id).0.to_owned());
+                    }
+                }
                 "turn_stop_requested" if is_turn => stopped = true,
                 // A delivered yield can predate the daemon's acknowledgement.
                 // Only the host's receipt for this exact turn prevents replay.
@@ -603,12 +612,12 @@ impl Hub {
                         phone_at = e.at;
                     }
                     let named = e.msg.get("images").and_then(Value::as_array);
-                    let shown = named.map_or(0, Vec::len);
-                    images.extend(named.into_iter().flatten().cloned());
                     let text = field("text").filter(|t| !t.trim().is_empty());
-                    prompts.extend(text.or_else(|| {
-                        (shown > 0).then(|| format!("({shown} image(s), attached again below)"))
-                    }));
+                    pending_input.push((
+                        field("promptId"),
+                        text,
+                        named.cloned().unwrap_or_default(),
+                    ));
                 }
                 "turn_started" | "user_message" if !started => {
                     if e.kind == "turn_started" {
@@ -639,6 +648,23 @@ impl Hub {
         // continuation would drop its principal and execute as the person.
         if trigger {
             return None;
+        }
+        // Individual steers may be cancelled without stopping their
+        // parent. Filter both words and files when the journal is complete.
+        let withdrawn = |id: &str| retracted.contains(split_attempt(id).0);
+        if prompt_id.as_deref().is_some_and(withdrawn) {
+            return None;
+        }
+        carried_ids.retain(|id| !withdrawn(id));
+        for (id, text, named) in pending_input {
+            if id.as_deref().is_some_and(withdrawn) {
+                continue;
+            }
+            let shown = named.len();
+            images.extend(named);
+            prompts.extend(text.or_else(|| {
+                (shown > 0).then(|| format!("({shown} image(s), attached again below)"))
+            }));
         }
         // A continuation's own prompt is the continuation before it: quote what was asked.
         if let (Some((root, n)), Some((id, text)), Some(own)) =

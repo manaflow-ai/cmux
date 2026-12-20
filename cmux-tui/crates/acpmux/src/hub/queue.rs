@@ -1378,37 +1378,6 @@ impl Hub {
         resumed
     }
 
-    /// Puts a waiting prompt sent now at the head of the queue; a failed turn no longer holds
-    /// it, nor does the turn it stops. False when it no longer waits; `queue.not_author` when
-    /// `editor` did not send it (`author.rs`).
-    pub(super) fn put_next(
-        &self,
-        session: &Arc<Session>,
-        prompt_id: &str,
-        editor: crate::author::Editor<'_>,
-    ) -> Result<bool, RpcError> {
-        {
-            let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let Some(from) = queue.iter().position(|q| q.prompt_id == prompt_id) else {
-                return Ok(false);
-            };
-            let Some(item) = queue.get(from) else { return Ok(false) };
-            crate::author::may_change(editor, item.sender())?;
-            // Checked under the lock that moves it (`queue_approve.rs`).
-            released(item)?;
-            // Only the last prompt sent now: one sent before it is a queued prompt again.
-            queue.iter_mut().for_each(|q| q.sent_now = false);
-            let mut q = queue.remove(from);
-            (q.held, q.sent_now) = (false, true);
-            queue.insert(0, q);
-            let order: Vec<String> = queue.iter().map(|q| q.prompt_id.clone()).collect();
-            let msg = json!({"promptId": prompt_id, "order": order, "next": true});
-            self.append(session, "mux", "queue_order", msg);
-        }
-        session.queue_moved.notify_waiters();
-        Ok(true)
-    }
-
     /// With the turn lock held, takes a queued prompt out of the queue for its turn, with what it
     /// runs. A prompt `remove_queued` withdrew just as the lock freed (and counted off) gets no
     /// turn: the reply its `session/prompt` answers instead. One that still waits for the owner

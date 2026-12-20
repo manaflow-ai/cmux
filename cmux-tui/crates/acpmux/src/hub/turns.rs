@@ -123,7 +123,7 @@ impl Hub {
             }
             return Ok(json!({"stopReason":"end_turn","_meta":{"acpmux":receipt}}));
         }
-        let mut on_accepted = self.with_host_pressure(opts.on_accepted);
+        let mut on_accepted = self.with_host_pressure(opts.on_accepted.take());
         // The prompts this one replaced (`supersede.rs`), named in its acceptance: set where it
         // is committed (queued, started, or steered in), never before a refusal.
         let supersede = opts.supersede.clone();
@@ -271,7 +271,11 @@ impl Hub {
         // too (Leo, 2026-11-05: "Why are my messages being queued instead of steering").
         let trigger = crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
         let trigger_held = trigger || running.as_ref().is_some_and(|t| t.trigger);
-        let correction = session.claim_steer(steer, &opts, running.as_ref(), capped)?;
+        let target = session.correction_target(steer, &opts, running.as_ref(), capped)?;
+        let correction = match target {
+            Some(turn) => session.await_correction(turn).await?,
+            None => None,
+        };
         let steer_now = steer
             && (opts.steer_only || correction.is_some())
             && !trigger_held

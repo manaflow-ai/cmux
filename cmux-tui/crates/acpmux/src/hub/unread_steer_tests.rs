@@ -381,11 +381,31 @@ async fn two_refused_native_steers_keep_acceptance_order_across_restart() {
             let log = json!({"id":if name=="p-1"{9}else{10},"error":{"message":crate::claude_stdio::STEER_NO_TURN,"code":-32602}});
             hub.steer_answered_unread(&session, Some(name), &log, false);
         }
-        let records = hub.events(&session.id, 0, 1_000_000).unwrap();
-        assert_eq!(
-            records.iter().rev().find(|r| r.kind == "queue_order").unwrap().msg["order"],
-            json!(["p-1", "p-2"])
-        );
+        let ids: Vec<_> = session.queue().iter().map(|q| q.prompt_id.clone()).collect();
+        assert_eq!(ids, ["p-1", "p-2"]);
+        hub.shutdown_all().await;
+    }
+}
+
+#[tokio::test]
+async fn a_late_refusal_keeps_acceptance_order_even_before_an_order_record() {
+    for (order, explicit) in
+        [(["p-1", "p-2"], false), (["p-2", "p-1"], false), (["p-2", "p-1"], true)]
+    {
+        let (hub, session) = hub_with_a_steer();
+        for (n, id) in order.iter().enumerate() {
+            let seq = if *id == "p-1" { 1 } else { 2 };
+            hub.append(&session,"mux","queued",json!({"promptId":id,"turnId":format!("new-{id}"),"text":id,"restored":"unstarted","recoveredSteerSeq":seq,"control":"local"}));
+            if n == 0 {
+                hub.append(&session, "mux", "queue_order", json!({"order":[id]}));
+            }
+        }
+        if explicit {
+            hub.append(&session, "mux", "queue_order", json!({"order":["p-2","p-1"]}));
+        }
+        hub.restore_queue(&session);
+        let ids: Vec<_> = session.queue().iter().map(|row| row.prompt_id.clone()).collect();
+        assert_eq!(ids, if explicit { ["p-2", "p-1"] } else { ["p-1", "p-2"] });
         hub.shutdown_all().await;
     }
 }

@@ -314,7 +314,21 @@ async fn a_yield_first_enqueues_the_correction_without_sending_a_stale_frame() {
     yielded_steer(false, false, true).await;
 }
 
+#[tokio::test]
+async fn a_web_send_now_cannot_shed_the_devices_asking_mode_check() {
+    yielded_steer_with_origin(false, false, true, false).await;
+}
+
 async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool, yield_first: bool) {
+    yielded_steer_with_origin(stop_at_admission, delayed_tap, yield_first, true).await;
+}
+
+async fn yielded_steer_with_origin(
+    stop_at_admission: bool,
+    delayed_tap: bool,
+    yield_first: bool,
+    local_click: bool,
+) {
     use crate::hub::stop_cause::{StopCause, note_interrupt};
     let (hub, session) = codex_session("fake", "0").await;
     let mut events = hub.subscribe();
@@ -337,6 +351,8 @@ async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool, yield_first: 
     let pending = if yield_first {
         let claim = session.delivery_gate(&old).try_write_owned().unwrap();
         let pending = send("ordinary follow-up", true);
+        Hub::confirm_text_yield(&session, &old, true).unwrap();
+        drop(claim);
         tokio::time::timeout(WAIT, async {
             while session.queue.lock().unwrap().is_empty() {
                 tokio::task::yield_now().await;
@@ -365,14 +381,19 @@ async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool, yield_first: 
         .await
         .unwrap();
         let edit = json!({"op":"send_now","sessionId":session.id,"promptId":prompt_id});
-        let reply =
-            hub.queue_edit(&session, &edit, crate::hub::Control::Local, false, None).await.unwrap();
+        // This fixture deliberately advertises the Codex family, where
+        // Web writes are refused. Test both that refusal and a Local
+        // follow-up that must run exactly once.
+        let click = if local_click { crate::hub::Control::Local } else { crate::hub::Control::Web };
+        let reply = hub.queue_edit(&session, &edit, click, true, None).await.unwrap();
         assert_eq!(reply["sent"], "next", "Send now must not dequeue while yielding");
         let rows = session.queue();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].turn_id, queued_turn);
         assert_eq!(rows[0].prompt_id, prompt_id);
         assert!(rows[0].sent_now && !rows[0].steer);
+        assert_eq!(rows[0].run.control, click);
+        assert!(rows[0].run.trust_gate);
         assert!(hub.remove_queued(&session, &rows[1].prompt_id));
         let _ = tokio::time::timeout(WAIT, following).await.unwrap();
         // Nonsteering agents must likewise avoid the hard Stop.
@@ -389,8 +410,6 @@ async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool, yield_first: 
             "Send now escalated to a Stop"
         );
         assert!(!session.clicked_steer(&prompt_id), "stale Send now");
-        Hub::confirm_text_yield(&session, &old, true).unwrap();
-        drop(claim);
         pending
     } else {
         let (arrived_tx, arrived) = tokio::sync::oneshot::channel();
@@ -448,16 +467,78 @@ async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool, yield_first: 
     if let Some(release) = release {
         release.send(()).unwrap();
     }
-    let answer = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap().unwrap();
+    let answer = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap();
     let frames = hub.events(&session.id, 0, 100_000).unwrap();
     hub.shutdown_all().await;
-    assert_eq!(answer["stopReason"], "end_turn");
+    if !local_click {
+        let err = answer.expect_err("a device cannot write here");
+        assert!(err.message.contains("does not ask before it acts"), "{err:?}");
+    } else {
+        assert_eq!(answer.unwrap()["stopReason"], "end_turn");
+    }
     assert_eq!(
         frames
             .iter()
             .filter(|r| r.dir == "out"
                 && r.kind == "session/prompt"
                 && r.msg["params"]["prompt"].to_string().contains("ordinary follow-up"))
+            .count(),
+        usize::from(local_click)
+    );
+}
+
+#[tokio::test]
+async fn a_refused_yield_restores_the_waiting_correction_on_the_same_live_turn() {
+    let (hub, session) = codex_session("fake", "0").await;
+    let mut events = hub.subscribe();
+    let running = {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(async move {
+            hub.prompt(&session, vec![json!({"type":"text","text":"original"})], "test", false)
+                .await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        while events.recv().await.unwrap().record.msg["params"]["update"]["content"]["text"]
+            != "turn: original"
+        {}
+    })
+    .await
+    .unwrap();
+    let original = session.turn().unwrap().turn_id;
+    let claim = session.delivery_gate(&original).try_write_owned().unwrap();
+    let correction = hub.prompt(
+        &session,
+        vec![json!({"type":"text","text":"finish the original turn"})],
+        "test",
+        true,
+    );
+    tokio::pin!(correction);
+    tokio::select! {
+        biased;
+        done=&mut correction=>panic!("correction resolved before the verdict: {done:?}"),
+        ()=tokio::task::yield_now()=>{}
+    }
+    assert!(Hub::confirm_text_yield(&session, &original, false).is_err());
+    drop(claim);
+    assert_eq!(
+        tokio::time::timeout(WAIT, correction).await.unwrap().unwrap()["stopReason"],
+        "end_turn"
+    );
+    assert_eq!(
+        tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap()["stopReason"],
+        "end_turn"
+    );
+    let events = hub.events(&session.id, 0, 100_000).unwrap();
+    hub.shutdown_all().await;
+    assert_eq!(events.iter().filter(|r| r.kind == "turn_started").count(), 1);
+    assert!(!events.iter().any(|r| r.kind == "session/cancel"));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|r| r.dir == "out"
+                && r.kind == "session/prompt"
+                && r.msg["params"]["prompt"].to_string().contains("finish the original turn"))
             .count(),
         1
     );

@@ -106,6 +106,10 @@ pub(super) struct Order {
     leads: i64,
     /// Restart continuations are restored ahead of every ordinary prompt, in log order.
     restart_priority: u64,
+    /// Original acceptance order survives a checkpoint between two
+    /// refusal receipts. A later explicit queue_order still wins.
+    #[serde(default)]
+    recoveries: HashMap<String, u64>,
 }
 
 impl Order {
@@ -142,6 +146,7 @@ impl Order {
     pub(super) fn remove(&mut self, prompt_id: &Value) {
         if let Some(id) = prompt_id.as_str() {
             self.place.remove(id);
+            self.recoveries.remove(id);
         }
     }
 
@@ -157,6 +162,15 @@ impl Order {
         let priority = self.restart_priority;
         self.restart_priority = self.restart_priority.saturating_add(1);
         self.place.insert(id.to_owned(), (i64::MIN, priority));
+    }
+
+    /// Recovered steers go before ordinary waiting prompts. Restore
+    /// the relative order even across older per-receipt order records.
+    pub(super) fn recover_steer(&mut self, id: &str, seq: u64) {
+        self.recoveries.insert(id.to_owned(), seq);
+        for (name, accepted) in &self.recoveries {
+            self.place.insert(name.clone(), (i64::MIN, *accepted));
+        }
     }
 
     /// The sort key of the prompt `prompt_id`.
