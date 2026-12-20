@@ -1065,18 +1065,7 @@ impl Brain {
         if !self.owner_stopped && !self.tool_stopped && self.denial_stopped.is_none() {
             self.interrupt.clear();
         }
-        let side = self.turn_side();
-        // The native model runs immediately after this single mailbox read.
-        // Include later corrections across report gaps before it acts.
-        let mut items = Vec::new();
-        loop {
-            let (skip, inputs) = self.live_inputs(side.as_deref());
-            let take = inputs.count();
-            if take == 0 {
-                break;
-            }
-            items.extend(self.queue.drain(skip..skip + take));
-        }
+        let items = self.take_live_inputs(self.turn_side().as_deref(), None);
         if items.is_empty() || !self.log_delivered(&items) {
             return Vec::new();
         }

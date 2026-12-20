@@ -312,3 +312,46 @@ fn native_tool_boundaries_leave_an_incoming_report_for_its_own_turn() {
     assert_eq!(inner.specs[1].policy, "ask");
     assert_eq!(h.brain.state().last_answers, [report]);
 }
+
+#[test]
+fn the_next_bounded_acp_write_includes_corrections_on_both_sides_of_a_relay() {
+    use optchat_chief::brain::Input;
+    for first_report in [false, true] {
+        let (mut h, _) = codex_waiting_for_receipt(false);
+        if first_report {
+            relay_update(&mut h, "WAITING-116");
+            h.brain.step(Input::SpawnStartNote {
+                text: "FIRST-NOTE-116".into(),
+            });
+        }
+        h.say("user_local", "GO-AHEAD-116");
+        relay_update(&mut h, "LATER-116");
+        h.brain.step(Input::SpawnStartNote {
+            text: "LAST-NOTE-116".into(),
+        });
+        h.say("user_local", "CANCEL-116");
+        assert_eq!(h.agents.inner.lock().unwrap().steers.len(), 1);
+        h.brain.step(Input::Steered {
+            id: 1,
+            result: Ok(()),
+        });
+        h.agents.wait_steers(2);
+        let write = serde_json::to_string(&h.agents.inner.lock().unwrap().steers[1]).unwrap();
+        assert!(
+            write.contains("GO-AHEAD-116") && write.contains("CANCEL-116"),
+            "{write}"
+        );
+        assert!(write.find("GO-AHEAD-116") < write.find("CANCEL-116"));
+        assert!(
+            !write.contains("LATER-116")
+                && !write.contains("WAITING-116")
+                && !write.contains("NOTE-116"),
+            "{write}"
+        );
+        h.agents.hold(false);
+        h.settle_posts();
+        let inner = h.agents.inner.lock().unwrap();
+        assert_eq!(inner.steers.len(), 2);
+        assert_eq!(inner.specs.last().unwrap().policy, "ask");
+    }
+}

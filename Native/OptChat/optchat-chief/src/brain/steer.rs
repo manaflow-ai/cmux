@@ -110,7 +110,7 @@ fn priority_start(queue: &std::collections::VecDeque<Queued>, side: Option<&str>
 impl Brain {
     /// ACP steers and native tool boundaries must draw from the same
     /// inputs. An owner turn cannot absorb a report needing an ask floor.
-    pub(super) fn live_inputs<'a>(
+    fn live_inputs<'a>(
         &'a self,
         side: Option<&'a str>,
     ) -> (usize, impl Iterator<Item = &'a Queued>) {
@@ -128,6 +128,38 @@ impl Brain {
                 self.turn_ask || (!q.requires_approval() && (skip == 0 || q.is_owner_message()))
             });
         (skip, eligible)
+    }
+
+    /// Read one complete batch before the model can act. A receipt may
+    /// wait until turn end, so the next write is too late for a correction
+    /// already behind a report. Oversized batches stay queued together.
+    pub(super) fn take_live_inputs(
+        &mut self,
+        side: Option<&str>,
+        limits: Option<(usize, usize)>,
+    ) -> Vec<Queued> {
+        let mut items = Vec::new();
+        let (mut bytes, mut images) = (0usize, 0usize);
+        loop {
+            let (skip, inputs) = self.live_inputs(side);
+            let take = inputs.count();
+            if take == 0 {
+                return items;
+            }
+            for item in self.queue.drain(skip..skip + take) {
+                bytes += item.text.len() + if items.is_empty() { 0 } else { 2 };
+                images += item.images.len();
+                items.push(item);
+            }
+            if limits
+                .is_some_and(|(max_bytes, max_images)| bytes > max_bytes || images > max_images)
+            {
+                for item in items {
+                    self.restore_input(item);
+                }
+                return Vec::new();
+            }
+        }
     }
 
     /// How long a person's steered message may stay unread before the turn
@@ -190,19 +222,11 @@ impl Brain {
         let Some(session) = session else {
             return false;
         };
-        let (skip, inputs) = self.live_inputs(side.as_deref());
-        let (mut bytes, mut images) = (0usize, 0usize);
-        let take = inputs
-            .take_while(|q| {
-                bytes += q.text.len();
-                images += q.images.len();
-                bytes <= optchat_core::VIEW && images <= STEER_IMAGES
-            })
-            .count();
-        if take == 0 {
+        let items =
+            self.take_live_inputs(side.as_deref(), Some((optchat_core::VIEW, STEER_IMAGES)));
+        if items.is_empty() {
             return false;
         }
-        let items: Vec<Queued> = self.queue.drain(skip..skip + take).collect();
         let mut blocks: Vec<serde_json::Value> = items
             .iter()
             .flat_map(|i| i.images.iter())
@@ -223,8 +247,8 @@ impl Brain {
                 if let Some(turn) = self.state.turn.as_mut() {
                     turn.pending_steer.truncate(previous);
                 }
-                for q in items.into_iter().rev() {
-                    self.queue.insert(skip, q);
+                for q in items {
+                    self.restore_input(q);
                 }
                 (self.log)(&format!("saving the pending correction failed: {e}"));
                 self.interrupt_for_person("could not save the pending correction");
