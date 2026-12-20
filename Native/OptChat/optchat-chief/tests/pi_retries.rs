@@ -486,3 +486,22 @@ fn a_pi_delayed_threaded_progress_ack_preserves_the_live_final_post() {
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
     assert!(h.brain.awaiting_replies().is_empty());
 }
+
+#[test]
+fn a_pi_sealed_live_final_is_not_duplicated_by_recovery() {
+    let mut h = ready("pi-acp", "pi-acp", vec![chunk("Completed IX")]);
+    h.agents.inner.lock().unwrap().answer_error = Some(optchat_chief::acpmux::UNCONFIRMED.into());
+    h.say("user_local", "Run IX");
+    h.step_to_prompts(1);
+    h.settle_posts();
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(
+        posts
+            .iter()
+            .filter(|p| p.1.contains("Completed IX"))
+            .count(),
+        1,
+        "{posts:?}"
+    );
+    assert!(h.brain.awaiting_replies().is_empty());
+}

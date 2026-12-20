@@ -72,7 +72,7 @@ impl Brain {
                 entry.idempotency_key.clone(),
                 entry.op.clone(),
             );
-            let tool_post = entry.tool_post.clone();
+            let coverage = entry.coverage.clone();
             let reopened = entry.reopened.clone();
             let gap_ms = self.settings.agent_gap.as_millis() as u64;
             let now = now_ms();
@@ -112,7 +112,7 @@ impl Brain {
             };
             match daemon.op(&conversation, &key, &op) {
                 Ok(change) => {
-                    self.reply_posted(&conversation, &key, &op, tool_post.as_ref(), &reopened);
+                    self.reply_posted(&conversation, &key, &op, coverage.as_ref(), &reopened);
                     if key.starts_with("send-")
                         || key.starts_with("reply-")
                         || key.starts_with("turn:optchat:")

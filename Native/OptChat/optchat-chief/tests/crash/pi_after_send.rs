@@ -154,6 +154,14 @@ fn a_pi_post_from_an_older_turn_cannot_release_the_current_turn() {
     assert_eq!(posts[1].1, "Published ticket 216");
 }
 
+#[test]
+fn a_pi_retry_recovers_its_own_answer_despite_an_old_queued_final() {
+    let h = pi_post_send(true, "reopened");
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    assert_eq!(posts[1].1, "Published ticket 216");
+}
+
 fn pi_tool_recovery(sent: bool) -> Harness {
     pi_post_send(sent, "same")
 }
@@ -170,24 +178,31 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         if route == "older_retraction" {
             state.awaiting.clear();
             state.open_answers.push("msg_1".into());
-        } else if matches!(route, "queued" | "unrelated") || route.starts_with("threaded") {
+        } else if matches!(route, "queued" | "unrelated" | "reopened")
+            || route.starts_with("threaded")
+        {
             let id = format!(
                 "send-{}-{}-0000000000000001",
                 state.conversation.as_ref().unwrap(),
-                if route == "unrelated" {
+                if matches!(route, "unrelated" | "reopened") {
                     "old-turn"
                 } else {
                     &state.turn.as_ref().unwrap().key
                 }
             );
             let mut op = json!({"kind":"message.send","client_msg_id":id,"parts":[{"type":"text","text":"Looking now"}]});
+            let mut reopened = Vec::new();
+            if route == "reopened" {
+                op["answers"] = json!(["msg_1"]);
+                reopened.push("msg_1");
+            }
             if route.starts_with("threaded") {
                 op["reply_to"] = json!({"message_id":"msg_1","part_index":0});
                 op["thread_root"] = json!("msg_1");
             }
             state.outbox.push(
                 serde_json::from_value(json!({
-                    "conversation":state.conversation, "idempotency_key":id,"op":op
+                    "conversation":state.conversation, "idempotency_key":id,"op":op,"reopened":reopened
                 }))
                 .unwrap(),
             );

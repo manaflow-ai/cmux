@@ -55,7 +55,7 @@ pub fn coalesce(entries: &mut Vec<OutboxEntry>) -> Vec<(String, String)> {
             && !entries[i + 1].attempted
             // One acknowledgement must never erase a different turn's
             // progress or stand in for a separately retained final.
-            && entries[i].tool_post == entries[i + 1].tool_post
+            && entries[i].coverage == entries[i + 1].coverage
             && entries[i].reopened == entries[i + 1].reopened
             // A preview completion replaces that post's entire body.
             && entries[i].previews_until.is_none()

@@ -193,8 +193,8 @@ impl Brain {
             } => vec![parent.message_id.clone()],
             _ => Vec::new(),
         };
-        entry.tool_post = Some(crate::state::ToolPost {
-            turn: turn.key.clone(),
+        entry.coverage = Some(crate::state::PostCoverage {
+            progress_turn: Some(turn.key.clone()),
             seen,
         });
     }
@@ -233,8 +233,8 @@ impl Brain {
             })
             .map(|a| a.id.clone())
             .collect();
-        entry.tool_post = Some(crate::state::ToolPost {
-            turn: turn.key.clone(),
+        entry.coverage = Some(crate::state::PostCoverage {
+            progress_turn: None,
             seen,
         });
     }
@@ -248,7 +248,7 @@ impl Brain {
         conversation: &str,
         key: &str,
         op: &Op,
-        tool_post: Option<&crate::state::ToolPost>,
+        coverage: Option<&crate::state::PostCoverage>,
         reopened: &[String],
     ) {
         if self.state.awaiting.is_empty()
@@ -280,10 +280,10 @@ impl Brain {
         }
         // A report from another session can arrive after a newer
         // question was read. Only explicitly named answers count then.
-        let source = tool_post
-            .map(|post| post.turn.as_str())
+        let source = coverage
+            .and_then(|post| post.progress_turn.as_deref())
             .or_else(|| source_turn(conversation, key));
-        let seen = tool_post.map(|post| &post.seen).or_else(|| {
+        let seen = coverage.map(|post| &post.seen).or_else(|| {
             let source = source?;
             self.state
                 .turn
@@ -314,8 +314,12 @@ impl Brain {
                     return true;
                 }
                 if let Some(origin) = a.notice_key.as_deref()
-                    && crate::pacing::delivery_origin(key) != origin
+                    && !matches!(
+                        crate::pacing::delivery_origin(key).strip_prefix(origin),
+                        Some("" | ":text" | ":top" | ":text:top" | ":top:text")
+                    )
                     && (source.is_some()
+                        || coverage.is_some()
                         || (answers_pending.contains(&a.id) && crate::pacing::pi_result(origin)))
                 {
                     return true;

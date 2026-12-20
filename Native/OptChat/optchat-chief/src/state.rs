@@ -926,10 +926,10 @@ pub struct OutboxEntry {
     pub conversation: String,
     pub idempotency_key: String,
     pub op: Op,
-    /// The post's source survives the end of its turn and a host
-    /// restart. Local metadata only, outside the owner's op fingerprint.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_post: Option<ToolPost>,
+    /// Requests seen at enqueue survive the turn and a host restart.
+    /// Local metadata only, outside the owner's op fingerprint.
+    #[serde(default, alias = "tool_post", skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<PostCoverage>,
     /// These messages reopened through an owner action after this
     /// post was queued. Keep its wire contents and idempotency intact,
     /// but a later acknowledgement cannot answer the new attempt.
@@ -962,8 +962,11 @@ pub struct OutboxEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ToolPost {
-    pub turn: String,
+pub struct PostCoverage {
+    /// Set for an intermediate tool post. A turn's final result can
+    /// settle its own notice and suppress a second answer on recovery.
+    #[serde(default, alias = "turn", skip_serializing_if = "Option::is_none")]
+    pub progress_turn: Option<String>,
     pub seen: Vec<String>,
 }
 

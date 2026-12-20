@@ -488,3 +488,45 @@ fn a_url_in_a_persons_link_preview_title_does_not_count() {
     assert_eq!(sent_reply(&mut h), vec![text(reply)]);
     assert_eq!(counting.0.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn a_completed_tool_with_a_refused_card_delivers_the_final_once() {
+    let reply = "Here it is:\n\nhttps://example.com/x";
+    let base = reply_script(reply);
+    let mut h = Harness::new(Box::new(move |turn, blocks| {
+        let mut events = base(turn, blocks);
+        events.splice(1..1, [
+            update("tool_call", json!({"toolCallId":"x","status":"in_progress","title":"Bash","rawInput":{"command":"publish"}})),
+            update("tool_call_update", json!({"toolCallId":"x","status":"completed","rawOutput":{"exit_code":0}})),
+        ]);
+        events
+    }));
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("invalid_parts".into()));
+    h.brain.set_previewer(Arc::new(Canned(None)));
+    h.connect();
+    h.say("user_local", "Publish https://example.com/x");
+    // Step the fetch completion before the fallback timer can expire.
+    h.settle();
+    let _ = sent_reply(&mut h);
+    h.settle_posts();
+    let attempts = h.owner.lock().unwrap().sends();
+    assert!(
+        attempts.iter().any(|(key, _)| key.ends_with(":text")),
+        "{attempts:?}"
+    );
+    assert!(
+        h.brain.awaiting_replies().is_empty(),
+        "{:?}",
+        h.brain.awaiting_replies()
+    );
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    let records = h.owner.lock().unwrap();
+    assert!(records.ops.iter().any(|(key, _)| key.ends_with(":text")));
+    assert_eq!(records.messages.len(), 2);
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}

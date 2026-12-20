@@ -88,9 +88,9 @@ impl Brain {
         for entry in &self.state.outbox {
             if entry.conversation == conversation
                 && entry
-                    .tool_post
+                    .coverage
                     .as_ref()
-                    .map(|post| post.turn.as_str())
+                    .and_then(|post| post.progress_turn.as_deref())
                     .or_else(|| {
                         super::reply_ledger::source_turn(&conversation, &entry.idempotency_key)
                     })
@@ -105,7 +105,8 @@ impl Brain {
                 // A delayed progress post explicitly leaves the child
                 // open. It cannot stand in for the final result.
                 answers.retain(|id| {
-                    answers_pending.contains(id)
+                    entry.reopened.contains(id)
+                        || answers_pending.contains(id)
                         || (!covered.contains(id)
                             && !reply_to.as_ref().is_some_and(|p| p.message_id == *id))
                 });
