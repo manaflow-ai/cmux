@@ -12563,7 +12563,7 @@ export class AcpmuxDirectClient {
     });
     if (this.storeUsageSettled.size > 0) {
       const present = new Set(rows.map((row) => row.id));
-      for (const id of [...this.storeUsageSettled.keys()]) {
+      for (const id of this.storeUsageSettled.keys()) {
         if (!present.has(id)) {
           this.storeUsageSettled.delete(id);
           this.storeUsageSettledRows.delete(id);
