@@ -414,7 +414,7 @@ fn reply_route(
     own_name: &str,
 ) -> Option<(String, AgentSender)> {
     let to = sender_chief?;
-    if to == own_chief || matches!(sender.class.as_str(), "result" | "fyi") {
+    if to == own_chief || !matches!(sender.class.as_str(), "question" | "block" | "blocker") {
         return None;
     }
     let back = AgentSender::new(
@@ -521,7 +521,6 @@ fn chief_thread(
             wait_agents: options.wait_agents,
             // Drafts do not name a recipient. A report can arrive mid-answer.
             stream: audience == Audience::Person,
-            require_answer_id: session.sender.is_some(),
             timeout_secs: options.timeout_secs,
         };
         let mut sink = Updates::new(out.clone(), session_id, audience);
@@ -567,11 +566,12 @@ impl Audience {
         match sender {
             None => Self::Person,
             Some(s)
-                if s.name == UNVERIFIED_SENDER || matches!(s.class.as_str(), "result" | "fyi") =>
+                if s.name != UNVERIFIED_SENDER
+                    && matches!(s.class.as_str(), "question" | "block" | "blocker") =>
             {
-                Self::Receipt
+                Self::Agent(id.to_owned())
             }
-            Some(_) => Self::Agent(id.to_owned()),
+            Some(_) => Self::Receipt,
         }
     }
 
@@ -636,6 +636,8 @@ impl ReplySink for Updates {
     }
 
     fn message(&mut self, message: &Value) {
+        // The owner may receive an unscoped tool post followed by
+        // NO_REPLY. It can finish the wait, never authorize an echo.
         if !self.audience.includes(message) {
             return;
         }

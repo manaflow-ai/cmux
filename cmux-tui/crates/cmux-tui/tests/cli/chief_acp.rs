@@ -280,6 +280,9 @@ fn relay_response(name: &str, sender: Value, parts: Value, shared: bool) -> Stri
     if shared {
         answers.push("msg_person");
     }
+    if name == "relay-notice" {
+        answers.clear();
+    }
     if name != "relay-delayed-cursor" {
         let seq = message["seq"].as_u64().unwrap();
         brain.request(
@@ -327,12 +330,17 @@ fn chief_acp_unverified_caller_does_not_receive_home_text() {
 
 #[test]
 fn chief_acp_one_way_reports_do_not_echo_private_results() {
-    for class in ["result", "fyi"] {
+    for class in ["result", "fyi", "action"] {
         assert_eq!(
             relay_response("relay-report", verified(class), text_parts("owner marker"), false),
             ""
         );
     }
+}
+
+#[test]
+fn chief_acp_receipt_completes_after_an_unscoped_home_post_without_echoing_it() {
+    assert_eq!(relay_response("relay-notice", verified("fyi"), text_parts("home only"), false), "");
 }
 
 #[test]

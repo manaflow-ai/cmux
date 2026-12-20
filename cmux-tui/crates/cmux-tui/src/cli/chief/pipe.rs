@@ -62,7 +62,6 @@ pub(super) fn run(mut session: Session, text: &str, args: &Args, output: OutputM
         seq,
         id: &id,
         wait_agents: !args.no_wait_agents,
-        require_answer_id: false,
         stream,
         timeout_secs: args.timeout_secs,
     };
@@ -105,8 +104,6 @@ pub(super) struct Follow<'a> {
     pub wait_agents: bool,
     /// Stream the live drafts, not only the posted messages.
     pub stream: bool,
-    /// Agent inboxes may observe other turns in the shared conversation.
-    pub require_answer_id: bool,
     pub timeout_secs: Option<u64>,
 }
 
@@ -136,7 +133,6 @@ pub(super) fn follow(
 ) -> Ending {
     let mut turn =
         TurnWatch::new(watch.seq).of_chief(&session.chief).answering(watch.id, watch.wait_agents);
-    turn.require_answer_id = watch.require_answer_id;
     let mut drafts = Drafts::default();
     let started = Instant::now();
     let deadline = watch.timeout_secs.map(|s| started + Duration::from_secs(s));
