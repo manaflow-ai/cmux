@@ -440,7 +440,7 @@ struct ComposerPage: View {
                     Text("Agent chat").tag(TaskLaunch.chat)
                     Text("Terminal").tag(TaskLaunch.terminal)
                 } label: {
-                    SettingsLabel("New tasks start", symbol: "plus.bubble")
+                    SettingsLabel("New tasks start")
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("settings.composer.newTaskLaunch")
