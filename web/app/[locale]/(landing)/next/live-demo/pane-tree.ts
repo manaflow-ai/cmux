@@ -51,6 +51,9 @@ export type LayoutNode = PaneLeaf | SplitBranch;
 
 export type DropZone = "tabbar" | "center" | "left" | "right" | "top" | "bottom";
 
+/** Synthetic drop target ID for splitting the entire workspace along an outer edge. */
+export const ROOT_DROP_PANE_ID = "__workspace-root__";
+
 let idCounter = 100;
 export function nextLayoutId(prefix: string): string {
   idCounter += 1;
@@ -174,6 +177,11 @@ export function findPane(node: LayoutNode, paneId: string): PaneLeaf | null {
   return findPane(node.first, paneId) ?? findPane(node.second, paneId);
 }
 
+export function findPaneByTabId(node: LayoutNode, tabId: string): PaneLeaf | null {
+  if (node.type === "pane") return node.tabs.some((t) => t.id === tabId) ? node : null;
+  return findPaneByTabId(node.first, tabId) ?? findPaneByTabId(node.second, tabId);
+}
+
 export function mapPanes(node: LayoutNode, fn: (pane: PaneLeaf) => PaneLeaf): LayoutNode {
   if (node.type === "pane") return fn(node);
   return {
@@ -288,13 +296,43 @@ export function closeTabInPane(root: LayoutNode, paneId: string, tabId: string):
   return countPanes(res.node) === countPanes(root) ? res.node : equalizeSplits(res.node);
 }
 
+function insertTabAtRoot(
+  node: LayoutNode,
+  tab: PaneTab,
+  zone: Exclude<DropZone, "center" | "tabbar">,
+  ids?: { paneId: string; splitId: string },
+): LayoutNode {
+  const newPane: PaneLeaf = {
+    type: "pane",
+    id: ids?.paneId ?? nextLayoutId("pane"),
+    tabs: [tab],
+    activeTabId: tab.id,
+  };
+  const axis: "horizontal" | "vertical" =
+    zone === "left" || zone === "right" ? "horizontal" : "vertical";
+  const placeFirst = zone === "left" || zone === "top";
+  return {
+    type: "split",
+    id: ids?.splitId ?? nextLayoutId("split"),
+    axis,
+    ratio: 0.5,
+    first: placeFirst ? newPane : node,
+    second: placeFirst ? node : newPane,
+  };
+}
+
 function insertTabAtTarget(
   node: LayoutNode,
   targetPaneId: string,
   tab: PaneTab,
   zone: DropZone,
   insertIndex?: number,
+  ids?: { paneId: string; splitId: string },
 ): LayoutNode {
+  if (targetPaneId === ROOT_DROP_PANE_ID) {
+    if (zone === "center" || zone === "tabbar") return node;
+    return insertTabAtRoot(node, tab, zone, ids);
+  }
   if (node.type === "pane") {
     if (node.id !== targetPaneId) return node;
     if (zone === "center" || zone === "tabbar") {
@@ -310,7 +348,7 @@ function insertTabAtTarget(
     }
     const newPane: PaneLeaf = {
       type: "pane",
-      id: nextLayoutId("pane"),
+      id: ids?.paneId ?? nextLayoutId("pane"),
       tabs: [tab],
       activeTabId: tab.id,
     };
@@ -319,7 +357,7 @@ function insertTabAtTarget(
     const placeFirst = zone === "left" || zone === "top";
     return {
       type: "split",
-      id: nextLayoutId("split"),
+      id: ids?.splitId ?? nextLayoutId("split"),
       axis,
       ratio: 0.5,
       first: placeFirst ? newPane : node,
@@ -328,8 +366,8 @@ function insertTabAtTarget(
   }
   return {
     ...node,
-    first: insertTabAtTarget(node.first, targetPaneId, tab, zone, insertIndex),
-    second: insertTabAtTarget(node.second, targetPaneId, tab, zone, insertIndex),
+    first: insertTabAtTarget(node.first, targetPaneId, tab, zone, insertIndex, ids),
+    second: insertTabAtTarget(node.second, targetPaneId, tab, zone, insertIndex, ids),
   };
 }
 
@@ -366,13 +404,138 @@ export function moveTabWithDrop(
     }
     if (zone === "center" || sourcePane.tabs.length <= 1) return root;
   }
+  if (targetPaneId === ROOT_DROP_PANE_ID && (zone === "center" || zone === "tabbar")) {
+    return root;
+  }
   const { node: pruned, removed } = removeTabAndCollapse(root, sourcePaneId, tabId);
   if (!pruned || !removed) return root;
+  if (targetPaneId !== ROOT_DROP_PANE_ID && !findPane(pruned, targetPaneId)) return root;
   const next = insertTabAtTarget(pruned, targetPaneId, removed, zone, insertIndex);
   // A tab moved between existing panes keeps the sizes; a new split or a pane
   // that emptied out re-shares the space evenly.
   const reshaped = zone !== "center" && zone !== "tabbar";
   return reshaped || countPanes(next) !== countPanes(root) ? equalizeSplits(next) : next;
+}
+
+export type NormalizedRect = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+};
+
+export type DropPreviewFrames = {
+  target: NormalizedRect;
+  companions: Array<{ id: string; rect: NormalizedRect }>;
+  /** Center drops target the pane body below its 42px tab bar; edge drops span the full pane cell. */
+  targetBelowTabbar?: boolean;
+};
+
+const PREVIEW_PANE_ID = "__drop-preview__";
+const PREVIEW_SPLIT_ID = "__drop-preview-split__";
+
+export function computePaneRects(
+  node: LayoutNode,
+  bounds: NormalizedRect = { x: 0, y: 0, w: 1, h: 1 },
+  out: Record<string, NormalizedRect> = {},
+): Record<string, NormalizedRect> {
+  if (node.type === "pane") {
+    out[node.id] = bounds;
+    return out;
+  }
+  if (node.axis === "horizontal") {
+    const w1 = bounds.w * node.ratio;
+    computePaneRects(node.first, { x: bounds.x, y: bounds.y, w: w1, h: bounds.h }, out);
+    computePaneRects(
+      node.second,
+      { x: bounds.x + w1, y: bounds.y, w: bounds.w - w1, h: bounds.h },
+      out,
+    );
+  } else {
+    const h1 = bounds.h * node.ratio;
+    computePaneRects(node.first, { x: bounds.x, y: bounds.y, w: bounds.w, h: h1 }, out);
+    computePaneRects(
+      node.second,
+      { x: bounds.x, y: bounds.y + h1, w: bounds.w, h: bounds.h - h1 },
+      out,
+    );
+  }
+  return out;
+}
+
+function rectMoved(a: NormalizedRect | undefined, b: NormalizedRect): boolean {
+  if (!a) return true;
+  return (
+    Math.abs(a.x - b.x) +
+      Math.abs(a.y - b.y) +
+      Math.abs(a.w - b.w) +
+      Math.abs(a.h - b.h) >
+    0.002
+  );
+}
+
+function isNoOpSolePaneSplit(
+  root: LayoutNode,
+  sourcePaneId: string,
+  afterRects: Record<string, NormalizedRect>,
+  target: NormalizedRect,
+): boolean {
+  const equalizedBefore = computePaneRects(equalizeSplits(root));
+  if (rectMoved(equalizedBefore[sourcePaneId], target)) return false;
+  for (const [id, rect] of Object.entries(afterRects)) {
+    if (id === PREVIEW_PANE_ID) continue;
+    if (rectMoved(equalizedBefore[id], rect)) return false;
+  }
+  return true;
+}
+
+/**
+ * Predict the exact post-drop frames for the highlight ring and every pane the split
+ * resizes or moves (matching cmux NEXT's `finalLayoutPreview`).
+ */
+export function computeDropPreview(
+  root: LayoutNode,
+  sourcePaneId: string,
+  tabId: string,
+  targetPaneId: string,
+  zone: DropZone,
+): DropPreviewFrames | null {
+  if (zone === "tabbar") return null;
+  const sourcePane = findPane(root, sourcePaneId);
+  if (!sourcePane) return null;
+  if (sourcePaneId === targetPaneId && (zone === "center" || sourcePane.tabs.length <= 1)) {
+    return null;
+  }
+  const beforeRects = computePaneRects(root);
+  if (zone === "center") {
+    if (targetPaneId === ROOT_DROP_PANE_ID) return null;
+    const target = beforeRects[targetPaneId];
+    return target ? { target, companions: [], targetBelowTabbar: true } : null;
+  }
+
+  const { node: pruned, removed } = removeTabAndCollapse(root, sourcePaneId, tabId);
+  if (!pruned || !removed) return null;
+  if (targetPaneId !== ROOT_DROP_PANE_ID && !findPane(pruned, targetPaneId)) return null;
+  const inserted = insertTabAtTarget(pruned, targetPaneId, removed, zone, undefined, {
+    paneId: PREVIEW_PANE_ID,
+    splitId: PREVIEW_SPLIT_ID,
+  });
+  const after = equalizeSplits(inserted);
+  const afterRects = computePaneRects(after);
+  const target = afterRects[PREVIEW_PANE_ID];
+  if (!target) return null;
+  if (sourcePane.tabs.length <= 1 && isNoOpSolePaneSplit(root, sourcePaneId, afterRects, target)) {
+    return null;
+  }
+
+  const companions: Array<{ id: string; rect: NormalizedRect }> = [];
+  for (const [id, rect] of Object.entries(afterRects)) {
+    if (id === PREVIEW_PANE_ID) continue;
+    if (rectMoved(beforeRects[id], rect)) {
+      companions.push({ id, rect });
+    }
+  }
+  return { target, companions };
 }
 
 /** Split a new tab directly beside targetPaneId (used by toolbar split buttons). */
