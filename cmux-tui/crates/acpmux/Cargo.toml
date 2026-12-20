@@ -108,6 +108,8 @@ mimalloc-v2 = ["mimalloc/v2", "mimalloc-gnu"]
 musl-malloc = []
 
 [target.'cfg(unix)'.dependencies]
+# Restored Chief sessions keep the host's app links and owner session.
+cmux-home-rules.workspace = true
 signal-hook-registry = "1.4"
 # `acpmux fork-run` (`src/cli/fork_run.rs`): cmux Cloud's fork runs, called with the caller's own
 # Cloud credential.
@@ -180,7 +182,8 @@ dhat = { version = "0.3", optional = true }
 imbl.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
-cmux-server = { path = "../cmux-server" }
+# Only `pairing::EnrolledIdentity` (skip reqwest/blocking, tokio-tungstenite, store/tar/flate2, and aws-lc-rs).
+cmux-server = { path = "../cmux-server", default-features = false, features = ["pairing-identity"] }
 # The four words a person compares for a Mac key (`cli/consent_grant.rs`).
 cmux-server-core = { path = "../cmux-server-core" }
 cmux-json.workspace = true
@@ -229,7 +232,7 @@ cmux-transport = { path = "../cmux-transport" }
 # Where the running cmux link registers its socket (`peer_carriers.rs`).
 cmux-tui-platform.workspace = true
 # SKILL.md frontmatter, read as YAML (`agent_guidance::frontmatter`), shared with `cmux agent-config skills`.
-cmux-agent-customize.workspace = true
+cmux-agent-customize = { path = "../cmux-agent-customize", default-features = false }
 cmux-file-lock.workspace = true
 # Session Info's per-chat usage stats, invalidated by chat and transcript tag (`hub/usage_view.rs`),
 # and the model picker's lists, served stale while a probe refreshes them (`hub/model_lists.rs`).
@@ -237,7 +240,7 @@ cmux-tag-cache.workspace = true
 cmux-supervise-core.workspace = true
 cmux-git.workspace = true
 # The trusted session-flag hook a Codex start at a repository head gets (src/codex_repo_gate.rs).
-cmux-tui-hooks.workspace = true
+cmux-tui-hooks = { path = "../cmux-tui-hooks", default-features = false }
 cmux-worktree-care.workspace = true
 cmux-wg.workspace = true
 anyhow = "1"
@@ -260,8 +263,11 @@ dirs = "6"
 # Read the containing app identity for DEV helper discovery and the app orphan exit
 # (src/daemon/app_orphan.rs).
 plist = "1.10"
-futures = "0.3"
-futures-util = "0.3"
+# Production code only uses futures combinators/streams/sinks (not `futures::executor` or
+# `futures-macro` proc-macros like `select!`/`join!`); `[dev-dependencies]` enables
+# `executor` and `async-await` for unit tests (`block_on`, `poll!`).
+futures = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 serde = { version = "1", features = ["derive", "rc"] }
 # raw_value: an OpenCode config keeps its keys as written (src/opencode_ask.rs).
 serde_json = { version = "1", features = ["raw_value"] }
@@ -379,6 +385,7 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 cmux-redact = { path = "../cmux-redact", features = ["test-support"] }
+futures = { version = "0.3", features = ["executor", "async-await"] }
 # The wire lockstep: the manifest snapshot and the old-against-new runs (tests/wire_lockstep.rs).
 cmux-wire-lockstep.workspace = true
 cmux-build-space = { workspace = true, features = ["testing"] }
@@ -405,6 +412,8 @@ cmux-tui-platform = { workspace = true, features = ["test-support"] }
 turmoil = "0.7.2"
 # The native relay the hub carrier's integration test runs in process (tests/hub_carrier.rs).
 cmux-relay = { path = "../cmux-relay" }
+# hub/turn_attestation_tests.rs mocks `cmux_server::pairing::Transport`.
+cmux-server = { path = "../cmux-server" }
 axum.workspace = true
 # The Remote and Cloud fault harness (tests/rc_faults.rs: disk-full mid-turn).
 cmux-fault.workspace = true

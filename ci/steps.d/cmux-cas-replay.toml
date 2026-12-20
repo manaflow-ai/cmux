@@ -1,0 +1,37 @@
+# The RFD 0166 scoreboard's W1 row: replay the last 40 published web OTA bundles through
+# cas/1 (scripts/cmux-next/cas-replay-web.py). Read-only; publishes nothing.
+# Migrated off feat-cmux-next pull_request triggers in .github/workflows/cmux-cas-replay.yml
+# so landing gates and base Linux runs execute it through the step table.
+[step.cmux-cas-replay]
+job = "linux"
+tier = "push"
+land_gate = true
+pr_scope = false
+alone = true
+timeout = 900
+title = "cmux-cas web OTA bundle replay (W1)"
+about = "build release cas-replay binary and replay published web OTA bundles via scripts/cmux-next/cas-replay-web.py"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/cmux-cas-replay.toml",
+  "cmux-tui/crates/cmux-cas/**",
+  "scripts/cmux-next/cas-replay-web.py",
+  "scripts/ci/cargo-mem-env.sh",
+]
+run = '''
+set -euo pipefail
+root="$PWD"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+source "$root/scripts/ci/cargo-mem-env.sh"
+export CARGO_TERM_COLOR=never
+(cd "$root/cmux-tui" && timeout 900 cargo build --locked --release -p cmux-cas --bin cas-replay)
+target_dir="${CARGO_TARGET_DIR:-$root/cmux-tui/target}"
+cas_replay="$target_dir/release/cas-replay"
+test -x "$cas_replay"
+if [ -z "${GH_TOKEN:-}" ]; then
+  echo "::notice::GH_TOKEN unset; skipping live web OTA bundle replay after verifying cas-replay builds"
+  exit 0
+fi
+python3 -I "$root/scripts/cmux-next/cas-replay-web.py" "$cas_replay" "$work" 40
+'''

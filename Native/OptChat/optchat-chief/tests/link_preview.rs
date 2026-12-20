@@ -347,6 +347,24 @@ fn a_reply_whose_card_the_owner_refuses_goes_again_as_its_text() {
         sends[0].0, sends[1].0,
         "a new key: the refused one is spent"
     );
+    let owner = h.owner.lock().unwrap();
+    let targets: Vec<_> = owner
+        .ops
+        .iter()
+        .filter_map(|(key, op)| match op {
+            Op::MessageSend {
+                answers,
+                answers_pending,
+                ..
+            } if key.starts_with("turn:") => Some((answers, answers_pending)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(targets[0].0, &["msg_1".to_owned()]);
+    assert_eq!(
+        targets[0], targets[1],
+        "plain fallback must still answer the same message"
+    );
 }
 
 #[test]

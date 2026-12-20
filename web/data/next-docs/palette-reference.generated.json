@@ -1,7 +1,7 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1527,
+    "entries": 1530,
     "shortcuts": 211
   },
   "sections": [
@@ -2014,6 +2014,12 @@
       "title": "Panes",
       "entries": [
         {
+          "id": "helper.add",
+          "title": "Add Helper App…",
+          "shortcut": null,
+          "command": "cmux helper add"
+        },
+        {
           "id": "new.agentChat",
           "title": "Agent Chat",
           "shortcut": null,
@@ -2638,6 +2644,12 @@
           "command": "cmux pane open-find-as"
         },
         {
+          "id": "helper.open",
+          "title": "Open Helper App…",
+          "shortcut": null,
+          "command": "cmux helper open"
+        },
+        {
           "id": "file.openRecoveredDraft",
           "title": "Open Recovered Draft…",
           "shortcut": null,
@@ -2648,6 +2660,12 @@
           "title": "Open Vault as Pane",
           "shortcut": null,
           "command": "cmux pane open-vault-as"
+        },
+        {
+          "id": "helper.remove",
+          "title": "Remove Helper App…",
+          "shortcut": null,
+          "command": "cmux helper remove"
         },
         {
           "id": "renamePane",

@@ -4665,6 +4665,58 @@ class PrepushHotpathSpeedupTests(unittest.TestCase):
         self.assertEqual(len(found), 1, found)
         self.assertIn("[native-material]", "\n".join(found[0][1]))
 
+
+class FedInputNeverPipedTests(unittest.TestCase):
+    """2026-12-19: a Mac whose kernel pipe memory was used up gave every new pipe 512 bytes that could not grow, and
+    select() still called a full one writable. subprocess.run(input=..., capture_output=True) then sat in a write to
+    the child's stdin while the child sat writing its full stdout: generated_files_guard.py's `git cat-file --batch`
+    hung for its 120 s limit on every push from that Mac, 2+ hours of refusals, while the same command took 4 s at a
+    moment the pipes were whole. The gate feeds a child only through a file (run_fed), so no check writes to a pipe."""
+
+    def setUp(self):
+        self.gate = load_gate_tools()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = git_fixture_env.init_repo(Path(tmp.name) / "repo")
+        # A `git` first on PATH that refuses to be fed through a pipe: the only stdin no kernel can wedge is a file.
+        real = shutil.which("git")
+        stub = Path(tmp.name) / "bin" / "git"
+        stub.parent.mkdir()
+        stub.write_text(f"#!{sys.executable}\nimport os, stat, sys\n"
+                        "if 'cat-file' in sys.argv[1:] and stat.S_ISFIFO(os.fstat(0).st_mode):\n"
+                        "    sys.exit('fed through a pipe')\n"
+                        f"os.execv({real!r}, [{real!r}, *sys.argv[1:]])\n")
+        stub.chmod(0o755)
+        patcher = unittest.mock.patch.dict(os.environ, {"PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    commit = MergeUpstreamRunTests.commit
+
+    def test_blob_lines_feeds_cat_file_from_a_file(self):
+        self.commit("a.txt", "one\ntwo\n")
+        head = self.commit("b.txt", "one\n" * 3000)
+        self.assertEqual(self.gate._blob_lines(self.repo, head, ["a.txt", "b.txt", "gone.txt"]),
+                         {"a.txt": 2, "b.txt": 3000, "gone.txt": None})
+
+    def test_run_fed_hands_text_and_bytes_through_a_file(self):
+        data = "x" * 200_000  # far past any pipe's buffer
+        script = "import os, stat, sys; assert not stat.S_ISFIFO(os.fstat(0).st_mode); sys.stdout.write(sys.stdin.read())"
+        for fed in (data, data.encode()):
+            done = self.gate.run_fed([sys.executable, "-c", script], fed, capture_output=True, timeout=60)
+            self.assertEqual((done.returncode, len(done.stdout)), (0, len(data)), done.stderr)
+
+    def test_the_gate_feeds_no_child_through_a_pipe_it_also_reads(self):
+        import ast
+        tree = ast.parse((SOURCE / GATE).read_text(encoding="utf-8"))
+        fed = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("run", "Popen"):
+                names = {k.arg for k in node.keywords}
+                if "input" in names and names & {"capture_output", "stdout"}:
+                    fed.append(node.lineno)
+        self.assertEqual(fed, [], f"{GATE} lines {fed}: feed the child through run_fed, never input= with a read pipe")
+
 if __name__ == "__main__":
     # `--shard I/N`: the checks job runs this file as four pool commands (tests/unittest_shard.py).
     _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")

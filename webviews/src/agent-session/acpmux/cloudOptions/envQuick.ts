@@ -338,18 +338,32 @@ export function buildQuickDraftPatch(
     .map((secret) => secret.name);
 
   const patch: EnvironmentPatch = {};
-  const storedVars = environment.env_vars.map(({ name, value }) => ({ name, value }));
-  if (JSON.stringify(nextEnvVars) !== JSON.stringify(storedVars)) patch.env_vars = nextEnvVars;
+  if (!sameEnvVars(nextEnvVars, environment.env_vars)) patch.env_vars = nextEnvVars;
   if (setSecrets.length > 0) patch.set_secrets = setSecrets;
   if (removeSecrets.length > 0) patch.remove_secrets = removeSecrets;
 
   return { patch, hasChanges: Object.keys(patch).length > 0, invalid, heldSecrets };
 }
 
+function sameEnvVars(a: readonly EnvironmentVariable[], b: readonly EnvironmentVariable[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.name !== b[i]!.name || a[i]!.value !== b[i]!.value) return false;
+  }
+  return true;
+}
+
+function sameEnvFiles(a: readonly EnvironmentFile[], b: readonly EnvironmentFile[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.path !== b[i]!.path || a[i]!.content !== b[i]!.content) return false;
+  }
+  return true;
+}
+
 /// Whether the draft differs from what the environment has: Save is offered only then.
 export function quickChanged(environment: CloudEnvironment, draft: readonly EnvironmentVariable[]): boolean {
-  const stored = environment.env_vars.map(({ name, value }) => ({ name, value }));
-  return JSON.stringify(stored) !== JSON.stringify(draft.map(({ name, value }) => ({ name, value })));
+  return !sameEnvVars(environment.env_vars, draft);
 }
 
 /// Masks a value for placeholders: fixed-length dots so length reveals nothing.
@@ -466,7 +480,7 @@ export function buildQuickDirectoryPatch(
   );
   const content = formatDotenv([...ordered.values()]);
   const nextFiles = content ? [...otherFiles, { path: target, content }] : otherFiles;
-  const changed = JSON.stringify(nextFiles) !== JSON.stringify(existingFiles);
+  const changed = !sameEnvFiles(nextFiles, existingFiles);
   const patch: EnvironmentPatch = changed ? { files: nextFiles } : {};
   return { patch, hasChanges: changed, invalid, heldSecrets: [] };
 }
@@ -524,6 +538,6 @@ export function buildQuickDirectoryRenamePatch(
   });
   const content = formatDotenv([...merged].map(([name, value]) => ({ name, value })));
   const nextFiles = content ? [...otherFiles, { path: newPath, content }] : otherFiles;
-  const changed = JSON.stringify(nextFiles) !== JSON.stringify(existingFiles);
+  const changed = !sameEnvFiles(nextFiles, existingFiles);
   return { patch: changed ? { files: nextFiles } : {}, hasChanges: changed, invalid, heldSecrets: [] };
 }

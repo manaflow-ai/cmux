@@ -345,6 +345,38 @@ fn connect(acpmux: &Arc<Acpmux>) {
     }
 }
 
+#[test]
+fn retiring_an_unverified_session_keeps_the_journal_until_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let acpmux = Acpmux::new(socket, None, Vec::new());
+    connect(&acpmux);
+    acpmux.stop_preserving_history("s-1").unwrap();
+    acpmux.events("s-1", 0).unwrap();
+    acpmux.end_session("s-1").unwrap();
+    let relevant: Vec<_> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r["params"]["sessionId"] == "s-1")
+        .map(|r| (r["method"].clone(), r["params"]["purge"].clone()))
+        .collect();
+    assert_eq!(
+        relevant,
+        vec![
+            (json!("_acpmux/kill"), json!(false)),
+            (json!("_acpmux/events"), Value::Null),
+            (json!("_acpmux/kill"), json!(true)),
+        ]
+    );
+}
+
 fn compactor_preset() -> Preset {
     Preset {
         name: "optchat-compact-1a2b3c4d".into(),

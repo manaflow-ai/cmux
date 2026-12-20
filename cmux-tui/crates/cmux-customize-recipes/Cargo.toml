@@ -11,7 +11,8 @@ description = "Ready-made customizations for cmux (a compact sidebar, a font, a 
 workspace = true
 
 [dependencies]
-cmux-config.workspace = true
+# Embedded schema, keybindings parser, and fsio without `notify`, `chrono-tz`, `plist`, or `url`.
+cmux-config = { path = "../cmux-config", default-features = false, features = ["schema", "keybindings"] }
 cmux-customize.workspace = true
 serde.workspace = true
 serde_json.workspace = true

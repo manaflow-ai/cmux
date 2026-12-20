@@ -58,6 +58,10 @@ export type InlineOptions = {
    *  is rarely this repository's pull request (Leo 2026-10-29: "these auto render to the pr
    *  instead of just #1 #2..."). `owner/repo#N` and addresses still link there. */
   linkBareReferences?: boolean;
+  /** Whether a bare `#N` rendered outside a transcript (`ReferenceScopeContext === null`) may fall
+   *  back to `githubRepository` (default true). Off when `githubRepository` was guessed from prose
+   *  (`mentionedRepository`) rather than a real folder remote. */
+  allowBareFallback?: boolean;
   /** The chats the open chat started, whose names draw as chips (started/startedSessions.ts). */
   started?: StartedMentions;
   /** Child helpers/subagents of this chat, matched ahead of bare GitHub commit SHAs and via `conversation://`. */
