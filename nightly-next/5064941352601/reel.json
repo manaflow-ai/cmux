@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "build": "5064941352601",
+  "notes": "notes/5064941352601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87351,
+      "title": "perf(tests): speed up 7 slow repo-owned CI test suites (Wave 34)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87353,
+      "title": "perf(webviews): speed up markdown sourceMap, stash, artifacts, harnessIcons, quickActions, and appearanceHistory (Wave #44)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87350,
+      "title": "perf(webviews): speed up apps/chief-views models, forkTail, cloudChatRecovery, and extensionCommands (Wave #43)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87350/hv-9acfaa6419fc-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87190,
+      "title": "fix(tabs): keep + stationary when hover reveals ⌄ on crowded inner panes",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87190/pr-87190-tab-plus-no-shift.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87339,
+      "title": "Chief: discard incompatible turn options on a harness switch",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87345,
+      "title": "perf(webviews): speed up intl cache, OrderedRows, cloudV2Inference, chatLayout, and settings optimistic writes (Wave #42)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87345/hv-24e94eb08c33-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
