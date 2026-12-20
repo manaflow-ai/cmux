@@ -205,7 +205,7 @@ fn run_pool(tail: &[String], output: OutputMode, _env: &dyn Fn(&str) -> Option<S
     if output == OutputMode::Json {
         words.push("--json".to_owned());
     }
-    match std::process::Command::new("cmux-vm-pool").args(&words).status() {
+    match cmux_process::Command::new("cmux-vm-pool").args(&words).status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             eprintln!(
