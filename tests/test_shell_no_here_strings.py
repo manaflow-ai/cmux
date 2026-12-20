@@ -84,7 +84,7 @@ def _cached_shell_files() -> tuple[Path, ...]:
     listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "scripts"], capture_output=True,
                             check=True, timeout=60).stdout
     paths = [ROOT / p.decode() for p in listed.split(b"\0") if p]
-    return tuple(p for p in paths if p.is_file() and is_shell(p))
+    return tuple(p for p in paths if not p.is_symlink() and p.is_file() and is_shell(p))
 
 
 def shell_files() -> list[Path]:
@@ -188,7 +188,11 @@ class NoHereStrings(unittest.TestCase):
         prev_files = _HERE_STRING_FILES
         _HERE_STRING_FILES = files
         try:
-            workers = min(os.cpu_count() or 1, 8)
+            try:
+                cpus = len(os.sched_getaffinity(0))
+            except (AttributeError, OSError):
+                cpus = os.cpu_count() or 1
+            workers = min(cpus, 8)
             if (
                 len(files) >= 64
                 and workers >= 2

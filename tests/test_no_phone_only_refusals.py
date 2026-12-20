@@ -25,9 +25,9 @@ from __future__ import annotations
 
 import fnmatch
 import functools
+import json
 import multiprocessing
 import os
-import json
 import re
 import subprocess
 import sys
@@ -554,7 +554,11 @@ def scan_tree() -> list[Hit]:
     prev_paths = _SCAN_TREE_PATHS
     _SCAN_TREE_PATHS = paths
     try:
-        workers = min(os.cpu_count() or 1, 8)
+        try:
+            cpus = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            cpus = os.cpu_count() or 1
+        workers = min(cpus, 8)
         if (
             len(paths) >= 64
             and workers >= 2

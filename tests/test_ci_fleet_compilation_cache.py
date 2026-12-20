@@ -62,8 +62,8 @@ class FleetCacheTests(unittest.TestCase):
         stub_xcode.write_text(
             "#!/bin/bash\n"
             "count=0; [[ -f \"$STUB_COUNT\" ]] && count=$(cat \"$STUB_COUNT\"); count=$((count + 1)); echo $count > \"$STUB_COUNT\"\n"
-            "printf '%s\n' --- >> \"$STUB_ARGS_LOG\"; printf '%s\n' \"$@\" >> \"$STUB_ARGS_LOG\"\n"
-            "if [[ $count -eq 1 || -n \"${STUB_FAIL_EVERY_BUILD:-}\" ]]; then printf '%s\n' \"$STUB_DIAGNOSTIC\"; exit ${STUB_BUILD_STATUS:-65}; fi\n"
+            "printf '%s\\n' --- >> \"$STUB_ARGS_LOG\"; printf '%s\\n' \"$@\" >> \"$STUB_ARGS_LOG\"\n"
+            "if [[ $count -eq 1 || -n \"${STUB_FAIL_EVERY_BUILD:-}\" ]]; then printf '%s\\n' \"$STUB_DIAGNOSTIC\"; exit ${STUB_BUILD_STATUS:-65}; fi\n"
         )
         stub_xcode.chmod(0o755)
 
