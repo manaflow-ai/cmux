@@ -85,6 +85,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+(dom.window as unknown as Record<string, unknown>).ResizeObserver = TestResizeObserver;
 
 const spacer = () => dom.window.document.querySelector<HTMLElement>(".acpmux-spacer");
 const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
