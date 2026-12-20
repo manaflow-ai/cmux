@@ -29,25 +29,33 @@ public struct CaptureToChat: Sendable {
     /// The app the picture comes from: cmux took it, so its chip wears cmux's icon, as + > Attach
     /// Screenshot…'s does.
     let source: String?
+    /// Presents the actionable Screen Recording permission notice when Screen Recording is off;
+    /// returns true when it was shown in a window so `ActionRegistry` does not stack a second toast.
+    let onPermissionDenied: @MainActor @Sendable () -> Bool
 
     init(take: @escaping @MainActor @Sendable (ScreenshotToChat.Pick) async -> ScreenshotToChat.Outcome,
          attach: @escaping @MainActor @Sendable ([URL], String?) -> Void,
-         session: @escaping @MainActor @Sendable (URL) -> String?, source: String?) {
+         session: @escaping @MainActor @Sendable (URL) -> String?, source: String?,
+         onPermissionDenied: @escaping @MainActor @Sendable () -> Bool = { false }) {
         self.take = take
         self.attach = attach
         self.session = session
         self.source = source
+        self.onPermissionDenied = onPermissionDenied
     }
 
     /// The app's: the picture kept under Chat Uploads, handed to `attach` (the App's route into a
     /// chat) as cmux's own. The answer identifies the chat that received that file, when known.
-    public init(route: AgentPaneExternalAttach, attach: @escaping @MainActor @Sendable ([URL], String?) -> Void) {
+    public init(route: AgentPaneExternalAttach,
+                access: ScreenCaptureAccess = .system,
+                onPermissionDenied: @escaping @MainActor @Sendable () -> Bool = { false },
+                attach: @escaping @MainActor @Sendable ([URL], String?) -> Void) {
         self.init(take: { pick in
             guard let folders = ChatUploadFolders.standard else { return .failed("no Application Support folder") }
-            return await ScreenshotToChat(folders: folders).take(pick)
+            return await ScreenshotToChat(folders: folders, access: access).take(pick)
         }, attach: attach, session: { [weak route] file in
             route?.session(for: file)
-        }, source: Bundle.main.bundleIdentifier)
+        }, source: Bundle.main.bundleIdentifier, onPermissionDenied: onPermissionDenied)
     }
 
     /// Takes `pick` and, when a picture was taken, hands it to the route.
@@ -65,22 +73,33 @@ public struct CaptureToChat: Sendable {
         return (outcome, session(file))
     }
 
-    /// The action: the pick shows at once (macOS's own), and the attach follows it. A pick that could
-    /// not start (no Screen Recording grant) says so; Esc says nothing.
+    /// The action: the pick shows at once (macOS's own), and the attach follows it. Missing Screen
+    /// Recording permission surfaces an actionable System Settings notice; other failures show the
+    /// capture failure notice; Esc says nothing.
     @MainActor public func bind(into registry: ActionRegistry) {
         let capture = self
         registry.bindEffect(Self.action, effect: { _ in
             .applied(ActionConfirmation(send: {
-                if case .failed = await capture.run(.picker) { return ActionWorkFailure(ScreenshotToChat.failedMessage) }
-                return nil
+                switch await capture.run(.picker) {
+                case .taken, .cancelled:
+                    return nil
+                case .permissionDenied:
+                    let shown = capture.onPermissionDenied()
+                    return ActionWorkFailure(log: ScreenshotToChat.permissionDeniedMessage,
+                                             reason: ScreenshotToChat.permissionDeniedMessage,
+                                             shown: shown)
+                case .failed:
+                    return ActionWorkFailure(ScreenshotToChat.failedMessage)
+                }
             }))
         })
     }
 
     /// `chat.capture.toChat`: runs the system's pick, where the person chooses what to take. Answers
-    /// `{session, path, bytes}`, or `{cancelled: true}` for an Esc; a capture that fails is the
-    /// `capture_failed` error. A `region` is refused as person-only: a picture with no pick would hand
-    /// the caller whatever is on screen, past the person and past the browser's capture mask.
+    /// `{session, path, bytes}`, or `{cancelled: true}` for an Esc; missing Screen Recording permission
+    /// is `permission_denied`, and any other capture failure is `capture_failed`. A `region` is refused
+    /// as person-only: a picture with no pick would hand the caller whatever is on screen, past the
+    /// person and past the browser's capture mask.
     public func controlMethod() -> ControlMethod {
         let capture = self
         return ControlMethod.async(Self.method) { call in
@@ -97,6 +116,8 @@ public struct CaptureToChat: Sendable {
             return ScreenshotToChat.answer(session: destination, file: file, bytes: bytes)
         case .cancelled:
             return ScreenshotToChat.cancelledAnswer
+        case .permissionDenied:
+            throw ControlError(code: "permission_denied", message: ScreenshotToChat.permissionDeniedMessage)
         case .failed(let reason):
             throw ControlError(code: "capture_failed", message: reason)
         }

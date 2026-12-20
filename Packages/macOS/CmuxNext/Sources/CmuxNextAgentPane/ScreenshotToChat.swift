@@ -1,4 +1,5 @@
 import CmuxNextCompat
+public import CmuxNextDesign
 public import CmuxNextSettings
 public import Foundation
 import os
@@ -7,8 +8,10 @@ import os
 /// screenshots that could not reach a chat from another app): the system's region pick
 /// (`screencapture -i`, as + > Attach Screenshot… runs it), written as a PNG into a fresh folder under
 /// Chat Uploads (``ChatUploadFolders``, whose expiry covers it). The App then hands the file to its one
-/// route into a chat's composer (`ExternalOpenController.attachToChat`). The pick's UI and the Screen
-/// Recording permission are macOS's; Esc takes nothing and leaves no file.
+/// route into a chat's composer (`ExternalOpenController.attachToChat`). Checks macOS Screen Recording
+/// permission first (``ScreenCaptureAccess``) so a missing grant triggers macOS's TCC prompt and surfaces
+/// an actionable notice instead of failing after the drag with a generic error; Esc takes nothing and
+/// leaves no file.
 public nonisolated struct ScreenshotToChat: Sendable {
     /// The user-facing system region pick.
     public enum Pick: Equatable, Sendable {
@@ -21,26 +24,39 @@ public nonisolated struct ScreenshotToChat: Sendable {
         case taken(URL, bytes: Int)
         /// The person pressed Esc in the pick: nothing to attach.
         case cancelled
+        /// Screen Recording permission is off for this app in macOS System Settings.
+        case permissionDenied
         /// `screencapture` could not start or ended with an error, in the system's words.
         case failed(String)
     }
 
+    /// Toast id for the actionable Screen Recording permission notice.
+    public static let permissionToastID = "capture.screenRecordingPermission"
+
     public let folders: ChatUploadFolders
     let executable: String
+    let access: ScreenCaptureAccess
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.capture-to-chat")
 
-    public init(folders: ChatUploadFolders) {
-        self.init(folders: folders, executable: AgentPaneCapture.tool)
+    public init(folders: ChatUploadFolders, access: ScreenCaptureAccess = .system) {
+        self.init(folders: folders, executable: AgentPaneCapture.tool, access: access)
     }
 
-    init(folders: ChatUploadFolders, executable: String) {
+    init(folders: ChatUploadFolders, executable: String, access: ScreenCaptureAccess = .system) {
         self.folders = folders
         self.executable = executable
+        self.access = access
     }
 
-    /// Takes `pick` into `Screenshot <when>.png` in a fresh upload folder, off the main actor. An Esc
-    /// (no file, or an empty one) or a failure leaves no folder behind.
+    /// Takes `pick` into `Screenshot <when>.png` in a fresh upload folder, off the main actor. Checks
+    /// macOS Screen Recording permission first so a missing grant asks macOS and returns
+    /// ``Outcome/permissionDenied`` without leaving a folder behind. An Esc (no file, or an empty one)
+    /// or a failure also leaves no folder behind.
     @concurrent public func take(_ pick: Pick, taken: Date = Date()) async -> Outcome {
+        guard access.ensureGranted() else {
+            Self.logger.notice("capture to chat: Screen Recording permission is off")
+            return .permissionDenied
+        }
         let folder = folders.freshUpload(session: nil)
         let file = folder.appending(path: "Screenshot \(Self.stamp(taken)).png")
         do {
@@ -57,14 +73,37 @@ public nonisolated struct ScreenshotToChat: Sendable {
             try? FileManager.checked.removeItem(at: folder)
             return .cancelled
         case .failed(let reason):
-            Self.logger.error("capture to chat: screencapture failed: \(reason, privacy: .public)")
             try? FileManager.checked.removeItem(at: folder)
+            if access.indicatesPermissionDenied(stderr: reason) {
+                Self.logger.notice("capture to chat: screencapture failed due to Screen Recording permission: \(reason, privacy: .public)")
+                return .permissionDenied
+            }
+            Self.logger.error("capture to chat: screencapture failed: \(reason, privacy: .public)")
             return .failed(reason)
         }
     }
 
-    /// What the person sees when the capture could not start or failed (no Screen Recording grant).
+    /// What the person sees when the capture could not start or failed for a non-permission error.
     @MainActor public static var failedMessage: String { AgentPaneModel.captureFailedMessage }
+
+    /// What the person sees when Screen Recording permission is off for cmux.
+    @MainActor public static var permissionDeniedMessage: String { AgentPaneModel.capturePermissionDeniedMessage() }
+
+    /// The action button on the Screen Recording permission toast.
+    @MainActor public static var openSettingsTitle: String { AgentPaneModel.captureOpenSettingsTitle }
+
+    /// The actionable toast shown when Screen Recording is off for this app.
+    @MainActor public static func permissionDeniedToast() -> CmuxToast {
+        CmuxToast(
+            id: permissionToastID,
+            message: permissionDeniedMessage,
+            action: CmuxToast.Action(title: openSettingsTitle),
+            duration: .seconds(12),
+            tone: .error,
+            oneWindow: true,
+            cause: .person
+        )
+    }
 
     /// `chat.capture.toChat`'s answer for an Esc in the pick.
     public static let cancelledAnswer: JSONValue = .object(["cancelled": .bool(true)])
