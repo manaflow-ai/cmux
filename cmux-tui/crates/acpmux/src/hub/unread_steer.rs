@@ -282,8 +282,8 @@ impl Hub {
                 // The log deliberately omits some content. Never execute
                 // a partial correction or block unrelated later ones.
                 let failure = json!({
-                    "promptId":prompt_id, "turnId":steer.msg.get("turnId"),
-                    "rerunOnResend":true, "status":"failed",
+                    "promptId":prompt_id, "steerTurnId":steer.msg.get("turnId"), "steerSeq":steer.seq,
+                    "rerunOnResend":true, "status":"failed", "errorCode":"correction_incomplete",
                     "error":"The correction could not be restored in full. Please resend it."
                 });
                 return self

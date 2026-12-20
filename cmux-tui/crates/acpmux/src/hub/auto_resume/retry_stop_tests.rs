@@ -46,3 +46,32 @@ fn a_returned_or_withdrawn_steer_is_not_quoted_on_exit() {
     hub.append(&session, "mux", "agent_exited", json!({"turnId":"cut"}));
     assert_eq!(hub.unread_steers(&session.id, "cut"), ["kept"]);
 }
+
+#[test]
+fn a_refused_private_steer_is_not_quoted_on_exit() {
+    let (hub, session) = retry_chat();
+    hub.append(&session, "mux", "turn_started", json!({"turnId":"cut","promptId":"parent"}));
+    for id in ["private", "kept"] {
+        hub.append(
+            &session,
+            "mux",
+            "user_message",
+            json!({"steer":true,"turnId":"cut","promptId":id,"text":id}),
+        );
+    }
+    hub.append(
+        &session,
+        "mux",
+        "prompt_refused",
+        json!({"promptId":"private","steerTurnId":"cut","rerunOnResend":true}),
+    );
+    hub.append(&session, "mux", "agent_exited", json!({"turnId":"cut"}));
+    assert_eq!(hub.unread_steers(&session.id, "cut"), ["kept"]);
+    hub.append(
+        &session,
+        "mux",
+        "user_message",
+        json!({"steer":true,"turnId":"cut","promptId":"private","text":"complete"}),
+    );
+    assert_eq!(hub.unread_steers(&session.id, "cut"), ["kept", "complete"]);
+}

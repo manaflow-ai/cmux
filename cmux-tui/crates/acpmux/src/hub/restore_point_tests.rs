@@ -713,47 +713,7 @@ fn a_confirmed_yield_remains_cancelled_on_resend_after_restart() {
 
 #[test]
 fn a_refused_private_steer_does_not_strand_next_input_or_the_yielded_parent() {
-    let store = PointStore::new(true);
-    let (hub, s) = store.start();
-    hub.load_session_log(&s);
-    hub.append(
-        &s,
-        "mux",
-        "user_message",
-        json!({"turnId":"t1","promptId":"p1","client":"acpmux","text":"old"}),
-    );
-    hub.append(&s, "mux", "turn_started", json!({"turnId":"t1","promptId":"p1"}));
-    for (request, prompt) in [(17, "private"), (18, "public")] {
-        let mut msg = json!({"turnId":"t1","promptId":prompt,"steer":true,"client":"acpmux","control":"local","text":prompt});
-        if request == 17 {
-            msg["hiddenContext"] = json!(true);
-        }
-        hub.append(&s, "mux", "user_message", msg);
-        hub.append_logged(
-            &s,
-            "out",
-            crate::protocol::SESSION_STEERING,
-            json!({"id":request,"params":{"_meta":{"steer":true,"promptId":prompt}}}),
-            Some(request),
-        );
-    }
-    hub.append_logged(
-        &s,
-        "out",
-        "session/cancel",
-        json!({"params":{"_meta":{"acpmux":{"yieldedTurn":"t1"}}}}),
-        Some(19),
-    );
-    for request in [17, 18] {
-        hub.append_logged(
-            &s,
-            "in",
-            "response",
-            json!({"id":request,"result":{"outcome":"promptRequired"}}),
-            Some(request + 3),
-        );
-    }
-    hub.save_meta(&s);
+    let store = mixed_refusals(true);
     for _ in 0..2 {
         let (reopened, chat) = store.start();
         reopened.load_session_log(&chat);
@@ -786,4 +746,89 @@ fn a_refused_private_steer_does_not_strand_next_input_or_the_yielded_parent() {
     let result = again.logged_prompt(&chat, "private").unwrap().unwrap();
     assert_eq!(result["stopReason"], "end_turn", "{result}");
     assert_eq!(result["_meta"]["acpmux"]["turnId"], "t2");
+}
+
+fn mixed_refusals(yielded: bool) -> PointStore {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    hub.append(
+        &s,
+        "mux",
+        "user_message",
+        json!({"turnId":"t1","promptId":"p1","client":"acpmux","text":"old"}),
+    );
+    hub.append(&s, "mux", "turn_started", json!({"turnId":"t1","promptId":"p1"}));
+    for (request, prompt) in [(17, "private"), (18, "public")] {
+        let mut msg = json!({"turnId":"t1","promptId":prompt,"steer":true,"client":"acpmux","control":"local","text":prompt});
+        if request == 17 {
+            msg["hiddenContext"] = json!(true);
+        }
+        hub.append(&s, "mux", "user_message", msg);
+        hub.append_logged(
+            &s,
+            "out",
+            crate::protocol::SESSION_STEERING,
+            json!({"id":request,"params":{"_meta":{"steer":true,"promptId":prompt}}}),
+            Some(request),
+        );
+    }
+    if yielded {
+        hub.append_logged(
+            &s,
+            "out",
+            "session/cancel",
+            json!({"params":{"_meta":{"acpmux":{"yieldedTurn":"t1"}}}}),
+            Some(19),
+        );
+    }
+    for request in [17, 18] {
+        hub.append_logged(
+            &s,
+            "in",
+            "response",
+            json!({"id":request,"result":{"outcome":"promptRequired"}}),
+            Some(request + 3),
+        );
+    }
+    hub.save_meta(&s);
+    store
+}
+
+#[test]
+fn a_refused_private_steer_is_absent_from_a_restart_continuation() {
+    continued_after_refusal(false);
+}
+
+#[test]
+fn a_refused_private_steer_cannot_authorize_rerunning_a_restored_parent() {
+    continued_after_refusal(true);
+}
+
+fn continued_after_refusal(restored: bool) {
+    let store = mixed_refusals(false);
+    let (hub, chat) = store.start();
+    if restored {
+        chat.recovery_pending.store(true, Ordering::SeqCst);
+        assert!(hub.recover_pending(&chat, Some(&Default::default())));
+    } else {
+        hub.load_session_log(&chat);
+    }
+    let mut queued = Vec::new();
+    store
+        .inner
+        .scan_kinds_after(&chat.id, 0, &["queued"], &mut |e| {
+            queued.push(e.msg);
+            true
+        })
+        .unwrap();
+    assert_eq!(queued.len(), 2, "{queued:?}");
+    let direct = queued.iter().filter(|q| q["promptId"] == "public").count();
+    assert_eq!(direct, 1, "{queued:?}");
+    let continuation = queued.iter().find(|q| q["promptId"] != "public").unwrap();
+    let text = continuation["text"].as_str().unwrap();
+    assert!(text.contains("old"), "{text}");
+    assert!(!text.contains("private") && !text.contains("public"), "{text}");
+    assert!(hub.logged_prompt(&chat, "private").is_none());
+    assert!(hub.logged_prompt(&chat, "p1").is_some());
 }

@@ -6,6 +6,30 @@ use super::*;
 use std::collections::HashMap;
 
 impl Hub {
+    /// On restore only a hidden input that reached this turn makes the
+    /// whole turn eligible for a complete resend. A refused correction
+    /// owns its own retry. Its receipt may have just been written.
+    pub(in crate::hub) fn kept_hidden_input(
+        &self,
+        session: &Arc<Session>,
+        start: u64,
+        mut hidden: Vec<u64>,
+    ) -> Option<bool> {
+        if hidden.iter().any(|seq| *seq <= start) {
+            return Some(true);
+        }
+        self.scan_for_rebuild_after(session, start, &["prompt_refused"], &mut |event| {
+            if event.dir == "mux"
+                && let Some(seq) = event.msg.get("steerSeq").and_then(Value::as_u64)
+            {
+                hidden.retain(|id| *id != seq);
+            }
+            !hidden.is_empty()
+        })
+        .ok()?;
+        Some(!hidden.is_empty())
+    }
+
     /// Run before constructing the continuation, so a queued correction
     /// cannot also be quoted by the recovered turn. The existing queue
     /// replay handles the new record, including across a second restart.

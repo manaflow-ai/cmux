@@ -87,6 +87,8 @@ type Variant = {
   /// acpmux holds the steer until its turn shows (`queued.steerOnStart`, hub/turns.rs
   /// `steer_on_start`), then lets it go (`dequeued`) and steers it in.
   startSteer?: boolean;
+  refuseCorrection?: boolean;
+  refuseAfterEcho?: boolean;
 };
 
 async function drive(v: Variant) {
@@ -181,6 +183,20 @@ async function drive(v: Variant) {
   if (v.startSteer) {
     const client_ = "cmux-react-agent-pane#01a1ce";
     mux("queued", { text: STEER, promptId: "s1", client: client_, turnId: "t1", steerOnStart: true, position: 1 });
+    if (v.refuseCorrection) {
+      mux("prompt_refused", {
+        promptId: "s1",
+        steerTurnId: "t1",
+        errorCode: "correction_incomplete",
+        error: "daemon diagnostic",
+      });
+      try {
+        await settle(() => rows.some((row) => row.delivery?.state === "failed"));
+        return { rows, drawn: turnView(rows, new Set(), { agentFamily: "claude" }), live: live!.rows, watch };
+      } finally {
+        client.close?.();
+      }
+    }
     mux("dequeued", { promptId: "s1", turnId: "t1" });
   }
   if (v.queued) mux("queued", { text: STEER, promptId: "s1", client: "cmux-react-agent-pane#01a1ce" });
@@ -206,6 +222,21 @@ async function drive(v: Variant) {
   };
   if (!v.endBeforeEcho && !v.noEcho) echo();
   if (v.answer === "afterEcho") answerRpc();
+  if (v.refuseAfterEcho) {
+    mux("prompt_refused", {
+      promptId: "s1",
+      steerTurnId: "t1",
+      errorCode: "correction_incomplete",
+      error: "daemon diagnostic",
+    });
+    say("Resumed original task.", "resumed");
+    try {
+      await settle(() => has("Resumed original task."));
+      return { rows, drawn: turnView(rows, new Set(), { agentFamily: "claude" }), live: live!.rows, watch };
+    } finally {
+      client.close?.();
+    }
+  }
   if (v.rebuildMidTurn === "afterEcho") rebuild();
   if (v.readFirst) mux("steer_read", { promptId: "s1", turnId: "t1" });
   call("c2", "glaeda-gh status");
@@ -276,6 +307,23 @@ for (const answer of ["beforeEcho", "afterEcho", "afterRead", "afterEnd", "never
     expect(watch.queued).toBe(false);
     expect(watch.bubbleLeft).toBe(false);
   });
+
+test("an incomplete correction leaves one failed bubble with resend advice in its sending pane", async () => {
+  const { translate } = await import("./i18n");
+  const { rows } = await drive({ answer: "never", startSteer: true, refuseCorrection: true });
+  const corrections = rows.filter((row) => row.kind === "user" && row.text === STEER);
+  expect(corrections).toHaveLength(1);
+  const message = translate("queue.correctionIncomplete");
+  expect(corrections[0]?.delivery?.error).toBe(message);
+  expect(rows.some((row) => row.kind === "notice" && row.text === message)).toBe(false);
+});
+
+test("a correction refused after its echo still tells its sender to resend", async () => {
+  const { translate } = await import("./i18n");
+  const { rows } = await drive({ answer: "afterEcho", steered: true, refuseAfterEcho: true });
+  const advice = translate("queue.correctionIncomplete");
+  expect(rows.filter((row) => row.kind === "notice" && row.text === advice)).toHaveLength(1);
+});
 
 for (const [name, variant] of Object.entries(variants))
   test(`a steer sent live into a notice-started turn draws above its answer: ${name}`, async () => {

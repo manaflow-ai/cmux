@@ -602,7 +602,8 @@ impl Hub {
                 // not clear its parent or any other steer on that turn.
                 ("prompt_refused", Some(id))
                     if field("promptId") == Some(prompt_id)
-                        && field("turnId") == Some(id.as_str())
+                        && field("steerTurnId").or_else(|| field("turnId"))
+                            == Some(id.as_str())
                         && rec.msg.get(super::open_delivery::RERUN_ON_RESEND)
                             == Some(&Value::Bool(true)) =>
                 {

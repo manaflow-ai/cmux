@@ -761,11 +761,11 @@ impl Hub {
         let mut open: Option<(u64, Value, Value, bool)> = None;
         // The turns (by id) a `user_message` with a hidden context went into: the prompt that
         // started one is logged before its `turn_started`, a steer after it.
-        let mut hidden_turns: std::collections::HashSet<String> = Default::default();
+        let mut hidden_turns = std::collections::HashMap::<String, Vec<u64>>::new();
         let mut cancelled = false;
         let mut yielded = false;
         let kinds =
-            ["turn_started", "turn_result", "user_message", crate::rpc::method::SESSION_CANCEL];
+            ["turn_started", "turn_result", "user_message", super::stop_cause::CANCEL_RECEIPT];
         self.store
             .scan_kinds_after(&session.id, after, &kinds, &mut |e: EventRecord| {
                 if self.shutting_down() {
@@ -790,19 +790,14 @@ impl Hub {
                         ))
                     }
                     "turn_result" => open = None,
-                    crate::rpc::method::SESSION_CANCEL
-                        if e.dir == "out" && e.host_seq.is_some() =>
-                    {
-                        let target = e
-                            .msg
-                            .pointer("/params/_meta/acpmux/yieldedTurn")
-                            .and_then(Value::as_str);
+                    super::stop_cause::CANCEL_RECEIPT => {
+                        let target = super::stop_cause::yielded_turn(&e);
                         yielded |=
                             target.is_some() && target == open.as_ref().and_then(|o| o.1.as_str());
                     }
                     "user_message" if e.msg.get("hiddenContext").is_some() => {
                         if let Some(turn) = e.msg.get("turnId").and_then(Value::as_str) {
-                            hidden_turns.insert(turn.to_owned());
+                            hidden_turns.entry(turn.to_owned()).or_default().push(e.seq);
                         }
                     }
                     _ => {}
@@ -823,10 +818,12 @@ impl Hub {
             // that still needs its own place in the queue.
             return None;
         }
-        Some(open.map(|(seq, turn_id, prompt_id, trigger)| {
-            let hidden = turn_id.as_str().is_some_and(|t| hidden_turns.contains(t));
-            OpenTurn { seq, turn_id, prompt_id, trigger, hidden, yielded }
-        }))
+        let Some((seq, turn_id, prompt_id, trigger)) = open else { return Some(None) };
+        let hidden = match turn_id.as_str().and_then(|t| hidden_turns.remove(t)) {
+            Some(ids) => self.kept_hidden_input(session, seq, ids)?,
+            None => false,
+        };
+        Some(Some(OpenTurn { seq, turn_id, prompt_id, trigger, hidden, yielded }))
     }
 
     /// Ends `open`, the turn a restart cut off: `turn_result failed outcome_unknown`, and its

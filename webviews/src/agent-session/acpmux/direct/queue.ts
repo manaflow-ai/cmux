@@ -1,3 +1,4 @@
+import { translate } from "../i18n";
 import type { SubagentRetryNotice } from "../subagents/retryState";
 import { queuedAuthor, type Participant } from "../multiplayer/participants";
 import type {
@@ -25,6 +26,14 @@ import { incomingPrompt, type IncomingContext, type IncomingMessage } from "../c
 import type { InboxNotice } from "../conversation/inboxNotice";
 import { withoutRelayEnvelope, withoutRelayLabel, withoutRelayLabelOfMessage } from "../conversation/relayEnvelope";
 import { bareSender, provenanceAuthenticated } from "../conversation/senderIdentity";
+
+/// A refused correction after a restart can be missing context. Its daemon
+/// diagnostic is for logs. Give the same resend advice on both delivery paths.
+export function refusalMessage(msg: { errorCode?: unknown; error?: unknown }, queued: boolean): string {
+  if (msg.errorCode === "correction_incomplete") return translate("queue.correctionIncomplete");
+  const reason = typeof msg.error === "string" && msg.error ? msg.error : translate("transport.refused");
+  return queued ? translate("queue.promptRefused", { reason }) : reason;
+}
 
 /// A queue row's entry. acpmux's ask to resume a failed subagent (`retry`) comes from its `queued`
 /// record (`subagentRetryNotice`) or a listing (`listedRetry`); every rebuild of the entry passes it on.

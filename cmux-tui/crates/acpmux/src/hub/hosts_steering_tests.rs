@@ -392,3 +392,44 @@ async fn adopt_handoffs_preserves_steer_prompt_ids_and_skips_logged_tap_entries(
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn adoption_does_not_apply_a_refusal_to_a_later_same_id_steer() {
+    let mut log = hosted_log_of(0, 0);
+    for id in [78, 79] {
+        log.push("mux", "user_message", json!({"promptId":"replace","steer":true}), false);
+        log.push(
+            "out",
+            "_session/steering",
+            json!({"jsonrpc":"2.0","id":id,"method":"_session/steering",
+            "params":{"sessionId":"own","_meta":{"steer":true,"promptId":"replace"}}}),
+            true,
+        );
+        if id == 78 {
+            log.push(
+                "in",
+                "response",
+                json!({"jsonrpc":"2.0","id":78,"result":{"outcome":"promptRequired"}}),
+                true,
+            );
+            log.push(
+                "mux",
+                "prompt_refused",
+                json!({"promptId":"replace","rerunOnResend":true}),
+                false,
+            );
+        }
+    }
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let work = hub.open_work(&session, "inc");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+    // hosted_log_of starts with request 77. Preserve all handoff slots.
+    assert_eq!(
+        work.steers.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
+        [json!(77), json!(78), json!(79)]
+    );
+    assert_eq!(work.steer_prompts.get("79").map(String::as_str), Some("replace"));
+    assert!(!work.steer_prompts.contains_key("78"));
+}

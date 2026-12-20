@@ -489,7 +489,7 @@ impl Hub {
         // Who sent a Local turn: the phone served as the app it or a steer into it names
         // (`phone_sender.rs`), else the Mac app, as an adopted turn is; and when that was logged.
         let (mut phone, mut phone_at) = (Value::Null, 0);
-        let mut pending_input = Vec::new();
+        let mut pending_input: Vec<(Option<String>, Option<String>, Vec<Value>)> = Vec::new();
         let mut retracted = std::collections::HashSet::new();
         let mut returned = std::collections::HashSet::new();
         let mut prompts: Vec<String> = Vec::new();
@@ -538,7 +538,8 @@ impl Hub {
                     | "steer_withdrawn"
                     | "steer_returned"
                     | "auto_resume_scheduled"
-            ) || (started && matches!(kind, "queued" | "queue_removed"))
+            ) || (started
+                && matches!(kind, "queued" | "queue_removed" | "prompt_refused"))
                 || (head.dir == "out" && crate::hub::stop_cause::is_session_cancel(kind));
             if !needs_record {
                 return true;
@@ -595,21 +596,24 @@ impl Hub {
                 }
                 // A correction that went back into the queue must not
                 // also run in the continuation, even if removed later.
-                "queued" | "queue_removed" | "steer_returned" if started && e.dir == "mux" => {
-                    returned.extend(field("promptId"));
+                "queued" | "queue_removed" | "steer_returned" | "prompt_refused"
+                    if started && e.dir == "mux" =>
+                {
+                    if let Some(id) = field("promptId")
+                        && prompt_id.as_ref() != Some(&id)
+                    {
+                        // A fresh attempt may reuse this id. Remove the
+                        // old words and attachments now, before a later
+                        // user_message clears the returned marker.
+                        pending_input.retain(|(of, _, _)| of.as_ref() != Some(&id));
+                        steered.remove(&id);
+                        returned.insert(id);
+                    }
                 }
                 "turn_stop_requested" if is_turn => stopped = true,
                 // A delivered yield can predate the daemon's acknowledgement.
                 // Only the host's receipt for this exact turn prevents replay.
-                kind if started
-                    && e.dir == "out"
-                    && crate::hub::stop_cause::is_session_cancel(kind)
-                    && e.host_seq.is_some()
-                    && e.msg
-                        .pointer("/params/_meta/acpmux/yieldedTurn")
-                        .and_then(Value::as_str)
-                        == Some(turn_id) =>
-                {
+                _ if started && crate::hub::stop_cause::yielded_turn(&e) == Some(turn_id) => {
                     stopped = true;
                 }
                 "user_message" if is_turn => {

@@ -410,6 +410,7 @@ import {
   deliveryTiming,
   DELIVERY_RANK,
   deliveryHop,
+  refusalMessage,
   mergeQueue,
   sentPromptShape,
   sentRowContent,
@@ -9353,22 +9354,21 @@ export class AcpmuxDirectClient {
     return stored;
   }
 
-  /// A live acpmux refusal of a queued prompt this client didn't send (moved chat, restart:
-  /// hub/queue.rs `resume_queues`) is shown in acpmux's words; history ones are not repeated.
-  private noticeRefusal(event: EventRecord): void {
+  /// A missing correction can be refused while the pane is offline. Replay its notice in
+  /// place, except when the sending pane already has a failed Retry bubble for that steer.
+  /// Ordinary queued refusals get a live notice only in panes that didn't send them.
+  private noticeRefusal(event: EventRecord, durable = false): void {
     if (event.kind !== "prompt_refused") return;
-    const msg = (event.msg ?? {}) as { promptId?: unknown; error?: unknown };
+    const msg = event.msg ?? {};
     const promptId = typeof msg.promptId === "string" ? msg.promptId : "";
-    if (!promptId || this.sentPrompts.has(promptId)) return;
-    const reason = typeof msg.error === "string" && msg.error ? msg.error : translate("transport.refused");
-    const id = noticeId("notice-refused");
-    this.rows.set(id, {
-      id,
-      version: 1,
-      at: event.at,
-      kind: "notice",
-      text: translate("queue.promptRefused", { reason }),
-    });
+    if (!promptId || (msg.errorCode === "correction_incomplete") !== durable) return;
+    if (durable) {
+      const delivery = this.deliveries.get(promptId);
+      const row = delivery && this.rows.get(delivery.rowId);
+      if (row && (row.failed || this.steersOnStart.has(promptId))) return;
+    } else if (this.sentPrompts.has(promptId)) return;
+    const id = durable ? `refusal-${event.seq}` : noticeId("notice-refused");
+    this.rows.set(id, { id, version: 1, at: event.at, kind: "notice", text: refusalMessage(msg, true) });
   }
 
   /// Snapshots once per display frame.
@@ -9987,7 +9987,7 @@ export class AcpmuxDirectClient {
       this.queue = this.queue.filter((entry) => entry.id !== id);
       // A held steer refused or withdrawn never runs: its bubble fails with Retry, or goes.
       if (this.steersOnStart.delete(id) && event.kind !== "dequeued") {
-        if (event.kind === "prompt_refused") this.failStartSteer(id, msg.error);
+        if (event.kind === "prompt_refused") this.failStartSteer(id, refusalMessage(msg, false));
         else {
           settleOptimisticPrompt(this.rows, this.optimisticPromptRows, msg);
           this.optimisticPromptTexts.delete(id);
@@ -10646,6 +10646,7 @@ export class AcpmuxDirectClient {
       typeof msg.promptId === "string"
     )
       this.unsentTaken(msg.promptId);
+    if (event.dir === "mux" && event.kind === "prompt_refused") this.noticeRefusal(event, true);
     if (event.dir === "mux" && event.kind === NATIVE_HISTORY_KIND) {
       // Draws nothing: marks where older turns end. The oldest held is the seeded page's.
       const before = Number(msg.before);
@@ -16849,11 +16850,10 @@ export class AcpmuxDirectClient {
   }
   /// A steer acpmux held for its turn (`steersOnStart`) then refused: its delivered bubble says so
   /// with Retry, like a failed send.
-  private failStartSteer(promptId: string, error: unknown): void {
+  private failStartSteer(promptId: string, message: string): void {
     const entry = this.deliveries.get(promptId);
     const row = entry ? this.rows.get(entry.rowId) : undefined;
     if (!entry || !row) return;
-    const message = typeof error === "string" && error ? error : translate("transport.refused");
     const attachments = this.optimisticPromptAttachments.get(promptId) ?? [];
     const delivery: PromptDelivery = {
       ...entry.delivery,

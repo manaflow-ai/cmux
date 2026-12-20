@@ -461,7 +461,7 @@ impl WorkFold {
             && ((head.dir == "out"
                 && (head.kind == crate::protocol::SESSION_STEERING
                     || (head.kind == method::SESSION_PROMPT && head.may_contain(&STEER_KEY))))
-                || (!work.late_steers.is_empty()
+                || ((!work.late_steers.is_empty() || !work.steer_prompts.is_empty())
                     && ((head.dir == "in" && head.kind == "response")
                         || (head.dir == "mux"
                             && matches!(
@@ -646,6 +646,9 @@ impl WorkFold {
             ) if current => {
                 if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
                     work.late_steers.retain(|_, steer| steer.1 != prompt);
+                    // Handoff still needs each answer in wire order.
+                    // Its fallback must not claim a later same-id send.
+                    work.steer_prompts.retain(|_, id| id != prompt);
                 }
             }
             ("mux", "turn_result") => {

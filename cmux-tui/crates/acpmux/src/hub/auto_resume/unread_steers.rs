@@ -20,7 +20,7 @@ use serde_json::Value;
 const MAX_QUOTE_CHARS: usize = 4_000;
 
 /// The record kinds the scan reads; every other line is passed without parsing.
-const KINDS: [&[u8]; 8] = [
+const KINDS: [&[u8]; 9] = [
     b"user_message",
     b"turn_started",
     b"steer_read",
@@ -29,6 +29,7 @@ const KINDS: [&[u8]; 8] = [
     b"prompt_stop_requested",
     b"queued",
     b"queue_removed",
+    b"prompt_refused",
 ];
 
 impl Hub {
@@ -54,7 +55,7 @@ impl Hub {
                     }
                     // A returned steer is now a separate prompt. The
                     // queue owns its delivery and any later withdrawal.
-                    "queued" | "queue_removed" if e.dir == "mux" => {
+                    "queued" | "queue_removed" | "prompt_refused" if e.dir == "mux" => {
                         settled.extend(prompt_id);
                     }
                     "steer_read" | "steer_withdrawn" | "steer_returned" => {

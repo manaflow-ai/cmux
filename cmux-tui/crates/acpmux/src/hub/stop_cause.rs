@@ -178,8 +178,24 @@ impl Hub {
 #[path = "stop_cause_tests.rs"]
 mod tests;
 
+/// The journal kind the replay filters request from the store.
+pub(super) const CANCEL_RECEIPT: &str = crate::rpc::method::SESSION_CANCEL;
+
 /// Classify a recorded notification without producing a cancellation.
 /// Both the live tap and journal replay must recognize the same frames.
 pub(super) fn is_session_cancel(method: &str) -> bool {
-    method == crate::rpc::method::SESSION_CANCEL
+    method == CANCEL_RECEIPT
+}
+
+/// A request to yield is only conclusive when its host recorded the
+/// actual outbound cancel for this turn.
+pub(super) fn yielded_turn(event: &crate::store::EventRecord) -> Option<&str> {
+    (event.dir == "out" && event.host_seq.is_some() && is_session_cancel(&event.kind))
+        .then(|| {
+            event
+                .msg
+                .pointer("/params/_meta/acpmux/yieldedTurn")
+                .and_then(serde_json::Value::as_str)
+        })
+        .flatten()
 }
