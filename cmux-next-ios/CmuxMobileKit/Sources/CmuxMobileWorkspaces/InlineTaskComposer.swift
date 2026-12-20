@@ -339,7 +339,7 @@ struct InlineTaskComposer: View {
     /// The agent (its menu: the Mac's agents) and send.
     private var bottomRow: some View {
         HStack(spacing: 2) {
-            InlineComposerMenus(model: menusModel, actions: wiredMenuActions)
+            InlineComposerMenus(model: menusModel, actions: wiredMenuActions, probe: Self.probe(creator))
                 .equatable()
             Spacer(minLength: 0)
             sendButton
@@ -392,9 +392,14 @@ struct InlineTaskComposer: View {
         let actions = wiredMenuActions
         return MenuSnapshotHost(same: InlineComposerPlaceModel.same, passesWhileOpen: { $0.mac != $1.mac },
                                 read: { Self.placeModel(creator, sameNames: sameNames) }) { model, _ in
-            InlineComposerPlaceMenus(model: model, actions: actions)
+            InlineComposerPlaceMenus(model: model, actions: actions, probe: Self.probe(creator))
                 .equatable()
         }
+    }
+
+    /// The menus' build counters' prefix: this composer's creator's (`MenuBuildProbe`, DEBUG tests).
+    static func probe(_ creator: WorkspaceCreator) -> String {
+        "inline.\(UInt(bitPattern: ObjectIdentifier(creator).hashValue))"
     }
 
     static func placeModel(_ creator: WorkspaceCreator, sameNames: MacNameDisambiguation) -> InlineComposerPlaceModel {

@@ -68,11 +68,13 @@ struct InlineComposerMenusModel: Equatable {
 /// The attach menu, the model chip and the effort chip, in the card's bottom row.
 struct InlineComposerMenus: View, Equatable {
     let model: InlineComposerMenusModel
+    /// The build counters' prefix (DEBUG, `MenuBuildProbe`): one composer's, so a test counts its own.
+    var probe = "inline"
     /// The composer's one actions object (the same instance on every run).
     let actions: InlineComposerMenuActions
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.actions === rhs.actions && lhs.model == rhs.model
+        lhs.actions === rhs.actions && lhs.model == rhs.model && lhs.probe == rhs.probe
     }
 
     var body: some View {
@@ -87,7 +89,7 @@ struct InlineComposerMenus: View, Equatable {
     private var attachMenu: some View {
         Menu {
             #if DEBUG
-            let _ = MenuBuildProbe.built("inline.attach")
+            let _ = MenuBuildProbe.built("\(probe).attach")
             #endif
             Button("Photos & Videos", systemImage: "photo.on.rectangle") { actions.photos() }
                 .disabled(model.photosFull && model.filesFull)
@@ -133,7 +135,7 @@ struct InlineComposerMenus: View, Equatable {
     private var agentMenu: some View {
         Menu {
             #if DEBUG
-            let _ = MenuBuildProbe.built("inline.agent")
+            let _ = MenuBuildProbe.built("\(probe).agent")
             #endif
             switch model.agents {
             case .loaded(let harnesses) where !harnesses.isEmpty:
@@ -217,7 +219,7 @@ struct InlineComposerMenus: View, Equatable {
         if let effort = model.effort {
             Menu {
                 #if DEBUG
-                let _ = MenuBuildProbe.built("inline.effort")
+                let _ = MenuBuildProbe.built("\(probe).effort")
                 #endif
                 Picker("Effort", selection: Binding(get: { effort.current }, set: { actions.effort($0) })) {
                     ForEach(effort.levels) { level in
@@ -270,10 +272,11 @@ struct InlineComposerPlaceModel: Equatable {
 /// The Mac chip (when the team has several) and the folder chip, above the card.
 struct InlineComposerPlaceMenus: View, Equatable {
     let model: InlineComposerPlaceModel
+    var probe = "inline"
     let actions: InlineComposerMenuActions
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.actions === rhs.actions && lhs.model == rhs.model
+        lhs.actions === rhs.actions && lhs.model == rhs.model && lhs.probe == rhs.probe
     }
 
     var body: some View {
@@ -282,7 +285,7 @@ struct InlineComposerPlaceMenus: View, Equatable {
                 if !model.macs.isEmpty, let mac = model.mac {
                     Menu {
                         #if DEBUG
-                        let _ = MenuBuildProbe.built("inline.mac")
+                        let _ = MenuBuildProbe.built("\(probe).mac")
                         #endif
                         Picker("Mac", selection: Binding(get: { mac.id }, set: { actions.chooseMac($0) })) {
                             ForEach(model.macs, id: \.id) { option in // visible-only: a menu's rows (the team's Macs), drawn by the system menu
@@ -301,7 +304,7 @@ struct InlineComposerPlaceMenus: View, Equatable {
                     // Folder button hands the folder back here (`MacFolderPrompts.choose`).
                     Menu {
                         #if DEBUG
-                        let _ = MenuBuildProbe.built("inline.folder")
+                        let _ = MenuBuildProbe.built("\(probe).folder")
                         #endif
                         if !model.folders.isEmpty {
                             Picker("Folder", selection: Binding(get: { model.folder ?? "" }, set: { actions.chooseFolder($0) })) {

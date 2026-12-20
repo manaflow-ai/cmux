@@ -14,14 +14,16 @@ import UIKit
 /// They are built again now only when what they show changes (`InlineComposerMenus`).
 @MainActor
 @Suite(.serialized) struct InlineComposerMenusStillTests {
-    private static let menus = ["inline.attach", "inline.agent", "inline.folder"]
+    private static let menus = ["attach", "agent", "folder"]
 
     private func settle(_ seconds: TimeInterval = 0.4) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
-    private func counts() -> [String: Int] {
-        Dictionary(uniqueKeysWithValues: Self.menus.map { ($0, MenuBuildProbe.count($0)) })
+    /// This test's composer's menus only: other suites' composers count under their own creators.
+    private func counts(_ creator: WorkspaceCreator) -> [String: Int] {
+        let prefix = InlineTaskComposer.probe(creator)
+        return Dictionary(uniqueKeysWithValues: Self.menus.map { ($0, MenuBuildProbe.count("\(prefix).\($0)")) })
     }
 
     /// The inline composer, open (as a tap opens it: its menus drawn), on the mock Macs; its agents load.
@@ -42,7 +44,7 @@ import UIKit
     @Test func typingAndAgentsAtWorkDoNotRebuildItsMenus() throws {
         let (store, creator, window) = try openComposer()
         defer { window.isHidden = true }
-        let before = counts()
+        let before = counts(creator)
         for (name, count) in before {
             try #require(count > 0, "the open composer never built its \(name) menu")
         }
@@ -59,7 +61,7 @@ import UIKit
         settle()
         #expect(creator.taskFolder(for: creator.taskDraft, on: mac) == folder,
                 "the task's folder moved with the Mac's activity while the composer was open")
-        for (name, count) in counts() {
+        for (name, count) in counts(creator) {
             #expect(count == before[name],
                     "\(name) was built \(count - before[name, default: 0]) more times over 20 letters typed and 20 publishes of agents at work")
         }
@@ -69,11 +71,12 @@ import UIKit
     @Test func aPickRebuildsTheModelMenu() throws {
         let (_, creator, window) = try openComposer()
         defer { window.isHidden = true }
-        let built = MenuBuildProbe.count("inline.agent")
+        let agent = "\(InlineTaskComposer.probe(creator)).agent"
+        let built = MenuBuildProbe.count(agent)
         try #require(built > 0, "the open composer never built its model menu")
         creator.taskDraft.picks = [TaskAgentPick(harness: "codex", name: "Codex", family: "codex")]
         settle()
-        #expect(MenuBuildProbe.count("inline.agent") > built, "the pick changed the chip and the model menu was not built again")
+        #expect(MenuBuildProbe.count(agent) > built, "the pick changed the chip and the model menu was not built again")
     }
 }
 #endif
