@@ -15,7 +15,7 @@
 //! - [`relay_frame`]: the binary frame the Durable Object relay forwards.
 //! - [`hop`]: hop/1, per-leg repair and latest-wins on our UDP relay PoP
 //!   (RFD 0142 R4, R5).
-//! - [`hub`], [`hub_truth`]: the three-way hub's frame, seal, relay rule
+//! - [`hub`], `hub_truth` (`hub-seal` feature): the three-way hub's frame, seal, relay rule
 //!   and the viewer's truth tracker (RFD 0142 R6).
 //! - [`probe`]: path probes carried inside the WireGuard session.
 //! - [`candidates`]: the addresses a peer advertises inside the session.
@@ -29,6 +29,7 @@ pub mod candidates;
 pub mod classify;
 pub mod hop;
 pub mod hub;
+#[cfg(feature = "hub-seal")]
 pub mod hub_truth;
 pub mod medium;
 pub mod path;
