@@ -36,7 +36,8 @@ enum MetalChatRows {
     /// sources compare in constant time).
     enum Source: Equatable {
         case row(ChatRow.Kind, Double)
-        case message(String, Double)
+        /// An answer's markdown, and which of its fences show in full.
+        case message(String, Double, Set<Int>)
         case image(String, Int, Double)
         /// A row whose words change with the clock (the working line's elapsed time).
         case timed(ChatRow.Kind, String, Double)
@@ -49,6 +50,8 @@ enum MetalChatRows {
     /// What an item's controls act on.
     enum Target {
         case row(ChatRow)
+        /// An answer: its code blocks' rows (UIKit's code cards, in order: their `code-` disclosure keys and code).
+        case message(ChatRow, code: [(rowID: String, code: String)])
         /// One file's card of an edit.
         case editFile(ChatRow, fileID: String)
         /// A prompt's attachment (a file chip, an image): every attachment of the message opens, to swipe between.
@@ -86,14 +89,24 @@ enum MetalChatRows {
             targets[item.id] = target
         }
         for turn in turns {
+            // Each message's code cards, in order (UIKit's rows; the Metal answer draws them as its fences).
+            var codes: [String: [(rowID: String, code: String)]] = [:]
+            for row in turn.rows {
+                if case .block(let messageID, let block) = row.kind, case .code(_, let code, _) = block.kind {
+                    codes[messageID, default: []].append((row.id, code))
+                }
+            }
             for row in turn.rows {
                 switch row.kind {
                 case .block(let messageID, _):
                     let markdown = messages[messageID] ?? ""
                     let key = "m-\(messageID)"
-                    emit(key, .message(markdown, row.gap), .row(row)) {
+                    let cards = codes[messageID] ?? []
+                    // "Show all N lines": UIKit's code card's disclosure (`code-` and the card's row id).
+                    let open = Set(cards.indices.filter { folds("code-\(cards[$0].rowID)") == true })
+                    emit(key, .message(markdown, row.gap, open), .message(row, code: cards)) {
                         TranscriptItem(id: PhoneChatRowID(rowID: key, style: .answer, gap: row.gap).id, role: .assistant,
-                                       kind: .text, string: MetalChatLook.cappingFences(markdown))
+                                       kind: .text, string: MetalChatLook.cappingFences(markdown, open: open))
                     }
                 case .prompt(_, let attachments, _, _), .incoming(_, let attachments, _):
                     var gap = row.gap
@@ -212,8 +225,8 @@ enum MetalChatRows {
         let count = question.items.count
         let title = [clean(page.header ?? ""), count > 1 ? "\(state.activeItem + 1) of \(count)" : "", clean(page.prompt),
                      page.multiSelect ? "1" : "0"].joined(separator: "\t")
-        var lines = page.options.map { option in
-            ["o", state.isChosen(option, in: page) ? "1" : "0", clean(option.label), clean(option.detail ?? ""),
+        var lines = page.options.enumerated().map { index, option in
+            ["o", "\(index)", state.isChosen(option, in: page) ? "1" : "0", clean(option.label), clean(option.detail ?? ""),
              page.multiSelect ? "1" : "0"].joined(separator: "\t")
         }
         func flag(_ on: Bool) -> String { on ? "1" : "0" }
@@ -278,8 +291,8 @@ enum MetalChatRows {
             return row(r, .working, "\(label)\t\(elapsed(since) ?? "")", gap: gap, status: .running)
         case .editedFiles(let changes):
             let count = changes.files.count
-            let files = changes.files.map { file in
-                [file.status == .added ? "a" : "m", file.fileName, file.directory, "+\(file.additions)", "\u{2212}\(file.deletions)"]
+            let files = changes.files.enumerated().map { index, file in
+                [file.status == .added ? "a" : "m", file.fileName, file.directory, "+\(file.additions)", "\u{2212}\(file.deletions)", "\(index)"]
                     .joined(separator: "\t")
             }
             return row(r, .files, "\(count) file\(count == 1 ? "" : "s") changed\t+\(changes.additions)\t\u{2212}\(changes.deletions)",

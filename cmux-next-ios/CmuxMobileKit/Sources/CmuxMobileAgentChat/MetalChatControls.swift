@@ -15,6 +15,16 @@ extension MetalChatTranscript {
         switch target {
         case .attachment(let attachment, let all):
             open(attachment, in: all)
+        case .message(let row, let cards):
+            // A code card's copy button or its "Show all N lines": the card is the fence the tapped block is in.
+            guard let index = fence(of: itemID), cards.indices.contains(index) else { return }
+            if action == "copyCode" {
+                UIPasteboard.general.string = cards[index].code
+            } else if action == "showAllCode" {
+                surface.disclosures.set("code-\(cards[index].rowID)", true)
+            } else {
+                hit(row, .copyAnswer(symbol: 0))
+            }
         case .editFile(let row, let fileID):
             guard case .edit(let call, _) = row.kind else { return }
             hit(row, action == "showAll" ? .toggle("diff-\(call.id)") : .openDiff(fileID: fileID))
@@ -38,6 +48,16 @@ extension MetalChatTranscript {
                 hit(row, .openDiff(fileID: changes.files[index].id))
             }
         }
+    }
+
+    /// Which fence of its item (from 0) the tapped control's block is in.
+    private func fence(of itemID: String) -> Int? {
+        let document = view.surface.document
+        guard let block = view.controlBlock, let item = document.items.firstIndex(where: { $0.id == itemID }) else { return nil }
+        let range = document.itemRange(ofItem: item)
+        guard range.contains(block) else { return nil }
+        let starts = document.blocks[range.lowerBound...block].filter { $0.kind == .codeLine && $0.flags.contains(.firstInGroup) }
+        return starts.isEmpty ? nil : starts.count - 1
     }
 
     /// The row's own tap handler, configured as the UIKit list configures its cell.
