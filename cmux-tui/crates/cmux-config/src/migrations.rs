@@ -249,7 +249,9 @@ fn version(text: &str) -> Option<(u64, u64, u64)> {
 }
 
 pub mod classic;
+#[cfg(feature = "full")]
 pub mod explicit_off;
+#[cfg(feature = "full")]
 pub mod once;
 pub mod renamed;
 

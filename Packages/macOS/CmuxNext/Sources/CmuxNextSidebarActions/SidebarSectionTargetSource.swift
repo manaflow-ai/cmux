@@ -1,5 +1,6 @@
 public import CmuxNextActions
 public import CmuxNextPalette
+public import CmuxNextSidebar
 
 /// Palette target lists for sidebar section actions: every section and
 /// item of the layout. Other kinds fall through to `next`.

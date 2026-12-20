@@ -38,6 +38,7 @@ import type { PageCommand } from "./keyboard";
 import {
   createSettingsQueryClient,
   optimistic,
+  optimisticAll,
   scopeData,
   shareScope,
   settingsKeys,
@@ -2257,7 +2258,13 @@ export class SettingsStore {
   private headRead: Promise<number | null> | null = null;
   /** The staged list as of `stagedVersion`, laid over which read (`overlaid`). */
   private stagedVersion = 0;
-  private overlay: { base: ScopeData | undefined; version: number; scope: ScopeData | undefined } | null = null;
+  private overlay: {
+    base: ScopeData | undefined;
+    version: number;
+    count: number;
+    lastSeq: number;
+    scope: ScopeData | undefined;
+  } | null = null;
   /** Per key ("*" for Reset All): the tail of its writes to the owner, which go one at a time in
    * the order they were made, so the owner never applies an older value last. */
   private readonly lanes = new Map<string, Promise<void>>();
@@ -2294,8 +2301,27 @@ export class SettingsStore {
   private overlaid(base: ScopeData | undefined): ScopeData | undefined {
     const last = this.overlay;
     if (last && last.base === base && last.version === this.stagedVersion) return last.scope;
-    const scope = base && this.staged.reduce((data, staged) => optimistic(data, staged.write), base);
-    this.overlay = { base, version: this.stagedVersion, scope };
+    const count = this.staged.length;
+    const lastSeq = count > 0 ? this.staged[count - 1]!.seq : 0;
+    let scope: ScopeData | undefined;
+    if (!base || count === 0) {
+      scope = base;
+    } else if (
+      last &&
+      last.base === base &&
+      last.scope &&
+      this.stagedVersion === last.version + 1 &&
+      count === last.count + 1 &&
+      (last.count === 0 || this.staged[last.count - 1]!.seq === last.lastSeq)
+    ) {
+      scope = optimistic(last.scope, this.staged[count - 1]!.write);
+    } else {
+      scope = optimisticAll(
+        base,
+        this.staged.map((staged) => staged.write),
+      );
+    }
+    this.overlay = { base, version: this.stagedVersion, count, lastSeq, scope };
     return scope;
   }
 

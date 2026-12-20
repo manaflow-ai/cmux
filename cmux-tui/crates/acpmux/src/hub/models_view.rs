@@ -353,6 +353,8 @@ fn harness_catalog_json(curated: &CatalogHarness) -> Value {
 impl Hub {
     /// Every configured harness with the models known for it, and the catalog in use.
     pub async fn models_catalog(&self) -> Value {
+        #[cfg(unix)]
+        self.retry_chief_model().await;
         // Someone reads the lists: kept lists' deferred probes may start (`wait_kept_list_probe`).
         self.open_kept_list_probes();
         let cfg = self.config.read().await;
