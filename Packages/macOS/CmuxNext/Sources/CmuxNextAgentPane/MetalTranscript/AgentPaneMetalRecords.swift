@@ -315,13 +315,7 @@ nonisolated struct AgentPaneMetalRecords {
         default: .running
         }
         // A shell call: its command for the opened Shell card and the pane's words for the row (CommandRow.tsx).
-        let input = call["rawInput"] as? [String: Any]
-        if call["kind"] as? String == "execute", let command = shellCommand(input?["command"]) {
-            let said = status == .running ? command
-                : AgentPaneMetalCommandLabel.said(command: command, description: input?["description"] as? String,
-                                                  succeeded: status == .completed)
-            title = "Run `\(command)`" + MacAgentPaneMarks.field + said
-        }
+        if let shell = AgentPaneMetalCommandLabel.title(call, status: status) { title = shell }
         let content = call["content"] as? [[String: Any]] ?? []
         if let diff = content.first(where: { $0["type"] as? String == "diff" }) {
             return TranscriptItem(id: id, role: .assistant, kind: .diff, title: title, status: status,
@@ -341,17 +335,6 @@ nonisolated struct AgentPaneMetalRecords {
             output = raw["stdout"] as? String ?? raw["output"] as? String ?? ""
         }
         return TranscriptItem(id: id, role: .assistant, kind: .tool, title: title, status: status, string: output)
-    }
-
-    /// The command line a shell call ran (toolItems.ts `shellCommand`): a string, or an argv whose `sh -c` script
-    /// shows as the script.
-    static func shellCommand(_ command: Any?) -> String? {
-        if let command = command as? String { return command }
-        guard let argv = command as? [String], let program = argv.first else { return nil }
-        if argv.count == 3, ["sh", "bash", "zsh", "dash", "fish"].contains((program as NSString).lastPathComponent),
-           argv[1] == "-c" || argv[1] == "-lc" { return argv[2] }
-        return argv.map { $0.range(of: #"^[\w@%+=:,./-]+$"#, options: .regularExpression) != nil ? $0
-            : "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
     }
 
     static func imageData(_ call: [String: Any]) -> String? {

@@ -1,3 +1,5 @@
+import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
 import Foundation
 
 /// What a shell call's row says (DEBUG prototype, `CMUX_METAL_TRANSCRIPT=1`): the React pane's words for it
@@ -8,7 +10,7 @@ import Foundation
 /// A subset of the pane's table: its programs' common forms, setup steps (`cd x &&`), env assignments and
 /// pass-through pipe stages (`| tail`, `| head`, `| grep`). Pipelines, scripts and the pane's own command rules
 /// (`commandSummary`) read as "Ran <command>".
-enum AgentPaneMetalCommandLabel {
+nonisolated enum AgentPaneMetalCommandLabel {
     static func said(command: String, description: String?, succeeded: Bool) -> String {
         if let description = description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
             return description
@@ -18,6 +20,26 @@ enum AgentPaneMetalCommandLabel {
         if let read = words.first.flatMap(reads) { return read }
         if succeeded, let words = words.first, let action = action(words) { return action }
         return "Ran " + (line.map { $0 } ?? command).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// A shell call's (`kind: execute`) marked title (``MacAgentPaneMarks/shell(_:)``): its command, then its words.
+    static func title(_ call: [String: Any], status: TranscriptItem.Status) -> String? {
+        let input = call["rawInput"] as? [String: Any]
+        guard call["kind"] as? String == "execute", let command = command(input?["command"]) else { return nil }
+        let words = status == .running ? command
+            : said(command: command, description: input?["description"] as? String, succeeded: status == .completed)
+        return "Run `\(command)`" + MacAgentPaneMarks.field + words
+    }
+
+    /// The command line a shell call ran (toolItems.ts `shellCommand`): a string, or an argv whose `sh -c` script
+    /// shows as the script.
+    static func command(_ command: Any?) -> String? {
+        if let command = command as? String { return command }
+        guard let argv = command as? [String], let program = argv.first else { return nil }
+        if argv.count == 3, ["sh", "bash", "zsh", "dash", "fish"].contains((program as NSString).lastPathComponent),
+           argv[1] == "-c" || argv[1] == "-lc" { return argv[2] }
+        return argv.map { $0.range(of: #"^[\w@%+=:,./-]+$"#, options: .regularExpression) != nil ? $0
+            : "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
     }
 
     /// The step that names the command: after setup steps (`cd`, `export`, `source`), its first pipe stage when the
