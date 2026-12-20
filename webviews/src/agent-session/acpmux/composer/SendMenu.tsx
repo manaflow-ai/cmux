@@ -39,7 +39,7 @@ export function SendMenu({
   followUpToggle,
   children,
 }: {
-  /** The rows, in order (sendMenuChoices); none keeps the slot's ordinary right-click. */
+  /** The rows, in order (sendMenuChoices); the toggle can also appear alone. */
   choices: readonly SendChoice[];
   onChoose(choice: SendChoice): void;
   /** Checked toggle for `agentPane.followUpMode` shown after a separator while a turn runs. */
@@ -63,7 +63,7 @@ export function SendMenu({
   };
   useEffect(() => stopTimer, []);
   const toggleLabel = t(COMPOSER_LABELS.queueFollowUpsOnReturn);
-  const showToggle = choices.length > 0 && followUpToggle !== undefined;
+  const showToggle = followUpToggle !== undefined;
   const items: ContextMenuItem[] = [
     ...choices.map((choice) => {
       const label = t(SEND_LABELS[choice]);
@@ -94,7 +94,7 @@ export function SendMenu({
             id: "queueFollowUpsOnReturn",
             label: toggleLabel,
             checked: followUpToggle.checked,
-            separatorBefore: true,
+            separatorBefore: choices.length > 0,
             onSelect: followUpToggle.onToggle,
           },
         ]
@@ -113,7 +113,7 @@ export function SendMenu({
             id: "queueFollowUpsOnReturn",
             label: toggleLabel,
             checked: followUpToggle.checked,
-            separatorBefore: true,
+            separatorBefore: choices.length > 0,
           },
         ]
       : []),

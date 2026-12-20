@@ -2,8 +2,8 @@ import CmuxNextSettings
 
 /// Decodes single-enum composer setting bridge calls (`pane.setAttachmentView`, `pane.setComposerRing`,
 /// `pane.setDictationSource`, `pane.setFollowUpMode`), each writing only its own `agentPane.*` key.
-nonisolated enum AgentPaneComposerSettingDecoder {
-    static func decode(_ method: String, params: [String: Any]?) -> AgentPaneRequest {
+extension AgentPaneRequest {
+    nonisolated static func decodeComposerSetting(_ method: String, params: [String: Any]?) -> AgentPaneRequest {
         switch method {
         case "pane.setAttachmentView":
             guard let view = (params?["view"] as? String).flatMap(AgentPaneAttachmentView.init(rawValue:)) else {
