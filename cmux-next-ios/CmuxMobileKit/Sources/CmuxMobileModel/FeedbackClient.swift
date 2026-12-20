@@ -56,6 +56,14 @@ public struct FeedbackAppMetadata: Equatable, Sendable {
         self.displayInfo = displayInfo
     }
 
+    /// A host can omit the application version. Neither its own hostd release
+    /// nor the terminal daemon’s identify.version describes the Mac app bundle.
+    public static func macAppVersion(fromHostReply reply: [String: Any]?) -> String? {
+        guard let version = reply?["app_version"] as? String,
+              version.wholeMatch(of: /[0-9]{1,8}(?:\.[0-9]{1,8}){1,3}/) != nil else { return nil }
+        return version
+    }
+
     /// A user-readable version with the build number when both are available.
     public var versionDisplay: String {
         switch (appVersion.isEmpty, appBuild.isEmpty) {

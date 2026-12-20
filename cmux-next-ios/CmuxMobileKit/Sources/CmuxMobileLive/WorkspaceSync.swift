@@ -21,8 +21,6 @@ public final class WorkspaceSync {
         }
     }
     public private(set) var identity: String?
-    /// Only the version number is suitable for sharing. Never send the combined identity.
-    @ObservationIgnored public var onVersionChanged: (@MainActor (String?) -> Void)?
     /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line, empty for a
     /// daemon whose answer lists none), nil until the line's setup answered and was read. The daemon's own features (`agent-session-start-app-tab-v1`)
     /// are listed here, never in the Mac host's `version` list (`AppStore.macCapabilities`).
@@ -728,7 +726,6 @@ public final class WorkspaceSync {
                 return
             }
             identity = setup.identity
-            onVersionChanged?(setup.version)
             daemonCapabilities = setup.capabilities
             loads.capabilities(macID: macID, setup.capabilities ?? [])
             listsKnown = setup.listsKnown
@@ -1599,7 +1596,7 @@ public final class WorkspaceSync {
     }
 
     private nonisolated static func decodeSetup(_ replies: [Result<Data, any Error>]) throws
-        -> (identity: String?, version: String?, capabilities: Set<String>?, agents: AgentStates, listsKnown: Bool, pages: Bool) {
+        -> (identity: String?, capabilities: Set<String>?, agents: AgentStates, listsKnown: Bool, pages: Bool) {
         _ = try check(replies[0].get())
         let identify = try check(replies[1].get())["data"] as? [String: Any]
         _ = try check(replies[2].get())
@@ -1619,8 +1616,7 @@ public final class WorkspaceSync {
         default: nil
         }
         let capabilities = listed ?? []
-        let version = (identify?["version"] as? String)?.firstMatch(of: /^[0-9]{1,8}(?:\.[0-9]{1,8}){1,3}$/).map { String($0.output) }
-        return (identity, version, listed.map(Set.init), agents, capabilities.contains(Self.knownCapability),
+        return (identity, listed.map(Set.init), agents, capabilities.contains(Self.knownCapability),
                 capabilities.contains(Self.pagesCapability))
     }
 

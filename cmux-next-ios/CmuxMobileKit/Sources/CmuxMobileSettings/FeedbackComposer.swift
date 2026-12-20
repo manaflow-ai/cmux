@@ -226,7 +226,7 @@ struct FeedbackComposer: View {
                     Button { attachmentError = nil } label: {
                         Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressFill)
                     .accessibilityLabel(FeedbackStrings.dismiss)
                     .accessibilityIdentifier("settings.feedback.dismiss")
                 }
@@ -310,7 +310,7 @@ struct FeedbackComposer: View {
                     .accessibilityIdentifier("settings.feedback.attachmentCount")
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFill)
         .foregroundStyle(feedbackTheme.colors.label2)
         .disabled(sending || importing || attachments.count >= FeedbackClient.maxAttachmentCount)
         .padding(.leading, 4)
@@ -346,7 +346,7 @@ struct FeedbackComposer: View {
                 .frame(minHeight: 32)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .accessibilityIdentifier("settings.feedback.metadata")
             if showingMetadata {
                 Text(FeedbackStrings.metadataBody)
@@ -482,7 +482,7 @@ private struct FeedbackAttachmentChip: View {
                     .frame(width: 36, height: 44)
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .accessibilityIdentifier("settings.feedback.remove.\(attachment.fileName)")
             .accessibilityLabel(String(format: String(localized: "mobile.feedback.remove", defaultValue: "Remove %@", bundle: .module), attachment.fileName))
         }

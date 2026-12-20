@@ -198,10 +198,6 @@ extension LiveCoordinator {
         }
         let outputMac = session.macID
         session.workspaces.onTerminalOutput = { [weak self] tab in self?.onTerminalOutput?(tab, outputMac) }
-        session.workspaces.onVersionChanged = { [weak self, weak session] version in
-            guard let self, let session, self.sessions[session.macID] === session else { return }
-            self.store.macAppVersions[session.macID] = version
-        }
         session.acpmux.onWatchEvent = { [weak self, weak session] event in
             guard let session else { return }
             session.feed.handle(event, sessions: session.acpmux.sessions)
@@ -1067,6 +1063,9 @@ extension LiveCoordinator {
         if reply == nil, let closed = channel.closedBy, closed.code != "unknown_service" { return }
         let object = reply.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let protocolVersion = object?["link"] as? Int ?? 1
+        if sessions[macID] === session {
+            store.macAppVersions[macID] = FeedbackAppMetadata.macAppVersion(fromHostReply: object)
+        }
         let capabilities = Set(object?["capabilities"] as? [String] ?? [])
         if store.macCapabilities[macID] != capabilities { store.macCapabilities[macID] = capabilities }
         // The Mac is up and said what it serves: Chief info's Computer card reads its Cloud directory again.

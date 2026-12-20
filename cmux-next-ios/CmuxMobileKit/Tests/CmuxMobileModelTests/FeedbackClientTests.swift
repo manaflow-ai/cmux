@@ -9,7 +9,7 @@ import Testing
     private let metadata = FeedbackAppMetadata(appVersion: "1.2.3", appBuild: "456",
                                                bundleIdentifier: "dev.cmux.mobile.test",
                                                osVersion: "iOS 27.2", deviceModel: "iPhone17,4",
-                                               localeIdentifier: "en-US", pairedMacAppVersion: "cmux-tui 0.8.1",
+                                               localeIdentifier: "en-US", pairedMacAppVersion: "1.2.0",
                                                connectionState: "Connected", recentErrorCodes: ["timeout"])
 
     @Test func usesTheInstalledBuildChannel() {
@@ -35,7 +35,7 @@ import Testing
         #expect(body.contains("name=\"appBuild\"\r\n\r\n456"))
         #expect(body.contains("name=\"iosVersion\"\r\n\r\niOS 27.2"))
         #expect(body.contains("name=\"deviceModel\"\r\n\r\niPhone17,4"))
-        #expect(body.contains("name=\"pairedMacAppVersion\"\r\n\r\ncmux-tui 0.8.1"))
+        #expect(body.contains("name=\"pairedMacAppVersion\"\r\n\r\n1.2.0"))
         #expect(body.contains("name=\"recentErrorCodes\"\r\n\r\ntimeout"))
     }
 
@@ -116,6 +116,12 @@ import Testing
             (Data(#"{"ok":true}"#.utf8), response)
         })
         try await client.submit(email: "you@example.com", message: "Hello", metadata: metadata)
+    }
+
+    @Test func acceptsOnlyAnExplicitMacAppVersion() {
+        #expect(FeedbackAppMetadata.macAppVersion(fromHostReply: ["version": "0.8.1", "hostd": "0.4.2"]) == nil)
+        #expect(FeedbackAppMetadata.macAppVersion(fromHostReply: ["app_version": "1.2.0"]) == "1.2.0")
+        #expect(FeedbackAppMetadata.macAppVersion(fromHostReply: ["app_version": "/Users/test"]) == nil)
     }
 
     @Test func requiresAnAffirmativeReceipt() async throws {
