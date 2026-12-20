@@ -165,7 +165,7 @@ function applyOptimisticWrite(rows: Map<string, ListRow>, write: Write): void {
       ...row,
       value,
       stored: write.kind === "set" ? value : null,
-      customized: JSON.stringify(value) !== JSON.stringify(row.default),
+      customized: !deepEqual(value, row.default),
     });
   };
   if (write.kind === "set") apply(write.key, write.value);
