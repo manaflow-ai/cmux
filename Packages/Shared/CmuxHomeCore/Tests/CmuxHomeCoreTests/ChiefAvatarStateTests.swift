@@ -209,12 +209,14 @@ import Testing
         for pageFirst in [true, false] {
             let store = HomeStore(source: MockHomeSource(options: .immediate))
             store.handle(.connection(.online))
-            var summary = ConversationSummary(id: conv, participants: [], createdAt: .distantPast, updatedAt: .distantPast)
-            summary.lastSeq = 1
-            summary.rev = 2
-            let page = ConversationPage(conversation: summary, messages: [directReply()])
-            if pageFirst { store.handle(.conversationPage(page)) }
+            store.mirror.beginLoading(conv)
             activity(store, "Writing the reply")
+            store.handle(.message(directReply(text: "Started.", fingerprint: "0000000000000001"), rev: 1))
+            var summary = ConversationSummary(id: conv, participants: [], createdAt: .distantPast, updatedAt: .distantPast)
+            summary.lastSeq = 2
+            summary.rev = 2
+            let page = ConversationPage(conversation: summary, messages: [directReply(text: "Started.", fingerprint: "0000000000000001"), directReply(seq: 2)])
+            if pageFirst { store.handle(.conversationPage(page)) }
             let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "answer",
                                       isTalk: true, seq: 0, text: "Workspace closed.", isFinal: true)
             store.handle(.live(.delta(delta)))
@@ -225,9 +227,65 @@ import Testing
         }
     }
 
+    @Test func anOpenReadThatFinishesAfterDoneFindsTheDeliveredAnswer() async {
+        let id = ConversationID("conv_chief")
+        let mock = MockHomeSource(options: .immediate)
+        let source = GatedHomeSource(mock)
+        let store = HomeStore(source: source)
+        store.handle(.connection(.online))
+        let key = IdempotencyKey("send-conv_chief-run_1-1234567890abcdee")
+        let seq = await mock.post("Workspace closed.", from: chief, in: id, key: key)
+        #expect(seq != nil)
+        source.hold()
+        let loading = store.beginOpen(id)
+        defer { store.close(id) }
+        let delta = HomeLiveDelta(conversation: id, author: chief, run: "run_1", step: "answer",
+                                  isTalk: true, seq: 0, text: "Workspace closed.", isFinal: true)
+        store.handle(.live(.delta(delta)))
+        store.handle(.live(.run(HomeLiveRunChange(conversation: id, author: chief, run: "run_1", turn: nil, status: "done"))))
+        #expect(store.liveRun(in: id) != nil)
+        source.release()
+        await loading.value
+        #expect(store.liveRun(in: id) == nil)
+    }
+
+    @Test func aReconnectCanCompleteTheSamePartialStep() {
+        for final in ["NO_REPLY", "Workspace closed."] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            let partial = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 1, text: String(final.dropLast(2)))
+            let activity = HomeLiveActivity(line: "Writing the reply", since: .distantPast)
+            let snapshot = HomeLiveRunSnapshot(author: chief, run: "run_1", steps: [partial], activity: activity)
+            store.handle(.live(.snapshot(conversation: conv, runs: [snapshot])))
+            if final != "NO_REPLY" { store.handle(.message(directReply(), rev: 1)) }
+            let row = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: final, place: 8, rowRevision: 4)
+            store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [row])))
+            store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+            #expect(store.liveRun(in: conv) == nil)
+        }
+    }
+
+    @Test func aPreviewOrJoinedSendChecksTheWholeFinalText() {
+        for (answer, expected) in [("Report\nhttps://example.com\nReady.", true), ("Report", false), ("Workspace closed.", true)] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            activity(store, "Writing the reply")
+            var sent = directReply(text: "Started.\n\nWorkspace closed.")
+            if answer.hasPrefix("Report") {
+                sent.parts = [.text("Report"), .linkPreview(LinkPreview(url: "https://example.com", title: "Example")), .text("Ready.")]
+            }
+            store.handle(.message(sent, rev: 1))
+            let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "answer",
+                                      isTalk: true, seq: 0, text: answer, isFinal: true)
+            store.handle(.live(.delta(delta)))
+            store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+            #expect((store.liveRun(in: conv) == nil) == expected)
+        }
+    }
+
     private func directReply(text: String = "Workspace closed.", turn: String = "run_1", fingerprint: String = "3b199e2fd9312f9a",
-                             author: ParticipantID? = nil, conversation: String = "conv_a") -> Message {
-        Message(id: MessageID("msg_1"), conversation: ConversationID(conversation), seq: 1,
+                             author: ParticipantID? = nil, conversation: String = "conv_a", seq: Seq = 1) -> Message {
+        Message(id: MessageID("msg_\(seq)"), conversation: ConversationID(conversation), seq: seq,
                 clientMessageID: IdempotencyKey("send-\(conversation)-\(turn)-\(fingerprint)"),
                 author: author ?? chief, parts: [.text(text)], createdAt: .distantPast)
     }

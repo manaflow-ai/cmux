@@ -48,6 +48,17 @@ struct HomeLiveBook {
         var place: UInt64?
     }
 
+    struct SentReply: Equatable {
+        let seq: Seq
+        let text: String
+
+        // The Chief's outbox can combine equally addressed, unsent
+        // paragraphs under the first delivery key (pacing::coalesce).
+        func containsFinal(_ answer: String) -> Bool {
+            text == answer || text.hasSuffix("\n\n" + answer)
+        }
+    }
+
     struct Run: Equatable {
         var steps: [String: Step] = [:]
         /// Step ids in the order their text began.
@@ -65,7 +76,7 @@ struct HomeLiveBook {
         /// introducing a stream for a row that was never displayed.
         var lastTalkRow: HomeLiveRunChange.TalkRow?
         var newerTalkFrame = false
-        var sentReply: String?
+        var sentReply: SentReply?
 
         mutating func observe(_ row: HomeLiveRunChange.TalkRow) {
             if let previous = lastTalkRow {
@@ -163,7 +174,13 @@ struct HomeLiveBook {
                 // A reconnect can miss an append while still holding
                 // its predecessor. A delayed fetch cannot supersede a
                 // newer unplaced stream from this connection.
-                if let place = row.place, !live.newerTalkFrame {
+                // Only a completion of the currently displayed step can
+                // supersede an unplaced partial snapshot. A different
+                // step, an older prefix or an unrelated retry cannot.
+                let extendsCurrent = live.newerTalkFrame
+                    && live.order.last(where: { live.steps[$0]?.isTalk == true }) == row.step
+                    && live.steps[row.step].map { row.text.hasPrefix($0.text) } == true
+                if let place = row.place, !live.newerTalkFrame || extendsCurrent {
                     let latest = live.lastTalkRow
                     if latest == nil || place > (latest?.place ?? 0) ||
                         (row.step == latest?.id && (row.rowRevision ?? 0) > (latest?.revision ?? 0)) {
@@ -285,39 +302,63 @@ struct HomeLiveBook {
 
     private func delivered(_ run: Run) -> Bool {
         if !run.newerTalkFrame, let row = run.lastTalkRow {
-            return row.silent || (row.replyText != nil && row.replyText == run.sentReply)
+            return row.silent || row.replyText.flatMap { run.sentReply?.containsFinal($0) } == true
         }
         guard let answer = talk(in: run).last.flatMap(Self.replyText) else { return false }
-        return answer == "NO_REPLY" || answer == run.sentReply
+        return answer == "NO_REPLY" || run.sentReply?.containsFinal(answer) == true
     }
 
     /// An explicit Chief send has its own idempotency key (brain/send.rs).
     /// It may be progress. Only the last talk of the matching completed
     /// run can turn it into a final answer.
-    private func sentText(_ message: Message, for key: Key) -> String? {
+    private func explicitSend(_ message: Message, for key: Key) -> SentReply? {
         guard message.conversation == key.conversation, message.author == key.author,
               message.editedAt == nil, message.retractedAt == nil else { return nil }
-        let id = message.clientMessageID.rawValue
+        var id = message.clientMessageID.rawValue[...]
+        if id.hasPrefix("delivery-") {
+            let attempt = id.dropFirst("delivery-".count).prefix(while: { $0.isNumber })
+            guard !attempt.isEmpty else { return nil }
+            id = id.dropFirst("delivery-".count + attempt.count)
+            guard id.first == "-" else { return nil }
+            id = id.dropFirst()
+        }
+        guard id.hasPrefix("send-") else { return nil }
         let prefix = "send-\(key.conversation.rawValue)-\(turn(of: key).rawValue)-"
         guard id.hasPrefix(prefix) else { return nil }
         let token = id.dropFirst(prefix.count)
         let suffix = token.dropFirst(16)
         guard token.count >= 16, token.prefix(16).allSatisfy({ $0.isHexDigit }),
-              ["", ":top", ":text", ":text:top", ":top:text"].contains(String(suffix)),
-              let first = message.parts.first, case .text(let body, _) = first else { return nil }
-        return Self.replyText(body)
+              ["", ":top", ":text", ":text:top", ":top:text"].contains(String(suffix)) else { return nil }
+        var lines = [String]()
+        for part in message.parts {
+            switch part {
+            case .text(let text, _): lines.append(text)
+            case .linkPreview(let link): lines.append(link.url)
+            default: return nil
+            }
+        }
+        guard let text = Self.replyText(lines.joined(separator: "\n")) else { return nil }
+        return SentReply(seq: message.seq, text: text)
     }
 
-    /// A page can bring the post before the live run is known. Check the
-    /// visible history only for a completed run still missing its reply.
+    /// A page can bring a later post after a progress message or even
+    /// before the live run is known. Only inspect a completed run and
+    /// only messages newer than the best matching receipt.
     mutating func settleSend(_ key: Key, in mirror: HomeMirror) -> Bool {
-        guard var run = runs[key], run.awaitingReply, run.sentReply == nil else { return false }
-        let latest = mirror.conversations[key.conversation]?.lastMessage
-        let visible = mirror.windows[key.conversation]?.messages
-        let reply = latest.flatMap { sentText($0, for: key) }
-            ?? visible?.last(where: { sentText($0, for: key) != nil }).flatMap { sentText($0, for: key) }
-        guard let reply else { return false }
-        run.sentReply = reply
+        guard var run = runs[key], run.awaitingReply else { return false }
+        if let latest = mirror.conversations[key.conversation]?.lastMessage,
+           latest.seq > (run.sentReply?.seq ?? 0), let sent = explicitSend(latest, for: key) {
+            run.sentReply = sent
+        }
+        if let visible = mirror.windows[key.conversation]?.messages {
+            for message in visible.reversed() {
+                if message.seq <= (run.sentReply?.seq ?? 0) { break }
+                if let sent = explicitSend(message, for: key) {
+                    run.sentReply = sent
+                    break
+                }
+            }
+        }
         if delivered(run) { return end(key) }
         runs[key] = run
         return false
@@ -330,7 +371,8 @@ struct HomeLiveBook {
         for key in mine {
             if turn(of: key) == message.clientMessageID {
                 changed = end(key) || changed
-            } else if let sent = sentText(message, for: key), var run = runs[key] {
+            } else if let sent = explicitSend(message, for: key), var run = runs[key] {
+                guard sent.seq > (run.sentReply?.seq ?? 0) else { continue }
                 run.sentReply = sent
                 if run.awaitingReply && delivered(run) {
                     changed = end(key) || changed
