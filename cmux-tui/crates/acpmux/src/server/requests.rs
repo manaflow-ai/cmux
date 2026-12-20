@@ -1560,6 +1560,11 @@ async fn fork_session(
         person: conn.is_person() && !conn.origin.web_class(),
         ..r
     });
+    if retarget.as_ref().is_some_and(|r| r.route.is_some()) && conn.origin.web_class() {
+        return Err(RpcError::invalid_params(
+            "routes are changed only from the local app or the unix socket, never from a remote WebSocket connection or a peer",
+        ));
+    }
     let switched = retarget.is_some();
     // A subagent's own conversation, a model, a mode (`hub/fork_subagent.rs`). The mode
     // pick is the person's own on this Mac: one that does not ask widens a narrow policy

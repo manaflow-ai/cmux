@@ -345,11 +345,25 @@ pub fn switch_allowed(current: Option<&Path>, to: &Route) -> Result<(), RouteErr
             .or_else(|| to.file.shadow_of.as_ref().map(PathBuf::from));
         from.is_some_and(|from| crate::route_shadow::shares_conversations(&from, home))
     };
-    match to.file.account_home.as_deref().map(Path::new) {
-        Some(home) if Some(home) != current && !shared(home) => Err(RouteError::BadParams(
+    let mismatch = || {
+        RouteError::AccountHomeMismatch(
             "This chat's conversation belongs to another account. Start a new chat to use this one."
                 .into(),
-        )),
+        )
+    };
+    match to.file.account_home.as_deref().map(Path::new) {
+        Some(home) if Some(home) != current && !shared(home) => Err(mismatch()),
+        None if is_builtin_login_route_id(&to.id) => {
+            if let Some(cur) = current {
+                let default_shared = to.id == crate::routes::CODEX_LOGIN_ROUTE_ID
+                    && crate::route_shadow::codex_base()
+                        .is_some_and(|base| crate::route_shadow::shares_conversations(cur, &base));
+                if !default_shared {
+                    return Err(mismatch());
+                }
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }

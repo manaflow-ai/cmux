@@ -498,7 +498,7 @@ impl Hub {
                 .map_err(|e| RpcError::internal(e.to_string()))?
                 .map_err(|e| route_error(&e))?;
         }
-        if let (Some(found), Some(profile)) = (&found, &profile)
+        if let Some(profile) = &profile
             && route_account::has_home(&meta)
         {
             // Its conversation stays in its folder: another account's route
@@ -506,8 +506,34 @@ impl Hub {
             let family = crate::config::derive_family(&meta.harness, profile);
             let (_, env) = self.harness_env(&meta).await;
             let current = route_account::current_home(&meta, &family, &env);
-            route_account::switch_allowed(current.as_deref(), found)
-                .map_err(|e| route_error(&e))?;
+            if let Some(found) = &found {
+                route_account::switch_allowed(current.as_deref(), found)
+                    .map_err(|e| route_error(&e))?;
+            } else if current.is_some() {
+                // Switching back to the inherited/CLI login when pinned to an isolated account home.
+                let mut bindings = routes::bindings(&state);
+                bindings.chats.remove(&session.id);
+                let workspace = meta.session_env.get("CMUX_WORKSPACE_ID").map(String::as_str);
+                let inherited = routes::bound_route(&bindings, &session.id, workspace, &family)
+                    .and_then(|(id, _)| routes::find(dir.as_deref(), &id).ok());
+                if let Some(target) = inherited {
+                    route_account::switch_allowed(current.as_deref(), &target)
+                        .map_err(|e| route_error(&e))?;
+                } else {
+                    let builtin_id = match family.as_str() {
+                        "codex" => Some(routes::CODEX_LOGIN_ROUTE_ID),
+                        "claude" => Some(routes::CLAUDE_LOGIN_ROUTE_ID),
+                        "antigravity" => Some(routes::ANTIGRAVITY_LOGIN_ROUTE_ID),
+                        _ => None,
+                    };
+                    if let Some(id) = builtin_id
+                        && let Ok(builtin) = routes::find(dir.as_deref(), id)
+                    {
+                        route_account::switch_allowed(current.as_deref(), &builtin)
+                            .map_err(|e| route_error(&e))?;
+                    }
+                }
+            }
         }
         let turn = session.turn_lock.try_lock().ok();
         let running = {
@@ -957,6 +983,7 @@ fn route_gate(e: &routes::RouteError) -> Option<&'static str> {
         routes::RouteError::Unavailable(_) => Some("route.binding.unavailable"),
         routes::RouteError::NotFound(_) => Some("route.binding.not_found"),
         routes::RouteError::BadParams(_) => Some("route.binding.invalid"),
+        routes::RouteError::AccountHomeMismatch(_) => Some("route.binding.account_home_mismatch"),
         _ => None,
     }
 }

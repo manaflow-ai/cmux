@@ -106,9 +106,12 @@ struct AgentPaneVideoInfoTests {
         let info = try #require(await AgentPaneVideoInfo.read(clip))
         #expect(abs(info.durationMs - 2000) <= 250, "\(info.durationMs)")
         #expect(info.width == 1280 && info.height == 720)
-        // The poster is the chip's tile: at most 320 on its longest side, the video's shape.
+        // The poster is crisp at 2x Retina (768 on its longest side for 16:9), keeping the video's shape.
         let poster = try Self.image(info.poster)
-        #expect(poster.width == 320 && poster.height == 180)
+        #expect(poster.width == 768 && poster.height == 432)
+        // Ultra-wide recordings (e.g. 2010x134 tab strip) preserve native sharpness instead of collapsing to 320x21.
+        #expect(AgentPaneVideoInfo.posterTargetSide(width: 2010, height: 134) == 2010)
+        #expect(AgentPaneVideoInfo.posterTargetSide(width: 320, height: 180) == 320)
         // Four frames, in order, inside the video, each at most 1024 wide: red first, blue last.
         #expect(info.frames.count == 4)
         #expect(info.frames.map(\.atMs) == info.frames.map(\.atMs).sorted())
