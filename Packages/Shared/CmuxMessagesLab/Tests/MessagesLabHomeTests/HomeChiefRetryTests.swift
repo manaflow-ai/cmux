@@ -42,6 +42,7 @@ import Testing
         view.onChiefRetry = { _ in Issue.record("agent report invoked Chief retry") }
         for (name, text) in [
             ("agent~basil~result~~n1", "[from Basil] finished"),
+            ("cli-234567890abcdef1234567890abcdef1", "[inbox] New messages from other agents in 1 thread. They need no turn of your own: read a thread whole with the inbox_read tool (its thread id), answer in it with inbox_reply, or leave it for later.\n- 1 new in patch from Reed: done (thread topic:patch)"),
             ("cli-1234567890abcdef1234567890abcdef", "[inbox] New messages from other agents in 1 thread.\n- 1 new in release from Basil: done (thread topic:release)"),
         ] {
             let key = IdempotencyKey(name)

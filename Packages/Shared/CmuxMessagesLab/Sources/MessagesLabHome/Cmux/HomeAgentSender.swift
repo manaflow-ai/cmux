@@ -97,7 +97,9 @@ struct HomeAgentSender: Hashable {
         let start = "[inbox] New messages from other agents in "
         let read = " Read one whole with inbox_read (its thread id), or at a shell: acpmux session inbox \"$ACPMUX_SESSION_ID\" --thread ID --mark-read"
         guard first.hasPrefix(start), rest.hasPrefix("- ") else { return false }
-        let header = first.dropFirst(start.count).dropLast(first.hasSuffix(read) ? read.count : 0)
+        let originalRead = " They need no turn of your own: read a thread whole with the inbox_read tool (its thread id), answer in it with inbox_reply, or leave it for later."
+        let hint = [read, originalRead].first { first.hasSuffix($0) }
+        let header = first.dropFirst(start.count).dropLast(hint?.count ?? 0)
         let suffix = header.hasSuffix(" threads.") ? " threads." : " thread."
         guard header.hasSuffix(suffix), digits(header.dropLast(suffix.count)) else { return false }
         let row = rest.dropFirst(rest.hasPrefix("- [blocker] ") ? "- [blocker] ".count : 2).prefix(while: { $0 != "\n" })

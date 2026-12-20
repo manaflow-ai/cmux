@@ -157,6 +157,30 @@ import Testing
         #expect(HomeAgentSender(item, me: G.me) == nil)
     }
 
+    @Test func theReadCursorSkipsIncomingInboxReports() {
+        let mine = Self.item(1, key: "composer", text: "My question")
+        let old = "[inbox] New messages from other agents in 1 thread. They need no turn of your own: read a thread whole with the inbox_read tool (its thread id), answer in it with inbox_reply, or leave it for later.\n- 1 new in Build from Lane: done (thread topic:Build)"
+        for report in [
+            Self.item(2, key: "cli-1234567890abcdef1234567890abcdef", text: old),
+            Self.item(2, key: "agent~Spruce~result~~cli123", text: "[from Spruce] done"),
+        ] {
+            let before = G.summary([G.me, G.chief])
+            var after = before
+            after.readCursors[G.chief] = Seq(2)
+            let rows = [mine, report]
+            let diff = HomeDiff.plan(old: rows, new: rows, oldSummary: before,
+                                     newSummary: after, aliases: [:], me: G.me)
+            #expect(!diff.rebuild)
+            #expect(HomeAgentSender(report, me: G.me) != nil)
+            #expect(HomeMapping.status(report, me: G.me, summary: after) == nil)
+            let updates = diff.actions.filter { action in
+                if case let .status(id, .read) = action { return id == HomeMapping.id(mine, aliases: [:]) }
+                return false
+            }
+            #expect(updates.count == 1)
+        }
+    }
+
     @Test func anIncomingReportLabelsTheAgentOnceAndKeepsTheOriginalBody() throws {
         let header = "From another agent (Spruce, codex), not the person:\n\n"
         let quoted = "Review\n\n" + header + "Quoted"

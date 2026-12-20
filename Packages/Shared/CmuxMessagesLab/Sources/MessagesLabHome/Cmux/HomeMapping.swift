@@ -492,7 +492,9 @@ enum HomeMapping {
     /// My messages: sending, delivered once the owner committed it, read when
     /// another participant's read cursor reached it. Others' messages: nil.
     static func status(_ item: TranscriptItem, me: ParticipantID, summary: ConversationSummary?) -> DeliveryStatus? {
-        guard item.author == me else { return nil }
+        // HomeDiff keeps just the newest receipt. An incoming report uses
+        // our CLI author id and must not displace the person's last read.
+        guard item.author == me, HomeAgentSender(item, me: me) == nil else { return nil }
         switch item.delivery {
         case .sending: return .sending
         case .notDelivered:
