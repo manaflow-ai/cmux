@@ -434,6 +434,12 @@ impl Brain {
 
     fn record_stop(&mut self, selected: &mut Option<String>) -> Value {
         let turn = self.phase == Phase::Running;
+        // A new turn or owner message clears Continue. Until then a
+        // second click belongs to the same Stop, even if the session
+        // closed between clicks and only older cleanup remains.
+        if !turn && self.state.stopped_reply.is_some() && !self.state.orphans.is_empty() {
+            return json!({"stopped":true});
+        }
         // During an outage the foreground worker may already have
         // exited while the daemon has yet to report its status. Only
         // the interrupted main reply is a Stop target, never a child

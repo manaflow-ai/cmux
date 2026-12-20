@@ -269,6 +269,16 @@ impl TurnFold {
             .min()
     }
 
+    /// A disconnect also finishes our local fold. Only the agent's
+    /// terminal journal record seals a pending retry (clears its cursor).
+    pub(crate) fn sealed_retry_failure(&self) -> bool {
+        self.ended.is_some()
+            && self
+                .pi
+                .as_ref()
+                .is_some_and(|pi| pi.after.is_none() && pi.failure().is_some())
+    }
+
     pub(crate) fn retry_failure(&self) -> Option<String> {
         self.pi.as_ref().and_then(pi::Retry::failure)
     }

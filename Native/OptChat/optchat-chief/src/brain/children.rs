@@ -622,9 +622,12 @@ impl Brain {
                 &*self.log,
             );
             if !orphan.owner_stopped
-                && current_conversation
-                && let Some(expected) = self.state.orphan_replies.get(&orphan.session)
-                && !expected.answers.is_empty()
+                && (self.state.orphan_replies.contains_key(&orphan.session)
+                    || self
+                        .state
+                        .resumes
+                        .iter()
+                        .any(|r| r.from_session.as_ref() == Some(&orphan.session)))
             {
                 let key = crate::state::pi_failed_key(&orphan.session);
                 match self.chat.state(&key) {
@@ -633,7 +636,7 @@ impl Brain {
                         // host replacement, or arrive during adoption.
                         failed_reply |= self.finish_pi_failure(
                             &orphan.session,
-                            latest.as_ref() == Some(&orphan.session),
+                            current_conversation && latest.as_ref() == Some(&orphan.session),
                         );
                         gone.push((key, None));
                     }
@@ -786,32 +789,75 @@ impl Brain {
     }
 
     fn finish_pi_failure(&mut self, session: &str, latest: bool) -> bool {
-        let Some(conversation) = self.state.conversation.clone() else {
-            return false;
-        };
-        let Some(failed) = self.state.orphan_replies.remove(session) else {
-            return false;
-        };
-        let answers: Vec<_> = failed
-            .answers
-            .into_iter()
-            .filter(|id| self.state.awaiting.iter().any(|a| a.id == *id))
-            .collect();
-        if answers.is_empty() {
-            return false;
-        }
-        if latest {
-            self.state.resumes.retain(|r| r.conversation.is_some());
+        const NOTICE: &str = "Pi retried the request but returned no answer. Check any work already done before retrying.";
+        // The execution is over even when a prior send already answered
+        // the person. A failure in another chat must leave Home alone.
+        let resume = self
+            .state
+            .resumes
+            .iter()
+            .position(|r| match r.from_session.as_deref() {
+                Some(source) => source == session,
+                None => latest && r.conversation.is_none(),
+            })
+            .map(|index| self.state.resumes.remove(index));
+        if let Some(cut) = &resume {
             self.queue.retain(|q| {
-                q.conversation.is_some() || !matches!(q.source, super::Source::Resume { .. })
+                q.conversation != cut.conversation
+                    || !matches!(q.source, super::Source::Resume { .. })
             });
         }
-        self.state.awaiting.retain(|a| !answers.contains(&a.id));
-        self.state.carry_answers.retain(|id| !answers.contains(id));
+        let failed = self.state.orphan_replies.remove(session);
+        let (conversation, mut answers) = match resume {
+            Some(cut) if cut.conversation.is_some() => (cut.conversation, cut.answers),
+            _ => {
+                let Some(failed) = failed else { return false };
+                let mut answers = failed.answers;
+                self.state.carry_answers.retain(|id| !answers.contains(id));
+                answers.retain(|id| self.state.awaiting.iter().any(|a| a.id == *id));
+                if answers.is_empty() {
+                    return false;
+                }
+                // Keep a delivery obligation through owner refusal. A
+                // watchdog may post this notice, never run the work again.
+                for a in &mut self.state.awaiting {
+                    if answers.contains(&a.id) {
+                        a.final_notice = Some(NOTICE.to_owned());
+                    }
+                }
+                self.rearm_reply_checks();
+                (self.state.conversation.clone(), answers)
+            }
+        };
+        let Some(conversation) = conversation else {
+            return false;
+        };
+        // A live worker may already have saved a failure diagnosis
+        // before the first successful recovery read. Keep that answer.
+        let had_ids = !answers.is_empty();
+        for entry in &self.state.outbox {
+            if entry.conversation == conversation
+                && let cmux_conversation::Op::MessageSend {
+                    answers: pending,
+                    reply_to,
+                    ..
+                } = &entry.op
+            {
+                answers.retain(|id| {
+                    !pending.contains(id) && !reply_to.as_ref().is_some_and(|p| p.message_id == *id)
+                });
+            }
+        }
+        if had_ids && answers.is_empty() {
+            return false;
+        }
         self.state.outbox.push(super::answer_entry(
-            conversation,&format!("pi-retry-failed-{session}"),
-            "Pi retried the request but returned no answer. Check any work already done before retrying.",
-            answers,Vec::new()));
+            conversation,
+            &format!("pi-retry-failed-{session}"),
+            NOTICE,
+            answers,
+            Vec::new(),
+        ));
         true
     }
 

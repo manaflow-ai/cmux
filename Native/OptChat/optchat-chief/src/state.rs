@@ -1040,6 +1040,12 @@ pub struct Item {
 /// A cut turn to run again (`HostState::resumes`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
+    /// The handoff that may still resolve this request, and the IDs
+    /// a later interruption must retain even after this session closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<String>,
     /// The side conversation (None: the main one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
@@ -1715,6 +1721,10 @@ pub struct Awaiting {
     /// The start of its text, for the retry note and the failure note.
     #[serde(default)]
     pub preview: String,
+    /// A terminal result is pending delivery. A refused post can
+    /// require another notice, but never another execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_notice: Option<String>,
     /// Retry turns started for it so far.
     #[serde(default)]
     pub tries: u32,

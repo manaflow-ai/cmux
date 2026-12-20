@@ -211,26 +211,6 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             ));
         }
     }
-    if human
-        && !turn.owner_stopped
-        && let Some(conversation) = turn.conversation.as_deref()
-    {
-        let side =
-            (state.conversation.as_deref() != Some(conversation)).then(|| conversation.to_owned());
-        match state.resumes.iter_mut().find(|r| r.conversation == side) {
-            Some(r) => {
-                r.remote |= remote;
-                r.requires_approval |= requires_approval;
-                r.messages.extend(cut);
-            }
-            None => state.resumes.push(Resume {
-                conversation: side,
-                remote,
-                requires_approval,
-                messages: cut,
-            }),
-        }
-    }
     // The engine setting is for future turns. A persisted session id or
     // fold position belongs to the previous engine even on a native start.
     // A session the brain never heard of: its fold position, written when
@@ -245,6 +225,30 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
         let first = unclaimed.next()?;
         unclaimed.next().is_none().then_some(first)
     });
+    if human
+        && !turn.owner_stopped
+        && let Some(conversation) = turn.conversation.as_deref()
+    {
+        let side =
+            (state.conversation.as_deref() != Some(conversation)).then(|| conversation.to_owned());
+        match state.resumes.iter_mut().find(|r| r.conversation == side) {
+            Some(r) => {
+                r.remote |= remote;
+                r.requires_approval |= requires_approval;
+                r.messages.extend(cut);
+                r.from_session = session_id.clone();
+                super::turns::add_answers(&mut r.answers, adopted_answers.clone());
+            }
+            None => state.resumes.push(Resume {
+                conversation: side,
+                from_session: session_id.clone(),
+                answers: adopted_answers.clone(),
+                remote,
+                requires_approval,
+                messages: cut,
+            }),
+        }
+    }
     match session_id {
         Some(session) => {
             // The fold position commits with the folded entries, so it is

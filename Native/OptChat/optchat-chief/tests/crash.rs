@@ -478,11 +478,23 @@ fn crash_in_pi(first: usize) {
         return;
     };
     let home = tempfile::TempDir::new_in(&dir).unwrap();
+    let resume = dir.join("resuming");
+    let resuming = resume.exists();
+    if resuming {
+        copy_home(
+            Path::new(std::fs::read_to_string(resume).unwrap().trim()),
+            home.path(),
+        );
+    }
     std::fs::write(dir.join("home.txt"), home.path().display().to_string()).unwrap();
-    let owner = Arc::new(Mutex::new(Owner {
+    let mut owner = Owner {
         summary: Some(summary()),
         ..Default::default()
-    }));
+    };
+    if resuming {
+        owner.messages.push(message(1, "user_local", "hello"));
+    }
+    let owner = Arc::new(Mutex::new(owner));
     let mut cfg = settings(home.path());
     cfg.harness = "personal-pi".into();
     cfg.effort = None;
@@ -499,8 +511,18 @@ fn crash_in_pi(first: usize) {
     let mut profiles = catalog();
     profiles["harnesses"]["personal-pi"] = json!({"kind":"acp","argv":["pi-acp"],"family":"pi"});
     h.agents.inner.lock().unwrap().catalog = Some(profiles);
+    if resuming {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+        drop(old);
+        h.agents
+            .set_events("s1", pi_receipts().into_iter().take(3).collect());
+    }
     h.connect();
-    h.say("user_local", "hello");
+    if !resuming {
+        h.say("user_local", "hello");
+    }
     h.settle();
 }
 
@@ -678,4 +700,151 @@ fn a_live_startup_bracket_can_precede_genuine_reports_after_crash() {
             "Pi {pi}: {posts:?}"
         );
     }
+}
+
+#[test]
+fn a_pi_terminal_failure_on_the_resume_must_not_submit_a_third_prompt() {
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    std::fs::write(work.path().join("resuming"), home.display().to_string()).unwrap();
+    let (aborted, resumed) = crash_child("pi_terminal_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&resumed, default_script(), &["hello"]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.extend([Default::default(), Default::default()]);
+        old.session_status.insert("s2".into(), "idle".into());
+    }
+    assert!(h.chat.state("fold-pi/s2").unwrap().is_some());
+    h.agents.set_events("s2", pi_receipts());
+    h.connect();
+    h.settle();
+    let posts = h.owner.lock().unwrap().sends();
+    assert!(
+        h.agents.inner.lock().unwrap().prompt_sessions.is_empty(),
+        "resubmitted after second handoff: {posts:?}"
+    );
+    assert_eq!(posts.len(), 1);
+    assert!(posts[0].1.contains("no answer"), "{posts:?}");
+    assert!(h.brain.awaiting_replies().is_empty());
+    assert!(h.brain.state().resumes.is_empty());
+}
+
+#[test]
+fn a_pi_retry_progress_page_cannot_seal_an_answer_while_the_agent_is_busy() {
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&home, default_script(), &["hello"]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+        old.conditional_busy = true;
+    }
+    let mut events = pi_receipts();
+    let end = events.pop().unwrap();
+    h.agents.set_events("s1", events);
+    h.connect();
+    let posts = h.owner.lock().unwrap().sends();
+    assert!(posts.is_empty(), "premature Pi result: {posts:?}");
+    assert!(!h.brain.awaiting_replies().is_empty());
+    assert!(h.chat.state("fold-pi-failure/s1").unwrap().is_none());
+    h.agents.append_events(
+        "s1",
+        vec![
+            update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"Succeeded on retry."}}),
+            ),
+            end,
+        ],
+    );
+    h.agents.inner.lock().unwrap().conditional_busy = false;
+    h.brain.step(optchat_chief::brain::Input::from(
+        optchat_chief::acpmux::AgentEvent::Down,
+    ));
+    h.connect();
+    h.settle();
+    let posts = h.owner.lock().unwrap().sends();
+    assert!(
+        !posts.iter().any(|(_, s)| s.contains("no answer")),
+        "{posts:?}"
+    );
+    assert!(
+        h.log()
+            .iter()
+            .any(|(_, s)| s.contains("Succeeded on retry."))
+    );
+}
+
+#[test]
+fn a_pi_terminal_failure_refused_by_the_owner_is_retried_without_a_new_turn() {
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("pi_terminal_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&home, default_script(), &["hello"]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+    }
+    h.agents.set_events("s1", pi_receipts());
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("agent_budget".into()));
+    h.connect();
+    h.settle();
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle();
+    // sends includes refused attempts. The fake owner's messages are
+    // the authoritative transcript after the rejection.
+    let owner = h.owner.lock().unwrap();
+    let attempts = owner.sends();
+    assert!(
+        h.agents.inner.lock().unwrap().prompt_sessions.is_empty(),
+        "{attempts:?}"
+    );
+    assert_eq!(owner.messages.len(), 2, "{attempts:?}");
+    assert_eq!(attempts.len(), 2, "{attempts:?}");
+    assert_eq!(owner.messages.last().unwrap().client_msg_id, attempts[1].0);
+    assert!(attempts[1].1.contains("no answer"), "{attempts:?}");
+    drop(owner);
+    assert!(h.brain.awaiting_replies().is_empty());
+}
+
+#[test]
+fn a_second_handoff_preserves_stop_and_continue_without_a_watchdog_prompt() {
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    std::fs::write(work.path().join("resuming"), home.display().to_string()).unwrap();
+    let (aborted, resumed) =
+        crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&resumed, default_script(), &["hello"]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.extend([Default::default(), Default::default()]);
+        old.session_status.insert("s2".into(), "running".into());
+    }
+    h.agents
+        .set_events("s2", pi_receipts().into_iter().take(3).collect());
+    h.connect();
+    assert_eq!(h.brain.awaiting_replies().len(), 1);
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(optchat_chief::brain::Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    assert!(h.brain.awaiting_replies().is_empty());
+    let saved = &h.brain.state().stopped_reply.as_ref().unwrap().messages;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].id, "msg_1");
+    assert!(h.brain.state().resumes.is_empty());
+    let agents = h.agents.inner.lock().unwrap();
+    assert!(agents.prompt_sessions.is_empty());
+    assert_eq!(agents.cancels, ["s2"]);
 }

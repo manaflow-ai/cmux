@@ -644,6 +644,15 @@ fn slow_page_polls_do_not_erase_the_first_idle_failure() {
 
 #[test]
 fn an_older_cleanup_session_cannot_steal_stop_from_the_newest_reply() {
+    repeat_stop(false);
+}
+
+#[test]
+fn an_older_cleanup_session_cannot_be_stopped_after_the_new_reply_retires() {
+    repeat_stop(true);
+}
+
+fn repeat_stop(close: bool) {
     let mut h = Harness::new(default_script());
     h.connect();
     h.agents.inner.lock().unwrap().events_error = Some("daemon has not loaded the receipt".into());
@@ -679,6 +688,9 @@ fn an_older_cleanup_session_cannot_steal_stop_from_the_newest_reply() {
     }
     h.connect();
     assert_eq!(h.brain.state().orphans.len(), 2);
+    if close {
+        h.agents.inner.lock().unwrap().events_error = None;
+    }
     let (reply, answer) = std::sync::mpsc::channel();
     h.brain.step(Input::Stop { reply });
     assert_eq!(answer.try_recv().unwrap()["stopped"], true);

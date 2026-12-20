@@ -268,7 +268,7 @@ impl Brain {
                 a.due_ms = Some(now.saturating_add(first.as_millis() as u64));
                 continue;
             }
-            if a.tries >= MAX_REPLY_TRIES {
+            if a.final_notice.is_some() || a.tries >= MAX_REPLY_TRIES {
                 failed.push(a.clone());
                 continue;
             }
@@ -339,7 +339,10 @@ impl Brain {
             return;
         };
         let why = a.why.as_deref().unwrap_or(WHY_SILENT);
-        let text = failure_text(&a.preview, why, a.tries);
+        let text = a
+            .final_notice
+            .clone()
+            .unwrap_or_else(|| failure_text(&a.preview, why, a.tries));
         (self.log)(&format!(
             "message {} got no reply after {} retries ({why}); posting the failure note",
             a.id, a.tries
