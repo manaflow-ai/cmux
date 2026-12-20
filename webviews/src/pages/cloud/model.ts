@@ -136,38 +136,155 @@ export function settled(intent: PendingIntent, machines: CloudMachine[], revisio
  */
 export const QUICK_INTENTS = new Set<IntentKind>(["rename", "idle", "keep"]);
 
+function isOmittedObjectValue(value: unknown): boolean {
+  return value === undefined || typeof value === "function" || typeof value === "symbol";
+}
+
+function unboxJsonPrimitive(value: object): unknown {
+  if (value instanceof Number) return Number(value);
+  if (value instanceof String) return String(value);
+  if (value instanceof Boolean) return value.valueOf();
+  return value;
+}
+
+// Structural JSON equality matching JSON.stringify semantics for undefined/function/symbol
+// omission, NaN/Infinity -> null, array slots, boxed primitives, and custom toJSON methods
+// without allocating serialized strings.
+function sameJsonValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
+    if (typeof a === "bigint" || typeof b === "bigint") {
+      throw new TypeError("Do not know how to serialize a BigInt");
+    }
+    const aNullish =
+      a === null ||
+      a === undefined ||
+      typeof a === "function" ||
+      typeof a === "symbol" ||
+      (typeof a === "number" && !Number.isFinite(a));
+    const bNullish =
+      b === null ||
+      b === undefined ||
+      typeof b === "function" ||
+      typeof b === "symbol" ||
+      (typeof b === "number" && !Number.isFinite(b));
+    return aNullish && bNullish;
+  }
+  const aToJson = (a as { toJSON?: unknown }).toJSON;
+  const bToJson = (b as { toJSON?: unknown }).toJSON;
+  if (typeof aToJson === "function" || typeof bToJson === "function") {
+    const nextA = typeof aToJson === "function" ? aToJson.call(a) : a;
+    const nextB = typeof bToJson === "function" ? bToJson.call(b) : b;
+    if (nextA !== a || nextB !== b) return sameJsonValue(nextA, nextB);
+  }
+  const unboxedA = unboxJsonPrimitive(a);
+  const unboxedB = unboxJsonPrimitive(b);
+  if (unboxedA !== a || unboxedB !== b) return sameJsonValue(unboxedA, unboxedB);
+  const aArr = Array.isArray(a);
+  if (aArr !== Array.isArray(b)) return false;
+  if (aArr) {
+    const left = a as readonly unknown[];
+    const right = b as readonly unknown[];
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!sameJsonValue(left[i], right[i])) return false;
+    }
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  let leftDefined = 0;
+  for (const key in left) {
+    if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
+    const lv = left[key];
+    if (isOmittedObjectValue(lv)) continue;
+    leftDefined += 1;
+    if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
+    const rv = right[key];
+    if (isOmittedObjectValue(rv) || !sameJsonValue(lv, rv)) return false;
+  }
+  let rightDefined = 0;
+  for (const key in right) {
+    if (Object.prototype.hasOwnProperty.call(right, key) && !isOmittedObjectValue(right[key])) {
+      rightDefined += 1;
+    }
+  }
+  return leftDefined === rightDefined;
+}
+
 /** A full list's machines, each unchanged one kept as the object already shown (one pass per list). */
 export function keptMachines(previous: readonly CloudMachine[], next: CloudMachine[]): CloudMachine[] {
   if (previous.length === 0) return next;
-  const byId = new Map(previous.map((machine) => [machine.id, machine]));
+  const byId = new Map<string, CloudMachine>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const machine = previous[i]!;
+    byId.set(machine.id, machine);
+  }
   return next.map((machine) => {
     const old = byId.get(machine.id);
-    return old && JSON.stringify(old) === JSON.stringify(machine) ? old : machine;
+    return old && sameJsonValue(old, machine) ? old : machine;
   });
 }
 
+type MachinePending = {
+  rename?: PendingIntent;
+  idle?: PendingIntent;
+  keep?: PendingIntent;
+  blocking?: IntentKind;
+};
+
 /** The rows the list draws: every mirrored machine with its newest pending intent, then creates. */
 export function visibleRows(machines: CloudMachine[], pending: PendingIntent[]): MachineRow[] {
+  if (pending.length === 0) {
+    return machines.map((machine) => ({
+      id: machine.id,
+      title: machineTitle(machine),
+      status: machine.status,
+      machine,
+      pending: undefined,
+      ...(machine.classic ? { classic: true } : {}),
+    }));
+  }
+  const byMachine = new Map<string, MachinePending>();
+  const creates: PendingIntent[] = [];
+  // Scan newest-first so the first seen per kind is the newest pending intent for that machine.
+  for (let i = pending.length - 1; i >= 0; i -= 1) {
+    const intent = pending[i]!;
+    if (intent.kind === "create") creates.push(intent);
+    const machineId = intent.machine;
+    if (machineId === undefined) continue;
+    let slot = byMachine.get(machineId);
+    if (!slot) {
+      slot = {};
+      byMachine.set(machineId, slot);
+    }
+    if (intent.kind === "rename") slot.rename ??= intent;
+    else if (intent.kind === "idle") slot.idle ??= intent;
+    else if (intent.kind === "keep") slot.keep ??= intent;
+    else slot.blocking ??= intent.kind;
+  }
+
+  const machineIds = creates.length > 0 ? new Set<string>() : undefined;
   const rows: MachineRow[] = machines.map((machine) => {
-    // Newest first.
-    const intents = pending.filter((intent) => intent.machine === machine.id).reverse();
-    const rename = intents.find((intent) => intent.kind === "rename");
-    const idle = intents.find((intent) => intent.kind === "idle");
-    const keep = intents.find((intent) => intent.kind === "keep");
+    machineIds?.add(machine.id);
+    const slot = byMachine.get(machine.id);
+    const rename = slot?.rename;
+    const idle = slot?.idle;
+    const keep = slot?.keep;
     return {
       id: machine.id,
       title: rename?.name ?? machineTitle(machine),
       status: machine.status,
       machine,
-      pending: intents.find((intent) => !QUICK_INTENTS.has(intent.kind))?.kind,
+      pending: slot?.blocking,
       ...(idle ? { idle: idle.idle ?? null } : {}),
       ...(keep ? { keep: !!keep.keep } : {}),
       ...(machine.classic ? { classic: true } : {}),
     };
   });
-  for (const intent of pending) {
-    if (intent.kind !== "create") continue;
-    if (intent.result_id && machines.some((machine) => machine.id === intent.result_id)) continue;
+  for (let i = creates.length - 1; i >= 0; i -= 1) {
+    const intent = creates[i]!;
+    if (intent.result_id && machineIds!.has(intent.result_id)) continue;
     rows.push({ id: `pending:${intent.key}`, title: intent.name ?? "", status: "provisioning", pending: "create" });
   }
   return rows;
