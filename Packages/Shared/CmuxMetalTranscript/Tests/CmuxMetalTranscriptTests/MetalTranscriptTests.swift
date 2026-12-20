@@ -244,7 +244,9 @@ struct MetalTranscriptTests {
 
         // Across a tool call, the page's copy: the text as drawn, without the call's header button.
         let tool = TranscriptSelection(anchor: try find("Done"), focus: try end(of: "green")).clipboard(in: document)
-        #expect(tool.plain == "Done.\n\nok 3 passed\n\nAll green")
+        // One newline between messages, as a browser's own copy writes (verifier on 215a408: React's page copy
+        // put one newline between a bubble and the reply after it).
+        #expect(tool.plain == "Done.\nok 3 passed\nAll green")
         #expect(!tool.plain.contains("Run tests"))
         // Its HTML keeps the reply's markup, as a browser's own copy does.
         #expect(tool.html?.contains("<strong>green</strong>") == true)

@@ -75,11 +75,21 @@ extension TranscriptSelection {
         return true
     }
 
+    /// What a browser's own copy writes between two blocks (its text iterator, seen on the web pane): one newline
+    /// at a block boundary, a blank line after a paragraph or heading that keeps a bottom margin (one followed by
+    /// more of its message: a message's last paragraph has none) and before a code card.
+    static func pageBreak(after previous: BlockKind, sameItem: Bool, before next: Block) -> String {
+        if next.kind == .codeLine, next.flags.contains(.firstInGroup) { return "\n\n" }
+        if sameItem, previous == .paragraph || previous == .heading { return "\n\n" }
+        return "\n"
+    }
+
     /// The page's own copy: the selected text as drawn, leaving out what the web pane draws as buttons (a tool
     /// call's header, its "more" row), with HTML that keeps code, tool output and diffs monospaced.
     private func pageCopy(_ document: TranscriptDocument, last: Int) -> TranscriptClipboard {
         var plain = "", html = ""
         var previousItem: Int32?
+        var previousKind: BlockKind?
         // Rich HTML needs each block laid out: wide selections (Select All on a long chat) keep it plain.
         let richHTML = last - lower.block < 400
         for block in lower.block...last {
@@ -91,12 +101,18 @@ extension TranscriptSelection {
             let from = block == lower.block ? min(lower.index, text.length) : 0
             let to = block == last ? min(upper.index, text.length) : text.length
             let item = document.blocks[block].item
-            if let previousItem { plain += previousItem == item ? "\n" : "\n\n" }
+            if let previousItem, let previousKind {
+                plain += Self.pageBreak(after: previousKind, sameItem: previousItem == item,
+                                        before: document.blocks[block])
+            }
             previousItem = item
+            previousKind = kind
             var piece = to > from ? text.substring(with: NSRange(location: from, length: to - from)) : ""
             if block != lower.block, let prefix = document.presenter.pageCopyPrefix(document.blocks[block],
                                                                          item: document.items[Int(item)]) {
-                piece = prefix + "\n" + piece
+                // The card's header row, then the code (verifier on cfda91f: React's page copy writes
+                // "TypeScript", two blank lines, then the first line).
+                piece = prefix + "\n\n\n" + piece
             }
             plain += piece
             if CopyWriter.family(kind) != nil {
