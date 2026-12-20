@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "build": "5068187244301",
+  "notes": "notes/5068187244301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87433,
+      "title": "perf(tests): speed up safe_storage_keys and 9 repo-owned test suites (Wave 46)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87432,
+      "title": "perf(webviews): speed up inspectorModel, changelog/model, startedSessions, turnCheckpoint, agentRuns, and shellCommands (Wave #65)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87432/hv-514974aa6d62-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87424,
+      "title": "perf(webviews): speed up agentNotice, promptCollapse, pickerModel, dictationText, newProject, and newTabIntent (Wave #64)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87424/hv-3f7e3c10e3e4-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
