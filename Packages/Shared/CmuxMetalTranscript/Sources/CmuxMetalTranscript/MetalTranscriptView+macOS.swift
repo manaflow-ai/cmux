@@ -17,12 +17,12 @@ public final class MetalTranscriptNSView: NSView {
     private var accessibilityCache: [NSAccessibilityElement] = []
 
     public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
+        GlyphAtlas.iconSource = GlyphAtlas.iconSource ?? symbolImage
         guard let surface = TranscriptSurface(metrics: metrics, scale: NSScreen.main?.backingScaleFactor ?? 2,
                                               presenter: presenter) else {
             return nil
         }
         self.surface = surface
-        surface.renderer.atlas.iconSource = symbolImage
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -177,7 +177,7 @@ public final class MetalTranscriptNSView: NSView {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    override public func selectAll(_ sender: Any?) {
+    @objc public override func selectAll(_ sender: Any?) {
         let count = surface.document.blockCount
         guard count > 0 else { return }
         let last = surface.document.displayText(count - 1) as NSString
@@ -199,10 +199,8 @@ public final class MetalTranscriptNSView: NSView {
     override public func accessibilityChildren() -> [Any]? {
         if accessibilityCache.isEmpty {
             accessibilityCache = surface.accessibilityItems(width: bounds.width).map { item in
-                let element = NSAccessibilityElement()
-                element.setAccessibilityRole(.staticText)
-                element.setAccessibilityLabel(item.label)
-                element.setAccessibilityParent(self)
+                let element = NSAccessibilityElement.accessibilityElement(
+                    withRole: .staticText, frame: .zero, label: item.label, parent: self) as! NSAccessibilityElement
                 element.setAccessibilityValue(item.label)
                 // Parent space is the view's (flipped) coordinates turned upright.
                 element.setAccessibilityFrameInParentSpace(
@@ -222,9 +220,8 @@ private func symbolImage(_ name: String, _ size: CGSize, _ scale: CGFloat) -> CG
         .withSymbolConfiguration(configuration) ?? NSImage(named: name) else { return nil }
     let pixels = CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
     var rect = CGRect(origin: .zero, size: pixels)
-    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-          let context = CGContext(data: nil, width: Int(pixels.width), height: Int(pixels.height), bitsPerComponent: 8,
-                                  bytesPerRow: 0, space: space,
+    guard let context = CGContext(data: nil, width: Int(pixels.width), height: Int(pixels.height), bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                       | CGBitmapInfo.byteOrder32Little.rawValue),
           let image = symbol.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
