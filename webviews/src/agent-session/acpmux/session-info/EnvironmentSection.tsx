@@ -10,6 +10,7 @@
 // the project opens in the Files tree beside the chat, the branch is a link to GitHub when the folder's
 // repository is there, which the pane opens in the browser as it opens a reply's link, and Changes
 // opens the diff.
+import { claudeTranscriptId } from "../harnessStatusCardModel";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -285,10 +286,7 @@ export function EnvironmentSection({
     repositoryUrl && branch
       ? `${repositoryUrl}/tree/${branch.split("/").map(encodeURIComponent).join("/")}`
       : undefined;
-  const claudeSessionId =
-    (summary?.family === "claude" || summary?.harness === "claude") && summary.agentSessionId?.trim()
-      ? summary.agentSessionId.trim()
-      : undefined;
+  const claudeSessionId = claudeTranscriptId(summary);
   // Save keeps a project: a chat in a scratch folder has nothing worth keeping.
   const canSave = Boolean(onSave && project);
   const handleSave = () => {
@@ -428,6 +426,7 @@ export function EnvironmentSection({
       {screenSharingLook !== "grouped" && screenSharingRows}
       {claudeSessionId && (
         <ClaudeSessionIdRow
+          key={claudeSessionId}
           id={claudeSessionId}
           label={t("sessionInfo.environment.claudeSessionId")}
           copiedLabel={t("turn.copied")}

@@ -1,6 +1,7 @@
 // Session Info's Environment, drawn by the App (EnvironmentSection.tsx): where the chat runs,
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
+import { claudeTranscriptId } from "../../harnessStatusCardModel";
 import { MACHINE_PLACE_KEYS, machinePlaceGate, machinePlaceModes, machinePlaceOpen } from "../../hybrid/machinePlace";
 import { gatedPlaceModes } from "../../autoCloudLab";
 import { gateAction } from "../../hybrid/blockedAction";
@@ -270,14 +271,11 @@ export function environmentSection(
       ...(input.screenShareNote ? { subtitle: input.screenShareNote } : {}),
     });
   }
-  const claudeSessionId =
-    (summary?.family === "claude" || summary?.harness === "claude") && summary.agentSessionId?.trim()
-      ? summary.agentSessionId.trim()
-      : undefined;
+  const claudeSessionId = claudeTranscriptId(summary);
   if (claudeSessionId)
     rows.push({
       id: "claude-session-id",
-      symbol: "terminal",
+      symbol: "doc.on.doc",
       title: t("sessionInfo.environment.claudeSessionId"),
       detail: claudeSessionId,
       help: claudeSessionId,

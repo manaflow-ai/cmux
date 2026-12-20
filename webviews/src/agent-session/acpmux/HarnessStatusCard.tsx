@@ -13,6 +13,7 @@ import {
   text,
   info,
   authSourceLabel,
+  claudeTranscriptId,
   type StatusField,
   statusCardCopyText,
 } from "./harnessStatusCardModel";
@@ -81,9 +82,11 @@ export function HarnessStatusCard({
   // does not apply. Otherwise a chat with none yet says so plainly.
   const limitsApply = reportedLimits !== undefined || summary.usageLimitsApply !== false;
   const usageLimits = reportedLimits ?? t("status.noLimitYet");
+  const claudeSessionId = claudeTranscriptId(summary);
   const fields: readonly StatusField[] = [
     [t("status.field.version"), version(summary, t)],
     [t("status.field.session"), display(summary.sessionId, t)],
+    ...(claudeSessionId ? [[t("sessionInfo.environment.claudeSessionId"), claudeSessionId] as const] : []),
     [t("status.field.cwd"), display(summary.cwd, t)],
     [t("status.field.host"), display(summary.host ?? summary.peer ?? summary.machine, t)],
     [t("status.field.model"), display(summary.model, t)],

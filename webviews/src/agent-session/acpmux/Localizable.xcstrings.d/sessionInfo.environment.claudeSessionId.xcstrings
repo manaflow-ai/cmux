@@ -2,7 +2,7 @@
   "sourceLanguage": "en",
   "strings": {
     "sessionInfo.environment.claudeSessionId": {
-      "comment": "Agent pane Inspector, Environment: the resumable Claude Code transcript session identifier, which can be copied to resume the chat",
+      "comment": "Session status and the Environment section of Session Info both let people copy this identifier to resume a Claude Code transcript",
       "extractionState": "manual",
       "localizations": {
         "ar": {
