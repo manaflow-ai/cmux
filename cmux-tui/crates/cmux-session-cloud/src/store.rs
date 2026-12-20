@@ -1,7 +1,10 @@
 //! Where sealed blobs go: the person's `/v1/sync` store (cmux-platform, R2), or a folder (tests, benches).
 
-use anyhow::{Context, anyhow, bail};
+#[cfg(feature = "http")]
+use anyhow::anyhow;
+use anyhow::{Context, bail};
 use std::path::PathBuf;
+#[cfg(feature = "http")]
 use std::time::Duration;
 
 /// The sync store refuses blobs over 64 MiB (`sync.too_large`).
@@ -82,141 +85,150 @@ impl BlobStore for FsStore {
     }
 }
 
-/// The signed-in person's `/v1/sync` store.
-pub struct HttpStore {
-    origin: String,
-    credential: String,
-    http: reqwest::Client,
-    runtime: tokio::runtime::Runtime,
-}
-
-const TRIES: u32 = 4;
-
-impl HttpStore {
-    pub fn new(origin: &str, credential: &str) -> anyhow::Result<Self> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let runtime =
-            tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
-        let http = cmux_egress::client_builder("cmux_session_cloud::store")
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("cmux-session-cloud/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(120))
-            .build()?;
-        Ok(Self {
-            origin: origin.trim_end_matches('/').to_string(),
-            credential: credential.to_string(),
-            http,
-            runtime,
-        })
+#[cfg(feature = "http")]
+mod http_store {
+    use super::*;
+    /// The signed-in person's `/v1/sync` store.
+    pub struct HttpStore {
+        origin: String,
+        credential: String,
+        http: reqwest::Client,
+        runtime: tokio::runtime::Runtime,
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.origin)
-    }
+    const TRIES: u32 = 4;
 
-    async fn post_json(
-        &self,
-        path: &str,
-        body: serde_json::Value,
-    ) -> anyhow::Result<serde_json::Value> {
-        let response = self
-            .http
-            .post(self.url(path))
-            .bearer_auth(&self.credential)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| anyhow!("the store did not answer: {}", e.without_url()))?;
-        let status = response.status();
-        let value: serde_json::Value = response.json().await.unwrap_or(serde_json::Value::Null);
-        if !status.is_success() {
-            let code = value.get("code").and_then(|c| c.as_str()).unwrap_or("");
-            bail!("the store refused {path}: {} {code}", status.as_u16());
+    impl HttpStore {
+        pub fn new(origin: &str, credential: &str) -> anyhow::Result<Self> {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
+                .enable_all()
+                .build()?;
+            let http = cmux_egress::client_builder("cmux_session_cloud::store")
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("cmux-session-cloud/", env!("CARGO_PKG_VERSION")))
+                .timeout(Duration::from_secs(120))
+                .build()?;
+            Ok(Self {
+                origin: origin.trim_end_matches('/').to_string(),
+                credential: credential.to_string(),
+                http,
+                runtime,
+            })
         }
-        Ok(value)
-    }
-}
 
-impl BlobStore for HttpStore {
-    fn put(&self, sha256: &str, bytes: &[u8]) -> anyhow::Result<()> {
-        if bytes.len() > MAX_BLOB {
-            bail!("sync.too_large: {} bytes", bytes.len());
+        fn url(&self, path: &str) -> String {
+            format!("{}{path}", self.origin)
         }
-        let url = self.url(&format!("/v1/sync/blobs/{sha256}"));
-        self.runtime.block_on(async {
-            let mut last = anyhow!("the store did not answer");
-            for attempt in 0..TRIES {
-                if attempt > 0 {
-                    tokio::time::sleep(Duration::from_millis(250 << attempt)).await;
-                }
-                let sent = self
-                    .http
-                    .put(&url)
-                    .bearer_auth(&self.credential)
-                    .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-                    .body(bytes.to_vec())
-                    .send()
-                    .await;
-                match sent {
-                    Ok(r) if r.status().is_success() => return Ok(()),
-                    Ok(r) if r.status().is_server_error() => {
-                        last = anyhow!("the store answered {}", r.status().as_u16());
-                    }
-                    Ok(r) => bail!("the store refused a blob: {}", r.status().as_u16()),
-                    Err(e) => last = anyhow!("the store did not answer: {}", e.without_url()),
-                }
+
+        async fn post_json(
+            &self,
+            path: &str,
+            body: serde_json::Value,
+        ) -> anyhow::Result<serde_json::Value> {
+            let response = self
+                .http
+                .post(self.url(path))
+                .bearer_auth(&self.credential)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| anyhow!("the store did not answer: {}", e.without_url()))?;
+            let status = response.status();
+            let value: serde_json::Value = response.json().await.unwrap_or(serde_json::Value::Null);
+            if !status.is_success() {
+                let code = value.get("code").and_then(|c| c.as_str()).unwrap_or("");
+                bail!("the store refused {path}: {} {code}", status.as_u16());
             }
-            Err(last)
-        })
+            Ok(value)
+        }
     }
 
-    fn get(&self, sha256: &str) -> anyhow::Result<Vec<u8>> {
-        let url = self.url(&format!("/v1/sync/blobs/{sha256}"));
-        self.runtime.block_on(async {
-            let mut last = anyhow!("the store did not answer");
-            for attempt in 0..TRIES {
-                if attempt > 0 {
-                    tokio::time::sleep(Duration::from_millis(250 << attempt)).await;
-                }
-                match self.http.get(&url).bearer_auth(&self.credential).send().await {
-                    Ok(r) if r.status().is_success() => {
-                        return Ok(r
-                            .bytes()
-                            .await
-                            .map_err(|e| anyhow!("{}", e.without_url()))?
-                            .to_vec());
-                    }
-                    Ok(r) if r.status().is_server_error() => {
-                        last = anyhow!("the store answered {}", r.status().as_u16());
-                    }
-                    Ok(r) => bail!("the store refused {sha256}: {}", r.status().as_u16()),
-                    Err(e) => last = anyhow!("the store did not answer: {}", e.without_url()),
-                }
+    impl BlobStore for HttpStore {
+        fn put(&self, sha256: &str, bytes: &[u8]) -> anyhow::Result<()> {
+            if bytes.len() > MAX_BLOB {
+                bail!("sync.too_large: {} bytes", bytes.len());
             }
-            Err(last)
-        })
-    }
+            let url = self.url(&format!("/v1/sync/blobs/{sha256}"));
+            self.runtime.block_on(async {
+                let mut last = anyhow!("the store did not answer");
+                for attempt in 0..TRIES {
+                    if attempt > 0 {
+                        tokio::time::sleep(Duration::from_millis(250 << attempt)).await;
+                    }
+                    let sent = self
+                        .http
+                        .put(&url)
+                        .bearer_auth(&self.credential)
+                        .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                        .body(bytes.to_vec())
+                        .send()
+                        .await;
+                    match sent {
+                        Ok(r) if r.status().is_success() => return Ok(()),
+                        Ok(r) if r.status().is_server_error() => {
+                            last = anyhow!("the store answered {}", r.status().as_u16());
+                        }
+                        Ok(r) => bail!("the store refused a blob: {}", r.status().as_u16()),
+                        Err(e) => last = anyhow!("the store did not answer: {}", e.without_url()),
+                    }
+                }
+                Err(last)
+            })
+        }
 
-    fn has(&self, sha256: &str) -> anyhow::Result<bool> {
-        let answer = self.runtime.block_on(
-            self.post_json("/v1/sync/blobs/missing", serde_json::json!({ "sha256": [sha256] })),
-        )?;
-        let missing =
-            answer.get("missing").and_then(|m| m.as_array()).context("no missing list")?;
-        Ok(missing.is_empty())
-    }
+        fn get(&self, sha256: &str) -> anyhow::Result<Vec<u8>> {
+            let url = self.url(&format!("/v1/sync/blobs/{sha256}"));
+            self.runtime.block_on(async {
+                let mut last = anyhow!("the store did not answer");
+                for attempt in 0..TRIES {
+                    if attempt > 0 {
+                        tokio::time::sleep(Duration::from_millis(250 << attempt)).await;
+                    }
+                    match self.http.get(&url).bearer_auth(&self.credential).send().await {
+                        Ok(r) if r.status().is_success() => {
+                            return Ok(r
+                                .bytes()
+                                .await
+                                .map_err(|e| anyhow!("{}", e.without_url()))?
+                                .to_vec());
+                        }
+                        Ok(r) if r.status().is_server_error() => {
+                            last = anyhow!("the store answered {}", r.status().as_u16());
+                        }
+                        Ok(r) => bail!("the store refused {sha256}: {}", r.status().as_u16()),
+                        Err(e) => last = anyhow!("the store did not answer: {}", e.without_url()),
+                    }
+                }
+                Err(last)
+            })
+        }
 
-    fn set_root(&self, pair: &str, hashes: &[String]) -> anyhow::Result<()> {
-        let tree = tree_bytes(hashes);
-        let sha = crate::sha256_hex(&tree);
-        self.put(&sha, &tree)?;
-        self.runtime.block_on(
-            self.post_json("/v1/sync/roots", serde_json::json!({ "pair": pair, "tree": sha })),
-        )?;
-        Ok(())
-    }
+        fn has(&self, sha256: &str) -> anyhow::Result<bool> {
+            let answer = self.runtime.block_on(
+                self.post_json("/v1/sync/blobs/missing", serde_json::json!({ "sha256": [sha256] })),
+            )?;
+            let missing =
+                answer.get("missing").and_then(|m| m.as_array()).context("no missing list")?;
+            Ok(missing.is_empty())
+        }
 
-    fn describe(&self) -> String {
-        format!("{} /v1/sync", self.origin)
+        fn set_root(&self, pair: &str, hashes: &[String]) -> anyhow::Result<()> {
+            let tree = tree_bytes(hashes);
+            let sha = crate::sha256_hex(&tree);
+            self.put(&sha, &tree)?;
+            self.runtime.block_on(
+                self.post_json("/v1/sync/roots", serde_json::json!({ "pair": pair, "tree": sha })),
+            )?;
+            Ok(())
+        }
+
+        fn describe(&self) -> String {
+            format!("{} /v1/sync", self.origin)
+        }
     }
 }
+
+#[cfg(feature = "http")]
+pub use http_store::HttpStore;
