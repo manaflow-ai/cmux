@@ -22,6 +22,9 @@ struct AgentPickerList: Equatable {
     /// The Mac's other launchers, in its order.
     let more: [Row]
 
+    /// No agent but the chat's own: the picker lists the chat's models with no provider rows.
+    var isEmpty: Bool { main.isEmpty && more.isEmpty }
+
     /// `own` is the chat's harness: its agent is the chat's, so it is not offered again (its
     /// other launchers stay reachable under More Agents).
     init(agents: [AgentHarnessChoice], own: String?) {
@@ -53,15 +56,41 @@ struct AgentPickerList: Equatable {
     }
 
     /// The agent's mark as a menu row's icon, in its own colors (a menu tints a template image).
-    /// Nil for an agent with no mark: the row is its name alone.
-    @MainActor static func mark(_ agent: String, dark: Bool) -> Image? {
-        let key = "\(agent.lowercased())|\(dark)"
+    /// `checked`: the provider whose model is in force, its mark with a check badge in its corner
+    /// (iOS draws no checkmark on a submenu row). Nil for an agent with no mark.
+    @MainActor static func mark(_ agent: String, dark: Bool, checked: Bool = false) -> Image? {
+        let key = "\(agent.lowercased())|\(dark)|\(checked)"
         if let cached = markCache[key] { return cached }
         guard let spec = AgentBrandCatalog.spec(forAgent: agent, pointSize: 20),
               let image = AgentBrandRenderer.image(spec, pixelSize: 60, style: .brand, dark: dark) else { return nil }
-        let mark = Image(uiImage: UIImage(cgImage: image, scale: 3, orientation: .up).withRenderingMode(.alwaysOriginal))
+        var ui = UIImage(cgImage: image, scale: 3, orientation: .up)
+        if checked { ui = badged(ui, dark: dark) }
+        let mark = Image(uiImage: ui.withRenderingMode(.alwaysOriginal))
         markCache[key] = mark
         return mark
+    }
+
+    /// `logo` with a filled check badge on its lower trailing corner, ringed in the menu's own
+    /// background so it reads apart from the logo.
+    @MainActor static func badged(_ logo: UIImage, dark: Bool) -> UIImage {
+        let size = logo.size
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = logo.scale
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            logo.draw(in: CGRect(origin: .zero, size: size))
+            let badge = size.width * 0.55
+            let rect = CGRect(x: size.width - badge - 1.5, y: size.height - badge - 1.5, width: badge, height: badge)
+            (dark ? UIColor(white: 0.17, alpha: 1) : UIColor(white: 0.97, alpha: 1)).setFill()
+            UIBezierPath(ovalIn: rect.insetBy(dx: -1.5, dy: -1.5)).fill()
+            UIColor.systemBlue.setFill()
+            UIBezierPath(ovalIn: rect).fill()
+            let config = UIImage.SymbolConfiguration(pointSize: badge * 0.55, weight: .bold)
+            if let check = UIImage(systemName: "checkmark", withConfiguration: config)?
+                .withTintColor(.white, renderingMode: .alwaysOriginal) {
+                let c = check.size
+                check.draw(in: CGRect(x: rect.midX - c.width / 2, y: rect.midY - c.height / 2, width: c.width, height: c.height))
+            }
+        }
     }
 
     @MainActor private static var markCache: [String: Image] = [:]

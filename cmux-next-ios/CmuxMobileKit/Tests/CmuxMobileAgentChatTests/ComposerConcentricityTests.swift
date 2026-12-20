@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 @testable import CmuxMobileAgentChat
 
@@ -10,16 +11,20 @@ import Testing
         let glyph = ComposerGlyphs(scale: scale)
         // The circle's centre is `sendGap + circle / 2` in from both edges; a concentric corner
         // has its centre there too.
-        #expect(glyph.cardRadius == glyph.circle / 2 + glyph.sendGap)
+        #expect(same(glyph.cardRadius, glyph.circle / 2 + glyph.sendGap))
         // One corner for the capsule at rest and the card with a draft.
-        #expect(glyph.cardRadius == (glyph.target + 2 * ChatComposerMetrics.edge) / 2)
-        #expect(glyph.attachmentRadius == glyph.cardRadius - ChatComposerMetrics.attachmentInset)
+        #expect(same(glyph.cardRadius, (glyph.target + 2 * ChatComposerMetrics.edge) / 2))
+        #expect(same(glyph.attachmentRadius, glyph.cardRadius - ChatComposerMetrics.attachmentInset))
     }
 
     @Test func defaultSizeMatchesTheMeasures() {
         let glyph = ComposerGlyphs(scale: 1)
-        #expect(glyph.sendGap == 7)
-        #expect(glyph.cardRadius == 23)
-        #expect(glyph.attachmentRadius == 11)
+        #expect(same(glyph.sendGap, 7))
+        #expect(same(glyph.cardRadius, 23))
+        #expect(same(glyph.attachmentRadius, 11))
     }
+
+    /// Equal to a hundredth of a point: the simulator run reported "23.0 == 23.0" failing on exact
+    /// CGFloat equality.
+    private func same(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.01 }
 }
