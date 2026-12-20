@@ -14,6 +14,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 DEAD = "cmux-fleet-linux-x64"
 NETEM = "cmux-has-netem"
@@ -39,7 +45,7 @@ class NetemRouteOwned(unittest.TestCase):
     def test_serial_backend_deploys_reserve_the_vm_for_vm_jobs(self):
         # A runner advertising cmux-linux as well can take an ordinary job before the deploy.
         workflow = ROOT / ".github" / "workflows" / "backend.yml"
-        jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+        jobs = _safe_load_yaml(workflow.read_text(encoding="utf-8"))["jobs"]
         expected = (
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
             "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name "

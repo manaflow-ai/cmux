@@ -24,6 +24,12 @@ import sys
 import unittest
 from pathlib import Path
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci" / "_vendor"))
 import yaml  # noqa: E402
@@ -140,14 +146,14 @@ def violations(name: str, doc: dict) -> list[str]:
 def all_violations() -> list[str]:
     out = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        doc = _safe_load_yaml(path.read_text(encoding="utf-8"))
         if isinstance(doc, dict):
             out.extend(violations(path.name, doc))
     return out
 
 
 def workflow(on: str, job_if: str) -> dict:
-    return yaml.safe_load(f"on:\n  {on}:\njobs:\n  a:\n    if: \"{job_if}\"\n    runs-on: ubuntu-24.04\n"
+    return _safe_load_yaml(f"on:\n  {on}:\njobs:\n  a:\n    if: \"{job_if}\"\n    runs-on: ubuntu-24.04\n"
                           "    steps:\n      - run: true\n")
 
 
@@ -193,7 +199,7 @@ class PullRequestTargetTrustGateTest(unittest.TestCase):
         self.assertEqual(violations("w.yml", doc), [])
 
     def test_a_step_name_read_needs_the_job_gate(self):
-        doc = yaml.safe_load(
+        doc = _safe_load_yaml(
             "on:\n  pull_request_target:\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
             "      - if: startsWith(github.head_ref, 'lane/')\n        run: true\n")
         self.assertEqual(len(violations("w.yml", doc)), 1)
