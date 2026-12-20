@@ -75,7 +75,7 @@ mod feature_gate_tests {
     #[test]
     fn elapsed_available_without_optional_features() {
         let clock = crate::elapsed::Elapsed::system();
-        assert!(clock.elapsed().is_some());
+        assert!(clock.and_then(|c| c.elapsed()).is_some());
     }
 
     #[cfg(feature = "stamp")]
