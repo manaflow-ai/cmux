@@ -376,7 +376,8 @@ test("selectTableCellForTarget resolves the right-clicked cell, preserves intra-
     // Right-clicking the outside paragraph returns null even though selection is in the table.
     expect(selectTableCellForTarget(view, { target: outsideParagraph, clientX: 0, clientY: 0, buttons: 2 })).toBeNull();
 
-    // Right-clicking B2 then running deleteRow deletes row B (B1 | B2), not row A.
+    // Move caret back to H1, then right-clicking B2 selects B2 and deleteRow removes row B (B1 | B2), not row A.
+    focusCell(view, 0, 0);
     selectTableCellForTarget(view, { target: b2, clientX: 0, clientY: 0, buttons: 2 });
     expect(runTableAction(view, "deleteRow")).toBe(true);
     expect(serialize()).toBe("Hello\n\n| H1 | H2 |\n| -- | -- |\n| A1 | A2 |");

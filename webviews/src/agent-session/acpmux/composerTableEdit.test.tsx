@@ -221,7 +221,7 @@ test("right-clicking a table cell exposes GFM-safe table actions and acts on the
   expect(menuLabels()).not.toContain("Delete Row");
   clickMenuItem("Add Column Right");
   await settle();
-  expect(field().value().trim()).toBe("Intro\n\n| H1 |    | H2 |\n| -- | -- | -- |\n| A1 |    | A2 |");
+  expect(field().value().trim()).toBe("Intro\n\n| H1 |    | H2 |\n| -- | :- | -- |\n| A1 |    | A2 |");
 
   const a2 = [...host.querySelectorAll("td")].find((el) => el.textContent === "A2")!;
   await rightClick(a2);
