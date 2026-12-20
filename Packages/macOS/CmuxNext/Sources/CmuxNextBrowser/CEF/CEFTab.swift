@@ -143,7 +143,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var loadSinceCreation: URL?
     /// Focus cmux asked for while the page could not take it (no browser yet, or not shown):
     /// granted once the page shows (``grantPendingFocusIfShown()``).
-    @ObservationIgnored var pendingFocus = false {
+    @ObservationIgnored public internal(set) var pendingFocus = false {
         didSet {
             guard pendingFocus != oldValue else { return }
             // The ask is granted or taken back: nothing waits for its window to come on screen any more.
@@ -494,13 +494,13 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // paints: Chromium's own window never inherits the view's. This
         // browser has heard nothing yet, whatever an earlier one was told.
         sentColorScheme = nil
+        if host.freezesPlaceholder, host.placeholder === self { agentRelay.resumeWaiters(true); freezeNeverShownPage(browser); if !navigates { documentArrived() }; return }
         reapplyColorScheme()
         applyPasswordFill()
         leaveAutomaticDownloadsToCmux(browser)
         if pageFilesChosen != nil { runtime.applyFileDialogRoute(self) }
         applyDeviceEmulation()
         agentRelay.browserAttached()
-        if host.freezesPlaceholder, host.placeholder === self { freezeNeverShownPage(browser) }
         if machine.state.isAudioMuted { applyAudioMute() }
         // Focus asked for while the page was being created applies only if
         // the page is still shown: CEF's SetFocus activates (orders front)
@@ -549,7 +549,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         reportLaunchMark(CEFLaunchMarks.inputReady)
         // In tree, an ask whose grant left the keyboard on no view of this page is kept (`grantFocus`): the document
         // drew, so its view is in the container now. A grant that lands reports the page ready itself.
-        if pendingFocus, presentation == .inTree {
+        if pendingFocus {
             grantPendingFocusIfShown()
             if !pendingFocus { return }
         }
@@ -830,8 +830,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func setFocused(_ focused: Bool) {
         dropPageWindowWait() // a grant waiting for its page window is asked anew, or taken back
-        let shown = isShown
-        let wasEmbedderActive = isEmbedderActive
+        let shown = isShown, wasEmbedderActive = isEmbedderActive, wasPending = pendingFocus
         host.lifecycleTrace.record(id, "focus(\(focused)) created=\(browserID != nil) shown=\(shown)")
         if focused { runtime.ownChatRenderer.focused(ObjectIdentifier(self), url: state.url ?? pendingURL, browser: browserID) }
         // Never activate a hidden page's window (see `attach`): a hidden page keeps the ask until it shows.
@@ -842,7 +841,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             isEmbedderActive = false
         }
         guard !focused || canTake, let browserID else { return }
-        if focused { grantFocus(browserID) } else {
+        if focused { grantFocus(browserID); if wasPending, !pendingFocus, hasDocument { onReadyForKeys?() } } else {
             if wasEmbedderActive {
                 _ = runtime.shim?.browserSetEmbedderActive?(browserID, 0)
             }
@@ -904,7 +903,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         if visible, !isOccluded, pastFirstRealPage, documentSettled, !pageChromeSampling.sampledWhileVisible, !pageChromeSampling.samplingInFlight {
             samplePageBackdrop()
         }
-        guard visible == isOccluded else { if visible { ensurePresentedIfContainerVisible() }; return }
+        guard visible == isOccluded else { if visible { ensurePresentedIfContainerVisible(); grantPendingFocusIfShown() }; return }
         isOccluded = !visible
         // Shown again after a hide: the page window may come back without the see-through switch (`SeeThroughReassert`).
         if visible { reassertSeeThrough(.shown) }

@@ -88,6 +88,8 @@ final class CEFVerificationBridge {
                     }
                 } catch {
                     runtime.logger.info("verification detector: \(method, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                    if case BrowserTabError.timedOut = error { return }
+                    if case BrowserTabError.closed = error { return }
                 }
             }
         }

@@ -74,6 +74,8 @@ final class CEFMediaBridge {
                     _ = try await runtime.devTools(browser, method: method, params: params)
                 } catch {
                     runtime.logger.info("media hub: \(method, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                    if case BrowserTabError.timedOut = error { return }
+                    if case BrowserTabError.closed = error { return }
                 }
             }
         }

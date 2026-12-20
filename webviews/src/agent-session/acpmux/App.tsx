@@ -8882,6 +8882,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     });
     if (pending.revealTurn) revealRef.current(pending.revealTurn, pending.sessionId);
   };
+  const focusChatAfterNewTabLeave = useRef(false);
   const adoptSession = useCallback(
     (adoption: SessionAdoption) => {
       markDocumentBecameChat();
@@ -8894,6 +8895,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       paintReported.current = false;
       settledReported.current = undefined;
       liveReported.current = undefined;
+      if (newTabNow.current !== undefined) focusChatAfterNewTabLeave.current = true;
       setStartingPrompt(false);
       setAdoptingSession(adoption.sessionId);
       setAwaitsChat(true);
@@ -8930,6 +8932,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // An existing chat's adoption still reading its place never opens over this one.
     adoptionTicket.current += 1;
     pendingAdoption.current = undefined;
+    if (newTabNow.current !== undefined) focusChatAfterNewTabLeave.current = true;
     setStartingPrompt(false);
     setAdoptingSession(undefined);
     setAwaitsChat(false);
@@ -11060,9 +11063,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // under a "couldn't start" card: Leo, 2026-11-17, "this is an old bad deprecated view. this
   // should not have been shown." (test/new-tab-start-frames.test.ts).
   const failedSwitch = switchView.intent?.phase === "failed" ? switchView.intent : undefined;
-  /// Every New Tab start leaves its page this way (the screen's `leave`, Classic's `chatFromNewTab`):
-  /// the page is kept until the start opens a chat or fails.
-  const focusChatAfterNewTabLeave = useRef(false);
+  /// Every New Tab start or spare adoption leaves its page this way (the screen's `leave`,
+  /// Classic's `chatFromNewTab`, `adoptSession`, `adoptSeed`): the unparked chat composer claims
+  /// DOM focus once shown instead of leaving `document.activeElement` on `document.body`.
   useLayoutEffect(() => {
     if (!showsChatView || !focusChatAfterNewTabLeave.current) return;
     focusChatAfterNewTabLeave.current = false;

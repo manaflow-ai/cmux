@@ -209,7 +209,7 @@ final class FocusEffectApplier: FocusEffectApplying {
             }
             if let previous = inTreePage, previous !== page { dropInTreeFocusAsk() }
             inTreePage = page
-            if !((page as? CEFTab)?.inTreeViewHasKeyboard ?? responder(of: window, isInside: page.contentView)) { setPageFocus(page, true) }
+            if (page as? CEFTab)?.pendingFocus == true || !((page as? CEFTab)?.inTreeViewHasKeyboard ?? responder(of: window, isInside: page.contentView)) { setPageFocus(page, true) }
         case .childWindow:
             dropInTreeFocusAsk() // an in-tree page focused before keeps no ask (no-op with in-tree pages off)
             // The page the person left for a creation keeps no keys while it is on its way: this window takes them now (P0 INVERSE-KEY).
@@ -226,7 +226,7 @@ final class FocusEffectApplier: FocusEffectApplying {
             // accessibility raise, the palette) is no ask, or every re-apply takes the keys away.
             if pageFocus.page === page {
                 if anotherPageWindowIsKey(than: page, in: window) { pageFocus.refocus(page, afterClick: false) }
-                else if controller.services.keyWindowSource() === window { pageFocus.refocus(page) }
+                else if controller.services.keyWindowSource() === window { pageFocus.refocus(page, afterClick: (page as? CEFTab)?.pendingFocus != true) }
                 return
             }
             // One key change (#24913): the old page blurs without this window taking the keys
