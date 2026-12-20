@@ -32,6 +32,40 @@ import Testing
         #expect(!store.toolRuns.contains(conv), "the run ended: no tool")
     }
 
+    @Test func aSilentRunClearsItsActivityWithoutWaitingForAnotherMessage() {
+        let store = HomeStore(source: MockHomeSource(options: .immediate))
+        store.handle(.connection(.online))
+        activity(store, "Writing the reply")
+        func send(_ text: String, seq: UInt64, final: Bool) {
+            let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "answer",
+                                      isTalk: true, seq: seq, text: text, isFinal: final)
+            store.handle(.live(.delta(delta)))
+        }
+        send(" NO_", seq: 0, final: false)
+        send("REPLY ", seq: 1, final: true)
+        #expect(store.liveRun(in: conv)?.activity?.line == "Writing the reply")
+        let done = HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done")
+        store.handle(.live(.run(done)))
+        #expect(store.liveRun(in: conv) == nil)
+        #expect(store.timeline(for: conv).streams.isEmpty)
+        activity(store, "Writing the reply")
+        send("late", seq: 0, final: true)
+        #expect(store.liveRun(in: conv) == nil)
+    }
+
+    @Test func aLiteralMentionOfTheSilenceMarkerKeepsItsReplyUntilPosted() {
+        let store = HomeStore(source: MockHomeSource(options: .immediate))
+        store.handle(.connection(.online))
+        activity(store, "Writing the reply")
+        let text = "NO_REPLY is the value you asked about."
+        let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "answer",
+                                  isTalk: true, seq: 0, text: text, isFinal: true)
+        store.handle(.live(.delta(delta)))
+        let done = HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done")
+        store.handle(.live(.run(done)))
+        #expect(store.liveRun(in: conv)?.text == text)
+    }
+
     @Test func modelLinesAreNotTools() {
         for line in HomeLiveActivity.modelLines {
             #expect(!HomeLiveActivity(line: line, since: .distantPast).isTool)

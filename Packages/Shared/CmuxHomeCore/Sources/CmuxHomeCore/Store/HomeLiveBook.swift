@@ -154,6 +154,11 @@ struct HomeLiveBook {
             if let turn = change.turn { turns[key] = turn }
             if change.status == "done", runs[key]?.awaitingReply == true { return .ignored }
             if change.status == "done", var run = runs[key], run.hasTalk {
+                // Chief consumes this exact final reply without posting a message
+                // (optchat-chief, membership::is_no_reply). No hand-off will arrive.
+                if talk(in: run).last?.trimmingCharacters(in: .whitespacesAndNewlines) == "NO_REPLY" {
+                    return end(key) ? .changed : .ignored
+                }
                 // The line keeps its row until the reply took the bubble's place (the view closes it after).
                 run.awaitingReply = true
                 runs[key] = run
@@ -262,11 +267,15 @@ struct HomeLiveBook {
             .filter { !$0.text.isEmpty }
     }
 
-    private func liveRun(_ key: Key, _ run: Run) -> HomeLiveRun {
-        let talk = run.order.enumerated().filter { run.steps[$0.element]?.isTalk == true }
+    private func talk(in run: Run) -> [String] {
+        run.order.enumerated().filter { run.steps[$0.element]?.isTalk == true }
             .sorted { (Self.place(run.steps[$0.element]), $0.offset) < (Self.place(run.steps[$1.element]), $1.offset) }
             .compactMap { run.steps[$0.element]?.text }
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private func liveRun(_ key: Key, _ run: Run) -> HomeLiveRun {
+        let talk = self.talk(in: run)
         let thought = run.lastThought?.thoughtHeadline
         return HomeLiveRun(participant: key.author, run: key.run, turn: turn(of: key),
                            text: talk.joined(separator: "\n\n"), activity: run.activity, thought: thought)
