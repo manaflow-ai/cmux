@@ -77,7 +77,7 @@ import Testing
     /// The events up to and including the first that `last` accepts (one iterator for the whole test).
     static func events(_ iterator: inout AsyncStream<Event>.Iterator, until last: (Event) -> Bool) async -> [Event] {
         var seen: [Event] = []
-        while let event = await iterator.next() {
+        while let event = await iterator.next(isolation: #isolation) {
             seen.append(event)
             if last(event) { break }
         }
