@@ -147,6 +147,7 @@ impl Brain {
             }
             AgentEvent::Down => {
                 self.agents_up = false;
+                self.orphan_wait = None;
                 self.orphan_profile_revisions.clear();
                 self.connection_generation = self.connection_generation.wrapping_add(1);
                 self.denial_checks.clear();
@@ -412,14 +413,15 @@ impl Brain {
         }
         // A previously idle receipt may have progressed (e.g. a
         // background turn started). Re-evaluate before accepting work.
-        if self.idle_misses.remove(&session.session_id).is_some() {
+        if self.agents_up && self.idle_misses.remove(&session.session_id).is_some() {
             self.adopt_orphans(false);
             self.maybe_start_turn();
             return;
         }
         // Reconcile the end of an adopted turn or a missed permission
         // request. The resume takes precedence over later messages.
-        if self.orphan_wait.is_some()
+        if self.agents_up
+            && self.orphan_wait.is_some()
             && (session.status != SessionStatus::Running || session.pending_permissions > 0)
             && self
                 .state
@@ -561,6 +563,9 @@ impl Brain {
                     let Some(s) = s else {
                         return Ok(None);
                     };
+                    if !s.harness.is_empty() {
+                        self.orphan_profile_revisions.remove(&orphan.session);
+                    }
                     crate::turn::observe_profile(
                         &self.chat,
                         &mut self.orphan_profile_revisions,

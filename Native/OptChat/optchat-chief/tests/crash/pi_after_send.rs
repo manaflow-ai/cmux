@@ -363,7 +363,45 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         ));
     }
     h.agents.set_events("s1", events);
-    if route == "untrusted_missing_probe" {
+    if route == "untrusted_missing_low_info" {
+        h.agents.inner.lock().unwrap().session_state_seq = 0;
+        h.connect_with(vec![
+            serde_json::from_value(json!({
+                "sessionId":"s1","name":"old","harness":"claude","status":"idle","stateSeq":40
+            }))
+            .unwrap(),
+        ]);
+    } else if route == "untrusted_missing_before_up" {
+        use optchat_chief::{acpmux::AgentEvent, brain::Input};
+        let info = |profile: &str, status: &str, seq| {
+            serde_json::from_value(json!({
+                "sessionId":"s1","name":"old","harness":profile,"status":status,"stateSeq":seq
+            }))
+            .unwrap()
+        };
+        {
+            let mut peer = h.agents.inner.lock().unwrap();
+            peer.session_status.insert("s1".into(), "running".into());
+            peer.session_harness = Some("claude".into());
+            peer.events_error = None;
+        }
+        h.connect_with(vec![info("claude", "running", 0)]);
+        assert_eq!(h.brain.state().orphans.len(), 1);
+        h.brain.step(Input::from(AgentEvent::Down));
+        {
+            let mut peer = h.agents.inner.lock().unwrap();
+            peer.events_error = Some("events: no session matches s1".into());
+            peer.specs.clear();
+        }
+        h.brain.step(Input::from(AgentEvent::SessionChanged(info(
+            "claude", "idle", 1,
+        ))));
+        h.brain.step(Input::from(AgentEvent::Up(vec![info(
+            "unknown-harness",
+            "idle",
+            2,
+        )])));
+    } else if route == "untrusted_missing_probe" {
         use optchat_chief::{acpmux::AgentEvent, brain::Input};
         {
             let mut peer = h.agents.inner.lock().unwrap();
@@ -620,4 +658,14 @@ fn a_pi_result_cannot_skip_a_newer_change_for_a_delayed_zero_revision() {
 #[test]
 fn a_pi_result_cannot_skip_an_info_probe_for_an_older_delayed_change() {
     check_observed("untrusted_missing_probe");
+}
+
+#[test]
+fn a_pi_result_cannot_ignore_the_replacement_daemons_initial_revision() {
+    check_observed("untrusted_missing_low_info");
+}
+
+#[test]
+fn a_pi_result_cannot_skip_a_reconnect_list_after_an_early_idle_change() {
+    check_observed("untrusted_missing_before_up");
 }

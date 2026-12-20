@@ -47,6 +47,7 @@ impl Acpmux {
         stop_if_idle: bool,
         interrupt_text: bool,
         resume: bool,
+        profiles: Arc<super::profiles::Profiles>,
     ) {
         let mut routes = self
             .turns
@@ -58,6 +59,7 @@ impl Acpmux {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(super::ActiveClient {
             rpc: client,
+            profiles,
             stop_if_idle,
             interrupt_text,
             resume,

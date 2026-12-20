@@ -357,18 +357,38 @@ fn verify_saved_answer(
         return Ok(());
     }
     if !missing && let Some(summary) = agents.recovery_session(session)? {
+        // A direct probe may already be on the replacement link while
+        // the prior daemon's list is still being dispatched.
+        if !summary.harness.is_empty() {
+            revisions.remove(session);
+        }
         observe_profile(chat, revisions, &summary, false)?;
     }
     // Losing a journal or an info row does not admit an observed profile.
     let key = crate::state::pending_profile_key(session);
-    let Some(profile) = chat.state(&key).map_err(|e| e.to_string())? else {
+    let disk = chat.state(&key).map_err(|e| e.to_string())?;
+    let live = agents.recovery_profile(session)?;
+    if live.is_some() && disk != live {
+        chat.put_state(&[(key.clone(), live.clone())])
+            .map_err(|e| e.to_string())?;
+    }
+    let Some(profile) = live.as_ref().or(disk.as_ref()) else {
         return Ok(());
     };
-    let catalog = agents.recovery_catalog(session, &profile)?;
+    let result = agents.recovery_catalog(session, profile);
+    let latest = agents.recovery_profile(session)?;
+    if latest != live {
+        if latest.is_some() {
+            chat.put_state(&[(key, latest)])
+                .map_err(|e| e.to_string())?;
+        }
+        return Err(crate::acpmux::READING.into());
+    }
+    let catalog = result?;
     // Keep the observation until forget_fold commits delivery. A
     // partial retirement may require another pass before then.
     let mut writes = Vec::new();
-    if let Err(reason) = crate::harness_gate::admit_profile(&catalog, &profile) {
+    if let Err(reason) = crate::harness_gate::admit_profile(&catalog, profile) {
         log(&format!("adopted turn {session}: {reason}"));
         let notice = crate::harness_gate::refusal(&reason);
         writes.push((crate::state::pi_failed_key(session), Some(notice)));

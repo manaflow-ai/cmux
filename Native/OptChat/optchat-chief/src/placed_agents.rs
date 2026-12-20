@@ -310,6 +310,9 @@ impl AgentPort for PlacedPort {
     fn recovery_session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
         self.port(id).recovery_session(id)
     }
+    fn recovery_profile(&self, id: &str) -> Result<Option<String>, String> {
+        self.port(id).recovery_profile(id)
+    }
     fn recovery_catalog(&self, session: &str, harness: &str) -> Result<Value, String> {
         self.port(session).recovery_catalog(session, harness)
     }

@@ -233,6 +233,34 @@ fn serve_with_history(
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"no session matches s-1"}}),
                             );
                         }
+                        "_acpmux/info" if unknown.contains(&"changed-during-lookup") => {
+                            send(reply(
+                                json!({"sessionId":"s-1","name":"old","harness":"claude","status":"idle","stateSeq":1}),
+                            ));
+                        }
+                        "_acpmux/info" if unknown.contains(&"changed-before-missing") => {
+                            send(
+                                json!({"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{
+                                    "sessionId":"s-1","session":{"sessionId":"s-1","name":"old","harness":"unknown-harness",
+                                    "status":"idle","stateSeq":2}
+                                }}),
+                            );
+                            send(
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32002,"message":"no session matches s-1"}}),
+                            );
+                        }
+                        "_acpmux/harnesses"
+                            if unknown.contains(&"changed-during-lookup") && !refused_catalog =>
+                        {
+                            refused_catalog = true;
+                            send(
+                                json!({"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{
+                                    "sessionId":"s-1","session":{"sessionId":"s-1","name":"old","harness":"unknown-harness",
+                                    "status":"idle","stateSeq":3}
+                                }}),
+                            );
+                            send(reply(common::catalog()));
+                        }
                         "_acpmux/info" if unknown.contains(&"slow-catalog") => {
                             send(reply(
                                 json!({"sessionId":"s-1","name":"x","harness":"pi","status":"idle"}),
@@ -3907,5 +3935,58 @@ fn delayed_refusal(scenario: &'static [&'static str]) {
             .filter(|q| q["method"] == "_acpmux/harnesses")
             .count(),
         1
+    );
+}
+
+#[test]
+fn a_pi_result_cannot_ignore_a_change_that_precedes_a_missing_probe() {
+    pending_on_wire(&["changed-before-missing", "guarded-close"]);
+}
+
+#[test]
+fn a_pi_result_cannot_ignore_a_change_that_precedes_the_catalog_reply() {
+    pending_on_wire(&["changed-during-lookup", "guarded-close"]);
+}
+
+fn pending_on_wire(scenario: &'static [&'static str]) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with_history(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        scenario,
+        Vec::new(),
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    // The link reader forwards watch changes, but the brain is busy
+    // in adoption and cannot dispatch one until this call returns.
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let key = "fold-pi-failure/s-1";
+    chat.put_state(&[
+        (key.into(), Some("answer:unverified words".into())),
+        ("fold-pending-profile/s-1".into(), Some("claude".into())),
+    ])
+    .unwrap();
+    let orphan = turn::Orphan {
+        session: "s-1".into(),
+        after: 0,
+        owner_stopped: false,
+    };
+    let adopt = || turn::adopt_orphan(&*port, &chat, &orphan, &|_| {});
+    if let Err(why) = adopt() {
+        assert!(why.contains("waiting for an adoption page"), "{why}");
+        assert_eq!(
+            chat.state(key).unwrap().as_deref(),
+            Some("answer:unverified words")
+        );
+        adopt().unwrap();
+    }
+    let body = chat.state(key).unwrap().unwrap();
+    assert!(
+        body.starts_with("refused: ") && !body.contains("unverified words"),
+        "{body}"
     );
 }

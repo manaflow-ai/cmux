@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::rpc::{Notification, RpcClient, RpcError};
 
 mod models;
+mod profiles;
 mod recovery;
 pub use models::ModelCatalog;
 pub use recovery::HistoryPass;
@@ -502,6 +503,11 @@ pub trait AgentPort: Send + Sync {
     fn recovery_session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
         self.session(id)
     }
+    /// The profile already seen on this link, including watch updates
+    /// waiting for the brain to return from a probe.
+    fn recovery_profile(&self, _id: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     /// Like recovery_session, this is called on the brain thread.
     fn recovery_catalog(&self, _session: &str, _harness: &str) -> Result<Value, String> {
         self.harness_catalog()
@@ -778,6 +784,7 @@ impl Drop for Receipt {
 /// Capabilities and event subscriptions belong to a single transport.
 /// A watch on another daemon only reports session summaries.
 struct ActiveClient {
+    profiles: Arc<profiles::Profiles>,
     rpc: Arc<RpcClient>,
     stop_if_idle: bool,
     interrupt_text: bool,
@@ -1053,6 +1060,7 @@ impl Acpmux {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_mut()
         {
+            link.profiles.remove(session);
             link.listening.remove(session);
             link.stopped_during_recovery.remove(session);
         }
@@ -1206,7 +1214,15 @@ impl Acpmux {
         }
         let (closed_tx, closed_rx) = channel();
         let turns = self.turns.clone();
-        let route_sink = sink.clone();
+        let profiles = Arc::new(profiles::Profiles::default());
+        let incoming = profiles.clone();
+        let tx = sink.clone();
+        let route_sink: Sink = Arc::new(move |event| {
+            if let AgentEvent::SessionChanged(row) = &event {
+                incoming.observe(row, false);
+            }
+            tx(event);
+        });
         let client = crate::acpmux_peer::connect(&self.socket, move |n| {
             if n.method.is_empty() {
                 let _ = closed_tx.send(());
@@ -1242,7 +1258,10 @@ impl Acpmux {
                 self.builtins
                     .store(builtins, std::sync::atomic::Ordering::SeqCst);
                 self.install_presets(&client, log, builtins, None);
-                self.link_up(client, stop_if_idle, interrupt_text, resume);
+                for row in &list {
+                    profiles.observe(row, true);
+                }
+                self.link_up(client, stop_if_idle, interrupt_text, resume, profiles);
                 log(&format!("acpmux connected at {}", self.socket.display()));
                 sink(AgentEvent::Up(list));
                 Ok(closed_rx)
@@ -2268,16 +2287,43 @@ impl AgentPort for Acpmux {
     }
 
     fn recovery_session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
-        let reply = self.client()?.request_within(
+        let client = self.client()?;
+        let reply = client.request_within(
             "_acpmux/info",
             json!({"sessionId": id, "waitLogs": false}),
             Duration::from_secs(1),
         );
+        let guard = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let link = guard
+            .as_ref()
+            .filter(|l| Arc::ptr_eq(&l.rpc, &client) && !l.rpc.is_closed())
+            .ok_or(READING)?;
         match resolve_info(id, reply) {
-            Ok(Resolved::One(s)) => Ok((s.session_id == id).then_some(*s)),
+            Ok(Resolved::One(s)) => {
+                if s.session_id != id {
+                    return Ok(None);
+                }
+                link.profiles.observe(&s, false);
+                Ok(Some(*s))
+            }
             Ok(Resolved::None | Resolved::Several) => Ok(None),
             Err(InfoError::Refused(e) | InfoError::Unanswered(e)) => Err(e),
         }
+    }
+
+    fn recovery_profile(&self, id: &str) -> Result<Option<String>, String> {
+        let guard = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let link = guard
+            .as_ref()
+            .filter(|l| !l.rpc.is_closed())
+            .ok_or(READING)?;
+        Ok(link.profiles.get(id))
     }
 
     fn rearm_recovery_stop(&self, session: &str) {

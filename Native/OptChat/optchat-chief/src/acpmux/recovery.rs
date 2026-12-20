@@ -284,6 +284,7 @@ mod tests {
         let rpc = RpcClient::over(side, |_| {}).unwrap();
         let port = Acpmux::new(Default::default(), None, Vec::new());
         *port.client.lock().unwrap() = Some(super::super::ActiveClient {
+            profiles: Default::default(),
             rpc: rpc.clone(),
             stop_if_idle: true,
             interrupt_text: true,
