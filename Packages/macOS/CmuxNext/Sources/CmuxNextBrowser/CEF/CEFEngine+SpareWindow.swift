@@ -1,9 +1,10 @@
+public import CmuxNextBrowserCore
 public import CmuxNextCompat
 import Foundation
 
 /// The spare Chromium window and the page made ahead in it (`CEFSpareWindow`), for the warmup that
 /// makes them at idle moments (`ChromiumWarmup`) and for `debug.cef`.
-extension CEFEngine {
+extension CEFEngine: ChromiumWarmupEngine {
     /// Builds the spare Chromium window once Chromium runs and no Chromium window is being built, so a
     /// pane's first tab skips building one; with it up, makes the spare page in it instead (Debug Settings
     /// `browserPage.sparePage`, off by default), so a new tab skips `tab_add`. Call at an idle moment:
