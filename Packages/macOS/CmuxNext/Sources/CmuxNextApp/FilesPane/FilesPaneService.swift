@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextFiles
 import CmuxNextIcons
+import CmuxNextDaemon
 import CmuxNextPages
 
 extension InternalPageID {
@@ -57,6 +58,31 @@ final class FilesPaneService: InternalPageProvider {
         guard services.pages.openNew(.filesPane, in: window, focus: focus) != nil else {
             pendingFolder = nil
             throw ActionFailure(message: RefusalStrings.noWindowOpen)
+        }
+    }
+
+    /// Opens a Files page in a new pane to the right of the focused page-tab pane.
+    /// This path intentionally requires the atomic conversation-tab split protocol so
+    /// `palette.openFilesPane` has the same destination from the palette and the CLI.
+    func openInSplit(folder: URL? = nil, focus: Bool) throws {
+        guard let services, let window = services.windows.active else { throw ActionFailure(message: RefusalStrings.noWindowOpen) }
+        guard let content = window.workspaceContent, let model = content.pageTabModelPane,
+              let pane = content.controller(for: model) else {
+            throw ActionFailure(message: RefusalStrings.topPageHasNoPanes)
+        }
+        let daemon = content.daemon
+        guard case .connected = daemon.store.connectionState else {
+            throw ActionFailure(message: daemon.notConnectedReason ?? daemon.daemonConnectingMessage)
+        }
+        for capability in [DaemonCapability.pageTabs, .conversationTabSplit, .splitClientKeys]
+            where !daemon.supports(capability.rawValue) {
+            throw ActionFailure.needsDaemonCapability(capability.rawValue)
+        }
+        pendingFolder = (folder ?? defaultFolder(in: window)).standardizedFileURL
+        guard services.pages.openStoreTab(.filesPane, in: pane, window: window, focus: focus,
+                                          requiresSurface: true, splitRight: true) != nil else {
+            pendingFolder = nil
+            throw ActionFailure(message: RefusalStrings.topPageHasNoPanes)
         }
     }
 
