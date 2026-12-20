@@ -20,8 +20,30 @@ pub(crate) struct Session {
     pub host: Option<String>,
     pub host_name: Option<String>,
     pub state: String,
+    pub details: Details,
     pub workspace_id: Option<String>,
     pub tab_id: Option<String>,
+}
+
+/// Only daemon summaries may supply these fields. Never copy an error, prompt,
+/// or arbitrary metadata from an app tab into a roster.
+#[derive(Clone, Debug, Default, Serialize)]
+pub(crate) struct Details {
+    /// Resolve local summaries only after the workspace and tab filters.
+    #[serde(skip)]
+    pub local_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lane_state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lane_since: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -33,6 +55,8 @@ pub(crate) struct Row {
     pub host: Option<String>,
     pub host_name: Option<String>,
     pub state: &'static str,
+    #[serde(flatten)]
+    pub details: Details,
     pub tab_id: Option<String>,
     pub pane_id: Option<String>,
     pub agent_link: Option<String>,
@@ -163,6 +187,7 @@ fn row(tab: Option<&Value>, known: Option<&Session>, source: &'static str) -> Ro
         harness,
         host: field("host").or_else(|| known.and_then(|s| s.host.clone())),
         host_name: field("host_name").or_else(|| known.and_then(|s| s.host_name.clone())),
+        details: known.map(|s| s.details.clone()).unwrap_or_default(),
         state: state(
             known
                 .map(|s| s.state.as_str())
