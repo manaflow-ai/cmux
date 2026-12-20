@@ -309,16 +309,64 @@ import Testing
         }
     }
 
+    @Test func aConfirmedProgressFrameDoesNotHideALaterSilentOrDeliveredRow() {
+        for final in ["NO_REPLY", "Workspace closed."] {
+            for order in ["early", "late", "freed", "reversed"] {
+                let store = HomeStore(source: MockHomeSource(options: .immediate))
+                store.handle(.connection(.online))
+                activity(store, "Writing the reply")
+                let progress = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "p",
+                                             isTalk: true, seq: 0, text: "Checking.", isFinal: true)
+                store.handle(.live(.delta(progress)))
+                if order == "freed" {
+                    var update = HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "running")
+                    update.talkRows = [.init(id: "p", place: 1, revision: 1, text: "Checking.")]
+                    store.handle(.live(.run(update)))
+                    let partial = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 1, text: String(final.dropLast(2)))
+                    let snap = HomeLiveRunSnapshot(author: chief, run: "run_1", steps: [partial], activity: nil)
+                    store.handle(.live(.snapshot(conversation: conv, runs: [snap])))
+                }
+                activity(store, "Writing the reply")
+                if final != "NO_REPLY" { store.handle(.message(directReply(), rev: 1)) }
+                let earlier = HomeLiveRunSnapshot.Step(step: "p", isTalk: true, seq: 0, text: "Checking.", place: 1, rowRevision: 1)
+                let later = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: final, place: 8, rowRevision: 4)
+                let rows = order == "reversed" ? [later, earlier] : [earlier, later]
+                if order == "early" { store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: rows))) }
+                store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+                if order != "early" { store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: rows))) }
+                #expect(store.liveRun(in: conv) == nil)
+            }
+        }
+    }
+
+    @Test func anOldSendThatIsAPrefixCannotDismissTheFullReply() {
+        let store = HomeStore(source: MockHomeSource(options: .immediate))
+        store.handle(.connection(.online))
+        let partial = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: "Workspace closed")
+        let snapshot = HomeLiveRunSnapshot(author: chief, run: "run_1", steps: [partial], activity: nil)
+        store.handle(.live(.snapshot(conversation: conv, runs: [snapshot])))
+        store.handle(.message(directReply(), rev: 1))
+        let tail = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "answer",
+                                 isTalk: true, seq: 1, text: ". More details.", isFinal: true)
+        store.handle(.live(.delta(tail)))
+        store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+        let stale = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: "Workspace closed.", place: 1, rowRevision: 2)
+        store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [stale])))
+        #expect(store.liveRun(in: conv)?.text == "Workspace closed. More details.")
+    }
+
     @Test func aPreviewOrJoinedSendChecksTheWholeFinalText() {
         for (answer, expected) in [("Report\nhttps://example.com\nReady.", true),
                                    ("Report\n\nhttps://example.com\n\nReady.", true),
                                    ("Report\n\nhttps://example.com\n\nDifferent.", false),
-                                   ("Report", false), ("https://example.com", false), ("Workspace closed.", true)] {
+                                   ("Report", false), ("https://example.com", false), ("Ready.", false), ("Workspace closed.", true)] {
             let store = HomeStore(source: MockHomeSource(options: .immediate))
             store.handle(.connection(.online))
             activity(store, "Writing the reply")
             var sent = directReply(text: "Started.\n\nWorkspace closed.")
-            if answer.hasPrefix("Report") || answer.hasPrefix("https") {
+            if answer == "Ready." {
+                sent.parts = [.linkPreview(LinkPreview(url: "https://example.com", title: "Example")), .text("Checking.\n\nReady.")]
+            } else if answer.hasPrefix("Report") || answer.hasPrefix("https") {
                 sent.parts = [.text("Report"), .linkPreview(LinkPreview(url: "https://example.com", title: "Example")), .text("Ready.")]
             }
             store.handle(.message(sent, rev: 1))
