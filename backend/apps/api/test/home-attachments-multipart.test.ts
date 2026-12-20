@@ -8,7 +8,7 @@ describe("Home attachments: multipart completion keeps a valid upload through tr
   it("a completion that fails transiently (an R2 internal error, a dropped connection) keeps the slot: completing again stores the file", async () => {
     const alice = await signIn("att-complete-transient")
     const { id } = await group(alice)
-    const body = new Uint8Array(32_000_017).map((_, i) => i % 239)
+    const body = patternBytes(32_000_017, 239)
     const m = await multipart(alice, id, body)
     expect((await m.putPart(1)).status).toBe(200)
     for (const thrown of [Object.assign(new Error("completeMultipartUpload: We encountered an internal error. Please try again. (10001)"), { code: 10001 }), new Error("Network connection lost.")]) {
@@ -17,13 +17,13 @@ describe("Home attachments: multipart completion keeps a valid upload through tr
     }
     const done = await m.complete()
     expect([done.status, done.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 
   it("a completion R2 made whose answer was lost is recognised by the object's size and hash and committed, the first time and on a retry", async () => {
     const alice = await signIn("att-complete-lost")
     const { id } = await group(alice)
-    const body = new Uint8Array(32_000_017).map((_, i) => i % 241)
+    const body = patternBytes(32_000_017, 241)
     const m = await multipart(alice, id, body)
     expect((await m.putPart(1)).status).toBe(200)
     const lost = await m.complete(completingWith(async (upload, parts) => {
@@ -31,10 +31,10 @@ describe("Home attachments: multipart completion keeps a valid upload through tr
       throw new Error("Network connection lost.")
     }))
     expect([lost.status, lost.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
 
     // R2 completed, then answered an internal error: the object is there with the declared size and hash.
-    const other = new Uint8Array(32_000_017).map((_, i) => (i * 7) % 253)
+    const other = patternBytes(32_000_017, 253, 7)
     const n = await multipart(alice, id, other)
     expect((await n.putPart(1)).status).toBe(200)
     const unreadable = await n.complete(completingWith(async (upload, parts) => {
@@ -42,10 +42,10 @@ describe("Home attachments: multipart completion keeps a valid upload through tr
       throw Object.assign(new Error("completeMultipartUpload: We encountered an internal error. Please try again. (10001)"), { code: 10001 })
     }))
     expect(unreadable.status).toBe(200)
-    expect(sha(await downloaded(alice, id, sha(other)))).toBe(sha(other))
+    expect(sha(await downloaded(alice, id, n.hash))).toBe(n.hash)
 
     // R2 completed and the object could not be read back either: 503, the slot stays; the retry finds the upload closed (NoSuchUpload) and the object there.
-    const third = new Uint8Array(32_000_017).map((_, i) => (i * 13) % 251)
+    const third = patternBytes(32_000_017, 251, 13)
     const t = await multipart(alice, id, third)
     expect((await t.putPart(1)).status).toBe(200)
     const unknown = await t.complete(completingWith(async (upload, parts) => {
@@ -55,7 +55,7 @@ describe("Home attachments: multipart completion keeps a valid upload through tr
     expect([unknown.status, unknown.json.error.code]).toEqual([503, "attachment.complete_unavailable"])
     const retried = await t.complete()
     expect([retried.status, retried.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(third)))).toBe(sha(third))
+    expect(sha(await downloaded(alice, id, t.hash))).toBe(t.hash)
   })
 
   it("an integrity failure (R2 InvalidPart) still ends the slot and deletes its object; a closed upload with no object is not taken for a completed one", async () => {
@@ -88,7 +88,7 @@ describe("Home attachments: one request at a time uploads a multipart part", { t
     const alice = await signIn("att-part-race")
     const { id } = await group(alice)
     const { handleAttachmentMultipartPart } = await import("../src/home-attachments.ts")
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => i % 233)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 233)
     const m = await multipart(alice, id, body)
     expect(m.parts).toBe(2)
     const send = (stream: ReadableStream<Uint8Array>) =>
@@ -109,13 +109,13 @@ describe("Home attachments: one request at a time uploads a multipart part", { t
     expect((await m.putPart(2)).status).toBe(200)
     const done = await m.complete()
     expect([done.status, done.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 
   it("a part whose upload failed releases its claim at once: the same part uploads again right away", async () => {
     const alice = await signIn("att-part-retry")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => i % 229)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 229)
     const m = await multipart(alice, id, body)
     // Short: the R2 part fails and the request answers 400.
     expect((await m.putPart(1, body.subarray(0, 1024))).status).toBe(400)
@@ -136,7 +136,7 @@ describe("Home attachments: deleting a conversation's storage ends its open mult
   it("every open multipart slot's R2 upload is aborted, its stored parts included, and their part PUTs are refused", async () => {
     const alice = await signIn("att-delete-multipart")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => i % 227)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 227)
     const started = await multipart(alice, id, body)
     expect((await started.putPart(1)).status).toBe(200)
     const fresh = await multipart(alice, id, new Uint8Array(32 * 1024 * 1024 + 17).fill(4))
@@ -169,22 +169,22 @@ describe("Home attachments: a completion whose owner commit was lost is recovere
     const alice = await signIn("att-commit-lost-alice")
     const bob = await signIn("att-commit-lost-bob")
     const { id } = await group(alice, [bob])
-    const body = new Uint8Array(32_000_017).map((_, i) => i % 199)
+    const body = patternBytes(32_000_017, 199)
     const m = await committedNowhere(alice, id, body)
     const other = await m.complete(testEnv, bob)
     expect([other.status, other.json.error.code]).toEqual([403, "attachment.slot_invalid"])
     const retried = await m.complete()
     expect([retried.status, retried.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
     // Committed once: the slot is gone, so a later retry is refused and the object stays.
     expect((await m.complete()).status).toBe(403)
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 
   it("two retries that both find the joined object commit it once, and the later one never deletes it", async () => {
     const alice = await signIn("att-commit-lost-race")
     const { id } = await group(alice)
-    const body = new Uint8Array(32_000_017).map((_, i) => (i * 3) % 197)
+    const body = patternBytes(32_000_017, 197, 3)
     const m = await committedNowhere(alice, id, body)
     let reached!: () => void
     let open!: () => void
@@ -204,7 +204,7 @@ describe("Home attachments: a completion whose owner commit was lost is recovere
     open()
     const late = await first
     expect([late.status, late.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 })
 
@@ -216,7 +216,7 @@ describe("Home attachments: a part claim left by a vanished Worker lapses while 
     const { id } = await group(alice)
     const { PART_CLAIM_MS } = await import("../src/home-attachment-store.ts")
     const { handleAttachmentMultipartPart } = await import("../src/home-attachments.ts")
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => i % 193)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 193)
     const m = await multipart(alice, id, body)
     // A request that claims part 1, then stalls: its Worker is gone as far as the slot can tell.
     const vanished = gatedBody(new Uint8Array(m.size).fill(0x5a))
@@ -242,7 +242,7 @@ describe("Home attachments: a part claim left by a vanished Worker lapses while 
     vi.useRealTimers()
     const done = await m.complete()
     expect([done.status, done.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 })
 
@@ -412,7 +412,7 @@ describe("Home attachments: a self-hosted bucket's closed upload does not stop a
   it("the retry after a lost owner commit, where resuming the closed upload throws NoSuchUpload at once (FsBucket), finds the object and commits it", async () => {
     const alice = await signIn("att-complete-fs-closed")
     const { id } = await group(alice)
-    const body = new Uint8Array(32_000_017).map((_, i) => (i * 5) % 239)
+    const body = patternBytes(32_000_017, 239, 5)
     const m = await multipart(alice, id, body)
     expect((await m.putPart(1)).status).toBe(200)
     // R2 joined the parts and the object could not be read back: 503, the slot stays.
@@ -431,7 +431,7 @@ describe("Home attachments: a self-hosted bucket's closed upload does not stop a
     })
     const retried = await m.complete({ ...testEnv, HOME_ATTACHMENTS: selfHosted })
     expect([retried.status, retried.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 })
 
@@ -439,7 +439,7 @@ describe("Home attachments: a part R2 could not store right now is retryable", {
   it("an uploadPart that fails in R2 or the network answers 503 retryable, not a size error; the same part sent again stores and the file completes", async () => {
     const alice = await signIn("att-part-transient")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => (i * 11) % 251)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 251, 11)
     const m = await multipart(alice, id, body)
     const bucket = testEnv.HOME_ATTACHMENTS
     const own = (x: object, q: string | symbol) => {
@@ -467,7 +467,7 @@ describe("Home attachments: a part R2 could not store right now is retryable", {
     expect((await m.putPart(2)).status).toBe(200)
     const done = await m.complete()
     expect([done.status, done.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 })
 
@@ -556,7 +556,7 @@ describe("Home attachments: a part row left without its slot's hash never blocks
   it("a stored row for part 1 whose slot still reads the old hash state: the part uploads again, replaces the row, and the file completes", async () => {
     const alice = await signIn("att-part-row-orphan")
     const { id } = await group(alice)
-    const body = new Uint8Array(32 * 1024 * 1024 + 17).map((_, i) => (i * 23) % 233)
+    const body = patternBytes(32 * 1024 * 1024 + 17, 233, 23)
     const m = await multipart(alice, id, body)
     const stub = testEnv.CONVERSATION_DO.get(testEnv.CONVERSATION_DO.idFromName(id))
     await runInDurableObject(stub, async (_i, state) => void state.storage.sql.exec("INSERT INTO home_attachment_parts (slot, part, etag) VALUES (?, 1, 'stale')", m.slot))
@@ -564,7 +564,7 @@ describe("Home attachments: a part row left without its slot's hash never blocks
     expect((await m.putPart(2)).status).toBe(200)
     const done = await m.complete()
     expect([done.status, done.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 })
 
@@ -572,7 +572,7 @@ describe("Home attachments: a completion retry that fails never undoes another t
   it("completion A waits in R2; retry B fails transiently and reopens the slot; A then completes and commits the file", async () => {
     const alice = await signIn("att-complete-race")
     const { id } = await group(alice)
-    const body = new Uint8Array(32_000_017).map((_, i) => (i * 29) % 239)
+    const body = patternBytes(32_000_017, 239, 29)
     const m = await multipart(alice, id, body)
     expect((await m.putPart(1)).status).toBe(200)
     let entered!: () => void
@@ -592,7 +592,7 @@ describe("Home attachments: a completion retry that fails never undoes another t
     release()
     const done = await a
     expect([done.status, done.json.value?.state]).toEqual([200, "stored"])
-    expect(sha(await downloaded(alice, id, sha(body)))).toBe(sha(body))
+    expect(sha(await downloaded(alice, id, m.hash))).toBe(m.hash)
   })
 })
 
