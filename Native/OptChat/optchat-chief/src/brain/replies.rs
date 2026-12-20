@@ -502,35 +502,45 @@ impl Brain {
             ),
         };
         if self.reacted.contains(&key)
-            || self.state.outbox.iter().any(|e| e.idempotency_key == key)
             || message
                 .reactions
                 .iter()
                 .any(|r| r.author == self.settings.membership.participant && r.kind == kind)
         {
+            if self.state.conversation.as_ref() == Some(&message.conversation) {
+                self.acknowledged(std::slice::from_ref(&message.id));
+            }
             return Ok(format!(
                 "outcome: noop. message {view_id} already has your {name}"
             ));
         }
-        self.reacted.insert(key.clone());
+        let queued =
+            || format!("outcome: queued. waiting for confirmation of {name} on message {view_id}");
+        if self.state.outbox.iter().any(|e| e.idempotency_key == key) {
+            return Ok(queued());
+        }
         self.state.outbox.push(op_entry(
             message.conversation.clone(),
-            key,
+            key.clone(),
             Op::ReactionAdd {
                 message_id: message.id.clone(),
                 part_index: 0,
                 reaction: kind.clone(),
             },
         ));
-        // A tapback is the Chief's answer to the message it is on (the
-        // react tool: "instead of a reply that only acknowledges"): it
-        // leaves the reply ledger, so no retry turn adds words to it.
-        self.acknowledged(std::slice::from_ref(&message.id));
         self.save();
         self.flush_outbox();
-        Ok(format!(
-            "outcome: done. reacted {name} to message {view_id}"
-        ))
+        if self.reacted.contains(&key) {
+            Ok(format!(
+                "outcome: done. reacted {name} to message {view_id}"
+            ))
+        } else if self.state.outbox.iter().any(|e| e.idempotency_key == key) {
+            Ok(queued())
+        } else {
+            Err(format!(
+                "react: {name} on message {view_id} was not accepted"
+            ))
+        }
     }
 
     /// The `reply` tool: `text` posted now, in the thread of the user

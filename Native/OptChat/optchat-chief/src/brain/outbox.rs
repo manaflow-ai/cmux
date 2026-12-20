@@ -98,6 +98,14 @@ impl Brain {
             let (wire, overflow) = bounded_answers(&conversation, &key, &op);
             match daemon.op(&conversation, &key, &wire) {
                 Ok(change) => {
+                    // A tapback answers only its own message, and only
+                    // once the owner accepts it (including on reconnect).
+                    if let Op::ReactionAdd { message_id, .. } = &op {
+                        self.reacted.insert(key.clone());
+                        if self.state.conversation.as_ref() == Some(&conversation) {
+                            self.acknowledged(std::slice::from_ref(message_id));
+                        }
+                    }
                     self.reply_posted(&conversation, &key, &op);
                     if key.starts_with("send-")
                         || key.starts_with("reply-")
