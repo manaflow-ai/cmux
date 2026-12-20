@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50653673075",
+  "recorded_at": "2026-12-20T17:09:53Z",
+  "reason": "cmux-tui 84dd43b4b790 changes the image's cmux-tui (pinned 12b69d5e6d69)",
+  "dry_run": false,
+  "cmux_tui": "84dd43b4b790c3375e95b91ce0a29e2a0e124480",
+  "fixes": [
+    {
+      "sha": "84dd43b4b790c3375e95b91ce0a29e2a0e124480",
+      "mergedAt": "2026-12-20T16:44:23Z",
+      "subject": "chore(next): base autofix at b036f65448f4"
+    },
+    {
+      "sha": "40e40a01e073f672a6bc79d210b66ef493a280ca",
+      "mergedAt": "2026-12-20T08:23:42-08:00",
+      "subject": "perf(rust): wave 28 — trim acpmux futures features and layer 4 sqlite/notify crates (#87333)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T17:09:53Z",
+    "snapshot_id": "sh-cd8fb9d7271b4ed79dae8aad1d564f6e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50653673075): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ed08bc316861de58a08059727bf94d20c3fa9313",
+    "image": "cloud-native-auto-84dd43b4-50653673075-1",
+    "revision": "ci-50653673075-1",
+    "at": "2026-12-20T17:09:53Z"
+  },
+  "rolled_back": false
+}
