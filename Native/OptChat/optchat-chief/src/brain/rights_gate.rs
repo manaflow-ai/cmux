@@ -688,8 +688,21 @@ impl Brain {
         }
         let rights = self.rights_table();
         let protected = vec![ctx.root.clone()];
-        let decision = rights.decide(&owner, &people, &tool, input, &protected);
         let gated = self.turn_ask || self.last_turn_ask;
+        // A stopped session has no authority to start more work.
+        // A late hook may also arrive after its journal is retired,
+        // while the last turn's floor is still in place. An old owner
+        // record must never convert that floor to an explicit allow.
+        let decision = if self.state.has_stopped_orphan()
+            || (current.is_none() && gated && people.iter().all(|p| p == &owner))
+        {
+            Decision::Deny {
+                who: UNKNOWN.to_owned(),
+                why: "the stopped or unverified turn cannot authorize a tool".into(),
+            }
+        } else {
+            rights.decide(&owner, &people, &tool, input, &protected)
+        };
         let (label, answer) = match (&decision, gated) {
             // The owner's (or an approver's) turn: its own policy decides.
             (Decision::Allow(_), false) => ("allow".to_owned(), json!({})),

@@ -1200,7 +1200,27 @@ fn a_restricted_orphan_still_holds_the_spawn_floor_after_stop_and_link_loss() {
     drop(brain);
     chat.shutdown();
     drop(chat);
+    let root = dir.path().join("optchat");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("rights-turn.json"),
+        json!({"turn":"old","people":["user_local"]}).to_string(),
+    )
+    .unwrap();
     let mut h = Harness::in_dir(dir, started(), owner);
+    h.brain.set_rights(optchat_chief::brain::RightsCtx::new(
+        root,
+        None,
+        "test-box".into(),
+        None,
+    ));
+    let shell = json!({"tool_name":"Bash","tool_input":{"command":"ls"}});
+    let hook = h.brain.rights_hook("pre", &shell);
+    assert_eq!(
+        hook.pointer("/hookSpecificOutput/permissionDecision"),
+        Some(&json!("deny")),
+        "{hook}"
+    );
     assert!(h.brain.state().orphans.iter().any(|o| o.owner_stopped));
     assert_eq!(h.brain.spawn_policy(), Some("ask"));
     assert!(h.brain.turn_is_ask());
@@ -1209,15 +1229,19 @@ fn a_restricted_orphan_still_holds_the_spawn_floor_after_stop_and_link_loss() {
     let deny = json!({"action": "answer", "id": "a1", "option": "deny"});
     assert!(h.brain.turn_gate(control, &allow).is_err());
     assert_eq!(h.brain.turn_gate(control, &deny), Ok(()));
+    // The fake's orphan cancel must not release the next turn.
+    h.agents.inner.lock().unwrap().ignore_cancels = 1;
     h.connect();
     assert!(h.brain.state().orphans.is_empty());
     assert_eq!(h.brain.spawn_policy(), None);
+    assert_eq!(h.brain.rights_hook("pre", &shell), hook);
     h.agents.hold(true);
     deliver(&mut h, false, "my own message");
     h.step_to_prompts(1);
     wait_session(&mut h);
     assert!(!h.brain.turn_is_ask());
     assert_eq!(h.brain.turn_gate(control, &allow), Ok(()));
+    assert_eq!(h.brain.rights_hook("pre", &shell), json!({}));
     assert_eq!(policy(&h, 0), "approve-all");
     finish(&mut h);
 }

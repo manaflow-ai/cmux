@@ -322,7 +322,11 @@ impl HostState {
             // have a tool in flight, even after a host restart. Older
             // journals don't say who started it. Require approval until
             // the old session is retired.
-            || self.orphans.iter().any(|o| o.owner_stopped)
+            || self.has_stopped_orphan()
+    }
+
+    pub(crate) fn has_stopped_orphan(&self) -> bool {
+        self.orphans.iter().any(|o| o.owner_stopped)
     }
 
     pub(crate) fn set_logged_seq(&mut self, seq: u64) {
