@@ -88,6 +88,18 @@ final class GlyphAtlas {
         return entry
     }
 
+    /// Whether text is lighter than its background (a dark palette). Mac font smoothing thickens stems by how light
+    /// the text is against what is under it, so a glyph is rasterized in the palette's own polarity: light on dark
+    /// as is, dark on light as black on white, inverted to coverage. One polarity for both drew light mode's text
+    /// about a quarter heavier than React's (verifier on 9fd0e4a). A change starts the atlas over.
+    private(set) var lightText = true
+
+    func setLightText(_ light: Bool) {
+        guard light != lightText else { return }
+        lightText = light
+        reset()
+    }
+
     func reset(scale newScale: CGFloat? = nil) {
         if let newScale { scale = newScale }
         entries.removeAll(keepingCapacity: true)
@@ -165,10 +177,22 @@ final class GlyphAtlas {
             context.setShouldSubpixelPositionFonts(true)
             context.setAllowsAntialiasing(true)
             context.setShouldAntialias(true)
-            if !isColor { context.setFillColor(gray: 1, alpha: 1) }
+            // Dark on light: an opaque white cell and black ink, read back as coverage below.
+            let inverted = smooths && !lightText
+            if inverted {
+                context.setFillColor(gray: 1, alpha: 1)
+                context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                context.setFillColor(gray: 0, alpha: 1)
+            } else if !isColor {
+                context.setFillColor(gray: 1, alpha: 1)
+            }
             context.scaleBy(x: scale, y: scale)
             var position = CGPoint(x: (-x0 + shift) / scale, y: -y0 / scale)
             CTFontDrawGlyphs(font, &cgGlyph, &position, 1, context)
+            if inverted {
+                let bytes = base.assumingMemoryBound(to: UInt8.self)
+                for i in 0..<needed { bytes[i] = 255 &- bytes[i] }
+            }
             let texture = isColor ? color : mono
             texture.replace(region: MTLRegionMake2D(ax, ay, width, height), mipmapLevel: 0,
                             withBytes: base, bytesPerRow: rowBytes)

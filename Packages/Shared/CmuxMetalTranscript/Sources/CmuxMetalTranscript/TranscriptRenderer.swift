@@ -121,6 +121,8 @@ final class TranscriptRenderer {
         let layoutDone = CACurrentMediaTime()
         let scale = Float(layer.contentsScale)
         if CGFloat(scale) != atlas.scale { atlas.reset(scale: CGFloat(scale)) }
+        let bg = palette.background
+        atlas.setLightText(0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b < 0.5)
 
         var generation = atlas.generation
         build(visible, document: viewport.document, overlay: overlay, scale: scale, width: Float(layer.bounds.width))
