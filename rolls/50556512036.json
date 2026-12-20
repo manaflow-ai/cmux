@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50556512036",
+  "recorded_at": "2026-12-20T00:11:34Z",
+  "reason": "cmux-tui a9677446b927 changes the image's cmux-tui (pinned 7dd584a4936c)",
+  "dry_run": false,
+  "cmux_tui": "a9677446b927aeaeab050e33f3cd3f8c8f1c6058",
+  "fixes": [
+    {
+      "sha": "a9677446b927aeaeab050e33f3cd3f8c8f1c6058",
+      "mergedAt": "2026-12-19T22:25:09Z",
+      "subject": "build(cmux-cas): gate store, pointer, and public modules behind default features (#87130)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T00:11:34Z",
+    "snapshot_id": "sh-ea2209027c2545869c30b9227e6eb93d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50556512036): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9df85f959c0cece4bf22d21182429c440160f78f",
+    "image": "cloud-native-auto-a9677446-50556512036-1",
+    "revision": "ci-50556512036-1",
+    "at": "2026-12-20T00:11:34Z"
+  },
+  "rolled_back": false
+}
