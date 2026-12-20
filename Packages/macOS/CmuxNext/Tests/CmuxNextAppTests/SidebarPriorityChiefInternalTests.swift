@@ -6,7 +6,7 @@ import Testing
 
 /// The Priority view lists the person's agent chats, never a Home Chief's own turn or compactor
 /// sessions, which the Chief purges seconds to minutes after their one prompt: a row drawn for
-/// one opened on a chat already deleted. acpmux decides it (`hub/views.rs` `sidebar_requires_open`,
+/// one opened on a chat already deleted. acpmux decides it (`hub/views/sidebar_open.rs` `requires_open`,
 /// `cmux.chief.role` `turn` / `compactor`) and says so in `lane.requiresOpen`; these tests drive
 /// the app's watch with the lines that acpmux sends (synthetic rows) and read the panel.
 @MainActor @Suite(.serialized)
