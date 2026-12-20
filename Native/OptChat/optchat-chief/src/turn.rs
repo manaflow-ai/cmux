@@ -2113,7 +2113,9 @@ pub fn run_with_drafts(
         // question has no approver. Its explicit cancel owns that ask.
         && (missing_page.get().is_some() || (!timed_out && fold.asks_after().is_some()));
     let ordinary_report = !moved_work && (fold.background_after().is_some() || pending_tail);
-    let drain_only = !interrupt.ends_session()
+    // Owner Stop ends this foreground prompt. A task from the
+    // previous one still needs a reader, even on a live cancellation.
+    let drain_only = (!interrupt.ends_session() || (moved_work && !fold.earlier_tools.is_empty()))
         && moved.is_none()
         && (moved_work || (ordinary_report && !(reusable && start.keep)));
     // A process update in the gap belongs to the earlier caller.

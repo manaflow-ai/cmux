@@ -213,7 +213,7 @@ pub(super) fn before_start(
         let _ = gap.owner.reports.send(crate::brain::Input::EarlierWork {
             session: gap.owner.kept.session.clone(),
             start: event.seq,
-            tools: std::mem::take(&mut fold.earlier_tools),
+            tools: fold.earlier_tools.clone(),
         });
         if gap.bracket.is_some() {
             fold.background_after.get_or_insert(gap.after);

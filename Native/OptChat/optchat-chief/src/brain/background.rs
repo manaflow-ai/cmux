@@ -77,6 +77,9 @@ pub struct Reports {
     running: BTreeSet<String>,
     seen: BTreeSet<String>,
     notified: BTreeSet<String>,
+    /// The winning cause may be a notification without a known binding.
+    #[serde(default)]
+    unbound_notification: bool,
     stopped: BTreeSet<u64>,
     reported: bool,
     /// A retired kept session owes its outstanding brackets only. Unlike
@@ -218,6 +221,7 @@ impl Reports {
         let tool = match text("tool_use_id") {
             "" => {
                 let Some(Some(tool)) = self.task_tools.get(text("task_id")) else {
+                    self.unbound_notification = true;
                     return;
                 };
                 tool.as_str()
@@ -225,6 +229,7 @@ impl Reports {
             id => id,
         };
         if !self.pending.contains(tool) {
+            self.unbound_notification = true;
             return;
         }
         let summary = text("summary");
@@ -243,6 +248,7 @@ impl Reports {
     fn origin<'a>(
         start: &'a serde_json::Map<String, Value>,
         notified: &'a BTreeSet<String>,
+        unbound: bool,
     ) -> Option<&'a str> {
         start
             .get("cause")
@@ -250,7 +256,8 @@ impl Reports {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .or_else(|| {
-                if notified.len() == 1
+                if !unbound
+                    && notified.len() == 1
                     && start.get("trigger").and_then(Value::as_str) == Some("task_notification")
                 {
                     notified.first().map(String::as_str)
@@ -282,6 +289,7 @@ impl Reports {
         seq: u64,
         start: &serde_json::Map<String, Value>,
         notified: &BTreeSet<String>,
+        unbound: bool,
     ) -> bool {
         if self
             .earlier
@@ -290,16 +298,23 @@ impl Reports {
         {
             return false;
         }
-        match Self::origin(start, notified) {
+        match Self::origin(start, notified, unbound) {
             Some(tool) => !self.known_tool(tool, seq),
             None => {
-                self.foreign_turn()
-                    && (notified.is_empty() || notified.iter().any(|id| !self.known_tool(id, seq)))
+                unbound
+                    || self.foreign_turn()
+                        && (notified.is_empty()
+                            || notified.iter().any(|id| !self.known_tool(id, seq)))
             }
         }
     }
 
-    fn result(&mut self, start: &serde_json::Map<String, Value>, mut notified: BTreeSet<String>) {
+    fn result(
+        &mut self,
+        start: &serde_json::Map<String, Value>,
+        mut notified: BTreeSet<String>,
+        foreign: bool,
+    ) {
         let cause = start.get("cause").unwrap_or(&Value::Null);
         let trigger = start.get("trigger").and_then(Value::as_str);
         // The heaviest cause can belong to a monitor, not to the shells
@@ -318,9 +333,13 @@ impl Reports {
         if trigger != Some("task_notification") {
             return;
         }
-        if let Some(tool) = cause["origin"].as_str().filter(|v| !v.is_empty()) {
+        if let Some(tool) = cause["origin"]
+            .as_str()
+            .filter(|v| !v.is_empty() && !foreign)
+        {
             notified.insert(tool.to_owned());
-        } else if notified.is_empty()
+        } else if !foreign
+            && notified.is_empty()
             && self.pending.len() == 1
             && (cause.is_null() || cause["kind"] == "shell")
         {
@@ -329,7 +348,7 @@ impl Reports {
             // notification must never retire a group of exited jobs.
             notified.extend(self.pending.difference(&self.running).cloned());
         }
-        let mut acknowledged = self.seen.is_empty();
+        let mut acknowledged = !foreign && self.seen.is_empty();
         for tool in notified {
             acknowledged |= self.pending.remove(&tool);
             self.running.remove(&tool);
@@ -763,7 +782,14 @@ impl Brain {
             return;
         }
         reports.reading = true;
-        let read_after = reports.asks_after.map_or(after, |cursor| cursor.min(after));
+        let mut read_after = reports.asks_after.map_or(after, |cursor| cursor.min(after));
+        // A process can start after its prompt was admitted. Read the
+        // admission as well to bind a later carry to the original turn.
+        if reports.scope.root.is_none()
+            && let Some(old) = &reports.earlier
+        {
+            read_after = read_after.min(old.admitted_at.saturating_sub(1));
+        }
         reports.retry_at = None;
         let agents = self.agents.clone();
         let tx = self.tx.clone();
@@ -902,9 +928,25 @@ impl Brain {
             }
             return;
         }
-        let mut started: Option<(&serde_json::Map<String, Value>, u64, BTreeSet<String>)> = None;
+        struct ReportStart<'a> {
+            start: &'a serde_json::Map<String, Value>,
+            seq: u64,
+            notified: BTreeSet<String>,
+            unbound: bool,
+        }
+        let mut started: Option<ReportStart<'_>> = None;
         let mut current = self.state.moved_reports.get(session).cloned();
+        let seed_scope = current.as_ref().is_some_and(|r| r.scope.root.is_none());
         for event in events.iter().filter(|e| e.valid) {
+            if event.seq <= after
+                && seed_scope
+                && let Some(r) = current.as_mut()
+                && r.earlier
+                    .as_ref()
+                    .is_some_and(|o| event.seq >= o.admitted_at)
+            {
+                r.scope.observe(event);
+            }
             if event.dir == "mux"
                 && matches!(
                     event.kind.as_str(),
@@ -913,7 +955,12 @@ impl Brain {
                 && let Some(r) = current.as_ref()
                 && started.as_ref().map_or_else(
                     || r.foreign_turn(),
-                    |(start, seq, notified)| r.foreign_report(*seq, start, notified),
+                    |ReportStart {
+                         start,
+                         seq,
+                         notified,
+                         unbound,
+                     }| { r.foreign_report(*seq, start, notified, *unbound) },
                 )
             {
                 // Do not retain the foreign card as our retry cursor:
@@ -944,6 +991,7 @@ impl Brain {
                     // The active foreground prompt can consume a
                     // notification without a background turn of its own.
                     ("mux", "turn_end") if started.is_none() => {
+                        r.unbound_notification = false;
                         for tool in std::mem::take(&mut r.notified) {
                             r.reported |= r.pending.remove(&tool);
                             r.running.remove(&tool);
@@ -960,13 +1008,27 @@ impl Brain {
                     .as_mut()
                     .map(|r| std::mem::take(&mut r.notified))
                     .unwrap_or_default();
-                started = Some((&event.msg, event.seq, notified));
+                let unbound = current
+                    .as_mut()
+                    .is_some_and(|r| std::mem::take(&mut r.unbound_notification));
+                started = Some(ReportStart {
+                    start: &event.msg,
+                    seq: event.seq,
+                    notified,
+                    unbound,
+                });
             }
             fold.apply(event);
             if fold.ended().is_none() {
                 continue;
             }
-            let Some((start, seq, notified)) = started.take() else {
+            let Some(ReportStart {
+                start,
+                seq,
+                notified,
+                unbound,
+            }) = started.take()
+            else {
                 continue;
             };
             // Older kept sessions keyed their outbox by the previous
@@ -992,8 +1054,9 @@ impl Brain {
                     .earlier
                     .as_ref()
                     .is_some_and(|old| seq <= old.delivered_through);
-                stopped |= r.foreign_report(seq, start, &notified);
-                r.result(start, notified);
+                let foreign = r.foreign_report(seq, start, &notified, unbound);
+                stopped |= foreign;
+                r.result(start, notified, foreign);
                 r.after = after;
                 r.asks_after = fold.asks_after();
                 stopped |= r.report_route.posted.is_some_and(|(start, _)| start == seq);
@@ -1046,7 +1109,14 @@ impl Brain {
         }
         // A reconnect can miss a start. A stopped bracket is still
         // busy until its end arrives. Do not replace a newer live event.
-        if caught_up && let Some((start, seq, notified)) = &started {
+        if caught_up
+            && let Some(ReportStart {
+                start,
+                seq,
+                notified,
+                unbound,
+            }) = &started
+        {
             let at = self.background_live.entry(session.to_owned()).or_default();
             // The clone is committed only after the full bracket.
             // Restore authority on the live reader, leaving its cursor
@@ -1055,9 +1125,9 @@ impl Brain {
                 && let Some(r) = self.state.moved_reports.get_mut(session)
             {
                 r.live_origin =
-                    Reports::origin(start, notified).map(|tool| (*seq, tool.to_owned()));
+                    Reports::origin(start, notified, *unbound).map(|tool| (*seq, tool.to_owned()));
                 r.live_contiguous = current.as_ref().and_then(|reports| {
-                    (!reports.foreign_report(*seq, start, notified)).then_some(*seq)
+                    (!reports.foreign_report(*seq, start, notified, *unbound)).then_some(*seq)
                 });
                 r.live_owned = r.live_origin.clone().filter(|(_, tool)| {
                     current

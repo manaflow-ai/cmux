@@ -584,7 +584,12 @@ fn recover(
     // of an empty tail, even if the last saved command has a preview.
     // Only a confirmed missing session can publish that fallback.
     let following = replay_scope.following;
-    let (revision, working, replaced) = fold_orphan(agents, chat, orphan, replay_scope, log)?;
+    let FoldedOrphan {
+        revision,
+        working,
+        replaced,
+        ended,
+    } = fold_orphan(agents, chat, orphan, replay_scope, log)?;
     if replaced {
         // Another agent has already been admitted. Its text, permissions
         // and session lifetime do not belong to the recovered prompt.
@@ -781,6 +786,30 @@ fn recover(
         }
         return Ok(Adoption::Deferred);
     } else {
+        // A completed foreground does not own earlier work. Even an
+        // idle daemon can have an unread report. Let its reader do
+        // the final conditional close after it consumes the journal.
+        let follower = if replay_scope.admitted_at.is_some() {
+            let moved = chat
+                .state(&crate::state::moved_key(&orphan.session))
+                .map_err(|e| e.to_string())?
+                .map(|s| s.parse::<u64>().map_err(|e| e.to_string()))
+                .transpose()?;
+            following
+                .into_iter()
+                .chain(moved)
+                .min()
+                .map(|after| Follow {
+                    after,
+                    ordinary: false,
+                })
+        } else {
+            None
+        };
+        if ended && follower.is_some() {
+            publish_saved(chat, &orphan.session, Some(revision))?;
+            return Ok(Adoption::Done(follower));
+        }
         // A successful cancel acknowledges delivery, not completion.
         // The command's exit or another item can still race this drain.
         match agents.retire_session(&orphan.session, revision) {
@@ -788,20 +817,8 @@ fn recover(
             Ok(Retirement::Busy) => return Ok(Adoption::Running),
             Ok(Retirement::Retained) => {
                 publish_saved(chat, &orphan.session, Some(revision))?;
-                // Stop applied to the admitted foreground only. Keep
-                // the original reader for a process that outlives it.
-                if replay_scope.admitted_at.is_some() {
-                    let moved = chat
-                        .state(&crate::state::moved_key(&orphan.session))
-                        .map_err(|e| e.to_string())?
-                        .map(|s| s.parse::<u64>().map_err(|e| e.to_string()))
-                        .transpose()?;
-                    if let Some(after) = following.into_iter().chain(moved).min() {
-                        return Ok(Adoption::Done(Some(Follow {
-                            after,
-                            ordinary: false,
-                        })));
-                    }
+                if follower.is_some() {
+                    return Ok(Adoption::Done(follower));
                 }
                 return Ok(Adoption::Deferred);
             }
@@ -917,13 +934,20 @@ pub(super) fn stage_terminal(
     Ok((crate::state::partial_key(session), staged))
 }
 
+struct FoldedOrphan {
+    revision: u64,
+    working: bool,
+    replaced: bool,
+    ended: bool,
+}
+
 fn fold_orphan(
     agents: &dyn AgentPort,
     chat: &OptChat,
     orphan: &Orphan,
     replay_scope: Replay<'_>,
     log: &dyn Fn(&str),
-) -> Result<(u64, bool, bool), String> {
+) -> Result<FoldedOrphan, String> {
     let after = orphan
         .after
         .max(crate::state::folded(chat, &orphan.session));
@@ -1080,5 +1104,10 @@ fn fold_orphan(
     let replaced = replay_scope
         .admitted_at
         .is_some_and(|at| fold.scope.root.is_some_and(|seq| seq > at));
-    Ok((fold.seq(), working, replaced))
+    Ok(FoldedOrphan {
+        revision: fold.seq(),
+        working,
+        replaced,
+        ended: fold.scope.closed && !fold.expects_carry(),
+    })
 }

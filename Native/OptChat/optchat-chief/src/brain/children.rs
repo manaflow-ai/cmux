@@ -172,6 +172,21 @@ impl Brain {
                 permission_id,
                 request,
             } => {
+                // A live permission names a session, not its prompt.
+                // During adoption only the journal establishes ownership,
+                // including the gap before the second admission receipt.
+                if self.state.orphans.iter().any(|o| o.session == session_id)
+                    && (self.state.pending_reuse.contains_key(&session_id)
+                        || self.state.earlier_work.contains_key(&session_id)
+                        || self
+                            .state
+                            .moved_reports
+                            .get(&session_id)
+                            .is_some_and(|r| r.earlier.is_some()))
+                {
+                    self.adopt_orphans(false);
+                    return;
+                }
                 if self.is_turn_session(&session_id) {
                     if !self.new_turn_ask(&session_id, &permission_id, seq) {
                         return;
