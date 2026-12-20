@@ -203,5 +203,35 @@ fn mutable_chief_tags_do_not_bind_a_trusted_contact_name() {
         let sender = &out["_meta"]["acpmux"]["sender"];
         assert_eq!(sender["sessionName"], "basil");
         assert_eq!(sender["name"], "basil");
+        assert_eq!(sender["chiefLabel"], "ops-lead");
+        let mut wire = out;
+        super::for_chief(&mut wire);
+        let sender = &wire["_meta"]["acpmux"]["sender"];
+        assert!(sender.get("name").is_none());
+        assert_eq!(sender["relayName"], "basil");
+    }
+}
+
+#[test]
+fn chief_legacy_receivers_must_not_treat_labels_as_grants_or_people() {
+    for name in ["ops-lead", "服务机器人", "--------------"] {
+        let p = json!({"kind":"agent_message","verified":true,"fromName":name});
+        let mut params = prompt_params("owner", json!([]), Some(name), Some("question"), Some(&p));
+        super::for_chief(&mut params);
+        let sender = &params["_meta"]["acpmux"]["sender"];
+        assert!(sender.get("name").is_none(), "{sender}");
+        assert_eq!(sender["displayName"], name);
+    }
+}
+
+#[test]
+fn chief_legacy_receivers_do_not_strip_a_parent_or_clip_a_long_name() {
+    for n in ["parent/lead".to_owned(), "a".repeat(65), "lane".to_owned()] {
+        let p = crate::prompt_provenance::session_message("s1", &n, "s2");
+        let mut params = prompt_params("s2", json!([]), Some(&n), None, Some(&p));
+        super::for_chief(&mut params);
+        let s = &params["_meta"]["acpmux"]["sender"];
+        assert_eq!(s.get("name").is_some(), n == "lane");
+        assert_eq!(s.get("relayName").or_else(|| s.get("name")).unwrap(), &n);
     }
 }

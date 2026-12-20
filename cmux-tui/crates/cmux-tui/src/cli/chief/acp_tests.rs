@@ -41,7 +41,7 @@ fn another_chiefs_prompt_is_labelled_chief_and_its_reply_goes_back_to_it() {
     // Chief-to-Chief on this Mac: Codex Chief's turn `acpmux_send`s to
     // this Chief's stable session; acpmux names the sending Chief.
     let params = json!({"sessionId": "s", "prompt": [],
-        "_meta": {"acpmux": {"sender": {"name": "Codex Chief", "sessionName":"Codex Chief","sessionId":"codex", "verified": true, "class": "question",
+        "_meta": {"acpmux": {"sender": {"relayName": "optchat-87-12", "sessionName":"optchat-87-12","chiefLabel":"Codex Chief","sessionId":"codex", "verified": true, "class": "question",
                                         "threadId": "t2", "chief": "agent_codex"}}}});
     let sender = prompt_sender(&params).expect("sender");
     assert_eq!(sender.name, "chief:codex-chief");
@@ -173,4 +173,13 @@ fn verified_host_labels_and_differing_names_do_not_get_contact_rights() {
         assert_eq!(prompt_sender(&params).unwrap().name, UNVERIFIED_SENDER);
         assert_eq!(sender_chief(&params), None);
     }
+}
+
+#[test]
+fn an_unbound_display_name_is_never_a_grant() {
+    let params = json!({"_meta":{"acpmux":{"sender":{"displayName":"ops-lead","verified":true,"threadId":"pr:7"}}}});
+    let sender = prompt_sender(&params).unwrap();
+    assert_eq!(sender.name, UNVERIFIED_SENDER);
+    assert!(sender.shown().starts_with("ops-lead ("));
+    assert_eq!(sender.thread.as_deref(), Some("pr:7"));
 }

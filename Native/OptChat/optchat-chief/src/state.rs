@@ -1600,6 +1600,10 @@ pub struct Untold {
 /// (brain/reply_ledger.rs).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Awaiting {
+    /// This host registered the row after excluding relay and inbox traffic.
+    /// Rows written before that distinction need a history lookup on upgrade.
+    #[serde(default)]
+    pub sender_checked: bool,
     /// The message's id in the conversation.
     pub id: String,
     pub seq: u64,

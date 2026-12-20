@@ -56,6 +56,7 @@ impl Brain {
             return;
         }
         self.state.awaiting.push(Awaiting {
+            sender_checked: true,
             id: message.id.clone(),
             seq: message.seq,
             since_ms: now_ms(),
@@ -246,6 +247,7 @@ impl Brain {
             self.save();
             return;
         }
+        self.recheck_saved_senders(now);
         let waits = self.reply_waits.clone();
         let mut retry: Vec<Awaiting> = Vec::new();
         let mut failed: Vec<Awaiting> = Vec::new();
@@ -317,6 +319,58 @@ impl Brain {
     }
 
     /// Posts the failure note for `a`, out of retries, in its thread.
+    /// Older versions registered every CLI message, including silent agent
+    /// reports. The preview alone is insufficient to authorize a retry.
+    fn recheck_saved_senders(&mut self, now: u64) {
+        let mut removed = Vec::new();
+        let mut budget = 8;
+        for a in &mut self.state.awaiting {
+            if a.sender_checked || a.due_ms.is_none_or(|at| at > now) {
+                continue;
+            }
+            let later = now.saturating_add(5000);
+            let (Some(daemon), Some(main), Some(summary)) =
+                (&mut self.daemon, &self.state.conversation, &self.summary)
+            else {
+                a.due_ms = Some(later);
+                continue;
+            };
+            if budget == 0 {
+                a.due_ms = Some(later);
+                continue;
+            }
+            budget -= 1;
+            let Ok(rows) = daemon.history(main, a.seq.saturating_add(1), 1) else {
+                a.due_ms = Some(later);
+                continue;
+            };
+            let message = rows.iter().find(|m| m.id == a.id && m.seq == a.seq);
+            if message.is_some_and(|m| self.settings.membership.agent_sender(summary, m).is_some())
+            {
+                removed.push(a.id.clone());
+                continue;
+            }
+            // Never reissue an unverifiable preview as the owner. Finish
+            // through the ordinary delivery-only failure path instead.
+            if !message.is_some_and(|m| {
+                self.settings.membership.is_owner_message(summary, m)
+                    && m.retracted_at.is_none()
+                    && m.edited_at.is_none()
+                    && m.origin.is_none()
+            }) {
+                a.tries = MAX_REPLY_TRIES;
+                a.why = Some(
+                    "I couldn’t verify the original sender and message after the update".into(),
+                );
+            }
+            a.sender_checked = true;
+        }
+        if !removed.is_empty() {
+            self.state.awaiting.retain(|a| !removed.contains(&a.id));
+            self.state.carry_answers.retain(|id| !removed.contains(id));
+        }
+    }
+
     fn post_reply_failure(&mut self, a: &Awaiting) {
         // Its failure note answers it: no later turn carries it on.
         self.state.carry_answers.retain(|id| id != &a.id);

@@ -261,12 +261,15 @@ fn prompt_sender(params: &Value) -> Option<AgentSender> {
         return None;
     };
     let field = |key: &str| sender.get(key).and_then(Value::as_str);
-    let Some(name) = field("name") else {
+    let Some(name) = field("name").or_else(|| field("relayName")) else {
         let unverified = AgentSender::new(UNVERIFIED_SENDER, field("class"), field("threadId"))?;
         // The program acpmux saw send it (`sender_program.rs`) names it; it still routes as
         // an unverified sender's.
         // Still marked unverified: the program's file name is its own to choose.
-        let program = sender.pointer("/program/name").and_then(Value::as_str);
+        let program = sender
+            .pointer("/program/name")
+            .and_then(Value::as_str)
+            .or_else(|| field("displayName"));
         let shown = match program {
             Some(program) => format!("{program} ({})", messages().unverified_sender),
             None => messages().unverified_sender.to_owned(),
@@ -283,7 +286,7 @@ fn prompt_sender(params: &Value) -> Option<AgentSender> {
     // Another Chief's turn: shown as that Chief (`[from chief:codex-chief]`),
     // the way local Chiefs name each other.
     let name = match sender_chief(params) {
-        Some(_) => format!("chief:{}", handle(name)),
+        Some(_) => format!("chief:{}", handle(field("chiefLabel").unwrap_or(name))),
         None => name.to_owned(),
     };
     let named = AgentSender::new(&name, field("class"), field("threadId"))
@@ -313,7 +316,7 @@ fn relay_identity(params: &Value) -> Option<&str> {
     (sender.get("verified")?.as_bool()?
         && !name.trim().is_empty()
         && !session.trim().is_empty()
-        && sender.get("name")?.as_str()? == name)
+        && sender.get("name").or_else(|| sender.get("relayName"))?.as_str()? == name)
         .then_some(name)
 }
 

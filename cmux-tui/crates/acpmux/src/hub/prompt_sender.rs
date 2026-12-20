@@ -183,6 +183,11 @@ fn sender_meta(
     let chief = provenance.and_then(|p| p.get(crate::prompt_provenance::FROM_CHIEF));
     if let Some(chief) = chief.and_then(Value::as_str) {
         sender.insert("chief".into(), json!(chief));
+        if bound.is_some()
+            && let Some(label) = provenance.and_then(|p| p.get("fromName")).and_then(Value::as_str)
+        {
+            sender.insert("chiefLabel".into(), json!(label));
+        }
     }
     // Params are always an object here (`prompt_params`, a steer's); anything
     // else is left as it is.
@@ -194,6 +199,34 @@ fn sender_meta(
     if let Some(meta) = meta.as_object_mut() {
         meta.insert("acpmux".into(), json!({"sender": Value::Object(sender)}));
     }
+}
+
+/// A Chief already running at daemon upgrade may interpret any name as
+/// a grant, including a sanitized alias, or a name cleaned to nothing
+/// as an owner prompt. Omit it when old receivers cannot safely use
+/// it. They handle a sender with no name as an unverified agent.
+pub(super) fn for_chief(params: &mut Value) {
+    let Some(sender) = params.pointer_mut("/_meta/acpmux/sender").and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let Some(name) = sender.remove("name") else {
+        return;
+    };
+    let bound = sender.get("verified") == Some(&Value::Bool(true))
+        && sender.get("sessionName") == Some(&name)
+        && sender.get("sessionId").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+    let slot = if !bound {
+        sender.remove("chief");
+        "displayName"
+    } else if sender.contains_key("chief")
+        || name.as_str().is_none_or(|s| s.len() > 64 || crate::session_name::validate(s).is_err())
+    {
+        "relayName"
+    } else {
+        "name"
+    };
+    sender.insert(slot.into(), name);
 }
 
 /// Who the daemon knows sent it, apart from its name: copied from the provenance as the daemon
