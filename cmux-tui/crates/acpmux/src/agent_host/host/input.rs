@@ -237,10 +237,7 @@ impl State {
         // this relay and its shared app-server. Neither the cursor nor
         // a census of the relay's children can certify that server.
         if check.through != self.next_h
-            || self.spec.env.iter().any(|(key, _)| key == crate::codex_pool::THREAD_ENV)
-            || self.spec.args.windows(2).any(
-                |a| matches!(a, [arg, sep] if arg == crate::codex_pool::LINK_ARG && sep == "--"),
-            )
+            || is_pooled_relay(&self.spec)
             || self.uncertain_output
             || self.interrupt_tools.stopped
             || !self.interrupt_tools.open.is_empty()
@@ -486,4 +483,14 @@ fn a_text_interrupt_needs_the_success_reply_for_this_codex_start() {
         let req = turns.interrupt("owner", |_| true);
         assert_eq!(req.as_ref().and_then(|r| r["params"]["turnId"].as_str()), Some("user"));
     }
+}
+
+/// A Codex relay can launch a keeper for other chats. The host
+/// cannot claim that server or certify that its shared queue is idle.
+pub(super) fn is_pooled_relay(spec: &super::SpawnSpec) -> bool {
+    spec.env.iter().any(|(key, _)| key == crate::codex_pool::THREAD_ENV)
+        || spec
+            .args
+            .windows(2)
+            .any(|a| matches!(a,[arg,sep] if arg==crate::codex_pool::LINK_ARG && sep=="--"))
 }

@@ -542,3 +542,62 @@ async fn a_text_interrupt_checks_active_mcp_work_with_hibernation() {
     server_at_yield(true, true).await;
     server_at_yield(true, false).await;
 }
+
+/// A detached dev server can belong to a later terminal. Watching for
+/// orphans may block conditional interruption but must not expand the
+/// cleanup tree. Finish a prompt and end the host as idle shutdown does.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_text_interrupt_watch_never_claims_a_detached_server_for_cleanup() {
+    let scratch = daemon_env::Scratch::new("detach");
+    let dir = scratch.path().to_path_buf();
+    let mut launch = spec(&dir, "s-detach");
+    launch.program = "python3".into();
+    let server = r#"
+import pathlib,sys,time
+root=pathlib.Path(sys.argv[1])
+(root/"ready").touch()
+limit=time.monotonic()+30
+while time.monotonic()<limit and root.is_dir():
+    if (root/"after").exists():
+        (root/"alive").touch()
+        break
+    time.sleep(.01)
+"#;
+    std::fs::write(dir.join("server.py"), server).unwrap();
+    launch.args=vec!["-c".into(),r#"
+import json,subprocess,sys,pathlib,time
+root=pathlib.Path(sys.argv[1])
+for line in sys.stdin:
+    m=json.loads(line)
+    if m.get("method")!="session/prompt":
+        continue
+    helper="import subprocess,sys;subprocess.Popen([sys.executable,sys.argv[1],sys.argv[2]],start_new_session=True,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)"
+    subprocess.run([sys.executable,"-c",helper,str(root/"server.py"),str(root)],check=True)
+    while not (root/"ready").exists():
+        time.sleep(.01)
+    print(json.dumps({"jsonrpc":"2.0","id":m["id"],"result":{"stopReason":"end_turn"}}),flush=True)
+"#.into(),dir.to_string_lossy().into_owned()];
+    let record = link::spawn(&launcher(), &launch).await.unwrap();
+    let lock = live_lock(&dir, &record);
+    let (link, _) = connected(&record, 0).await;
+    let mut h = 0;
+    request(
+        &link,
+        1,
+        "session/prompt",
+        json!({"sessionId":"s-detach","prompt":[{"type":"text","text":"start"}]}),
+    )
+    .await;
+    read_until(&link, &mut h, |e| is_response(e, 1)).await;
+    assert!(dir.join("ready").is_file());
+    link.terminate(Duration::from_millis(500)).await.unwrap();
+    read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
+    wait_dead(lock).await;
+    std::fs::write(dir.join("after"), b"ping").unwrap();
+    let limit = std::time::Instant::now() + Duration::from_secs(3);
+    while !dir.join("alive").is_file() {
+        assert!(std::time::Instant::now() < limit, "ending the host killed the independent server");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}

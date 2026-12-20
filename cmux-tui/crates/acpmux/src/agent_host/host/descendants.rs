@@ -9,7 +9,12 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 
 static HELD: OnceLock<u32> = OnceLock::new();
 
-pub(super) fn watch() -> Option<Signal> {
+pub(super) fn watch(spec: &super::SpawnSpec) -> Option<Signal> {
+    if super::input::is_pooled_relay(spec)
+        || spec.holder.as_ref().is_some_and(|h| h.adopt.is_some())
+    {
+        return None;
+    }
     let children = signal(SignalKind::child()).ok()?;
     // SAFETY: this sets a boolean on the dedicated host. It is not
     // inherited on fork. It does not change a live child's parent.
@@ -17,19 +22,37 @@ pub(super) fn watch() -> Option<Signal> {
     (result == 0).then_some(children)
 }
 
-pub(super) fn hold(mut children: Signal, leader: u32) {
+/// The watcher lives exactly as long as the host's serve future.
+pub(super) async fn serve(
+    started: super::Started,
+    spec: super::SpawnSpec,
+    children: Option<Signal>,
+) -> super::Result<()> {
+    let (Some(mut children), Some(leader)) = (children, started.record.harness_pid) else {
+        return started.serve(spec).await;
+    };
     let _ = HELD.set(leader);
-    tokio::spawn(async move {
-        while children.recv().await.is_some() {
-            // SIGCHLD can coalesce. Reap every returned orphan, but leave
-            // the harness's exit to wait_exit_unreaped and Child::wait.
-            while reap_returned(leader) {}
+    let serving = started.serve(spec);
+    tokio::pin!(serving);
+    loop {
+        tokio::select! {
+            result=&mut serving => return result,
+            signal=children.recv() => {
+                if signal.is_none() {return serving.await;}
+                // SIGCHLD can coalesce. Leave the leader's status to
+                // wait_exit_unreaped and Child::wait.
+                while reap_returned(leader) {}
+            }
         }
-    });
+    }
+}
+
+pub(super) fn holds(root: u32) -> bool {
+    HELD.get() == Some(&root)
 }
 
 pub(crate) fn owns_only(root: u32) -> bool {
-    HELD.get() == Some(&root)
+    holds(root)
         && crate::cpu_class::held_children(std::process::id()).is_some_and(|ids| ids == [root])
 }
 

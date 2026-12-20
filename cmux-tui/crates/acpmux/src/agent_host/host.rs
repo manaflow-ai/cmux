@@ -13,12 +13,12 @@ use tokio::sync::mpsc;
 
 #[cfg(target_os = "linux")]
 mod descendants;
-/// A host's own end once no daemon controls it ([`OrphanExit`]).
 mod input;
 #[cfg(target_os = "linux")]
 pub(crate) use descendants::owns_only;
 mod output;
 type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
+/// A host's own end once no daemon controls it ([`OrphanExit`]).
 mod orphan;
 use orphan::Orphan;
 
@@ -43,20 +43,15 @@ async fn run() -> Result<()> {
     let spec: SpawnSpec =
         read_frame(&mut stdin).await?.ok_or_else(|| anyhow!("no spawn spec on stdin"))?;
     #[cfg(target_os = "linux")]
-    let children = if spec.holder.as_ref().is_some_and(|h| h.adopt.is_some()) {
-        None
-    } else {
-        descendants::watch()
-    };
+    let children = descendants::watch(&spec);
     match start(&spec).await {
         Ok(started) => {
-            #[cfg(target_os = "linux")]
-            if let (Some(children), Some(pid)) = (children, started.record.harness_pid) {
-                descendants::hold(children, pid);
-            }
             write_frame(&mut stdout, &BootstrapReply::Ready { record: started.record.clone() })
                 .await?;
             detach_stdio();
+            #[cfg(target_os = "linux")]
+            return descendants::serve(started, spec, children).await;
+            #[cfg(not(target_os = "linux"))]
             started.serve(spec).await
         }
         Err(e) => {
@@ -1214,28 +1209,6 @@ fn redact_launch_key(entry: &mut Entry, key: &str) {
 }
 
 impl State {
-    /// Note the processes under this host before its harness group is
-    /// ended, while the harness still parents what it moved out of it.
-    fn note_under(&mut self) {
-        for p in super::tree::descendants(&self.under_roots()) {
-            if !self.under.contains(&p) {
-                self.under.push(p);
-            }
-        }
-    }
-
-    /// Where the processes under this host's harness hang: this host, and a replacement host's
-    /// harness, which is not its child (`custody.rs`).
-    pub(super) fn under_roots(&self) -> Vec<u32> {
-        let mut roots = vec![std::process::id()];
-        if self.holder.as_ref().is_some_and(|h| h.adopt.is_some())
-            && let Some(pid) = self.record.harness_pid
-        {
-            roots.push(pid);
-        }
-        roots
-    }
-
     /// Number and retain one entry, and send it to a resumed controller. While a stdout line
     /// is handled with the agent holder, kept for [`Self::on_stdout_at`] instead.
     fn push(&mut self, entry: Entry) {

@@ -493,6 +493,38 @@ fn poll_agy_probes(
 }
 
 impl State {
+    /// Note the processes under this host before its harness group is
+    /// ended, while the harness still parents what it moved out of it.
+    pub(super) fn note_under(&mut self) {
+        for p in super::super::tree::descendants(&self.under_roots()) {
+            if !self.under.contains(&p) {
+                self.under.push(p);
+            }
+        }
+    }
+
+    /// Where the processes under this host's harness hang: this host, and a replacement host's
+    /// harness, which is not its child (`custody.rs`).
+    pub(super) fn under_roots(&self) -> Vec<u32> {
+        // Becoming a subreaper must not make an unrelated, deliberately
+        // detached server ours to kill. Snapshot only the live harness
+        // subtree. A reparented process still in the harness group is
+        // already covered by the group signal.
+        #[cfg(target_os = "linux")]
+        if let Some(pid) = self.record.harness_pid
+            && super::descendants::holds(pid)
+        {
+            return vec![pid];
+        }
+        let mut roots = vec![std::process::id()];
+        if self.holder.as_ref().is_some_and(|h| h.adopt.is_some())
+            && let Some(pid) = self.record.harness_pid
+        {
+            roots.push(pid);
+        }
+        roots
+    }
+
     /// End the harness group: SIGTERM, then SIGKILL after `grace` (`ControllerFrame::Terminate`).
     /// The exit entry is the sign that it ended.
     pub(super) async fn terminate_group(&mut self, grace: std::time::Duration) {
