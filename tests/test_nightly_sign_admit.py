@@ -29,11 +29,13 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.parse
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,6 +45,9 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts" / "ci" / "nightly_sign_admit.py"
+if str(ROOT / "scripts" / "ci") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import nightly_sign_admit  # noqa: E402
 REPO = "manaflow-ai/cmux"
 RUN_ID = 38867835181
 ATTEMPT = 2
@@ -215,6 +220,7 @@ class AdmitCase(unittest.TestCase):
         fake = FakeGitHub(data)
         self.addCleanup(fake.close)
         tmp = Path(tempfile.mkdtemp(prefix="nightly-sign-admit-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
         output = tmp / "github-output"
         output.write_text("", encoding="utf-8")
         env = {
@@ -224,13 +230,19 @@ class AdmitCase(unittest.TestCase):
             "GITHUB_OUTPUT": str(output),
             "GITHUB_STEP_SUMMARY": str(tmp / "summary.md"),
         }
-        proc = subprocess.run(
-            [sys.executable, "-I", str(TOOL), "--repo", REPO, "--source-run-id", run_id,
-             "--source-run-attempt", attempt, "--out", str(tmp / "out")],
-            env=env, capture_output=True, text=True, timeout=120, check=False,
-        )
+        argv = ["--repo", REPO, "--source-run-id", run_id,
+                "--source-run-attempt", attempt, "--out", str(tmp / "out")]
+        stdout_buf, stderr_buf = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(nightly_sign_admit, "API", fake.base.rstrip("/")), \
+                mock.patch("sys.stdout", stdout_buf), \
+                mock.patch("sys.stderr", stderr_buf):
+            try:
+                code = nightly_sign_admit.main(argv)
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 1
         outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines() if "=" in line)
-        return {"code": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr, "outputs": outputs,
+        return {"code": code, "stdout": stdout_buf.getvalue(), "stderr": stderr_buf.getvalue(), "outputs": outputs,
                 "out": tmp / "out", "requests": fake.requests}
 
     def assert_refused(self, result: dict, reason: str) -> None:

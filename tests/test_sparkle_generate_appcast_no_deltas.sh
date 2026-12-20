@@ -19,7 +19,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/../scripts/cmux-next/tests/lib/git-fixtur
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$ROOT_DIR/scripts/sparkle_generate_appcast.sh"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cmux-appcast-no-deltas.XXXXXX")"
-git_fixture_trap_exit 'rm -rf "$TMP_DIR"'
+bg_pids=()
+git_fixture_trap_exit 'for p in "${bg_pids[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done; rm -rf "$TMP_DIR"'
 FAKE_BIN="$TMP_DIR/bin"
 mkdir -p "$FAKE_BIN"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -206,8 +207,8 @@ run_script() {
   shift 2
   PATH="$FAKE_BIN:$PATH" \
   CMUX_TEST_FAKE_TOOLS="$FAKE_TOOLS" \
-  CMUX_TEST_ARGV_LOG="$TMP_DIR/argv.log" \
-  CMUX_TEST_BINARY_DELTA_MARKER="$TMP_DIR/binary-delta-called" \
+  CMUX_TEST_ARGV_LOG="${CMUX_TEST_ARGV_LOG:-$out.argv.log}" \
+  CMUX_TEST_BINARY_DELTA_MARKER="${CMUX_TEST_BINARY_DELTA_MARKER:-$out.binary-delta-called}" \
   SPARKLE_PRIVATE_KEY="$TEST_PRIVATE_KEY" \
   CMUX_TEST_APP_PUBLIC_KEY="${CMUX_TEST_APP_PUBLIC_KEY-$TEST_PUBLIC_KEY}" \
   SPARKLE_VERSION="0.0.0-test" \
@@ -218,6 +219,8 @@ run_script() {
 }
 
 printf 'dmg' > "$TMP_DIR/cmux-macos.dmg"
+mkdir -p "$TMP_DIR/previous"
+printf 'old' > "$TMP_DIR/previous/cmux-macos-101.dmg"
 
 # Every bash on this machine: /bin/bash is 3.2 on macOS runners (the bug), and
 # whichever bash `env` resolves is what the shebang would pick.
@@ -227,134 +230,148 @@ resolved="$(command -v bash)"
 if [ -n "$resolved" ] && [ "$resolved" != "/bin/bash" ]; then candidates+=("$resolved"); fi
 [ "${#candidates[@]}" -gt 0 ] || fail "no bash found"
 
+# Run each local bash candidate's suite, key checks, and dedup check concurrently.
+cand_specs=()
 for bash_bin in "${candidates[@]}"; do
-  version="$("$bash_bin" -c 'echo "${BASH_VERSION%%(*}"')"
   out_dir="$TMP_DIR/out-$(echo "$bash_bin" | tr '/' '_')"
   mkdir -p "$out_dir"
+  (
+    set -euo pipefail
+    version="$("$bash_bin" -c 'echo "${BASH_VERSION%%(*}"')"
+    sub_specs=()
+    # Sub-group A: no-previous-archives + phased rollout + invalid phased + no-floor
+    (
+      set -euo pipefail
+      if ! run_script "$bash_bin" "$out_dir/appcast.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR >"$out_dir/run.log" 2>&1; then
+        fail "bash $version: script failed on the no-previous-archives path: $(tail -n 5 "$out_dir/run.log")"
+      fi
+      [ -s "$out_dir/appcast.xml" ] || fail "bash $version: no appcast written to the requested output path"
+      grep -q 'sparkle:edSignature' "$out_dir/appcast.xml" || fail "bash $version: appcast lacks sparkle:edSignature"
+      grep -q 'cmux-macos.dmg' "$out_dir/appcast.xml" || fail "bash $version: appcast does not reference the DMG"
+      grep -q "unbound variable" "$out_dir/run.log" && fail "bash $version: script still reports an unbound variable"
+      grep -q '<sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>' "$out_dir/appcast.xml" \
+        || fail "bash $version: appcast item lacks sparkle:minimumSystemVersion 26.0"
+      grep -q 'sparkle:phasedRolloutInterval' "$out_dir/appcast.xml" \
+        && fail "bash $version: phased rollout element appeared without SPARKLE_PHASED_ROLLOUT_INTERVAL"
+      grep -qx -- "--maximum-deltas" "$out_dir/appcast.xml.argv.log" && fail "bash $version: delta arguments passed although there were no previous archives"
+      grep -qx "" "$out_dir/appcast.xml.argv.log" && fail "bash $version: generate_appcast received an empty argument"
+      [ ! -e "$out_dir/appcast.xml.binary-delta-called" ] || fail "BinaryDelta ran for unmountable fixtures"
 
-  # Stable release path: no previous archives, so no delta arguments.
-  if ! run_script "$bash_bin" "$out_dir/appcast.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR >"$out_dir/run.log" 2>&1; then
-    fail "bash $version: script failed on the no-previous-archives path: $(tail -n 5 "$out_dir/run.log")"
-  fi
-  [ -s "$out_dir/appcast.xml" ] || fail "bash $version: no appcast written to the requested output path"
-  grep -q 'sparkle:edSignature' "$out_dir/appcast.xml" || fail "bash $version: appcast lacks sparkle:edSignature"
-  grep -q 'cmux-macos.dmg' "$out_dir/appcast.xml" || fail "bash $version: appcast does not reference the DMG"
-  grep -q "unbound variable" "$out_dir/run.log" && fail "bash $version: script still reports an unbound variable"
-  # The macOS floor reaches the new item even though the generator omitted it.
-  grep -q '<sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>' "$out_dir/appcast.xml" \
-    || fail "bash $version: appcast item lacks sparkle:minimumSystemVersion 26.0"
-  grep -q 'sparkle:phasedRolloutInterval' "$out_dir/appcast.xml" \
-    && fail "bash $version: phased rollout element appeared without SPARKLE_PHASED_ROLLOUT_INTERVAL"
-  # Optional phased rollout (B9): positive integer seconds tags the new item; invalid values fail closed.
-  if ! run_script "$bash_bin" "$out_dir/appcast-phased.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR SPARKLE_PHASED_ROLLOUT_INTERVAL=86400 >"$out_dir/run-phased.log" 2>&1; then
-    fail "bash $version: phased rollout failed: $(tail -n 5 "$out_dir/run-phased.log")"
-  fi
-  grep -q '<sparkle:phasedRolloutInterval>86400</sparkle:phasedRolloutInterval>' "$out_dir/appcast-phased.xml" \
-    || fail "bash $version: appcast item lacks sparkle:phasedRolloutInterval 86400"
-  if run_script "$bash_bin" "$out_dir/appcast-bad-phased.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR SPARKLE_PHASED_ROLLOUT_INTERVAL=0 >"$out_dir/run-bad-phased.log" 2>&1; then
-    fail "bash $version: generation succeeded with invalid SPARKLE_PHASED_ROLLOUT_INTERVAL=0"
-  fi
-  [ ! -e "$out_dir/appcast-bad-phased.xml" ] || fail "bash $version: an appcast was written with invalid phased rollout"
-  if CMUX_TEST_MINIMUM_SYSTEM_VERSION= run_script "$bash_bin" "$out_dir/appcast-no-floor.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR >"$out_dir/run-no-floor.log" 2>&1; then
-    fail "bash $version: generation succeeded without SPARKLE_MINIMUM_SYSTEM_VERSION"
-  fi
-  [ ! -e "$out_dir/appcast-no-floor.xml" ] || fail "bash $version: an appcast was written without a macOS floor"
-  grep -qx -- "--maximum-deltas" "$TMP_DIR/argv.log" && fail "bash $version: delta arguments passed although there were no previous archives"
-  grep -qx "" "$TMP_DIR/argv.log" && fail "bash $version: generate_appcast received an empty argument"
+      if ! run_script "$bash_bin" "$out_dir/appcast-phased.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR SPARKLE_PHASED_ROLLOUT_INTERVAL=86400 >"$out_dir/run-phased.log" 2>&1; then
+        fail "bash $version: phased rollout failed: $(tail -n 5 "$out_dir/run-phased.log")"
+      fi
+      grep -q '<sparkle:phasedRolloutInterval>86400</sparkle:phasedRolloutInterval>' "$out_dir/appcast-phased.xml" \
+        || fail "bash $version: appcast item lacks sparkle:phasedRolloutInterval 86400"
+      if run_script "$bash_bin" "$out_dir/appcast-bad-phased.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR SPARKLE_PHASED_ROLLOUT_INTERVAL=0 >"$out_dir/run-bad-phased.log" 2>&1; then
+        fail "bash $version: generation succeeded with invalid SPARKLE_PHASED_ROLLOUT_INTERVAL=0"
+      fi
+      [ ! -e "$out_dir/appcast-bad-phased.xml" ] || fail "bash $version: an appcast was written with invalid phased rollout"
+      if CMUX_TEST_MINIMUM_SYSTEM_VERSION= run_script "$bash_bin" "$out_dir/appcast-no-floor.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR >"$out_dir/run-no-floor.log" 2>&1; then
+        fail "bash $version: generation succeeded without SPARKLE_MINIMUM_SYSTEM_VERSION"
+      fi
+      [ ! -e "$out_dir/appcast-no-floor.xml" ] || fail "bash $version: an appcast was written without a macOS floor"
+      [ ! -e "$out_dir/appcast-phased.xml.binary-delta-called" ] || fail "BinaryDelta ran for unmountable fixtures"
+    ) >"$out_dir/sub-a.log" 2>&1 &
+    sub_specs+=("no-deltas:$!:$out_dir/sub-a.log")
 
-  # Nightly path: previous archives present, delta arguments still flow through.
-  mkdir -p "$TMP_DIR/previous"
-  printf 'old' > "$TMP_DIR/previous/cmux-macos-101.dmg"
-  if ! run_script "$bash_bin" "$out_dir/appcast-deltas.xml" env SPARKLE_PREVIOUS_ARCHIVES_DIR="$TMP_DIR/previous" SPARKLE_MAXIMUM_DELTAS=1 >"$out_dir/run-deltas.log" 2>&1; then
-    fail "bash $version: script failed with previous archives: $(tail -n 5 "$out_dir/run-deltas.log")"
-  fi
-  [ -s "$out_dir/appcast-deltas.xml" ] || fail "bash $version: no appcast written on the delta path"
-  paste -sd' ' "$TMP_DIR/argv.log" | grep -q -- "--maximum-deltas 1 " || fail "bash $version: --maximum-deltas 1 not passed with previous archives: $(paste -sd' ' "$TMP_DIR/argv.log")"
-  # Stable release path with deltas (release.yml): the earlier releases' items are dropped, the new one stays.
-  if ! run_script "$bash_bin" "$out_dir/appcast-stable-deltas.xml" env SPARKLE_PREVIOUS_ARCHIVES_DIR="$TMP_DIR/previous" SPARKLE_MAXIMUM_DELTAS=1 SPARKLE_KEEP_ONLY_ARCHIVE_ITEM=1 CMUX_TEST_ITEM_PER_ARCHIVE=1 >"$out_dir/run-stable-deltas.log" 2>&1; then
-    fail "bash $version: stable delta path failed: $(tail -n 5 "$out_dir/run-stable-deltas.log")"
-  fi
-  [ "$(grep -c '<item>' "$out_dir/appcast-stable-deltas.xml")" = 1 ] || fail "bash $version: stable delta appcast kept an earlier release's item: $(cat "$out_dir/appcast-stable-deltas.xml")"
-  grep -q 'example.invalid/cmux-macos.dmg"' "$out_dir/appcast-stable-deltas.xml" || fail "bash $version: stable delta appcast lost the new item"
-  grep -q 'cmux-macos-101.dmg' "$out_dir/appcast-stable-deltas.xml" && fail "bash $version: an earlier archive's enclosure survived"
-  # Without the switch (NIGHTLY) every item stays, as before.
-  run_script "$bash_bin" "$out_dir/appcast-all-items.xml" env SPARKLE_PREVIOUS_ARCHIVES_DIR="$TMP_DIR/previous" SPARKLE_MAXIMUM_DELTAS=1 CMUX_TEST_ITEM_PER_ARCHIVE=1 >"$out_dir/run-all-items.log" 2>&1 \
-    || fail "bash $version: per-archive items failed without the switch: $(tail -n 5 "$out_dir/run-all-items.log")"
-  [ "$(grep -c '<item>' "$out_dir/appcast-all-items.xml")" = 2 ] || fail "bash $version: items dropped without SPARKLE_KEEP_ONLY_ARCHIVE_ITEM"
-  # Explicit tools-directory injection remains a separate supported path.
-  if ! run_script "$bash_bin" "$out_dir/appcast-tools.xml" env SPARKLE_TOOLS_DIR="$FAKE_TOOLS" SPARKLE_PREVIOUS_ARCHIVES_DIR="$TMP_DIR/previous" SPARKLE_MAXIMUM_DELTAS=1 PATH="$HDI_BIN:/usr/bin:/bin" >"$out_dir/run-tools.log" 2>&1; then
-    fail "bash $version: script failed with SPARKLE_TOOLS_DIR: $(tail -n 5 "$out_dir/run-tools.log")"
-  fi
-  grep -q 'sparkle:edSignature' "$out_dir/appcast-tools.xml" || fail "bash $version: SPARKLE_TOOLS_DIR appcast lacks sparkle:edSignature"
-  # The pinned tarball is cached on the Mac (#46099). Each case names its own cache directory, so no case
-  # reads another's cache or the real one under $HOME/Library/Caches.
-  pinned_calls="$out_dir/pinned-calls"
-  pinned_verified="$out_dir/pinned-verified"
-  cache="$out_dir/sparkle-cache"
-  cached_tarball="$cache/Sparkle-2.8.1-5cddb7695674ef77.tar.xz"
-  pinned() {  # pinned <appcast> <log> [env assignments...]
-    local appcast="$1" log="$2"
-    shift 2
-    : > "$pinned_calls"
-    : > "$pinned_verified"
-    run_script "$bash_bin" "$appcast" env -u SPARKLE_TOOLS_DIR -u SPARKLE_PREVIOUS_ARCHIVES_DIR SPARKLE_VERSION=2.8.1 \
-      CMUX_TEST_PINNED_CALLS="$pinned_calls" CMUX_TEST_PINNED_VERIFIED="$pinned_verified" \
-      CMUX_TEST_PINNED_CACHE_FILE="$cached_tarball" PATH="$PINNED_BIN:$HDI_BIN:$PATH" "$@" >"$log" 2>&1
-  }
-  # No cache yet: download, verify, extract, and keep the verified tarball.
-  pinned "$out_dir/appcast-pinned.xml" "$out_dir/run-pinned.log" SPARKLE_TOOLS_CACHE_DIR="$cache" \
-    || fail "bash $version: pinned download path failed: $(tail -n 5 "$out_dir/run-pinned.log")"
-  [ "$(paste -sd, "$pinned_calls")" = download,checksum,extract ] || fail "pinned tools did not download, verify, then extract: $(paste -sd, "$pinned_calls")"
-  grep -q 'sparkle:edSignature' "$out_dir/appcast-pinned.xml" || fail "pinned download path produced no signed appcast"
-  [ "$(cat "$cached_tarball" 2>/dev/null)" = fixture-tarball ] || fail "the verified pinned tarball was not cached"
-  # A warm cache never downloads. Both versions verify the private copy exactly once.
-  # Drop the legacy shared-cache checksum after the one-checksum script lands.
-  pinned "$out_dir/appcast-cached.xml" "$out_dir/run-cached.log" SPARKLE_TOOLS_CACHE_DIR="$cache" \
-    || fail "bash $version: cached pinned path failed: $(tail -n 5 "$out_dir/run-cached.log")"
-  case "$(paste -sd, "$pinned_calls")" in
-    checksum,extract|cache-checksum,checksum,extract) ;;
-    *) fail "a warm cache did not verify the private copy once before extraction: $(paste -sd, "$pinned_calls")" ;;
-  esac
-  # A corrupt cache is repaired only by a verified download.
-  printf damaged-cache > "$cached_tarball"
-  pinned "$out_dir/appcast-restored-cache.xml" "$out_dir/run-restored-cache.log" SPARKLE_TOOLS_CACHE_DIR="$cache" \
-    || fail "bash $version: restoring from a corrupt cache failed: $(tail -n 5 "$out_dir/run-restored-cache.log")"
-  case "$(paste -sd, "$pinned_calls")" in
-    checksum,download,checksum,extract|cache-checksum,download,checksum,extract) ;;
-    *) fail "a corrupt cache was extracted or left unrepaired: $(paste -sd, "$pinned_calls")" ;;
-  esac
-  [ "$(cat "$cached_tarball")" = fixture-tarball ] || fail "the damaged cache was not replaced"
-  # A mismatched download (empty cache) is never extracted, signed or cached.
-  if pinned "$out_dir/appcast-bad-checksum.xml" "$out_dir/run-bad-checksum.log" SPARKLE_TOOLS_CACHE_DIR="$out_dir/empty-cache" CMUX_TEST_PINNED_SHA=bad; then
-    fail "bash $version: mismatched pinned tarball checksum was accepted"
-  fi
-  [ "$(paste -sd, "$pinned_calls")" = download,checksum ] || fail "mismatched pinned tarball was extracted: $(paste -sd, "$pinned_calls")"
-  [ ! -e "$out_dir/appcast-bad-checksum.xml" ] || fail "mismatched pinned tarball produced an appcast"
-  [ -z "$(ls -A "$out_dir/empty-cache" 2>/dev/null)" ] || fail "a mismatched pinned tarball was cached"
-  # A cache that no longer verifies is downloaded again, and a mismatched download is still never extracted.
-  if pinned "$out_dir/appcast-bad-cache.xml" "$out_dir/run-bad-cache.log" SPARKLE_TOOLS_CACHE_DIR="$cache" CMUX_TEST_PINNED_SHA=bad; then
-    fail "bash $version: a mismatched cache and download were accepted"
-  fi
-  case "$(paste -sd, "$pinned_calls")" in
-    checksum,download,checksum|cache-checksum,download,checksum) ;;
-    *) fail "a mismatched cache was not downloaded again before failing: $(paste -sd, "$pinned_calls")" ;;
-  esac
-  [ ! -e "$out_dir/appcast-bad-cache.xml" ] || fail "a mismatched cache produced an appcast"
-  [ ! -e "$TMP_DIR/binary-delta-called" ] || fail "BinaryDelta ran for unmountable fixtures"
-  echo "ok: bash $version generates a signed appcast with and without previous archives"
+    # Sub-group B: delta paths + SPARKLE_TOOLS_DIR
+    (
+      set -euo pipefail
+      if ! run_script "$bash_bin" "$out_dir/appcast-deltas.xml" env SPARKLE_PREVIOUS_ARCHIVES_DIR="$TMP_DIR/previous" SPARKLE_MAXIMUM_DELTAS=1 >"$out_dir/run-deltas.log" 2>&1; then
+        fail "bash $version: script failed with previous archives: $(tail -n 5 "$out_dir/run-deltas.log")"
+      fi
+      [ -s "$out_dir/appcast-deltas.xml" ] || fail "bash $version: no appcast written on the delta path"
+      paste -sd' ' "$out_dir/appcast-deltas.xml.argv.log" | grep -q -- "--maximum-deltas 1 " || fail "bash $version: --maximum-deltas 1 not passed with previous archives: $(paste -sd' ' "$out_dir/appcast-deltas.xml.argv.log")"
+      if ! run_script "$bash_bin" "$out_dir/appcast-stable-deltas.xml" env SPARKLE_PREVIOUS_ARCHIVES_DIR="$TMP_DIR/previous" SPARKLE_MAXIMUM_DELTAS=1 SPARKLE_KEEP_ONLY_ARCHIVE_ITEM=1 CMUX_TEST_ITEM_PER_ARCHIVE=1 >"$out_dir/run-stable-deltas.log" 2>&1; then
+        fail "bash $version: stable delta path failed: $(tail -n 5 "$out_dir/run-stable-deltas.log")"
+      fi
+      [ "$(grep -c '<item>' "$out_dir/appcast-stable-deltas.xml")" = 1 ] || fail "bash $version: stable delta appcast kept an earlier release's item: $(cat "$out_dir/appcast-stable-deltas.xml")"
+      grep -q 'example.invalid/cmux-macos.dmg"' "$out_dir/appcast-stable-deltas.xml" || fail "bash $version: stable delta appcast lost the new item"
+      grep -q 'cmux-macos-101.dmg' "$out_dir/appcast-stable-deltas.xml" && fail "bash $version: an earlier archive's enclosure survived"
+      run_script "$bash_bin" "$out_dir/appcast-all-items.xml" env SPARKLE_PREVIOUS_ARCHIVES_DIR="$TMP_DIR/previous" SPARKLE_MAXIMUM_DELTAS=1 CMUX_TEST_ITEM_PER_ARCHIVE=1 >"$out_dir/run-all-items.log" 2>&1 \
+        || fail "bash $version: per-archive items failed without the switch: $(tail -n 5 "$out_dir/run-all-items.log")"
+      [ "$(grep -c '<item>' "$out_dir/appcast-all-items.xml")" = 2 ] || fail "bash $version: items dropped without SPARKLE_KEEP_ONLY_ARCHIVE_ITEM"
+      if ! run_script "$bash_bin" "$out_dir/appcast-tools.xml" env SPARKLE_TOOLS_DIR="$FAKE_TOOLS" SPARKLE_PREVIOUS_ARCHIVES_DIR="$TMP_DIR/previous" SPARKLE_MAXIMUM_DELTAS=1 PATH="$HDI_BIN:/usr/bin:/bin" >"$out_dir/run-tools.log" 2>&1; then
+        fail "bash $version: script failed with SPARKLE_TOOLS_DIR: $(tail -n 5 "$out_dir/run-tools.log")"
+      fi
+      grep -q 'sparkle:edSignature' "$out_dir/appcast-tools.xml" || fail "bash $version: SPARKLE_TOOLS_DIR appcast lacks sparkle:edSignature"
+      for m in appcast-deltas.xml appcast-stable-deltas.xml appcast-all-items.xml appcast-tools.xml; do
+        [ ! -e "$out_dir/$m.binary-delta-called" ] || fail "BinaryDelta ran for unmountable fixtures"
+      done
+    ) >"$out_dir/sub-b.log" 2>&1 &
+    sub_specs+=("deltas:$!:$out_dir/sub-b.log")
+
+    # Sub-group C: pinned tarball cache lifecycle
+    (
+      set -euo pipefail
+      pinned_calls="$out_dir/pinned-calls"
+      pinned_verified="$out_dir/pinned-verified"
+      cache="$out_dir/sparkle-cache"
+      cached_tarball="$cache/Sparkle-2.8.1-5cddb7695674ef77.tar.xz"
+      pinned() {
+        local appcast="$1" log="$2"
+        shift 2
+        : > "$pinned_calls"
+        : > "$pinned_verified"
+        run_script "$bash_bin" "$appcast" env -u SPARKLE_TOOLS_DIR -u SPARKLE_PREVIOUS_ARCHIVES_DIR SPARKLE_VERSION=2.8.1 \
+          CMUX_TEST_PINNED_CALLS="$pinned_calls" CMUX_TEST_PINNED_VERIFIED="$pinned_verified" \
+          CMUX_TEST_PINNED_CACHE_FILE="$cached_tarball" PATH="$PINNED_BIN:$HDI_BIN:$PATH" "$@" >"$log" 2>&1
+      }
+      pinned "$out_dir/appcast-pinned.xml" "$out_dir/run-pinned.log" SPARKLE_TOOLS_CACHE_DIR="$cache" \
+        || fail "bash $version: pinned download path failed: $(tail -n 5 "$out_dir/run-pinned.log")"
+      [ "$(paste -sd, "$pinned_calls")" = download,checksum,extract ] || fail "pinned tools did not download, verify, then extract: $(paste -sd, "$pinned_calls")"
+      grep -q 'sparkle:edSignature' "$out_dir/appcast-pinned.xml" || fail "pinned download path produced no signed appcast"
+      [ "$(cat "$cached_tarball" 2>/dev/null)" = fixture-tarball ] || fail "the verified pinned tarball was not cached"
+      pinned "$out_dir/appcast-cached.xml" "$out_dir/run-cached.log" SPARKLE_TOOLS_CACHE_DIR="$cache" \
+        || fail "bash $version: cached pinned path failed: $(tail -n 5 "$out_dir/run-cached.log")"
+      case "$(paste -sd, "$pinned_calls")" in
+        checksum,extract|cache-checksum,checksum,extract) ;;
+        *) fail "a warm cache did not verify the private copy once before extraction: $(paste -sd, "$pinned_calls")" ;;
+      esac
+      printf damaged-cache > "$cached_tarball"
+      pinned "$out_dir/appcast-restored-cache.xml" "$out_dir/run-restored-cache.log" SPARKLE_TOOLS_CACHE_DIR="$cache" \
+        || fail "bash $version: restoring from a corrupt cache failed: $(tail -n 5 "$out_dir/run-restored-cache.log")"
+      case "$(paste -sd, "$pinned_calls")" in
+        checksum,download,checksum,extract|cache-checksum,download,checksum,extract) ;;
+        *) fail "a corrupt cache was extracted or left unrepaired: $(paste -sd, "$pinned_calls")" ;;
+      esac
+      [ "$(cat "$cached_tarball")" = fixture-tarball ] || fail "the damaged cache was not replaced"
+      if pinned "$out_dir/appcast-bad-checksum.xml" "$out_dir/run-bad-checksum.log" SPARKLE_TOOLS_CACHE_DIR="$out_dir/empty-cache" CMUX_TEST_PINNED_SHA=bad; then
+        fail "bash $version: mismatched pinned tarball checksum was accepted"
+      fi
+      [ "$(paste -sd, "$pinned_calls")" = download,checksum ] || fail "mismatched pinned tarball was extracted: $(paste -sd, "$pinned_calls")"
+      [ ! -e "$out_dir/appcast-bad-checksum.xml" ] || fail "mismatched pinned tarball produced an appcast"
+      [ -z "$(ls -A "$out_dir/empty-cache" 2>/dev/null)" ] || fail "a mismatched pinned tarball was cached"
+      if pinned "$out_dir/appcast-bad-cache.xml" "$out_dir/run-bad-cache.log" SPARKLE_TOOLS_CACHE_DIR="$cache" CMUX_TEST_PINNED_SHA=bad; then
+        fail "bash $version: a mismatched cache and download were accepted"
+      fi
+      case "$(paste -sd, "$pinned_calls")" in
+        checksum,download,checksum|cache-checksum,download,checksum) ;;
+        *) fail "a mismatched cache was not downloaded again before failing: $(paste -sd, "$pinned_calls")" ;;
+      esac
+      [ ! -e "$out_dir/appcast-bad-cache.xml" ] || fail "a mismatched cache produced an appcast"
+      for m in appcast-pinned.xml appcast-cached.xml appcast-restored-cache.xml appcast-bad-checksum.xml appcast-bad-cache.xml; do
+        [ ! -e "$out_dir/$m.binary-delta-called" ] || fail "BinaryDelta ran for unmountable fixtures"
+      done
+    ) >"$out_dir/sub-c.log" 2>&1 &
+    sub_specs+=("pinned:$!:$out_dir/sub-c.log")
+
+    sub_fail=0
+    for s in "${sub_specs[@]}"; do
+      IFS=: read -r slabel spid slog <<<"$s"
+      if ! wait "$spid"; then
+        sub_fail=1
+        cat "$slog" >&2
+      fi
+    done
+    [ "$sub_fail" -eq 0 ] || exit 1
+    echo "ok: bash $version generates a signed appcast with and without previous archives"
+  ) >"$out_dir/cand.stdout" 2>&1 &
+  pid=$!; bg_pids+=("$pid")
+  cand_specs+=("$bash_bin:$pid:$out_dir/cand.stdout")
 done
 
-# release.yml must not trust the generator's exit status alone (bash 3.2 masks it).
-RELEASE_WORKFLOW="$ROOT_DIR/.github/workflows/release.yml"
-step="$(awk '/sparkle_generate_appcast\.sh (cmux-macos\.dmg|"\$DMG_RELEASE")/{p=1} p{print} p&&/^      - name:/{exit}' "$RELEASE_WORKFLOW")"
-grep -Eq 'test -s (appcast\.xml|"\$APPCAST_OUT")' <<<"$step" || fail "release.yml must verify appcast.xml exists after generation"
-grep -Eq "grep -q 'sparkle:edSignature' (appcast\.xml|\"\\\$APPCAST_OUT\")" <<<"$step" || fail "release.yml must verify the appcast is signed after generation"
-
-echo "PASS: sparkle_generate_appcast.sh produces a signed appcast on the no-delta release path under every local bash"
-
-# Key checks (HQ 2906): generate_appcast leaves the feed unsigned when the
-# private key's public key is not the app's SUPublicEDKey, and the sign_update
-# fallback used to sign it anyway, publishing a feed every installed app rejects.
+# Key checks (HQ 2906) and dedup check run concurrently with the bash candidate matrix above.
 bash_bin="$(command -v bash)"
 key_dir="$TMP_DIR/keys"
 mkdir -p "$key_dir"
@@ -367,31 +384,25 @@ expect_refused() {
   [ ! -e "$out" ] || fail "$label: an appcast was written"
   grep -q -- "$pattern" "$key_dir/$label.log" || fail "$label: missing '$pattern' in: $(tail -n 5 "$key_dir/$label.log")"
 }
-# The app in the DMG trusts another key: refuse before generating anything.
-expect_refused mismatch mismatch "does not match the app's SUPublicEDKey" \
-  CMUX_TEST_APP_PUBLIC_KEY="$OTHER_PUBLIC_KEY" CMUX_TEST_GENERATE_UNSIGNED=1
-expect_refused mismatch-signed mismatch-signed "does not match the app's SUPublicEDKey" \
-  CMUX_TEST_APP_PUBLIC_KEY="$OTHER_PUBLIC_KEY"
-# An app with no SUPublicEDKey can never accept an update from this feed.
-expect_refused no-app-key no-app-key "has no SUPublicEDKey" CMUX_TEST_APP_PUBLIC_KEY=
-# A private key that is not an Ed25519 key cannot be checked: fail closed.
-expect_refused bad-private-key bad-private-key "could not derive" SPARKLE_PRIVATE_KEY=Zml4dHVyZS1rZXk
-# The enclosure must announce the exact DMG size.
-expect_refused wrong-length wrong-length "length" CMUX_TEST_ENCLOSURE_LENGTH=4
-# A fallback signature that sign_update cannot verify is never published.
-expect_refused verify-fails verify-fails "signature does not verify" \
-  CMUX_TEST_GENERATE_UNSIGNED=1 CMUX_TEST_VERIFY_FAIL=1
-
-# Matching key, generator left the feed unsigned: the fallback signs it,
-# verifies the signature and leaves one length attribute with the DMG size.
-: > "$key_dir/sign.log"
-if ! run_script "$bash_bin" "$key_dir/fallback.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR \
-  CMUX_TEST_GENERATE_UNSIGNED=1 CMUX_TEST_SIGN_LOG="$key_dir/sign.log" >"$key_dir/fallback.log" 2>&1; then
-  fail "fallback: generation failed: $(tail -n 5 "$key_dir/fallback.log")"
-fi
-grep -q -- "^--verify --ed-key-file .* fallback-signature$" "$key_dir/sign.log" \
-  || fail "fallback: the injected signature was not verified with sign_update --verify: $(cat "$key_dir/sign.log")"
-python3 - "$key_dir/fallback.xml" "$(wc -c < "$TMP_DIR/cmux-macos.dmg" | tr -d ' ')" <<'PY' || fail "fallback: enclosure is not signed with the exact DMG length"
+(
+  set -euo pipefail
+  expect_refused mismatch mismatch "does not match the app's SUPublicEDKey" \
+    CMUX_TEST_APP_PUBLIC_KEY="$OTHER_PUBLIC_KEY" CMUX_TEST_GENERATE_UNSIGNED=1
+  expect_refused mismatch-signed mismatch-signed "does not match the app's SUPublicEDKey" \
+    CMUX_TEST_APP_PUBLIC_KEY="$OTHER_PUBLIC_KEY"
+  expect_refused no-app-key no-app-key "has no SUPublicEDKey" CMUX_TEST_APP_PUBLIC_KEY=
+  expect_refused bad-private-key bad-private-key "could not derive" SPARKLE_PRIVATE_KEY=Zml4dHVyZS1rZXk
+  expect_refused wrong-length wrong-length "length" CMUX_TEST_ENCLOSURE_LENGTH=4
+  expect_refused verify-fails verify-fails "signature does not verify" \
+    CMUX_TEST_GENERATE_UNSIGNED=1 CMUX_TEST_VERIFY_FAIL=1
+  : > "$key_dir/sign.log"
+  if ! run_script "$bash_bin" "$key_dir/fallback.xml" env -u SPARKLE_PREVIOUS_ARCHIVES_DIR \
+    CMUX_TEST_GENERATE_UNSIGNED=1 CMUX_TEST_SIGN_LOG="$key_dir/sign.log" >"$key_dir/fallback.log" 2>&1; then
+    fail "fallback: generation failed: $(tail -n 5 "$key_dir/fallback.log")"
+  fi
+  grep -q -- "^--verify --ed-key-file .* fallback-signature$" "$key_dir/sign.log" \
+    || fail "fallback: the injected signature was not verified with sign_update --verify: $(cat "$key_dir/sign.log")"
+  python3 - "$key_dir/fallback.xml" "$(wc -c < "$TMP_DIR/cmux-macos.dmg" | tr -d ' ')" <<'PY' || fail "fallback: enclosure is not signed with the exact DMG length"
 import sys
 import xml.etree.ElementTree as ET
 path, size = sys.argv[1:3]
@@ -402,7 +413,15 @@ enclosure = enclosures[0]
 assert enclosure.get(ns + "edSignature") == "fallback-signature", enclosure.attrib
 assert enclosure.get("length") == size, enclosure.attrib
 PY
-echo "PASS: sparkle_generate_appcast.sh refuses a private key the app does not trust and verifies the fallback signature and length"
+  echo "PASS: sparkle_generate_appcast.sh refuses a private key the app does not trust and verifies the fallback signature and length"
+) >"$key_dir/keys.stdout" 2>&1 &
+keys_pid=$!; bg_pids+=("$keys_pid")
+
+# release.yml must not trust the generator's exit status alone (bash 3.2 masks it).
+RELEASE_WORKFLOW="$ROOT_DIR/.github/workflows/release.yml"
+step="$(awk '/sparkle_generate_appcast\.sh (cmux-macos\.dmg|"\$DMG_RELEASE")/{p=1} p{print} p&&/^      - name:/{exit}' "$RELEASE_WORKFLOW")"
+grep -Eq 'test -s (appcast\.xml|"\$APPCAST_OUT")' <<<"$step" || fail "release.yml must verify appcast.xml exists after generation"
+grep -Eq "grep -q 'sparkle:edSignature' (appcast\.xml|\"\\\$APPCAST_OUT\")" <<<"$step" || fail "release.yml must verify the appcast is signed after generation"
 
 # Duplicate archive versions must not compete for the same output path or
 # consume both slots, excluding an older distinct version.
@@ -420,8 +439,6 @@ fi
 BD
 chmod +x "$TMP_DIR/dedup/BinaryDelta"
 export CMUX_TEST_DELTA_CALLS="$TMP_DIR/dedup/calls"
-# Supply filesystem-backed DMG/plist doubles while executing the full worker
-# pipeline unchanged, including its background processes and output promotion.
 bash -c '
   hdiutil() {
     [ "$1" = attach ] || return 0
@@ -447,4 +464,18 @@ bash -c '
 [ "$(wc -l < "$CMUX_TEST_DELTA_CALLS" | tr -d ' ')" = 2 ] || fail "duplicate delta workers ran"
 [ -f "$TMP_DIR/dedup/cmux103-101.delta" ] || fail "older distinct version was excluded"
 [ -f "$TMP_DIR/dedup/cmux103-102.delta" ] || fail "newest prior version was excluded"
+
+top_fail=0
+for spec in "${cand_specs[@]}" "keys:$keys_pid:$key_dir/keys.stdout"; do
+  IFS=: read -r label pid log_path <<<"$spec"
+  if ! wait "$pid"; then
+    top_fail=1
+    echo "FAIL: concurrent group $label failed:" >&2
+    cat "$log_path" >&2
+  else
+    cat "$log_path"
+  fi
+done
+[ "$top_fail" -eq 0 ] || exit 1
+echo "PASS: sparkle_generate_appcast.sh produces a signed appcast on the no-delta release path under every local bash"
 echo "PASS: duplicate archive versions produce distinct delta workers"

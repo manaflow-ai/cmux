@@ -1486,37 +1486,42 @@ class GitHubBlockedSourceOrderTests(unittest.TestCase):
     dead proxy, so any fall-through to api.github.com fails the test.
     """
 
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        root = Path(self.tmp.name)
-        self.mirror = root / "cmux.git"
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        root = Path(cls._tmp.name)
+        cls.mirror = root / "cmux.git"
         work = root / "work"
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
                "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
 
         def git(*args: str, cwd: Path = work) -> str:
-            return subprocess.run(["git", *args], cwd=cwd, env=env, check=True,
-                                  capture_output=True, text=True).stdout.strip()
+            return subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=cwd, env=env, check=True,
+                                  capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL).stdout.strip()
 
         work.mkdir()
         git("init", "-q", "-b", "main")
         git("commit", "-q", "--allow-empty", "-m", "a")
-        self.a = git("rev-parse", "HEAD")
+        cls.a = git("rev-parse", "HEAD")
         git("commit", "-q", "--allow-empty", "-m", "b")
-        self.b = git("rev-parse", "HEAD")
-        git("checkout", "-q", "-b", "side", self.a)
+        cls.b = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "side", cls.a)
         git("commit", "-q", "--allow-empty", "-m", "c")
-        self.c = git("rev-parse", "HEAD")
-        git("clone", "-q", "--bare", str(work), str(self.mirror), cwd=root)
-        (self.mirror / "glaeda-verified").touch()
-        bin_dir = root / "bin"
-        bin_dir.mkdir()
-        self.gh_log = root / "gh-calls"
-        (bin_dir / "gh").write_text(f'#!/bin/sh\necho "$@" >> {self.gh_log}\nexit 1\n')
-        (bin_dir / "gh").chmod(0o755)
+        cls.c = git("rev-parse", "HEAD")
+        git("clone", "-q", "--bare", str(work), str(cls.mirror), cwd=root)
+        (cls.mirror / "glaeda-verified").touch()
+        cls._bin_dir = root / "bin"
+        cls._bin_dir.mkdir()
+        cls.gh_log = root / "gh-calls"
+        (cls._bin_dir / "gh").write_text(f'#!/bin/sh\necho "$@" >> {cls.gh_log}\nexit 1\n')
+        (cls._bin_dir / "gh").chmod(0o755)
+
+    def setUp(self) -> None:
+        self.gh_log.unlink(missing_ok=True)
+        (self.mirror / "glaeda-repair-pending").unlink(missing_ok=True)
         blocked = {k: v for k, v in os.environ.items() if k not in {"GH_TOKEN", "GITHUB_TOKEN"}}
-        blocked.update({"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        blocked.update({"PATH": f"{self._bin_dir}{os.pathsep}{os.environ['PATH']}",
                         "GITHUB_REPOSITORY": "manaflow-ai/cmux",
                         "NIGHTLY_NEXT_SOURCE_MIRRORS": str(self.mirror),
                         "https_proxy": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9"})
@@ -1532,7 +1537,9 @@ class GitHubBlockedSourceOrderTests(unittest.TestCase):
         self.assertFalse(self.gh_log.exists(), "source_order called GitHub")
 
     def test_an_unready_mirror_is_not_trusted(self) -> None:
-        (self.mirror / "glaeda-repair-pending").touch()
+        pending = self.mirror / "glaeda-repair-pending"
+        pending.touch()
+        self.addCleanup(pending.unlink, True)
         with self.assertRaises(RuntimeError):
             r2.source_order(self.a, self.b)
 

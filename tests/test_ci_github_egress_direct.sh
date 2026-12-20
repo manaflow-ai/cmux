@@ -11,7 +11,9 @@ GUARD="$ROOT/scripts/ci/swiftpm-binary-module-guard.sh"
 WRAPPER="$ROOT/scripts/ci/run-xcodebuild-with-diagnostics.sh"
 TMP_DIR="$(mktemp -d)"
 listener_pid=""
+bg1_pid=""
 cleanup() {
+  [ -z "$bg1_pid" ] || kill "$bg1_pid" 2>/dev/null || true
   [ -z "$listener_pid" ] || kill "$listener_pid" 2>/dev/null || true
   rm -rf "$TMP_DIR"
 }
@@ -43,20 +45,26 @@ unset HTTPS_PROXY https_proxy ALL_PROXY all_proxy CMUX_GITHUB_EGRESS_DIRECT CMUX
 clean_env=(env -u CMUX_GITHUB_EGRESS_DIRECT -u CMUX_GITHUB_EGRESS_PROBED GIT_CONFIG_COUNT=1
   GIT_CONFIG_KEY_0=pack.threads GIT_CONFIG_VALUE_0=6)
 
-# 1. A proxy that accepts and never answers: the probe goes direct within its bound and keeps earlier configs.
-use_proxy "http://127.0.0.1:$dead_port"
-start=$(date +%s)
-"${clean_env[@]}" CMUX_GITHUB_EGRESS_PROBE_S=2 HTTPS_PROXY="http://127.0.0.1:$dead_port" bash -c '
-  set -euo pipefail; source "$1"; github_egress_probe
-  echo "proxy=[$(git config --get-urlmatch http.proxy https://github.com/ || true)]"
-  echo "threads=$(git config pack.threads) env=${HTTPS_PROXY:-unset} direct=${CMUX_GITHUB_EGRESS_DIRECT:-0}"
-' _ "$HELPER" > "$TMP_DIR/out" 2>&1 || fail "probe of a half-dead proxy exited nonzero"
-elapsed=$(( $(date +%s) - start ))
-grep -q "did not answer a CONNECT in 2 s; going direct" "$TMP_DIR/out" || fail "half-dead proxy: no going-direct line"
-grep -q '^proxy=\[\]$' "$TMP_DIR/out" || fail "half-dead proxy: git still routes github.com through it"
-grep -q 'threads=6 env=unset direct=1' "$TMP_DIR/out" || fail "half-dead proxy: lost pack.threads or kept HTTPS_PROXY"
-[ "$elapsed" -le 8 ] || fail "half-dead proxy: the probe took ${elapsed}s, past its 2 s bound"
-echo "PASS: a half-dead proxy is probed within its bound and git goes direct"
+# 1. A proxy that accepts and never answers: run its 2 s probe concurrently with cases 2..8b using
+# an isolated gitconfig and output log so the 2 s wait overlaps with the fast checks below.
+printf '[http "https://github.com/"]\n\tproxy = http://127.0.0.1:%s\n' "$dead_port" > "$TMP_DIR/gitconfig-1"
+(
+  set -euo pipefail
+  export GIT_CONFIG_GLOBAL="$TMP_DIR/gitconfig-1"
+  start=$(date +%s)
+  "${clean_env[@]}" CMUX_GITHUB_EGRESS_PROBE_S=2 HTTPS_PROXY="http://127.0.0.1:$dead_port" bash -c '
+    set -euo pipefail; source "$1"; github_egress_probe
+    echo "proxy=[$(git config --get-urlmatch http.proxy https://github.com/ || true)]"
+    echo "threads=$(git config pack.threads) env=${HTTPS_PROXY:-unset} direct=${CMUX_GITHUB_EGRESS_DIRECT:-0}"
+  ' _ "$HELPER" > "$TMP_DIR/out-1" 2>&1 || { cat "$TMP_DIR/out-1"; echo "FAIL: probe of a half-dead proxy exited nonzero"; exit 1; }
+  elapsed=$(( $(date +%s) - start ))
+  grep -q "did not answer a CONNECT in 2 s; going direct" "$TMP_DIR/out-1" || { cat "$TMP_DIR/out-1"; echo "FAIL: half-dead proxy: no going-direct line"; exit 1; }
+  grep -q '^proxy=\[\]$' "$TMP_DIR/out-1" || { cat "$TMP_DIR/out-1"; echo "FAIL: half-dead proxy: git still routes github.com through it"; exit 1; }
+  grep -q 'threads=6 env=unset direct=1' "$TMP_DIR/out-1" || { cat "$TMP_DIR/out-1"; echo "FAIL: half-dead proxy: lost pack.threads or kept HTTPS_PROXY"; exit 1; }
+  [ "$elapsed" -le 8 ] || { echo "FAIL: half-dead proxy: the probe took ${elapsed}s, past its 2 s bound"; exit 1; }
+  echo "PASS: a half-dead proxy is probed within its bound and git goes direct"
+) > "$TMP_DIR/case1.stdout" 2>&1 &
+bg1_pid=$!
 
 # 2. A refused proxy: the probe goes direct at once.
 use_proxy "http://127.0.0.1:1"
@@ -205,3 +213,9 @@ set -e
 [ "$code" -eq 74 ] || fail "wrapper: a download that always times out exited $code, expected 74"
 [ "$(cat "$TMP_DIR/calls")" -eq 3 ] || fail "wrapper: a download that always times out ran $(cat "$TMP_DIR/calls") build(s), expected 3"
 echo "PASS: the network retry is bounded"
+
+if ! wait "$bg1_pid"; then
+  cat "$TMP_DIR/case1.stdout" >&2
+  exit 1
+fi
+cat "$TMP_DIR/case1.stdout"
