@@ -165,7 +165,7 @@ nonisolated struct AgentPaneMetalRecords {
         }
         if status == "failed" {
             items += AgentPaneMetalFailure.items(result, prompt: promptSeq, turn: seq,
-                                                 harness: AgentPaneMetalFailure.harnessName(harness ?? result["agent"] as? String))
+                                                 harness: harness ?? result["agent"] as? String)
                 .map { opened.contains("dismissed:" + $0.id) ? Self.stub($0) : mark($0) }
         }
         // The chat's last footer carries the room the pane keeps under its last turn (its bottom inset).

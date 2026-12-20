@@ -13,7 +13,9 @@ import Foundation
 nonisolated enum AgentPaneMetalFailure {
     /// The card and the row under it for a failed `turn_result` (`result`: its `msg`). `prompt` is the failed
     /// prompt's seq (Retry resends it), `turn` the result's seq (Fork forks through it).
-    static func items(_ result: [String: Any], prompt: Int?, turn: String, harness: String) -> [TranscriptItem] {
+    static func items(_ result: [String: Any], prompt: Int?, turn: String, harness id: String?) -> [TranscriptItem] {
+        let harness = harnessName(id)
+        let builtIn = id.map { $0.lowercased().hasPrefix("claude") || $0.lowercased().hasPrefix("codex") } ?? false
         let text = result["errorText"] as? String ?? ""
         let code = (result["errorCode"] as? String ?? "").lowercased()
         let lower = text.lowercased()
@@ -36,7 +38,9 @@ nonisolated enum AgentPaneMetalFailure {
             sentence = "The provider refused \(harness)’s credentials (\(status ?? "401"))."
             // TurnRows.tsx: with no login to run (`reauthenticate`, from the harness catalog's login command, which
             // no record carries) Switch model leads, Use an API key beside it, and no Retry (it would fail the same).
-            actions = [("switch-model", "Switch model", true), ("api-key", "Use an API key", false)]
+            // Use an API key only for the built-in agents whose CLIs read one (`apiKeySignIn`: the parity harness
+            // gets Switch model alone).
+            actions = [("switch-model", "Switch model", true)] + (builtIn ? [("api-key", "Use an API key", false)] : [])
         } else {
             sentence = text.isEmpty ? "The turn failed" : "\(harness) ran into a problem and stopped."
             actions = [("retry", "Retry", true)]
@@ -51,8 +55,9 @@ nonisolated enum AgentPaneMetalFailure {
                                   title: mark + ["error", sentence, spec, text].joined(separator: field), text: [])
         // The footer of a failed turn stays shown (conversation.css): Retry, its model menu, Fork.
         let row = TranscriptItem(id: "footer-\(turn)", role: .assistant, kind: .tool,
-                                 title: mark + ["footer", "\(retry)=action.retry", "retry-model=disclosure.expanded",
-                                                "fork:\(turn)=agent.fork"].joined(separator: field), text: [])
+                                 title: mark + (["footer", "\(retry)=action.retry"]
+                                                + (builtIn ? ["retry-model=disclosure.expanded"] : []) // its models' menu
+                                                + ["fork:\(turn)=agent.fork"]).joined(separator: field), text: [])
         return [card, row]
     }
 

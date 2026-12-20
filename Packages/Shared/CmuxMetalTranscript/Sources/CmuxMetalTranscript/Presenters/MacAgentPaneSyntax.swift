@@ -23,8 +23,11 @@ enum MacAgentPaneSyntax {
         let hashComments = language == .python || language == .shell
         var declares: Role?
         var brackets: [Bool] = []
+        var depth = 0, lastWord = ""
         while i < end {
             let c = bytes[i]
+            if c == ascii("(") { depth += 1 } else if c == ascii(")") { depth = max(0, depth - 1) }
+            if c != 32, !isIdent(c) { lastWord = "" }
             // `#` languages have no `//` comment (Python's `//` is floor division).
             if hashComments ? c == ascii("#") : (c == ascii("/") && i + 1 < end && bytes[i + 1] == ascii("/")) {
                 out.append((i..<end, .comment))
@@ -52,6 +55,7 @@ enum MacAgentPaneSyntax {
                 var j = i
                 while j < end, isIdent(bytes[j]) { j += 1 }
                 let word = String(decoding: UnsafeBufferPointer(rebasing: bytes[i..<j]), as: UTF8.self)
+                defer { lastWord = word }
                 var next = j
                 while next < end, bytes[next] == 32 { next += 1 }
                 if let role = declares {
@@ -70,6 +74,11 @@ enum MacAgentPaneSyntax {
                         out.append((i..<j, pythonTypes.contains(word) ? .type : .function))
                     }
                 } else if next < end, bytes[next] == ascii("(") || (language == .rust && bytes[next] == ascii("!")) {
+                    out.append((i..<j, .function))
+                } else if language == .swift, depth > 0, j < end, bytes[j] == ascii(":"), j + 1 >= end || bytes[j + 1] != ascii(":"),
+                          lastWord != "_" {
+                    // A Swift argument label, in a call or a declaration's parameters (`width:`; `_ blocks:` names only
+                    // the inner name, plain), is the grammar's function-call or parameter label scope: blue in React.
                     out.append((i..<j, .function))
                 } else if language == .rust, rustPrimitives.contains(word) {
                     out.append((i..<j, .type))
