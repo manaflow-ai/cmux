@@ -578,6 +578,9 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
                     obj.insert("autoUrl".into(), json!(url));
                     obj.insert("callbackPort".into(), json!(port));
                 }
+                if s.opens_itself {
+                    obj.insert("opensItself".into(), json!(true));
+                }
             }
             Ok(reply)
         }

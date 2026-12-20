@@ -225,6 +225,11 @@ export function CloudSignIn({
         setCopied(false);
         const auto = login.autoUrl;
         if (auto) {
+          if (login.opensItself) {
+            setStage({ at: "approve", login });
+            waitFor(login, mine);
+            return;
+          }
           // The Sign in click opens Claude's automatic page on the machine; a host that cannot opens
           // the page that gives a code instead (the same click's page credit either way).
           void signIn.openOnMachine(auto).then((opened) => {
@@ -239,8 +244,8 @@ export function CloudSignIn({
           });
           return;
         }
-        // The Sign in click opens the page too (the host lets its start open it, once).
-        signIn.open(login.url);
+        // The Sign in click opens the page too (the host lets its start open it, once), unless the CLI already did.
+        if (!login.opensItself) signIn.open(login.url);
         if (login.needsCode) {
           setStage({ at: "code", login });
           return;

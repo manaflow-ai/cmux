@@ -209,4 +209,15 @@ import Testing
         let reply = try await harnesses.runSignIn("signInStart", ["action": "signInStart", "family": "github"])
         #expect(reply?["reason"] == .string("not_installed"))
     }
+
+    @Test func googleSignInOpensOnceAndSkipsSecondOpenWhenOpensItself() async throws {
+        let googleURL = "https://accounts.google.com/o/oauth2/auth?client_id=test&state=1"
+        let normal = await make(reply: Data(#"{"account":"antigravity","loginId":"login-g","url":"https://accounts.google.com/o/oauth2/auth?client_id=test&state=1","pageHosts":["accounts.google.com"],"needsCode":true,"expiresAtMs":1,"added":false}"#.utf8))
+        _ = try await normal.harnesses.runSignIn("signInStart", ["action": "signInStart", "family": "antigravity"])
+        #expect(normal.recorder.opened == [URL(string: googleURL)])
+
+        let selfOpened = await make(reply: Data(#"{"account":"antigravity","loginId":"login-g2","url":"https://accounts.google.com/o/oauth2/auth?client_id=test&state=2","pageHosts":["accounts.google.com"],"needsCode":true,"expiresAtMs":1,"added":false,"opensItself":true}"#.utf8))
+        _ = try await selfOpened.harnesses.runSignIn("signInStart", ["action": "signInStart", "family": "antigravity"])
+        #expect(selfOpened.recorder.opened.isEmpty)
+    }
 }
