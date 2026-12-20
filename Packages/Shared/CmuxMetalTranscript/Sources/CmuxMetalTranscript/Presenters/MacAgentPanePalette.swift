@@ -13,6 +13,8 @@ enum MacColor: UInt8, CaseIterable {
     /// The selection fill fit to the surfaces under its ends (MacAgentPaneSelection), by surface set: bit 0 the page,
     /// bit 1 a prompt bubble, bit 2 a card. The page alone is `ColorRole.selection`.
     case selection2, selection3, selection4, selection5, selection6, selection7
+    /// Shiki's `list` role (`punctuation.definition.list`, ANSI slot 9: #FF453A reads on both cards unlifted).
+    case listMark
 
     var index: ColorIndex { rawValue }
 }
@@ -33,7 +35,7 @@ enum MacAgentPanePalette {
             .function: 0x5799DC, .type: 0x479EC2, .tag: 0xDD7B75, .imageOutline: 0x3A3A3A,
             .editCard: 0x2A2A2A, .editCardRing: 0x434243, .editBox: 0x3F3F3F, .editAdd: 0x47B258, .editDelete: 0xE08882,
             .controlHover: 0x2F2F2F, .controlPressed: 0x3A3A3A,
-            .actionFill: 0xFFFFFF, .actionFillHover: 0xFFFFFF, .actionInk: 0x1E1E1E, .controlLine: 0x424242,
+            .actionFill: 0xFFFFFF, .actionFillHover: 0xFFFFFF, .actionInk: 0x1E1E1E, .controlLine: 0x424242, .listMark: 0xFF453A,
         ] : [
             .text: 0x000000, .muted: 0x616161, .activity: 0x6B6B6B, .inlineCodeBackground: 0xEAEBEB, .card: 0xF4F5F5,
             .cardRing: 0xE5E6E6, .codeText: 0x191A1A, .codeActions: 0x383838, .bubble: 0xDADBDB, .link: 0x0A66D7,
@@ -43,7 +45,7 @@ enum MacAgentPanePalette {
             .function: 0x0869CB, .type: 0x377B97, .tag: 0xCC372E, .imageOutline: 0xE0E1E1,
             .editCard: 0xF5F6F6, .editCardRing: 0xDFE0E0, .editBox: 0xE4E5E5, .editAdd: 0x1B752A, .editDelete: 0xB83129,
             .controlHover: 0xEFF0F0, .controlPressed: 0xE0E1E1,
-            .actionFill: 0x000000, .actionFillHover: 0x000000, .actionInk: 0xFFFFFF, .controlLine: 0xD5D6D6,
+            .actionFill: 0x000000, .actionFillHover: 0x000000, .actionInk: 0xFFFFFF, .controlLine: 0xD5D6D6, .listMark: 0xFF453A,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
         // The pane's `::selection`: the theme's colour fit to what the selection's ends sit on (MacAgentPaneSelection).
@@ -65,7 +67,7 @@ enum MacAgentPanePalette {
         set <= 1 ? ColorRole.selection.rawValue : MacColor.selection2.rawValue + UInt8(set - 2)
     }
 
-    /// The pane's Shiki roles (`src/syntax-theme.ts`: ANSI slots 8, 2, 3, 5, 4, 6) as palette colours.
+    /// The pane's Shiki roles (`src/syntax-theme.ts`: ANSI slots 8, 2, 3, 5, 4, 6, 9) as palette colours.
     static func syntax(_ role: MacAgentPaneSyntax.Role) -> MacColor {
         switch role {
         case .comment: return .comment
@@ -74,6 +76,7 @@ enum MacAgentPanePalette {
         case .keyword: return .keyword
         case .function: return .function
         case .type: return .type
+        case .list: return .listMark
         }
     }
 }

@@ -9,21 +9,24 @@ import CmuxMetalTranscriptCore
 /// Not exact: Shiki runs each language's full grammar, whose state carries across lines (a Rust snippet in a
 /// TypeScript fence reads `let` as a property and `for (` as a method there). Exact colours need the same grammars.
 enum MacAgentPaneSyntax {
-    enum Role { case comment, string, constant, keyword, function, type }
+    enum Role { case comment, string, constant, keyword, function, type, list }
 
     static func tokens(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage)
         -> [(Range<Int>, Role)] {
         guard language != .plain else { return [] }
         let keywords = Self.keywords(language), constants = Self.constants(language)
         let operators = Self.operators, rustPrimitives = Self.rustPrimitives, pythonBuiltins = Self.pythonBuiltins
+        let pythonTypes = Self.pythonTypes
         var out: [(Range<Int>, Role)] = []
         var i = range.lowerBound
         let end = range.upperBound
         let hashComments = language == .python || language == .shell
         var declares: Role?
+        var brackets: [Bool] = []
         while i < end {
             let c = bytes[i]
-            if (c == ascii("/") && i + 1 < end && bytes[i + 1] == ascii("/")) || (hashComments && c == ascii("#")) {
+            // `#` languages have no `//` comment (Python's `//` is floor division).
+            if hashComments ? c == ascii("#") : (c == ascii("/") && i + 1 < end && bytes[i + 1] == ascii("/")) {
                 out.append((i..<end, .comment))
                 return out
             }
@@ -59,15 +62,34 @@ enum MacAgentPaneSyntax {
                 } else if keywords.contains(word) {
                     out.append((i..<j, .keyword))
                     declares = Self.declares(word)
-                } else if next < end, bytes[next] == ascii("(") || (language == .rust && bytes[next] == ascii("!")),
-                          language != .python || (pythonBuiltins.contains(word) && (i == range.lowerBound || bytes[i - 1] != ascii("."))) {
-                    // Python's grammar scopes a call `meta.function-call.generic` (no colour); only a builtin called
-                    // bare is `support.function.builtin` (the verifier on cfda91f4: `measure`, `push`, `len`, `new`).
+                } else if language == .python {
+                    // Python's grammar scopes a call `meta.function-call.generic` (no colour); a builtin's name not after
+                    // a `.` is `support.function.builtin` or `support.type`, called or not (the verifier: `measure`,
+                    // `push`, `len` and `new` plain, `format` blue).
+                    if pythonBuiltins.contains(word), i == range.lowerBound || bytes[i - 1] != ascii(".") {
+                        out.append((i..<j, pythonTypes.contains(word) ? .type : .function))
+                    }
+                } else if next < end, bytes[next] == ascii("(") || (language == .rust && bytes[next] == ascii("!")) {
                     out.append((i..<j, .function))
                 } else if language == .rust, rustPrimitives.contains(word) {
                     out.append((i..<j, .type))
                 }
                 i = j
+                continue
+            }
+            // Python's list brackets are `punctuation.definition.list` (Shiki's `list` role); a subscript's (after a
+            // name, `)` or `]`) are its arguments' punctuation, plain.
+            if language == .python, c == ascii("[") || c == ascii("]") {
+                if c == ascii("[") {
+                    var back = i - 1
+                    while back >= range.lowerBound, bytes[back] == 32 { back -= 1 }
+                    let subscript = back >= range.lowerBound && (isIdent(bytes[back]) || bytes[back] == ascii(")") || bytes[back] == ascii("]"))
+                    brackets.append(!subscript)
+                    if !subscript { out.append((i..<i + 1, .list)) }
+                } else if brackets.popLast() ?? true {
+                    out.append((i..<i + 1, .list))
+                }
+                i += 1
                 continue
             }
             if operators.contains(c) {
@@ -148,6 +170,11 @@ enum MacAgentPaneSyntax {
         "getattr", "hasattr", "hash", "int", "isinstance", "issubclass", "iter", "len", "list", "map", "max", "min",
         "next", "open", "ord", "print", "range", "repr", "reversed", "round", "set", "setattr", "sorted", "str", "sum",
         "super", "tuple", "type", "zip",
+    ] }
+
+    /// Python's builtins its grammar scopes `support.type` rather than `support.function.builtin`.
+    private static var pythonTypes: Set<String> { [
+        "bool", "bytes", "dict", "float", "int", "list", "set", "str", "super", "tuple", "type",
     ] }
 
     private static var operators: Set<UInt8> { Set("=+-*/%&|^!<>?~".utf8) }
