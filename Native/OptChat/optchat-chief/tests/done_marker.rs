@@ -723,7 +723,7 @@ fn assignment_in(
         ..Default::default()
     };
     if side != CONV {
-        saved.note_root(&id, "side-original-root");
+        saved.note_side_thread(side, &id, "side-original-root");
     }
     saved.spawns.insert(
         "batch".into(),
@@ -783,7 +783,11 @@ fn assignment_in(
     (h, side, answers)
 }
 
-fn restart_child_harness(mut h: Harness) -> Harness {
+fn restart_child_harness(h: Harness) -> Harness {
+    restart_with(h, no_reply())
+}
+
+fn restart_with(mut h: Harness, script: Script) -> Harness {
     let owner = h.owner.clone();
     let dir = std::mem::replace(&mut h.dir, tempfile::tempdir().unwrap());
     let chat = h.chat.clone();
@@ -799,7 +803,7 @@ fn restart_child_harness(mut h: Harness) -> Harness {
         std::thread::yield_now();
     }
     drop(chat);
-    Harness::in_dir(dir, no_reply(), owner)
+    Harness::in_dir(dir, script, owner)
 }
 
 #[test]

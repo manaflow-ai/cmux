@@ -333,5 +333,8 @@ fn a_side_assignment_remembers_its_original_root_after_reply_and_restart() {
         h.log()
     );
     let h = restart_child_harness(h);
-    assert_eq!(h.brain.state().root_of(&parent.id), root.id);
+    assert_eq!(
+        h.brain.state().side_root(side, &parent.id),
+        Some(root.id.as_str())
+    );
 }

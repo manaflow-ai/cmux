@@ -165,24 +165,15 @@ impl Brain {
         if !(own && aside(message)) {
             self.newest_seq = self.newest_seq.max(message.seq);
         }
-        self.note_message_root(message);
+        // The owner sets thread_root for nested replies. A quote
+        // without a thread_root remains its own root.
+        if let Some(root) = &message.thread_root {
+            self.state.note_root(&message.id, root);
+        }
         if own {
             return;
         }
         self.message_seqs.insert(message.id.clone(), message.seq);
-    }
-
-    /// Keep the original root after the assigning turn drops its
-    /// in-memory reply target. A child may report after a restart.
-    pub(super) fn note_message_root(&mut self, message: &Message) {
-        if let Some(root) = message.thread_root.clone().or_else(|| {
-            message
-                .reply_to
-                .as_ref()
-                .map(|r| self.state.root_of(&r.message_id))
-        }) {
-            self.state.note_root(&message.id, &root);
-        }
     }
 
     /// Looks up the parent message that `message.reply_to` points at, checking
@@ -351,7 +342,7 @@ impl Brain {
     }
 
     /// The thread `(root, parent)` a reply in `conversation` that answers
-    /// `answers` goes into: a group message's thread (`reply_threads`), or in
+    /// `answers` goes into: the recorded side thread, or in
     /// the Chief conversation the thread of its last answered user message,
     /// by `replies.thread`. None: the top level.
     pub(super) fn reply_thread(
@@ -359,13 +350,13 @@ impl Brain {
         conversation: &str,
         answers: &[String],
     ) -> Option<(String, String)> {
-        if let Some(thread) = answers.last().and_then(|id| self.reply_threads.get(id)) {
-            return Some(thread.clone());
-        }
-        if self.state.conversation.as_deref() != Some(conversation) {
-            return None;
-        }
         let last = answers.last()?;
+        if self.state.conversation.as_deref() != Some(conversation) {
+            return self
+                .state
+                .side_root(conversation, last)
+                .map(|root| (root.to_owned(), last.clone()));
+        }
         let thread = || Some((self.state.root_of(last), last.clone()));
         match self.chief.reply_threads {
             ReplyThreads::Never => None,
@@ -392,6 +383,15 @@ impl Brain {
                 }
             }
         }
+    }
+
+    /// An explicit older report keeps its chat. Otherwise a tool send
+    /// that has no thread stays in the turn that produced it.
+    pub(super) fn unthreaded_destination(&self, id: Option<u64>) -> Option<String> {
+        id.and_then(|id| self.state.report_routes.get(&id))
+            .map(|route| route.conversation.clone())
+            .or_else(|| self.turn_side())
+            .or_else(|| self.state.conversation.clone())
     }
 
     /// The thread a reply naming view line `view_id` goes into when that line
@@ -529,12 +529,6 @@ impl Brain {
             let root = message
                 .thread_root
                 .clone()
-                .or_else(|| {
-                    message
-                        .reply_to
-                        .as_ref()
-                        .map(|r| self.state.root_of(&r.message_id))
-                })
                 .unwrap_or_else(|| message.id.clone());
             (
                 Some((message.conversation.clone(), message.id.clone(), root)),
@@ -559,9 +553,7 @@ impl Brain {
         let conversation = match &target {
             Some((c, _, _)) => c.clone(),
             None => self
-                .state
-                .conversation
-                .clone()
+                .unthreaded_destination(Some(view_id))
                 .ok_or("reply: the conversation is not connected yet; try again")?,
         };
         let key = format!(

@@ -993,10 +993,14 @@ impl Brain {
                 let conversation = item.conversation.as_ref().unwrap_or(&main).clone();
                 let message = self.answers_of(std::slice::from_ref(item)).pop();
                 let root = message.as_deref().map(|id| {
-                    self.reply_threads
-                        .get(id)
-                        .map(|r| r.0.clone())
-                        .unwrap_or_else(|| self.state.root_of(id))
+                    if conversation == main {
+                        self.state.root_of(id)
+                    } else {
+                        self.state
+                            .side_root(&conversation, id)
+                            .unwrap_or(id)
+                            .to_owned()
+                    }
                 });
                 Some(crate::state::ReportRoute {
                     conversation,
@@ -2046,13 +2050,9 @@ impl Brain {
         } else {
             // In the Chief conversation too: the thread of the user message
             // it answers, by `replies.thread` (brain/replies.rs).
-            let thread = conversation
+            conversation
                 .as_deref()
-                .and_then(|c| self.reply_thread(c, &answers));
-            for id in &answers {
-                self.reply_threads.remove(id);
-            }
-            thread
+                .and_then(|c| self.reply_thread(c, &answers))
         };
         // The owner stopped the turn: its messages need no reply (the person
         // asked for the silence; reply_ledger.rs).
@@ -2074,24 +2074,11 @@ impl Brain {
                 (self.log)(&format!(
                     "turn {key} said nothing; it closes its messages with a done marker"
                 ));
-                // The marker stays out of the thread of the message it
-                // closes: the daemon counts every message of a thread as a
-                // reply, so a threaded marker gave the person's message a
-                // reply that opens to nothing, and Home quoted that message
-                // above it (cmux#23810). Its `answers` close the work alone.
                 let pending = pending
                     .into_iter()
                     .filter(|id| completed.contains(id))
                     .collect();
-                let mut entry = answer_entry(conversation, key, "", completed, pending);
-                if let cmux_conversation::Op::MessageSend { parts, .. } = &mut entry.op {
-                    *parts = vec![cmux_conversation::Part::Work {
-                        session,
-                        host: None,
-                        status: cmux_conversation::WorkStatus::Done,
-                        preview: None,
-                    }];
-                }
+                let entry = done_entry(conversation, key, completed, pending, session);
                 self.state.outbox.push(entry);
             }
             Some(_) => {}
@@ -3351,4 +3338,28 @@ impl Brain {
             }
         }
     }
+}
+
+pub(super) fn done_entry(
+    conversation: String,
+    key: &str,
+    answers: Vec<String>,
+    pending: Vec<String>,
+    session: String,
+) -> crate::state::OutboxEntry {
+    // The marker stays out of the thread of the message it
+    // closes: the daemon counts every message of a thread as a
+    // reply, so a threaded marker gave the person's message a
+    // reply that opens to nothing, and Home quoted that message
+    // above it (cmux#23810). Its `answers` close the work alone.
+    let mut entry = answer_entry(conversation, key, "", answers, pending);
+    if let cmux_conversation::Op::MessageSend { parts, .. } = &mut entry.op {
+        *parts = vec![cmux_conversation::Part::Work {
+            session,
+            host: None,
+            status: cmux_conversation::WorkStatus::Done,
+            preview: None,
+        }];
+    }
+    entry
 }

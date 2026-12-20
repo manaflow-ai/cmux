@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{Harness, Script, default_script, update};
+use common::{Harness, Script};
 use optchat_chief::brain::{MAX_REPLY_TRIES, NO_REPLY_TAG};
 use serde_json::json;
 
@@ -17,7 +17,7 @@ fn says(texts: Vec<&'static str>) -> Script {
         let text = texts.get(turn).or(texts.last()).copied().unwrap_or("");
         let mut events = vec![json!({"dir": "mux", "kind": "turn_started", "msg": {}})];
         if !text.is_empty() {
-            events.push(update(
+            events.push(common::update(
                 "agent_message_chunk",
                 json!({"content": {"type": "text", "text": text}}),
             ));
@@ -173,7 +173,7 @@ fn the_ledger_survives_a_host_restart() {
 
 #[test]
 fn an_answered_message_needs_no_retry() {
-    let mut h = Harness::new(default_script());
+    let mut h = Harness::new(common::default_script());
     h.connect();
     h.say("user_local", "hi");
     h.settle_posts();

@@ -1256,10 +1256,6 @@ pub struct Brain {
     /// None when the Chief is not in it (its messages are not read), else
     /// each participant and whether it is a person.
     side_member: HashMap<String, Option<HashMap<String, bool>>>,
-    /// The thread a reply to a waking group message goes into, by message
-    /// id: `(thread_root, parent)` (`membership::thread_target`). In memory
-    /// only: after a restart such a reply goes to the top level.
-    reply_threads: HashMap<String, (String, String)>,
     /// The seq of each user message of the Chief conversation, by id, and
     /// the newest seq it has (any author): whether a reply would sit right
     /// under the message it answers (`replies.rs`). In memory only: after a
@@ -1526,7 +1522,6 @@ impl Brain {
             side_handled: HashMap::new(),
             mux_pending: HashMap::new(),
             side_member: HashMap::new(),
-            reply_threads: HashMap::new(),
             message_seqs: HashMap::new(),
             newest_seq: 0,
             reacted: std::collections::HashSet::new(),

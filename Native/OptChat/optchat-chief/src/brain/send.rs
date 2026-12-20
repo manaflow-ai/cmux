@@ -110,12 +110,6 @@ impl Brain {
                 let root = message
                     .thread_root
                     .clone()
-                    .or_else(|| {
-                        message
-                            .reply_to
-                            .as_ref()
-                            .map(|r| self.state.root_of(&r.message_id))
-                    })
                     .unwrap_or_else(|| message.id.clone());
                 Some((message.conversation.clone(), message.id.clone(), root))
             }
@@ -140,8 +134,8 @@ impl Brain {
                     .as_deref()
                     .or(self.state.conversation.as_deref())?;
                 let last = turn.answers.last()?;
-                let in_thread =
-                    self.reply_threads.contains_key(last) || self.state.root_of(last) != *last;
+                let in_thread = self.state.conversation.as_deref() != Some(conversation)
+                    || self.state.root_of(last) != *last;
                 if !in_thread {
                     return None;
                 }
@@ -152,9 +146,7 @@ impl Brain {
         let conversation = match &thread {
             Some((c, _, _)) => c.clone(),
             None => self
-                .state
-                .conversation
-                .clone()
+                .unthreaded_destination(call.reply_to)
                 .ok_or("send: the conversation is not connected yet; try again")?,
         };
         let turn = self

@@ -1379,3 +1379,6 @@ fn a_private_foreground_notification_is_outside_the_next_own_completion_group() 
 
 #[path = "queued/boundaries.rs"]
 mod boundaries;
+
+#[path = "queued/delivery.rs"]
+mod delivery;

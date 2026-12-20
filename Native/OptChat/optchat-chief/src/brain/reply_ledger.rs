@@ -83,18 +83,9 @@ impl Brain {
         for (id, chat) in finished {
             self.state.relay_waiters.remove(&id);
             self.state.open_answers.retain(|old| old != &id);
-            let key = format!("relay-done-{id}");
-            let mut entry = super::answer_entry(chat, &key, "", vec![id], vec![]);
-            if let Op::MessageSend { parts, .. } = &mut entry.op {
-                *parts = vec![Part::Work {
-                    // Synthetic closure has no harness session. Work needs a
-                    // nonempty short label even for the invisible Done marker.
-                    session: format!("relay-done-{:016x}", super::replies::fnv(key.as_bytes())),
-                    host: None,
-                    status: cmux_conversation::WorkStatus::Done,
-                    preview: None,
-                }];
-            }
+            // Both the idempotency key and work label have byte limits.
+            let key = format!("relay-done-{:016x}", super::replies::fnv(id.as_bytes()));
+            let entry = super::turns::done_entry(chat, &key, vec![id], vec![], key.clone());
             self.state.outbox.push(entry);
         }
         self.save();

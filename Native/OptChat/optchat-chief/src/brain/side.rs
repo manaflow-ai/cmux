@@ -328,9 +328,13 @@ impl Brain {
                 ),
                 &files,
             );
-            self.note_message_root(&message);
-            if let Some(target) = crate::membership::thread_target(summary, &message) {
-                self.reply_threads.insert(message.id.clone(), target);
+            // A top-level quote has a parent but no thread. Only an
+            // actual thread or a group message needs a durable target.
+            if let Some(root) = message.thread_root.clone().or_else(|| {
+                crate::membership::thread_target(summary, &message).map(|(root, _)| root)
+            }) {
+                self.state
+                    .note_side_thread(conversation, &message.id, &root);
             }
             self.posted
                 .insert(message.id.clone(), message.created_at.clone());

@@ -230,6 +230,10 @@ pub struct HostState {
     /// [`MESSAGE_ROOTS_KEPT`], oldest dropped first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub message_roots: Vec<(String, String)>,
+    /// (conversation, parent, root) for recent side threads. A group
+    /// reply to a top-level message uses that same message as its root.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub side_threads: Vec<(String, String, String)>,
     /// Wakes the Chief asked for with `sleep` (brain/wakes.rs), soonest
     /// first. At most [`WAKES_KEPT`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -363,6 +367,23 @@ impl HostState {
         self.message_roots.push((id.to_owned(), root.to_owned()));
         let extra = self.message_roots.len().saturating_sub(MESSAGE_ROOTS_KEPT);
         self.message_roots.drain(..extra);
+    }
+
+    pub fn note_side_thread(&mut self, chat: &str, parent: &str, root: &str) {
+        self.side_threads
+            .retain(|(c, p, _)| c != chat || p != parent);
+        self.side_threads
+            .push((chat.to_owned(), parent.to_owned(), root.to_owned()));
+        let extra = self.side_threads.len().saturating_sub(MESSAGE_ROOTS_KEPT);
+        self.side_threads.drain(..extra);
+    }
+
+    pub fn side_root(&self, chat: &str, parent: &str) -> Option<&str> {
+        self.side_threads
+            .iter()
+            .rev()
+            .find(|(c, p, _)| c == chat && p == parent)
+            .map(|(_, _, root)| root.as_str())
     }
 
     /// The thread root of user message `id`: its recorded root, else itself.

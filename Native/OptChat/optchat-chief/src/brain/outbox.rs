@@ -93,7 +93,10 @@ impl Brain {
             let Some(daemon) = self.daemon.as_mut() else {
                 return;
             };
-            match daemon.op(&conversation, &key, &op) {
+            // Keep the complete answer set in durable state until the owner
+            // accepts the visible reply. A retry uses the same wire op.
+            let (wire, overflow) = bounded_answers(&conversation, &key, &op);
+            match daemon.op(&conversation, &key, &wire) {
                 Ok(change) => {
                     self.reply_posted(&conversation, &key, &op);
                     if key.starts_with("send-")
@@ -117,6 +120,9 @@ impl Brain {
                         self.note_posted(&conversation, &key, &message);
                         self.sent(&key, &message.id);
                     }
+                    // Replace the accepted entry and persist its remaining
+                    // receipts together, with no intervening save.
+                    self.state.outbox.splice(at + 1..at + 1, overflow);
                 }
                 Err(OpError::Rejected(reason)) if reason.contains("actor_mismatch") => {
                     (self.log)(&format!(
@@ -258,6 +264,61 @@ impl Brain {
             self.save();
         }
     }
+}
+
+/// A busy turn can answer more messages than fit in one send. Keep
+/// the latest batch with the text and close the rest without duplicating
+/// the text, its attachments or the thread. A mixed answer stays mixed.
+fn bounded_answers<'a>(
+    conversation: &str,
+    key: &str,
+    op: &'a Op,
+) -> (std::borrow::Cow<'a, Op>, Vec<crate::state::OutboxEntry>) {
+    use cmux_conversation::MAX_ANSWERS;
+    use std::borrow::Cow;
+    let Op::MessageSend {
+        answers,
+        answers_pending,
+        ..
+    } = op
+    else {
+        return (Cow::Borrowed(op), vec![]);
+    };
+    if answers.len() <= MAX_ANSWERS {
+        return (Cow::Borrowed(op), vec![]);
+    }
+    let pending = |ids: &[String]| {
+        ids.iter()
+            .filter(|id| answers_pending.contains(id))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let (older, latest) = answers.split_at(answers.len() - MAX_ANSWERS);
+    let mut wire = op.clone();
+    if let Op::MessageSend {
+        answers,
+        answers_pending,
+        ..
+    } = &mut wire
+    {
+        *answers = latest.to_vec();
+        *answers_pending = pending(latest);
+    }
+    let label = format!("chief-receipt-{:016x}", super::replies::fnv(key.as_bytes()));
+    let receipts = older
+        .chunks(MAX_ANSWERS)
+        .enumerate()
+        .map(|(index, ids)| {
+            super::turns::done_entry(
+                conversation.to_owned(),
+                &format!("{label}-{index}"),
+                ids.to_vec(),
+                pending(ids),
+                label.clone(),
+            )
+        })
+        .collect();
+    (Cow::Owned(wire), receipts)
 }
 
 /// A message the owner refused and the outbox dropped, until the Chief is
