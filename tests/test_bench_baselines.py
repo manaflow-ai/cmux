@@ -17,6 +17,7 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -237,10 +238,9 @@ def _run_fork_case(item):
     inst.run(res)
     if res.skipped:
         return item, ("skip", res.skipped[0][1])
-    if res.failures:
-        return item, ("fail", res.failures[0][1])
-    if res.errors:
-        return item, ("fail", res.errors[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
     return item, None
 
 
@@ -291,6 +291,7 @@ class EndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._git_tmp = tempfile.TemporaryDirectory(prefix="cmux-bench-e2e-repo-")
+        cls.addClassCleanup(cls._git_tmp.cleanup)
         cls._git_repo = Path(cls._git_tmp.name)
         (cls._git_repo / "fake").mkdir()
         (cls._git_repo / "fake" / "x.py").write_text("x = 1\n", encoding="utf-8")
@@ -304,11 +305,8 @@ class EndToEnd(unittest.TestCase):
             check=True,
             timeout=60,
         )
+        shutil.rmtree(cls._git_repo / ".git" / "hooks", ignore_errors=True)
         _FORK_RESULTS.update(_run_cases_in_fork_pool([cls], max_workers=8))
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._git_tmp.cleanup()
 
     def setUp(self):
         if not getattr(self, "_running_in_pool", False):
@@ -323,7 +321,9 @@ class EndToEnd(unittest.TestCase):
         self.map = self.dir / "map.toml"
         self.map.write_text(MAP.format(bench=bench, state=self.state))
         self.store = self.dir / "store"
-        self.env = {**os.environ, "CMUX_BENCH_MACHINE_CLASS": MCLASS, "CMUX_BENCH_REPO_ROOT": str(self._git_repo)}
+        self.git_repo = self.dir / "repo"
+        shutil.copytree(self._git_repo, self.git_repo)
+        self.env = {**os.environ, "CMUX_BENCH_MACHINE_CLASS": MCLASS, "CMUX_BENCH_REPO_ROOT": str(self.git_repo)}
 
     def tearDown(self):
         if self.tmp is not None:
@@ -332,7 +332,7 @@ class EndToEnd(unittest.TestCase):
     def cli(self, *args: str, values: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
         self.state.unlink(missing_ok=True)
         return subprocess.run([sys.executable, "-I", str(CLI), *args], input=stdin, text=True, capture_output=True,
-                              env={**self.env, "VALUES": values}, cwd=self._git_repo, timeout=60)
+                              env={**self.env, "VALUES": values}, cwd=self.git_repo, timeout=60)
 
     def record(self, values: str):
         res = self.cli("baselines", "record", "--out", str(self.store), "--map", str(self.map), values=values)

@@ -58,10 +58,9 @@ def _run_fork_case(item):
     inst.run(res)
     if res.skipped:
         return item, ("skip", res.skipped[0][1])
-    if res.failures:
-        return item, ("fail", res.failures[0][1])
-    if res.errors:
-        return item, ("fail", res.errors[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
     return item, None
 
 

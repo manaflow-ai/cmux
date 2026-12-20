@@ -18,7 +18,6 @@ import threading
 import functools
 import multiprocessing
 import sys
-import traceback
 import unittest
 from unittest import mock
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
@@ -112,20 +111,14 @@ def _run_fork_case(item):
     cls = _FORK_CLASSES[cls_name]
     inst = cls(methodName=method_name)
     inst._running_in_pool = True
-    try:
-        try:
-            inst.setUp()
-            try:
-                getattr(inst, method_name)()
-            finally:
-                inst.tearDown()
-        finally:
-            inst.doCleanups()
-        return item, None
-    except unittest.SkipTest as exc:
-        return item, ("skip", str(exc))
-    except BaseException:
-        return item, ("fail", traceback.format_exc())
+    res = unittest.TestResult()
+    inst.run(res)
+    if res.skipped:
+        return item, ("skip", res.skipped[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
+    return item, None
 
 
 def _run_cases_in_fork_pool(classes, max_workers: int = 8):

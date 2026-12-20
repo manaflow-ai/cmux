@@ -78,10 +78,9 @@ def _run_fork_case(item):
     inst.run(res)
     if res.skipped:
         return item, ("skip", res.skipped[0][1])
-    if res.failures:
-        return item, ("fail", res.failures[0][1])
-    if res.errors:
-        return item, ("fail", res.errors[0][1])
+    problems = [f"{test}\n{tb}" for test, tb in (*res.failures, *res.errors)]
+    if problems:
+        return item, ("fail", "\n".join(problems))
     return item, None
 
 
@@ -438,7 +437,6 @@ class PreflightTests(unittest.TestCase):
                 except OSError:
                     pass
 
-    @_fork_case
     def test_slow_copy_fallback_cannot_finish_after_deadline(self):
         source = self.root / "source"
         source.mkdir()
@@ -465,7 +463,6 @@ class PreflightTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, .8)
         self.assertFalse((self.destination / "file").exists())
 
-    @_fork_case
     def test_slow_single_tar_member_cannot_finish_after_deadline(self):
         with tarfile.open(self.archive, "w:gz") as bundle:
             member = tarfile.TarInfo("only")
