@@ -135,6 +135,22 @@ import Testing
         }
     }
 
+    @Test func anEarlierReadCannotSupersedeTheFirstTalkFrame() {
+        for silent in [true, false] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            activity(store, "Writing the reply")
+            let delta = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "now",
+                                      isTalk: true, seq: 0, text: silent ? "NO_REPLY" : "Full answer", isFinal: true)
+            store.handle(.live(.delta(delta)))
+            let row = HomeLiveRunSnapshot.Step(step: "earlier", isTalk: true, seq: 0, text: silent ? "Progress" : "NO_REPLY",
+                                               place: 4, rowRevision: 6)
+            store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [row])))
+            store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+            #expect((store.liveRun(in: conv) == nil) == silent)
+        }
+    }
+
     @Test func aDoneRunCanStillSettleAfterItsRowFetchOrAnotherTerminalUpdate() {
         for terminal in ["failed", "cancelled", "rows"] {
             let store = HomeStore(source: MockHomeSource(options: .immediate))
@@ -274,16 +290,35 @@ import Testing
         }
     }
 
+    @Test func aSecondReconnectCanFreeAPartialBeforeTheFinalRead() {
+        for final in ["NO_REPLY", "Workspace closed."] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            let partial = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 1, text: String(final.dropLast(2)))
+            let snapshot = HomeLiveRunSnapshot(author: chief, run: "run_1", steps: [partial], activity: nil)
+            store.handle(.live(.snapshot(conversation: conv, runs: [snapshot])))
+            if final != "NO_REPLY" { store.handle(.message(directReply(), rev: 1)) }
+            let progress = HomeLiveRunSnapshot.Step(step: "progress", isTalk: true, seq: 0, text: "Checking.", place: 1, rowRevision: 1)
+            store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [progress])))
+            activity(store, "Writing the reply")
+            store.handle(.live(.run(HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "done"))))
+            #expect(store.liveRun(in: conv) != nil)
+            let row = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: final, place: 8, rowRevision: 4)
+            store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [progress, row])))
+            #expect(store.liveRun(in: conv) == nil)
+        }
+    }
+
     @Test func aPreviewOrJoinedSendChecksTheWholeFinalText() {
         for (answer, expected) in [("Report\nhttps://example.com\nReady.", true),
                                    ("Report\n\nhttps://example.com\n\nReady.", true),
                                    ("Report\n\nhttps://example.com\n\nDifferent.", false),
-                                   ("Report", false), ("Workspace closed.", true)] {
+                                   ("Report", false), ("https://example.com", false), ("Workspace closed.", true)] {
             let store = HomeStore(source: MockHomeSource(options: .immediate))
             store.handle(.connection(.online))
             activity(store, "Writing the reply")
             var sent = directReply(text: "Started.\n\nWorkspace closed.")
-            if answer.hasPrefix("Report") {
+            if answer.hasPrefix("Report") || answer.hasPrefix("https") {
                 sent.parts = [.text("Report"), .linkPreview(LinkPreview(url: "https://example.com", title: "Example")), .text("Ready.")]
             }
             store.handle(.message(sent, rev: 1))
