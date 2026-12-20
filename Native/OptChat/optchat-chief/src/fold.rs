@@ -19,8 +19,10 @@ mod terminal;
 /// belongs to its own session. Other harnesses have no Claude result.
 pub(crate) fn follows_process(p: &serde_json::Value) -> bool {
     p["origin"] == "user_backgrounded"
-        || (p["origin"] == "background"
-            && p["harness"] == "claude"
+        || (matches!(
+            p["origin"].as_str(),
+            Some("background" | "auto_backgrounded")
+        ) && p["harness"] == "claude"
             && p["subagentSessionId"].is_null()
             && p["toolCallId"].as_str().is_some_and(|id| !id.is_empty()))
 }

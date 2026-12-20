@@ -4,17 +4,21 @@ use super::*;
 use optchat_chief::brain::{EngineRequest, ReactionFields};
 use optchat_chief::state::{PendingTurn, StateFile};
 
-fn process(state: &str) -> Value {
+fn process_from(origin: &str, state: &str) -> Value {
     serde_json::json!({"dir":"mux","kind":"process_update",
-        "msg":{"process":{"origin":"background","harness":"claude",
+        "msg":{"process":{"origin":origin,"harness":"claude",
         "toolCallId":"build","id":"s1/b1","taskId":"b1","state":state}}})
 }
 
 fn start_build(keep: bool, announced: bool) -> Harness {
+    start_job(keep, announced, "background")
+}
+
+fn start_job(keep: bool, announced: bool, origin: &'static str) -> Harness {
     let script: Script = Box::new(move |turn, blocks| {
         let mut events = default_script()(turn, blocks);
         if turn == 0 && announced {
-            events.insert(events.len() - 1, process("running"));
+            events.insert(events.len() - 1, process_from(origin, "running"));
         }
         events
     });
@@ -66,6 +70,10 @@ fn switch_model(h: &mut Harness) {
 }
 
 fn restart(h: Harness) -> Harness {
+    restart_at(h, false)
+}
+
+fn restart_at(h: Harness, idle: bool) -> Harness {
     let specs = h.agents.inner.lock().unwrap().specs.clone();
     let events = h.agents.inner.lock().unwrap().events.clone();
     let Harness {
@@ -89,7 +97,10 @@ fn restart(h: Harness) -> Harness {
         inner.system_prompts = true;
         inner.events = events;
         inner.specs = specs;
-        inner.conditional_busy = true;
+        inner.conditional_busy = !idle;
+        if idle {
+            inner.turn_over.insert("s1".into());
+        }
     }
 
     h.connect();
@@ -98,6 +109,10 @@ fn restart(h: Harness) -> Harness {
 }
 
 fn finish(h: &mut Harness) {
+    finish_from(h, "background");
+}
+
+fn finish_from(h: &mut Harness, origin: &str) {
     // Claude journals the notification and process exit before it starts
     // the report. Reconnect inside this gap, when the daemon is idle.
     h.agents.append_events(
@@ -105,7 +120,7 @@ fn finish(h: &mut Harness) {
         vec![
             serde_json::json!({"dir":"in","kind":"claude.system.task_notification","msg":{
             "tool_use_id":"build","task_id":"b1","status":"completed"}}),
-            process("exited"),
+            process_from(origin, "exited"),
         ],
     );
     h.agents.inner.lock().unwrap().conditional_busy = false;
@@ -273,11 +288,10 @@ fn pending_build_reports_do_not_wait_for_a_replacement_harness_to_start() {
         delivered, 1,
         "a blocked replacement delayed the earlier reply"
     );
-    assert!(
-        !before_stop
-            .iter()
-            .any(|c| c == "end s1" || c == "prompt s2")
-    );
+    let changed = before_stop
+        .iter()
+        .any(|c| c == "end s1" || c == "prompt s2");
+    assert!(!changed, "{before_stop:?}");
     assert_eq!(posted(&h, "Earlier work finished."), 1);
     assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
 }
@@ -292,11 +306,8 @@ fn a_background_report_cannot_follow_an_owner_into_a_second_conversation() {
     assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s1", "s2"]);
     assert!(h.brain.state().moved_reports.contains_key("s1"));
     finish(&mut h);
-    assert!(
-        !h.side_sends("conv_other")
-            .iter()
-            .any(|(_, text)| text.contains("Build 865"))
-    );
+    let side = h.side_sends("conv_other");
+    assert!(!side.iter().any(|(_, text)| text.contains("Build 865")));
 }
 
 #[test]
@@ -324,4 +335,100 @@ fn a_missed_background_start_before_reuse_gets_its_own_follower() {
     h.settle_posts();
     assert_eq!(posted(&h, "answer 1"), 1);
     assert_eq!(posted(&h, "The earlier result."), 1);
+}
+
+#[test]
+fn a_shell_moved_automatically_by_claude_keeps_its_background_result() {
+    for keep in [false, true] {
+        let mut h = start_job(keep, true, "auto_backgrounded");
+        assert!(
+            h.agents.inner.lock().unwrap().ended.is_empty(),
+            "killed an automatically backgrounded shell"
+        );
+        assert!(h.brain.state().moved_reports.contains_key("s1"));
+        finish_from(&mut h, "auto_backgrounded");
+    }
+}
+
+#[test]
+fn a_restart_after_the_gap_fold_keeps_its_unpublished_report() {
+    let mut h = harness(default_script());
+    h.connect();
+    h.say("user_local", "one");
+    h.settle_posts();
+    let before = h.brain.state().kept_turn.as_ref().unwrap().after;
+    report(
+        &h,
+        "task_notification",
+        Value::Null,
+        "Recorded before the crash.",
+    );
+    let through = h.agents.inner.lock().unwrap().events["s1"]
+        .last()
+        .unwrap()
+        .seq;
+    h.say("user_local", "two");
+    let mut withheld = false;
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        assert!(std::time::Instant::now() < deadline, "no handoff");
+        let input = h.rx.recv_timeout(WAIT).unwrap();
+        match input {
+            Input::BetweenPrompts {
+                completed: Some(_), ..
+            } => withheld = true,
+            Input::TurnEnded { .. } if withheld => break,
+            _ if withheld => {}
+            _ => h.brain.step(input),
+        }
+    }
+    assert!(optchat_chief::state::folded(&h.chat, "s1") >= through);
+    assert_eq!(posted(&h, "Recorded before the crash."), 0);
+    h = restart_at(h, true);
+    reported(&mut h, "Recorded before the crash.");
+    report_ended(&mut h);
+    h.settle_posts();
+    assert_eq!(posted(&h, "Recorded before the crash."), 1);
+    let key = format!("turn:optchat:background:s1:{before}");
+    let owner = h.owner.lock().unwrap();
+    let seen = owner.ops.iter().any(|(saved, op)| {
+        saved == &key && matches!(op,Op::MessageSend{client_msg_id,..} if client_msg_id == &key)
+    });
+    assert!(seen, "missing stable delivery {key}");
+}
+
+#[test]
+fn a_partial_ordinary_turn_must_not_become_the_next_persons_answer() {
+    for status in ["running", "idle"] {
+        let mut h = harness(default_script());
+        h.connect();
+        h.say("user_local", "one");
+        h.settle_posts();
+        h.agents.append_events("s1",vec![
+            serde_json::json!({"dir":"mux","kind":"user_message","msg":{"text":"From another agent: an older request."}}),
+            serde_json::json!({"dir":"mux","kind":"turn_started","msg":{}}),
+        ]);
+        {
+            let mut inner = h.agents.inner.lock().unwrap();
+            inner.session_status.insert("s1".into(), status.into());
+            inner.conditional_busy = true;
+        }
+        h.say("user_local", "What did I ask you to do?");
+        h.settle_posts();
+        assert_eq!(
+            h.agents.inner.lock().unwrap().prompt_sessions,
+            ["s1", "s2"],
+            "{status}"
+        );
+        assert_eq!(posted(&h, "answer 1"), 1);
+        h.agents.append_events("s1",vec![
+            update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"This belongs to the other agent."}})),
+            serde_json::json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}})
+        ]);
+        h.agents.inner.lock().unwrap().conditional_busy = false;
+        report_ended(&mut h);
+        h.settle_posts();
+        assert_eq!(posted(&h, "This belongs to the other agent."), 0);
+        assert_eq!(posted(&h, "answer 1"), 1);
+    }
 }

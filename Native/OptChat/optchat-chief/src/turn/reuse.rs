@@ -31,7 +31,7 @@ impl Reuse {
         };
         let ready = matches!(
             agents.session(session),
-            Ok(Some(s)) if !matches!(s.status, SessionStatus::Closed | SessionStatus::Disconnected | SessionStatus::Waiting)
+            Ok(Some(s)) if matches!(s.status, SessionStatus::Ready | SessionStatus::Idle)
         );
         if !ready {
             log(&format!(
@@ -72,6 +72,7 @@ impl Reuse {
 /// None means the session may still be busy. A process can outlive a
 /// complete report from another tool, so always follow it independently.
 fn closed_reports(events: &[AcpmuxEvent], after: u64) -> Option<bool> {
+    let mut ordinary = false;
     let mut open = false;
     let mut closed = false;
     for e in events
@@ -79,6 +80,8 @@ fn closed_reports(events: &[AcpmuxEvent], after: u64) -> Option<bool> {
         .filter(|e| e.valid && e.seq > after && e.dir == "mux")
     {
         match e.kind.as_str() {
+            "user_message" | "turn_started" if !open => ordinary = true,
+            "turn_end" | "turn_error" if !open => ordinary = false,
             "process_update"
                 if e.msg
                     .get("process")
@@ -97,5 +100,5 @@ fn closed_reports(events: &[AcpmuxEvent], after: u64) -> Option<bool> {
             _ => {}
         }
     }
-    (!open).then_some(closed)
+    (!open && !ordinary).then_some(closed)
 }

@@ -213,7 +213,12 @@ fn without_the_setting_each_turn_still_gets_a_fresh_session() {
 /// Restarts `h`'s host as an app update's handoff does: the same state and log, a new brain,
 /// and an acpmux that still has the old host's sessions (`s1`) and their events.
 fn restart(h: Harness) -> Harness {
-    let events = h.agents.inner.lock().unwrap().events.clone();
+    // The daemon survives the host restart. Its turn state must survive
+    // too. An empty turn_over set reports every session as running.
+    let (events, turn_over) = {
+        let inner = h.agents.inner.lock().unwrap();
+        (inner.events.clone(), inner.turn_over.clone())
+    };
     let Harness {
         dir,
         chat,
@@ -233,6 +238,7 @@ fn restart(h: Harness) -> Harness {
         // The new acpmux's ids go on from the old one's (`s1` is the kept one).
         inner.specs.push(inner_spec_placeholder());
         inner.events = events;
+        inner.turn_over = turn_over;
     }
     h
 }
@@ -249,6 +255,7 @@ fn after_a_restart_the_kept_session_serves_the_next_turn() {
     h.say("user_local", "one");
     h.settle();
     assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, vec!["s1"]);
+    assert!(h.agents.inner.lock().unwrap().turn_over.contains("s1"));
     let mut h = restart(h);
     h.connect();
     h.say("user_local", "two");
@@ -264,6 +271,25 @@ fn after_a_restart_the_kept_session_serves_the_next_turn() {
         "no view again: {tb:?}"
     );
     assert_eq!(tb[0], format!("{two}+1|user: two\n"));
+}
+
+#[test]
+fn a_running_session_after_restart_needs_a_fresh_prompt_even_before_its_events_arrive() {
+    let mut h = harness();
+    fill(&h.chat, 120);
+    h.connect();
+    h.say("user_local", "one");
+    h.settle();
+    assert!(h.agents.inner.lock().unwrap().turn_over.remove("s1"));
+    let mut h = restart(h);
+    h.agents.inner.lock().unwrap().conditional_busy = true;
+    h.connect();
+    h.say("user_local", "two");
+    h.settle();
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompt_sessions, ["s2"]);
+    assert!(inner.ended.iter().all(|id| id != "s1"));
+    assert!(h.brain.state().moved_reports.contains_key("s1"));
 }
 
 /// The first turn after a host restart whose kept session no longer fits (here the model

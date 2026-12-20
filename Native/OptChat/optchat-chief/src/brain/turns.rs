@@ -837,6 +837,15 @@ impl Brain {
             }
             _ => None,
         };
+        // The turn thread can log a completed bracket before its report
+        // reaches our outbox. Keep the last durable cursor until the first
+        // progress receipt, which follows BetweenPrompts on the same sender.
+        if reuse.is_some()
+            && let Some(k) = &kept
+        {
+            self.state.kept_session = Some(k.kept.session.clone());
+            self.state.kept_turn = Some(k.to_state());
+        }
         let retire = match (&kept, &reuse) {
             (Some(k), None) => {
                 // A shell started by the model can outlive its prompt
@@ -1272,6 +1281,10 @@ impl Brain {
             return;
         };
         let first = turn.session_id.is_none();
+        if first {
+            self.state.kept_session = None;
+            self.state.kept_turn = None;
+        }
         if turn.session_id.as_deref() != Some(session_id.as_str()) || turn.after != after {
             turn.session_id = Some(session_id);
             turn.after = after;

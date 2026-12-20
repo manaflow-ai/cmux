@@ -1471,18 +1471,18 @@ impl Brain {
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
         // The new turn is logged before the host chooses whether to
         // reuse the previous one. An update in that gap leaves both
-        // records. Adoption owns a matching session; otherwise preserve
-        // the previous cursor for reports, never as a fresh prompt.
+        // records. The turn thread can also commit the gap's fold before
+        // the brain saves its reports. Preserve the previous reader even
+        // for a matching orphan. Adoption will advance both cursors before
+        // handing the session off to the independent reader.
         if mid_turn && let Some(old) = kept.take() {
             let session = &old.kept.session;
             state.kept_session = None;
             state.kept_turn = None;
-            if !state.orphans.iter().any(|o| &o.session == session) {
-                state
-                    .moved_reports
-                    .entry(session.clone())
-                    .or_insert_with(|| MovedReports::retiring(&old));
-            }
+            state
+                .moved_reports
+                .entry(session.clone())
+                .or_insert_with(|| MovedReports::retiring(&old));
         }
         recover::restrict_legacy_inbox(
             &mut state,

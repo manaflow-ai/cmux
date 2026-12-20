@@ -135,7 +135,7 @@ fn completed_process(events: &[Value], session: &str, start: u64, path: &str) ->
                     || seq >= start
                     || p["sessionId"] != session
                     || p["harness"] != "claude"
-                    || p["origin"] != "user_backgrounded"
+                    || !crate::fold::follows_process(p)
                     || p["state"] != "exited"
                     || (!p["exitCode"].is_null() && p["exitCode"] != 0)
                     || !p["subagentSessionId"].is_null()
@@ -286,6 +286,15 @@ mod tests {
     #[test]
     fn a_completed_background_command_uses_only_the_process_id_on_the_wire() {
         wire(events());
+    }
+
+    #[test]
+    fn a_claude_background_shell_can_only_read_its_own_completed_output() {
+        for origin in ["background", "auto_backgrounded"] {
+            let mut log = events();
+            log[1]["msg"]["process"]["origin"] = json!(origin);
+            wire(log);
+        }
     }
 
     #[test]

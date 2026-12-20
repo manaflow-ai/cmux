@@ -1404,9 +1404,8 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let stopped = kind == "process_update"
                 && n.params
-                    .pointer("/msg/process/origin")
-                    .and_then(Value::as_str)
-                    == Some("user_backgrounded")
+                    .pointer("/msg/process")
+                    .is_some_and(crate::fold::follows_process)
                 && matches!(
                     n.params
                         .pointer("/msg/process/state")
@@ -2791,6 +2790,41 @@ mod background_route_tests {
             matches!(received.try_recv(),Ok(AgentEvent::BackgroundTurn{session_id,state,..}) if session_id=="s1" && state=="ended")
         );
         assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_stopped_claude_background_shell_wakes_only_its_own_follower() {
+        let turns = std::sync::Mutex::new(std::collections::HashMap::new());
+        let (events, received) = std::sync::mpsc::channel();
+        let sink: Sink = Arc::new(move |event| {
+            let _ = events.send(event);
+        });
+        for origin in ["background", "auto_backgrounded"] {
+            for (state, harness, child, wake) in [
+                ("running", "claude", None, false),
+                ("killed", "claude", None, true),
+                ("stopped", "claude", None, true),
+                ("lost", "claude", None, true),
+                ("lost", "claude", Some("sub"), false),
+                ("killed", "codex", None, false),
+            ] {
+                route(
+                    &turns,
+                    &sink,
+                    Notification {
+                        method: "_acpmux/event".into(),
+                        params: json!({"sessionId":"s1","kind":"process_update","dir":"mux","msg":{"process":{
+                        "toolCallId":"call","origin":origin,"state":state,"harness":harness,"subagentSessionId":child}}}),
+                    },
+                );
+                assert_eq!(
+                    matches!(received.try_recv(), Ok(AgentEvent::MovedProcessEnded(session)) if session == "s1"),
+                    wake,
+                    "{origin} {state} {harness} {child:?}"
+                );
+                assert!(received.try_recv().is_err());
+            }
+        }
     }
 
     #[test]
