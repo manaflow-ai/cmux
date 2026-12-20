@@ -30,6 +30,9 @@ enum SeeThroughReassert: String, Sendable, CaseIterable {
     case rendererGone = "renderer-gone"
     /// The page became visible after a hide (`CEFTab.setContentVisible(true)`).
     case shown
+    /// Element fullscreen ended (`OnFullscreenModeChange(browser, false)`): Chromium's fullscreen
+    /// backdrop can leave a see-through page painted solid black until an unrelated repaint.
+    case fullscreenExit = "fullscreen-exit"
 }
 
 private let seeThroughLog = Logger(subsystem: "com.cmuxterm.app.next", category: "page-see-through")
@@ -42,11 +45,8 @@ extension CEFTab {
         guard !isClosed, showsPaneGround, runtime.forkAPIVersion >= Self.seeThroughForkAPI,
               let browser = browserID, let shim = runtime.shim else { return }
         let memoOn = sentBackgroundBrowser == browser && seeThroughSent
-        if memoOn {
-            _ = shim.tabSetTransparentBackground(browser, 1)
-        } else {
-            applyPageBackground()
-        }
+        if memoOn { _ = shim.tabSetTransparentBackground(browser, 1) } else { applyPageBackground() }
+        if trigger == .fullscreenExit { applyHostBackdrop(); host.hostView.needsDisplay = true }
         let line = Self.seeThroughReassertLine(trigger: trigger, browser: browser, tab: "\(id.rawValue)", memoOn: memoOn,
                                                cmuxPage: pageSeeThrough)
         if Self.seeThroughReassertIsNotable(memoOn: memoOn, cmuxPage: pageSeeThrough) {

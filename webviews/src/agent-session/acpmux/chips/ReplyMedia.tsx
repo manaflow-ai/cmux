@@ -39,6 +39,8 @@ import {
   loadPlayableMediaOutcome,
   webGranted,
   watchPlaybackStall,
+  isElementInNativeFullscreen,
+  exitNativeFullscreen,
 } from "./replyMediaModel";
 import { keyedIconProps } from "../../../ui/DialogButton";
 import { useScrimClose } from "../../../ui/scrimClose";
@@ -199,6 +201,7 @@ export function MediaPlayer({
 }) {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
+  const [expandedAutoPlay, setExpandedAutoPlay] = useState(false);
   const media = useRef<HTMLSpanElement>(null);
   const inlineVideo = useRef<HTMLVideoElement | null>(null);
   const expandedVideo = useRef<HTMLVideoElement | null>(null);
@@ -218,6 +221,7 @@ export function MediaPlayer({
       }
     }
     expandedPlayed.current = false;
+    setExpandedAutoPlay(false);
     setExpanded(false);
   };
   const [short, setShort] = useState(false);
@@ -260,6 +264,12 @@ export function MediaPlayer({
           inlineResume.current = undefined;
           return time;
         }}
+        onFullscreenAttempt={(element) => {
+          const wasPlaying = !element.paused;
+          element.pause();
+          setExpandedAutoPlay(wasPlaying);
+          setExpanded(true);
+        }}
       />
       <span className="cv-media__actions">
         {open && (
@@ -280,7 +290,10 @@ export function MediaPlayer({
           className="cv-media__action cv-media__expand"
           aria-label={t("media.expand")}
           title={t("media.expand")}
-          onClick={() => setExpanded(true)}
+          onClick={() => {
+            setExpandedAutoPlay(false);
+            setExpanded(true);
+          }}
         >
           <span className="ui-glass cv-media__glass" aria-hidden="true">
             <Expand size={14} />
@@ -291,6 +304,7 @@ export function MediaPlayer({
         <VideoViewer
           src={src}
           name={name}
+          autoPlay={expandedAutoPlay}
           onError={onError}
           onClose={closeExpanded}
           videoRef={(element) => {
@@ -344,7 +358,11 @@ export function VideoViewer({
   const close = useRef<HTMLButtonElement>(null);
   // Below the pane's tab row, as the image viewer (header/tabRow.ts belowTabRowStyle).
   const below = belowTabRowStyle(useTabRow());
-  const scrim = useScrimClose(onClose);
+  // Separate scrim watchers per empty region (body, stage, controls gutter) so bubbling mousedown
+  // from a child stage does not clear the parent watcher's pressedStage flag.
+  const bodyScrim = useScrimClose(onClose);
+  const stageScrim = useScrimClose(onClose);
+  const controlsScrim = useScrimClose(onClose);
   // The player's element, for the speed, frame step and loop row under it (VideoPlayback.tsx).
   // The player re-attaches its ref on every render; only a new element is a change.
   const [element, setElement] = useState<HTMLVideoElement | null>(null);
@@ -364,14 +382,15 @@ export function VideoViewer({
         if (!open) onClose();
       }}
       label={name || t("media.player")}
-      className="acpmux-image-viewer"
-      backdropClassName="acpmux-image-viewer-backdrop"
+      className="acpmux-image-viewer acpmux-video-lightbox"
+      backdropClassName="acpmux-image-viewer-backdrop acpmux-image-lightbox-backdrop"
       style={below}
       initialFocus={close}
       onKeyDown={(event) => onPlaybackKeyDown(event, videos)}
     >
-      <div className="acpmux-image-viewer-body">
-        <div className="acpmux-image-viewer-bar">
+      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
+      <div className="acpmux-image-viewer-body" {...bodyScrim.props}>
+        <div className="acpmux-image-viewer-bar ui-glass" data-glass-level="popover">
           <span className="acpmux-image-viewer-title">{name}</span>
           <button
             type="button"
@@ -384,12 +403,13 @@ export function VideoViewer({
           </button>
         </div>
         {/* A click beside the video closes the viewer, as beside an image in its viewer (Leo, 2026-11-12:
-            "I need to be able to, like, click outside of the video and have that exit as well"); a scrub
-            dragged off the video does not (ui/scrimClose.ts). Escape and Close are its keys. */}
+            "I need to be able to, like, click outside of the video and have that exit as well";
+            2026-12-18: "should it even have that black background at all? should you not be able to eixt
+            by clicking out of hte actual video!"); a scrub dragged off the video does not (ui/scrimClose.ts). */}
         {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
         <div
           className="cv-media-stage"
-          {...scrim.props}
+          {...stageScrim.props}
           {...(size && size.width > 0 && size.height > 0
             ? {
                 "data-sized": "",
@@ -407,7 +427,8 @@ export function VideoViewer({
             onPlay={onPlay}
           />
         </div>
-        <div className="cv-media-viewer__controls">
+        {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
+        <div className="cv-media-viewer__controls" {...controlsScrim.props}>
           <PlaybackBar videos={videos} />
         </div>
       </div>
@@ -446,6 +467,7 @@ export function VideoThumbnail({
   autoPlay = false,
   onError,
   onPlay,
+  onFullscreenAttempt,
   videoRef,
 }: {
   src: string;
@@ -455,6 +477,8 @@ export function VideoThumbnail({
   onError(): void;
   /** Called before explicit playback starts; return a position to continue from. */
   onPlay?(element: HTMLVideoElement): number | undefined;
+  /** Called after exiting native fullscreen if the engine entered it despite `nofullscreen`. */
+  onFullscreenAttempt?(element: HTMLVideoElement): void;
   videoRef?(element: HTMLVideoElement | null): void;
 }) {
   const t = useT();
@@ -522,9 +546,36 @@ export function VideoThumbnail({
   // A play that never gets data fails, as an error does: its owner says so (a sent tile: Quick Look,
   // then "Can't play here"; a reply: its name and Load), never a native spinner turning forever.
   const failRef = useRef(onError);
+  const fullscreenRef = useRef(onFullscreenAttempt);
   useLayoutEffect(() => {
     failRef.current = onError;
+    fullscreenRef.current = onFullscreenAttempt;
   });
+  // Defense in depth: if native element fullscreen is triggered anyway (shortcut, context menu,
+  // or WebKit shadow controls), exit immediately so the engine never traps the pane in an opaque
+  // black fullscreen backdrop, and redirect inline clips into cmux's lightbox viewer.
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    let exiting = false;
+    const handleNativeFullscreen = () => {
+      if (exiting || !isElementInNativeFullscreen(element)) return;
+      exiting = true;
+      void exitNativeFullscreen(element).finally(() => {
+        exiting = false;
+        fullscreenRef.current?.(element);
+      });
+    };
+    const doc = element.ownerDocument;
+    doc.addEventListener("fullscreenchange", handleNativeFullscreen);
+    doc.addEventListener("webkitfullscreenchange", handleNativeFullscreen);
+    element.addEventListener("webkitbeginfullscreen", handleNativeFullscreen);
+    return () => {
+      doc.removeEventListener("fullscreenchange", handleNativeFullscreen);
+      doc.removeEventListener("webkitfullscreenchange", handleNativeFullscreen);
+      element.removeEventListener("webkitbeginfullscreen", handleNativeFullscreen);
+    };
+  }, [src]);
   useEffect(() => {
     const element = video.current;
     if (!started || !element) return;
@@ -551,6 +602,8 @@ export function VideoThumbnail({
         }}
         src={src}
         controls={started}
+        controlsList="nofullscreen"
+        disablePictureInPicture
         muted={!started}
         playsInline
         preload="metadata"

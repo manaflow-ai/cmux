@@ -71,6 +71,18 @@ import Testing
         #expect(SwitchLog.transparent.last == 1)
     }
 
+    @Test func exitingFullscreenSendsTheSwitchAgain() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let tab = try Self.seeThroughPage(rig)
+        rig.runtime.handle(.fullscreen(browser: Self.browser, entering: true))
+        #expect(SwitchLog.transparent.isEmpty, "entering fullscreen does not reassert")
+        rig.runtime.handle(.fullscreen(browser: Self.browser, entering: false))
+        #expect(SwitchLog.transparent == [1], "exiting fullscreen reasserts see-through so the pane does not stay black")
+        #expect(!SwitchLog.transparent.contains(0))
+        #expect(tab.host.hostView.layer?.backgroundColor == nil)
+    }
+
     /// A web page past its paint is opaque on its own color: nothing to send again.
     @Test func aSettledWebPageIsLeftOpaque() async throws {
         let rig = try Rig()

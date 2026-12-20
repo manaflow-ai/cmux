@@ -31,4 +31,18 @@ struct PageChromiumSeeThroughTests {
         #expect(page.seeThroughAtFirstLoad == .some(true))
         view.close()
     }
+
+    @Test func webKitPageDisablesNativeFullscreenAndRestoresClearBackground() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let view = try #require(PageWebView(descriptor: descriptor, root: root, routes: [], chromium: nil))
+        let webView = view.webKitView
+        #expect(!webView.configuration.preferences.isElementFullscreenEnabled)
+        webView.wantsLayer = true
+        webView.underPageBackgroundColor = .black
+        webView.layer?.backgroundColor = NSColor.black.cgColor
+        webView.restoreClearPageBackgroundAfterFullscreen()
+        #expect(webView.underPageBackgroundColor == .clear)
+        #expect(webView.layer?.backgroundColor == nil)
+        view.close()
+    }
 }

@@ -469,6 +469,63 @@ describe("the inline player", () => {
     expect(video.dataset.played).toBe("sound");
   });
 
+  test("chat videos suppress native fullscreen controls and hide WebKit's fullscreen button", async () => {
+    const { video } = await mount();
+    expect(video.getAttribute("controlslist")).toBe("nofullscreen");
+    expect(video.hasAttribute("disablepictureinpicture")).toBe(true);
+    const css = readFileSync(new URL("../src/agent-session/acpmux/chips/chips.css", import.meta.url), "utf8");
+    expect(css).toMatch(/::-webkit-media-controls-fullscreen-button\s*\{[^}]*display:\s*none/);
+  });
+
+  test("native fullscreen on an inline video exits immediately and opens the click-outside lightbox", async () => {
+    const { container, video } = await mount();
+    video.pause = () => {
+      video.dataset.paused = "yes";
+      Object.defineProperty(video, "paused", { configurable: true, value: true });
+    };
+    await act(async () => container.querySelector<HTMLButtonElement>("button.cv-media__poster")!.click());
+    Object.defineProperty(video, "paused", { configurable: true, value: false });
+    video.currentTime = 14;
+
+    const doc = dom!.window.document as unknown as {
+      fullscreenElement: Element | null;
+      exitFullscreen: () => Promise<void>;
+    };
+    let exitCalls = 0;
+    doc.exitFullscreen = () => {
+      exitCalls += 1;
+      doc.fullscreenElement = null;
+      return Promise.resolve();
+    };
+    doc.fullscreenElement = video;
+
+    await act(async () => {
+      dom!.window.document.dispatchEvent(new dom!.window.Event("fullscreenchange"));
+      await Promise.resolve();
+    });
+
+    expect(exitCalls).toBe(1);
+    expect(doc.fullscreenElement).toBeNull();
+    expect(video.dataset.paused).toBe("yes");
+    const viewer = dom!.window.document.querySelector(".acpmux-image-viewer.acpmux-video-lightbox");
+    const backdrop = dom!.window.document.querySelector(".acpmux-image-viewer-backdrop.acpmux-image-lightbox-backdrop");
+    expect(viewer).not.toBeNull();
+    expect(backdrop).not.toBeNull();
+    const large = viewer!.querySelector<HTMLVideoElement>(".cv-media-stage video")!;
+    expect(large.currentTime).toBe(14);
+    expect(large.dataset.played).toBe("sound");
+    expect(large.getAttribute("controlslist")).toBe("nofullscreen");
+
+    // Clicking outside the video dismisses the lightbox cleanly with no backdrop left behind.
+    const stage = viewer!.querySelector<HTMLElement>(".cv-media-stage")!;
+    await act(async () => {
+      stage.dispatchEvent(new dom!.window.MouseEvent("mousedown", { bubbles: true, detail: 1 }));
+      stage.dispatchEvent(new dom!.window.MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    expect(dom!.window.document.querySelector(".acpmux-image-viewer")).toBeNull();
+    expect(dom!.window.document.querySelector(".acpmux-image-viewer-backdrop")).toBeNull();
+  });
+
   test("its hover transitions run only when motion is allowed", () => {
     const css = readFileSync(new URL("../src/agent-session/acpmux/chips/chips.css", import.meta.url), "utf8");
     const media = css.slice(css.indexOf("/* Video and audio (ReplyMedia)"), css.indexOf(".cv-media-stage {"));
