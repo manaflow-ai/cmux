@@ -6,6 +6,8 @@ export type ChromeStyleId = "flat" | "shell" | "connected-tab-sheet";
 
 export interface SetupModalPayload {
   setupModal: true;
+  tracksBackdropEdits?: boolean;
+  safariHelperAvailable?: boolean;
   upgradingClassic: boolean;
   canSwitchToClassic: boolean;
   switchingToClassic: boolean;
@@ -21,6 +23,7 @@ export interface SetupModalPayload {
   mobileQRDataURI: string | null;
   chromeStyle: ChromeStyleId;
   textSize: number | null;
+  appearanceOpID?: string;
   importer: ImportState;
   computerUse: ComputerUseState;
   makeItYours: MakeItYoursState;
@@ -42,13 +45,12 @@ export const SETUP_STEPS: readonly SetupStepMeta[] = [
     railSub: "Terminal or Chat",
     title: "Choose your work style",
     subtitle: "Choose what opens in new workspaces and tabs. Change it anytime in Settings under Work Style.",
-    supportsPeek: true,
   },
   {
     id: "makeItYours",
-    railTitle: "Make cmux yours",
+    railTitle: "Customize cmux",
     railSub: "Layout and background",
-    title: "Make cmux yours",
+    title: "Customize cmux",
     subtitle: "Changes apply live to your workspace behind this dialog.",
     supportsPeek: true,
   },

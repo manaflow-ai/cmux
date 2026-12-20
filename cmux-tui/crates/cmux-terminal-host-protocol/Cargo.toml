@@ -10,9 +10,20 @@ description = "The terminal host's wire: frames, the capability handshake and ho
 [lints]
 workspace = true
 
+[features]
+default = ["pty"]
+# Native child-process reaping helper (`wait_for_native_child_status_with_reap_result`).
+pty = ["dep:cmux-pty"]
+# Terminal snapshot and dynamic-color wire codecs plus VT override application.
+# Opt-in so `cmux-remote` and `acpmux` stay free of `ghostty-vt` and `anyhow`,
+# while `cmux-terminal-client` shares the wire codec with `cmux-tui-core`.
+snapshot = ["dep:anyhow", "dep:ghostty-vt"]
+
 [dependencies]
-cmux-pty.workspace = true
+anyhow = { workspace = true, optional = true }
+cmux-pty = { workspace = true, optional = true }
 getrandom.workspace = true
+ghostty-vt = { workspace = true, optional = true }
 serde.workspace = true
 socket2.workspace = true
 

@@ -15,9 +15,10 @@ workspace = true
 test-support = []
 
 [dependencies]
-cmux-link.workspace = true
+cmux-link = { path = "../cmux-link", default-features = false }
 cmux-process.workspace = true
-cmux-pty.workspace = true
+# Only open_files (Unix RLIMIT_NOFILE restore) and windows_jobs::contains; no portable-pty.
+cmux-pty = { path = "../cmux-pty", default-features = false }
 cmux-unix-socket.workspace = true
 libc.workspace = true
 serde_json.workspace = true
@@ -44,3 +45,7 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 tempfile = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+# windows_processes_tests.rs spawns a ConPTY child to assert job membership.
+cmux-pty = { workspace = true, features = ["pty"] }

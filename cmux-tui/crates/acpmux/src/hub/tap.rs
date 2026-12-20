@@ -545,7 +545,8 @@ impl Hub {
                     && is_antigravity
                     && let Some(update) = params.get("update")
                 {
-                    antigravity_bound = tap_hub.resolve_antigravity_before_annotate(
+                    antigravity_bound = tap_hub.resolve_antigravity_before_annotate_for_session(
+                        &tap_session,
                         &mut tree,
                         own.as_deref(),
                         update,
@@ -684,6 +685,13 @@ impl Hub {
                 None
             };
             let (rec, logged) = tap_hub.append_logged(&tap_session, d, &kind, value, host_seq);
+            if logged
+                && !muted
+                && !tap_session.loading.load(Ordering::SeqCst)
+                && let (Direction::In, Message::Response { result: Some(result), .. }) = (dir, msg)
+            {
+                tap_hub.on_steer_handoff_response(&tap_session, result);
+            }
             // A compaction summary the log took: its turns' outline follows, off this path
             // (`hub/compaction_outline.rs`).
             if logged && d == "in" && kind == "compaction_summary" {

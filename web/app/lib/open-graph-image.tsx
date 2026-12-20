@@ -24,23 +24,49 @@ export async function openGraphImageResponse(
   return renderOpenGraphImage(locale);
 }
 
-async function readBundledFont(filename: string): Promise<ArrayBuffer> {
-  const data = await readFile(
-    join(process.cwd(), "app", "lib", "open-graph-fonts", filename)
-  );
-  return data.buffer.slice(
-    data.byteOffset,
-    data.byteOffset + data.byteLength
-  ) as ArrayBuffer;
+const fontCache = new Map<string, Promise<ArrayBuffer>>();
+const dataUrlCache = new Map<string, Promise<string>>();
+
+function readBundledFont(filename: string): Promise<ArrayBuffer> {
+  const filePath = join(process.cwd(), "app", "lib", "open-graph-fonts", filename);
+  const cached = fontCache.get(filePath);
+  if (cached) return cached;
+  const pending = readFile(filePath)
+    .then(
+      (data) =>
+        data.buffer.slice(
+          data.byteOffset,
+          data.byteOffset + data.byteLength,
+        ) as ArrayBuffer,
+    )
+    .catch((err) => {
+      fontCache.delete(filePath);
+      throw err;
+    });
+  fontCache.set(filePath, pending);
+  return pending;
+}
+
+function readPngDataUrl(filePath: string): Promise<string> {
+  const cached = dataUrlCache.get(filePath);
+  if (cached) return cached;
+  const pending = readFile(filePath)
+    .then((data) => `data:image/png;base64,${data.toString("base64")}`)
+    .catch((err) => {
+      dataUrlCache.delete(filePath);
+      throw err;
+    });
+  dataUrlCache.set(filePath, pending);
+  return pending;
 }
 
 async function renderOpenGraphImage(locale: string) {
   const tagline = openGraphImageTagline(locale);
   const localeFont = openGraphLocaleFonts[locale as Locale];
-  const [logoData, screenshotData, geistRegular, geistSemiBold, localeFontData] =
+  const [logoSrc, screenshotSrc, geistRegular, geistSemiBold, localeFontData] =
     await Promise.all([
-      readFile(join(process.cwd(), "public", "logo.png")),
-      readFile(
+      readPngDataUrl(join(process.cwd(), "public", "logo.png")),
+      readPngDataUrl(
         join(
           process.cwd(),
           "app",
@@ -48,7 +74,7 @@ async function renderOpenGraphImage(locale: string) {
           "(landing)",
           "assets",
           "landing-image.png",
-        )
+        ),
       ),
       readBundledFont(openGraphTaglineFallbackFont),
       readBundledFont("geist-semibold.ttf"),
@@ -56,9 +82,6 @@ async function renderOpenGraphImage(locale: string) {
         ? readBundledFont(localeFont.filename)
         : Promise.resolve(null),
     ]);
-
-  const logoSrc = `data:image/png;base64,${logoData.toString("base64")}`;
-  const screenshotSrc = `data:image/png;base64,${screenshotData.toString("base64")}`;
   const fonts = [];
   fonts.push({
     name: "Geist",

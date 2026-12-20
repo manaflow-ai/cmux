@@ -1,14 +1,15 @@
 /** Shared helpers of the multipart attachment suites (home-attachments-multipart*.test.ts). */
 import { expect } from "vitest"
 
-import { intent, testEnv, urlFor, worker, type Who } from "./home-attachments-support.ts"
+import { intent, sha, testEnv, urlFor, worker, type Who } from "./home-attachments-support.ts"
 
 export type TestEnv = typeof testEnv
 
 /** A multipart slot of `body` and its two Worker requests, each with an optional env (a wrapped bucket). */
 export const multipart = async (who: Who, conversation: string, body: Uint8Array) => {
   const { handleAttachmentMultipartComplete, handleAttachmentMultipartPart } = await import("../src/home-attachments.ts")
-  const r = await intent(who, conversation, body, { multipart: true, mime_type: "application/octet-stream", name: "a.bin", width: undefined, height: undefined })
+  const hash = sha(body)
+  const r = await intent(who, conversation, body, { sha256: hash, multipart: true, mime_type: "application/octet-stream", name: "a.bin", width: undefined, height: undefined })
   expect(r.json.value).toMatchObject({ state: "upload", mode: "multipart" })
   const size = r.json.value.part_size as number
   const token = new URL(r.json.value.upload_url).pathname.split("/").pop()!
@@ -23,7 +24,7 @@ export const multipart = async (who: Who, conversation: string, body: Uint8Array
     )
     return { status: res.status, json: (await res.json()) as any }
   }
-  return { slot: r.json.value.slot as string, uploadUrl: r.json.value.upload_url as string, token, size, parts: r.json.value.part_count as number, putPart, complete }
+  return { slot: r.json.value.slot as string, uploadUrl: r.json.value.upload_url as string, token, size, parts: r.json.value.part_count as number, hash, putPart, complete }
 }
 
 /** The env with a bucket whose resumed uploads complete through `complete` (given the real upload). */

@@ -1049,6 +1049,9 @@
    "26.5.1": true,
    "26.6": true
   },
+  "NSTextField call:accessibilityValue/0": {
+   "26.3": true
+  },
   "NSTextField call:becomeFirstResponder/0": {
    "26.5.2": true,
    "26.7": true,

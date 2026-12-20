@@ -9,7 +9,8 @@ description = "Opt-in usage patterns: bounded local counters of how a person use
 
 [dependencies]
 chrono.workspace = true
-cmux-config.workspace = true
+# Only `config_path`, `jsonc`, `value`, and `watch::Watcher`: skip plist, chrono-tz, regex, schema.
+cmux-config = { path = "../cmux-config", default-features = false, features = ["watch"] }
 cmux-tui-platform.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

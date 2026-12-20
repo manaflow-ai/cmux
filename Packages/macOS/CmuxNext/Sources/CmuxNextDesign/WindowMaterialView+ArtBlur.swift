@@ -37,26 +37,30 @@ nonisolated enum ArtBlur {
 }
 
 extension WindowMaterialView {
-    /// What the art layer shows for `image`: the picture, or under Frosted its blurred copy. A
-    /// copy not made yet is made off the main actor (``artBlurJob``) and replaces the picture when
-    /// it is ready; until then the layer keeps what it shows, or shows the picture.
-    func artContents(for image: NSImage?) -> Any? {
-        guard let image else { return nil }
-        guard artBlurRadius > 0, let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return image
+    /// Leave the displayed picture in place while Frosted prepares its replacement.
+    /// A newer picture or material supersedes the job, even on a cache hit.
+    func updateArtContents(crossfade: Bool = false) {
+        artBlurJob?.cancel()
+        artBlurJob = nil
+        guard let image = artImage, artBlurRadius > 0,
+              let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return displayArtContents(artImage, crossfade: crossfade)
         }
         let pixelRadius = ArtBlur.pixelRadius(artBlurRadius, width: source.width, height: source.height, in: bounds.size)
-        if let copy = blurredArt, copy.source === image, copy.pixelRadius == pixelRadius { return copy.image }
-        artBlurJob?.cancel()
+        if let copy = blurredArt, copy.source === image, copy.pixelRadius == pixelRadius {
+            return displayArtContents(copy.image, crossfade: crossfade)
+        }
         artBlurJob = Task { [weak self] in
-            guard let blurred = await ArtBlur.blurred(source, pixelRadius: pixelRadius), !Task.isCancelled,
-                  let self, self.artImage === image, self.artBlurRadius > 0 else { return }
-            self.blurredArt = ArtBlur.Copy(source: image, pixelRadius: pixelRadius, image: blurred)
-            self.artView.layer?.contents = blurred
+            guard !Task.isCancelled else { return }
+            let blurred = await ArtBlur.blurred(source, pixelRadius: pixelRadius)
+            guard !Task.isCancelled, let self, self.artImage === image else { return }
+            if let blurred {
+                self.blurredArt = ArtBlur.Copy(source: image, pixelRadius: pixelRadius, image: blurred)
+                self.displayArtContents(blurred, crossfade: crossfade)
+            } else {
+                self.displayArtContents(image, crossfade: crossfade)
+            }
             self.noteGlassSourceChange()
         }
-        // A blurred copy of the same picture showing now stays until the new one is ready.
-        if let copy = blurredArt, copy.source === image { return copy.image }
-        return image
     }
 }

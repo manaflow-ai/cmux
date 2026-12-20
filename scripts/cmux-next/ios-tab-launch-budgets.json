@@ -1,0 +1,8 @@
+{
+  "_doc": "New-tab launch budgets on a real iPhone paired with a Mac, in ms, per kind and span (medians), read by scripts/cmux-next/ios-tab-launch-bench.py. Spans: pick_to_X is from the New Tab pick to step X; send_to_X from the chat's first Send. Steps: TabLaunchTrace.swift. Target (Aziz, 2026-12-15): a new agent chat's first message read by its agent within 3 s.",
+  "kinds": {
+    "agent": {"pick_to_visible": 150, "pick_to_bound": 1500, "send_to_agent_read": 3000},
+    "terminal": {"pick_to_visible": 150, "pick_to_terminal_output": 1500},
+    "browser": {"pick_to_visible": 150, "pick_to_bound": 1000}
+  }
+}

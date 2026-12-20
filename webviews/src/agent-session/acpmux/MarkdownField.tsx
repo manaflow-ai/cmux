@@ -99,6 +99,13 @@ import { liftListItem, splitListItem } from "@milkdown/kit/prose/schema-list";
 import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import { Fragment, type Node as ProseNode, type NodeType, type ResolvedPos, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
+import {
+  ResizableTableView,
+  tableClipboard,
+  tableDragOutPlugin,
+  tableKeyDown,
+  tableTextSelectPlugin,
+} from "../../pages/markdown/tables";
 import * as proseView from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
 import { $prose } from "@milkdown/kit/utils";
@@ -1885,8 +1892,18 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
           ctx.update(editorViewOptionsCtx, (options) => ({
             ...options,
             attributes: { class: "acpmux-md", "data-focus-ring": "none" },
+            // Tables use the same ProseMirror view as the markdown editor, with widths kept out of the
+            // prompt document so resizing never changes the draft.
+            nodeViews: {
+              table: (node, view, getPos) => new ResizableTableView(node, view, getPos, undefined, 100),
+            },
             // A copy's plain text is the lines as shown, not Milkdown's markdown (blank line as `<br />`); a view prop, so it runs before the clipboard plugin's.
             clipboardTextSerializer: copiedText,
+            handleKeyDown: (view, event) => tableKeyDown(view, event, view.state.schema),
+            handleDOMEvents: {
+              copy: (view, event) => tableClipboard(view, event, (cell) => cell.textContent, false),
+              cut: (view, event) => tableClipboard(view, event, (cell) => cell.textContent, false),
+            },
             scrollMargin: FADE_BAND_PX,
           }));
         })
@@ -1900,10 +1917,15 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         // The field's height moves to its text's on one motion; a value from outside lands at once.
         .use($prose(() => fieldGrowth(() => applyingValue.current)))
         .use(blockKeys)
+        // Keep table selection behavior identical to the markdown editor. This must precede GFM's
+        // table selection handling.
+        .use(tableTextSelectPlugin)
         .use(boundedCommonmark)
         .use(gfm)
         .use(history)
         .use(clipboard)
+        // Let a drag leave a table into ordinary document text, as in the markdown editor.
+        .use(tableDragOutPlugin)
         .use(
           placesInline ? [inlineAttachmentNode, inlinePlugin(inline.current), $prose(() => inlineCaretPlugin())] : [],
         )

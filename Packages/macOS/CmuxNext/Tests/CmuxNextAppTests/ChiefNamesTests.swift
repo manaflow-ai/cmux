@@ -19,12 +19,10 @@ import Testing
 
     /// Two ids that read as one name (`claude-cr`, `claude-cr-`) stay two items, and the chosen one is selected.
     @Test func twoIdsWithOneNameStayTwoItems() {
-        let home = FileManager.default.temporaryDirectory
-        let view = HomeChiefSettingsView(muxHome: home, source: HomeChiefLocalEngine(files: HomeChiefFiles(muxHome: home), connection: { nil }))
         let button = NSPopUpButton(frame: .zero, pullsDown: false)
         let name = "claude-cr".chiefHarnessName
         // A current value supplies the selection even without a standing value.
-        view.fill(
+        HomeChiefPickerMenu.fill(
             button, [(value: "claude-cr", title: name)], current: "claude-cr-", standing: nil,
             head: "Default", title: { _ in name }
         )
@@ -33,7 +31,7 @@ import Testing
         #expect(button.selectedItem?.representedObject as? String == "claude-cr-")
         #expect(button.selectedItem?.toolTip == "claude-cr-")
         // With a standing value there is no head item.
-        view.fill(
+        HomeChiefPickerMenu.fill(
             button, [(value: "claude-cr", title: name)], current: "claude-cr-", standing: "claude-cr",
             head: "Default", title: { _ in name }
         )

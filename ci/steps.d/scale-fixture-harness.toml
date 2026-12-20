@@ -1,0 +1,20 @@
+# Scale-fixture harness unit tests (verdict logic, config shape, and workflow gate step).
+# Migrated off feat-cmux-next pull_request execution in .github/workflows/cmux-next-scale-fixture.yml
+# (the `harness` job) so the step-table linux job and land gates run it directly.
+[step.scale-fixture-harness]
+job = "linux"
+land_gate = true
+pr_scope = false
+timeout = 300
+title = "Scale fixture harness tests"
+about = "tests/test_scale_fixture_bench.py: verdict, config, and workflow gate checks"
+inputs = [
+  "ci/steps.d/scale-fixture-harness.toml",
+  "scripts/cmux-next/scale-fixture-bench.py",
+  "scripts/cmux-next/bench_launch.py",
+  "scripts/cmux-next/tag_teardown.py",
+  "tests/test_scale_fixture_bench.py",
+  ".github/workflows/cmux-next-scale-fixture.yml",
+  "scripts/ci/new_red_only.sh",
+]
+run = 'scripts/ci/new_red_only.sh scale-fixture-harness -- python3 -I tests/test_scale_fixture_bench.py'

@@ -27,6 +27,8 @@ const ACTION_CHARS: usize = 60;
 const LAST_MESSAGE_CHARS: usize = 240;
 /// Cap on full final `result` characters (matches `subagents.rs` `RESULT_CHARS`).
 const RESULT_CHARS: usize = 32_000;
+/// Cap on parent-targeted `send_message` replies retained per subagent snapshot.
+const MAX_PARENT_MESSAGES: usize = 32;
 
 /// Lifecycle state inferred from a child conversation's `transcript.jsonl`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -36,6 +38,15 @@ pub enum ChildState {
     Completed,
     Failed(Option<String>),
     Cancelled,
+}
+
+/// One `send_message` reply a child Antigravity subagent sent back to its parent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParentMessage {
+    pub step: u64,
+    pub call_index: usize,
+    pub at_ms: Option<u64>,
+    pub text: String,
 }
 
 /// Snapshot of a child Antigravity subagent's live progress and terminal state.
@@ -50,6 +61,7 @@ pub struct Snapshot {
     pub last_activity_ms: Option<u64>,
     pub last_message: Option<String>,
     pub result: Option<String>,
+    pub parent_messages: Vec<ParentMessage>,
 }
 
 /// Incremental reader over one Antigravity child `transcript.jsonl`.
@@ -145,13 +157,17 @@ impl TranscriptTail {
 
     /// Feeds one parsed JSON line from `transcript.jsonl` into the incremental state machine.
     pub fn ingest_line(&mut self, line: &Value, parent_id: Option<&str>) {
-        if let Some(ts) = line.get("created_at").and_then(Value::as_str).and_then(parse_rfc3339_ms)
-        {
+        let line_ts = line.get("created_at").and_then(Value::as_str).and_then(parse_rfc3339_ms);
+        if let Some(ts) = line_ts {
             if self.snapshot.started_at_ms.is_none() {
                 self.snapshot.started_at_ms = Some(ts);
             }
             self.snapshot.last_activity_ms = Some(ts);
         }
+        let step_index = line
+            .get("step_index")
+            .and_then(Value::as_u64)
+            .unwrap_or(self.snapshot.parent_messages.len() as u64);
         let kind = line.get("type").and_then(Value::as_str).unwrap_or("");
         let status = line.get("status").and_then(Value::as_str).unwrap_or("");
         match kind {
@@ -160,6 +176,17 @@ impl TranscriptTail {
                 if let Some(done_task) = extract_finished_task_id(content) {
                     self.open_tasks.remove(&done_task);
                     // Background task wakeup: child is actively running again.
+                    self.snapshot.state = ChildState::Running;
+                } else if is_still_running_task_notice(content) {
+                    // NotificationTimeoutSeconds wakeup while a background task is still running.
+                    self.snapshot.state = ChildState::Running;
+                } else if kind == "SYSTEM_MESSAGE"
+                    && extract_message_sender(content)
+                        .is_some_and(|sender| parent_id.is_some_and(|p| sender != p))
+                {
+                    // Message from a child/peer subagent (not a new prompt from parent): keep
+                    // `used_async_waiter` set so waiting on remaining dependents stays Running.
+                    self.sent_to_parent = false;
                     self.snapshot.state = ChildState::Running;
                 } else {
                     // Initial prompt or follow-up message from parent/user resets completion.
@@ -205,7 +232,7 @@ impl TranscriptTail {
                 if !calls.is_empty() {
                     self.snapshot.tool_uses =
                         self.snapshot.tool_uses.saturating_add(calls.len() as u64);
-                    for tc in calls {
+                    for (call_index, tc) in calls.iter().enumerate() {
                         let name = tc
                             .get("name")
                             .or_else(|| tc.get("tool"))
@@ -233,11 +260,30 @@ impl TranscriptTail {
                                         self.last_parent_message = Some(trimmed.to_owned());
                                         self.snapshot.last_message =
                                             Some(truncate_chars(trimmed, LAST_MESSAGE_CHARS));
+                                        let entry = ParentMessage {
+                                            step: step_index,
+                                            call_index,
+                                            at_ms: line_ts.or(self.snapshot.last_activity_ms),
+                                            text: truncate_chars(trimmed, RESULT_CHARS),
+                                        };
+                                        if !self.snapshot.parent_messages.iter().any(|m| {
+                                            m.step == entry.step && m.call_index == entry.call_index
+                                        }) {
+                                            if self.snapshot.parent_messages.len()
+                                                >= MAX_PARENT_MESSAGES
+                                            {
+                                                self.snapshot.parent_messages.remove(0);
+                                            }
+                                            self.snapshot.parent_messages.push(entry);
+                                        }
                                     }
                                 }
                             }
                         } else if matches!(name, "invoke_subagent" | "schedule" | "run_workflow") {
                             self.used_async_waiter = true;
+                            // Launching async work supersedes any prior/same-batch progress update
+                            // sent to parent so the subagent stays Running while waiting on it.
+                            self.sent_to_parent = false;
                         }
                     }
                 }
@@ -551,6 +597,13 @@ fn extract_running_task_id(content: &str) -> Option<String> {
     let (_, rest) = content.split_once("task id: ")?;
     let id = rest.lines().next()?.trim();
     (!id.is_empty()).then(|| id.to_owned())
+}
+
+fn is_still_running_task_notice(content: &str) -> bool {
+    content.split_once("Task id \"").is_some_and(|(_, rest)| {
+        rest.split_once('"')
+            .is_some_and(|(id, after)| !id.is_empty() && after.starts_with(" is still running"))
+    })
 }
 
 fn extract_finished_task_id(content: &str) -> Option<String> {

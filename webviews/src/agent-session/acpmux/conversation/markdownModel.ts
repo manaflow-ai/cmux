@@ -298,13 +298,29 @@ function parseList(lines: string[], start: number, depth: number, commonmark = f
         ? { text: task[2], task: true, checked: task[1] !== " ", children: [] }
         : { text, children: [] };
       i++;
-      // Nested content: lines indented deeper than the marker.
+      // Nested content: lines indented deeper than the marker, keeping blank lines when the next
+      // non-blank line is still indented under this item (e.g. spaced sub-bullets or fenced code).
       const inner: string[] = [];
-      while (i < lines.length && lines[i].trim() && indentOf(lines[i]) > base) inner.push(lines[i++]);
+      while (i < lines.length) {
+        if (lines[i]!.trim()) {
+          if (indentOf(lines[i]!) > base) {
+            inner.push(lines[i++]!);
+            continue;
+          }
+          break;
+        }
+        let next = i + 1;
+        while (next < lines.length && !lines[next]!.trim()) next++;
+        if (next < lines.length && indentOf(lines[next]!) > base) {
+          while (i < next) inner.push(lines[i++]!);
+          continue;
+        }
+        break;
+      }
       if (inner.length) {
-        const strip = Math.min(...inner.map(indentOf));
+        const strip = Math.min(...inner.filter((n) => n.trim()).map(indentOf));
         item.children = nested(
-          inner.map((n) => n.slice(strip)),
+          inner.map((n) => (n.trim() ? n.slice(strip) : "")),
           depth + 1,
           commonmark,
         );
@@ -430,7 +446,7 @@ export function linkKind(href: string): "github" | "citation" | "file" | "web" {
 // `$(cmd)` stay text; no backtick inside, so "$5 or `$PATH`" does too), explicit `\(…\)`, a backslash escape (`\$`, `\*`) that
 // draws its character, and a footnote reference (`[^id]`).
 export const INLINE_RE =
-  /(`[^`]+`)|(\*\*[^*]+\*\*)|(~~[^~]+~~)|((?<![\w*])\*[^*\s][^*]*\*(?![\w*])|(?<![\w_])_[^_\s][^_]*_(?![\w_]))|(!\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+\)|\[[^\]]+\]\((?:[^()\s]|\([^()\s]*\))+\))|(\n)|(\$\$(?!\s[A-Za-z\s'’,.;:!?"()-]*\$\$|[A-Za-z\s'’,.;:!?"()-]*\s\$\$)[^$\n]+?\$\$)|(?<![\\$])(\$(?![({])(?=[^\s$])(?:\\.|[^$\\\n`])*?[^\s\\`$]\$(?![A-Za-z0-9])|\\\(.+?\\\))|(\\[\\`*_{}[\]()#+\-.!$|~<>])|(\[\^[\w-]+\](?!:))/g;
+  /(`[^`]+`)|(\*\*(?!\s)(?:[^*\\]|\\.|\*(?!\*))+?(?:\*(?=\*\*))?\*\*)|(~~(?!\s)(?:[^~\\]|\\.|~(?!~))+?(?<!\s)~~)|((?<![\w*])\*(?![*\s])(?:[^*\\]|\\.|\*\*(?!\s)(?:[^*\\]|\\.)+?\*\*)+?(?<!\s)\*(?![\w*])|(?<![\w_])_(?![_\s])(?:[^_\\]|\\.)+?(?<!\s)_(?![\w_]))|(!\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+\)|\[[^\]]+\]\((?:[^()\s]|\([^()\s]*\))+\))|(\n|<[bB][rR]\s*\/?>)|(\$\$(?!\s[A-Za-z\s'’,.;:!?"()-]*\$\$|[A-Za-z\s'’,.;:!?"()-]*\s\$\$)[^$\n]+?\$\$)|(?<![\\$])(\$(?![({])(?=[^\s$])(?:\\.|[^$\\\n`])*?[^\s\\`$]\$(?![A-Za-z0-9])|\\\(.+?\\\))|(\\[\\`*_{}[\]()#+\-.!$|~<>])|(\[\^[\w-]+\](?!:))/g;
 
 /// The data URL images `renderInline(source)` draws, in order: the same pattern, the same
 /// recursion into bold, italic, strikethrough and link text (so code never counts), the same

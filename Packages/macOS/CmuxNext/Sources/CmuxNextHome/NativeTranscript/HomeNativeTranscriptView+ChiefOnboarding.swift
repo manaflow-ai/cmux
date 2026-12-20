@@ -1,4 +1,5 @@
 public import AppKit
+import MessagesLabHome
 
 /// Meet Chief (``HomeChiefOnboardingCard``) on the empty Chief chat: the host shows the state of the app's
 /// ``ChiefOnboarding`` here and runs the clicks it reports (``onChiefOnboarding``). While it shows it takes the
@@ -38,22 +39,15 @@ extension HomeNativeTranscriptView {
         return chiefOnboarding.takeAnswer(text)
     }
 
-    /// Places Meet Chief as the chat's first messages (the lab's inline variant): the column runs from the
-    /// transcript's leading edge to its trailing edge, 20 points in (each side's tail reaches past it), Chief's
-    /// side no wider than its own column; it starts 16 points under the top of `panel` (the first-run panel's
-    /// frame). A conversation taller than the pane keeps its newest step above the message box, as a chat scrolled
-    /// to the end does: the answered steps go up under the header.
+    /// Places Meet Chief as the chat's first messages using `HomeBubbleStyle.leftEdge` and `rightInset`, 16 pt
+    /// under `panel`'s top. Taller conversations anchor 12 pt above the composer.
     func layoutChiefOnboarding(in panel: CGRect) {
         guard !chiefOnboarding.isHidden else { return }
-        let scale = chiefOnboarding.scale, tail = HomeChiefOnboardingBubble.tailReach * scale
-        let edge = 20 * scale
-        let width = max(0, panel.width - 2 * edge + 2 * tail).rounded()
-        let height = chiefOnboarding.height(for: width)
-        // Taller than the room: it ends 12 pt above the composer, not on it (Lucas 2026-12-08).
+        let scale = chiefOnboarding.scale, left = HomeBubbleStyle.leftEdge * scale, right = HomeBubbleStyle.rightInset * scale
+        let width = max(0, panel.width - left - right).rounded(), height = chiefOnboarding.height(for: width)
         let top = panel.minY + 16 * scale, bottom = panel.maxY - 12 * scale
-        let y = height > bottom - top ? bottom - height : top
-        let frame = CGRect(x: (panel.minX + edge - tail).rounded(), y: y.rounded(), width: width, height: height)
-        if chiefOnboarding.frame != frame { chiefOnboarding.frame = frame }
+        let frame = CGRect(x: (panel.minX + left).rounded(), y: (height > bottom - top ? bottom - height : top).rounded(), width: width, height: height)
+        if chiefOnboarding.frame != frame { chiefOnboarding.frame = frame; chiefOnboarding.updateBubbleGradients() }
     }
 
     #if DEBUG || CMUX_BENCH_HOOKS

@@ -209,6 +209,7 @@ impl Command {
             Self::MoveTabToNewWorkspace { .. } => "move-tab-to-new-workspace",
             Self::MoveWorkspace { .. } => "move-workspace",
             Self::SetWorkspaceMetadata { .. } => "set-workspace-metadata",
+            Self::SetWorkspaceLabel { .. } => "set-workspace-label",
             Self::ListPersonal(..) => "list-personal",
             Self::CreateBrowserProfile(..) => "create-browser-profile",
             Self::UpdateBrowserProfile(..) => "update-browser-profile",

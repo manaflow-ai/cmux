@@ -123,6 +123,7 @@
     "CmuxNextPages": 4,
     "CmuxNextPalette": 6,
     "CmuxNextPhone": 1,
+    "CmuxRemoteLayerKit": 3,
     "CmuxVNCWebRTC": 8,
     "MessagesLabHome": 1
    },
@@ -160,6 +161,7 @@
     "CmuxNextSignposts": 1,
     "CmuxNextTabs": 1,
     "CmuxNextVSCodeServer": 2,
+    "CmuxRemoteLayerWire": 1,
     "CmuxVNC": 3,
     "CmuxVNCDemoServer": 3,
     "CmuxVNCWebRTC": 24,
