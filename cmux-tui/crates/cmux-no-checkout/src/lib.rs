@@ -6,14 +6,14 @@
 //!
 //! A chat gets one of three tiers per task ([`tier::choose`], the Auto rule):
 //!
-//! - **No checkout** ([`remote::Remote`]): the base is one branch read (`GET .../branches/B`,
+//! - **No checkout** (`remote::Remote`): the base is one branch read (`GET .../branches/B`,
 //!   the commit and its tree), the file list one recursive tree read, and a file's bytes one blob
 //!   read on first use. Edits stay in memory. A patch becomes a commit through the git data API
 //!   (blobs, a tree on the base tree, a commit, the branch ref) and then a pull request, so the
 //!   bytes that cross the network are the files read and the files changed, never the repository.
 //!   When a command must run (a targeted test), only the paths it names are written to disk, with
 //!   the edits applied, in a temporary folder that is deleted when the command ends
-//!   ([`remote::Remote::project`]); nothing is left on the machine.
+//!   (`remote::Remote::project`); nothing is left on the machine.
 //! - **Projection** (RFD 0007, `cmux link project`, crate `cmux-projection`): a folder on the
 //!   person's Mac mounted on the machine from a stat-only manifest, its bytes read on first use.
 //! - **Full checkout**: a clone, or today's copy of the folder.
