@@ -440,6 +440,11 @@ impl WorkFold {
             && ((head.dir == "out"
                 && (head.kind == crate::protocol::SESSION_STEERING
                     || (head.kind == method::SESSION_PROMPT && head.may_contain(&STEER_KEY))))
+                // A steer can reach the wire after a native carry,
+                // before the durable turn_result. Closed predecessors
+                // skip ordinary prompt bodies, but still need this edge.
+                || (!last_turn_open && head.dir == "in" && head.kind == "response"
+                    && head.may_contain(&CARRIED_KEY))
                 || (head.dir == "mux"
                     && head.kind == "user_message"
                     && (head.may_contain(&HIDDEN_KEY) || head.may_contain(&STEER_KEY)))
@@ -803,7 +808,7 @@ impl WorkFold {
             }
             ("in", "response") if current => {
                 let id = e.msg.get("id");
-                work.late_answer(id, &e.msg);
+                work.late_answer(id, &e.msg, !last_turn_open);
                 if work.prompt_request.is_some() && id == work.prompt_request.as_ref() {
                     work.prompt_response = Some(e.msg.clone());
                 } else if let Some(steer) =
@@ -966,6 +971,8 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
 /// An agent request's keys, each searcher built once (`crate::store::Needle`).
 static HIDDEN_KEY: std::sync::LazyLock<crate::store::Needle> =
     std::sync::LazyLock::new(|| crate::store::Needle::new(br#""hiddenContext":"#));
+static CARRIED_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(br#""carried":"#));
 static STEER_KEY: std::sync::LazyLock<crate::store::Needle> =
     std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"steer\":"));
 static ID_KEY: std::sync::LazyLock<crate::store::Needle> =

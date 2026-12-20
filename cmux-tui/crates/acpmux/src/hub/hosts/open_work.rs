@@ -368,11 +368,15 @@ impl OpenWork {
             .insert(id.to_string(), LateSteer(id.clone(), prompt.to_owned(), None, native));
     }
 
-    pub(super) fn late_answer(&mut self, id: Option<&Value>, message: &Value) {
+    pub(super) fn late_answer(&mut self, id: Option<&Value>, message: &Value, closed: bool) {
         if message.pointer("/result/_meta/claude/carried/seq").and_then(Value::as_u64).is_some()
             && self.turn.is_some()
             && id.is_some_and(|id| {
-                self.prompt_request.as_ref() == Some(id)
+                // The closed-turn fast path elides its main request.
+                // Its turn_result must still publish a real carry for
+                // these requests to survive ended_steers.
+                closed
+                    || self.prompt_request.as_ref() == Some(id)
                     || self.steers.iter().any(|(i, _)| i == id)
                     || self.early_writes.iter().any(|w| &w.id == id)
             })
