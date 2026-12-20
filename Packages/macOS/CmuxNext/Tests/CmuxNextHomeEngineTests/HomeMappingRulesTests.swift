@@ -46,7 +46,7 @@ struct HomeMappingRulesTests {
             let first = try #require(history.messages.first)
             for message in [HomeCoreMapping.message(wire), first] {
                 #expect(message.threadRoot == MessageID("msg_1"))
-                #expect((message.hasExplicitThreadRoot == true) == explicit)
+                #expect(message.hasExplicitThreadRoot == explicit)
             }
         }
     }

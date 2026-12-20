@@ -13,7 +13,7 @@ import Testing
             """))
             let row = try #require(mapping.message(wire))
             #expect(row.threadRoot == MessageID("msg_1"))
-            #expect((row.hasExplicitThreadRoot == true) == explicit)
+            #expect(row.hasExplicitThreadRoot == explicit)
         }
     }
 }
