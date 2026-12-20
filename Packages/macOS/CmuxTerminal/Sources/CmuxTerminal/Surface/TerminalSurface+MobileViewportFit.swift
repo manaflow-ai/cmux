@@ -60,6 +60,23 @@ extension TerminalSurface {
             current.rows == max(1, requestedRows)
     }
 
+    static func shouldSkipMobileViewportLimitApply(
+        currentLimit: (columns: Int, rows: Int)?,
+        liveGrid: (columns: Int, rows: Int),
+        requestedColumns: Int,
+        requestedRows: Int
+    ) -> Bool {
+        mobileViewportLimitMatches(
+            current: currentLimit,
+            requestedColumns: requestedColumns,
+            requestedRows: requestedRows
+        ) && mobileViewportLimitMatches(
+            current: liveGrid,
+            requestedColumns: requestedColumns,
+            requestedRows: requestedRows
+        )
+    }
+
     /// Caps the surface grid to a paired iPhone's viewport.
     ///
     /// - Returns: The actual cell grid applied after capping to the Mac pane, or
@@ -81,34 +98,36 @@ extension TerminalSurface {
             return legacyApplyMobileViewportLimit(surface: surface, columns: columns, rows: rows, reason: reason)
         }
         let requestedLimit = (columns: max(1, columns), rows: max(1, rows))
-        if Self.mobileViewportLimitMatches(
-            current: mobileViewportCellLimit,
+        let currentSize = ghostty_surface_size(surface)
+        let currentLiveGrid = (
+            columns: max(Int(currentSize.columns), 1),
+            rows: max(Int(currentSize.rows), 1)
+        )
+        if Self.shouldSkipMobileViewportLimitApply(
+            currentLimit: mobileViewportCellLimit,
+            liveGrid: currentLiveGrid,
             requestedColumns: requestedLimit.columns,
             requestedRows: requestedLimit.rows
         ) {
             // Replaying the same logical viewport must never run the pixel/font
-            // fitter again. Under relay delay the phone can repeat a report
-            // after the first apply already landed; re-fitting the same cell
-            // grid can round to alternating pixel boxes and every set_size
-            // produces SIGWINCH + a full-screen TUI repaint.
-            let currentSize = ghostty_surface_size(surface)
+            // fitter again once the live Ghostty grid already matches it.
+            // Under relay delay the phone can repeat a report after the first
+            // apply already landed; re-fitting the same cell grid can round to
+            // alternating pixel boxes and every set_size produces SIGWINCH + a
+            // full-screen TUI repaint.
             #if DEBUG
             Self.sizeLog(
                 "mobileViewportLimit.coalesced surface=\(id.uuidString.prefix(8)) " +
                 "cells=\(requestedLimit.columns)x\(requestedLimit.rows) " +
-                "live=\(max(Int(currentSize.columns), 1))x\(max(Int(currentSize.rows), 1)) " +
+                "live=\(currentLiveGrid.columns)x\(currentLiveGrid.rows) " +
                 "reason=\(reason)"
             )
             #endif
-            return (
-                columns: max(Int(currentSize.columns), 1),
-                rows: max(Int(currentSize.rows), 1)
-            )
+            return currentLiveGrid
         }
         mobileViewportCellLimit = requestedLimit
         let baseWidth = lastUncappedPixelWidth
         let baseHeight = lastUncappedPixelHeight
-        let currentSize = ghostty_surface_size(surface)
         let fallbackPaneWidth = lastPixelWidth > 0 ? lastPixelWidth : currentSize.width_px
         let fallbackPaneHeight = lastPixelHeight > 0 ? lastPixelHeight : currentSize.height_px
         let fit = mobileViewportFittedSize(
@@ -162,6 +181,11 @@ extension TerminalSurface {
         let appliedWidth = fit.width
         let appliedHeight = fit.height
         let sizeChanged = appliedWidth != lastPixelWidth || appliedHeight != lastPixelHeight
+        let liveGridChanged = !Self.mobileViewportLimitMatches(
+            current: liveGrid,
+            requestedColumns: fit.columns,
+            requestedRows: fit.rows
+        )
         updateMobileViewportBorder(
             appliedWidth: appliedWidth,
             appliedHeight: appliedHeight,
@@ -175,11 +199,11 @@ extension TerminalSurface {
             "capPx=\(fit.grantWidth)x\(fit.grantHeight) appliedPx=\(appliedWidth)x\(appliedHeight) " +
             "basePx=\(baseWidth)x\(baseHeight) prev=\(lastPixelWidth)x\(lastPixelHeight) " +
             "font=\(String(format: "%.2f", fit.baseFont))->\(String(format: "%.2f", fit.currentFont)) " +
-            "changed=\((sizeChanged || fit.fontChanged) ? 1 : 0) reason=\(reason)"
+            "changed=\((sizeChanged || liveGridChanged || fit.fontChanged) ? 1 : 0) reason=\(reason)"
         )
         #endif
 
-        guard sizeChanged else {
+        guard sizeChanged || liveGridChanged else {
             if fit.fontChanged {
                 ghostty_surface_refresh(surface)
             }
