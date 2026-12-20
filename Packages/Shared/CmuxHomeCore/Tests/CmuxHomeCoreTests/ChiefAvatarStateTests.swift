@@ -415,6 +415,27 @@ import Testing
         }
     }
 
+    @Test func aReplacementReadCannotRegressAConfirmedRevisionOfTheSameStep() {
+        for revision: UInt64? in [1, 2, nil, 4] {
+            let store = HomeStore(source: MockHomeSource(options: .immediate))
+            store.handle(.connection(.online))
+            activity(store, "Writing the reply")
+            var update = HomeLiveRunChange(conversation: conv, author: chief, run: "run_1", turn: nil, status: "running")
+            update.talkRows = [.init(id: "answer", place: 8, revision: 3, text: "The actual answer")]
+            store.handle(.live(.run(update)))
+            let live = HomeLiveDelta(conversation: conv, author: chief, run: "run_1", step: "answer", isTalk: true,
+                                     seq: 0, text: "The actual answer", isFinal: true)
+            store.handle(.live(.delta(live)))
+            let row = HomeLiveRunSnapshot.Step(step: "answer", isTalk: true, seq: 0, text: "Workspace closed.", place: 8, rowRevision: revision)
+            store.handle(.live(.rows(conversation: conv, author: chief, run: "run_1", steps: [row])))
+            store.handle(.message(directReply(), rev: 1))
+            update.status = "done"
+            update.talkRows = []
+            store.handle(.live(.run(update)))
+            #expect((store.liveRun(in: conv) == nil) == (revision == 4))
+        }
+    }
+
     @Test func anOldSendThatIsAPrefixCannotDismissTheFullReply() {
         let store = HomeStore(source: MockHomeSource(options: .immediate))
         store.handle(.connection(.online))
