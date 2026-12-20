@@ -264,6 +264,7 @@ mod preview;
 // An ACP agent's call still open past its foreground wait is a background command.
 #[path = "acp_background.rs"]
 mod acp_background;
+pub(super) use acp_background::AcpBackground;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_preview_tests.rs"]
