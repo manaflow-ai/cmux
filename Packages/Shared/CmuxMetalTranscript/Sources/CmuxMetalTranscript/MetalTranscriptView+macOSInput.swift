@@ -108,7 +108,7 @@ extension MetalTranscriptNSView: NSDraggingSource, NSMenuItemValidation, NSServi
         open(url)
     }
 
-    private func open(_ url: URL) {
+    func open(_ url: URL) {
         if let onOpenLink { onOpenLink(url) } else { NSWorkspace.shared.open(url) }
     }
 

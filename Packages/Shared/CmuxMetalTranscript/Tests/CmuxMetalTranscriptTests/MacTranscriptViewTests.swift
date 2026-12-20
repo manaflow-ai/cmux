@@ -3,6 +3,7 @@ import AppKit
 import CmuxMetalTranscript
 import CmuxMetalTranscriptCore
 import CoreGraphics
+import QuartzCore
 import Testing
 
 /// The Mac view at its event boundary: real NSEvents in, the reader's position out.
@@ -28,6 +29,23 @@ struct MacTranscriptViewTests {
         view.scrollWheel(with: try #require(NSEvent(cgEvent: down)))
         #expect(view.surface.viewport.isAtBottom)
         #expect(view.surface.viewport.followsBottom)
+    }
+
+    /// VoiceOver finds a reply's links as links, with their URLs, as it finds the web pane's anchors (the
+    /// verifier on 13ca128: the Metal view exposed each item only as static text).
+    @Test func linksAreAccessibilityLinks() throws {
+        let view = try #require(MetalTranscriptNSView())
+        view.setFrameSize(NSSize(width: 800, height: 600))
+        view.setItems([TranscriptItem(id: "a", role: .assistant, kind: .text,
+                                      text: Array("Read [the docs](https://example.com/docs) first.\n".utf8))])
+        let layer = try #require(view.layer as? CAMetalLayer)
+        view.surface.drawIfNeeded(layer: layer, showsIndicator: false)
+
+        let children = try #require(view.accessibilityChildren() as? [NSAccessibilityElement])
+        let link = try #require(children.first { $0.accessibilityRole() == .link })
+        #expect(link.accessibilityLabel() == "the docs")
+        #expect(link.accessibilityURL() == URL(string: "https://example.com/docs"))
+        #expect(link.accessibilityFrameInParentSpace().width > 0)
     }
 }
 #endif

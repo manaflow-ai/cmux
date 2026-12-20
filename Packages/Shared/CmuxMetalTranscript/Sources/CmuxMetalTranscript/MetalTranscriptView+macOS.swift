@@ -186,13 +186,30 @@ public final class MetalTranscriptNSView: NSView {
                     }
                     accessibilityCache.append(element)
                 }
+                // Each visible link is a link VoiceOver can follow, as the web pane's anchors are.
+                let laid = visible.block
+                for (range, link) in laid.linkRanges where laid.links.indices.contains(link) {
+                    guard let url = URL(string: laid.links[link]) else { continue }
+                    let rects = laid.selectionRects(range.location, NSMaxRange(range), contentWidth: bounds.width)
+                    guard let first = rects.first else { continue }
+                    let frame = rects.dropFirst().reduce(first) { $0.union($1) }.offsetBy(dx: 0, dy: CGFloat(visible.y))
+                    let element = TranscriptControlElement()
+                    element.setAccessibilityRole(.link)
+                    element.setAccessibilityLabel((laid.text as NSString).substring(with: range))
+                    element.setAccessibilityURL(url)
+                    element.setAccessibilityParent(self)
+                    element.setAccessibilityFrameInParentSpace(
+                        NSRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height))
+                    element.press = { [weak self] in self?.open(url) }
+                    accessibilityCache.append(element)
+                }
             }
         }
         return accessibilityCache
     }
 }
 
-/// A transcript control as VoiceOver sees it: a button whose press runs the control's action.
+/// A transcript control or link as VoiceOver sees it: pressing it runs the control's action or opens the link.
 private final class TranscriptControlElement: NSAccessibilityElement {
     var press: (() -> Void)?
     override func accessibilityPerformPress() -> Bool {
