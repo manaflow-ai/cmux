@@ -33,6 +33,8 @@ actor AgentPaneMetalFeed {
 
     init(apply: @escaping @Sendable (Change, Int) -> Void) {
         self.apply = apply
+        // concurrency-allow: lossless by design (a dropped batch would lose chat records); each batch is one the
+        // transport already holds for the page, so this queue grows no faster than the page's own.
         let (stream, batches) = AsyncStream.makeStream(of: Input.self)
         self.batches = batches
         Task { [weak self] in
