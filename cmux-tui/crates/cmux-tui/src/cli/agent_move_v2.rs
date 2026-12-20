@@ -275,7 +275,7 @@ fn token_seed(answer: &Value) -> Option<String> {
 /// Pin an explicit source before the first mint. --socket may name
 /// either a daemon or its app, which connect_command distinguishes.
 /// Keep its actual app peer for daemon lookup, the seed and refresh.
-fn pin_source(global: &GlobalArgs) -> Result<GlobalArgs, Value> {
+pub(super) fn pin_source(global: &GlobalArgs) -> Result<GlobalArgs, Value> {
     let mut pinned = global.clone();
     if pinned.app_socket.is_none() && (global.socket.is_some() || global.session.is_some()) {
         let app = super::app::connect_command(global)?;
@@ -285,7 +285,7 @@ fn pin_source(global: &GlobalArgs) -> Result<GlobalArgs, Value> {
                 || {
                     json!({
                         "code":"socket.no_app",
-                        "message":"Could not identify the app for this move.",
+                        "message":"Could not identify the selected app.",
                         "details":{},
                         "retryable":false
                     })

@@ -177,15 +177,13 @@ impl AgentTools {
                         server.env.push(("ACPMUX_HOME".into(), home_env()));
                         crate::config::chief_builtins::ROUTE_KEYS
                     }
-                    // Both can launch the CLI without a local cmux
-                    // server. The owner and home prevent substitution
-                    // of another app if the control link disappears.
+                    // These can run without a local cmux server. In
+                    // particular a Cloud launcher's hosted server starts
+                    // with no CLI. The app-bound chat must still use its
+                    // own app for minting, never the launcher's relay.
                     crate::hosted_mcp::SERVER_NAME
-                        if server.env.iter().any(|(k, _)| k == crate::hosted_mcp::CMUX_BIN_ENV) =>
-                    {
-                        APP_CONTROL_KEYS
-                    }
-                    crate::acpmux_mcp_names::SERVER_NAME | crate::subsession_mcp::SERVER_NAME => {
+                    | crate::acpmux_mcp_names::SERVER_NAME
+                    | crate::subsession_mcp::SERVER_NAME => {
                         if let Some(value) = &cli {
                             server.env.retain(|(k, _)| k != crate::hosted_mcp::CMUX_BIN_ENV);
                             server

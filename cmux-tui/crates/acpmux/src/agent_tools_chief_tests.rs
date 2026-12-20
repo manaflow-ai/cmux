@@ -305,3 +305,32 @@ fn the_chief_engine_file_reaches_only_the_cmux_server() {
     let unset = tools.scoped(&std::collections::BTreeMap::new());
     assert!(unset.servers.iter().all(|s| engine(s).is_empty()));
 }
+
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn a_chief_route_reaches_a_hosted_only_server_after_a_cloud_daemon_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let inputs = super::super::Inputs {
+        acpmux: Some(crate::self_command::SelfCommand::new(root.join("acpmux"), Vec::new())),
+        hosted: true,
+        hosted_cloud: true,
+        ..memory_inputs(root, None)
+    };
+    let mut tools = resolve(&inputs);
+    tools.servers.retain(|s| s.name == crate::hosted_mcp::SERVER_NAME);
+    assert_eq!(tools.servers.len(), 1);
+    assert!(tools.servers[0].env.is_empty());
+    let route = std::collections::BTreeMap::from([
+        (crate::config::chief_builtins::APP_ROUTE.to_owned(), "1".to_owned()),
+        ("CMUX_BIN".into(), "/owned/cmux".into()),
+        ("CMUX_CHIEF_HOME".into(), "/owned".into()),
+        ("CMUX_CHIEF_OWNER_SOCKET".into(), "/owned/optchat/owner.sock".into()),
+        ("CMUX_SOCKET_PATH".into(), "/owned/state/app.sock".into()),
+    ]);
+    let scoped = tools.scoped(&route).for_session("chief-hosted-only").folded();
+    let env: std::collections::HashMap<_, _> = scoped.servers[0].env.iter().cloned().collect();
+    for key in ["CMUX_CHIEF_OWNER_SOCKET", "CMUX_CHIEF_HOME", "CMUX_SOCKET_PATH", "CMUX_BIN"] {
+        assert_eq!(env.get(key), route.get(key), "{key}");
+    }
+}

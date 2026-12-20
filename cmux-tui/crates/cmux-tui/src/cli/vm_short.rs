@@ -553,7 +553,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let owner = std::env::var_os(super::chief_target::OWNER_KEY).is_some_and(|v| !v.is_empty());
     if required || owner {
-        if global.app_socket.is_none() && global.socket.is_none() {
+        // The list runs in a child that only receives socket flags.
+        // Resolve a named session before considering the Chief default,
+        // and pin the very same peer for the eventual mutation.
+        global = match super::agent_move_v2::pin_source(&global) {
+            Ok(pinned) => pinned,
+            Err(error) => return Some(super::wire::print_local_error(&error, global.output, 1)),
+        };
+        if global.app_socket.is_none() {
             global.app_socket = std::env::var_os(super::chief_target::APP_CONTROL_KEY)
                 .filter(|v| !v.is_empty())
                 .map(Into::into);

@@ -298,3 +298,48 @@ fn a_pinned_machine_never_contacts_the_vm_api_when_its_owner_is_gone() {
         );
     }
 }
+
+#[test]
+fn a_missing_vm_session_never_uses_the_chief_owner_for_a_mutation() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let socket = home.join("app.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let (done, wait) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        loop {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let req: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+                    line.clear();
+                    requests.push(req["method"].clone());
+                    let result = json!({"pong":true,"machines":[{"name":"dev","id":"vm_owner","state":"running"}]});
+                    if writeln!(stream, "{}", json!({"ok":true,"id":req["id"],"result":result}))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+            if wait.recv_timeout(std::time::Duration::from_millis(5)).is_ok() {
+                return requests;
+            }
+        }
+    });
+    let result = Command::new(bin())
+        .env("HOME", home)
+        .env("CMUX_CHIEF_OWNER_SOCKET", home.join("optchat/owner.sock"))
+        .env("CMUX_CHIEF_HOME", home)
+        .env("CMUX_SOCKET_PATH", &socket)
+        .args(["--session", "missing", "vm", "pause", "dev", "--json"])
+        .output()
+        .unwrap();
+    done.send(()).unwrap();
+    let calls = server.join().unwrap();
+    assert!(calls.is_empty(), "owner contacted for missing selector: {calls:?}, {result:?}");
+    assert!(!result.status.success(), "{result:?}");
+}
