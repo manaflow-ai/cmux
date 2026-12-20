@@ -552,6 +552,7 @@ impl Brain {
             });
             *thread_root = Some(root);
         }
+        self.record_tool_post(&mut entry, false);
         let entry = self.reply_with_previews(entry);
         self.wake_run_posted(&text);
         self.state.outbox.push(entry);
@@ -574,6 +575,7 @@ fn op_entry(conversation: String, key: String, op: Op) -> OutboxEntry {
         previews_until: None,
         plain_text: None,
         pending_media: Vec::new(),
+        tool_post: None,
     }
 }
 

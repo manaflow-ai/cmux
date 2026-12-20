@@ -172,13 +172,46 @@ impl Brain {
         self.rearm_reply_checks();
     }
 
+    /// Save the source before the media or pacing queue can outlive it.
+    /// A targeted reply covers just the named request. A send can also
+    /// answer the other messages the turn had already seen.
+    pub(super) fn record_tool_post(&self, entry: &mut crate::state::OutboxEntry, send: bool) {
+        let Some(turn) = &self.state.turn else { return };
+        if turn
+            .conversation
+            .as_ref()
+            .or(self.state.conversation.as_ref())
+            != Some(&entry.conversation)
+        {
+            return;
+        }
+        let seen = match &entry.op {
+            _ if send => turn.answers.clone(),
+            Op::MessageSend {
+                reply_to: Some(parent),
+                ..
+            } => vec![parent.message_id.clone()],
+            _ => Vec::new(),
+        };
+        entry.tool_post = Some(crate::state::ToolPost {
+            turn: turn.key.clone(),
+            seen,
+        });
+    }
+
     /// The owner took `op` under `key` in `conversation`: the messages it
     /// answers leave the ledger. A post with text (or an attachment) answers
     /// the messages it names (`answers`, `reply_to`); a Chief's own post (a
     /// `send`, a turn's reply, a retry turn's reply) answers every message a
     /// turn has seen. The host's own notices and the desk's voice answer
     /// nothing.
-    pub(super) fn reply_posted(&mut self, conversation: &str, key: &str, op: &Op) {
+    pub(super) fn reply_posted(
+        &mut self,
+        conversation: &str,
+        key: &str,
+        op: &Op,
+        tool_post: Option<&crate::state::ToolPost>,
+    ) {
         if self.state.awaiting.is_empty()
             || self.state.conversation.as_deref() != Some(conversation)
         {
@@ -208,8 +241,11 @@ impl Brain {
         }
         // A report from another session can arrive after a newer
         // question was read. Only explicitly named answers count then.
-        let source = source_turn(conversation, key);
-        let seen = source.and_then(|source| {
+        let source = tool_post
+            .map(|post| post.turn.as_str())
+            .or_else(|| source_turn(conversation, key));
+        let seen = tool_post.map(|post| &post.seen).or_else(|| {
+            let source = source?;
             self.state
                 .turn
                 .as_ref()
@@ -240,10 +276,10 @@ impl Brain {
                 if done && a.notice_done_session.is_none() {
                     return true;
                 }
-                if (answers_pending.contains(&a.id) || source.is_some())
-                    && let Some(origin) = a.notice_key.as_deref()
-                    && crate::pacing::pi_result(origin)
+                if let Some(origin) = a.notice_key.as_deref()
                     && crate::pacing::delivery_origin(key) != origin
+                    && (source.is_some()
+                        || (answers_pending.contains(&a.id) && crate::pacing::pi_result(origin)))
                 {
                     return true;
                 }
@@ -308,7 +344,9 @@ impl Brain {
         self.state.awaiting.retain(|a| !ids.contains(&a.id));
         // Nor does a turn carry it on (a start that stalled carried it).
         self.state.carry_answers.retain(|id| !ids.contains(id));
-        let mut changed = false;
+        let open = self.state.open_answers.len();
+        self.state.open_answers.retain(|id| !ids.contains(id));
+        let mut changed = open != self.state.open_answers.len();
         for sent in self
             .state
             .turn

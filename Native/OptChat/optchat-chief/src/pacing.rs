@@ -53,6 +53,9 @@ pub fn coalesce(entries: &mut Vec<OutboxEntry>) -> Vec<(String, String)> {
     while i + 1 < entries.len() {
         let mergeable = !entries[i].attempted
             && !entries[i + 1].attempted
+            // One acknowledgement must never erase a different turn's
+            // progress or stand in for a separately retained final.
+            && entries[i].tool_post == entries[i + 1].tool_post
             && !needs_own_delivery(&entries[i])
             && !needs_own_delivery(&entries[i + 1])
             && entries[i].pending_media.is_empty()

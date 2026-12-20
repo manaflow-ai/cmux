@@ -435,3 +435,54 @@ fn a_new_explicit_retry_gets_its_own_diagnostic_delivery_key() {
         assert!(h.brain.awaiting_replies().is_empty());
     }
 }
+
+#[test]
+fn a_pi_delayed_threaded_progress_ack_preserves_the_live_final_post() {
+    let events = vec![
+        update(
+            "tool_call",
+            json!({"toolCallId":"x","status":"in_progress","title":"Bash","rawInput":{"command":"publish-ticket"}}),
+        ),
+        update(
+            "tool_call_update",
+            json!({"toolCallId":"x","status":"completed","rawOutput":{"exit_code":0}}),
+        ),
+        chunk("Published ticket 217"),
+    ];
+    let mut h = ready("pi-acp", "pi-acp", events);
+    h.agents.hold(true);
+    h.say("user_local", "Publish the ticket once.");
+    h.step_to_prompts(1);
+    h.owner.lock().unwrap().rejects.extend([
+        Some("agent_rate".into()),
+        None,
+        Some("agent_budget".into()),
+    ]);
+    let (reply, result) = std::sync::mpsc::channel();
+    h.brain.step(optchat_chief::brain::Input::Send {
+        call: optchat_chief::tools::SendCall {
+            text: Some("Looking now".into()),
+            reply_to: Some(h.chat.logged_id(&format!("{CONV}#1")).unwrap()),
+            ..Default::default()
+        },
+        reply,
+    });
+    let receipt = result.recv().unwrap().unwrap();
+    assert!(receipt.starts_with("outcome: queued"), "{receipt}");
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
+    let pending = h.brain.awaiting_replies();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(
+        pending[0].final_notice.as_deref(),
+        Some("Published ticket 217")
+    );
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    let owner = h.owner.lock().unwrap();
+    assert_eq!(owner.messages.len(), 3, "{:?}", owner.sends());
+    assert_eq!(owner.sends().last().unwrap().1, "Published ticket 217");
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(h.brain.awaiting_replies().is_empty());
+}

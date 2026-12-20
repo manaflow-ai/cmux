@@ -233,6 +233,7 @@ impl Brain {
         } else {
             text.clone()
         };
+        self.record_tool_post(&mut entry, true);
         let entry = self.reply_with_media(entry, files.clone());
         self.state.outbox.push(entry);
         self.save();

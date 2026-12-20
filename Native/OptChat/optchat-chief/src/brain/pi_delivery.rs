@@ -87,7 +87,13 @@ impl Brain {
         let had_ids = !answers.is_empty();
         for entry in &self.state.outbox {
             if entry.conversation == conversation
-                && super::reply_ledger::source_turn(&conversation, &entry.idempotency_key)
+                && entry
+                    .tool_post
+                    .as_ref()
+                    .map(|post| post.turn.as_str())
+                    .or_else(|| {
+                        super::reply_ledger::source_turn(&conversation, &entry.idempotency_key)
+                    })
                     != Some(source.as_str())
                 && let cmux_conversation::Op::MessageSend {
                     answers: covered,
@@ -163,7 +169,7 @@ impl Brain {
         };
         // Usually one row. A shared reply is still owed if any of
         // its original questions remains. Old child ledgers lack seq.
-        let mut recent = None;
+        let mut old = std::collections::HashSet::new();
         for id in answers {
             let seq = self
                 .state
@@ -171,25 +177,43 @@ impl Brain {
                 .iter()
                 .find(|a| &a.id == id)
                 .map_or(0, |a| a.seq);
-            let page;
-            let row = if seq == 0 {
-                if recent.is_none() {
-                    recent = Some(daemon.snapshot(conversation, cmux_chief::rules::PAGE)?.1);
-                }
-                let found = recent
-                    .as_ref()
-                    .and_then(|rows| rows.iter().find(|m| m.id == *id));
-                if found.is_none() {
-                    // An older child report can name a message before this page.
-                    return Ok(true);
-                }
-                found
-            } else {
-                page = daemon.history(conversation, seq.saturating_add(1), 1)?;
-                page.iter().find(|m| m.id == *id && m.seq == seq)
-            };
-            if row.is_some_and(|m| m.conversation == conversation && m.retracted_at.is_none()) {
+            if seq == 0 {
+                old.insert(id.as_str());
+            } else if daemon
+                .history(conversation, seq.saturating_add(1), 1)?
+                .iter()
+                .any(|m| {
+                    m.id == *id
+                        && m.seq == seq
+                        && m.conversation == conversation
+                        && m.retracted_at.is_none()
+                })
+            {
                 return Ok(true);
+            }
+        }
+        // Old child records carry ids only. Read each older page once,
+        // even if a Cloud owner has clamped the requested snapshot size.
+        if !old.is_empty() {
+            let mut page = daemon.snapshot(conversation, cmux_chief::rules::PAGE)?.1;
+            let mut before = u64::MAX;
+            loop {
+                for row in &page {
+                    if row.conversation == conversation
+                        && old.remove(row.id.as_str())
+                        && row.retracted_at.is_none()
+                    {
+                        return Ok(true);
+                    }
+                }
+                let Some(first) = page.iter().map(|m| m.seq).min() else {
+                    break;
+                };
+                if old.is_empty() || first <= 1 || first >= before {
+                    break;
+                }
+                before = first;
+                page = daemon.history(conversation, before, cmux_chief::rules::PAGE)?;
             }
         }
         self.reply_not_needed(answers);

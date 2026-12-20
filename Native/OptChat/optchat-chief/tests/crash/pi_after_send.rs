@@ -167,7 +167,10 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
         let file = StateFile::new(&home.join("host.json")).attach(open_chat(&home.join("chat")));
         let mut state = file.load();
         assert_eq!(state.turn.as_ref().unwrap().answers, ["msg_1"]);
-        if matches!(route, "queued" | "unrelated") || route.starts_with("threaded") {
+        if route == "older_retraction" {
+            state.awaiting.clear();
+            state.open_answers.push("msg_1".into());
+        } else if matches!(route, "queued" | "unrelated") || route.starts_with("threaded") {
             let id = format!(
                 "send-{}-{}-0000000000000001",
                 state.conversation.as_ref().unwrap(),
@@ -197,7 +200,7 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
                 .insert("msg_1".into(), 1);
             state.awaiting.clear();
         }
-        assert!(state.open_answers.is_empty());
+        assert_eq!(!state.open_answers.is_empty(), route == "older_retraction");
         file.save(&state).unwrap();
     }
     let mut h = restart(&home, default_script(), &["hello"]);
@@ -215,6 +218,13 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
     };
     events.drain(3..5);
     events.insert(1, talk("Checking now."));
+    if route == "older_retraction" {
+        let mut owner = h.owner.lock().unwrap();
+        owner.messages[0].retracted_at = Some("now".into());
+        owner
+            .messages
+            .extend((2..=515).map(|seq| message(seq, "agent_mux", "activity")));
+    }
     if route == "early_retracted" {
         h.owner.lock().unwrap().messages[0].retracted_at = Some("now".into());
     }
@@ -282,4 +292,10 @@ fn pi_post_send(sent: bool, route: &str) -> Harness {
     assert!(h.brain.state().resumes.is_empty());
     assert!(h.brain.awaiting_replies().is_empty());
     h
+}
+
+#[test]
+fn a_pi_child_answer_respects_a_retraction_before_the_newest_page() {
+    let h = pi_post_send(true, "older_retraction");
+    assert!(h.owner.lock().unwrap().sends().is_empty());
 }

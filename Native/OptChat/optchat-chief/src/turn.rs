@@ -602,11 +602,16 @@ pub fn error_head(error: &str) -> &str {
 pub(crate) fn recovery_notice(error: &str) -> String {
     let error = error_head(error).trim();
     let lower = error.to_ascii_lowercase();
+    if error.starts_with(crate::acpmux::UNCONFIRMED) {
+        return crate::acpmux::UNCONFIRMED.to_owned();
+    }
     let reason = match error {
         "Pi retried the request but returned no answer."
         | "Pi finished without an answer after using a tool." => error.to_owned(),
-        "the turn stopped early (max_tokens)" => "Pi reached its output limit.".to_owned(),
-        "the turn stopped early (max_turn_requests)" => "Pi reached its request limit.".to_owned(),
+        "the turn stopped early (max_tokens)" => "The model reached its output limit.".to_owned(),
+        "the turn stopped early (max_turn_requests)" => {
+            "The model reached its request limit.".to_owned()
+        }
         "the turn stopped early (refusal)" => "The model declined the request.".to_owned(),
         _ if lower.contains("quota exhausted") => {
             let wait = lower
@@ -622,12 +627,12 @@ pub(crate) fn recovery_notice(error: &str) -> String {
                     .then(|| format!(", reset in {n} {unit}"))
                 })
                 .unwrap_or_default();
-            format!("Pi reported quota exhausted{wait}.")
+            format!("The provider reported quota exhausted{wait}.")
         }
         _ if lower.contains("rate limit") || lower.contains("http 429") => {
-            "Pi reached its rate limit.".to_owned()
+            "The provider reached its rate limit.".to_owned()
         }
-        _ => "Pi stopped before it could finish the reply.".to_owned(),
+        _ => "The model stopped before it could finish the reply.".to_owned(),
     };
     format!("{reason} Check any work already done before retrying.")
 }

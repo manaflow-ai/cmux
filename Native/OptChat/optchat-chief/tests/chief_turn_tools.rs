@@ -458,6 +458,10 @@ fn turn_tools_stop_ends_the_turn_with_no_final_text_and_no_failure() {
     let sp = spawner(&h);
     let answer = run(&mut h, move || sp.stop_turn()).expect("stop answers");
     assert!(answer.starts_with("outcome: done"), "{answer}");
+    // The tool acknowledges the stop before the runner dispatches it.
+    // Releasing the fake first lets its normal completion win the race,
+    // covered separately by assert_tool_stop_trace.
+    h.agents.wait_cancels(1);
     h.agents.hold(false);
     h.settle_posts();
     assert!(
@@ -561,6 +565,10 @@ fn turn_tools_sleep_ends_the_turn_and_wakes_the_chief_with_its_note() {
     })
     .expect("sleep answers");
     assert!(answer.starts_with("outcome: done"), "{answer}");
+    // The tool acknowledges the stop before the runner dispatches it.
+    // Releasing the fake first lets its normal completion win the race,
+    // covered separately by assert_tool_stop_trace.
+    h.agents.wait_cancels(1);
     h.agents.hold(false);
     h.settle_posts();
     assert!(
@@ -1195,4 +1203,63 @@ fn a_person_interrupts_a_scheduled_wake_without_steering_the_automation() {
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].state, "cancelled");
     assert_eq!(runs[0].reason, "superseded");
+}
+
+#[test]
+fn turn_tools_send_accepted_after_stop_still_answers_its_original_question() {
+    let mut h = Harness::new(endless_first_turn());
+    running(&mut h, "Check this once");
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("agent_rate".into()));
+    let sp = spawner(&h);
+    let receipt = run(&mut h, move || sp.send(send("Confirmed."))).unwrap();
+    assert!(receipt.starts_with("outcome: queued"), "{receipt}");
+    let sp = spawner(&h);
+    let answer = run(&mut h, move || sp.stop_turn()).unwrap();
+    assert!(answer.starts_with("outcome: done"), "{answer}");
+    h.agents.hold(false);
+    h.settle_posts();
+    assert_eq!(h.owner.lock().unwrap().messages.len(), 2);
+    assert!(h.brain.state().turn.is_none());
+    assert!(
+        h.brain.awaiting_replies().is_empty(),
+        "{:?}",
+        h.brain.awaiting_replies()
+    );
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+#[test]
+fn turn_tools_reply_records_progress_for_the_named_message() {
+    let mut h = Harness::new(default_script());
+    running(&mut h, "Please check this.");
+    let id = line_of(&h, 1);
+    let (reply, result) = std::sync::mpsc::channel();
+    h.brain.step(optchat_chief::brain::Input::Reply {
+        id,
+        text: "Checking the build.".into(),
+        reply,
+    });
+    result.recv().unwrap().unwrap();
+    let posted = wait_send(&mut h, "Checking the build.");
+    assert_eq!(posted[0].2.as_ref().unwrap().message_id, "msg_1");
+    assert!(h.brain.awaiting_replies().is_empty());
+    assert_eq!(
+        h.brain
+            .state()
+            .turn
+            .as_ref()
+            .unwrap()
+            .sent_progress
+            .get("msg_1"),
+        Some(&1)
+    );
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle_posts();
 }
