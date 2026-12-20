@@ -74,7 +74,8 @@ struct MetalTranscriptTests {
     }
 
     /// A reader scrolled up keeps their place while blocks above them are laid out (estimates turn exact).
-    @Test func readerKeepsTheirPlaceWhileBlocksAboveLayOut() {
+    /// On the main actor: the document is owned by the main thread, where background layout lands.
+    @MainActor @Test func readerKeepsTheirPlaceWhileBlocksAboveLayOut() {
         let document = TranscriptDocument(metrics: .mac, width: 700)
         document.setItems(TranscriptFixtures.items(.mixed(count: 400)))
         let viewport = TranscriptViewport(document: document)

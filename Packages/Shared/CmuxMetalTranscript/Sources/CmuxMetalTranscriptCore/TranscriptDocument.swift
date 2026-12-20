@@ -219,6 +219,9 @@ public final class TranscriptDocument {
     /// Lays out `indices` (those not yet laid out) on the background queue, then calls `apply` on the main thread
     /// with each landed block's index and height change. A newer prefetch supersedes an older one.
     public func prefetch(_ indices: [Int], apply: @escaping ([(Int, Double)]) -> Void) {
+        // Results land on the main queue and write `cache` and `heights` there: a caller on another thread would
+        // race them (a parallel test did, 2026-12-19).
+        dispatchPrecondition(condition: .onQueue(.main))
         let wanted = indices.filter { $0 >= 0 && $0 < blocks.count && cache[$0] == nil }
         guard !wanted.isEmpty else { return }
         tokenLock.lock()
