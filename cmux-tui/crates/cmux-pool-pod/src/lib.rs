@@ -98,7 +98,7 @@ mod provider_impl {
         pub labels: BTreeMap<String, String>,
     }
 
-    /// The host side of a pod. [`SystemdPodRuntime`] is the real one; tests use a fake.
+    /// The host side of a pod. [`crate::SystemdPodRuntime`] is the real one; tests use a fake.
     #[async_trait]
     pub trait PodRuntime: Send + Sync {
         async fn start(&self, pod: &PodSpec) -> Result<(), String>;
