@@ -1,0 +1,281 @@
+{
+  "version": 1,
+  "build": "5055814410901",
+  "notes": "notes/5055814410901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86734,
+      "title": "iOS: menus hold still while agents work (MenuSnapshot)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86850,
+      "title": "ci: migrate cmux-chat-index-bench and cmux-relay-bench PR checks to step table",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86878,
+      "title": "ci: gate pr-router reusable-workflow lint on .github/ diff and skip draft PRs in batch debounce",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86844,
+      "title": "ci: migrate ui-shells scenes and scale-fixture harness PR checks to step table",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87062,
+      "title": "iPhone: the app icon picker sits on Settings > Appearance, under App Icon",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87136,
+      "title": "Speed up 6 static check and catalog audit scripts (Wave 11)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87102,
+      "title": "iOS: a Workspaces row's long-press menu has the grid's Move to Group… and Remove from Group",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87130,
+      "title": "build(cmux-cas): gate store, pointer, and public modules behind default features",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87006,
+      "title": "iOS compose: rows move as one when a row opens in place, icon and words together, no bounce",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87006/after-ios27-light.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87119,
+      "title": "perf(swift): decouple CmuxNextPhoneAccess, CmuxNextStash, and CmuxNextKeepAwake from DaemonService and Bridge",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87119/hv-828b88a5fc5e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87127,
+      "title": "perf(api): pre-bundle external workerd test dependencies via Vite SSR optimizer",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87118,
+      "title": "perf(cmux-next): parallelize universal acpmux/ghostty/web-gen builds and cache warm checks",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87107,
+      "title": "build(cmux-redact): move secret_scan into cmux-redact library and invert acpmux dependency",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87020,
+      "title": "fix(cmux-next): validate native pane layout",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87020/hv-b4b22b8b0c88-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87066,
+      "title": "iOS: unread badge on the Chief tab, as the Workspaces tab's",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87089,
+      "title": "fix(chief): carry the review opt-out and model through local launchers",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87113,
+      "title": "perf(cmux-next): cache ensure-ghosttykit ranlib refresh and persist web-bundle-key output digests",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87101,
+      "title": "perf(cmux-next): restore embed-remote-browser-host warm cache and parallelize Xcode build phases",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87110,
+      "title": "perf(cmux-next): parallelize reload.sh helper/web prep and add zero-copy store sync fast-path",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87112,
+      "title": "perf(web): parallelize 15 remaining subprocess-bound web test suites",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87096,
+      "title": "build(cmux-terminal-client): decouple from cmux-tui-core via cmux-terminal-host-protocol snapshot feature",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87095,
+      "title": "perf(cmux-next): parallelize universal targets and external-workspace companions in build-cmux-tui-client.sh",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87094,
+      "title": "perf(cmux-next): parallelize universal Rust helper builds and preserve unchanged --output binaries",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87091,
+      "title": "perf(scripts): speed up 6 top-level lint and static-check scripts (Wave 10)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87092,
+      "title": "perf(cmux-vm): run 58 pure harness suites in Vitest node project and cache test signing keys",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87090,
+      "title": "perf(cmux-next): cache daemon capability probes/stamps on warm builds and batch cloud bridge hashing",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87084,
+      "title": "perf(cmux-next): cache libcef_dll_wrapper.a independently and parallelize CEF shim compile and link",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87087,
+      "title": "perf(diff-sidecar): cache unchanged warm builds and parallelize multi-arch cargo builds",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87083,
+      "title": "perf(scripts): speed up 9 slow static-check scripts (Wave 9)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87079,
+      "title": "perf(api): run 38 pure unit tests in Vitest node project (15.1x, -190s)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87080,
+      "title": "perf(cmux-next): cache unchanged Ghostty resources, optchat-chief, and mobile-host bundling on warm builds",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86978,
+      "title": "iOS tabs: swipe on a terminal's composer or bottom edge to move between tabs",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87078,
+      "title": "perf(cmux-next): cache unchanged uBlock Origin and Screen Sharing helper bundling on warm builds",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87067,
+      "title": "perf(app-ffi): skip clang/dsymutil/xcframework repack when FFI inputs are unchanged",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87060,
+      "title": "perf(web): parallelize top 4 slowest web test suites and cache Open Graph static assets (-67.8s / 2.99×)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87068,
+      "title": "perf(web): parallelize 12 slow isolated web test suites",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87072,
+      "title": "perf(xcode-phases): cache remote-layer-sample, code-mode.tar.xz, and cache/parallelize webviews chunk packing",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87069,
+      "title": "perf(xcode-phases): cache compiled server-helper binary and skip unchanged helper/share-extension codesign",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87064,
+      "title": "perf(ffi): skip xcframework relink/repack when layout-reducer or rd FFI inputs are unchanged",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87058,
+      "title": "build(cmux-remote): gate workspace and ssh-artifacts behind default features",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87016,
+      "title": "Fix duplicate project instructions in Chief’s Pi sessions",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87051,
+      "title": "perf(backend): speed up api test:node suite with min-heap clock, parallel sharder, and cached SQLite statements",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87031,
+      "title": "Revert \"perf(agent-pane): eliminate redundant JSON round-trips in RemoteAcpmuxWire (#86843)\"",
+      "author": "cmux-bot[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87031/hv-d5bb60363a75-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86992,
+      "title": "build(cmux-egress): gate http and ws stacks behind default features",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86992/hv-b0b33b9c07a1-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
