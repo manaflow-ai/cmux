@@ -40,11 +40,11 @@ from __future__ import annotations
 
 import argparse
 import ast
-import functools
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Iterable
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS_DIR = ".github/workflows"
@@ -72,28 +72,94 @@ class Tree:
 
     def __init__(self, root: Path = ROOT, ref: str | None = None):
         self.root, self.ref = root, ref
+        self._cache: dict[str, str | None] = {}
+        self._wf_list: list[str] | None = None
+        self._wf_preloaded = False
 
     def __repr__(self) -> str:
         return self.ref or str(self.root)
 
-    @functools.cache
+    def preload(self, paths: Iterable[str]) -> None:
+        """Batch-read PATHS from `self.ref` with one `git cat-file --batch` call."""
+        if self.ref is None:
+            return
+        missing = [p for p in dict.fromkeys(paths) if p not in self._cache and "\n" not in p and "\r" not in p]
+        if not missing:
+            return
+        query = "".join(f"{self.ref}:{p}\n" for p in missing).encode("utf-8")
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(self.root), "cat-file", "--batch"],
+                input=query, capture_output=True, timeout=120,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return
+        if result.returncode != 0 or not isinstance(result.stdout, (bytes, bytearray)):
+            return
+        data = result.stdout
+        pos = 0
+        parsed: dict[str, str | None] = {}
+        for path in missing:
+            nl = data.find(b"\n", pos)
+            if nl < 0:
+                return
+            header = data[pos:nl]
+            pos = nl + 1
+            if header.endswith((b" missing", b" ambiguous", b" excluded")):
+                parsed[path] = None
+                continue
+            parts = header.rsplit(b" ", 2)
+            if len(parts) != 3 or not parts[2].isdigit():
+                return
+            kind, size = parts[1], int(parts[2])
+            end = pos + size
+            if end > len(data):
+                return
+            body = data[pos:end]
+            pos = end + 1
+            if kind == b"blob":
+                try:
+                    text = body.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                if "\r" in text:
+                    text = text.replace("\r\n", "\n").replace("\r", "\n")
+                parsed[path] = text
+            else:
+                parsed[path] = None
+        self._cache.update(parsed)
+
     def read(self, path: str) -> str | None:
+        if path in self._cache:
+            return self._cache[path]
         if self.ref is None:
             file = self.root / path
-            return file.read_text(encoding="utf-8") if file.is_file() else None
+            value = file.read_text(encoding="utf-8") if file.is_file() else None
+            self._cache[path] = value
+            return value
+        if not self._wf_preloaded and self._wf_list and path.startswith(f"{WORKFLOWS_DIR}/"):
+            self._wf_preloaded = True
+            self.preload(self._wf_list)
+            if path in self._cache:
+                return self._cache[path]
         result = subprocess.run(["git", "-C", str(self.root), "show", f"{self.ref}:{path}"],
-                                capture_output=True, text=True)
-        return result.stdout if result.returncode == 0 else None
+                                capture_output=True, text=True, timeout=60)
+        value = result.stdout if result.returncode == 0 else None
+        self._cache[path] = value
+        return value
 
     def workflows(self) -> list[str]:
+        if self._wf_list is not None:
+            return list(self._wf_list)
         if self.ref is None:
             folder = self.root / WORKFLOWS_DIR
             names = [path.name for path in folder.iterdir()] if folder.is_dir() else []
         else:
             result = subprocess.run(["git", "-C", str(self.root), "ls-tree", "--name-only", self.ref,
-                                     f"{WORKFLOWS_DIR}/"], capture_output=True, text=True, check=True)
+                                     f"{WORKFLOWS_DIR}/"], capture_output=True, text=True, check=True, timeout=60)
             names = [line.rsplit("/", 1)[-1] for line in result.stdout.split()]
-        return sorted(f"{WORKFLOWS_DIR}/{name}" for name in names if name.endswith((".yml", ".yaml")))
+        self._wf_list = sorted(f"{WORKFLOWS_DIR}/{name}" for name in names if name.endswith((".yml", ".yaml")))
+        return list(self._wf_list)
 
 
 def _constants(source: str) -> dict[str, object]:
@@ -215,15 +281,22 @@ class Markers:
             raise ValueError(f"{tree}: {POOL_SCRIPT} no longer defines OWNED_VARIABLE")
         self.variables = frozenset({switch, *policy_variables(policy), *EXTRA_OWNED_VARIABLES})
         self.variable = re.compile(r"\bvars\.(" + "|".join(sorted(map(re.escape, self.variables))) + r")\b")
+        self._picker_cache: dict[str, bool] = {}
 
-    @functools.cache
     def picker_script(self, path: str) -> bool:
+        if path in self._picker_cache:
+            return self._picker_cache[path]
         if path == POOL_SCRIPT:
+            self._picker_cache[path] = True
             return True
         text = self.tree.read(path)
-        return bool(text and PICKER_IMPORT.search(text))
+        hit = bool(text and "pr_runner_pool" in text and PICKER_IMPORT.search(text))
+        self._picker_cache[path] = hit
+        return hit
 
     def runs_picker(self, text: str) -> bool:
+        if "scripts/ci/" not in text:
+            return False
         return any(self.picker_script(path) for path in SCRIPT_PATH.findall(text))
 
     def owned_runs_on(self, runs_on: str, pickers: set[str]) -> str:
@@ -233,16 +306,29 @@ class Markers:
         match = self.variable.search(runs_on)
         if match:
             return f"reads vars.{match.group(1)}"
-        for job in sorted(pickers):
-            if re.search(rf"\bneeds\.{re.escape(job)}\.outputs\.", runs_on):
-                return f"takes the pool picker job {job}'s output"
+        if pickers and "needs." in runs_on:
+            if all(_STD_JOB_ID_RE.fullmatch(j) for j in pickers):
+                hits = set(NEEDS_OUTPUT.findall(runs_on)) & pickers
+                if hits:
+                    return f"takes the pool picker job {min(hits)}'s output"
+            else:
+                for job in sorted(pickers):
+                    if re.search(rf"\bneeds\.{re.escape(job)}\.outputs\.", runs_on):
+                        return f"takes the pool picker job {job}'s output"
         return ""
 
 
-def _load(text: str) -> dict:
-    import yaml  # noqa: PLC0415 - only the guard and this CLI need it
+_YAML_MODULE = None
+_YAML_LOADER = None
 
-    document = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+def _load(text: str) -> dict:
+    global _YAML_MODULE, _YAML_LOADER
+    if _YAML_MODULE is None:
+        import yaml  # noqa: PLC0415 - only the guard and this CLI need it
+        _YAML_MODULE = yaml
+        _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    document = _YAML_MODULE.load(text, Loader=_YAML_LOADER)
     return document if isinstance(document, dict) else {}
 
 
@@ -257,6 +343,7 @@ def _triggers(document: dict) -> set[str]:
 
 NEEDS_OUTPUT = re.compile(r"\bneeds\.([A-Za-z0-9_-]+)\.outputs\.")
 INPUT_REF = re.compile(r"\binputs\.([A-Za-z0-9_-]+)")
+_STD_JOB_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class Workflow:
@@ -293,21 +380,23 @@ class Workflow:
             found = self.why(str(matrix), job, seen) if matrix is not None else ""
             if found:
                 return f"takes matrix values that {found}"
-        for producer in NEEDS_OUTPUT.findall(text):
-            if producer not in self.jobs or ("needs", producer) in seen:
-                continue
-            seen.add(("needs", producer))
-            body = {key: value for key, value in self.jobs[producer].items() if key not in ("runs-on", "name")}
-            found = self.why(str(body), producer, seen)
-            if found:
-                return f"takes job {producer}'s output, which {found}"
-        for name in INPUT_REF.findall(text):
-            self.runner_inputs.add(name)
-            if name in self.inputs and ("input", name) not in seen:
-                seen.add(("input", name))
-                found = self.why(str(self.inputs[name]), job, seen)
+        if "needs." in text:
+            for producer in NEEDS_OUTPUT.findall(text):
+                if producer not in self.jobs or ("needs", producer) in seen:
+                    continue
+                seen.add(("needs", producer))
+                body = {key: value for key, value in self.jobs[producer].items() if key not in ("runs-on", "name")}
+                found = self.why(str(body), producer, seen)
                 if found:
-                    return f"reads input {name}, whose default {found}"
+                    return f"takes job {producer}'s output, which {found}"
+        if "inputs." in text:
+            for name in INPUT_REF.findall(text):
+                self.runner_inputs.add(name)
+                if name in self.inputs and ("input", name) not in seen:
+                    seen.add(("input", name))
+                    found = self.why(str(self.inputs[name]), job, seen)
+                    if found:
+                        return f"reads input {name}, whose default {found}"
         return ""
 
     def owned_jobs(self) -> dict[str, str]:
@@ -327,8 +416,20 @@ class Workflow:
 
 def owned_workflows(tree: Tree) -> dict[str, str]:
     """{workflow path: why} for each workflow with its own runs (not only workflow_call) that can take an owned pool."""
+    wf_paths = tree.workflows()
+    can_preload = getattr(tree, "ref", None) is not None and hasattr(tree, "preload")
+    if can_preload:
+        tree.preload([POOL_SCRIPT, POLICY_SCRIPT, *wf_paths])
     markers = Markers(tree)
-    workflows = {path: Workflow(markers, tree, path, _load(tree.read(path) or "")) for path in tree.workflows()}
+    if can_preload:
+        script_refs: set[str] = set()
+        for path in wf_paths:
+            text = tree.read(path) or ""
+            if "scripts/ci/" in text:
+                script_refs.update(SCRIPT_PATH.findall(text))
+        if script_refs:
+            tree.preload(sorted(script_refs))
+    workflows = {path: Workflow(markers, tree, path, _load(tree.read(path) or "")) for path in wf_paths}
     owned: dict[str, str] = {}
     for path, workflow in workflows.items():
         jobs = workflow.owned_jobs()

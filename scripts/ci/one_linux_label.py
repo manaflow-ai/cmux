@@ -433,6 +433,14 @@ def freeze_expr(expr: str) -> str:
 
 
 SIZE_LEFT = re.compile(r"blacksmith-\d+vcpu-ubuntu-2404(?!-)|RUNNER_POOLS\)\.linux(?!_arm)|vars\.LINUX_RUNNER(?![A-Z_])")
+_NON_LINUX_OWNER_RE = re.compile(r"github\.repository_owner != 'manaflow-ai' && '(?:macos|windows)")
+_SAME_OWNER_RE = re.compile(r"github\.repository_owner != 'manaflow-ai' && '([^']*)' \|\| '\1'")
+_FORK_PR_ESCAPED = re.escape(FORK_PR_TEST)
+_FORK_PAREN_RE = re.compile(rf"\({_FORK_PR_ESCAPED} && ('[^']*') \|\| \1\)")
+_FORK_TAIL_RE = re.compile(rf"{_FORK_PR_ESCAPED} && ('[^']*') \|\| \1$")
+_NON_UBUNTU_TAIL_RE = re.compile(r"'(?!ubuntu-)[^']+'$")
+_QUOTED_LABEL_RE = re.compile(r"'([^']*)'")
+_VARS_LEFT_RE = re.compile(r"vars\.|fromjson\(vars", re.I)
 
 
 def signing_jobs(text: str) -> set[str]:
@@ -447,26 +455,25 @@ def signing_jobs(text: str) -> set[str]:
 
 def freeze_line(expr: str) -> str | None:
     """EXPR frozen to today's answer when it is a Linux line in FREEZE_SCOPE and no variable is left after; else None."""
-    if not FREEZE_SCOPE.search(expr) or re.search(r"github\.repository_owner != 'manaflow-ai' && '(?:macos|windows)", expr):
+    if not FREEZE_SCOPE.search(expr) or _NON_LINUX_OWNER_RE.search(expr):
         return None
     # Rewritten as the expression's contents (freeze_body), never as `${{ }}` text, then wrapped once.
     body = freeze_body(expr)
     # `owner guard && 'ubuntu-latest' || 'ubuntu-latest'` (a provenance job) is the plain label.
-    if same := re.fullmatch(r"github\.repository_owner != 'manaflow-ai' && '([^']*)' \|\| '\1'", body):
+    if same := _SAME_OWNER_RE.fullmatch(body):
         frozen = same[1]
     else:
         # A fork pull request arm that now names the same label as the route after it says it once.
-        fork = re.escape(FORK_PR_TEST)
-        body = re.sub(rf"\({fork} && ('[^']*') \|\| \1\)", r"\1", body)
-        body = re.sub(rf"{fork} && ('[^']*') \|\| \1$", r"\1", body)
+        body = _FORK_PAREN_RE.sub(r"\1", body)
+        body = _FORK_TAIL_RE.sub(r"\1", body)
         # A route with no owner guard failed in a fork while its variable was unset there; frozen to an owned or
         # vendor label it would queue forever instead, so it takes the guard every other Linux route leads with.
-        if not body.startswith("github.repository_owner") and re.search(r"'(?!ubuntu-)[^']+'$", body):
+        if not body.startswith("github.repository_owner") and _NON_UBUNTU_TAIL_RE.search(body):
             body = f"{OWNER_GUARD} || {body}"
         # An expression left with one quoted label and nothing else is that label.
-        label = re.fullmatch(r"'([^']*)'", body)
+        label = _QUOTED_LABEL_RE.fullmatch(body)
         frozen = label[1] if label else "${{ " + body + " }}"
-    return frozen if frozen != expr and not re.search(r"vars\.|fromjson\(vars", frozen, re.I) else None
+    return frozen if frozen != expr and not _VARS_LEFT_RE.search(frozen) else None
 
 
 STALE_PICKER_NOTE = re.compile(r";? ?CI_TRUSTED_RUNNER picks the Blacksmith size")
@@ -491,11 +498,13 @@ def freeze_into(lines: list[str], n: int, m: re.Match, frozen: str | None, repor
 
 def rewrite_text(name: str, text: str, report: Report, signing: set[str] | None = None) -> str:
     lines = text.split("\n")
-    signing = signing_jobs(text) if signing is None else signing
     job = ""
     for n, line in enumerate(lines, 1):
-        if m := JOB.match(line):
-            job = m["id"]
+        if line.startswith("  ") and not line.startswith("   ") and ":" in line:
+            if m := JOB.match(line):
+                job = m["id"]
+        if "${{" not in line:
+            continue
         m = LINE.match(line)
         if not m or m["key"] not in VALUE_KEYS:
             continue
@@ -520,6 +529,8 @@ def rewrite_text(name: str, text: str, report: Report, signing: set[str] | None 
             report.exceptions.append((name, n, f"{job}: admits only an ephemeral vendor runner (credentialed job)"))
             freeze_into(lines, n, m, frozen, report, where, "credentialed job, frozen to today's label")
             continue
+        if signing is None:
+            signing = signing_jobs(text)
         if job in signing:
             report.exceptions.append((name, n, f"{job}: holds signing material; keeps its ephemeral runner"))
             freeze_into(lines, n, m, frozen, report, where, "holds signing material")

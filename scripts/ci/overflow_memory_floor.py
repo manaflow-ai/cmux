@@ -36,6 +36,12 @@ import workflow_jobs  # noqa: E402  (the one runs-on reader)
 
 ROOT = Path(__file__).resolve().parents[2]
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_TIER_XL_RE = re.compile(r"\.overflow_linux_xl\b|CI_OVERFLOW_LINUX_XL\b")
+_TIER_L_RE = re.compile(r"\.overflow_linux_l\b|CI_OVERFLOW_LINUX_L\b")
+_TIER_BARE_RE = re.compile(r"CI_OVERFLOW_LINUX\b")
+_MATRIX_SUFFIX_RE = re.compile(r" \(\d+/\d+\)\Z")
+
 # The shapes each overflow variable can name: the Namespace and Blacksmith shapes the pool writer and the operators
 # have set it to. A shape added here must exist in runner-vocabulary.json.
 OVERFLOW_SHAPES = {
@@ -64,33 +70,76 @@ def tier_of(runs_on):
     `vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l` names the L pool, not the bare
     4x8: the bare variable there is only the on-off switch (cmux-tui-spec.yml acpmux-sim, #78480).
     """
-    if re.search(r"\.overflow_linux_xl\b|CI_OVERFLOW_LINUX_XL\b", runs_on):
+    if _TIER_XL_RE.search(runs_on):
         return "_XL"
-    if re.search(r"\.overflow_linux_l\b|CI_OVERFLOW_LINUX_L\b", runs_on):
+    if _TIER_L_RE.search(runs_on):
         return "_L"
-    return "" if re.search(r"CI_OVERFLOW_LINUX\b", runs_on) else None
+    return "" if _TIER_BARE_RE.search(runs_on) else None
 
 
 def measured(sizes, keys):
     """The largest measurement among KEYS, each also read with a matrix suffix " (i/n)"; None if none has one."""
-    found = [v for k, v in sizes.items() for key in keys
-             if k == key or re.fullmatch(re.escape(key) + r" \(\d+/\d+\)", k)]
-    return max(found, key=lambda v: v["mem_gib"]) if found else None
+    key_set = set(keys)
+    best = None
+    for k, v in sizes.items():
+        if k in key_set:
+            matched = True
+        else:
+            m = _MATRIX_SUFFIX_RE.search(k)
+            matched = bool(m and k[:m.start()] in key_set)
+        if matched and (best is None or v["mem_gib"] > best["mem_gib"]):
+            best = v
+    return best
+
+
+def _index_sizes(sizes):
+    """Pre-index sizes by exact key and matrix-stripped base key, keeping largest mem_gib (first on tie)."""
+    index = {}
+    for order, (k, v) in enumerate(sizes.items()):
+        mem = v["mem_gib"]
+        m = _MATRIX_SUFFIX_RE.search(k)
+        targets = (k, k[:m.start()]) if m else (k,)
+        for target in targets:
+            prev = index.get(target)
+            if prev is None or mem > prev[0] or (mem == prev[0] and order < prev[1]):
+                index[target] = (mem, order, v)
+    return index
+
+
+def _load_workflows(root, *, callers_only=False):
+    """Parse workflow YAML files once, skipping files that cannot mention callers or overflow labels."""
+    docs = []
+    for f in sorted((root / ".github/workflows").glob("*.yml")):
+        text = f.read_text(encoding="utf-8")
+        if callers_only:
+            if "./.github/workflows/" not in text and "\\" not in text:
+                continue
+        elif ("./.github/workflows/" not in text
+              and "CI_OVERFLOW_LINUX" not in text
+              and "overflow_linux_" not in text
+              and "\\" not in text):
+            continue
+        try:
+            doc = yaml.load(text, Loader=_YAML_LOADER)
+        except yaml.YAMLError:
+            continue
+        docs.append((f.name, doc))
+    return docs
+
+
+def _callers_from_docs(docs):
+    out = {}
+    for fname, doc in docs:
+        for jid, job in ((doc or {}).get("jobs") or {}).items():
+            uses = str(job.get("uses", "")) if isinstance(job, dict) else ""
+            if uses.startswith("./.github/workflows/"):
+                out.setdefault(uses.rsplit("/", 1)[1], []).append(f".github/workflows/{fname}|{job.get('name', jid)}")
+    return out
 
 
 def callers(root):
     """{callee file name: ["CALLER.yml|<caller job name>", ...]} for every local reusable-workflow call."""
-    out = {}
-    for f in sorted((root / ".github/workflows").glob("*.yml")):
-        try:
-            doc = yaml.load(f.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-        except yaml.YAMLError:
-            continue
-        for jid, job in ((doc or {}).get("jobs") or {}).items():
-            uses = str(job.get("uses", "")) if isinstance(job, dict) else ""
-            if uses.startswith("./.github/workflows/"):
-                out.setdefault(uses.rsplit("/", 1)[1], []).append(f".github/workflows/{f.name}|{job.get('name', jid)}")
-    return out
+    return _callers_from_docs(_load_workflows(root, callers_only=True))
 
 
 def misfits(root=ROOT):
@@ -98,13 +147,11 @@ def misfits(root=ROOT):
     vocab = json.loads((root / ".github/runner-vocabulary.json").read_text())
     headroom = vocab["headroom"]["mem"]
     cap = caps(vocab)
-    called = callers(root)
+    size_index = _index_sizes(sizes)
+    docs = _load_workflows(root)
+    called = _callers_from_docs(docs)
     out = []
-    for f in sorted((root / ".github/workflows").glob("*.yml")):
-        try:
-            doc = yaml.load(f.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-        except yaml.YAMLError:
-            continue
+    for fname, doc in docs:
         for jid, job in ((doc or {}).get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
@@ -112,12 +159,18 @@ def misfits(root=ROOT):
             if tier is None:
                 continue
             name = job.get("name", jid)
-            s = measured(sizes, [f".github/workflows/{f.name}|{name}"] + [f"{c} / {name}" for c in called.get(f.name, [])])
-            if not s:
+            keys = [f".github/workflows/{fname}|{name}"] + [f"{c} / {name}" for c in called.get(fname, [])]
+            best = None
+            for key in keys:
+                hit = size_index.get(key)
+                if hit is not None and (best is None or hit[0] > best[0] or (hit[0] == best[0] and hit[1] < best[1])):
+                    best = hit
+            if best is None:
                 continue
+            s = best[2]
             need = round(s["mem_gib"] * headroom, 1)
             if need > cap[tier]:
-                out.append((f.name, jid, s["mem_gib"], need, tier, cap[tier], s.get("oom", 0)))
+                out.append((fname, jid, s["mem_gib"], need, tier, cap[tier], s.get("oom", 0)))
     return out
 
 

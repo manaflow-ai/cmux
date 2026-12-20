@@ -52,6 +52,7 @@ today; a reviewer catches a new one.
 from __future__ import annotations
 
 import ast
+from collections import deque
 from functools import lru_cache
 import re
 import sys
@@ -76,6 +77,8 @@ class _OwnToken:
     the token, so a step is judged rather than passed."""
 
     def search(self, text: str) -> bool:
+        if "${{" not in text:
+            return False
         try:
             found = gh_expressions.contents(text)
         except gh_expressions.Unterminated:
@@ -95,6 +98,13 @@ SCRIPT_PATH = re.compile(r"^(?:\./)?(?:\.tick-tooling/)?((?:scripts|\.github)/[\
 INTERPRETERS = {"bash", "sh", "python", "python3", "node", "bun", "ruby", "source", "."}
 SEPARATORS = {";", "&&", "||", "|", "(", "$(", "{", "then", "else", "elif", "do", "!", "`", "&", "if", "while",
               "until", "time"}
+_API_HELPERS = ("gh_json", "gh_api", "gh_run", "gh_items")
+_NAMES_GITHUB_TOKEN_RE = re.compile(r"\$\{?GITHUB_TOKEN\b|environ(?:\.get\(|\[)\s*['\"]GITHUB_TOKEN")
+_HEREDOC_OP_RE = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][\w]*)\2")
+_ASSIGN_WORD_RE = re.compile(r"[A-Za-z_]\w*=.*")
+_FUNC_NAME_RE = re.compile(r"[A-Za-z_][\w-]*")
+_API_URL_ASSIGN_RE = re.compile(r"(?m)(?:^|[\s;(])(?:local\s+|export\s+|readonly\s+)?([A-Za-z_]\w*)=(\S+)")
+_HEREDOC_PROG_RE = re.compile(r"(?m)^[^\n#]*\b(python3?|node|bun)\b[^\n]*<<(-?)\s*(['\"]?)([A-Za-z_]\w*)\3[^\n]*\n")
 
 
 # ------------------------------------------------------------------ token
@@ -133,7 +143,7 @@ def calls_with_own_token(step: dict, job: dict, workflow: dict, script: str = ""
     gh_uses = gh_token if gh_token and gh_token.strip() else github_token
     if OWN_TOKEN.search(gh_uses):
         return True
-    names_it = re.search(r"\$\{?GITHUB_TOKEN\b|environ(?:\.get\(|\[)\s*['\"]GITHUB_TOKEN", script)
+    names_it = _NAMES_GITHUB_TOKEN_RE.search(script)
     return bool(names_it and OWN_TOKEN.search(github_token))
 
 
@@ -148,7 +158,7 @@ def shell_words(text: str) -> list[tuple[str, int]]:
     return list(_cached_shell_words(text))
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=4096)
 def _cached_shell_words(text: str) -> tuple[tuple[str, int], ...]:
     return tuple(_shell_words(text, 0, substitution=False)[0])
 
@@ -215,7 +225,7 @@ def _shell_words(text: str, i: int, *, substitution: bool) -> tuple[list[tuple[s
             while j < n and text[j] != '"':
                 if text[j] == "\\":
                     j += 2
-                elif text.startswith("$(", j):
+                elif text[j] == "$" and j + 1 < n and text[j + 1] == "(":
                     pieces.append(text[literal:j])
                     nested, close = _shell_words(text, j + 2, substitution=True)
                     words.extend(nested)
@@ -228,38 +238,43 @@ def _shell_words(text: str, i: int, *, substitution: bool) -> tuple[list[tuple[s
                 start = i
             current, quoted, i = current + "".join(pieces), True, j + 1
             continue
-        if text.startswith("<<<", i):
-            # Consume the entire here-string operator so its last two characters cannot open a heredoc.
-            flush()
-            words.append(("<<<", i))
-            i += 3
-            continue
-        if text.startswith("<<", i):
-            flush()
-            m = re.match(r"<<(-?)\s*(['\"]?)([A-Za-z_][\w]*)\2", text[i:])
-            if m:
-                pending_heredocs.append((m.group(3), m.group(1) == "-", len(words)))
-                words.append(("<<" + m.group(3), i))
-                i += m.end()
-                continue
-        for op in ("$(", "&&", "||", ";;", ";", "|", "(", ")", "`", "&", "{", "}"):
-            if text.startswith(op, i) and (op not in "{}" or start < 0 and (i + 1 >= n or text[i + 1] in " \t\n;")):
+        if c == "<":
+            if text.startswith("<<<", i):
+                # Consume the entire here-string operator so its last two characters cannot open a heredoc.
                 flush()
-                if substitution:
-                    if op == ")" and depth == 0:
-                        return words, i
-                    if op in ("$(", "("):
-                        depth += 1
-                    elif op == ")":
-                        depth -= 1
-                words.append((op, i))
-                i += len(op)
-                break
-        else:
-            if start < 0:
-                start = i
-            current += c
-            i += 1
+                words.append(("<<<", i))
+                i += 3
+                continue
+            if text.startswith("<<", i):
+                flush()
+                m = _HEREDOC_OP_RE.match(text, i)
+                if m:
+                    pending_heredocs.append((m.group(3), m.group(1) == "-", len(words)))
+                    words.append(("<<" + m.group(3), i))
+                    i = m.end()
+                    continue
+        if c in "$&|;()`{}":
+            matched_op = False
+            for op in ("$(", "&&", "||", ";;", ";", "|", "(", ")", "`", "&", "{", "}"):
+                if text.startswith(op, i) and (op not in "{}" or start < 0 and (i + 1 >= n or text[i + 1] in " \t\n;")):
+                    flush()
+                    if substitution:
+                        if op == ")" and depth == 0:
+                            return words, i
+                        if op in ("$(", "("):
+                            depth += 1
+                        elif op == ")":
+                            depth -= 1
+                    words.append((op, i))
+                    i += len(op)
+                    matched_op = True
+                    break
+            if matched_op:
+                continue
+        if start < 0:
+            start = i
+        current += c
+        i += 1
     flush()
     return words, n
 
@@ -269,7 +284,7 @@ def command_positions(words: list[tuple[str, int]]) -> list[bool]:
     out, expect = [], True
     for word, _ in words:
         out.append(expect and not word.startswith("\0"))
-        expect = word in SEPARATORS or (expect and re.fullmatch(r"[A-Za-z_]\w*=.*", word) is not None)
+        expect = word in SEPARATORS or (expect and "=" in word and _ASSIGN_WORD_RE.fullmatch(word) is not None)
     return out
 
 
@@ -307,7 +322,7 @@ def shell_blocks(words: list[tuple[str, int]], text: str = "") -> tuple[list[tup
             name = word
         elif starts[index] and word.endswith("()") and len(word) > 2:
             name = word[:-2]
-        if name and re.fullmatch(r"[A-Za-z_][\w-]*", name):
+        if name and _FUNC_NAME_RE.fullmatch(name):
             j = index + 1
             while j < len(plain) and plain[j] != "{":
                 j += 1
@@ -332,7 +347,7 @@ def _runs(text: str) -> list[list[str]]:
     return [list(words) for words in _cached_runs(text)]
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=4096)
 def _cached_runs(text: str) -> tuple[tuple[str, ...], ...]:
     # API, sleep, helper and script-path queries parse the same source. Cache
     # commands only: callers still decide with their own environment and URL names.
@@ -346,18 +361,28 @@ def _program(word: str) -> str:
 def shell_calls(text: str, names: Iterable[str]) -> set[str]:
     """The NAMES (the script's own functions) the text runs as a command."""
     wanted = set(names)
-    return {words[0] for words in _runs(text) if words and words[0] in wanted}
+    return {words[0] for words in _cached_runs(text) if words and words[0] in wanted}
 
 
 def shell_sleeps(text: str) -> bool:
     """Whether the shell TEXT may sleep: a `sleep` command, or content the reader cannot read (fail closed)."""
-    return any(not words or _program(words[0]) == "sleep" for words in _runs(text))
+    return any(not words or _program(words[0]) == "sleep" for words in _cached_runs(text))
+
+
+@lru_cache(maxsize=512)
+def _cached_api_url_pattern(alternatives: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(r"api\.github\.com|\$\{?(?:" + "|".join(map(re.escape, alternatives)) + r")\b")
+
+
+_DEFAULT_API_URL_PATTERN = _cached_api_url_pattern(("GITHUB_API_URL",))
 
 
 def api_url_pattern(names: Iterable[str]) -> re.Pattern[str]:
     """Text naming the API: api.github.com, or $NAME / ${NAME} for a variable holding its URL."""
-    alternatives = sorted({"GITHUB_API_URL", *names})
-    return re.compile(r"api\.github\.com|\$\{?(?:" + "|".join(map(re.escape, alternatives)) + r")\b")
+    if not names:
+        return _DEFAULT_API_URL_PATTERN
+    alternatives = tuple(sorted({"GITHUB_API_URL", *names}))
+    return _cached_api_url_pattern(alternatives)
 
 
 def api_url_names(script: str, scopes: Iterable[dict] = ()) -> set[str]:
@@ -367,13 +392,18 @@ def api_url_names(script: str, scopes: Iterable[dict] = ()) -> set[str]:
         for name, value in (scope or {}).items():
             if API_URL_VALUE.search(str(value or "")):
                 names.add(str(name))
+    if not script or "=" not in script:
+        return names
+    assigns = _API_URL_ASSIGN_RE.findall(script)
+    if not assigns:
+        return names
     changed = True
     while changed:
         changed = False
         url = api_url_pattern(names)
-        for match in re.finditer(r"(?m)(?:^|[\s;(])(?:local\s+|export\s+|readonly\s+)?([A-Za-z_]\w*)=(\S+)", script):
-            if match.group(1) not in names and (API_URL_VALUE.search(match.group(2)) or url.search(match.group(2))):
-                names.add(match.group(1))
+        for var_name, rhs in assigns:
+            if var_name not in names and (API_URL_VALUE.search(rhs) or url.search(rhs)):
+                names.add(var_name)
                 changed = True
     return names
 
@@ -381,7 +411,7 @@ def api_url_names(script: str, scopes: Iterable[dict] = ()) -> set[str]:
 def shell_api(text: str, api_url: re.Pattern[str] = API_TEXT) -> bool:
     """Whether the shell TEXT may call the API: `gh <verb>` (an option before the verb, or a verb only known at
     run time, counts), curl with an argument naming the API URL, or content the reader cannot read."""
-    for words in _runs(text):
+    for words in _cached_runs(text):
         if not words:
             return True
         name = _program(words[0])
@@ -394,6 +424,8 @@ def shell_api(text: str, api_url: re.Pattern[str] = API_TEXT) -> bool:
 
 def heredoc_effects(block: list[str]) -> tuple[bool, bool]:
     """Whether a Python, node or bun heredoc fed by a command in the block calls the API, and whether one sleeps."""
+    if not any(w.startswith("<<") and "\0" in w for w in block):
+        return False, False
     starts = command_positions([(w, 0) for w in block])
     calls = sleeps = False
     command = ""
@@ -418,7 +450,7 @@ def heredoc_effects(block: list[str]) -> tuple[bool, bool]:
 def script_paths(text: str) -> list[str]:
     """Repository script files the shell TEXT may run: as the program, or as an interpreter's first operand."""
     found = []
-    for words in _runs(text):
+    for words in _cached_runs(text):
         if not words:
             continue
         candidates = [words[0]]
@@ -435,19 +467,34 @@ def script_paths(text: str) -> list[str]:
     return found
 
 
+_NON_SHELL_SCRIPT_EXTS = (".py", ".js", ".mjs", ".cjs", ".ts")
+
+
 class Scripts:
     """Reads repository scripts once and says whether each (with the scripts it runs) calls the API or sleeps."""
 
     def __init__(self, root: Path | None) -> None:
         self.root = root
         self.cache: dict[tuple[str, frozenset[str]], tuple[bool, bool, list[str], str]] = {}
+        self._shell_base: dict[str, tuple[str, set[str], bool, bool, list[str]]] = {}
+        self._closure_cache: dict[tuple[str, ...], tuple[str, ...]] = {}
 
     def read(self, path: str, names: Iterable[str] = ()) -> tuple[bool, bool, list[str], str]:
         """(calls the API, sleeps, scripts it runs, text) for one file, without following those scripts.
 
         `names` are the variables the caller's environment sets to the API URL (api_url_names)."""
-        key = (path, frozenset(names))
+        if path.endswith(_NON_SHELL_SCRIPT_EXTS):
+            names_key: frozenset[str] = frozenset()
+        else:
+            names_key = frozenset(n for n in names if n != "GITHUB_API_URL")
+        key = (path, names_key)
         if key in self.cache:
+            return self.cache[key]
+        if not path.endswith(_NON_SHELL_SCRIPT_EXTS) and path in self._shell_base:
+            text, base_names, here_calls, sleeps, runs = self._shell_base[path]
+            url = api_url_pattern(base_names | names_key if names_key else base_names)
+            calls = shell_api(text, url) or here_calls
+            self.cache[key] = (calls, sleeps, runs, text)
             return self.cache[key]
         file = self.root / path if self.root else None
         if not file or not file.is_file():
@@ -460,19 +507,26 @@ class Scripts:
             code = js_code(text)
             calls, sleeps, runs = bool(JS_API.search(code)), bool(JS_SLEEP.search(code)), []
         else:
-            words = [w.lstrip("\0") if not w.startswith("\0") else w for w, _ in shell_words(text)]
-            url = api_url_pattern(api_url_names(text) | set(names))
-            here_calls, here_sleeps = heredoc_effects(words)
+            base_names = api_url_names(text)
+            if "<<" in text:
+                words = [w.lstrip("\0") if not w.startswith("\0") else w for w, _ in shell_words(text)]
+                here_calls, here_sleeps = heredoc_effects(words)
+            else:
+                here_calls = here_sleeps = False
+            url = api_url_pattern(base_names | names_key if names_key else base_names)
             calls = shell_api(text, url) or here_calls
             sleeps, runs = shell_sleeps(text) or here_sleeps, script_paths(text)
+            self._shell_base[path] = (text, base_names, here_calls, sleeps, runs)
         self.cache[key] = (calls, sleeps, runs, text)
         return self.cache[key]
 
     def effects(self, paths: Iterable[str], names: Iterable[str] = ()) -> tuple[bool, bool]:
         """Whether running these scripts calls the API, and whether it sleeps, scripts they run included."""
+        todo = list(paths)
+        if not todo:
+            return False, False
         calls = sleeps = False
         seen: set[str] = set()
-        todo = list(paths)
         while todo:
             path = todo.pop()
             if path in seen:
@@ -485,41 +539,118 @@ class Scripts:
 
     def closure(self, paths: Iterable[str]) -> list[str]:
         """These scripts and every repository script they run, in the order first seen."""
+        key = tuple(paths)
+        if not key:
+            return []
+        cached = self._closure_cache.get(key)
+        if cached is not None:
+            return list(cached)
         seen: list[str] = []
-        todo = list(paths)
+        seen_set: set[str] = set()
+        todo = deque(key)
         while todo:
-            path = todo.pop(0)
-            if path in seen:
+            path = todo.popleft()
+            if path in seen_set:
                 continue
+            seen_set.add(path)
             seen.append(path)
             todo.extend(self.read(path)[2])
+        self._closure_cache[key] = tuple(seen)
         return seen
+
+
+_SKIP_AST_TYPES = frozenset({
+    int, str, type(None), bool, bytes, float, complex,
+    ast.Load, ast.Store, ast.Del, ast.Name, ast.Constant,
+    ast.Pass, ast.Break, ast.Continue, ast.Global, ast.Nonlocal, ast.alias,
+    ast.Import, ast.ImportFrom,
+    ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.Pow, ast.LShift, ast.RShift,
+    ast.BitOr, ast.BitXor, ast.BitAnd, ast.FloorDiv, ast.MatMult,
+    ast.And, ast.Or, ast.Invert, ast.Not, ast.UAdd, ast.USub,
+    ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Is, ast.IsNot, ast.In, ast.NotIn,
+})
+
+
+@lru_cache(maxsize=2048)
+def _python_analysis(text: str) -> tuple[bool, bool, tuple[str, ...], bool]:
+    """Single-pass AST scan: (calls_api, sleeps, scripts_run, alias_calls_api)."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return False, False, (), False
+    calls = sleeps = alias_api = False
+    runs: list[str] = []
+    skip = _SKIP_AST_TYPES
+    _Call = ast.Call
+    _List = ast.List
+    _Constant = ast.Constant
+    _FunctionDef = ast.FunctionDef
+    _AsyncFunctionDef = ast.AsyncFunctionDef
+    _Lambda = ast.Lambda
+    _Assign = ast.Assign
+    _AST = ast.AST
+    queue: list[ast.AST] = [tree]
+    idx = 0
+    while idx < len(queue):
+        node = queue[idx]
+        idx += 1
+        t = type(node)
+        if t is _Call:
+            if not calls and python_call_is_api(node):
+                calls = True
+            if not sleeps and dotted(node.func).split(".")[-1] == "sleep":
+                sleeps = True
+            for arg in node.args:
+                if type(arg) is _List:
+                    for element in arg.elts[:3]:
+                        if type(element) is _Constant and type(element.value) is str:
+                            match = SCRIPT_PATH.match(element.value)
+                            if match:
+                                runs.append(match.group(1))
+        elif not alias_api:
+            if t is _FunctionDef or t is _AsyncFunctionDef or t is _Lambda:
+                args = node.args
+                for default in args.defaults:
+                    target = dotted(default)
+                    if target and (python_http_call(target) or target.split(".")[-1] in _API_HELPERS):
+                        alias_api = True
+                        break
+                if not alias_api:
+                    for default in args.kw_defaults:
+                        if default is not None:
+                            target = dotted(default)
+                            if target and (python_http_call(target) or target.split(".")[-1] in _API_HELPERS):
+                                alias_api = True
+                                break
+            elif t is _Assign:
+                target = dotted(node.value)
+                if target and (python_http_call(target) or target.split(".")[-1] in _API_HELPERS):
+                    if any(dotted(tgt).split(".")[-1] for tgt in node.targets):
+                        alias_api = True
+        for value in node.__dict__.values():
+            vt = type(value)
+            if vt in skip:
+                continue
+            if vt is list:
+                for item in value:
+                    if type(item) not in skip and isinstance(item, _AST):
+                        queue.append(item)
+            elif isinstance(value, _AST):
+                queue.append(value)
+    return calls, sleeps, tuple(runs), alias_api
 
 
 def python_effects(text: str) -> tuple[bool, bool, list[str]]:
     """(calls the API, sleeps, scripts it runs) anywhere in a Python file."""
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return False, False, []
-    calls = sleeps = False
-    runs = []
-    for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
-        calls = calls or python_call_is_api(call)
-        sleeps = sleeps or dotted(call.func).split(".")[-1] == "sleep"
-        for arg in call.args:
-            if isinstance(arg, ast.List):
-                for element in arg.elts[:3]:
-                    if isinstance(element, ast.Constant) and isinstance(element.value, str):
-                        match = SCRIPT_PATH.match(element.value)
-                        if match:
-                            runs.append(match.group(1))
-    return calls, sleeps, runs
+    calls, sleeps, runs, _ = _python_analysis(text)
+    return calls, sleeps, list(runs)
 
 
 def heredoc_programs(text: str) -> Iterator[tuple[str, str]]:
     """(language, body) of each heredoc fed to python, node or bun."""
-    for match in re.finditer(r"(?m)^[^\n#]*\b(python3?|node|bun)\b[^\n]*<<(-?)\s*(['\"]?)([A-Za-z_]\w*)\3[^\n]*\n", text):
+    if "<<" not in text:
+        return
+    for match in _HEREDOC_PROG_RE.finditer(text):
         language = "python" if match.group(1).startswith("python") else "js"
         delimiter, strip = match.group(4), match.group(2) == "-"
         body = []
@@ -533,26 +664,27 @@ def heredoc_programs(text: str) -> Iterator[tuple[str, str]]:
 def shell_polls(text: str, env_scopes: Iterable[dict] = (), scripts: Scripts | None = None) -> str | None:
     words = shell_words(text)
     loops, functions = shell_blocks(words, text)
-    env_scopes = list(env_scopes)
-    names = api_url_names(text, env_scopes)
-    url = api_url_pattern(names)
-    scripts = scripts or Scripts(None)
-    env_names = api_url_names("", env_scopes)
-    for loop in loops:
-        seen, todo, calls_api, sleeps = set(), [loop], False, False
-        while todo:
-            block, body = todo.pop()
-            calls_api = calls_api or shell_api(body, url)
-            sleeps = sleeps or shell_sleeps(body)
-            script_calls, script_sleeps = scripts.effects(script_paths(body), env_names)
-            here_calls, here_sleeps = heredoc_effects(block)
-            calls_api = calls_api or script_calls or here_calls
-            sleeps = sleeps or script_sleeps or here_sleeps
-            for name in shell_calls(body, functions) - seen:
-                seen.add(name)
-                todo.append(functions[name])
-        if calls_api and sleeps:
-            return " ".join(loop[0][:6])
+    if loops:
+        env_scopes = list(env_scopes)
+        names = api_url_names(text, env_scopes)
+        url = api_url_pattern(names)
+        scripts = scripts or Scripts(None)
+        env_names = api_url_names("", env_scopes)
+        for loop in loops:
+            seen, todo, calls_api, sleeps = set(), [loop], False, False
+            while todo:
+                block, body = todo.pop()
+                calls_api = calls_api or shell_api(body, url)
+                sleeps = sleeps or shell_sleeps(body)
+                script_calls, script_sleeps = scripts.effects(script_paths(body), env_names)
+                here_calls, here_sleeps = heredoc_effects(block)
+                calls_api = calls_api or script_calls or here_calls
+                sleeps = sleeps or script_sleeps or here_sleeps
+                for name in shell_calls(body, functions) - seen:
+                    seen.add(name)
+                    todo.append(functions[name])
+            if calls_api and sleeps:
+                return " ".join(loop[0][:6])
     for language, body in heredoc_programs(text):
         found = python_polls(body) if language == "python" else js_polls(body)
         if found:
@@ -623,6 +755,11 @@ def python_polls(text: str) -> str | None:
     """The first line of a loop that sleeps and calls the API, following the file's own functions:
     module functions called by name, methods called as an attribute (`self.jobs()`, `api.jobs()`),
     and callables bound to a name by a parameter default or an assignment."""
+    if "sleep" not in text or ("for" not in text and "while" not in text):
+        return None
+    calls, has_sleep, _, alias_api = _python_analysis(text)
+    if not has_sleep or not (calls or alias_api):
+        return None
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -630,11 +767,54 @@ def python_polls(text: str) -> str | None:
     defs = (ast.FunctionDef, ast.AsyncFunctionDef)
     functions = {node.name: node for node in tree.body if isinstance(node, defs)}
     methods: dict[str, list[ast.AST]] = {}
-    for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
-        for node in cls.body:
-            if isinstance(node, defs):
-                methods.setdefault(node.name, []).append(node)
-    aliases = python_aliases(tree)
+    aliases: dict[str, set[str]] = {}
+    loops: list[ast.AST] = []
+    skip = _SKIP_AST_TYPES
+    _AST = ast.AST
+    queue: list[ast.AST] = [tree]
+    idx = 0
+    while idx < len(queue):
+        node = queue[idx]
+        idx += 1
+        t = type(node)
+        if t is ast.ClassDef:
+            for child in node.body:
+                if isinstance(child, defs):
+                    methods.setdefault(child.name, []).append(child)
+        if t is ast.FunctionDef or t is ast.AsyncFunctionDef or t is ast.Lambda:
+            args = node.args
+            positional = args.posonlyargs + args.args
+            for arg, default in zip(positional[len(positional) - len(args.defaults):], args.defaults):
+                target = dotted(default)
+                if target:
+                    aliases.setdefault(arg.arg, set()).add(target)
+            for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+                if default is not None:
+                    target = dotted(default)
+                    if target:
+                        aliases.setdefault(arg.arg, set()).add(target)
+        elif t is ast.Assign:
+            target = dotted(node.value)
+            if target:
+                for tgt in node.targets:
+                    name = dotted(tgt).split(".")[-1]
+                    if name:
+                        aliases.setdefault(name, set()).add(target)
+        if t is ast.For or t is ast.While or t is ast.AsyncFor:
+            loops.append(node)
+        for value in node.__dict__.values():
+            vt = type(value)
+            if vt in skip:
+                continue
+            if vt is list:
+                for item in value:
+                    if type(item) not in skip and isinstance(item, _AST):
+                        queue.append(item)
+            elif isinstance(value, _AST):
+                queue.append(value)
+
+    if not loops:
+        return None
 
     def resolve(call: ast.Call) -> tuple[bool, list[ast.AST]]:
         """Whether the call reaches the API through an alias, and the file's functions it may run."""
@@ -647,19 +827,46 @@ def python_polls(text: str) -> str | None:
             bodies += methods.get(last, [])
         for target in aliases.get(last, ()):
             short = target.split(".")[-1]
-            api = api or python_http_call(target) or short in ("gh_json", "gh_api", "gh_run", "gh_items")
+            api = api or python_http_call(target) or short in _API_HELPERS
             if short in functions:
                 bodies.append(functions[short])
             bodies += methods.get(short, [])
         return api, bodies
 
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.For, ast.While, ast.AsyncFor)):
-            continue
+    body_calls_cache: dict[int, list[ast.Call]] = {}
+
+    def body_calls(root: ast.AST) -> list[ast.Call]:
+        key = id(root)
+        cached = body_calls_cache.get(key)
+        if cached is not None:
+            return cached
+        found: list[ast.Call] = []
+        q: list[ast.AST] = [root]
+        pos = 0
+        _Call = ast.Call
+        while pos < len(q):
+            cur = q[pos]
+            pos += 1
+            if type(cur) is _Call:
+                found.append(cur)
+            for value in cur.__dict__.values():
+                vt = type(value)
+                if vt in skip:
+                    continue
+                if vt is list:
+                    for item in value:
+                        if type(item) not in skip and isinstance(item, _AST):
+                            q.append(item)
+                elif isinstance(value, _AST):
+                    q.append(value)
+        body_calls_cache[key] = found
+        return found
+
+    for node in loops:
         seen: set[int] = set()
         todo, calls_api, sleeps = [node], False, False
         while todo:
-            for call in (n for n in ast.walk(todo.pop()) if isinstance(n, ast.Call)):
+            for call in body_calls(todo.pop()):
                 name = dotted(call.func)
                 sleeps = sleeps or name.split(".")[-1] == "sleep"
                 via_alias, bodies = resolve(call)
@@ -675,6 +882,7 @@ def python_polls(text: str) -> str | None:
 
 # ------------------------------------------------------------------ JavaScript
 
+@lru_cache(maxsize=1024)
 def js_code(text: str) -> str:
     """The text with strings, template text and comments blanked (offsets kept); `${...}` stays code."""
     out, i, n = list(text), 0, len(text)
@@ -771,8 +979,15 @@ def js_functions(code: str) -> dict[str, str]:
 
 @lru_cache(maxsize=2048)
 def js_polls(text: str) -> str | None:
+    if "github." not in text or ("setTimeout" not in text and "sleep" not in text):
+        return None
+    if "for" not in text and "while" not in text:
+        return None
     code = js_code(text)
+    if not (JS_LOOP.search(code) and JS_API.search(code) and JS_SLEEP.search(code)):
+        return None
     functions = js_functions(code)
+    fn_pats = {name: re.compile(rf"(?<![\w$.]){re.escape(name)}\s*\(") for name in functions}
     for match in JS_LOOP.finditer(code):
         loop = js_block(code, code.index("(", match.start()))
         seen, todo, calls_api, sleeps = set(), [loop], False, False
@@ -780,8 +995,8 @@ def js_polls(text: str) -> str | None:
             block = todo.pop()
             calls_api = calls_api or bool(JS_API.search(block))
             sleeps = sleeps or bool(JS_SLEEP.search(block))
-            for name in functions:
-                if name not in seen and re.search(rf"(?<![\w$.]){re.escape(name)}\s*\(", block):
+            for name, pat in fn_pats.items():
+                if name not in seen and name in block and pat.search(block):
                     seen.add(name)
                     todo.append(functions[name])
         if calls_api and sleeps:

@@ -31,18 +31,15 @@ manifest reads, and everything github_token_polling's docstring lists. A reviewe
 from __future__ import annotations
 
 import argparse
-import ast
 from functools import lru_cache
 import json
 import sys
 from pathlib import Path
 
-import yaml
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from github_token_polling import (  # noqa: E402
-    JS_API, OWN_TOKEN, Scripts, api_url_names, api_url_pattern, calls_with_own_token, env_can_use_own_token, heredoc_effects, js_code, load_yaml,
-    python_aliases, python_effects, python_http_call, script_paths, shell_api, shell_words,
+    JS_API, OWN_TOKEN, Scripts, _python_analysis, api_url_names, api_url_pattern, calls_with_own_token,
+    env_can_use_own_token, heredoc_effects, js_code, load_yaml, script_paths, shell_api, shell_words,
 )
 
 API_HELPERS = ("gh_json", "gh_api", "gh_run", "gh_items")
@@ -108,13 +105,8 @@ def hands_own_token(step: dict, job: dict, workflow: dict, text: str) -> bool:
 def python_calls(text: str) -> bool:
     """Whether Python code calls the API, directly or through a callable bound to urlopen or a gh helper
     (`opener=urllib.request.urlopen`): python_effects plus the aliases python_polls follows."""
-    if python_effects(text)[0]:
-        return True
-    try:
-        aliases = python_aliases(ast.parse(text))
-    except SyntaxError:
-        return False
-    return any(python_http_call(t) or t.split(".")[-1] in API_HELPERS for ts in aliases.values() for t in ts)
+    calls, _, _, alias_api = _python_analysis(text)
+    return calls or alias_api
 
 
 def action_spends(step: dict, job: dict, workflow: dict) -> bool:
@@ -148,14 +140,20 @@ def run_spends(step: dict, job: dict, workflow: dict, scripts: Scripts) -> bool:
     shell = str(step.get("shell") or ((job.get("defaults") or {}).get("run") or {}).get("shell")
                 or ((workflow.get("defaults") or {}).get("run") or {}).get("shell") or "")
     if shell.startswith("python"):
-        calls, runs = python_calls(script), []
-    else:
+        if not python_calls(script):
+            return False
+        return hands_own_token(step, job, workflow, script)
+    scopes = env_scopes(step, job, workflow)
+    names = api_url_names(script, scopes)
+    calls = shell_api(script, api_url_pattern(names))
+    if not calls and "<<" in script:
         words = [w.lstrip("\0") if not w.startswith("\0") else w for w, _ in shell_words(script)]
-        scopes = env_scopes(step, job, workflow)
-        names = api_url_names(script, scopes)
-        runs = scripts.closure(script_paths(script))
-        calls = (shell_api(script, api_url_pattern(names)) or heredoc_effects(words)[0]
-                 or scripts.effects(runs, api_url_names("", scopes))[0]
+        calls = heredoc_effects(words)[0]
+    if calls and hands_own_token(step, job, workflow, script):
+        return True
+    runs = scripts.closure(script_paths(script))
+    if not calls:
+        calls = (scripts.effects(runs, api_url_names("", scopes))[0]
                  or any(path.endswith(".py") and python_calls(scripts.read(path)[3]) for path in runs))
     if not calls:
         return False
