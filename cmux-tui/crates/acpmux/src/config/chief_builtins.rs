@@ -36,7 +36,7 @@ pub const CHIEF_MUX_HOME_ENV: &str = "ACPMUX_CHIEF_MUX_HOME";
 
 /// The cmux keys a built-in subagent preset copies from this daemon's own
 /// environment when present (optchat-chief `cmux_env::pinned_subset`).
-pub const SUBAGENT_PINNED_KEYS: [&str; 6] = [
+pub const SUBAGENT_PINNED_KEYS: [&str; 7] = [
     "CMUX_TUI_SOCKET",
     "CMUX_MUX_SOCKET",
     // The socket path of the Chief's owner daemon: a route, not a
@@ -46,6 +46,7 @@ pub const SUBAGENT_PINNED_KEYS: [&str; 6] = [
     "CMUX_BUNDLED_CLI_PATH",
     "CMUX_SOCKET_PATH",
     "CMUX_APP_DAEMON_SOCKET",
+    "CMUX_CHIEF_APP_SOCKET",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +271,7 @@ pub(crate) const COMPACTOR: &str = "ACPMUX_INTERNAL_CHIEF_COMPACTOR";
 /// Only the built-in cmux server gets the complete app route. Its stdio
 /// launcher may discard everything outside the server's own env.
 pub(crate) const ROUTE_KEYS: &[&str] = &[
+    "CMUX_CHIEF_APP_SOCKET",
     "CMUX_SOCKET_PATH",
     "CMUX_APP_DAEMON_SOCKET",
     "CMUX_TUI_SOCKET",
@@ -378,6 +380,9 @@ fn restore_owner_link(
         return Ok(());
     }
     env.insert(APP_ROUTE.into(), "1".into());
+    // Only a host which actually chose the diagnostics relay can
+    // supply this pin. A saved turn or a client cannot select it.
+    env.remove("CMUX_CHIEF_APP_SOCKET");
     if let Some(pins) = handoff::standalone().or(direct.then_some(&ctx.pinned)) {
         restore_standalone(pins, &home, env)?;
     } else {
@@ -445,6 +450,9 @@ fn restore_standalone(
         .cloned()
         .unwrap_or_else(|| home.join("optchat/no-app.sock").display().to_string());
     let mux = pins.get("CMUX_MUX_SOCKET").unwrap_or(tui);
+    if pins.get("CMUX_CHIEF_APP_SOCKET") == Some(&control) {
+        env.insert("CMUX_CHIEF_APP_SOCKET".into(), control.clone());
+    }
     for (key, path) in [
         ("CMUX_TUI_SOCKET", tui),
         ("CMUX_MUX_SOCKET", mux),

@@ -364,3 +364,94 @@ fn missing_target(tail: &[&str]) {
     assert!(calls.is_empty(), "owner contacted for missing selector: {calls:?}, {result:?}");
     assert!(!result.status.success(), "{result:?}");
 }
+
+#[test]
+fn a_pinned_machine_reads_only_the_app_selected_for_cleanup() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    fs::set_permissions(home, fs::Permissions::from_mode(0o700)).unwrap();
+    let a = home.join("da.sock");
+    let b = home.join("db.sock");
+    let app = home.join("b.sock");
+    let peers = [(&a, "owner"), (&b, "selected"), (&app, "app")];
+    let (seen, calls) = std::sync::mpsc::channel();
+    let mut done = Vec::new();
+    for (path, label) in peers {
+        let listener = UnixListener::bind(path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (stop, exit) = std::sync::mpsc::channel();
+        let daemon = b.clone();
+        let count = seen.clone();
+        let serve = std::thread::spawn(move || {
+            loop {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                        let q: Value = serde_json::from_str(&line).unwrap();
+                        line.clear();
+                        let response = if label == "app" {
+                            let result = match q["method"].as_str() {
+                                Some("agent.acpmux") => {
+                                    assert_eq!(q["params"]["include_daemon"], true);
+                                    json!({"socket_path":"/not-used", "daemon_socket_path":daemon})
+                                }
+                                _ => json!({"pong":true}),
+                            };
+                            json!({"id":q["id"],"ok":true,"result":result})
+                        } else {
+                            count.send((label, q["op"].clone())).unwrap();
+                            let result = json!({"machines":[{"id":label, "name":"dev"}],
+                            "snapshots":[{"id":label,"machine":label}]});
+                            json!({"id":q["id"],"ok":true,"data":result})
+                        };
+                        if writeln!(stream, "{response}").is_err() {
+                            break;
+                        }
+                    }
+                }
+                if exit.recv_timeout(std::time::Duration::from_millis(5)).is_ok() {
+                    break;
+                }
+            }
+        });
+        done.push((stop, serve));
+    }
+    let run = |args: &[&str]| {
+        Command::new(bin())
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("CMUX_CHIEF_OWNER_SOCKET", &a)
+            .env("CMUX_CHIEF_HOME", home)
+            .env("CMUX_TUI_SOCKET", &a)
+            .env("CMUX_APP_DAEMON_SOCKET", &a)
+            .env("CMUX_SOCKET_PATH", home.join("a.sock"))
+            .args(args)
+            .args(["--json", "vm", "snapshots"])
+            .output()
+            .unwrap()
+    };
+    let control = app.to_str().unwrap();
+    let missing = home.join("missing.sock");
+    let absent = run(&["--app-socket", missing.to_str().unwrap()]);
+    let conflict = run(&["--app-socket", control, "--socket", a.to_str().unwrap()]);
+    let direct = run(&["--app-socket", control]);
+    let selected = run(&["--socket", control]);
+    for (stop, serve) in done {
+        stop.send(()).unwrap();
+        serve.join().unwrap();
+    }
+    let rows: Vec<_> = calls.try_iter().collect();
+    assert!(!absent.status.success(), "{absent:?}");
+    assert!(!conflict.status.success(), "{conflict:?}");
+    for answer in [direct, selected] {
+        assert!(answer.status.success(), "{answer:?}");
+        let response: Value = serde_json::from_slice(&answer.stdout).unwrap();
+        let result = response.get("result").unwrap_or(&response);
+        assert_eq!(result["snapshots"][0]["id"], "selected", "{response}");
+    }
+    assert!(rows.iter().all(|(label, _)| *label == "selected"), "{rows:?}");
+    assert_eq!(rows.iter().filter(|(_, op)| !op.is_null()).count(), 4, "{rows:?}");
+}

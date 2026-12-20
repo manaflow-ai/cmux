@@ -60,13 +60,15 @@ impl App {
         let Some(owner) = get("CMUX_CHIEF_OWNER_SOCKET") else {
             return false;
         };
-        let Some(home) = self.control.parent().and_then(Path::parent) else {
-            return false;
-        };
-        let in_home = home == self.home
-            || (home.file_name().is_some() && home.parent() == Some(&self.home.join("c")));
-        in_home
-            && self.control == home.join("optchat/no-app.sock")
+        let absent = self.control.parent().and_then(Path::parent).is_some_and(|home| {
+            let in_home = home == self.home
+                || (home.file_name().is_some() && home.parent() == Some(&self.home.join("c")));
+            in_home && self.control == home.join("optchat/no-app.sock")
+        });
+        // The VM's diagnostics relay can answer system.identify but
+        // cannot mint app tokens. It is explicitly bound by the host.
+        let relay = get("CMUX_CHIEF_APP_SOCKET").is_some_and(|p| Path::new(&p) == self.control);
+        (absent || relay)
             && Path::new(&owner).is_absolute()
             && ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET", "CMUX_APP_DAEMON_SOCKET"]
                 .iter()

@@ -528,6 +528,50 @@ fn disk_cell(disk: Option<&Value>) -> String {
     std::iter::once(label.to_owned()).chain(split).collect::<Vec<_>>().join(" ")
 }
 
+/// Cleanup reads the selected app's machine list through its daemon
+/// and submits actions through its control socket. Bind both before
+/// the first read. A missing selection must never mean "already gone".
+pub(super) fn pin_cleanup(global: &mut GlobalArgs) -> Result<bool, i32> {
+    let source = global.clone();
+    if !pin_owner(global)? {
+        return Ok(false);
+    }
+    let response = super::mcp::agent_app(
+        global,
+        "agent.acpmux",
+        serde_json::json!({"include_daemon": true}),
+        super::app::READ_TIMEOUT,
+        None,
+    )
+    .map_err(|error| super::wire::print_local_error(&error, global.output, 1))?;
+    let daemon = response
+        .get("daemon_socket_path")
+        .and_then(serde_json::Value::as_str)
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| usage(global, "the selected cmux app has no connected local daemon"))?;
+    if source.socket.is_some() || source.session.is_some() || source.paired_daemon_socket.is_some()
+    {
+        let (named, _) = super::wire::resolve_socket_or_report(&source)?;
+        let same = super::agents::chat::same_socket;
+        // A single --socket may itself name the control socket.
+        let control = source.app_socket.is_none()
+            && source.session.is_none()
+            && source.paired_daemon_socket.is_none()
+            && global.app_socket.as_deref().is_some_and(|app| same(&named, app));
+        if !control && !same(&named, &daemon) {
+            return Err(usage(global, "the selected app and daemon belong to different sessions"));
+        }
+    }
+    cmux_tui_core::server::verify_session_socket_directory(&daemon)
+        .map_err(|error| usage(global, &error.to_string()))?;
+    // The runner's children receive socket flags, not the session
+    // selector or the parent's internal paired_daemon_socket.
+    global.socket = Some(daemon);
+    global.session = None;
+    Ok(true)
+}
+
 /// All steps of a Chief VM action belong to one app. A child process
 /// only receives socket flags, so resolve a named daemon here, before
 /// looking at the owner default. A signed-out or missing app cannot

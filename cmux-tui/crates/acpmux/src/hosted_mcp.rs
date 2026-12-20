@@ -500,7 +500,11 @@ impl Bridge {
         let app = crate::config::chief_builtins::cloud::App::from_env(crate::tool_env::var);
         let bridge = if app.as_ref().is_some_and(|a| a.machine_only(crate::tool_env::var)) {
             let socket = socket().ok_or("no Cloud machine agent for this headless Chief")?;
-            Self::cloud(socket)?
+            // This process intentionally has no app build space or
+            // credential. Only the machine agent can authorize a call.
+            let mut bridge = Self::for_space(std::ffi::OsString::new(), None, None);
+            bridge.cloud = Some(socket);
+            bridge
         } else if let Some(app) = app {
             // Neither a launcher's Cloud relay nor its loopback
             // override may receive this app's minted credential.

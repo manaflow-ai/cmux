@@ -161,7 +161,7 @@ pub fn path_with_first(path: &str, first: Option<&Path>) -> String {
 pub fn pinned_subset(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     PINNED_KEYS
         .iter()
-        .chain(["CMUX_SOCKET_PATH", APP_DAEMON_KEY].iter())
+        .chain(["CMUX_SOCKET_PATH", APP_DAEMON_KEY, REMOTE_APP_KEY].iter())
         .filter_map(|key| env.get(*key).map(|v| ((*key).to_owned(), v.clone())))
         .collect()
 }

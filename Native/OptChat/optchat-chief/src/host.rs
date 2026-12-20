@@ -521,6 +521,7 @@ pub fn session_env(
         && let Some(relay) =
             inherited(crate::cmux_env::REMOTE_APP_KEY).filter(|value| !value.is_empty())
     {
+        session_env.insert(crate::cmux_env::REMOTE_APP_KEY.to_owned(), relay.clone());
         session_env.insert("CMUX_SOCKET_PATH".to_owned(), relay);
     }
     // Its tabs open beside the Chief's chat (the app does not know a turn's

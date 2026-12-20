@@ -518,3 +518,67 @@ async fn a_standalone_chief_box_keeps_machine_mcp_without_minting_an_app_token()
     }
     let _ = std::fs::remove_file(socket);
 }
+
+#[tokio::test]
+async fn a_standalone_chief_box_uses_the_machine_from_a_real_stdio_process() {
+    const CHILD: &str = "ACPMUX_TEST_HEADLESS_STDIO";
+    if std::env::var_os(CHILD).is_some() {
+        assert!(cmux_build_space::process().is_err());
+        let mut bridge = Bridge::from_env().unwrap();
+        let list = json!({"jsonrpc":"2.0","id":7,"method":"tools/list"});
+        let reply = bridge.handle(&list).await.unwrap();
+        assert_eq!(reply["result"]["tools"][0]["name"], "linear_search");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let owner = root.join("daemon.sock");
+    let (socket, seen) = cloud_agent(json!({"ok": true, "status": 200, "body":
+        {"jsonrpc":"2.0","id":7,"result":{"tools":[{"name":"linear_search"}]}}}))
+    .await;
+    let result = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args(["a_standalone_chief_box_uses_the_machine_from_a_real_stdio_process", "--nocapture"])
+        .env_clear()
+        .env(CHILD, "1")
+        .env("HOME", root)
+        .env("CMUX_CHIEF_HOME", root)
+        .env("CMUX_CHIEF_OWNER_SOCKET", &owner)
+        .env("CMUX_SOCKET_PATH", root.join("optchat/no-app.sock"))
+        .env("CMUX_TUI_SOCKET", &owner)
+        .env("CMUX_MUX_SOCKET", &owner)
+        .env("CMUX_APP_DAEMON_SOCKET", &owner)
+        .env("CMUX_BUILD_SPACE", "unavailable")
+        .env(CLOUD_SOCKET_ENV, &socket)
+        .output()
+        .await
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    let _ = std::fs::remove_file(socket);
+}
+
+#[test]
+fn a_standalone_chief_box_diagnostic_relay_is_not_a_token_issuer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let owner = root.join("daemon.sock").display().to_string();
+    let relay = root.join("relay.sock").display().to_string();
+    let run = |marker: &str| {
+        let env = std::collections::HashMap::from([
+            ("CMUX_CHIEF_HOME".into(), root.display().to_string()),
+            ("CMUX_CHIEF_OWNER_SOCKET".into(), owner.clone()),
+            ("CMUX_SOCKET_PATH".into(), relay.clone()),
+            ("CMUX_CHIEF_APP_SOCKET".into(), marker.to_owned()),
+            ("CMUX_APP_DAEMON_SOCKET".into(), owner.clone()),
+            ("CMUX_TUI_SOCKET".into(), owner.clone()),
+            ("CMUX_MUX_SOCKET".into(), owner.clone()),
+        ]);
+        crate::tool_env::sync_scope(env, || {
+            Bridge::from_env_with_cloud(|| Some(root.join("agent.sock")))
+        })
+    };
+    assert!(run("/other.sock").is_err());
+    let bridge = run(&relay).unwrap();
+    assert_eq!(bridge.cloud, Some(root.join("agent.sock")));
+    assert!(bridge.owner.is_none() && bridge.space.is_none());
+}

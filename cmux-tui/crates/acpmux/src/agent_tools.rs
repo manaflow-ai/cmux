@@ -212,6 +212,7 @@ pub const OFF_ENV: &str = "ACPMUX_AGENT_TOOLS_OFF";
 /// App and daemon connections needed by a built-in CLI client. Tool
 /// permissions, commands and executable selection stay separate.
 const APP_CONTROL_KEYS: &[&str] = &[
+    "CMUX_CHIEF_APP_SOCKET",
     "CMUX_SOCKET_PATH",
     "CMUX_APP_DAEMON_SOCKET",
     "CMUX_TUI_SOCKET",

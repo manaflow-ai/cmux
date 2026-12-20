@@ -1236,7 +1236,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         print!("{usage}");
         return Some(0);
     }
-    let pinned = match super::vm_short::pin_owner(&mut global) {
+    let pinned = match super::vm_short::pin_cleanup(&mut global) {
         Ok(pinned) => pinned,
         Err(code) => return Some(code),
     };
