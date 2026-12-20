@@ -439,9 +439,8 @@ fn materialize_leaves_out_a_filtered_skill() {
     assert!(off.join("skills/cmux-browser/SKILL.md").is_file(), "other skills stay");
 }
 
-/// A chat without computer use or the secrets server is not told about their skills: the
-/// fitted plugin leaves out `cmux-computer-use` and `cmux-sudo`, keeps the rest (the chat skill
-/// as the full plugin had it), and the tool rows and context sources say the same.
+/// A chat without computer use or the secrets server omits `cmux-computer-use` and `cmux-sudo`
+/// from the fitted plugin, tool rows, and context sources while keeping the remaining skills.
 #[cfg(acpmux_tests_rest)]
 #[test]
 fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
