@@ -52,6 +52,7 @@ export function RailShowControl({
         className="acpmux-quick-menu"
       >
         <MenuRadioGroup value={show} onValueChange={(next) => isRailShow(next) && setRailShow(next)}>
+          {/* visible-only-ok: at most 9 fixed RailShow filter items */}
           {items.map((each) => (
             <React.Fragment key={each.show}>
               {each.separatorBefore && <MenuSeparator />}
