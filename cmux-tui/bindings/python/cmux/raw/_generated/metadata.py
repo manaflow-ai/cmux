@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77'
+IR_SHA256 = '075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8'
 
 
 @dataclass(frozen=True)
@@ -73,6 +73,37 @@ COMMANDS = {
             'group': CommandFieldMetadata(None, None),
             'surfaces': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(None, None),
+        },
+    ),
+    'api-describe': CommandMetadata(
+        'api-describe',
+        'control',
+        12,
+        'api-describe-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'method': CommandFieldMetadata(None, None),
+        },
+    ),
+    'api-list': CommandMetadata(
+        'api-list',
+        'control',
+        12,
+        'api-list-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+        },
+    ),
+    'api-llms': CommandMetadata(
+        'api-llms',
+        'control',
+        12,
+        'api-list-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
         },
     ),
     'apply-layout': CommandMetadata(
@@ -1554,6 +1585,16 @@ COMMANDS = {
         None,
         {
             'group': CommandFieldMetadata(None, None),
+        },
+    ),
+    'describe-api': CommandMetadata(
+        'describe-api',
+        'control',
+        12,
+        'api-describe-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
         },
     ),
     'detach-attached-view': CommandMetadata(
@@ -3288,7 +3329,7 @@ COMMANDS = {
             'expect_agent': CommandFieldMetadata(None, 'send-expect-agent-v1'),
             'expect_foreground': CommandFieldMetadata(None, 'send-expect-foreground-v1'),
             'flow': CommandFieldMetadata(None, None),
-            'key': CommandFieldMetadata(None, 'send-key-v1'),
+            'input_id': CommandFieldMetadata(None, 'send-input-id-v1'),
             'paste': CommandFieldMetadata(7, None),
             'submit': CommandFieldMetadata(None, 'send-expect-agent-v1'),
             'surface': CommandFieldMetadata(None, None),
@@ -3703,6 +3744,19 @@ COMMANDS = {
         None,
         {
             'title': CommandFieldMetadata(None, None),
+        },
+    ),
+    'set-workspace-label': CommandMetadata(
+        'set-workspace-label',
+        'control',
+        12,
+        'workspace-label-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'key': CommandFieldMetadata(None, None),
+            'label': CommandFieldMetadata(None, None),
+            'workspace': CommandFieldMetadata(None, None),
         },
     ),
     'set-workspace-metadata': CommandMetadata(

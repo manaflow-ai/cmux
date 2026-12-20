@@ -58,6 +58,22 @@ def now():
     return time.time()
 
 
+def reload_env():
+    """Pass the CI account contract to reload.sh without writing or printing secrets.
+
+    cmux-ci exposes the approved development account as CMUX_DOGFOOD_STACK_*;
+    signed-in simulator jobs use the same values under CMUX_UITEST_STACK_*.
+    Preserve an already complete UI-test pair, and only alias a complete dogfood
+    pair so a partial source can never be assembled with a value from another source.
+    """
+    env = dict(os.environ, CMUX_DEV_BACKEND_MODE="local", CMUX_DEV_BUILD_SWEEP="0")
+    uitest = (env.get("CMUX_UITEST_STACK_EMAIL"), env.get("CMUX_UITEST_STACK_PASSWORD"))
+    dogfood = (env.get("CMUX_DOGFOOD_STACK_EMAIL"), env.get("CMUX_DOGFOOD_STACK_PASSWORD"))
+    if not all(uitest) and all(dogfood):
+        env["CMUX_UITEST_STACK_EMAIL"], env["CMUX_UITEST_STACK_PASSWORD"] = dogfood
+    return env
+
+
 def write(view, color, require_change=False):
     """Replace whichever of the view's colors the file has with `color`; returns the save's time."""
     with open(view["file"]) as f:
@@ -130,8 +146,7 @@ def reload(tag, live, log):
         + ([] if live else ["--no-live-code"])
     began = now()
     with open(log, "a") as f:
-        done = subprocess.run(args, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,
-                              env=dict(os.environ, CMUX_DEV_BACKEND_MODE="local", CMUX_DEV_BUILD_SWEEP="0"))
+        done = subprocess.run(args, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, env=reload_env())
     return done.returncode, round(now() - began, 1)
 
 

@@ -6,6 +6,7 @@ import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import SwiftUI
 import UIKit
@@ -584,56 +585,117 @@ public struct AgentChatScreen: View {
             // tab's chat shows them in the workspace's toast, `WorkspaceScreen`).
             .overlay(alignment: .top) { AgentChatPageNotice(store: store) }
             .navigationBarTitleDisplayMode(.inline)
+            // The bar's title menu and More, from a snapshot of what they show (`MenuSnapshot`):
+            // read here, the turns (every streamed token), the title and the status re-ran this
+            // view, and SwiftUI re-hosts a bar's items on each run of the view that declares them,
+            // so both menus were rebuilt, and re-laid out under the finger while open (Aziz,
+            // 2026-12-18: menus make him "chase" their options).
+            .background {
+                let store = store
+                let surface = surface
+                MenuSnapshotHost(read: { AgentChatBarModel(store) }) { model, _ in
+                    AgentChatBar(store: store, surface: surface, model: model)
+                }
+            }
+    }
+}
+
+/// What the chat's bar shows (`AgentChatBar`): plain values the store keeps without a change per
+/// streamed token.
+struct AgentChatBarModel: Equatable {
+    /// The status dot's color: running and waiting share one.
+    enum Tone: Equatable { case busy, gone, idle }
+
+    var title: String
+    var agentName: String
+    var workspaceTitle: String
+    var tone: Tone
+    var hasTurns: Bool
+    var hasAgentEdits: Bool
+    /// Stop Agent's: ``AgentChatStore/isRunningSteady``, so turns run back to back do not flip it.
+    var isRunning: Bool
+    var modes: [ACPMode]
+    var currentModeID: String?
+
+    @MainActor init(_ store: AgentChatStore) {
+        title = store.displayTitle
+        agentName = store.summary.agentName
+        workspaceTitle = store.summary.workspaceTitle
+        tone = switch store.summary.status {
+        case .running, .waiting: .busy
+        case .disconnected, .closed: .gone
+        default: .idle
+        }
+        hasTurns = store.hasTurns
+        hasAgentEdits = AgentChatSurface.hasAgentEdits(store)
+        isRunning = store.isRunningSteady
+        modes = store.modes
+        currentModeID = store.currentModeID
+    }
+}
+
+/// The pushed chat's bar: the title menu and More, drawn from `model` (`AgentChatScreen`).
+struct AgentChatBar: View {
+    let store: AgentChatStore
+    let surface: AgentChatSurface
+    let model: AgentChatBarModel
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
             .toolbar { toolbar }
     }
-
-    // MARK: Toolbar
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             Menu {
-
+                #if DEBUG
+                let _ = MenuBuildProbe.built("chat.title")
+                #endif
                 Button("Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true }
                 Button("Agent Edits", systemImage: "plus.forwardslash.minus") { surface.openAllChanges(of: store) }
-                    .disabled(!AgentChatSurface.hasAgentEdits(store))
+                    .disabled(!model.hasAgentEdits)
                 AgentParityMenuItems(store: store, surface: surface)
                 Button("Session Info", systemImage: "info.circle") { surface.parityRoute = .sessionInfo }
                 Button("Copy…", systemImage: "doc.on.doc") { surface.showCopyChoices = true }
                 Button("Find in Chat…", systemImage: "magnifyingglass") { surface.openFind() }
-                    .disabled(store.turns.isEmpty)
+                    .disabled(!model.hasTurns)
                 Button("Jump to Turn…", systemImage: "arrow.up.arrow.down") { surface.openTurnNavigator() }
-                    .disabled(store.turns.isEmpty)
+                    .disabled(!model.hasTurns)
                 Button("Text and Width…", systemImage: "textformat.size") { surface.showDisplaySettings = true }
-                if !store.modes.isEmpty {
+                if !model.modes.isEmpty {
                     Section("Mode") {
-                        Picker("Mode", selection: Binding(get: { store.currentModeID ?? "" }, set: { store.setMode($0) })) {
-                            ForEach(store.modes) { Text($0.name).tag($0.id) }
+                        Picker("Mode", selection: Binding(get: { model.currentModeID ?? "" }, set: { store.setMode($0) })) {
+                            ForEach(model.modes) { Text($0.name).tag($0.id) }
                         }
                     }
                 }
             } label: {
                 VStack(spacing: 1) {
-                    Text(store.displayTitle).font(.headline).lineLimit(1).truncationMode(.tail)
+                    Text(model.title).font(.headline).lineLimit(1).truncationMode(.tail)
                         .contentTransition(.opacity)
                     HStack(spacing: 5) {
                         Circle().fill(statusColor).frame(width: 6, height: 6)
-                        Text("\(store.summary.agentName) · \(store.summary.workspaceTitle)").font(.footnote).foregroundStyle(.secondary)
+                        Text("\(model.agentName) · \(model.workspaceTitle)").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 .foregroundStyle(.primary)
                 .frame(maxWidth: 240)
             }
             .menuOrder(.fixed)
-            .accessibilityLabel(Text("\(store.displayTitle), \(store.summary.agentName) in \(store.summary.workspaceTitle)"))
+            .accessibilityLabel(Text("\(model.title), \(model.agentName) in \(model.workspaceTitle)"))
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
+                #if DEBUG
+                let _ = MenuBuildProbe.built("chat.more")
+                #endif
                 Button("Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true }
                 // Built when chosen: a ShareLink took the whole transcript on every streamed token.
                 Button("Share Transcript", systemImage: "square.and.arrow.up") { ChatShare.present(AgentChatSurface.transcriptText(store)) }
                 Button("Stop Agent", systemImage: "stop.circle", role: .destructive) { store.cancel() }
-                    .disabled(!store.isRunning)
+                    .disabled(!model.isRunning)
             } label: {
                 // A Label, not a sized Image: the bar hosts a native button whose touch area
                 // covers the whole 44 pt glass circle (a custom label view was cut to 36 pt).
@@ -644,11 +706,10 @@ public struct AgentChatScreen: View {
     }
 
     private var statusColor: Color {
-        switch store.summary.status {
-        case .running: .cmuxMobileWarning
-        case .waiting: .cmuxMobileWarning
-        case .disconnected, .closed: Color(uiColor: .tertiaryLabel)
-        default: .cmuxMobileSuccess
+        switch model.tone {
+        case .busy: .cmuxMobileWarning
+        case .gone: Color(uiColor: .tertiaryLabel)
+        case .idle: .cmuxMobileSuccess
         }
     }
 }
@@ -926,7 +987,7 @@ struct AgentChatJumpButton: View {
                         .controlSize(.small)
                         .frame(width: metrics.smallCircle, height: metrics.smallCircle)
                         .background(Color.cmuxMobileBackground.opacity(0.72), in: .circle)
-                        .glassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
+                        .cmuxMobileGlassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
                         .frame(width: metrics.glassButton, height: metrics.glassButton)
                         .contentShape(.circle)
                 }
@@ -944,7 +1005,7 @@ struct AgentChatJumpButton: View {
                         .frame(width: metrics.smallCircle, height: metrics.smallCircle)
                         .background(Color.cmuxMobileBackground.opacity(0.72), in: .circle)
                         // A tinted glass disc, so transcript text under it never reads through the arrow.
-                        .glassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
+                        .cmuxMobileGlassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
                         // The 36 pt disc in a 44 pt target.
                         .frame(width: metrics.glassButton, height: metrics.glassButton)
                         .contentShape(.circle)
@@ -1002,7 +1063,7 @@ public struct AgentChatBottomStack: View {
                     // A new card is a new view: a password typed for one command never stays for the next.
                     .id(ask.id)
                     .padding(16)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
+                    .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
                     .padding(.horizontal, 12)
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
                 } else if let permission = store.pendingPermission, !surface.permissionBarHidden {
@@ -1013,7 +1074,7 @@ public struct AgentChatBottomStack: View {
 
                     }
                     .padding(12)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
+                    .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
                     .padding(.horizontal, 12)
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
                 } else {
@@ -1046,7 +1107,13 @@ public struct AgentChatBottomStack: View {
                     let spring = Animation.cmuxMobileSmooth.unlessReduceMotion
                     if reportedHeight == 0 || store.placeBottomStackInstantly || spring == nil {
                         store.placeBottomStackInstantly = false
-                        reportedHeight = frame.height
+                        // Without an animation of its own, whatever the update around it animates:
+                        // a page pushed or shown on an animation (a workspace page slid in again)
+                        // made the reporter spring from its old height, and a chat on its newest
+                        // row rode that spring 32 pt down and back after its rows had stood.
+                        var still = Transaction()
+                        still.disablesAnimations = true
+                        withTransaction(still) { reportedHeight = frame.height }
                         // Not animated (the first height, an instant placement, or Reduce
                         // Motion), so `DrawnHeightReporter` gets no frame for it and its onAppear
                         // ran at 0: hand the height over here. Without it a tab's jump-to-bottom
@@ -1065,13 +1132,9 @@ public struct AgentChatBottomStack: View {
                 surface.drawnStackHeight = height
                 surface.stackHeightFrame?(height)
             })
-            // As in Messages, a downward swipe on the composer takes the
-            // keyboard down (the transcript's interactive dismissal covers
-            // drags that start above it).
-            .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
-                let t = value.translation
-                if composerFocused, t.height > 14, t.height > abs(t.width) * 1.5 { composerFocused = false }
-            })
+            // A pull down on the composer takes the keyboard with the finger: the transcript
+            // controller gives this stack UIKit's interactive dismissal (`MobileComposerPull`).
+            // A drag here used to drop the focus past 14 pt, and the keyboard hid on its own curve.
         }
         .padding(.bottom, bottomPadding)
         // History (the chat opening, a reattach) brings its open ask and queue in place.

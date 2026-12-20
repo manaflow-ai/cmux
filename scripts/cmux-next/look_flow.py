@@ -5,7 +5,12 @@ how the composer's box moves when an attachment goes in or out got two pictures 
 data: scripts/cmux-next/look-flows/NAME.json, one file per flow the look can drive,
 
     {"name": "composer-attachment", "why": "...", "paths": ["webviews/src/agent-session/acpmux/composer/**"],
-     "steps": [nightly_steps steps], "cleanup"?: [steps], "engine"?: "webkit"|"chromium"}
+     "steps": [nightly_steps steps], "cleanup"?: [steps], "engine"?: "webkit"|"chromium",
+     "fakeHarness"?: true | {"id": "claude", "name"?: "..."}}
+
+A flow with a `chat` step names its `fakeHarness`: the capture kit's test agent (it echoes each prompt) takes that
+harness id in the copy, since a look host signs in to no model. Without it, chat-snapshot's look on cmux#74932 failed
+at its first step with "unknown harness \"claude\"", and its pane reload then had no chat pane to act on.
 
 `paths` are globs over the change's own paths (the plan's `changed`: fork..head); `*` stays inside a folder, `**`
 crosses them. The flow with the most matching paths is the look's (ties: the name that sorts first); no match, the
@@ -35,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 FLOW_DIR = HERE / "look-flows"
 FIXTURE_TOKEN = "${look:fixture}"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,47}")
-KEYS = {"name", "why", "paths", "steps", "engine", "cleanup"}
+KEYS = {"name", "why", "paths", "steps", "engine", "cleanup", "fakeHarness"}
 ENGINES = ("webkit", "chromium")
 # A GIF a comment embeds: GitHub shows an image of up to 10 MB inline; the look keeps its bound under that.
 GIF_MAX_BYTES = 9_000_000
@@ -77,6 +82,13 @@ def problems(manifest: object) -> list[str]:
         out.append("cleanup is a list of steps")
     if manifest.get("engine", "webkit") not in ENGINES:
         out.append(f"engine is one of {', '.join(ENGINES)}")
+    fake = manifest.get("fakeHarness")
+    if fake is not None and fake is not True and not (isinstance(fake, dict) and isinstance(fake.get("id"), str)
+                                                      and fake["id"]):
+        out.append('fakeHarness is true or {"id": HARNESS, "name"?: NAME}')
+    every = (steps if isinstance(steps, list) else []) + (cleanup if isinstance(cleanup, list) else [])
+    if fake is None and any(isinstance(s, dict) and "chat" in s for s in every):
+        out.append("a chat step runs on the fake harness: a look host signs in to no model (name fakeHarness)")
     return out
 
 
@@ -154,13 +166,46 @@ def matched(flow: dict, changed: list[str]) -> list[str]:
     return [path for path in changed if any(g.fullmatch(path) for g in globs)]
 
 
+def glob_specificity(pattern: str) -> tuple[int, int]:
+    """Specificity of a flow path glob: exact path (3) > single-folder glob (2) > recursive glob (1),
+    then count of literal path segments so deeper prefixes beat shallower catch-alls."""
+    if "**" in pattern:
+        tier = 1
+    elif "*" in pattern or "?" in pattern:
+        tier = 2
+    else:
+        tier = 3
+    literal_segments = sum(1 for seg in pattern.split("/") if seg and "*" not in seg and "?" not in seg)
+    return (tier, literal_segments)
+
+
+def match_score(flow: dict, changed: list[str]) -> tuple[int, int, int]:
+    """Ranking score for FLOW on CHANGED: (matched_count, specificity_tier_sum, literal_depth_sum)."""
+    compiled = [(glob_re(p), glob_specificity(p)) for p in flow["paths"]]
+    count, tiers, depths = 0, 0, 0
+    for path in changed:
+        best_spec = None
+        for regex, spec in compiled:
+            if regex.fullmatch(path) and (best_spec is None or spec > best_spec):
+                best_spec = spec
+        if best_spec is not None:
+            count += 1
+            tiers += best_spec[0]
+            depths += best_spec[1]
+    return (count, tiers, depths)
+
+
 def select(flows: list[dict], changed: list[str]) -> tuple[dict | None, list[str]]:
-    """(the flow the change picks, its matching paths), or (None, []): the flow with the most matching paths."""
-    best, best_paths = None, []
+    """(the flow the change picks, its matching paths), or (None, []): the flow with the most matching paths,
+    breaking ties by glob specificity (exact path > `*` > `**`, then deeper prefix), then first name."""
+    best, best_paths, best_score = None, [], (0, 0, 0)
     for flow in flows:
         paths = matched(flow, changed)
-        if len(paths) > len(best_paths):
-            best, best_paths = flow, paths
+        if not paths:
+            continue
+        score = match_score(flow, changed)
+        if score > best_score:
+            best, best_paths, best_score = flow, paths, score
     return best, best_paths
 
 

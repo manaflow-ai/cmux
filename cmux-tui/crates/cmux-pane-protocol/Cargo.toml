@@ -10,32 +10,77 @@ description = "cmux pane protocol: envelope, framing, capability tokens, op cata
 [lints]
 workspace = true
 
+[features]
+# Default enables the full pane-protocol stack: async transports/WebSocket, Ed25519
+# capability tokens, schema/IR generation, control-plane router, and example/git ops.
+# Callers that only need the pure wire envelope, protocol error codes, and synchronous
+# message/data framing (`envelope`, `error`, `frame::{Message, FrameError, DataFrame,
+# encode, decode, header, parse_header}`) can opt out of `full` to avoid pulling
+# `tokio`, `tokio-tungstenite`, `ring`, `jsonschema`, `schemars`, `regex`, and `sha2`.
+default = ["full"]
+full = [
+    "dep:anyhow",
+    "dep:base64",
+    "dep:cmux-local-auth",
+    "dep:futures-util",
+    "dep:getrandom",
+    "dep:jsonschema",
+    "dep:libc",
+    "dep:regex",
+    "dep:ring",
+    "dep:schemars",
+    "dep:sha2",
+    "dep:tokio",
+    "dep:tokio-tungstenite",
+]
+
 [[bin]]
 name = "emit-ir"
 path = "src/bin/emit_ir.rs"
+required-features = ["full"]
 
 [[bin]]
 name = "pane-protocol-example-provider"
 path = "src/bin/example_provider.rs"
+required-features = ["full"]
 
 [dependencies]
-anyhow.workspace = true
-base64.workspace = true
+anyhow = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
 bytes.workspace = true
-cmux-local-auth.workspace = true
-futures-util.workspace = true
-getrandom.workspace = true
-jsonschema.workspace = true
-libc.workspace = true
-regex.workspace = true
-ring.workspace = true
-schemars = "1"
+cmux-local-auth = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
+jsonschema = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
+regex = { workspace = true, optional = true }
+ring = { workspace = true, optional = true }
+schemars = { version = "1", optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-subtle.workspace = true
-tokio.workspace = true
-tokio-tungstenite.workspace = true
+sha2 = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tokio-tungstenite = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "common"
+required-features = ["full"]
+
+[[test]]
+name = "conformance"
+required-features = ["full"]
+
+[[test]]
+name = "git_ops"
+required-features = ["full"]
+
+[[test]]
+name = "router_spawn"
+required-features = ["full"]
+
+[[test]]
+name = "ws_auth"
+required-features = ["full"]

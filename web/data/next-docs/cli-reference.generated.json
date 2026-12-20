@@ -1,8 +1,8 @@
 {
   "version": 1,
   "counts": {
-    "verbs": 912,
-    "mcp": 834
+    "verbs": 913,
+    "mcp": 835
   },
   "nouns": [
     {
@@ -659,6 +659,18 @@
           "id": "appStore.show",
           "mcp": true,
           "mcpTool": "app_store"
+        }
+      ]
+    },
+    {
+      "noun": "app-pane",
+      "verbs": [
+        {
+          "command": "cmux app-pane open",
+          "title": "Open App in Pane…",
+          "id": "appPane.open",
+          "mcp": true,
+          "mcpTool": "app_app_pane_open"
         }
       ]
     },
@@ -6176,7 +6188,7 @@
         },
         {
           "command": "cmux workspace open-folder",
-          "title": "Open Folder…",
+          "title": "Open Folder in New Workspace…",
           "id": "openFolder",
           "mcp": true,
           "mcpTool": "app_workspace_open_folder"

@@ -65,7 +65,7 @@ impl WriteBudget {
     }
 
     /// Counts a record of `kind`, `bytes` long, whose content is `payload` (compared without its
-    /// [`volatile`] fields), written at `now_ms`. The warning to log when this record takes the
+    /// `volatile` fields), written at `now_ms`. The warning to log when this record takes the
     /// kind over a limit for the first time in its window.
     pub fn note(
         &self,

@@ -363,35 +363,12 @@ impl Engine {
         };
         // The platform reads the calling session's leases on this thread.
         let _current = crate::leases::enter(&self.leases, &ctx.session, &ctx.label);
-        // An acting call on a window another agent session drives is refused
-        // before it does anything (it would click and type into that agent's
-        // page); the new-window chord is let through ([`crate::leases`]).
-        // With `wait_ms` it waits for the window instead, woken when the
-        // holder's lease ends, so a second agent never polls.
-        if tool.acts()
-            && let Some(window_id) = args.get("window_id").and_then(Value::as_str)
-            && !crate::leases::opens_new_window(name, args)
-        {
-            let wait = args.get("wait_ms").and_then(Value::as_u64).unwrap_or(0);
-            let (claim, waited) = if wait == 0 {
-                let now = std::time::Instant::now();
-                (self.leases.claim_at(window_id, &ctx.session, &ctx.label, now), Duration::ZERO)
-            } else {
-                self.leases.claim_waiting(
-                    window_id,
-                    &ctx.session,
-                    &ctx.label,
-                    Duration::from_millis(wait),
-                    || self.stops.is_stopped(&ctx.session),
-                )
-            };
-            if let crate::leases::Claim::Held { label, idle } = claim {
-                let out = crate::leases::refused(window_id, &label, idle, waited);
-                self.write_audit(ctx, name, None, &out);
-                self.log_action(ctx, name, window_id, &out);
-                return out;
-            }
-        }
+        // A window another agent session drives refuses an acting call before
+        // it acts (engine_lease.rs).
+        let fresh_claim = match self.claim_window(ctx, name, tool, args) {
+            Ok(fresh) => fresh,
+            Err(refused) => return refused,
+        };
         // An acting call is recorded on disk before it acts and again with its
         // result, so a retry (same call_id), even after a worker restart,
         // never acts twice.
@@ -475,6 +452,7 @@ impl Engine {
             Ok((out, app)) => (out, app),
             Err(out) => (out, None),
         };
+        self.release_refused_claim(fresh_claim.as_deref(), &ctx.session, &out, app.is_some());
         // The live preview shows the window a call passed the policy for.
         if !out.is_error
             && app.is_some()
@@ -1292,7 +1270,7 @@ impl Engine {
                 // The watch counts from before the action (it starts at 0
                 // then): a signal the app sent while the action ran counts.
                 let signals_before = watch.map(|_| 0u32);
-                self.wait_change(watch, signals_before.unwrap_or(0), s.floor);
+                signals_then = self.settle_floor(watch, 0, s.floor).or(signals_then);
                 // The newest capture that changed: a later one compares with
                 // it, so an unchanged one after it means the window held.
                 let mut changed_shot: Option<ToolOutput> = None;
@@ -1972,6 +1950,9 @@ mod acts;
 
 #[path = "engine_window_name.rs"]
 mod window_name;
+
+#[path = "engine_lease.rs"]
+mod lease_glue;
 
 #[path = "engine_windows.rs"]
 mod windows;

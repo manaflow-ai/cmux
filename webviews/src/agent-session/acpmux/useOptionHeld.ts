@@ -10,12 +10,18 @@ export function useOptionHeld(): boolean {
   useEffect(() => {
     const view = globalThis.window;
     if (!view) return;
-    const key = (event: KeyboardEvent) => setHeld(event.key === "Alt" ? event.type === "keydown" : event.altKey);
-    const pointer = (event: MouseEvent) => setHeld(event.altKey);
-    const release = () => setHeld(false);
+    let current = false;
+    const sync = (next: boolean) => {
+      if (next === current) return;
+      current = next;
+      setHeld(next);
+    };
+    const key = (event: KeyboardEvent) => sync(event.key === "Alt" ? event.type === "keydown" : event.altKey);
+    const pointer = (event: MouseEvent) => sync(event.altKey);
+    const release = () => sync(false);
     view.addEventListener("keydown", key, true);
     view.addEventListener("keyup", key, true);
-    view.addEventListener("pointermove", pointer, true);
+    view.addEventListener("pointermove", pointer, { capture: true, passive: true });
     view.addEventListener("blur", release);
     return () => {
       view.removeEventListener("keydown", key, true);

@@ -14,8 +14,10 @@ public nonisolated protocol HomeChiefEngineSource: Sendable {
     /// The brain runs on a harness the owner picks (false: a hosted cloud Chief's brain runs
     /// one engine of its own, and the card hides the Harness row).
     var choosesHarness: Bool { get }
+    /// True only if the local writer can forward a complete memory choice.
+    var supportsCompactor: Bool { get }
     func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot
-    /// Sets (nil: clears) any of harness, model, effort, speed, the reaction classifier fields and the computer in one brain write; the snapshot after.
+    /// Sets (nil: clears) any of harness, model, effort, speed, the memory and reaction fields and the computer in one brain write; the snapshot after.
     func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot
     /// The Chief's automations, oldest first (`chief.automation.list`).
     func automations() async throws(HomeChiefEngineError) -> [ChiefAutomation]
@@ -25,6 +27,7 @@ public nonisolated protocol HomeChiefEngineSource: Sendable {
 
 extension HomeChiefEngineSource {
     public nonisolated var choosesHarness: Bool { true }
+    public nonisolated var supportsCompactor: Bool { ChiefControlClient.supportsCompactor }
 
     /// The Chief's automations (issue 25573), oldest first; a brain with none to show (a hosted
     /// cloud Chief, whose jobs are its own `chief-auto`) answers `unsupported`.
@@ -35,29 +38,6 @@ extension HomeChiefEngineSource {
     /// Pauses, resumes, deletes or runs one automation; the list after the change.
     public nonisolated func updateAutomation(_ id: String, _ action: ChiefAutomationAction) async throws(HomeChiefEngineError) -> [ChiefAutomation] {
         throw .unsupported
-    }
-}
-
-/// `chief.automation.list|update` on the daemon in front of a brain, for the local and the
-/// paired-server brain alike.
-nonisolated enum HomeChiefAutomationCalls {
-    static func list(on connection: DaemonConnection?, chief: String?) async throws(HomeChiefEngineError) -> [ChiefAutomation] {
-        guard let connection else { throw .unreachable }
-        do {
-            return try await ChiefControlClient(connection).chiefAutomations(chief: chief)
-        } catch {
-            throw HomeChiefEngineError(error)
-        }
-    }
-
-    static func update(_ id: String, _ action: ChiefAutomationAction, on connection: DaemonConnection?,
-                       chief: String?) async throws(HomeChiefEngineError) -> [ChiefAutomation] {
-        guard let connection else { throw .unreachable }
-        do {
-            return try await ChiefControlClient(connection).updateChiefAutomation(id, action, chief: chief)
-        } catch {
-            throw HomeChiefEngineError(error)
-        }
     }
 }
 
@@ -191,27 +171,6 @@ extension HomeChiefLocalEngine {
         guard let answer = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] else { return nil }
         guard let error = answer["error"] as? [String: Any] else { return .some(nil) }
         return .some(error["message"] as? String ?? "The Chief did not take this computer.")
-    }
-}
-
-/// One `chief.engine.set` of the given fields (nil, sent as "default", clears
-/// one; a field not given is left as it is), for the local and the
-/// paired-server brain alike.
-nonisolated enum HomeChiefEngineSet {
-    /// The fields a set sends: the turns' engine and the reaction classifier (a416).
-    static var fieldKeys: Set<String> { ChiefControlClient.engineSetKeys }
-
-    @discardableResult
-    static func send(_ fields: [String: String?],
-                     on connection: DaemonConnection, chief: String? = nil) async throws(HomeChiefEngineError) -> ChiefEngineReport {
-        let sent = fields.filter { fieldKeys.contains($0.key) }.mapValues { $0 ?? "default" }
-        do {
-            return try await ChiefControlClient(connection).setChiefEngine(sent, chief: chief)
-        } catch let error as ChiefControlError {
-            throw HomeChiefEngineError(error)
-        } catch {
-            throw .other(String(describing: error))
-        }
     }
 }
 

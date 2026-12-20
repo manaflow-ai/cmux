@@ -22,7 +22,9 @@ fn tool_mention_note_names_each_tool_in_menu_order() {
     assert_eq!(note(&[]), None);
     let both = note(&["browser-use", "computer-use"]).unwrap();
     assert!(both.starts_with("<cmux-tools-context>\nThe person did not type this note; do not quote it.\nThe person wrote @computer-use:"), "{both}");
-    assert!(both.ends_with("not in a separate or headless browser.\n</cmux-tools-context>"));
+    assert!(both.ends_with("Not in a separate or headless browser.\n</cmux-tools-context>"));
+    // The REPL, which sees and drives the person's tabs in place, not the per-tab CLI (2026-12-16).
+    assert!(both.contains("`browser_repl_eval`") && both.contains("tabs.list({ all: true })"));
     assert!(crate::prompt_context::is_context_text(&both));
 }
 

@@ -38,6 +38,12 @@ def holds_secret(job):
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 sys.path.insert(0, str(Path(__file__).parent))
 try:  # the readers' new home once the cmux-infra pin carries it; the retired guard's file until then
     from fork_runner_routing import parse_expression  # noqa: E402
@@ -511,7 +517,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         # never the warm builder label, which only its idle pick names (test_ci_runs_on_fallback.py).
         self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': ''}), NIGHTLY_ONLY)
         self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': '',
-                                   'vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER': 'glaeda-nightly-only-m4pro-builder'}),
+                                   'vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER': 'mac-nightly-only-builder'}),
                          NIGHTLY_ONLY)
 
     def test_main_keeps_its_worker_and_writer_environment(self):
@@ -1079,17 +1085,17 @@ class NightlyTrustedRouting(unittest.TestCase):
             for old, new in (("github.repository == 'manaflow-ai/cmux'", "github.repository == 'manaflow-ai/other'"),
                              ("track == 'nightly-next'", "track == 'nightly'"),
                              ("github.run_attempt == 1", "github.run_attempt >= 1"),
-                             ('glaeda-nightly-only-m4pro', 'glaeda-unregistered')):
+                             ('mac-nightly-only', 'mac-nightly-only-unregistered')):
                 with self.subTest(mutation=new):
                     self.assertNotEqual(check(route.replace(old, new)), 0)
-            self.assertNotEqual(check('glaeda-nightly-only-m4pro'), 0)
+            self.assertNotEqual(check('mac-nightly-only'), 0)
 
             # The reusable handoff also checks repository identity. Neither
             # runner operand may hide a bare label behind that predicate.
             nightly.unlink()
             handoff = DOC['jobs']['nightly-handoff-gate']
             nightly = workflows / Path(handoff['uses']).name
-            job = yaml.safe_load((ROOT / handoff['uses']).read_text())['jobs']['nightly-handoff-gate']
+            job = _safe_load_yaml((ROOT / handoff['uses']).read_text())['jobs']['nightly-handoff-gate']
             route = job['runs-on']
             self.assertEqual(check(route), 0)
             self.assertNotEqual(check(route.replace(OWN_LABEL, 'cmux')), 0)
@@ -1292,7 +1298,7 @@ class ManualSourceAdmission(unittest.TestCase):
 class ClassicHandoff(unittest.TestCase):
     def test_only_next_push_uses_the_nightly_linux_pool(self):
         caller = DOC['jobs']['nightly-handoff-gate']
-        workflow = yaml.safe_load((ROOT / caller['uses']).read_text(encoding='utf-8'))
+        workflow = _safe_load_yaml((ROOT / caller['uses']).read_text(encoding='utf-8'))
         job = workflow['jobs']['nightly-handoff-gate']
         self.assertNotIn('if', job)
         self.assertEqual(caller['if'], DOC['jobs']['decide']['if'])

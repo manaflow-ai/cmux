@@ -37,6 +37,12 @@ from pathlib import Path
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 ACTIONS = ROOT / ".github" / "actions"
@@ -125,7 +131,7 @@ def findings() -> tuple[list[str], set[str]]:
     violations: list[str] = []
     used: set[str] = set()
     for path in _files():
-        doc = yaml.safe_load(path.read_text())
+        doc = _safe_load_yaml(path.read_text())
         for step in _steps(doc):
             uses = str(step.get("uses", ""))
             inputs = step.get("with") or {}
@@ -244,7 +250,7 @@ def per_ref_saves() -> list[str]:
     """Every cache save that a lane branch or pull request can run, as `path: job: step`."""
     found: list[str] = []
     for path in _files():
-        doc = yaml.safe_load(path.read_text())
+        doc = _safe_load_yaml(path.read_text())
         if not isinstance(doc, dict):
             continue
         composite = path.parent != WORKFLOWS
@@ -360,7 +366,7 @@ def rust_cache_keys_without_lockfile() -> list[str]:
     for path in _files():
         if path.name in LOCK_KEY_PENDING:
             continue
-        doc = yaml.safe_load(path.read_text())
+        doc = _safe_load_yaml(path.read_text())
         for step in _steps(doc):
             if not str(step.get("uses", "")).startswith("Swatinem/rust-cache@"):
                 continue

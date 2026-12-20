@@ -1255,13 +1255,19 @@ export function ComposerPickers({
       : undefined;
   // A harness no chat has shown here yet names the level acpmux starts it on (`_acpmux/harnesses`
   // start). An opened chat that ran before names its listed row's level, never a start level.
+  const start = snapshot.catalog.find((entry) => entry.id === chipHarness)?.start;
+  const tabStart = start?.newTab;
+  const effortStart =
+    onNewTab && tabStart?.model && tabStart.model === shown && (tabStart.effort || tabStart.effortUnfit)
+      ? tabStart
+      : start;
   const startEffort =
     summary?.pendingEffort ??
     (!effortAwaited
       ? undefined
       : opensListed
         ? (openingEntry?.effort ?? (keptModel && listedModel === keptModel ? keptChips?.effort : undefined))
-        : snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effort);
+        : effortStart?.effort);
   const startEffortKey = startEffort ? LEVEL_KEYS[startEffort] : undefined;
   const pendingEffort = lastChips?.effort ?? (startEffortKey ? t(startEffortKey) : undefined);
   // The button names a level, never the word Reasoning (Leo 2026-10-20): the listed level, else the
@@ -1285,7 +1291,7 @@ export function ComposerPickers({
     if (isCloudV2Chat({ harness })) rememberCloudV2Model(keptId);
   }, [summary?.sessionId, summary?.confirmedModel, harness, keptId, keptEffort, switching]);
   // Before the session reports its effort option, the menu's Effort is a live pick, never a picture
-  // (P0 #8): levels are this harness's last session's (harnessProfiles.ts), else the chip model's
+  // (P0 #8): use the last session's levels only for the same model, else the chip model's
   // catalog levels under acpmux's generic `effort` id, which it resolves to the harness's own option
   // (model_options.rs). A pick goes through `onEffort`; the pane holds it for the session it starts
   // (harnessSwitch.ts pickConfig).
@@ -1294,8 +1300,12 @@ export function ComposerPickers({
     if (!effortAwaited) setHeldPick(undefined);
   }, [effortAwaited]);
   const reported = effort !== undefined && efforts.length > 1;
+  const previousProfile = !reported && effortAwaited ? harnessProfiles.get(chipHarness) : undefined;
+  const heldModelId = shown ?? listedModel ?? predictedId;
   const heldOption =
-    !reported && effortAwaited ? harnessProfiles.get(chipHarness)?.configOptions?.find(isEffortOption) : undefined;
+    previousProfile && (!heldModelId || previousProfile.model === heldModelId)
+      ? previousProfile.configOptions?.find(isEffortOption)
+      : undefined;
   // One of the plan's included models carries its own levels (the offer's): no agent's catalog lists it, and the
   // agent's stand-in row would lend that agent's levels instead.
   const heldModel =
@@ -1306,7 +1316,7 @@ export function ComposerPickers({
         catalogModel ??
         catalogRow(
           pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === chipHarness)?.models,
-          shown ?? listedModel ?? predictedId,
+          heldModelId,
         ))
       : undefined;
   // Before a session, Claude Code's chats offer Ultracode on a model that runs Extra High (its harness's
@@ -1807,9 +1817,7 @@ export function ComposerPickers({
   // change the model when reasoning effort is unsupported; show the incompatibility and keep the
   // human's choice."). Cloud's chip names Cloud's level, never this Mac's.
   const startUnfit =
-    awaiting && !opensListed && !effortLabel && !cloudStartChip && !studioEffort
-      ? snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effortUnfit
-      : undefined;
+    awaiting && !opensListed && !effortLabel && !cloudStartChip && !studioEffort ? effortStart?.effortUnfit : undefined;
   const unfitShown =
     startUnfit &&
     named.id === startUnfit.model &&

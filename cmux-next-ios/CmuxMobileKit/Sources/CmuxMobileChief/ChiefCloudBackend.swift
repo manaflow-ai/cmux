@@ -439,7 +439,8 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
 
         /// Why a socket ended.
         private enum SocketEnd {
-            case ended(welcomed: Bool, unauthorized: Bool, reason: String)
+            /// `welcomedFor`: how long the socket stayed open past the owner's `welcome` (nil: none came).
+            case ended(welcomedFor: Duration?, unauthorized: Bool, reason: String)
             case refused(String)
         }
 
@@ -450,6 +451,18 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
         /// Waits after the `attempt`th failure in a row: 1, 2, 4, 8, 16, then every 30 s.
         static func retryDelay(attempt: Int) -> Duration {
             attempt <= 0 ? .seconds(1) : chiefRetryDelay(afterFailures: UInt32(clamping: attempt))
+        }
+
+        /// How long a welcomed socket stays open before its end dials again from the backoff's start.
+        static let heldAfter: Duration = .seconds(10)
+
+        /// The failures in a row after a socket ended. A `welcome` only shows the owner answered,
+        /// not that the socket holds: one that is welcomed and drops at once keeps counting, so a
+        /// welcome-then-drop loop backs off instead of dialing every second for ever. Only a
+        /// socket that held ``heldAfter`` past its welcome (or a nudge) starts the count over.
+        static func attempt(after attempt: Int, welcomedFor held: Duration?) -> Int {
+            guard let held, held >= heldAfter else { return attempt }
+            return 0
         }
 
         private func loop() async {
@@ -464,8 +477,8 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
                     continuation?.yield(.disconnected(reason: reason))
                     refused(reason)
                     return
-                case let .ended(welcomed, unauthorized, reason):
-                    if welcomed { attempt = 0 }
+                case let .ended(welcomedFor, unauthorized, reason):
+                    attempt = Self.attempt(after: attempt, welcomedFor: welcomedFor)
                     forceRefresh = unauthorized
                     continuation?.yield(.disconnected(reason: reason))
                 }
@@ -537,10 +550,10 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
             do {
                 token = try await http.token(forceRefresh: forceRefresh)
             } catch {
-                return .ended(welcomed: false, unauthorized: false, reason: "no access token: \(error)")
+                return .ended(welcomedFor: nil, unauthorized: false, reason: "no access token: \(error)")
             }
             // Closed while the token came: open nothing.
-            guard !closed, !Task.isCancelled else { return .ended(welcomed: false, unauthorized: false, reason: "closed") }
+            guard !closed, !Task.isCancelled else { return .ended(welcomedFor: nil, unauthorized: false, reason: "closed") }
             // A misconfigured dev build's refusal (CMUXBuildSpaceError) does not pass by itself: no retry.
             let request: URLRequest
             do { request = try http.socketRequest(url, token: token) } catch { return .refused(error.localizedDescription) }
@@ -556,24 +569,25 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
                 task.cancel(with: .goingAway, reason: nil)
                 if socket === task { socket = nil }
             }
-            var welcomed = false
+            // When the owner's `welcome` came: read at the end, how long the socket held past it.
+            var welcomedAt: ContinuousClock.Instant?
             do {
                 while !closed, !Task.isCancelled {
                     guard let text = try await Self.receive(task) else { continue }
-                    if try await handle(text, on: task) { welcomed = true }
+                    if try await handle(text, on: task), welcomedAt == nil { welcomedAt = ContinuousClock.now }
                 }
-                return .ended(welcomed: welcomed, unauthorized: false, reason: "closed")
+                return .ended(welcomedFor: welcomedAt.map { ContinuousClock.now - $0 }, unauthorized: false, reason: "closed")
             } catch let refusal as Refused {
                 return .refused(refusal.reason)
             } catch {
                 let status = (task.response as? HTTPURLResponse)?.statusCode
                 // The upgrade itself was refused: not a member, or no such conversation.
-                if !welcomed, status == 403 || status == 404 {
+                if welcomedAt == nil, status == 403 || status == 404 {
                     return .refused("the service refused the conversation (HTTP \(status ?? 0))")
                 }
                 // 4401: the owner closed the socket because the token expired.
                 let expired = task.closeCode.rawValue == 4401
-                return .ended(welcomed: welcomed, unauthorized: status == 401 || expired, reason: "socket ended: \(error.localizedDescription)")
+                return .ended(welcomedFor: welcomedAt.map { ContinuousClock.now - $0 }, unauthorized: status == 401 || expired, reason: "socket ended: \(error.localizedDescription)")
             }
         }
 

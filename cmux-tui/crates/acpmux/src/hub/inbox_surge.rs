@@ -231,7 +231,7 @@ impl Hub {
         opts: &PromptOptions,
     ) -> Result<Option<Value>, RpcError> {
         let Some(from) = eligible(opts, blocks) else { return Ok(None) };
-        if !self.surge_inbox_on() {
+        if !self.surge_inbox_on() || super::chief_relay(&session.meta()) {
             return Ok(None);
         }
         let now = now_ms();

@@ -16,6 +16,7 @@
     "CmuxLiveCode": "Packages/Shared/CmuxLiveCode",
     "CmuxMessagesLab": "Packages/Shared/CmuxMessagesLab",
     "CmuxPagePushBound": "Packages/Shared/CmuxPagePushBound",
+    "CmuxRemoteLayerKit": "Packages/Shared/CmuxRemoteLayerKit",
     "CmuxScreenKit": "Packages/Shared/CmuxScreenKit",
     "CmuxSentryTelemetry": "Packages/Shared/CmuxSentryTelemetry",
     "CmuxTheme": "Packages/Shared/CmuxTheme",
@@ -317,7 +318,6 @@
         "CmuxNextActions",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextPages",
         "CmuxNextSettings"
       ],
@@ -423,6 +423,7 @@
         "CmuxNextRemote",
         "CmuxNextRemoteBrowser",
         "CmuxNextRemoteFetch",
+        "CmuxNextRemoteLayerPane",
         "CmuxNextRemoteLocalhost",
         "CmuxNextRemoteLocalhostService",
         "CmuxNextRemoteView",
@@ -487,7 +488,6 @@
         "CmuxNextCompat",
         "CmuxNextControl",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextPages",
         "CmuxNextServer",
@@ -1221,7 +1221,6 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextWakeups"
       ],
@@ -1639,7 +1638,6 @@
       "targets": [
         "CmuxNextBrowserAutomation",
         "CmuxNextCompat",
-        "CmuxNextDaemonService",
         "CmuxNextDesign",
         "CmuxNextHistory",
         "CmuxNextPages",
@@ -1836,7 +1834,6 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextActions",
-        "CmuxNextBridge",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextSettings",
@@ -2195,9 +2192,7 @@
         "CCmuxAppFFI",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
-        "CmuxNextMobile",
-        "CmuxNextSettings"
+        "CmuxNextMobile"
       ],
       "packages": []
     },
@@ -2290,6 +2285,41 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLayer",
       "targets": [],
       "packages": []
+    },
+    "CmuxNextRemoteLayerPane": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLayerPane",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextControl",
+        "CmuxNextDaemon",
+        "CmuxNextDesign",
+        "CmuxNextDevices",
+        "CmuxNextRemoteLayer",
+        "CmuxNextScreenshots",
+        "CmuxNextSettings",
+        "CmuxNextTabs",
+        "CmuxNextWakeups"
+      ],
+      "packages": [
+        "CmuxRemoteLayerKit",
+        "CmuxTheme"
+      ]
+    },
+    "CmuxNextRemoteLayerPaneTests": {
+      "kind": "test",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextRemoteLayerPaneTests",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextControl",
+        "CmuxNextRemoteLayerPane",
+        "CmuxNextSettings",
+        "CmuxNextWakeupsTestSupport"
+      ],
+      "packages": [
+        "CmuxRemoteLayerKit"
+      ],
+      "reads": []
     },
     "CmuxNextRemoteLocalhost": {
       "kind": "regular",
@@ -2509,7 +2539,6 @@
         "CmuxNextDesign",
         "CmuxNextIcons",
         "CmuxNextPages",
-        "CmuxNextPalette",
         "CmuxNextResources",
         "CmuxNextSettings",
         "CmuxNextSignposts",
@@ -2529,6 +2558,7 @@
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
         "CmuxNextPages",
+        "CmuxNextPalette",
         "CmuxNextSettings",
         "CmuxNextSettingsWindow",
         "CmuxNextSidebar"
@@ -2543,7 +2573,6 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
-        "CmuxNextPalette",
         "CmuxNextSidebar",
         "CmuxNextWakeups"
       ],
@@ -2576,7 +2605,6 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextHistory"
       ],
       "packages": []
@@ -2688,7 +2716,9 @@
         "CmuxNextTestSupport"
       ],
       "packages": [],
-      "reads": []
+      "reads": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/GhosttyRuntime.swift"
+      ]
     },
     "CmuxNextTestExitTrace": {
       "kind": "regular",

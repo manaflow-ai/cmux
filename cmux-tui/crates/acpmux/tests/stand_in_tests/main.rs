@@ -152,6 +152,7 @@ mod session_auth;
 mod session_delete_disk;
 mod session_env;
 mod session_pool;
+mod session_pool_warm_check;
 mod session_pool_warm_home_auth;
 mod session_queue_cli;
 mod session_resume_cli;

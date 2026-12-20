@@ -1,5 +1,4 @@
 import CmuxNextActions
-import CmuxNextBridge
 import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextSettings
@@ -42,7 +41,7 @@ public final class KeepAwakeService {
 
     /// Follows the setting, local agent work and the power source, and tells `menuBar` what holds.
     /// Call once the settings controller exists; a second call does nothing.
-    public func start(settings: SettingsController, store: DaemonStore, menuBar: MenuBarExtra? = nil) {
+    public func start(settings: SettingsController, store: DaemonStore, menuBar: MenuBarExtra? = nil, hasWorkingChat: @escaping @MainActor () -> Bool = { false }, tabsWorking: @escaping @MainActor @Sendable ([TabModel]) -> Bool = { _ in false }) {
         guard observation == nil else { return }
         self.menuBar = menuBar
         power.onChange = { [weak self] onBattery in self?.policy.onBattery = onBattery }
@@ -53,13 +52,13 @@ public final class KeepAwakeService {
         observation = Task { [weak self] in
             await settings.waitForLoad(atLeast: 1)
             let totals = KeepAwakeWorkTotals()
-            let work = Self.work(of: store, commands: { settings.snapshot.sessions.keepAwakeForCommands }, totals: totals)
+            let work = Self.work(of: store, commands: { settings.snapshot.sessions.keepAwakeForCommands }, tabsWorking: tabsWorking, totals: totals)
             self?.work = work
             work.start()
             // Four cells: the settings, the acpmux sessions (a chat with no tab showing it) and the workspaces' totals
             // (whether one works, and a count that moves when their commands change).
             for await (sessions, chatWorks, tabsWork, _) in ObservationStream({
-                (settings.snapshot.sessions, AgentTurnStateStore.shared.hasWorkingSession, totals.agentsWorking, totals.commandsRevision)
+                (settings.snapshot.sessions, hasWorkingChat(), totals.agentsWorking, totals.commandsRevision)
             }) {
                 guard let self else { return }
                 self.commands = totals.commands
@@ -80,6 +79,7 @@ public final class KeepAwakeService {
     /// Each workspace's agent work and running commands of `store`, one observation per workspace, added up in
     /// `totals` as they change; not started. `commands` is `sessions.keepAwakeForCommands`.
     static func work(of store: DaemonStore, commands: @escaping @MainActor @Sendable () -> Bool,
+                     tabsWorking: @escaping @MainActor @Sendable ([TabModel]) -> Bool = { _ in false },
                      totals: KeepAwakeWorkTotals) -> ObservedItemsFeed<WorkspaceModel, WorkspaceWork> {
         ObservedItemsFeed<WorkspaceModel, WorkspaceWork>(
             list: { [weak store] in store?.workspaces },
@@ -89,7 +89,7 @@ public final class KeepAwakeService {
                 let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
                 // The command facts are read only while the setting is on, so off, no tab wakes this.
                 let running = commands() ? KeepAwakeCommands.of(tabs) : KeepAwakeCommands()
-                return WorkspaceWork(agentsWorking: StatusMapping.shared.isWorking(tabs: tabs), commands: running.commands)
+                return WorkspaceWork(agentsWorking: tabsWorking(tabs), commands: running.commands)
             },
             // One workspace's change adjusts the totals by that workspace, with no pass over the others.
             update: { totals.apply($0) })

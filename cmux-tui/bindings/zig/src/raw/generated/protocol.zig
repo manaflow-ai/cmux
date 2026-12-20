@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77";
+pub const ir_sha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -4053,6 +4053,8 @@ pub const Workspace = struct {
     key: ?[]const u8 = null,
     /// What the workspace is.
     kind: ?WorkspaceKind = null,
+    /// workspace-label-v1: the name the workspace's sidebar row shows, as the frontend drawing it published it (set-workspace-label). In memory only.
+    label: wire.Field([]const u8) = .absent,
     /// The person marked the workspace unread.
     marked_unread: ?bool = null,
     name: []const u8,
@@ -4217,6 +4219,59 @@ pub fn addTabsToTabGroup(client: anytype, request: AddTabsToTabGroupRequest) !wi
             .authority = "control",
             .since = 12,
             .capability = "tab-groups-v1",
+        },
+        request,
+    );
+}
+
+pub const ApiDescribeRequest = struct {
+    method: []const u8,
+};
+
+pub const ApiDescribeResult = JsonValue;
+
+pub fn apiDescribe(client: anytype, request: ApiDescribeRequest) !wire.Decoded(ApiDescribeResult) {
+    return client.callTyped(
+        ApiDescribeResult,
+        .{
+            .name = "api-describe",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-describe-v1",
+        },
+        request,
+    );
+}
+
+pub const ApiListRequest = struct {};
+
+pub const ApiListResult = JsonValue;
+
+pub fn apiList(client: anytype, request: ApiListRequest) !wire.Decoded(ApiListResult) {
+    return client.callTyped(
+        ApiListResult,
+        .{
+            .name = "api-list",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-list-v1",
+        },
+        request,
+    );
+}
+
+pub const ApiLlmsRequest = struct {};
+
+pub const ApiLlmsResult = JsonValue;
+
+pub fn apiLlms(client: anytype, request: ApiLlmsRequest) !wire.Decoded(ApiLlmsResult) {
+    return client.callTyped(
+        ApiLlmsResult,
+        .{
+            .name = "api-llms",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-list-v1",
         },
         request,
     );
@@ -6981,6 +7036,23 @@ pub fn deleteWorkspaceGroup(client: anytype, request: DeleteWorkspaceGroupReques
             .authority = "control",
             .since = 12,
             .capability = "workspace-groups-v1",
+        },
+        request,
+    );
+}
+
+pub const DescribeApiRequest = struct {};
+
+pub const DescribeApiResult = JsonValue;
+
+pub fn describeApi(client: anytype, request: DescribeApiRequest) !wire.Decoded(DescribeApiResult) {
+    return client.callTyped(
+        DescribeApiResult,
+        .{
+            .name = "describe-api",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-describe-v1",
         },
         request,
     );
@@ -10006,7 +10078,7 @@ pub const SendRequest = struct {
     expect_agent: wire.Field(SendExpectAgent) = .absent,
     expect_foreground: wire.Field([]const u8) = .absent,
     flow: wire.Field(u64) = .absent,
-    key: wire.Field([]const u8) = .absent,
+    input_id: wire.Field([]const u8) = .absent,
     paste: ?bool = null,
     submit: ?bool = null,
     surface: wire.Field(Id) = .absent,
@@ -10020,9 +10092,11 @@ pub const SendRequest = struct {
 };
 
 pub const SendResult = struct {
+    duplicate: ?bool = null,
     queued: ?bool = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "duplicate",
         "queued",
     };
 };
@@ -10038,7 +10112,7 @@ pub fn send(client: anytype, request: SendRequest) !wire.Decoded(SendResult) {
             .fields = &.{
                 .{ .name = "expect_agent", .since = null, .capability = "send-expect-agent-v1" },
                 .{ .name = "expect_foreground", .since = null, .capability = "send-expect-foreground-v1" },
-                .{ .name = "key", .since = null, .capability = "send-key-v1" },
+                .{ .name = "input_id", .since = null, .capability = "send-input-id-v1" },
                 .{ .name = "paste", .since = 7, .capability = null },
                 .{ .name = "submit", .since = null, .capability = "send-expect-agent-v1" },
                 .{ .name = "terminal_id", .since = null, .capability = "terminal-input-while-creating-v1" },
@@ -10742,6 +10816,27 @@ pub fn setWindowTitle(client: anytype, request: SetWindowTitleRequest) !wire.Dec
             .authority = "control",
             .since = 6,
             .capability = null,
+        },
+        request,
+    );
+}
+
+pub const SetWorkspaceLabelRequest = struct {
+    key: wire.Field([]const u8) = .absent,
+    label: wire.Field([]const u8) = .absent,
+    workspace: wire.Field(Id) = .absent,
+};
+
+pub const SetWorkspaceLabelResult = JsonValue;
+
+pub fn setWorkspaceLabel(client: anytype, request: SetWorkspaceLabelRequest) !wire.Decoded(SetWorkspaceLabelResult) {
+    return client.callTyped(
+        SetWorkspaceLabelResult,
+        .{
+            .name = "set-workspace-label",
+            .authority = "control",
+            .since = 12,
+            .capability = "workspace-label-v1",
         },
         request,
     );
@@ -13720,11 +13815,14 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 319;
+pub const command_count: usize = 324;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
     .{ .name = "add-tabs-to-tab-group", .authority = "control", .since = 12, .capability = "tab-groups-v1", .stream = null },
+    .{ .name = "api-describe", .authority = "control", .since = 12, .capability = "api-describe-v1", .stream = null },
+    .{ .name = "api-list", .authority = "control", .since = 12, .capability = "api-list-v1", .stream = null },
+    .{ .name = "api-llms", .authority = "control", .since = 12, .capability = "api-list-v1", .stream = null },
     .{ .name = "apply-layout", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "attach-surface", .authority = "frontend", .since = 5, .capability = null, .stream = "attach" },
     .{ .name = "bind-conversation-tab-session", .authority = "control", .since = 12, .capability = "agent-session-tabs-v1", .stream = null },
@@ -13834,6 +13932,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "delete-saved-tab-group", .authority = "control", .since = 12, .capability = "saved-tab-groups-v1", .stream = null },
     .{ .name = "delete-terminal-commands", .authority = "local-admin", .since = 12, .capability = "terminal-command-history-v1", .stream = null },
     .{ .name = "delete-workspace-group", .authority = "control", .since = 12, .capability = "workspace-groups-v1", .stream = null },
+    .{ .name = "describe-api", .authority = "control", .since = 12, .capability = "api-describe-v1", .stream = null },
     .{ .name = "detach-attached-view", .authority = "frontend", .since = 10, .capability = "view-attachment-detach-v1", .stream = null },
     .{ .name = "detach-client", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "device-setup", .authority = "local-admin", .since = 12, .capability = "device-setup-v1", .stream = null },
@@ -13994,6 +14093,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "set-terminal-tail-pin", .authority = "control", .since = 12, .capability = "terminal-tail-pin-v1", .stream = null },
     .{ .name = "set-viewport-pane-width", .authority = "control", .since = 9, .capability = "viewport-column-resize-v1", .stream = null },
     .{ .name = "set-window-title", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "set-workspace-label", .authority = "control", .since = 12, .capability = "workspace-label-v1", .stream = null },
     .{ .name = "set-workspace-metadata", .authority = "control", .since = 12, .capability = "workspace-metadata-v1", .stream = null },
     .{ .name = "shell-read", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },
     .{ .name = "shell-run", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },

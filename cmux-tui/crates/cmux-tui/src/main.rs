@@ -216,7 +216,7 @@ use zeroize::Zeroize;
 
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
-static SIGNAL_WAKE_READER: AtomicI32 = AtomicI32::new(-1);
+pub(crate) static SIGNAL_WAKE_READER: AtomicI32 = AtomicI32::new(-1);
 #[cfg(unix)]
 static SIGNAL_WAKE_WRITER: AtomicI32 = AtomicI32::new(-1);
 #[cfg(unix)]

@@ -746,6 +746,7 @@ export function buildPickerCatalog({
     sourceCatalog: catalog,
     session,
     worked,
+    harnessSettings: isRecord(user) && isRecord(user.harnesses) ? user.harnesses : {},
     overrides: userOverrides(user),
     releaseNames: releaseNames(catalog),
   };
@@ -777,6 +778,7 @@ type Join = {
   sourceCatalog: ModelCatalog;
   session: PickerInputs["session"];
   worked: string[];
+  harnessSettings: Record<string, unknown>;
   overrides: Record<string, Record<string, unknown>>;
   /** Each catalog release's own names, before the user layer renames it: what a harness alias's
    *  reported name is matched against (`foldAliases`). */
@@ -820,6 +822,7 @@ function layeredModel(
     provider: _provider,
     ...declared
   } = probe ? modelFields(probe as unknown as Record<string, unknown>) : {};
+  if (probe?.serviceTiers) declared.serviceTiers = probe.serviceTiers;
   // An override of a catalog alias ("<harness>/opus") is one of its release, as applyUserLayer has it.
   const user = Object.assign(
     {},
@@ -887,6 +890,18 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
   const offered = foldAliases(models, releases, runs, reported, join, (release, alias) =>
     aliasRow(listed, release, alias, harness.id, probed, join),
   );
+  // A signed-in menu can replace the catalog default or omit an install-time fallback.
+  // Keep the account's choice inside the models this picker can actually offer.
+  const settings = join.harnessSettings[harness.id];
+  const preferred = isRecord(settings) && typeof settings.defaultModel === "string" ? settings.defaultModel : undefined;
+  const available = (id: string | undefined) =>
+    id ? offered.find((model) => !model.unavailable && (model.id === id || model.release === id))?.id : undefined;
+  const defaultModel =
+    available(preferred) ??
+    available(probed.find((model) => model.isDefault)?.id) ??
+    (ownMenu && harness.defaultModel
+      ? (available(harness.defaultModel) ?? offered.find((model) => !model.unavailable && !isDefaultChoice(model))?.id)
+      : harness.defaultModel);
   return {
     id: harness.id,
     name: harness.name,
@@ -904,7 +919,7 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     ...(chosen?.probeFailed ? { probeFailed: true } : {}),
     ...(chosen?.signInRefusal ? { signInRefusal: true as const } : {}),
     ...(chosen?.checking && !chosen.signInRefusal ? { checking: true as const } : {}),
-    ...(harness.defaultModel ? { defaultModel: harness.defaultModel } : {}),
+    ...(defaultModel ? { defaultModel } : {}),
     ...(harness.docsUrl ? { docsUrl: harness.docsUrl } : {}),
     topModels: menuModels(chosen?.topModels, live, offered, reported, join),
     models: live

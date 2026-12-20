@@ -5,6 +5,7 @@
 // raw shell or JSON. A shell `acpmux send` is acpmuxSends.ts's.
 import type { AcpmuxActivity } from "../model";
 import { mcpCall } from "./mcpCalls";
+import { unwrapTruncatedJsonString } from "../subagents/subagent";
 
 /// How the message went out, for the card's quiet label.
 export type AgentMessageChannel = "coordinator" | "terminal" | "mailbox" | "agent";
@@ -41,17 +42,28 @@ export function agentMessage(tool: Tool): AgentMessage | undefined {
     if (typeof args.id === "string" && args.id.trim() && typeof args.message === "string")
       return { channel: "agent", to: args.id, text: args.message };
   }
-  // Claude Code's own tool, by its exact name: an MCP tool such as `mcp__gmail__send_message`
-  // is not a message to an agent.
-  if (input && /^send ?message$/i.test(tool.title.trim()) && typeof input.to === "string") {
-    const body = input.message ?? input.summary ?? input.content;
-    const text = typeof body === "string" ? body : body === undefined ? "" : JSON.stringify(body, null, 2);
-    return {
-      channel: "agent",
-      to: input.to,
-      ...(tool.recipient ? { toName: tool.recipient } : {}),
-      text: oneMessage(text),
-    };
+  // Claude Code's `SendMessage` and Antigravity's `send_message` (whose live ACP title is
+  // `Run send_message`), by exact name: an MCP tool such as `mcp__gmail__send_message` is not a
+  // message to an agent.
+  if (input && /^(?:run\s+)?send[ _]?message$/i.test(tool.title.trim())) {
+    const to =
+      typeof input.to === "string"
+        ? input.to
+        : typeof input.Recipient === "string"
+          ? input.Recipient
+          : typeof input.recipient === "string"
+            ? input.recipient
+            : undefined;
+    if (to !== undefined) {
+      const body = input.message ?? input.Message ?? input.summary ?? input.content;
+      const text = typeof body === "string" ? body : body === undefined ? "" : JSON.stringify(body, null, 2);
+      return {
+        channel: "agent",
+        to,
+        ...(tool.recipient ? { toName: tool.recipient } : {}),
+        text: oneMessage(text),
+      };
+    }
   }
   // The cmux-sessions MCP server's message to a chat (session_mcp.rs, #21858), as a harness names
   // an MCP tool: `mcp__cmux-sessions__send_to_session`, `cmux-sessions.send_to_session` or bare.
@@ -432,7 +444,7 @@ function echoedText(words: readonly string[] | undefined): string | undefined {
 
 /// A message's text with line breaks kept and the surrounding blank space trimmed.
 function oneMessage(text: string): string {
-  return text.replace(/\\n/g, "\n").trim();
+  return unwrapTruncatedJsonString(text).replace(/\\n/g, "\n").trim();
 }
 
 /// A command step's words as a POSIX shell reads quotes and backslashes, and the files its

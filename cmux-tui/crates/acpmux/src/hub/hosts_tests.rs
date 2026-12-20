@@ -1,20 +1,20 @@
 #![cfg(acpmux_tests_hub)]
-//! Adopting a host after a restart reads its chat's log (`open_work`, `last_host_seq`, the
-//! remote env check, the process table). Those reads parse only the records they fold: a long
-//! log is mostly closed turns' agent output (big-red, 2026-10-27: 84 hosted chats, 30 GB of
-//! logs, a full core for minutes after each restart).
-
+//! Host adoption reads only the log records it folds. Parsing closed turns in full used
+//! a core for minutes on 84 hosted chats with 30 GB of logs (2026-10-27).
+#[path = "hosts_checkpoint_tests.rs"]
+mod hosts_checkpoint_tests;
+#[path = "hosts_steering_tests.rs"]
+mod hosts_steering_tests;
 use super::*;
 use crate::config::{Config, StoreMode};
 use crate::store::{EventRecord, PARSED_LINES};
-
 /// Sessions and closed turns per session the bench builds; each turn streams `UPDATES` tool
 /// updates of about 1.5 KB, as a coding agent's log does.
 const SESSIONS: usize = 4;
 const TURNS: u64 = 50;
 const UPDATES: u64 = 200;
 
-struct Log {
+pub(super) struct Log {
     records: Vec<EventRecord>,
     host_seq: u64,
 }
@@ -96,7 +96,7 @@ fn hosted_log() -> Log {
 }
 
 /// `hosted_log` with `turns` closed turns of `updates` updates each.
-fn hosted_log_of(turns: u64, updates: u64) -> Log {
+pub(super) fn hosted_log_of(turns: u64, updates: u64) -> Log {
     let mut log = Log { records: Vec::new(), host_seq: 0 };
     log.push("mux", "host_started", json!({"incarnation": "old"}), false);
     log.turn(9_000, 3);
@@ -140,7 +140,7 @@ fn hosted_log_of(turns: u64, updates: u64) -> Log {
 
 /// A hub over `sessions` chats that each hold `log`, written after the hub loaded so its start
 /// settles nothing in them: the log is as the previous daemon left it.
-async fn hub_with(sessions: usize, log: &Log) -> (Arc<Hub>, std::path::PathBuf) {
+pub(super) async fn hub_with(sessions: usize, log: &Log) -> (Arc<Hub>, std::path::PathBuf) {
     hub_with_meta(sessions, log, json!({})).await
 }
 

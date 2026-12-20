@@ -280,22 +280,39 @@ jobs:
             done
             return 1
           }
-          # GitHub can leave an open PR with no refs/pull/N/head (refs/pull/N/merge only): every fetch of it failed
-          # "couldn't find remote ref refs/pull/78672/head" on all three tries and on a rerun (run 48388177307,
-          # 5 of 9097 open PRs on 2026-12-09). The head is then fetched by its commit, the head this event names.
-          pr_src="refs/pull/$PR/head"
-          timeout 60 git ls-remote --exit-code -q origin "$pr_src" > /dev/null 2>&1 || pr_src="$HEAD_SHA"
-          fetch_retry 600 -q --no-tags --filter=blob:none --shallow-since="$since" origin \
-            "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+$pr_src:refs/remotes/pr/head"
-          # The checkout's depth-1 fetch marks the base tip shallow, and --shallow-since does not deepen a tip
-          # the clone already has: #43862's head then shared no history with it, and the plan failed at
-          # `git merge-base` (5 of 9 looks, 2026-11-15T18:2xZ). Deepen until they meet, doubling each time: the
-          # branch takes about 700 commits a day, and 200 to 25600 reaches past the 45 days fetched above.
-          for depth in 200 400 800 1600 3200 6400 12800 25600; do
-            git merge-base refs/remotes/pr/head "refs/remotes/origin/$BASE_REF" > /dev/null 2>&1 && break
-            fetch_retry 120 -q --no-tags --filter=blob:none --deepen="$depth" origin \
+          # The checkout step above already checked out refs/heads/$BASE_REF into HEAD. On mirror-backed runners, the
+          # checkout is unshallow with the runner'''s git mirror as an alternate: reuse HEAD as origin/$BASE_REF
+          # and fetch only HEAD_SHA by 40-hex SHA so cmux-git-shim's local mirror fast-path (0 network) or a small
+          # delta fetch against base_tip_sha runs instead of a 7-day --shallow-since pack (~30-45 s, which also
+          # wrote .git/shallow and forced an ~8 s shallow-with-mirror workspace wipe on the next job). Fall back
+          # to the bounded --shallow-since / --deepen path whenever the clone is shallow or merge-base is missing.
+          base_tip_sha="$(git rev-parse HEAD)"
+          git update-ref "refs/remotes/origin/$BASE_REF" "$base_tip_sha"
+          if [[ ! -s "$(git rev-parse --git-dir)/shallow" ]]; then
+            if git cat-file -e "$HEAD_SHA^{commit}^{tree}" 2>/dev/null; then
+              git update-ref refs/remotes/pr/head "$HEAD_SHA"
+            else
+              fetch_retry 120 -q --no-tags --filter=blob:none origin "+$HEAD_SHA:refs/remotes/pr/head" || true
+            fi
+          fi
+          if ! git merge-base refs/remotes/pr/head "refs/remotes/origin/$BASE_REF" > /dev/null 2>&1; then
+            # GitHub can leave an open PR with no refs/pull/N/head (refs/pull/N/merge only): every fetch of it failed
+            # "couldn't find remote ref refs/pull/78672/head" on all three tries and on a rerun (run 48388177307,
+            # 5 of 9097 open PRs on 2026-12-09). The head is then fetched by its commit, the head this event names.
+            pr_src="refs/pull/$PR/head"
+            timeout 60 git ls-remote --exit-code -q origin "$pr_src" > /dev/null 2>&1 || pr_src="$HEAD_SHA"
+            fetch_retry 600 -q --no-tags --filter=blob:none --shallow-since="$since" origin \
               "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+$pr_src:refs/remotes/pr/head"
-          done
+            # The checkout's depth-1 fetch marks the base tip shallow, and --shallow-since does not deepen a tip
+            # the clone already has: #43862's head then shared no history with it, and the plan failed at
+            # `git merge-base` (5 of 9 looks, 2026-11-15T18:2xZ). Deepen until they meet, doubling each time: the
+            # branch takes about 700 commits a day, and 200 to 25600 reaches past the 45 days fetched above.
+            for depth in 200 400 800 1600 3200 6400 12800 25600; do
+              git merge-base refs/remotes/pr/head "refs/remotes/origin/$BASE_REF" > /dev/null 2>&1 && break
+              fetch_retry 120 -q --no-tags --filter=blob:none --deepen="$depth" origin \
+                "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+$pr_src:refs/remotes/pr/head"
+            done
+          fi
           if [[ "$MERGED" != true && "$(git rev-parse refs/remotes/pr/head)" != "$HEAD_SHA" ]]; then
             echo "eligible=false" >> "$GITHUB_OUTPUT"
             echo "hot verify: #$PR moved past ${HEAD_SHA:0:12}; its own run plans it" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -351,8 +368,8 @@ jobs:
                 git merge-base "$nightly" "$HEAD_SHA" > /dev/null 2>&1 && break
                 remaining=$((nightly_deadline - SECONDS))
                 (( remaining > 0 )) || break
-                timeout "$remaining" git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch \
-                  --no-recurse-submodules -q --no-tags --filter=blob:none --deepen="$depth" origin \
+                timeout "$remaining" git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-recurse-submodules \
+                  -q --no-tags --filter=blob:none --deepen="$depth" origin \
                   "+$HEAD_SHA:refs/remotes/pr/head" "+$nightly:refs/remotes/pr/nightly" || break
               done
               if git merge-base "$nightly" "$HEAD_SHA" > /dev/null 2>&1; then
@@ -383,6 +400,31 @@ jobs:
           fi
           python3 "$tool" verdict "$RUNNER_TEMP/plan.out" | tee -a "$GITHUB_OUTPUT"
           echo "hot verify plan: $(grep '^reason=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2-)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Plan Host-World UI proof suites
+        id: ui-proof-plan
+        if: ${{ steps.plan.outputs.eligible == 'true' }}
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -euo pipefail
+          fork_point="$(git merge-base "refs/remotes/origin/$BASE_REF" "$HEAD_SHA")"
+          mapfile -d '' -t changed < <(git diff --no-renames --name-only -z "$fork_point" "$HEAD_SHA")
+          args=(plan --json --files)
+          ((${#changed[@]})) && args+=("${changed[@]}")
+          args+=(--pr-title "$PR_TITLE" --pr-body "$PR_BODY")
+          IFS=',' read -r -a labels <<< "$PR_LABELS"
+          for label in "${labels[@]}"; do
+            [[ -n "$label" ]] && args+=(--pr-label "$label")
+          done
+          python3 scripts/cmux-next/ui_proof_suites.py "${args[@]}" > "$RUNNER_TEMP/ui-proof-plan.json"
+          selected="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(",".join(x["name"] for x in d.get("selected", [])))' "$RUNNER_TEMP/ui-proof-plan.json")"
+          echo "suites=${selected:-none}" >> "$GITHUB_OUTPUT"
+          echo "ui-proof suites: ${selected:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
       # CI_POOL_FIRST: the dispatch goes out on a CI pool App first (each its own installation hour), then cmux-bot,
       # then the other pools, then github.token (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES).
       # The base branch's scripts/ checkout above carries both helpers.
@@ -945,10 +987,16 @@ jobs:
             scripts/ci/pr_media_ocr_tesseract.py
             scripts/ci/pr_media_ocr.swift
             scripts/cmux-next/hot-verify-ci.py
+            scripts/cmux-next/ui_proof_clip.py
+            scripts/cmux-next/ui_proof_suites.py
+            scripts/cmux-next/ui-proof-suites
             scripts/cmux-next/hot-verify-pr.sh
             scripts/ci/gh_budget_wait.sh
             scripts/ci/ui_proof_verdict.py
             scripts/ci/ui_shot_check.py
+            scripts/cmux-next/proof_relevance.py
+            scripts/cmux-next/look_flow.py
+            scripts/cmux-next/look-flows
             scripts/cmux-next/ui_routes.py
             cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
             scripts/ci/proof_record.py
@@ -981,10 +1029,16 @@ jobs:
             scripts/ci/pr_media_ocr_tesseract.py
             scripts/ci/pr_media_ocr.swift
             scripts/cmux-next/hot-verify-ci.py
+            scripts/cmux-next/ui_proof_clip.py
+            scripts/cmux-next/ui_proof_suites.py
+            scripts/cmux-next/ui-proof-suites
             scripts/cmux-next/hot-verify-pr.sh
             scripts/ci/gh_budget_wait.sh
             scripts/ci/ui_proof_verdict.py
             scripts/ci/ui_shot_check.py
+            scripts/cmux-next/proof_relevance.py
+            scripts/cmux-next/look_flow.py
+            scripts/cmux-next/look-flows
             scripts/cmux-next/ui_routes.py
             cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
             scripts/ci/proof_record.py
@@ -1145,6 +1199,112 @@ jobs:
             echo "needs_build=false" >> "$GITHUB_OUTPUT"
             ls "$RUNNER_TEMP/hv/media" 2>/dev/null | sed 's/^/staged: /' || true
           fi
+      # Host-World proof is selected from the same PR metadata as the plan half. Recompute it in the result run so
+      # the fleet hand-off stays data-only and does not require the controller to understand another request field.
+      - name: Plan Host-World UI proof suites for the result
+        id: ui-proof-plan
+        if: ${{ steps.stage.outputs.needs_build == 'false' && steps.stage.outputs.nothing != 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: 30
+          PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          meta="$RUNNER_TEMP/ui-proof-pr.json"
+          gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json title,body,labels > "$meta"
+          mapfile -t changed < <(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          mapfile -t labels < <(python3 - "$meta" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          for item in data.get("labels", []):
+              if item.get("name"):
+                  print(item["name"])
+          PY
+          )
+          mapfile -t pr_meta < <(python3 - "$meta" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          print(data.get("title") or "")
+          print(data.get("body") or "")
+          PY
+          )
+          args=(plan --json --files)
+          ((${#changed[@]})) && args+=("${changed[@]}")
+          args+=(--pr-title "${pr_meta[0]:-}" --pr-body "${pr_meta[1]:-}")
+          for label in "${labels[@]}"; do args+=(--pr-label "$label"); done
+          python3 scripts/cmux-next/ui_proof_suites.py "${args[@]}" > "$RUNNER_TEMP/ui-proof-plan.json"
+          selected="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(",".join(x["name"] for x in d.get("selected", [])))' "$RUNNER_TEMP/ui-proof-plan.json")"
+          echo "plan=$RUNNER_TEMP/ui-proof-plan.json" >> "$GITHUB_OUTPUT"
+          echo "suites=${selected:-none}" >> "$GITHUB_OUTPUT"
+          echo "ui-proof suites: ${selected:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Package Host-World UI proof clips
+        id: ui-proof-package
+        if: ${{ steps.ui-proof-plan.outcome == 'success' && steps.ui-proof-plan.outputs.suites != '' && steps.ui-proof-plan.outputs.suites != 'none' }}
+        env:
+          PLAN: ${{ steps.ui-proof-plan.outputs.plan }}
+          OUT: ${{ steps.stage.outputs.out }}
+          PROOF_DIR: ${{ runner.temp }}/ui-proof
+        run: |
+          set -euo pipefail
+          python3 - "$PLAN" "$OUT" "$PROOF_DIR" <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+
+          plan_path, out_path, proof_path = map(Path, sys.argv[1:])
+          plan = json.loads(plan_path.read_text())
+          out = Path(out_path)
+          proof = Path(proof_path)
+          proof.mkdir(parents=True, exist_ok=True)
+          stage = json.loads((Path(os.environ["RUNNER_TEMP"]) / "hv" / "stage.json").read_text())
+          allowed = {item.get("rel") for item in stage.get("staged", []) if isinstance(item, dict)}
+          candidates = [
+              ("video.mp4", ".video-timestamps.json"),
+              ("flow/after.mp4", "flow/.after-timestamps.json"),
+              ("flow/before.mp4", "flow/.before-timestamps.json"),
+          ]
+          packaged = []
+          for item in plan.get("selected", []):
+              name = str(item.get("name") or "")
+              if not name:
+                  continue
+              source = next(((out / clip, out / timestamps) for clip, timestamps in candidates
+                             if clip in allowed and (out / clip).is_file()), None)
+              if source is None:
+                  print(f"::warning title=ui proof::{name}: no privacy-approved video in the look output")
+                  continue
+              clip, timestamps = source
+              dest = proof / name
+              cmd = [sys.executable, "scripts/cmux-next/ui_proof_clip.py", "package",
+                     "--suite", name, "--out", str(dest), "--clip", str(clip),
+                     "--fps", str(int(item.get("fps") or 120)), "--why", str(item.get("why") or ""),
+                     "--backend", str(item.get("backend") or "host-world-native"),
+                     "--budgets", json.dumps(item.get("budgets") or {}), "--json"]
+              if timestamps.is_file():
+                  cmd += ["--timestamps", str(timestamps)]
+              try:
+                  subprocess.run(cmd, check=True)
+              except subprocess.CalledProcessError as exc:
+                  print(f"::warning title=ui proof::{name}: packaging failed with exit {exc.returncode}")
+                  continue
+              packaged.append(name)
+          (proof / "manifest.json").write_text(json.dumps({"schema": "cmux.ui-proof-ci.v1", "suites": packaged}, indent=2) + "\n")
+          print("packaged=" + ",".join(packaged))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"has_proof={'true' if packaged else 'false'}\n")
+              output.write(f"suites={','.join(packaged) or 'none'}\n")
+          PY
+      - name: Upload Host-World UI proof bundle
+        id: ui-proof-upload
+        if: ${{ steps.ui-proof-package.outputs.has_proof == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-proof-${{ inputs.pr }}-${{ inputs.head }}
+          path: ${{ runner.temp }}/ui-proof
+          if-no-files-found: error
+          retention-days: 3  # retention-class: report
       # The dispatch below ran on github.token alone, and gh_budget_wait.sh slept out its spent hour (default 3600 s):
       # 2026-11-26 13-19Z, 212 of 373 post the look runs spent over 400 s (job 139931240089: 2,654 s), a Linux runner
       # held for one API call. It goes out on the pools first, then the job's cmux-bot spare (actions: write, minted
@@ -1234,6 +1394,10 @@ jobs:
           GALLERY: ${{ steps.gallery.outputs.gallery }}
           EVENT_AT: ${{ inputs.event_at }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          UI_PROOF_DIR: ${{ runner.temp }}/ui-proof
+          UI_PROOF_PLAN: ${{ steps.ui-proof-plan.outputs.plan }}
+          UI_PROOF_SUITES: ${{ steps.ui-proof-package.outputs.suites }}
+          UI_PROOF_ARTIFACT_URL: ${{ steps.ui-proof-upload.outputs.artifact-url }}
         with:
           private-terms: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
           agent-authors: ${{ vars.PR_MEDIA_AGENT_AUTHORS }}
@@ -1264,6 +1428,25 @@ jobs:
             python3 scripts/cmux-next/hot-verify-ci.py render "$OUT" --pr "$PR" --head "$HEAD_SHA" \
               --repo "$GITHUB_REPOSITORY" --stage-json "$hv/stage.json" --run-url "$RUN_URL" \
               ${uploaded[@]+"${uploaded[@]}"} ${gallery[@]+"${gallery[@]}"} ${event[@]+"${event[@]}"} > "$hv/comment.md"
+            if [[ -n "${UI_PROOF_ARTIFACT_URL:-}" && -n "${UI_PROOF_SUITES:-}" && "${UI_PROOF_SUITES}" != none ]]; then
+              {
+                echo "### Host-World UI proof"
+                echo ""
+                echo "The selected scenario proof bundles are available in the [downloadable artifact](${UI_PROOF_ARTIFACT_URL})."
+                for suite in ${UI_PROOF_SUITES//,/ }; do
+                  verdict="$(python3 - "$UI_PROOF_DIR/$suite/clip-proof.json" <<'PY'
+            import json, sys
+            try:
+                print(json.load(open(sys.argv[1])).get("frame_budget", {}).get("verdict", "unmeasured"))
+            except (OSError, ValueError):
+                print("unmeasured")
+            PY
+                  )"
+                  echo "- \`$suite\` frame budget: **$verdict**"
+                done
+                echo ""
+              } >> "$hv/comment.md"
+            fi
             python3 scripts/cmux-next/hot-verify-ci.py post "$hv/comment.md" --pr "$PR" --head "$HEAD_SHA" \
               --repo "$GITHUB_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"
       # The look above is only pictures in a comment; cmux/ui-proof (pr-router.yml, scripts/ci/ui_proof_verdict.py)
@@ -1335,7 +1518,7 @@ jobs:
       # reds, rerun green). The cmux-bot App's own hour, minted here, is the spare that needs no push.
       - name: Mint the cmux-bot spare token
         id: status-spare-token
-        if: ${{ always() && vars.CMUX_BOT_APP_ID != '' }}
+        if: ${{ always() && !cancelled() && vars.CMUX_BOT_APP_ID != '' && steps.check.outputs.ok == 'true' && inputs.kind != 'merge' && (steps.result.outcome == 'failure' || steps.result.outputs.tar == 'false' || steps.stage.outcome == 'failure' || steps.stage.outputs.again == 'true' || steps.stage.outputs.needs_build == 'true') }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0

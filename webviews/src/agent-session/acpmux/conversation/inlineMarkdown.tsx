@@ -25,6 +25,8 @@ import { proseText } from "./proseText";
 import { AnnotationRef } from "../annotations/AnnotationRef";
 import { DIRECTIVE_RE } from "../annotations/annotationModel";
 import { InlineImage } from "./InlineImage";
+import { HelperLinkChip } from "./HelperLinkChip";
+import { conversationHrefId, helperCodeTarget, type HelperLinkIndex } from "./helperLinks";
 import type { ClaimCheck } from "../model";
 
 const linkIcon = (href: string) => {
@@ -56,8 +58,14 @@ export type InlineOptions = {
    *  is rarely this repository's pull request (Leo 2026-10-29: "these auto render to the pr
    *  instead of just #1 #2..."). `owner/repo#N` and addresses still link there. */
   linkBareReferences?: boolean;
+  /** Whether a bare `#N` rendered outside a transcript (`ReferenceScopeContext === null`) may fall
+   *  back to `githubRepository` (default true). Off when `githubRepository` was guessed from prose
+   *  (`mentionedRepository`) rather than a real folder remote. */
+  allowBareFallback?: boolean;
   /** The chats the open chat started, whose names draw as chips (started/startedSessions.ts). */
   started?: StartedMentions;
+  /** Child helpers/subagents of this chat, matched ahead of bare GitHub commit SHAs and via `conversation://`. */
+  helpers?: HelperLinkIndex;
   /** A sent prompt's skills by shown name, with their descriptions: each `/name` in the renderer's
    *  plain text draws as a skill word (SkillWord.tsx), never in code. */
   skills?: ReadonlyMap<string, string>;
@@ -95,8 +103,53 @@ function lineLabel(path: string, written: string): string | undefined {
 /// backtick) takes its place, and `keptCode` gives its content back when the span draws. The
 /// stand-in never reaches the page. A span of several backticks drops one space from each end of
 /// its content when both have one, as CommonMark does.
-function keepCodeSpans(source: string): { text: string; codes: string[] } | undefined {
-  const spans = codeSpans(source);
+function isEscaped(source: string, index: number): boolean {
+  let slashes = 0;
+  for (let i = index - 1; i >= 0 && source[i] === "\\"; i--) slashes++;
+  return slashes % 2 === 1;
+}
+
+function unescapedCodeSpans(source: string): ReturnType<typeof codeSpans> {
+  if (!source.includes("`")) return [];
+  if (!source.includes("\\")) return codeSpans(source);
+  const out: ReturnType<typeof codeSpans> = [];
+  let at = 0;
+  while (at < source.length) {
+    const tick = source.indexOf("`", at);
+    if (tick < 0) break;
+    if (isEscaped(source, tick)) {
+      at = tick + 1;
+      continue;
+    }
+    let open = tick;
+    while (source[open] === "`") open++;
+    const run = open - tick;
+    const closer = "`".repeat(run);
+    let from = open;
+    let found = -1;
+    while (from < source.length) {
+      const next = source.indexOf(closer, from);
+      if (next < 0) break;
+      let stop = next;
+      while (source[stop] === "`") stop++;
+      if (stop - next === run && source[next - 1] !== "`") {
+        found = next;
+        break;
+      }
+      from = stop;
+    }
+    if (found >= 0) {
+      out.push({ start: tick, end: found + run, inner: [open, found], run });
+      at = found + run;
+    } else {
+      at = open;
+    }
+  }
+  return out;
+}
+
+function keepCodeSpans(source: string, commonmark = false): { text: string; codes: string[] } | undefined {
+  const spans = commonmark ? codeSpans(source) : unescapedCodeSpans(source);
   if (!spans.length) return undefined;
   const codes: string[] = [];
   let text = "";
@@ -118,6 +171,13 @@ function keptCode(raw: string, opts: InlineOptions): string {
   return kept ? (opts.codes![Number(kept[1])] ?? raw) : raw;
 }
 
+/// Restore any code-span stand-ins (`keepCodeSpans`) inside plain text that bypasses `renderInline`
+/// (image `alt` attributes, session chip labels, math source).
+export function restoreCodes(source: string, opts: InlineOptions): string {
+  if (!opts.codes || !source.includes("\uE000")) return source;
+  return source.replace(/\uE000(\d+)\uE001/g, (raw, index) => opts.codes![Number(index)] ?? raw);
+}
+
 const NO_FOLDERS: readonly string[] = [];
 /// The one folder a relative code path is looked up in: the session's own (the host resolves it).
 const SESSION_FOLDER: readonly string[] = [""];
@@ -125,8 +185,10 @@ const SESSION_FOLDER: readonly string[] = [""];
 /// A link label that only repeats the link's own path (`[file:///a/b.html](file:///a/b.html)`,
 /// also in code): the chip names the file, as a bare path's chip does.
 /// A label with another line (`[a.ts:8](a.ts:9)`) keeps its own words.
-function repeatsPath(label: string, href: string, path: string): boolean {
-  const text = label.trim().replace(/^`([^`]+)`$/, "$1");
+function repeatsPath(label: string, href: string, path: string, opts: InlineOptions): boolean {
+  const trimmed = label.trim();
+  const code = /^`([^`]+)`$/.exec(trimmed);
+  const text = code ? keptCode(code[1]!, opts) : trimmed;
   return linkPath(text) === path && lineOf(text) === lineOf(href);
 }
 
@@ -141,11 +203,16 @@ export function linkLabel(source: string, opts: InlineOptions): ReactNode {
 }
 
 const DIRECTIVE_EXACT_RE = new RegExp(`^${DIRECTIVE_RE.source}$`);
+// Every branch of `INLINE_RE` starts with one of these characters; plain prose without them
+// can skip `keepCodeSpans`, `capDataUrls`, and `INLINE_RE.matchAll` completely.
+const MAY_HAVE_INLINE_SYNTAX = /[`*~_[\n$\\<]/;
 
 /** Render inline Markdown (code, bold, italic, strikethrough, links, line breaks). */
 export function renderInline(source: string, outer: InlineOptions = {}): ReactNode[] {
+  if (!source) return [];
+  if (!MAY_HAVE_INLINE_SYNTAX.test(source)) return proseText(source, "t0", outer);
   const refs: string[] = [];
-  const kept = outer.commonmark && !outer.codes ? keepCodeSpans(source) : undefined;
+  const kept = !outer.codes ? keepCodeSpans(source, outer.commonmark === true) : undefined;
   const text = capDataUrls(kept ? kept.text : source, refs);
   const withCodes = kept ? { ...outer, codes: kept.codes } : outer;
   const opts = refs.length ? { ...withCodes, dataRefs: refs } : withCodes;
@@ -159,9 +226,16 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
     const named = m[1] ? opts.started?.mentions.find((mention) => mention.text === inner) : undefined;
     // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).
     const directive = m[1] && !opts.insideLink ? DIRECTIVE_EXACT_RE.exec(inner) : null;
+    const helperCode = m[1] && !opts.insideLink && opts.helpers ? helperCodeTarget(inner, opts.helpers) : undefined;
     if (directive) out.push(<AnnotationRef key={k++} index={Number(directive[1])} id={directive[2] || undefined} />);
     else if (named)
       out.push(<StartedSessionChip key={k++} mention={named} text={named.text} onOpen={opts.started!.open} />);
+    else if (helperCode)
+      out.push(
+        <HelperLinkChip key={k++} helper={helperCode}>
+          {inner.trim()}
+        </HelperLinkChip>,
+      );
     else if (m[1]) {
       const path = codePath(inner);
       const code = (
@@ -210,11 +284,17 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
         githubRepository: undefined,
         linkGithubReferences: false,
         started: undefined,
+        helpers: undefined,
         claims: undefined,
       };
       // A link to a session (`cmux://session/<id>`) the open chat started opens that chat.
       const linked = /^[a-z][\w+.-]*:\/\/session\/([\w-]+)$/i.exec(lm[2])?.[1];
       const named = linked ? opts.started?.mentions.find((mention) => mention.sessionId === linked) : undefined;
+      // An explicit `conversation://<id>` link resolves to a matching child helper/subagent or session.
+      const convId = href ? undefined : conversationHrefId(lm[2]);
+      const convHelper = convId
+        ? (opts.helpers?.resolveConversation?.(convId) ?? opts.helpers?.resolve(convId, { exactAnyLength: true }))
+        : undefined;
       const app = href ? undefined : appHref(lm[2]);
       // An agent pointing at an open ask (`cmux://needs-you/<permissionId>`, needsYou/links.ts):
       // a chip that opens the header's Needs you list on it, so the ask is never restated. With the
@@ -229,14 +309,22 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
           </button>,
         );
       else if (named)
-        out.push(<StartedSessionChip key={k++} mention={named} text={lm[1]} onOpen={opts.started!.open} />);
+        out.push(
+          <StartedSessionChip key={k++} mention={named} text={restoreCodes(lm[1], opts)} onOpen={opts.started!.open} />,
+        );
+      else if (convHelper)
+        out.push(
+          <HelperLinkChip key={k++} helper={convHelper}>
+            {linkLabel(lm[1], labelOpts)}
+          </HelperLinkChip>,
+        );
       else if (path)
         out.push(
           <PathChip
             key={k++}
             path={path}
             line={lineOf(lm[2])}
-            label={repeatsPath(lm[1], lm[2], path) ? lineLabel(path, lm[2]) : linkLabel(lm[1], labelOpts)}
+            label={repeatsPath(lm[1], lm[2], path, opts) ? lineLabel(path, lm[2]) : linkLabel(lm[1], labelOpts)}
           />,
         );
       else if (app) {
@@ -285,9 +373,11 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
         );
       }
     } else if (m[6]) out.push(<br key={k++} />);
-    else if (m[7]) out.push(<MathInline key={k++} tex={t.slice(2, -2).trim()} display />);
+    else if (m[7]) out.push(<MathInline key={k++} tex={restoreCodes(t.slice(2, -2).trim(), opts)} display />);
     else if (m[8])
-      out.push(<MathInline key={k++} tex={t.startsWith("\\(") ? t.slice(2, -2).trim() : t.slice(1, -1)} />);
+      out.push(
+        <MathInline key={k++} tex={restoreCodes(t.startsWith("\\(") ? t.slice(2, -2).trim() : t.slice(1, -1), opts)} />,
+      );
     else if (m[9]) out.push(t.slice(1));
     else if (m[10]) {
       const id = t.slice(2, -1);

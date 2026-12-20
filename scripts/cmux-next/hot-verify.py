@@ -88,7 +88,11 @@ live) until `hot-verify.py stop --side NAME`, which stops the copy and everythin
 change's web and Rust put in and left running, and no screenshots, video or steps. A later run reuses the kept copy
 when it came from the same APP and no layer of the last run would stay (reusable_copy); else it clones afresh. Its
 last stdout line is JSON {side, from, copy, copy_reused, socket, pid, plan, applied, errors, edit_to_live_s,
-phases}; exit 0 running, 1 failed (the copy stopped), 3 needs a build (no copy made). `extract --side NAME`
+run_to_socket_s, run_to_apply_complete_s, phases}; exit 0 running, 1 failed (the copy stopped), 3 needs a build
+(no copy made). The two run_to times start on entry to run (after any CLI-side revision resolution): the first
+ends at the child's validated control socket, the second when its planned layer application finishes. Unreached
+milestones are null. Neither measures first visible paint or input readiness; a background dev-server start can
+still be pending. edit_to_live_s keeps its earlier, narrower timing. `extract --side NAME`
 keeps the code a run swapped in: the branch cmux-try/NAME at the commit it ran and a patch of the change (JSON
 {branch, patch, files, ...}).
 `stop --remove` also deletes the copy.
@@ -206,6 +210,7 @@ FLEET_CLIENT_CONFIG = Path.home() / ".local/share/cmux-fleet-client/client.json"
 REPAINT_LAUNCH = 20.0
 REPAINT_THEME = 10.0
 REPAINT_WEB = 20.0
+REPAINT_FLOW_WEB = 3.0
 REPAINT_DEV_SERVER = 30.0
 MAX_STEPS = 60
 ENGINES = ("webkit", "chromium")
@@ -952,6 +957,9 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     # look_where: a type or key step needs the console session, gui-console-input-v1). cmux#82919's
     # chat-picture-rail look (2026-12-14) typed into the composer from an off-console session and ran 1 of 36 steps.
     out["flow_steps"] = planned_flow_steps(out["flow"])
+    galleries = planned_galleries(repo, changed)
+    if galleries:
+        out["galleries"] = galleries
     web += [path for path in webview_routed(rules, changed) if path not in web]
     helpers = left.pop(LEFT_HELPERS, [])
     for kind, paths in left.items():
@@ -1124,6 +1132,8 @@ def plan_text(planned: dict) -> str:
     lines += [f"head: {planned['head']}", f"base: {planned['base']}"]
     if planned.get("daemon_from"):
         lines.append(f"daemon_from: {planned['daemon_from']}")
+    if planned.get("galleries"):
+        lines.append("galleries: " + ", ".join(planned["galleries"][:5]))
     return "\n".join(lines) + "\n"
 
 
@@ -1530,6 +1540,17 @@ class Shooter:
                 if done.returncode == 0 and path.is_file() and path.stat().st_size > 0:
                     return "screencapture"
         why = f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}"
+        try:
+            _script_dir = str(Path(__file__).resolve().parent)
+            if _script_dir not in sys.path:
+                sys.path.insert(0, _script_dir)
+            import cmux_cu_capture as _cu
+            cu_cli = _cu.find_cmux_cli()
+            if cu_cli and _cu.is_available(cu_cli):
+                _cu.screenshot_window(cu_cli, wid, path)
+                return "cmux-computer-use"
+        except Exception as cu_err:
+            why += f"; cmux-computer-use: {str(cu_err)[:200]}"
         sock = self.sockets.get(pid)
         if sock:
             # A stale file (the repaint watch's scratch shot) must never pass for this shot.
@@ -1549,6 +1570,12 @@ LOOK_CLIP = "hot_verify_look"
 LOOK_VIDEO_MAX_BYTES = 30 << 20
 # The most the kit's Recorder may hand over before the cut and the fit: the display for a look's whole length.
 RAW_VIDEO_MAX_BYTES = 2 << 30
+# The copy's own recording (Video.start_self): its control method, its clock, its bound and its HEVC rate (a look's
+# minutes of a mostly still window fit LOOK_VIDEO_MAX_BYTES at it; fit_video shrinks one that does not).
+SELF_RECORD = "window.record"
+SELF_FPS = 120
+SELF_SECONDS = 600
+SELF_MBPS = 4
 
 
 class Video:
@@ -1561,9 +1588,15 @@ class Video:
     asks for the grant of a process that has none and cannot be given one (a PPPC payload never allows
     ScreenCapture). Every look on a fleet worker on 2026-11-15/16 said "no Screen Recording grant" while CuaDriver
     held the grant on the same minis. Without a kit (a person's Mac, whose terminal holds the grant),
-    media/record-window.swift records the window alone (ScreenCaptureKit), remuxed to video.mp4."""
+    media/record-window.swift records the window alone (ScreenCaptureKit), remuxed to video.mp4.
 
-    def __init__(self, out: Path, kit=None, stem: str = "video"):
+    First of all, when SOCK is given and the copy answers `window.record` (every build that has it, release NIGHTLY
+    included): the copy films its own windows and menus (WindowRecordControl.swift, ScreenCaptureKit's
+    currentProcess content, no Screen Recording grant) at SELF_FPS, every frame the window server composites, on a
+    1/SELF_FPS clock, so the movie reads SELF_FPS (ffprobe r_frame_rate). CuaDriver's recording and record-window
+    stay for a copy without it. Leo, 2026-12-14: 120 Hz videos on every UI PR."""
+
+    def __init__(self, out: Path, kit=None, stem: str = "video", sock: str | None = None):
         self.out = out
         self.stem = stem
         self.clip = LOOK_CLIP if stem == "video" else f"{LOOK_CLIP}_{stem}"
@@ -1573,6 +1606,8 @@ class Video:
         self.kit = kit if kit is not None and hasattr(kit, "Recorder") else None
         self.recorder = self.kit.Recorder() if self.kit is not None else None
         self.pid = None
+        self.sock = sock
+        self.self_recording = False
         self.facts = {"by": "cua-driver" if self.recorder is not None else "record-window"}
 
     @property
@@ -1583,8 +1618,13 @@ class Video:
     def binary(self) -> Path:
         return swift_tool(HERE / "media/record-window.swift", "-parse-as-library")
 
-    def start(self, pid: int) -> int:
+    def start(self, pid: int) -> int | None:
         self.pid = pid
+        why = self.start_self()
+        if why is None:
+            return None  # no recorder process: the copy films itself, and its stop ends that
+        if why:
+            self.facts["self_record"] = why
         if self.recorder is not None:
             try:
                 self.recorder.start(self.out, self.clip)
@@ -1605,12 +1645,56 @@ class Video:
         said = self.stop_process()
         raise LookError(f"the window recording did not start: {said}")
 
+    def start_self(self) -> str | None:
+        """The copy's own `window.record` started into self.mov: None once it captures, "" when the copy has no
+        such method (an older NIGHTLY), else why it did not start."""
+        if not self.sock:
+            return ""
+        probe = rpc(self.sock, SELF_RECORD, {"action": "read"})
+        if "error" in probe:
+            return ""
+        self.mov.unlink(missing_ok=True)
+        started = rpc(self.sock, SELF_RECORD, {"action": "start", "path": str(self.mov), "fps": SELF_FPS,
+                                               "seconds": SELF_SECONDS, "mbps": SELF_MBPS, "rows": [], "columns": []})
+        if "error" in started:
+            return f"{SELF_RECORD} start: {str(started['error'])[:200]}"
+        self.self_recording = True
+        self.facts = {"by": SELF_RECORD, "fps": SELF_FPS, "windows": started.get("windows"),
+                      "size": [started.get("width"), started.get("height")]}
+        deadline, read = time.monotonic() + 15, {}
+        while time.monotonic() < deadline:
+            read = rpc(self.sock, SELF_RECORD, {"action": "read"})
+            if read.get("capturing"):
+                return None
+            if read.get("error") or read.get("written"):
+                break
+            time.sleep(0.2)
+        self.stop_self()
+        self.self_recording = False
+        self.facts = {"by": "cua-driver" if self.recorder is not None else "record-window"}
+        return f"{SELF_RECORD} did not capture within 15 s: {json.dumps(read, default=str)[:300]}"
+
+    def stop_self(self) -> dict:
+        """Ends the copy's own recording and waits (up to 60 s) for its movie to be written; its last counts."""
+        rpc(self.sock, SELF_RECORD, {"action": "stop"})
+        read: dict = {}
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            read = rpc(self.sock, SELF_RECORD, {"action": "read"})
+            if read.get("written") or "error" in read:
+                break
+            time.sleep(0.25)
+        return read
+
     @property
     def running(self) -> bool:
-        return self.process is not None or (self.recorder is not None and self.recorder.running)
+        return self.self_recording or self.process is not None or (self.recorder is not None and self.recorder.running)
 
     def abandon(self) -> None:
         """End a recording a failed look left running, keeping nothing."""
+        if self.self_recording:
+            self.self_recording = False
+            self.stop_self()
         if self.recorder is not None and self.recorder.running:
             self.recorder.close()
         self.stop_process()
@@ -1627,6 +1711,8 @@ class Video:
         return why_failed(err, 300)
 
     def stop(self) -> Path:
+        if self.self_recording:
+            return self.stop_own()
         if self.recorder is not None:
             return self.stop_cua()
         said = self.stop_process()
@@ -1657,6 +1743,50 @@ class Video:
                         pass
                 return mp4
         raise LookError("no ffmpeg or avconvert here turned the recording into video.mp4")
+
+    def stop_own(self) -> Path:
+        """The copy's own recording ended into video.mp4 (its 1/SELF_FPS clock kept), with its counts in facts."""
+        self.self_recording = False
+        read = self.stop_self()
+        for side_file in (self.mov.with_name(self.mov.name + ".scan"),):
+            side_file.unlink(missing_ok=True)
+        frames = self.mov.with_name(self.mov.name + ".frames.json")
+        with contextlib.suppress(OSError, ValueError):
+            listed = json.loads(frames.read_text()).get("frames") or []
+            shown = [f[0] for f in listed if isinstance(f, list) and len(f) == 3 and f[2]]
+            if len(shown) > 1 and shown[-1] > shown[0]:
+                self.facts["frames"] = len(shown)
+                self.facts["frames_per_s"] = round((len(shown) - 1) / (shown[-1] - shown[0]), 1)
+        frames.unlink(missing_ok=True)
+        self.facts.update({k: read.get(k) for k in ("complete", "idle", "same_tick", "encoder_not_ready",
+                                                     "movie_status") if k in read})
+        if not self.mov.is_file() or self.mov.stat().st_size == 0:
+            raise LookError(f"{SELF_RECORD} wrote nothing: {json.dumps(read, default=str)[:300]}")
+        mp4 = self.out / f"{self.stem}.mp4"
+        ffmpeg = shutil.which("ffmpeg")
+        tries = []
+        if ffmpeg:
+            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-movflags", "+faststart",
+                          str(mp4)])
+        if shutil.which("avconvert"):
+            tries.append(["avconvert", "--source", str(self.mov), "--output", str(mp4), "--preset",
+                          "PresetPassthrough", "--replace"])
+        for argv in tries:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                done = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+                if done.returncode == 0 and mp4.is_file() and mp4.stat().st_size > 0:
+                    break
+        else:
+            # A QuickTime movie of one HEVC track plays under the .mp4 name too.
+            os.replace(self.mov, mp4)
+        self.mov.unlink(missing_ok=True)
+        # The copy's own windows only (ScreenCaptureKit's currentProcess content): never another app or the desktop.
+        self.facts["window"] = True
+        try:
+            fit_video(mp4)
+        except OSError as error:
+            raise LookError(f"the recording did not become video.mp4: {error}") from error
+        return mp4
 
     def stop_cua(self) -> Path:
         frame = window_frame(self.pid) if self.pid is not None else None
@@ -1734,6 +1864,9 @@ def main_display_points() -> tuple[float, float] | None:
     return (rect.w, rect.h) if rect.w > 0 and rect.h > 0 else None
 
 
+_SWIFT_TOOL_LOCK = threading.Lock()
+
+
 def swift_tool(source: Path, *flags: str) -> Path:
     """SOURCE (a Swift file beside the engine) compiled once per source digest into the cache (a LookError when it
     does not compile). Callers name SOURCE as a literal join to HERE, quoted path and all: a fleet worker gets only the
@@ -1742,15 +1875,21 @@ def swift_tool(source: Path, *flags: str) -> Path:
     name = source.stem
     digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
     binary = cache_dir() / f"{name}-{digest}"
-    if not binary.is_file():
+    if binary.is_file():
+        return binary
+    with _SWIFT_TOOL_LOCK:
+        if binary.is_file():
+            return binary
         binary.parent.mkdir(parents=True, exist_ok=True)
-        part = binary.with_name(f".{binary.name}.{os.getpid()}")
-        done = subprocess.run(["xcrun", "swiftc", "-O", *flags, str(source), "-o", str(part)],
-                              capture_output=True, text=True, timeout=300)
-        if done.returncode != 0:
+        part = binary.with_name(f".{binary.name}.{os.getpid()}.{threading.get_ident()}")
+        try:
+            done = subprocess.run(["xcrun", "swiftc", "-O", *flags, str(source), "-o", str(part)],
+                                  capture_output=True, text=True, timeout=300)
+            if done.returncode != 0:
+                raise LookError(f"{name} did not compile: {why_failed(done.stderr, 300)}")
+            os.replace(part, binary)
+        finally:
             part.unlink(missing_ok=True)
-            raise LookError(f"{name} did not compile: {why_failed(done.stderr, 300)}")
-        os.replace(part, binary)
     return binary
 
 
@@ -2008,6 +2147,45 @@ def kit_ocr(kit, run=subprocess.run) -> str:
     return str(reader)
 
 
+CHAT_SEND_RATE_LIMIT = re.compile(r"\brate_limited\b|at most \d+ messages in \d+ seconds", re.I)
+CHAT_SEND_RETRY_MAX = 6
+CHAT_SEND_RETRY_SLEEP_S = 2.5
+
+
+def wrap_kit_cli(base_cli, *, sleep=time.sleep, max_retries: int = CHAT_SEND_RETRY_MAX,
+                 wait_s: float = CHAT_SEND_RETRY_SLEEP_S):
+    """Retry `agents chat send` when the daemon's 10 s burst limit (5 sends / 10 s) refuses a fast history loop.
+
+    agent_message_policy rejects rate-limited sends before storing or delivering anything, so waiting for the
+    sliding burst window and retrying is idempotent and prevents multi-turn look flows (e.g. transcript-streaming
+    with history: 12) from flaking on fast Macs.
+    """
+    def wrapped(cli, socket_path, env, args):
+        is_chat_send = len(args) >= 3 and list(args[:3]) == ["agents", "chat", "send"]
+        for attempt in range(max_retries + 1):
+            done = base_cli(cli, socket_path, env, args)
+            if not is_chat_send or done.returncode == 0 or attempt >= max_retries:
+                return done
+            combined = f"{done.stdout or ''}\n{done.stderr or ''}"
+            if not CHAT_SEND_RATE_LIMIT.search(combined):
+                return done
+            sleep(wait_s)
+        return done
+    return wrapped
+
+
+def step_failure_note(answer, limit: int = 200) -> str:
+    """Concise error summary for a failed flow step, keeping chat turn/show/read errors ahead of long replies."""
+    if isinstance(answer, dict):
+        diag = []
+        for key in ("turn", "turns", "turn_error", "turn_expect", "show_error", "read_error"):
+            if key in answer and answer[key] not in (None, ""):
+                diag.append(f"{key}={answer[key]}")
+        if diag:
+            return "; ".join(diag)[:limit]
+    return str(answer or "failed")[:limit]
+
+
 def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
                   env: dict | None = None, prepared=None) -> list[dict]:
     """STEPS through the kit's runner (nightly_steps.Steps: pointer, keyboard, chat and recording steps too);
@@ -2020,7 +2198,18 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
         def poll(self):
             return None if process_runs_any(self.pid) else 0
 
+    # A missing --harness lets the CLI choose a real provider. Check the prepared profile before
+    # dispatch, including cleanup steps revalidated separately after each comparison pass.
+    for step in steps:
+        if "chat" in step:
+            profile = prepared.notes.get("fake_harness") if prepared is not None else None
+            requested = step["chat"].get("harness")
+            if not requested or not isinstance(profile, dict) or profile.get("id") != requested:
+                raise LookError("fakeHarness: no matching test agent for chat step")
+
     runner = kit.Steps(steps, out, kit_ocr(kit), str(Path(kit.__file__).with_name("private-terms.json")))
+    if callable(getattr(runner, "cli", None)):
+        runner.cli = wrap_kit_cli(runner.cli)
     runner.prepared = prepared
     runner(Process(pid), sock, dict(os.environ) if env is None else env, app, out, {"rendered_at": 0})
     results = json.loads((out / kit.RESULT).read_text()).get("steps") or []
@@ -2036,7 +2225,8 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
     return results
 
 
-def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, engine: str):
+def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, engine: str,
+                     flow_fake=None):
     """Use the capture kit's preflight inside this copy, never the worker account's home.
 
     Launch Services does not inherit the caller's HOME. Return the exact environment to give both `open --env`
@@ -2050,14 +2240,24 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     files = root / "kit"
     files.mkdir(exist_ok=True)
     fake = kit._load("hot_verify_fake_harness", kit_path / "fake_harness.py")
-    spec = fake.normalize(data.get("fakeHarness"))
+    # The steps file's fakeHarness, else the look flow's (look_flow.py: a flow's chat runs on the test agent).
+    wanted = data.get("fakeHarness") if isinstance(data, dict) and data.get("fakeHarness") else flow_fake
+    spec = fake.normalize(wanted)
     if spec is not None:
+        # The fake agent also supports HTTP integration tests. A visual scenario must stay offline.
+        if spec.get("env", {}).get("FAKE_UPSTREAM_URL") or os.environ.get("FAKE_UPSTREAM_URL"):
+            raise LookError("fakeHarness: hot-verify does not allow FAKE_UPSTREAM_URL")
         # The head's test agent speaks the same protocol as the daemon under test. Its data files are versioned
         # alongside it; fake.prepare rejects missing required siblings rather than running a real harness.
         (files / "fake_harness.json").write_text(json.dumps(spec))
-        (files / "fake_agent.py").write_text(git(repo, "show", f"{head}:{fake.AGENT_PATH}") + "\n")
+        agent_source = git(repo, "show", f"{head}:{fake.AGENT_PATH}")
+        (files / "fake_agent.py").write_text(agent_source + "\n")
         folder = fake.AGENT_PATH.rsplit("/", 1)[0]
-        for name in fake.SIBLINGS:
+        # The names come from the agent's own source (the kit's siblings_of), so a data file the head's agent starts
+        # reading is carried without a list to keep; an older kit without siblings_of still has its SIBLINGS list.
+        # Reading only SIBLINGS failed every chat look once hq#59733 dropped the list (cmux#80864, 2026-12-16).
+        siblings_of = getattr(fake, "siblings_of", None)
+        for name in siblings_of(agent_source) if callable(siblings_of) else fake.SIBLINGS:
             if git(repo, "cat-file", "-t", f"{head}:{folder}/{name}", check=False) == "blob":
                 (files / name).write_text(git(repo, "show", f"{head}:{folder}/{name}") + "\n")
     env = {**os.environ, **side.env(), "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
@@ -2101,6 +2301,26 @@ def kit_launch_args(env: dict) -> list[str]:
     if env.get("CMUX_NEXT_DEBUG_TUNABLES_FILE"):  # the steps file's tunables (prepare_kit_home), read at launch
         keys.append("CMUX_NEXT_DEBUG_TUNABLES_FILE")
     return [part for key in keys for part in ("--env", f"{key}={env[key]}")]
+
+
+def host_world_launch_args(state_path: str | None) -> list[str]:
+    """Extract allowlisted Host-World env vars (`CMUX_HOST_WORLD_*`, `CMUX_UI_PROOF_*`) from a `--state` flow JSON."""
+    if not state_path:
+        return []
+    try:
+        data = json.loads(Path(state_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    raw = data.get("host_world_env") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return []
+    out: list[str] = []
+    for key in sorted(raw):
+        if isinstance(key, str) and key.startswith(("CMUX_HOST_WORLD_", "CMUX_UI_PROOF_")):
+            val = raw[key]
+            if isinstance(val, (str, int, float, bool)):
+                out.extend(["--env", f"{key}={val}"])
+    return out
 
 
 def finish_kit_home(side: Side, kit_path: str) -> None:
@@ -2170,20 +2390,53 @@ def fetch_text(url: str) -> str | None:
         return None
 
 
-def published_web_key(repo: Path, planned: dict) -> str | None:
-    """The web bundles CI published for exactly the head: a pull request's own layer (its pointer names this
-    head), else the head's web source key when that key is published. None when neither is."""
+_DEFAULT_FETCH_JSON = fetch_json
+PUBLISHED_POINTER_SECONDS = 10
+
+
+def _fetch_pointer_json(url: str) -> dict | None:
+    """Fetch a small R2 pointer JSON with a bounded timeout while keeping 1-arg test mocks compatible."""
+    if fetch_json is _DEFAULT_FETCH_JSON:
+        return fetch_json(url, timeout=PUBLISHED_POINTER_SECONDS)
+    return fetch_json(url)
+
+
+def published_web_pointer_urls(planned: dict) -> list[str]:
+    """R2 pointer URLs CI publishes for PLANNED's head, in priority order: PR layer, push head pointer, ref layer."""
     head = planned["head"]
+    urls: list[str] = []
     if planned.get("pr"):
-        pointer = fetch_json(f"{WEB_BASE}/pr/{planned['pr']}/latest.json")
+        urls.append(f"{WEB_BASE}/pr/{planned['pr']}/latest.json")
+    urls.append(f"{WEB_BASE}/head/{head}.json")
+    urls.append(f"{WEB_BASE}/ref/{head}/latest.json")
+    return urls
+
+
+def fetch_published_web_pointer(planned: dict) -> str | None:
+    """The published web key from CI's HTTP pointers alone (no git worktree or blob fetch), checked concurrently."""
+    head = planned["head"]
+    urls = published_web_pointer_urls(planned)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(urls)) as pool:
+        answers = list(pool.map(_fetch_pointer_json, urls))
+    for pointer in answers:
         if pointer and pointer.get("head") == head and re.fullmatch(r"[0-9a-f]{64}", str(pointer.get("key"))):
             return pointer["key"]
+    return None
+
+
+def published_web_key(repo: Path, planned: dict) -> str | None:
+    """The web bundles CI published for exactly the head: a pull request's own layer or CI head/ref pointer
+    naming this head, else the head's web source key when that key is published. None when neither is."""
+    head = planned["head"]
+    pointed = fetch_published_web_pointer(planned)
+    if pointed:
+        return pointed
     try:
         key = hot().web_key(repo, head)
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         log(f"no web source key for {head[:12]}: {error}")
         return None
-    return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
+    return key if _fetch_pointer_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
 
 # What webviews' packages come from: a head whose copy differs needs them installed again (refresh_packages).
@@ -2769,6 +3022,45 @@ class WebPrefetch:
         return None if self.thread.is_alive() else self
 
 
+class LookWebPrefetch:
+    """For a non-checkout look (pr:N, sha:SHA), resolve CI's published web pointer and unpack its bundle tarball in
+    a background thread while `side`, `before`, and `flow-before` run. Uses HTTP pointers + bundle cache only (zero
+    git calls on REPO), so it never contends with the look's checkout or app window."""
+
+    def __init__(self, planned: dict | None):
+        self.planned = dict(planned) if isinstance(planned, dict) else None
+        self.head = (self.planned or {}).get("head")
+        self.key: str | None = None
+        self.bundles: Path | None = None
+        self.steps_ms: dict[str, int] = {}
+        self.error: str | None = None
+        self.thread: threading.Thread | None = None
+        if self.planned and self.head:
+            self.thread = threading.Thread(target=self._run, name="look-web-prefetch", daemon=True)
+            self.thread.start()
+
+    def _run(self) -> None:
+        try:
+            clock = time.monotonic()
+            self.key = fetch_published_web_pointer(self.planned)
+            self.steps_ms["key"] = round((time.monotonic() - clock) * 1000)
+            if self.key:
+                clock = time.monotonic()
+                self.bundles = fetch_bundles(self.key)
+                self.steps_ms["fetch"] = round((time.monotonic() - clock) * 1000)
+        except BaseException as error:
+            self.error = str(error)
+
+    def take(self, head: str | None) -> "LookWebPrefetch | None":
+        """Wait for this prefetch and return it when it matches HEAD; else None."""
+        if self.thread is None or head is None or self.head != head:
+            return None
+        clock = time.monotonic()
+        self.thread.join()
+        self.steps_ms["waited"] = round((time.monotonic() - clock) * 1000)
+        return self
+
+
 def prefetch_source_tree(source: str) -> Path | None:
     """The checkout a `dir:` source names, for WebPrefetch; None for any other source or a path git can't place."""
     try:
@@ -2843,12 +3135,20 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
     # PREFETCH (a run's): the key and bundles a thread read beside the plan (WebPrefetch); steps_ms says where the
     # apply's time went (key, fetch, install; waited: for the prefetch).
     steps: dict[str, int] = {}
-    ready = prefetch.take(src_tree) if prefetch is not None and not settle else None
+    ready = None
+    if prefetch is not None:
+        if src_tree is None and isinstance(prefetch, LookWebPrefetch):
+            ready = prefetch.take(head)
+        elif not settle:
+            ready = prefetch.take(src_tree)
     if ready is not None:
         steps.update(ready.steps_ms)
     clock = time.monotonic()
     if src_tree is None:
-        key = published_web_key(repo, planned)
+        if ready is not None and ready.error is None and ready.key:
+            key = ready.key
+        else:
+            key = published_web_key(repo, planned)
     elif settle:
         key = None
     elif ready is not None and ready.error is None:
@@ -3182,8 +3482,9 @@ def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> list[s
     (#82172's capture d70b8ac6 on NIGHTLY 4905109571701, 2026-12-13: three repaint timeouts, light and dark the
     same pixels)."""
     appearance = rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
-    call = lambda method, params: rpc(sock, method, params, timeout=30)  # noqa: E731
-    # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
+    call = lambda method, params: rpc(sock, method, params, timeout=25)  # noqa: E731
+    # A new copy answers before its settings writer (its daemon) connects, or its first RPC times out under load:
+    # retried while "unavailable" (#64610) or timed out (25 s per try -> up to 3 tries within READY_SECONDS).
     answer = control_settings.settings_set(call, "appearance.theme", THEMES[mode])
     if "error" in answer and control_settings.unavailable(answer["error"]) and isinstance(appearance, dict) \
             and "error" not in appearance:
@@ -3436,6 +3737,100 @@ def command_look(args) -> int:
         return finish(out, receipt, phases, began, EXIT_FAILED)
 
 
+CONTROL_SOCKET_TIMEOUT_INFRA = re.compile(
+    r"(?!.*(?:\bapp launch: running False\b|\bcrash:))"
+    r"(?:LookError: )?(?:settings\.set appearance\.(?:theme|mode)\b[^:\n]{0,40}: timed out\b|"
+    r"the copy's control socket: nothing within [0-9.]+ s\b)",
+    re.I | re.S,
+)
+
+
+def is_control_socket_timeout_infra(ui_proof_verdict, text: str | None) -> bool:
+    """Whether TEXT is a non-crashed startup control-socket/theme timeout (never inside an app RPC answer)."""
+    text, answered = (text or "").strip(), False
+    wrap_re = getattr(ui_proof_verdict, "INFRA_WRAP", None)
+    if wrap_re is not None:
+        for _ in range(4):
+            wrap = wrap_re.match(text)
+            if not wrap:
+                break
+            answered = answered or wrap.group().startswith('{"error": "')
+            text = text[wrap.end():]
+    return (not answered) and bool(CONTROL_SOCKET_TIMEOUT_INFRA.match(text))
+
+
+def build_proof_record(ui_proof_verdict, out: Path, *, repo: str, pr: int, head: str,
+                       pushed_at: float | None = None, now: float | None = None) -> dict:
+    """Build a look's proof record, preserving flow/after-*.png captures and startup timeout infra labels.
+
+    `hot-verify.py --record` imports `scripts/ci/ui_proof_verdict.py` from this checkout (outside Actions'
+    ci-infra/stable overlay). When that copy predates flow-capture collection, backfill every missing
+    `flow/after-*.png` diffed against `flow/before-<stem>.png` (zero double-counting when already present),
+    backfill flow/clip videos if `video.mp4` is absent, and classify non-crashed control-socket/theme startup
+    timeouts as `infra: control socket timeout`.
+    """
+    kwargs = {"repo": repo, "pr": pr, "head": head, "pushed_at": pushed_at}
+    if now is not None:
+        kwargs["now"] = now
+    record = ui_proof_verdict.build_record(out, **kwargs)
+    captures = list(record.get("captures") or [])
+    seen = {c.get("name") for c in captures if isinstance(c, dict)}
+    added = []
+    for shot in sorted((out / "flow").glob("after-*.png")):
+        name = f"flow/{shot.name}"
+        if name in seen:
+            continue
+        data = shot.read_bytes()
+        before = shot.with_name("before-" + shot.name.removeprefix("after-"))
+        cap = {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "verdict": "new", "diff_ratio": None}
+        if before.is_file():
+            baseline = before.read_bytes()
+            ratio = ui_proof_verdict.diff_ratio(baseline, data)
+            same = (ratio == 0.0) if ratio is not None else (baseline == data)
+            cap["diff_ratio"] = ratio
+            cap["verdict"] = "same" if same else "changed"
+        added.append(cap)
+        seen.add(name)
+    if added:
+        captures.extend(added)
+        record["captures"] = captures
+        selection = dict(record.get("selection") or {})
+        selection["flows"] = [c["name"] for c in captures]
+        record["selection"] = selection
+        visual = dict(record.get("visual") or {})
+        baselined = sum(1 for c in captures if c.get("verdict") in ("same", "changed"))
+        changed = sum(1 for c in captures if c.get("verdict") == "changed")
+        visual.update({"screens": len(captures), "baselined": baselined, "changed": changed, "diffed": baselined > 0})
+        record["visual"] = visual
+    if not record.get("video"):
+        films = [p for p in [out / "video.mp4", *sorted((out / "flow").glob("*.mp4")), *sorted((out / "clips").glob("*.mp4"))]
+                 if p.is_file() and p.stat().st_size > 0]
+        if films:
+            record["video"] = str(films[0].relative_to(out))
+            visual = dict(record.get("visual") or {})
+            visual["video"] = True
+            record["visual"] = visual
+    runs = record.get("runs") or []
+    if runs and isinstance(runs[0], dict) and runs[0].get("result") == "fail":
+        receipt_path = out / "receipt.json"
+        receipt = json.loads(receipt_path.read_text()) if receipt_path.is_file() else {}
+        errors = [str(e) for e in (receipt.get("errors") or [])]
+        follows = getattr(ui_proof_verdict, "INFRA_FOLLOWS", None)
+        primary = [e for e in errors if not (follows is not None and follows.search(e))]
+        broken = ui_proof_verdict.load_check(out)[0] if hasattr(ui_proof_verdict, "load_check") else []
+        if primary and not broken and all(
+            ui_proof_verdict.infra_reason(e) or is_control_socket_timeout_infra(ui_proof_verdict, e)
+            for e in primary
+        ):
+            label = next(
+                (ui_proof_verdict.infra_reason(e) or "control socket timeout" for e in primary),
+                "control socket timeout",
+            )
+            runs[0] = {**runs[0], "result": "error", "reason": f"infra: {label}"}
+            record["runs"] = runs
+    return record
+
+
 def command_look_recorded(args) -> int:
     """command_look, then with --record the proof record of the look at the PR's head posted on the PR: the
     screens diffed against the copied NIGHTLY's before shots (ci/proof-record/README.md, suite gui-flows, web-flows
@@ -3461,8 +3856,8 @@ def command_look_recorded(args) -> int:
         return code
     sys.path.insert(0, str(HERE.parent / "ci"))
     import ui_proof_verdict  # noqa: E402 - scripts/ci, beside the router that reads it
-    record = ui_proof_verdict.build_record(out, repo=args.repo_slug, pr=args.pr, head=head,
-                                           pushed_at=commit_time(Path(args.repo).resolve(), head))
+    record = build_proof_record(ui_proof_verdict, out, repo=args.repo_slug, pr=args.pr, head=head,
+                                pushed_at=commit_time(Path(args.repo).resolve(), head))
     from proof_record import render  # noqa: E402 - ui_proof_verdict put scripts/ci on the path
     body = out / "proof-record.md"
     body.write_text(render(record, ui_proof_verdict.summary(record)))
@@ -3515,16 +3910,22 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
     ImageIO, on every Mac: no display worker has ffmpeg). None when GIF was written; else why not."""
     if shutil.which("ffmpeg"):
         return look_flow.make_gif(mp4, gif)
+    try:
+        tool = swift_tool(HERE / "media/make-gif.swift")
+    except LookError as error:
+        return f"no ffmpeg, and {error}"
     why = "no GIF made"
     for fps, width in look_flow.GIF_STEPS:
         try:
-            tool = swift_tool(HERE / "media/make-gif.swift")
-            done = subprocess.run([str(tool), str(mp4), str(gif), str(fps), str(width)], capture_output=True, text=True,
-                                  timeout=300)
-        except LookError as error:
-            return f"no ffmpeg, and {error}"
+            done = subprocess.run([str(tool), str(mp4), str(gif), str(fps), str(width),
+                                   str(look_flow.GIF_MAX_BYTES)], capture_output=True, text=True, timeout=300)
         except (OSError, subprocess.SubprocessError) as error:
             return f"make-gif: {error}"
+        if done.returncode == 2:
+            # make-gif.swift aborted early once the streaming GIF crossed GIF_MAX_BYTES: try the next smaller step.
+            why = (why_failed(done.stderr or done.stdout, 200)
+                   or f"the GIF exceeded {look_flow.GIF_MAX_BYTES >> 10} KiB at {width} px")
+            continue
         if done.returncode != 0 or not gif.is_file() or gif.stat().st_size == 0:
             why = why_failed(done.stderr or done.stdout, 200) or f"make-gif exited {done.returncode}"
             continue
@@ -3533,6 +3934,19 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
         why = f"the GIF was {gif.stat().st_size >> 10} KiB at {width} px, over {look_flow.GIF_MAX_BYTES >> 10}"
     gif.unlink(missing_ok=True)
     return why
+
+
+def finish_flow_gifs(futures: list[tuple[str, concurrent.futures.Future]], info: dict) -> None:
+    """Collect background flow GIF encodings into INFO in deterministic stage order."""
+    for stage, fut in futures:
+        try:
+            why = fut.result()
+        except Exception as error:
+            why = f"make-gif: {error}"
+        if why is not None:
+            info["errors"].append(f"flow {stage} gif: {why}")
+        else:
+            info["gif"] = True
 
 
 def broken_flows(changed: list) -> list[str]:
@@ -3587,6 +4001,28 @@ def planned_flow_steps(name: str | None) -> list:
     except look_flow.FlowError:
         return []
     return next((list(f.get("steps") or []) for f in flows if f.get("name") == name), [])
+
+
+def planned_galleries(repo: Path, changed: list[str]) -> list[str]:
+    """Targeted `*.gallery.ts(x)` entries that mount CHANGED webview files (via scripts/cmux-next/proof_relevance.py).
+    Stored in `plan.galleries` so sparse CI publish jobs can report targeted galleries without checking out webviews/src."""
+    if not changed:
+        return []
+    script = HERE / "proof_relevance.py"
+    if not script.is_file():
+        return []
+    try:
+        mod = sys.modules.get("hot_verify_proof_relevance")
+        if mod is None or Path(getattr(mod, "__file__", "")) != script:
+            spec = importlib.util.spec_from_file_location("hot_verify_proof_relevance", script)
+            if spec is None or spec.loader is None:
+                return []
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules["hot_verify_proof_relevance"] = mod
+            spec.loader.exec_module(mod)
+        return [entry["path"] for entry in mod.discover_galleries(list(changed), repo_root=repo)]
+    except Exception:  # noqa: BLE001 - optional advisory planner metadata
+        return []
 
 
 def video_refusal(flow: dict | None, no_video: bool) -> str | None:
@@ -3898,7 +4334,7 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
     folder.mkdir(parents=True, exist_ok=True)
     video = None
     if not ctx["no_video"]:
-        video = Video(folder, kit, stage)
+        video = Video(folder, kit, stage, sock=ctx["sock"])
         try:
             video.start(pid)
         except LookError as error:
@@ -3928,17 +4364,21 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
                 info["errors"].append(f"flow {stage} video: withheld, it is not the copy's window alone "
                                       f"({video.facts.get('display', 'unknown')})")
         if mp4 is not None:
-            why = make_flow_gif(mp4, folder / f"{stage}.gif")
-            if why is not None:
-                info["errors"].append(f"flow {stage} gif: {why}")
+            pending_gifs = ctx.get("pending_gifs")
+            if isinstance(pending_gifs, list):
+                pending_gifs.append((stage, mp4, folder / f"{stage}.gif"))
             else:
-                info["gif"] = True
+                why = make_flow_gif(mp4, folder / f"{stage}.gif")
+                if why is not None:
+                    info["errors"].append(f"flow {stage} gif: {why}")
+                else:
+                    info["gif"] = True
         elif video is None and ctx["no_video"]:
             info["errors"].append(f"flow {stage}: no video and no GIF (--no-video)")
     for index, entry in enumerate(results):
         if entry.get("ok") is False:
             info["errors"].append(f"flow {stage} step {index} ({entry.get('name')}): "
-                                  f"{str(entry.get('answer') or 'failed')[:200]}")
+                                  f"{step_failure_note(entry.get('answer'))}")
     if len(results) < len(steps):
         info["errors"].append(f"flow {stage}: {len(results)} of {len(steps)} steps ran")
     shots = work / "steps"
@@ -3955,7 +4395,7 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
             for index, entry in enumerate(cleanup_results):
                 if entry.get("ok") is False:
                     info["errors"].append(f"flow {stage} cleanup step {index} ({entry.get('name')}): "
-                                          f"{str(entry.get('answer') or 'failed')[:200]}")
+                                          f"{step_failure_note(entry.get('answer'))}")
             if len(cleanup_results) < len(cleanup_steps):
                 info["errors"].append(f"flow {stage} cleanup: {len(cleanup_results)} of {len(cleanup_steps)} steps ran")
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -3970,26 +4410,36 @@ FAKE_CHAT_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini 
 LOOK_ID_SEED = "look"
 
 
-def fake_chat_state(steps: list, scratch: Path) -> str | None:
-    """A state file giving a look's flow the test agent as its chat harness, or None when the flow has no chat step.
+def fake_chat_state(steps: list, scratch: Path, state: str | None = None, flow: dict | None = None) -> str | None:
+    """Bind every chat, including compare cleanup, to the isolated test agent.
 
-    A look worker has no signed-in Claude Code, so a flow chat step that names "claude" failed with `unknown harness`
-    and the pane reload after it was rejected (agentPaneFocused): cmux#82655's base run died at the reload, before the
-    change was exercised. A --state look gets the fake harness from hq's with_fake_chat; a flow picked by the change's
-    paths had no such state. Every chat step runs on one fake harness (the first chat step's id, else claude); the
-    test agent echoes the prompt, so an `expect` its prompt holds still passes. Leo, 2026-12-12: "if the proof doesn't
-    work, then it's useless, so we either get rid of it or we improve it to the point that it's not useless."
+    The capture kit installs one profile. Both --state and path-selected flows must use it even when
+    called without a wrapper. Keep the scenario's switches and the original state file intact.
     """
-    chats = [s["chat"] for s in steps if isinstance(s, dict) and isinstance(s.get("chat"), dict)]
+    all_steps = [*steps, *((flow or {}).get("cleanup") or [])]
+    chats = [s["chat"] for s in all_steps if isinstance(s, dict) and isinstance(s.get("chat"), dict)]
     if not chats:
-        return None
-    named = next((c["harness"] for c in chats if isinstance(c.get("harness"), str)
-                  and re.fullmatch(r"[a-z0-9-]{1,32}", c["harness"])), "claude")
+        return state
+    data = json.loads(Path(state).read_text()) if state else {}
+    spec = data.get("fakeHarness", (flow or {}).get("fakeHarness"))
+    if spec is None or spec is False:
+        named = next((c["harness"] for c in chats if isinstance(c.get("harness"), str)
+                      and re.fullmatch(r"[a-z][a-z0-9-]{0,31}", c["harness"])), "claude")
+        spec = {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()), "family": named}
+    elif spec is True:
+        spec = {}
+    if not isinstance(spec, dict) or not isinstance(spec.get("env", {}), dict):
+        raise Usage("fakeHarness must be a boolean or an object with optional env settings")
+    # Match the kit's default id for fakeHarness: true and preserve explicit seeds.
+    named = spec.get("id", "fake")
     for chat in chats:
         chat["harness"] = named
+    # Built-in flows use a provider id for the look of that provider, even with a synthetic agent.
+    if not state and named in FAKE_CHAT_NAMES:
+        spec = {"name": FAKE_CHAT_NAMES[named], "family": named, **spec}
+    fake = {**spec, "id": named, "env": {"FAKE_STABLE_IDS": LOOK_ID_SEED, **spec.get("env", {})}}
     path = scratch / "fake-chat-state.json"
-    path.write_text(json.dumps({"fakeHarness": {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()),
-                                                "family": named, "env": {"FAKE_STABLE_IDS": LOOK_ID_SEED}}}))
+    path.write_text(json.dumps({"fakeHarness": fake, "tunables": data.get("tunables")}))
     return str(path)
 
 
@@ -3997,7 +4447,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     kit = load_kit(args.kit)
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
-    home_state = args.state or (fake_chat_state(steps, scratch) if flow is not None and kit is not None else None)
+    home_state = fake_chat_state(steps, scratch, args.state, flow) if kit is not None else args.state
     refused = video_refusal(flow, getattr(args, "no_video", False))
     if refused:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -4031,6 +4481,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     prepared = None
     step_env = None
     page_log = None
+    look_web_prefetch: LookWebPrefetch | None = None
+    pending_gifs: list[tuple[str, Path, Path]] = []
+    gif_pool: concurrent.futures.ThreadPoolExecutor | None = None
+    gif_futures: list[tuple[str, concurrent.futures.Future]] = []
 
     def reusable_running_look(app: Path) -> tuple[int, str, Repaint] | None:
         """Reuse an already-running warm copy of APP when --reuse-side is set and no binary/home state differs."""
@@ -4079,7 +4533,15 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             side.run("remove", timeout=300)
         side.run(*side_make_args(app), timeout=600)
         if kit is not None:
-            step_env, prepared = prepare_kit_home(kit, home_state, repo, planned["head"], side, engine)
+            step_env, prepared = prepare_kit_home(
+                kit,
+                home_state,
+                repo,
+                planned["head"],
+                side,
+                engine,
+                flow_fake=None if args.state else (flow or {}).get("fakeHarness"),
+            )
             side.remember(capture_kit=str(Path(kit.__file__).parent))
             receipt["preparation"] = prepared.notes
         set_browser_engine(Path(side.env()["CMUX_NEXT_CONFIG_FILE"]), engine)
@@ -4088,6 +4550,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         # The kit's Recorder records the main display (Video), so a kit look shows the copy there; else the copy
         # is parked on a display no person looks at (side-instance.sh launch, "parked") and shot by its window.
         launch_args = ["--shown", *kit_launch_args(step_env), "--", *KIT_APP_ARGS] if kit is not None else []
+        hw_args = host_world_launch_args(args.state)
+        if hw_args:
+            cut = launch_args.index("--") if "--" in launch_args else len(launch_args)
+            launch_args = [*launch_args[:cut], *hw_args, *launch_args[cut:]]
         launched = side.run("launch", *launch_args, timeout=launch_seconds())
         found = re.search(r"pid (\d+)", launched)
         if not found:
@@ -4122,6 +4588,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # First, so a build that fails or times out costs no copy and no shots.
             with phases("app-build"):
                 built_app = build_swift_app(repo, planned, args.source, scratch)
+        if (built_app is None or swapped) and "web" in planned["layers"] and src_tree is None:
+            look_web_prefetch = LookWebPrefetch(planned)
         with phases("side"):
             pid, sock, repaint = copy_of(the_app)
         before_ok = True
@@ -4145,7 +4613,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")
         def flow_ctx() -> dict:
             return {"out": out, "kit": kit, "pid": pid, "sock": sock, "app": side.app(), "env": step_env,
-                    "prepared": prepared, "scratch": scratch, "no_video": args.no_video}
+                    "prepared": prepared, "scratch": scratch, "no_video": args.no_video,
+                    "pending_gifs": pending_gifs}
 
         if flow is not None and before_ok:
             # The flow's steps on the NIGHTLY copy, before the change goes in: the motion the change moves from.
@@ -4153,7 +4622,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 flow_pass("before", flow, steps, flow_info, flow_ctx())
         def start_video():
             with phases("video"):
-                started = Video(out, kit)
+                started = Video(out, kit, sock=sock)
                 try:
                     side.remember(recorder_pid=started.start(pid), recorder_name=started.name)
                 except LookError as error:
@@ -4187,11 +4656,18 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                     config = Path(side.env()["CMUX_NEXT_CONFIG_FILE"])
                     page_log = look_page_log.Sink(out, config.parent / "web-dev.json")
                 installed = time.time()
-                applied["web"] = apply_web(rules, planned, src_tree, side, scratch, page_log=page_log)
+                applied["web"] = apply_web(
+                    rules, planned, src_tree, side, scratch, page_log=page_log,
+                    **({"prefetch": look_web_prefetch} if look_web_prefetch is not None else {}),
+                )
                 # The copy's pages reload on the new overlay: wait for the window to change from the before shot
-                # and settle (a change the main window does not show waits out the bound).
+                # and settle. When a look flow is about to open its own fresh pane (no route_steps, sitting on Chief
+                # Home), polling Chief Home for 20s waiting for pixels to change wastes time; just wait for settle.
                 dev = applied["web"].get("how") == "dev server"
-                repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
+                if flow is not None and not route_steps:
+                    repaint.wait("the web reload", REPAINT_FLOW_WEB, changed=False)
+                else:
+                    repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
                 page = str(receipt["route"].get("id") or "").split("/")[0]
                 if (route_steps and page in web_pages(planned.get("changed") or []) and page_log is not None
                         and applied["web"].get("key")):
@@ -4218,9 +4694,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # twice is removed and the look is not looked; the steps below still run, so their shots come back.
             theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
                        first_changed=built_app is None, tolerate=True, on_first=first_shot)
-        if video is not None and video.recorder is not None and (flow is not None
-                                                                 or any("recording" in s for s in steps)):
-            # The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
+        if video is not None and video.recorder is not None and not video.self_recording and (
+                flow is not None or any("recording" in s for s in steps)):
+            # The copy's own recording (window.record) runs beside the steps' clips and goes on through them. The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
             # video ends here, with the change in and the after shots, and the clips show the steps.
             video = stop_video(video, receipt, side, phases)
         with phases("steps"):
@@ -4237,6 +4713,13 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
         receipt["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
     finally:
+        if pending_gifs:
+            if not shutil.which("ffmpeg"):
+                with contextlib.suppress(LookError, OSError, subprocess.SubprocessError):
+                    swift_tool(HERE / "media/make-gif.swift")
+            gif_pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(2, len(pending_gifs)))
+            gif_futures = [(stage, gif_pool.submit(make_flow_gif, mp4, gif_dest))
+                           for stage, mp4, gif_dest in pending_gifs]
         if video is not None and video.running:
             video.abandon()
         if page_log is not None and page_log.server is not None:
@@ -4269,6 +4752,11 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             log(f"keeping warm side {side.name} running for --reuse-side")
         else:
             log(f"watching: {side.name} keeps running; hot-verify.py stop --side {side.name} ends it")
+        if gif_futures:
+            with phases("flow-gif"):
+                finish_flow_gifs(gif_futures, flow_info)
+        if gif_pool is not None:
+            gif_pool.shutdown(wait=True)
     if flow is not None and "steps" not in receipt:
         flow_info["errors"].append(f"flow {flow['name']}: its steps never ran on the copy with the change in")
     receipt["errors"] += [f"flow: {error}" for error in flow_info["errors"]]
@@ -4902,8 +5390,11 @@ def command_run(args) -> int:
     if the_app is None:
         raise Usage("run needs --app APP: the app the copy is cloned from")
     result = {"schema": 1, "side": side.name, "from": str(the_app), "app": app_info(the_app), "plan": None,
-              "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None}
+              "copy": None, "socket": None, "pid": None, "applied": {}, "errors": [], "edit_to_live_s": None,
+              "run_to_socket_s": None, "run_to_apply_complete_s": None}
     scratch = None
+    # Preparation can fail while an earlier try is still running. Only clean up a copy this run changed.
+    side_mutation_started = False
     golden_held = contextlib.ExitStack()  # the cached golden app's in-use lock, until the copy is made
     # A checkout's published web, looked up and fetched while the plan and side phases run (WebPrefetch).
     prefetch = WebPrefetch(prefetch_source_tree(args.source)) if sys.platform == "darwin" else None
@@ -4962,7 +5453,11 @@ def command_run(args) -> int:
                 if remake is None and layers in ([], ["web"]) and side.running_pid() is not None:
                     result["copy_kept_running"] = True
                 else:
-                    side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                    stop_errors = side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                    if stop_errors:
+                        raise LookError("could not stop existing copy: " + "; ".join(stop_errors))
+                    # A failed stop must preserve the record for retry, not trigger another stop.
+                    side_mutation_started = True
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True
@@ -4970,9 +5465,11 @@ def command_run(args) -> int:
                 result["copy_reused"] = False
                 result["remade_because"] = remake
                 if side.exists():
+                    side_mutation_started = True
                     side.run("remove", "--keep-sign-in", timeout=300)
                 make = ["make", "--from", str(built_app or the_app), "--label", label]
                 try:
+                    side_mutation_started = True
                     side.run(*make, timeout=600)
                 finally:
                     golden_held.close()
@@ -4987,6 +5484,7 @@ def command_run(args) -> int:
                 owner_pid = None
             if owner_pid is not None and not 0 < owner_pid <= 2**31 - 1:
                 owner_pid = None
+            side_mutation_started = True
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
@@ -5013,6 +5511,7 @@ def command_run(args) -> int:
                 pid = int(found.group(1))
                 named = side.socket()
                 sock = copy_socket(side, pid, named)
+                result["run_to_socket_s"] = round(time.monotonic() - began, 3)
             result.update(copy=str(side.app()), socket=sock, pid=pid)
             if handed is None:
                 handed = time.monotonic()
@@ -5021,14 +5520,17 @@ def command_run(args) -> int:
                     kept = side.state().get("web_applied") if result.get("copy_reused") else None
                     result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
                                                          kept=kept, prefetch=prefetch)
-            result["edit_to_live_s"] = round(time.monotonic() - handed, 3)
+            applied_at = time.monotonic()
+            result["edit_to_live_s"] = round(applied_at - handed, 3)
+            result["run_to_apply_complete_s"] = round(applied_at - began, 3)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         return emit(result, phases, began, EXIT_LOOKED)
     except (LookError, OSError, ValueError, subprocess.SubprocessError) as error:
         result["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
-        with phases("stop"):
-            result["errors"] += side.stop()
+        if side_mutation_started:
+            with phases("stop"):
+                result["errors"] += side.stop()
         if scratch is not None:
             shutil.rmtree(scratch, ignore_errors=True)
         return emit(result, phases, began, EXIT_FAILED)

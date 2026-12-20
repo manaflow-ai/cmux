@@ -43,6 +43,55 @@ import Testing
         #expect(store.load(key) == nil)
     }
 
+    /// A kept frame is the tab's card as it would open, so one drawn at another font size or
+    /// in another terminal theme is not loaded; nor is one saved before frames were stamped.
+    @Test func aFrameDrawnAnotherWayIsNotLoaded() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("frames-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = TerminalFrameStore(directory: dir)
+        let key = TerminalFrameKey(accountID: "account-a", macID: "mac-a", surfaceID: "s1")
+        let dark = TerminalFrameStamp(fontSize: 12, themeLines: ["background = #000000", "foreground = #e6e6e6"])
+        store.save(Data([1]), for: key, stamp: dark)
+        // A new launch, the same font and theme: the frame is the card.
+        let relaunched = TerminalFrameStore(directory: dir)
+        #expect(relaunched.load(key, stamp: dark) == Data([1]))
+        #expect(relaunched.has(key, stamp: dark))
+        // Another font size, another theme: not this page's picture.
+        var bigger = dark
+        bigger.fontSize = 14
+        #expect(relaunched.load(key, stamp: bigger) == nil)
+        #expect(!relaunched.has(key, stamp: bigger))
+        let light = TerminalFrameStamp(fontSize: 12, themeLines: ["background = #ffffff", "foreground = #111111"])
+        #expect(relaunched.load(key, stamp: light) == nil)
+        // The page drawn the new way replaces it, stamp and all.
+        store.save(Data([2]), for: key, stamp: light)
+        #expect(relaunched.load(key, stamp: light) == Data([2]))
+        #expect(relaunched.load(key, stamp: dark) == nil)
+        // A frame saved with no stamp (an older build's) is never loaded by stamp.
+        let old = TerminalFrameKey(accountID: "account-a", macID: "mac-a", surfaceID: "s2")
+        store.save(Data([3]), for: old)
+        #expect(relaunched.load(old) == Data([3]))
+        #expect(relaunched.load(old, stamp: dark) == nil)
+        // A stamped frame overwritten by an unstamped save loses its stamp, and a removal takes both files.
+        store.save(Data([4]), for: key)
+        #expect(relaunched.load(key, stamp: light) == nil)
+        store.save(Data([5]), for: key, stamp: dark)
+        store.remove(key)
+        #expect(!FileManager.default.fileExists(atPath: store.stampURL(for: key).path))
+        #expect(relaunched.load(key, stamp: dark) == nil)
+    }
+
+    /// The stamp's text is the same in every launch and differs with the font or any theme line.
+    @Test func aStampIsStableAndSaysFontAndTheme() {
+        let a = TerminalFrameStamp(fontSize: 12, themeLines: ["background = #000000", "palette = 1=#ff0000"])
+        #expect(a.text == TerminalFrameStamp(fontSize: 12, themeLines: ["background = #000000", "palette = 1=#ff0000"]).text)
+        #expect(a.text.hasPrefix("font=12;theme="))
+        #expect(a.text != TerminalFrameStamp(fontSize: 13, themeLines: a.themeLines).text)
+        #expect(a.text != TerminalFrameStamp(fontSize: 12, themeLines: ["background = #000000", "palette = 1=#ff0001"]).text)
+        // FNV-1a of the empty string: no per-process seed.
+        #expect(TerminalFrameStamp(fontSize: 9, themeLines: []).text == "font=9;theme=cbf29ce484222325")
+    }
+
     @Test func cooledFrameNeverCrossesMacsAcrossRelaunch() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("frames-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -9,6 +9,10 @@ extension MainMenu {
     static func helpPlacements(_ registry: ActionRegistry) -> [NSMenuItem] {
         // Keep Support focused; Feature Flags, Cloud Diagnostics and Share remain
         // palette-searchable instead of occupying peer rows in Help.
-        MainMenu.compactMainMenuItems(for: .help, registry: registry)
+        var items = MainMenu.compactMainMenuItems(for: .help, registry: registry)
+        if let setup = registry.makeMainMenuItem(for: "home.showSetup") {
+            items.insert(setup, at: 0)
+        }
+        return items
     }
 }

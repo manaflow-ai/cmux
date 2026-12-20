@@ -541,6 +541,77 @@ final class ChiefBenchTopTapUITests: ChiefBenchCase {
     }
 }
 
+/// Aziz, 2026-12-16: "i still experience the crash when double jumping to top in super successive fashion". Taps
+/// on the status bar over Chief's conversation as fast as a thumb makes them, through UIKit's own handler
+/// (`benchStatusBarTap`): XCUITest waits for the app to go idle before each of its taps (about 0.4 s apart), too
+/// slow for this. Twenty taps a round, four rounds; after each the app must answer the next command at once, the
+/// window must stay within its cap and the app's memory bounded. A phone that crashed (2026-12-16) had read 24 of
+/// its history's pages in 0.6 s right before it went.
+final class ChiefTopTapStormUITests: ChiefBenchCase {
+    @MainActor
+    func testTapsThirtyMillisecondsApartInALongWorkingChat() throws {
+        try storm(gapMs: 30, bodies: "long", pageDelayMs: 0)
+    }
+
+    @MainActor
+    func testTapsInOneTurnOfTheMainQueue() throws {
+        try storm(gapMs: 0, bodies: "long", pageDelayMs: 0)
+    }
+
+    @MainActor
+    func testTapsSixtyMillisecondsApartWithShortMessages() throws {
+        try storm(gapMs: 60, bodies: "", pageDelayMs: 0)
+    }
+
+    @MainActor
+    func testTapsWhilePagesComeFromTheMac() throws {
+        try storm(gapMs: 40, bodies: "long", pageDelayMs: 120)
+    }
+
+    @MainActor
+    private func storm(gapMs: Int, bodies: String, pageDelayMs: Int) throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 20_000, pageDelayMs: pageDelayMs, bodies: bodies)
+        send("open")
+        send("wait", ["ms": 2500])
+        let startMB = (state()?["footprintMB"] as? NSNumber)?.doubleValue ?? 0
+        var notes: [String] = []
+        var peakMB = startMB
+        var peakMessages = 0
+        for round in 1...4 {
+            let began = Date()
+            send("begin", ["name": "storm-\(round)", "trace": false])
+            // A hang shows here: the runner does not finish the taps, or the next command, in time.
+            send("toptaps", ["count": 20, "gapMs": gapMs], timeout: 20)
+            send("wait", ["ms": 1500], timeout: 20)
+            send("end", timeout: 20)
+            let seconds = Date().timeIntervalSince(began)
+            let now = state() ?? [:]
+            let mb = (now["footprintMB"] as? NSNumber)?.doubleValue ?? 0
+            let messages = now["messages"] as? Int ?? 0
+            peakMB = max(peakMB, mb)
+            peakMessages = max(peakMessages, messages)
+            let note = String(format: "round %d: 20 taps %d ms apart (bodies %@, pages %d ms): %.2f s; %d messages, oldest %@, %.0f MB",
+                              round, gapMs, bodies.isEmpty ? "short" : bodies, pageDelayMs, seconds, messages,
+                              "\(now["oldest"] ?? "-")", mb)
+            notes.append(note)
+            print("CHIEF-TOPTAP-STORM \(note)")
+            XCTContext.runActivity(named: note) { _ in }
+            shot("storm-\(round)")
+            XCTAssertEqual(app.state, .runningForeground, "the app stopped during the taps (\(note))")
+            XCTAssertLessThan(seconds, 2.6 + Double(20 * gapMs) / 1000 + 3, "the app was slow to answer after the taps (\(note))")
+        }
+        let summary = XCTAttachment(string: notes.joined(separator: "\n"))
+        summary.name = "chief-toptap-storm"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let result = try finish("toptap-storm")
+        // The window stays within its cap, and memory does not run away (a jetsam kill looks like a crash).
+        judge(result, still: [])
+        XCTAssertLessThan(peakMB - startMB, 600, "memory grew \(Int(peakMB - startMB)) MB over the taps (\(notes.joined(separator: "; ")))")
+    }
+}
+
 /// The page above lands near the top of what is loaded, not screens before it. A reader going up
 /// saw the scroll indicator jump down while still three quarters of the way up (Aziz, on his
 /// phone, 2026-12-12: "the scroll indicator position changes early before I reach the top"): the

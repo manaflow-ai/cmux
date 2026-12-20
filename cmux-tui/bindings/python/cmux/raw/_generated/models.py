@@ -2743,6 +2743,7 @@ class Workspace:
     keep_awake: Union[bool, MissingType] = field(default=MISSING)
     key: Union[str, MissingType] = field(default=MISSING)
     kind: Union[Literal['normal', 'home', 'app'], MissingType] = field(default=MISSING)
+    label: Union[str, None, MissingType] = field(default=MISSING)
     marked_unread: Union[bool, MissingType] = field(default=MISSING)
     name_revision: Union[str, MissingType] = field(default=MISSING)
     name_source: Union[NameSource, MissingType] = field(default=MISSING)
@@ -2824,6 +2825,24 @@ class AddTabsToTabGroupRequest:
     group: str
     surfaces: List[TabRef]
     transaction: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class ApiDescribeRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/api-describe/request'
+    method: str
+
+
+@dataclass(frozen=True)
+class ApiListRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/api-list/request'
+    pass
+
+
+@dataclass(frozen=True)
+class ApiLlmsRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/api-llms/request'
+    pass
 
 
 @dataclass(frozen=True)
@@ -4092,6 +4111,12 @@ class DeleteWorkspaceGroupRequest:
 
 
 @dataclass(frozen=True)
+class DescribeApiRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/describe-api/request'
+    pass
+
+
+@dataclass(frozen=True)
 class DetachAttachedViewRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/detach-attached-view/request'
     surface: Id
@@ -5298,7 +5323,7 @@ class SendRequest:
     expect_agent: Union[SendExpectAgent, None, MissingType] = field(default=MISSING)
     expect_foreground: Union[str, None, MissingType] = field(default=MISSING)
     flow: Union[int, None, MissingType] = field(default=MISSING)
-    key: Union[str, None, MissingType] = field(default=MISSING)
+    input_id: Union[str, None, MissingType] = field(default=MISSING)
     submit: Union[bool, MissingType] = field(default=MISSING)
     terminal_id: Union[str, None, MissingType] = field(default=MISSING)
 
@@ -5306,6 +5331,7 @@ class SendRequest:
 @dataclass(frozen=True)
 class SendResult:
     __cmux_schema_path__: ClassVar[str] = 'commands/send/result'
+    duplicate: Union[bool, MissingType] = field(default=MISSING)
     queued: Union[bool, MissingType] = field(default=MISSING)
 
 
@@ -5572,6 +5598,14 @@ class SetViewportPaneWidthRequest:
 class SetWindowTitleRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/set-window-title/request'
     title: str
+
+
+@dataclass(frozen=True)
+class SetWorkspaceLabelRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/set-workspace-label/request'
+    workspace: Union[Id, None, MissingType] = field(default=MISSING)
+    key: Union[str, None, MissingType] = field(default=MISSING)
+    label: Union[str, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -7424,6 +7458,9 @@ __all__ = [
     'AckTabNotificationsRequest',
     'AddScreensToScreenGroupRequest',
     'AddTabsToTabGroupRequest',
+    'ApiDescribeRequest',
+    'ApiListRequest',
+    'ApiLlmsRequest',
     'ApplyLayoutRequest',
     'AttachSurfaceRequest',
     'BindConversationTabSessionRequest',
@@ -7572,6 +7609,7 @@ __all__ = [
     'DeleteSavedTabGroupResult',
     'DeleteTerminalCommandsRequest',
     'DeleteWorkspaceGroupRequest',
+    'DescribeApiRequest',
     'DetachAttachedViewRequest',
     'DetachClientRequest',
     'DeviceSetupRequest',
@@ -7747,6 +7785,7 @@ __all__ = [
     'SetTerminalTailPinRequest',
     'SetViewportPaneWidthRequest',
     'SetWindowTitleRequest',
+    'SetWorkspaceLabelRequest',
     'SetWorkspaceMetadataRequest',
     'ShellReadRequest',
     'ShellRunRequest',

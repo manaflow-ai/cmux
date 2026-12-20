@@ -226,31 +226,16 @@ impl Hub {
         let mode_plain = adopt.is_none() && preset_plain && folder_root.is_none();
         let mode_eligible =
             super::start_mode::mode_eligible(mode_plain, remote, keep_harness_mode, &profile);
-        // A harness that takes its model at spawn (Claude Code's `--model`)
-        // gets the start model there (`model_request` below).
-        let model_pinned = model.is_some()
-            || !eligible
-            || profile.model.is_some()
-            || super::start_defaults::profile_sets_model(&profile, &defaults.env);
-        let effort_pinned = effort.is_some() || !eligible || profile.effort.is_some();
-        let pinned_model =
-            if model_pinned { model.or_else(|| defaults.model.clone()) } else { None };
-        let (start_model, start_effort, unfit_effort) = if eligible {
-            self.start_defaults(agent, &profile, &defaults, pinned_model.as_deref())
-        } else {
-            (None, None, None)
-        };
-        // Only a start whose effort acpmux chose passed the person's level over.
-        let unfit_effort = unfit_effort.filter(|_| !effort_pinned);
-        // A catalog default (not a saved pick) is skipped when the harness doesn't offer it.
-        let model_from_catalog = !model_pinned
-            && start_model
-                .as_ref()
-                .is_some_and(|s| s.source == super::start_defaults::StartSource::Catalog);
-        let (model, model_soft) = match (model_pinned, start_model) {
-            (true, _) | (false, None) => (pinned_model, false),
-            (false, Some(start)) => (Some(start.value), true),
-        };
+        let settings = eligible.then(|| crate::model_settings::ChatDefaults::current(&family));
+        let super::start_defaults::SessionStart {
+            model,
+            model_from_catalog,
+            model_soft,
+            effort,
+            effort_soft,
+            retry_effort,
+            unfit_effort,
+        } = self.resolve_session_start(agent, &profile, &defaults, settings, model, effort);
         // Every model a chat starts on, from any entry point (`new -m`, `exec -m`, ACP and MCP
         // starts, a preset, the defaults, a saved pick), as the catalog names it: `fable-5.2`
         // runs as `claude-fable-5-2` (`model_alias.rs`).
@@ -261,10 +246,6 @@ impl Hub {
         let model = match model_rewrite.as_ref() {
             Some(c) => Some(c.model.clone()),
             None => model,
-        };
-        let (effort, effort_soft) = match (effort_pinned, start_effort) {
-            (true, _) | (false, None) => (effort.or_else(|| defaults.effort.clone()), false),
-            (false, Some(start)) => (Some(start.value), true),
         };
         // Adopting checks the id against the harness's own store before
         // anything is created, and takes the conversation's recorded cwd.
@@ -410,7 +391,7 @@ impl Hub {
         let mut missed = None;
         let pooled = if shaped {
             self.pool_claim(
-                &meta,
+                &mut meta,
                 &profile,
                 &defaults.env,
                 credential.as_ref(),
@@ -590,8 +571,8 @@ impl Hub {
         if let Some(c) = &model_rewrite {
             self.record_model_rewrite(&session, c, "new");
         }
-        // Opt-in usage patterns: one more chat on this harness (its kind, not the chat).
-        cmux_usage_patterns::count("agent-chat", agent);
+        // One more chat on this harness: opt-in usage patterns, and New Agent Chat's logos (new_chat_trio.rs).
+        self.count_new_chat(agent);
         if let Some(a) = &adopt {
             let adopted = if fork_from.is_some() {
                 json!({"agentSessionId": a.agent_session_id, "fork": true})
@@ -669,7 +650,7 @@ impl Hub {
         // stop meanwhile fails the step and starts nothing again (`REQUEST_STOPS`).
         let request = (session.id.clone(), created_stops);
         let applied: Result<(), RpcError> = REQUEST_STOPS.scope(request, async {
-            self.apply_start_model_and_effort(
+            let restored = self.apply_start_model_and_effort(
                 &session,
                 start_config_fast_path::StartConfig {
                     agent,
@@ -681,12 +662,13 @@ impl Hub {
                     model_soft,
                     effort: effort.as_deref(),
                     effort_soft,
+                    retry_effort: retry_effort.as_deref(),
                 },
             )
             .await?;
             // The person's level the model lacks: the chat names it where it starts, so the
             // level it runs on instead is never a silent change (start_defaults.rs UnfitEffort).
-            if let Some(u) = &unfit_effort {
+            if let Some(u) = &unfit_effort && !restored {
                 self.append(
                     &session,
                     "mux",

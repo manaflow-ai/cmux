@@ -1667,6 +1667,11 @@ jobs:
           python3 tests/test_ci_no_bare_urlopen.py
           python3 tests/test_ci_gh_http.py
 
+      - name: Validate that no tool states a load figure or decides on a load average
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        # Leo, 2026-12-16: "load " is meaningless we cant keep doing load (verbatim). CPU % idle, RAM GB unused, swap GB used, disk GB free.
+        run: python3 tests/test_ci_no_load_wording.py
+
       - name: Validate that every workflow git fetch aborts a stalled transfer and retries
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         # A fetch at 1000 B/s for 60 s, or an unbounded pool-mirror fetch, was the second-largest false-red
@@ -2139,6 +2144,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_no_phone_only_refusals.py
 
+      - name: Every Mac prompt a phone can trigger is answered from the phone or listed as a gap
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_phone_answers_mac_prompts.py
+
       - name: Validate registered nightly warm checkout bounded
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_warm_checkout_bounded.py
@@ -2457,12 +2466,14 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
           python3 tests/test_nightly_deltas_variant_from_feed.py
+          python3 tests/test_nightly_go_cache_restore.py
           python3 tests/test_nightly_web_bundles_r2_fastpath.py
           python3 tests/test_accounts_nightly_workflow.py
           python3 tests/test_app_token_admin_mints.py
           python3 tests/test_base_coalesce_failed_lookup.py
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_acpmux_test_targets.py
+          python3 tests/test_swift_test_workspace.py
           python3 tests/test_ci_alarm_reaps_its_group.py
           python3 tests/test_ci_attest_store_reserve.py
           python3 tests/test_ci_base_verdict_cadence.py
@@ -2477,6 +2488,7 @@ jobs:
           python3 tests/test_ci_decide_skip_unchanged_app.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
+          python3 tests/test_ci_capture_and_plan_speedups.py
           python3 tests/test_ci_infra_lay_checkout_sparse.py
           python3 tests/test_ci_infra_overlay_retired.py
           python3 tests/test_ci_infra_overlay_steps.py
@@ -2563,11 +2575,11 @@ jobs:
           python3 tests/test_nightly_steps_before_warm_checkout.py
           python3 tests/test_nightly_workflow_scripts_before_checkout.py
           python3 tests/test_pr_target_trust_gate.py
-          python3 tests/test_rc_cut_own_commit.py
           python3 tests/test_rc_intel_mac_support.py
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_rc_tui_reuse.py
           python3 tests/test_react_apps_shard_fail_fast.py
+          python3 tests/test_release_from_feat.py
           python3 tests/test_release_ghostty_r2.py
           python3 tests/test_release_ghostty_stage.py
           python3 tests/test_release_one_command_helper.py
@@ -2592,6 +2604,7 @@ jobs:
           python3 tests/test_workflow_launched_tag_derived_data.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
           python3 tests/test_ci_workflow_cache_reachability.py
+          python3 tests/test_ci_web_speed_guards.py
 
       # More guards that read .github/workflows/ but no step ran (Validate every workflow guard is wired was red on
       # feat-cmux-next 5bd3116a with 40 of them); these 31 pass at that tip.
@@ -2606,6 +2619,7 @@ jobs:
           python3 tests/test_ci_decide_skip_unchanged_app.py || status=1
           python3 tests/test_ci_fork_runner_routing.py || status=1
           python3 tests/test_ci_netem_route_owned.py || status=1
+          python3 tests/test_ci_owned_mac_labels.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
           python3 tests/test_ci_overlay_not_cleaned.py || status=1
@@ -2634,6 +2648,7 @@ jobs:
           python3 tests/test_nightly_signed_checkpoint.py || status=1
           python3 tests/test_release_signed_checkpoint.py || status=1
           python3 tests/test_release_presign_checkpoint.py || status=1
+          python3 tests/test_release_compile_once_thin.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
           python3 tests/test_rc_intel_dry_run_touches_no_channel.py || status=1

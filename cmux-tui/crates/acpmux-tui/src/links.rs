@@ -48,11 +48,11 @@ fn looks_like_path(tok: &str) -> bool {
     }
     if let Some(ext) = Path::new(core).extension().and_then(|e| e.to_str()) {
         let known = [
-            "rs", "ts", "tsx", "js", "jsx", "py", "go", "md", "json", "toml", "yaml", "yml",
-            "html", "css", "sh", "swift", "c", "h", "cpp", "hpp", "java", "kt", "rb", "sql", "txt",
-            "lock", "mjs", "cjs",
+            "rs", "ts", "tsx", "js", "jsx", "py", "go", "md", "json", "toml", "yaml", "yml", "css",
+            "sh", "swift", "c", "h", "cpp", "hpp", "java", "kt", "rb", "sql", "txt", "lock", "mjs",
+            "cjs",
         ];
-        return known.contains(&ext)
+        return (known.contains(&ext) || html_extension(ext))
             && core.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'));
     }
     false
@@ -154,9 +154,69 @@ pub struct LinkCell {
     pub href: String,
 }
 
-/// Open a link: URLs with the system opener; paths in `$ACPMUX_EDITOR`
-/// (`code -g`, `zed`, `vim`…) when set, else the system opener.
-pub fn open(target: &str, cwd: &str) -> String {
+fn html_extension(ext: &str) -> bool {
+    ["html", "htm", "xhtml"].iter().any(|known| ext.eq_ignore_ascii_case(known))
+}
+
+/// Match the terminal's Cmd-click route for local HTML. Keep positions in the
+/// editor and leave URLs carrying a query or fragment intact for the opener.
+fn html_preview(target: &str, cwd: &str, cli: &Path) -> Option<std::process::Command> {
+    if !cli.is_absolute() {
+        return None;
+    }
+    let path = if is_url_start(target) {
+        let url = url::Url::parse(target).ok()?;
+        if url.scheme() != "file"
+            || url.has_host()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        url.to_file_path().ok()?
+    } else {
+        let (path, line) = split_line(target);
+        if line.is_some() {
+            return None;
+        }
+        resolve(path, cwd)
+    };
+    if !path.is_absolute() || !html_extension(path.extension()?.to_str()?) {
+        return None;
+    }
+    let mut cmd = std::process::Command::new(cli);
+    cmd.args(["open", "--focus", "--"]).arg(path);
+    Some(cmd)
+}
+
+#[cfg(test)]
+#[path = "links_tests.rs"]
+mod tests;
+
+/// In cmux, render local HTML in the app. Otherwise use the system opener
+/// for URLs and `$ACPMUX_EDITOR` or the system opener for paths.
+pub fn open(scope: &cmux_scope::Scope, target: &str, cwd: &str) -> String {
+    use std::process::Stdio;
+    if let Some(cli) = std::env::var_os("CMUX_TUI_CLI")
+        && let Some(mut cmd) = html_preview(target, cwd, Path::new(&cli))
+    {
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // Keep the app socket off the event loop. If the bundled CLI has
+        // gone away, fall back to the same handler as a standalone session.
+        let status = format!("opening {target} in cmux");
+        let (target, cwd) = (target.to_owned(), cwd.to_owned());
+        scope.spawn_until_cancelled("open HTML in cmux", async move {
+            let mut cmd = tokio::process::Command::from(cmd);
+            if cmd.kill_on_drop(true).status().await.is_err() {
+                open_default(&target, &cwd);
+            }
+        });
+        return status;
+    }
+    open_default(target, cwd)
+}
+
+fn open_default(target: &str, cwd: &str) -> String {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     if is_url_start(target) {
         let _ = std::process::Command::new(opener).arg(target).spawn();

@@ -3,9 +3,8 @@
 //! window server's list for windows, NSWorkspace for apps, and pixels from
 //! the hosting worker (ScreenCaptureKit) with a CoreGraphics fallback.
 //!
-//! Background-first (see [`crate::desktop`]): no app is activated and the
-//! person's pointer never moves unless the call asked for
-//! [`Delivery::Foreground`].
+//! Background-first (see [`crate::desktop`]): no app is activated and the person's pointer
+//! never moves unless the call asked for [`Delivery::Foreground`].
 
 mod actions;
 mod activation;
@@ -13,6 +12,7 @@ mod alerts;
 mod ax;
 mod capture;
 mod cgwindows;
+mod clicked_field;
 mod displays;
 mod idle;
 mod input;
@@ -23,6 +23,7 @@ mod menus;
 pub mod overlay;
 mod readback;
 mod roles;
+mod secure_field;
 mod sys;
 #[cfg(test)]
 mod tests;
@@ -808,7 +809,7 @@ impl Desktop for MacDesktop {
         text: &str,
         delivery: Delivery,
     ) -> DResult<ActionOutcome> {
-        actions::type_text(self, window_id, element_id, text, delivery)
+        secure_field::type_text(self, window_id, element_id, text, delivery)
     }
 
     fn press_keys(
@@ -895,9 +896,8 @@ impl Desktop for MacDesktop {
         })
     }
 
-    // The person's focus is the active app (NSWorkspace): a non-activating
-    // panel (Spotlight, Raycast) holding the keyboard does not change it,
-    // and restoring "focus" to the panel's app would activate it.
+    // The person's focus is the active app (NSWorkspace): a non-activating panel (Spotlight,
+    // Raycast) holding the keyboard does not change it; restoring it would activate that app.
     fn focus_snapshot(&self) -> Option<FocusSnapshot> {
         let pid = active_pid()?;
         let app_id =

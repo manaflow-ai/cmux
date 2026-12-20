@@ -44,6 +44,31 @@ pub type AddTabsToTabGroupResult = T::TabGroupOutcome;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApiDescribeRequest {
+    pub method: String,
+}
+
+#[rustfmt::skip]
+pub type ApiDescribeResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ApiListRequest {
+}
+
+#[rustfmt::skip]
+pub type ApiListResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ApiLlmsRequest {
+}
+
+#[rustfmt::skip]
+pub type ApiLlmsResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApplyLayoutRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub cols: Optional<u16>,
@@ -1832,6 +1857,14 @@ pub struct DeleteWorkspaceGroupRequest {
 
 #[rustfmt::skip]
 pub type DeleteWorkspaceGroupResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct DescribeApiRequest {
+}
+
+#[rustfmt::skip]
+pub type DescribeApiResult = T::JsonValue;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3624,7 +3657,7 @@ pub struct SendRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub flow: Optional<u64>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
-    pub key: Optional<String>,
+    pub input_id: Optional<String>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub paste: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
@@ -3640,6 +3673,8 @@ pub struct SendRequest {
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SendResult {
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub duplicate: Option<bool>,
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
     pub queued: Option<bool>,
 }
@@ -4038,6 +4073,20 @@ pub struct SetWindowTitleRequest {
 
 #[rustfmt::skip]
 pub type SetWindowTitleResult = T::EmptyResult;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SetWorkspaceLabelRequest {
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub key: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub label: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub workspace: Optional<T::Id>,
+}
+
+#[rustfmt::skip]
+pub type SetWorkspaceLabelResult = T::JsonValue;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -4707,6 +4756,18 @@ impl CmuxClient {
         self.execute(&ADD_TABS_TO_TAB_GROUP_METADATA, &request)
     }
 
+    pub fn api_describe(&mut self, request: ApiDescribeRequest) -> Result<ApiDescribeResult> {
+        self.execute(&API_DESCRIBE_METADATA, &request)
+    }
+
+    pub fn api_list(&mut self, request: ApiListRequest) -> Result<ApiListResult> {
+        self.execute(&API_LIST_METADATA, &request)
+    }
+
+    pub fn api_llms(&mut self, request: ApiLlmsRequest) -> Result<ApiLlmsResult> {
+        self.execute(&API_LLMS_METADATA, &request)
+    }
+
     pub fn apply_layout(&mut self, request: ApplyLayoutRequest) -> Result<T::ApplyLayoutResult> {
         self.execute(&APPLY_LAYOUT_METADATA, &request)
     }
@@ -5292,6 +5353,10 @@ impl CmuxClient {
 
     pub fn delete_workspace_group(&mut self, request: DeleteWorkspaceGroupRequest) -> Result<DeleteWorkspaceGroupResult> {
         self.execute(&DELETE_WORKSPACE_GROUP_METADATA, &request)
+    }
+
+    pub fn describe_api(&mut self, request: DescribeApiRequest) -> Result<DescribeApiResult> {
+        self.execute(&DESCRIBE_API_METADATA, &request)
     }
 
     pub fn detach_attached_view(&mut self, request: DetachAttachedViewRequest) -> Result<DetachAttachedViewResult> {
@@ -6123,8 +6188,8 @@ impl CmuxClient {
         if !request.expect_foreground.is_missing() {
             self.require_capability_field("send", "send-expect-foreground-v1")?;
         }
-        if !request.key.is_missing() {
-            self.require_capability_field("send", "send-key-v1")?;
+        if !request.input_id.is_missing() {
+            self.require_capability_field("send", "send-input-id-v1")?;
         }
         if request.paste.is_some() {
             self.require_protocol_field("send", 7)?;
@@ -6348,6 +6413,10 @@ impl CmuxClient {
 
     pub fn set_window_title(&mut self, request: SetWindowTitleRequest) -> Result<SetWindowTitleResult> {
         self.execute(&SET_WINDOW_TITLE_METADATA, &request)
+    }
+
+    pub fn set_workspace_label(&mut self, request: SetWorkspaceLabelRequest) -> Result<SetWorkspaceLabelResult> {
+        self.execute(&SET_WORKSPACE_LABEL_METADATA, &request)
     }
 
     pub fn set_workspace_metadata(&mut self, request: SetWorkspaceMetadataRequest) -> Result<SetWorkspaceMetadataResult> {

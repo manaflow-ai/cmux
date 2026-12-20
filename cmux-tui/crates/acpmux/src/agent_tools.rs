@@ -9,10 +9,9 @@
 //!   `session/new`, `session/load` and `session/fork`; Claude Code (the
 //!   claude-stdio adapter) gets one `--mcp-config` (not strict, so the
 //!   user's own servers stay).
-//! - Skills: Claude Code gets a session-only plugin named `cmux`
-//!   (`--plugin-dir`) whose skills are `cmux:cmux-browser`,
-//!   `cmux:cmux-computer-use`, `cmux:cmux-customization` (settings, and a view of the
-//!   person's own that an agent writes as the customize app) and
+//! - Skills: Claude Code gets a session-only plugin named `cmux` (`--plugin-dir`) whose skills are
+//!   `cmux:cmux-browser`, `cmux:cmux-computer-use`, `cmux:cmux-customization` (settings, and a view of the
+//!   person's own that an agent writes as the customize app), `cmux:cmux-native-pane` (a native app in a pane),
 //!   `cmux:agents` (the `cmux agent` CLI guide, for driving sessions from a shell) and
 //!   `cmux:cmux-chat` (plans, sub-sessions, links and the recap; `agent_guidance.rs`, which
 //!   also adds the person's own skills as a `cmux-user` plugin). The skill text is compiled in from `skills/` and
@@ -418,13 +417,12 @@ static SKILL_FILES: &[(&str, &str)] = &[
     ("cmux-live/SKILL.md", include_str!("../../../../skills/cmux-live/SKILL.md")),
     // UI work shown in the chat: live mode, the preview tab turn shots capture, how to try it (hq RFD 0150).
     ("cmux-ui-preview/SKILL.md", include_str!("../../../../skills/cmux-ui-preview/SKILL.md")),
+    ("cmux-native-pane/SKILL.md", include_str!("../../../../skills/cmux-native-pane/SKILL.md")),
     // Diagrams, charts, math, decks, documents and opening pages beside the chat (hq
     // docs/design/next-rich-output.md). The deck template is a file the agent copies.
     ("cmux-rich-output/SKILL.md", include_str!("../skills/cmux-rich-output/SKILL.md")),
     ("cmux-rich-output/templates/deck.html", RICH_OUTPUT_DECK_HTML),
     ("agents/SKILL.md", include_str!("../skills/agents/SKILL.md")),
-    // How the chat draws a plan, sub-sessions, links and a recap (`agent_guidance.rs`).
-    ("cmux-chat/SKILL.md", include_str!("../skills/cmux-chat/SKILL.md")),
     // Waiting and cleaning up without wasting the person's GitHub quota, CPU or disk: one shared
     // CI waiter (`acpmux pr-wait`, `cli/pr_wait.rs`), rate limits by their reset, deadlines,
     // own processes and regenerable caches only.
@@ -1418,10 +1416,6 @@ fn resolve_servers(inputs: &Inputs) -> AgentTools {
             env: vec![],
         });
     }
-    // Every cmux skill stays in the plugin, `cmux-chat` too: Claude Code lists a skill's
-    // description and loads its body only when the model picks it, so a skill is a capability,
-    // not steering. Tying it to `agents.guidance.claude` dropped it from every chat once that
-    // switch went off by default (#85422).
     let plugin_dir = match materialize(&inputs.state_dir, |_| true) {
         Ok(dir) => Some(dir),
         Err(e) => {
@@ -1693,10 +1687,7 @@ impl AgentTools {
             return self;
         }
         let Some(state_dir) = dir.parent() else { return self };
-        let chat = dir.join("skills/cmux-chat").exists();
-        let fit = materialize(state_dir, |skill| {
-            (chat || skill != "cmux-chat") && self.lists_skill(skill)
-        });
+        let fit = materialize(state_dir, |skill| self.lists_skill(skill));
         match fit {
             Ok(fit) => self.plugin_dir = Some(fit),
             Err(e) => {

@@ -44,8 +44,8 @@ public final class DockEmptyView: NSView {
             guard chiefTitle != oldValue else { return }
             chiefButton.title = chiefTitle ?? ""
             chiefButton.isHidden = chiefTitle == nil
-            needsLayout = true
-            applyColors()
+            applyColors() // the title's font first: the choices' width is measured from it
+            fitChoices()
         }
     }
     /// The Toggle Right Dock shortcut as the menu shows it (⌥⌘B by default); nil hides the line.
@@ -152,9 +152,21 @@ public final class DockEmptyView: NSView {
         return button
     }
 
+    /// Decided on resize, before layout: a stack view applies a new orientation in the constraints pass, so one changed
+    /// inside `layout()` left the buttons where the old row put them until the next pass.
+    override public func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        fitChoices()
+    }
+
+    override public func layout() {
+        if dropHighlight != nil { showDropTarget(true) }
+        super.layout()
+    }
+
     /// The subtitle wraps to the dock's width (at most 280 pt), so a narrow dock keeps it whole. The choices share one
     /// width: the longest title's, at least 128 pt; a dock too narrow for two of them side by side stacks all three.
-    override public func layout() {
+    private func fitChoices() {
         let width = min(280, max(0, bounds.width - 2 * Metrics.space6))
         if subtitleLabel.preferredMaxLayoutWidth != width { subtitleLabel.preferredMaxLayoutWidth = width }
         let buttons = [chatButton, terminalButton] + (chiefTitle == nil ? [] : [chiefButton])
@@ -168,8 +180,6 @@ public final class DockEmptyView: NSView {
         }
         let fitted = stacked ? max(Self.minButtonWidth, min(wanted, width)) : wanted
         if buttonWidth.constant != fitted { buttonWidth.constant = fitted }
-        if dropHighlight != nil { showDropTarget(true) }
-        super.layout()
     }
 
     override public func viewDidChangeEffectiveAppearance() {

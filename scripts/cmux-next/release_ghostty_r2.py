@@ -3,6 +3,7 @@
 
 Subcommands:
   key      Print the content-addressed helper key for a commit.
+  inputs   Emit a candidate-bound input manifest from the pinned picker checkout.
   probe    Check R2 on Linux before scheduling a macOS build; writes GITHUB_OUTPUT.
            Never fails a release: any miss, corrupt manifest, or network error writes hit=false.
   download Download and verify the universal helper from R2 on a probe hit (fail-closed).
@@ -40,6 +41,10 @@ CPU_TYPES = {0x0100000C: "arm64", 0x01000007: "x86_64"}
 
 def input_key(sha: str = "HEAD", cwd: str | None = None) -> tuple[str, str]:
     """Return (sha256_key, ghostty_gitlink_sha) for the universal helper inputs at `sha`."""
+    return _key_from_inputs(_git_inputs(sha, cwd))
+
+
+def _git_inputs(sha: str, cwd: str | None = None) -> dict[str, str]:
     paths = ("ghostty", *INPUT_FILES)
     res = subprocess.run(
         ["git", "ls-tree", "-z", sha, "--", *paths],
@@ -65,16 +70,46 @@ def input_key(sha: str = "HEAD", cwd: str | None = None) -> tuple[str, str]:
     ghostty = entries.get("ghostty")
     if not ghostty or ghostty[0] != "commit" or not SHA40_RE.fullmatch(ghostty[1]):
         raise RuntimeError(f"ghostty submodule gitlink missing at {sha}")
-    lines = [SCHEMA_KEY, f"ghostty={ghostty[1]}"]
+    inputs = {"ghostty": ghostty[1]}
     for path in INPUT_FILES:
         blob = entries.get(path)
         if not blob or blob[0] != "blob" or not SHA40_RE.fullmatch(blob[1]):
             raise RuntimeError(f"{path} blob missing at {sha}")
-        lines.append(f"{path}={blob[1]}")
+        inputs[path] = blob[1]
+    return inputs
+
+
+def _key_from_inputs(inputs: dict[str, str]) -> tuple[str, str]:
+    paths = ("ghostty", *INPUT_FILES)
+    if not isinstance(inputs, dict) or set(inputs) != set(paths) or not all(
+        isinstance(oid, str) and SHA40_RE.fullmatch(oid) for oid in inputs.values()
+    ):
+        raise ValueError("invalid helper inputs")
+    lines = [SCHEMA_KEY, *(f"{path}={inputs[path]}" for path in paths)]
     lines.append(f"archs={' '.join(EXPECTED_ARCHS)}")
     lines.append(f"format={EXPECTED_FORMAT}")
     digest = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
-    return digest, ghostty[1]
+    return digest, inputs["ghostty"]
+
+
+def _input_manifest(sha: str, inputs: dict[str, str]) -> dict:
+    if not SHA40_RE.fullmatch(sha):
+        raise ValueError("expected full candidate SHA")
+    key, _ = _key_from_inputs(inputs)
+    return {"schema": SCHEMA_KEY, "candidate": sha, "inputs": inputs, "key": key}
+
+
+def cmd_inputs(args: argparse.Namespace) -> int:
+    print(json.dumps(_input_manifest(args.sha, _git_inputs(args.sha)), separators=(",", ":")))
+    return 0
+
+
+def _verified_key(sha: str, raw: str) -> tuple[str, str]:
+    # Only accept the same run's picker output. Never take inputs from R2 or dispatch.
+    receipt = json.loads(raw)
+    if not isinstance(receipt, dict) or receipt != _input_manifest(sha, receipt.get("inputs")):
+        raise ValueError("invalid candidate input manifest")
+    return receipt["key"], receipt["inputs"]["ghostty"]
 
 
 def macho_archs(data: bytes) -> set[str]:
@@ -172,7 +207,10 @@ def cmd_probe(args: argparse.Namespace) -> int:
     base = (args.base_url or os.environ.get("CMUX_GHOSTTY_HELPER_R2_BASE") or DEFAULT_BASE_URL).rstrip("/")
     outputs = {"hit": "false", "key": "", "sha256": "", "binary_url": "", "manifest_url": ""}
     try:
-        key, ghostty_sha = input_key(args.sha)
+        if args.input_manifest is None:
+            key, ghostty_sha = input_key(args.sha)
+        else:
+            key, ghostty_sha = _verified_key(args.sha, args.input_manifest)
         outputs["key"] = key
         manifest_url = f"{base}/v1/{key}/manifest.json"
         status, raw = _fetch_bytes(manifest_url, max_bytes=MAX_MANIFEST_BYTES, timeout=15.0, retries=2)
@@ -355,7 +393,12 @@ def main(argv: list[str] | None = None) -> int:
     p_key.add_argument("--sha", default="HEAD")
     p_key.set_defaults(func=cmd_key)
 
+    p_inputs = sub.add_parser("inputs")
+    p_inputs.add_argument("--sha", required=True)
+    p_inputs.set_defaults(func=cmd_inputs)
+
     p_probe = sub.add_parser("probe")
+    p_probe.add_argument("--input-manifest")
     p_probe.add_argument("--sha", default="HEAD")
     p_probe.add_argument("--base-url", default="")
     p_probe.set_defaults(func=cmd_probe)

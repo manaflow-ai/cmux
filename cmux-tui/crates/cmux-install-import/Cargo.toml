@@ -1,0 +1,24 @@
+[package]
+name = "cmux-install-import"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Import settings and setup from another cmux install on this Mac (a DEV build, NIGHTLY, cmux NEXT, RC, release) or from Ghostty: finds the installs, reads the source read-only into a dry-run plan per category, and applies it into this build's own roots after a backup, never over a differing value without consent."
+
+[lints]
+workspace = true
+
+[dependencies]
+# Which build owns which state roots (per-build isolation).
+cmux-agent-pane-policy.workspace = true
+# The settings schema (where a setting's value ends) and comment-preserving JSONC edits.
+cmux-config = { path = "../cmux-config", default-features = false, features = ["schema"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# An app bundle's Info.plist (bundle id, shipped tag).
+plist = "1.10"
+
+[dev-dependencies]
+tempfile = "3"

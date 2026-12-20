@@ -153,7 +153,13 @@ import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
-import { followUpSteers, returnQueues } from "./followUpMode";
+import {
+  followUpSteers,
+  returnQueues,
+  steersBeforeSummary,
+  commandReturnSteers,
+  hasStreamingReply,
+} from "./followUpMode";
 import { useMenuPressGuard } from "./menuPressGuard";
 import { setScrollToBottomOnSend, useComposerSettings } from "./composerSettings";
 import { lookRowInBox } from "./composerLook";
@@ -2631,22 +2637,27 @@ function ComposerFrame({
   const queues = !shell && snapshot.isWorking && remote.canSend && !blockSend && !blocked?.reason;
   // An agent that steers takes Return into the running turn at its current step's end; ⌘Return queues for after the turn (Claude's keys, Leo 2026-10-20). Attachments go along, so staged files alone can steer. An agent that cannot steer queues on both keys.
   // The agent's own slash commands always queue (cliOnlyCommands.ts): they run as their own turn, never a steer.
+  const steeringUnknown = !snapshot.summary;
   const steers =
     queues &&
-    snapshot.summary?.steering === true &&
+    (snapshot.summary?.steering === true || steeringUnknown) &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
   // Annotations alone are a prompt too (annotations/annotationModel.ts): they steer as words do.
   const returnSteers = steers && (!facts.empty || attachments.length > 0 || annotationDraft.annotations.length > 0);
   // Queueing off (ChatGPT's and Codex's "Turn off queueing", queueing.ts): ⌘Return and Send steer too. An agent that cannot steer still runs it after the turn.
   const steersAlways = steers && !queueing;
   // Before the pane hears a turn runs (another agent's message, a trigger or automatic retry), a send still goes as a steer to an agent that steers: acpmux steers into a running turn or starts one, so Return never waits behind an unseen turn (Leo, 2026-11-05: "hey what the is my thing auto queuing rn?").
+  // While a new chat is still starting (`!snapshot.summary`), `summary.steering` has not arrived yet:
+  // in steer mode (or with queueing off), Return keeps steer intent so a rapid follow-up steers once
+  // the chat starts instead of sitting in the queue behind a later steer.
   const steersUnseen =
     !shell &&
     !snapshot.isWorking &&
-    snapshot.summary?.steering === true &&
+    (snapshot.summary?.steering === true || (steeringUnknown && steersBeforeSummary(followUpMode, queueing))) &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
-  // Settings' Follow-Up Messages (agentPane.followUpMode, followUpMode.ts): "queue" swaps the keys, so Return and Send hold for after the turn and ⌘Return steers.
-  const followUp = { returnSteers, steersAlways, steersUnseen };
+  const queuedAhead = running && !snapshot.summary?.queuePaused && ownQueue(turnQueue ?? snapshot.queue).length > 0;
+  const streamingReply = running && hasStreamingReply(snapshot.rows);
+  const followUp = { returnSteers, steersAlways, steersUnseen, queuedAhead, streamingReply };
   // The annotation editor's ⌘Return sends one annotation alone, as its own turn, and leaves the
   // draft as it is; closing the editor puts focus back in the prompt (annotations/AnnotationLayer.tsx).
   const annotationSend = useRef<(annotations: readonly ResponseAnnotation[], taken: () => void) => boolean>(
@@ -2674,8 +2685,10 @@ function ComposerFrame({
         send: (annotations, taken) => annotationSend.current(annotations, taken),
         focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
         takesImages: () => allowImages,
+        ...(localPaths ? { localPaths } : {}),
+        ...(upload ? { upload: (files: File[]) => upload(files) } : {}),
       }),
-    [sessionId, allowImages],
+    [sessionId, allowImages, localPaths, upload],
   );
   const returnHolds = returnQueues(followUpMode, followUp);
   // Mid-turn an agent that steers keeps Claude desktop's "Type / for commands" (Leo 2026-11-03: "well the enter/cmd enter used to be claude code's placeholder... now they have this"); the Send tooltip names ↵ steer and ⌘↵ queue. In the Quick Composer ⌘Return opens the window, so it says Return steers; an agent that cannot steer says it queues.
@@ -3421,9 +3434,9 @@ function ComposerFrame({
                         !snapshot.isWorking
                           ? "composer.sendTooltip"
                           : returnHolds
-                            ? onOpenInWindow
-                              ? "composer.queueTooltip"
-                              : COMPOSER_LABELS.queueSteerTooltip
+                            ? !onOpenInWindow && commandReturnSteers(followUpMode, followUp)
+                              ? COMPOSER_LABELS.queueSteerTooltip
+                              : "composer.queueTooltip"
                             : returnSteers && !steersAlways && !onOpenInWindow
                               ? COMPOSER_LABELS.steerQueueTooltip
                               : steersAlways || returnSteers

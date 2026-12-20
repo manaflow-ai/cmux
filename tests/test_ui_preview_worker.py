@@ -39,6 +39,42 @@ def request(**over) -> dict:
     return req
 
 
+class ProfileTokenAdmissionTests(unittest.TestCase):
+    def test_display_worker_refuses_registration_without_a_host_bound_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = mock.Mock(state=tmp, public=None, send=None, publish_receipts=None, no_swift=False,
+                             swift_pull=False, swift_peer=None, swift_reach=None, bind="127.0.0.1", port=0,
+                             no_warm=True, follow=False)
+            worker = mock.Mock()
+            worker.swift_on = True
+            worker.public = ""
+            with mock.patch.object(w, "Worker", return_value=worker), \
+                 mock.patch.object(w, "profile_token_admission", return_value=(False, "host-bound profile token missing")):
+                self.assertEqual(w.command_serve(args), 3)
+            worker.start_prewarm.assert_not_called()
+
+    def test_profile_token_probe_rejects_missing_file_before_controller_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            probe = mock.Mock()
+            admitted, reason = w.profile_token_admission(str(Path(tmp) / "profile-token"), run=probe)
+            self.assertFalse(admitted)
+            self.assertIn("missing", reason)
+            probe.assert_not_called()
+
+    def test_profile_token_probe_rejects_controller_refusal_without_leaking_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token_path = Path(tmp) / "profile-token"
+            token_path.write_text("cmuxpt_" + ("t" * 43) + "\n")
+            token_path.chmod(0o600)
+            refused = subprocess.CompletedProcess(["cmux-ci"], 3, "", "controller HTTP 403: wrong host")
+            probe = mock.Mock(return_value=refused)
+            admitted, reason = w.profile_token_admission(str(token_path), run=probe)
+            self.assertFalse(admitted)
+            self.assertIn("not admitted", reason)
+            self.assertNotIn("cmuxpt_" + ("t" * 43), reason)
+            probe.assert_called_once()
+
+
 class PlanTests(unittest.TestCase):
     def test_a_tabs_file_shoots_the_tabs_scene(self):
         p = w.plan(["Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Playground/TabBarPlaygroundView.swift"])
@@ -1108,6 +1144,30 @@ class WarmBaseTests(unittest.TestCase):
             with mock.patch.object(w, "git", return_value=HEAD):
                 worker.warm_bases(w.queue.Queue(), stop)
             self.assertEqual(fetched, [(w.BASE_BRANCH,)])
+
+    def test_warm_base_skips_remaining_scenes_of_a_product_whose_build_failed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            worker.swift_on = True
+            seen = []
+
+            def fail_shell_build(sha, scenes, branch=None):
+                seen.extend(scenes)
+                product = w.HEAVY_SCENES.get(scenes[0], w.SHELL_PRODUCT)
+                if product == w.SHELL_PRODUCT:
+                    raise w.LookError(f"the {w.SHELL_PRODUCT} swift build exited 1: There is no XCFramework found")
+                return FakeWorker.swift_side(worker, sha, scenes, branch)
+
+            worker.swift_side = fail_shell_build
+            done = worker.warm_base(BASE, lambda: False)
+            shell_scenes = [s for s in w.ALL_SWIFT_SCENES if w.HEAVY_SCENES.get(s, w.SHELL_PRODUCT) == w.SHELL_PRODUCT]
+            other_scenes = [s for s in w.ALL_SWIFT_SCENES if w.HEAVY_SCENES.get(s, w.SHELL_PRODUCT) != w.SHELL_PRODUCT]
+            # Shell product attempted exactly ONCE, not once per shell scene
+            self.assertEqual([s for s in seen if s in shell_scenes], [shell_scenes[0]])
+            # Other products still warmed normally
+            self.assertEqual(done["shot"], other_scenes)
+            self.assertEqual(len(done["errors"]), len(shell_scenes))
+            self.assertTrue(any("skipped" in e for e in done["errors"]))
 
 
 class SpeedTests(unittest.TestCase):

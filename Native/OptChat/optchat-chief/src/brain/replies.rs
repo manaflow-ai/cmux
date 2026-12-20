@@ -9,7 +9,7 @@ use cmux_chief::rules::message_text;
 use cmux_conversation::{Message, Op, PartRef, ReactionKind, Summary, Tapback};
 
 use super::Brain;
-use super::transcript::{TRANSCRIPT_MAX, who};
+use super::transcript::{TRANSCRIPT_MAX, message_who};
 use crate::chief_settings::ReplyThreads;
 use crate::state::OutboxEntry;
 
@@ -144,6 +144,18 @@ fn aside(message: &Message) -> bool {
 }
 
 impl Brain {
+    /// The parent is still waiting for its own restricted turn. An
+    /// owner reply can reach the running turn first. Preserve the
+    /// reference without copying the parent into the prompt or log.
+    fn waiting_parent(&self, conversation: &str, id: &str) -> bool {
+        // While settling there is no active turn. A parent whose
+        // steer receipt is pending can still be refused and requeued.
+        self.unread_inputs().any(|q| {
+            q.conversation.as_deref().or(self.state.conversation.as_deref()) == Some(conversation)
+                && matches!(&q.source, super::Source::Message { id: other, requires_approval: true, .. } if other == id)
+        })
+    }
+
     /// Records a message of the Chief conversation as it is handled: the
     /// newest seq, its thread root (when it is itself a thread reply, saved
     /// so a later report or reply still finds it), and for a user message its
@@ -216,9 +228,14 @@ impl Brain {
             return text.to_owned();
         };
         let me = self.settings.membership.participant.as_str();
+        let parent_message =
+            parent_message.filter(|_| !self.waiting_parent(conversation, &parent.message_id));
         let header = match parent_message {
             Some(pm) => {
-                let by = clean_reply_inline(&who(summary, &pm.author, me), 80);
+                let by = clean_reply_inline(
+                    &message_who(summary, pm, me, &self.settings.membership.owner),
+                    80,
+                );
                 let excerpt = if pm.retracted_at.is_some() {
                     "(retracted)".to_owned()
                 } else {
@@ -262,6 +279,9 @@ impl Brain {
             return;
         }
         let main = message.conversation.clone();
+        if self.waiting_parent(&main, &parent.message_id) {
+            return;
+        }
         let logged =
             |brain: &Self, seq: u64| brain.chat.logged_id(&format!("{main}#{seq}")).is_some();
         if self
@@ -286,7 +306,12 @@ impl Brain {
                         raw.chars().take(REPLY_PARENT_CHARS).collect()
                     }
                 };
-                let by = who(self.summary.as_ref(), &parent_message.author, &me);
+                let by = message_who(
+                    self.summary.as_ref(),
+                    &parent_message,
+                    &me,
+                    &self.settings.membership.owner,
+                );
                 format!(
                     "the message #{} replies to {} (#{}, {}): {text}",
                     message.seq, parent.message_id, parent_message.seq, by

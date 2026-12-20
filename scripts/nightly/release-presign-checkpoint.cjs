@@ -1,5 +1,7 @@
 // Pre-sign unsigned Release .app checkpoint for arm64, x86_64, and universal.
-// Saves the compiled, stripped, unsigned cmux.app bundle + remote-daemon-assets
+// save-compiled / restore-compiled preserve the unsigned build before helper
+// installation on a same-run retry. The later save / restore pair carries
+// the stripped, unsigned cmux.app bundle + remote-daemon-assets
 // right BEFORE `Prepare public app permissions` -> `Import signing cert` ->
 // `Codesign app` -> `Notarize app`.
 //
@@ -17,7 +19,12 @@ const { execFileSync } = require('node:child_process');
 const { strict: assert } = require('node:assert');
 const { pipeline } = require('node:stream/promises');
 
-const SCHEMA = 'release-presign-v1';
+// The earlier, pre-installer snapshot is never a valid input to signing.
+const compiled = ['save-compiled', 'restore-compiled'].includes(process.argv[2]);
+const SCHEMA = compiled ? 'release-compiled-v1' : 'release-presign-v1';
+const SCHEMA_UNIVERSAL_COMPILED = 'release-presign-universal-v1';
+const stageName = compiled ? 'pre-install' : 'pre-sign';
+const THIN_UNIVERSAL_SCRIPT = path.resolve(__dirname, '../thin-universal-release-app.sh');
 const BUNDLE_ID = 'com.cmuxterm.app';
 const APP_NAME = 'cmux.app';
 const APP_REL = path.join('build-universal', 'Build', 'Products', 'Release', APP_NAME);
@@ -351,7 +358,7 @@ function r2Request({ method, endpointUrl, bucket, objectKey, accessKey, secretKe
             res.resume();
             return reject(new Error(`Refusing redirect (${status}) on signed R2 request`));
           }
-          if (status === 404 && method === 'GET') {
+          if (status === 404 && (method === 'GET' || method === 'HEAD')) {
             res.resume();
             return resolve({ status: 404, buffer: null });
           }
@@ -457,7 +464,8 @@ function validateTarEntries(tarPath) {
 
 function verifyNoEscapingSymlinks(rootDir, allowSymlinks) {
   const realRoot = fs.realpathSync(rootDir);
-  const stack = [rootDir];
+  // A macOS runner temp path may start with /var, a symlink to /private/var.
+  const stack = [realRoot];
   while (stack.length > 0) {
     const cur = stack.pop();
     for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
@@ -481,6 +489,11 @@ function verifyNoEscapingSymlinks(rootDir, allowSymlinks) {
   }
 }
 
+function resolveTool(envKey, fallback) {
+  const override = process.env[envKey];
+  return override && override.trim() ? override.trim() : fallback;
+}
+
 async function verifyUnsignedAppAndDaemons(appDir, daemonDir, variant, expectedManifest = null) {
   assert(existsEntry(appDir) && fs.lstatSync(appDir).isDirectory() && !fs.lstatSync(appDir).isSymbolicLink(),
     `Expected unsigned app directory at ${appDir}`);
@@ -490,16 +503,19 @@ async function verifyUnsignedAppAndDaemons(appDir, daemonDir, variant, expectedM
   assert(!existsEntry(path.join(contentsDir, '_CodeSignature')),
     `Pre-sign checkpoint must be unsigned (found _CodeSignature in ${appDir})`);
 
+  const plutil = resolveTool('CMUX_PLUTIL_TOOL', 'plutil');
+  const lipo = resolveTool('CMUX_LIPO_TOOL', '/usr/bin/lipo');
+
   const plistPath = path.join(contentsDir, 'Info.plist');
   assert(existsEntry(plistPath) && fs.lstatSync(plistPath).isFile(), `Missing Info.plist in ${appDir}`);
-  const appBundleId = runTool('plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', plistPath]).trim();
+  const appBundleId = runTool(plutil, ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', plistPath]).trim();
   assert.equal(appBundleId, BUNDLE_ID, `Unexpected bundle identifier: ${appBundleId}`);
-  const executable = runTool('plutil', ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', plistPath]).trim();
+  const executable = runTool(plutil, ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', plistPath]).trim();
   assert.match(executable, /^[A-Za-z0-9._ -]+$/, `Unexpected CFBundleExecutable: ${executable}`);
   const appBinPath = path.join(contentsDir, 'MacOS', executable);
   assert(existsEntry(appBinPath) && fs.lstatSync(appBinPath).isFile(), `Missing app executable: ${appBinPath}`);
 
-  const actualArchs = sortWords(runTool('/usr/bin/lipo', ['-archs', appBinPath]));
+  const actualArchs = sortWords(runTool(lipo, ['-archs', appBinPath]));
   const expectedArchs = sortWords(VARIANT_ARCHS[variant]);
   assert.equal(actualArchs, expectedArchs, `Arch mismatch for ${variant}: got "${actualArchs}", want "${expectedArchs}"`);
 
@@ -523,12 +539,12 @@ async function verifyUnsignedAppAndDaemons(appDir, daemonDir, variant, expectedM
     assert.deepEqual(daemonFiles, expectedManifest.remoteDaemonFiles, 'remote-daemon-assets digest mismatch');
   }
 
-  return { infoPlistSha256, appExecutableSha256, remoteDaemonFiles: daemonFiles };
+  return { infoPlistSha256, appExecutableSha256, remoteDaemonFiles: daemonFiles, executable };
 }
 
 function validateManifest(manifest, expected) {
   assert(manifest && typeof manifest === 'object', 'Invalid manifest JSON');
-  assert.equal(manifest.schema, SCHEMA);
+  assert.equal(manifest.schema, expected.schema || SCHEMA);
   assert.equal(manifest.sha, expected.sha);
   assert.equal(manifest.variant, expected.variant);
   assert.equal(manifest.archs, expected.archs);
@@ -549,14 +565,131 @@ function validateManifest(manifest, expected) {
   }
 }
 
+function buildUniversalCompiledIdentity(env, sdkMajor) {
+  const identityObj = {
+    schema: SCHEMA_UNIVERSAL_COMPILED,
+    repo: env.GITHUB_REPOSITORY,
+    sha: env.GITHUB_SHA,
+    variant: 'universal',
+    archs: VARIANT_ARCHS.universal,
+    bundle: BUNDLE_ID,
+    releaseTag: env.RELEASE_TAG || '',
+    tuiCommit: env.CMUX_TUI_CLIENT_COMMIT || '',
+    tuiKey: env.CMUX_TUI_CLIENT_KEY || '',
+    sdkMajor,
+  };
+  const identity = JSON.stringify(identityObj);
+  const inputDigest = shaHex(Buffer.from(identity, 'utf8'));
+  const objectPrefix = `ci-tmp/${SCHEMA_UNIVERSAL_COMPILED}/${env.GITHUB_SHA}/universal/${inputDigest}`;
+  return { identity, inputDigest, objectPrefix, schema: SCHEMA_UNIVERSAL_COMPILED };
+}
+
+async function fetchCheckpointObjects({ r2Ready, r2Endpoint, r2Bucket, r2AccessKey, r2SecretKey, objectPrefix, localDir, storeDirOverride, work, dlName }) {
+  if (r2Ready) {
+    const idxRes = await withRetries(() => r2Request({
+      method: 'GET',
+      endpointUrl: r2Endpoint,
+      bucket: r2Bucket,
+      objectKey: `${objectPrefix}/index.bin`,
+      accessKey: r2AccessKey,
+      secretKey: r2SecretKey,
+      maxBytes: MAX_INDEX_BYTES,
+      timeoutMs: 60000,
+    }));
+    if (idxRes.status === 200 && idxRes.buffer) {
+      const dlPath = path.join(work, dlName);
+      const bunRes = await withRetries(() => r2Request({
+        method: 'GET',
+        endpointUrl: r2Endpoint,
+        bucket: r2Bucket,
+        objectKey: `${objectPrefix}/bundle.bin`,
+        accessKey: r2AccessKey,
+        secretKey: r2SecretKey,
+        dstFile: dlPath,
+        maxBytes: MAX_ARCHIVE_BYTES + 64,
+        timeoutMs: 300000,
+      }));
+      if (bunRes.status === 200) {
+        return { indexBuf: idxRes.buffer, bundleCipherPath: dlPath, source: 'r2' };
+      }
+    }
+  }
+
+  if (existsEntry(path.join(localDir, 'index.bin')) && existsEntry(path.join(localDir, 'bundle.bin'))) {
+    return {
+      indexBuf: fs.readFileSync(path.join(localDir, 'index.bin')),
+      bundleCipherPath: path.join(localDir, 'bundle.bin'),
+      source: storeDirOverride ? 'local' : 'artifact',
+    };
+  }
+
+  return null;
+}
+
+// Only attempt 1 produces this artifact. A retry on another runner must see
+// the same checkout, workflow, CI overlay, build tools and release inputs.
+function compiledIdentity(env, variant, attempt, mode) {
+  assert(mode === 'save' ? attempt === 1 : attempt > 1);
+  assert.equal(runTool('git', ['rev-parse', 'HEAD']).trim(), env.GITHUB_SHA);
+  if (env.PREPARE_SHA) assert.equal(env.PREPARE_SHA, env.GITHUB_SHA);
+  const workflow = '.github/workflows/release.yml';
+  const blob = runTool('git', ['rev-parse', `HEAD:${workflow}`]).trim();
+  assert.equal(runTool('git', ['hash-object', workflow]).trim(), blob);
+  assert.equal(sortWords(env.NIGHTLY_COMPILE_ARCHS), VARIANT_ARCHS[variant]);
+  assert.match(env.CI_INFRA_REF || '', /^([0-9a-f]{40})?$/);
+  assert.match(env.CMUX_TUI_CLIENT_COMMIT || '', /^[0-9a-f]{40}$/);
+  assert(env.CMUX_TUI_CLIENT_KEY);
+  const version = (tool, args, options) => {
+    const value = runTool(tool, args, options).trim();
+    assert(value, `Missing version for ${tool}`);
+    return value;
+  };
+  return {
+    runId: env.GITHUB_RUN_ID,
+    producerAttempt: 1,
+    job: env.GITHUB_JOB,
+    workflow: env.GITHUB_WORKFLOW_REF,
+    workflowBlob: blob,
+    event: env.GITHUB_EVENT_NAME,
+    ciInfra: env.CI_INFRA_REF || '',
+    draft: env.PREPARE_DRAFT || '',
+    xcode: version('xcrun', ['xcodebuild', '-version']),
+    sdk: version('xcrun', ['--sdk', 'macosx', '--show-sdk-version']),
+    sdkBuild: version('xcrun', ['--sdk', 'macosx', '--show-sdk-build-version']),
+    go: version('go', ['env', 'GOVERSION']),
+    rust: version('rustc', ['-Vv'], { cwd: 'cmux-tui' }),
+    cargo: version('cargo', ['-V'], { cwd: 'cmux-tui' }),
+    zig: env.CMUX_VT_ZIG ? version(env.CMUX_VT_ZIG, ['version']) : '',
+    node: process.version,
+    bun: version('bun', ['--version']),
+  };
+}
+
 async function main() {
   const env = process.env;
-  const mode = process.argv[2];
-  assert(mode === 'save' || mode === 'restore', `Usage: ${path.basename(process.argv[1])} <save|restore>`);
+  const mode = compiled ? process.argv[2].split('-')[0] : process.argv[2];
+  assert(mode === 'save' || mode === 'restore' || mode === 'probe',
+    `Usage: ${path.basename(process.argv[1])} <save|restore|probe|save-compiled|restore-compiled>`);
+
+  const scope = compiled ? 'variant' : ((env.PRESIGN_SCOPE || 'variant').trim() || 'variant');
+  assert(scope === 'variant' || scope === 'universal-compiled', `Unsupported PRESIGN_SCOPE: ${scope}`);
 
   const resumeFrom = (env.RESUME_FROM || 'auto').trim() || 'auto';
   assert(resumeFrom === 'auto' || resumeFrom === 'sign' || resumeFrom === 'compile',
     `Unsupported RESUME_FROM: ${resumeFrom}`);
+
+  const compiledInThisRun = env.COMPILED_IN_THIS_RUN === '1';
+  const expectedUniversalArchiveSha256 = (env.EXPECTED_UNIVERSAL_ARCHIVE_SHA256 || '').trim();
+  if (expectedUniversalArchiveSha256) {
+    assert.match(expectedUniversalArchiveSha256, /^[a-f0-9]{64}$/,
+      `Invalid EXPECTED_UNIVERSAL_ARCHIVE_SHA256: ${expectedUniversalArchiveSha256}`);
+  }
+
+  // A completed universal producer is a required dependency, not a cache hint.
+  const requireUniversalHandoff = mode === 'restore' && !compiled && compiledInThisRun;
+  if (requireUniversalHandoff) {
+    assert(expectedUniversalArchiveSha256, 'Universal release handoff requires the producer archive digest');
+  }
 
   const secret = env.CHECKPOINT_KEY || '';
   const r2Endpoint = env.PRESIGN_R2_ENDPOINT || env.R2_ENDPOINT || '';
@@ -564,7 +697,7 @@ async function main() {
   const r2AccessKey = env.AWS_ACCESS_KEY_ID || '';
   const r2SecretKey = env.AWS_SECRET_ACCESS_KEY || '';
   const profileB64 = env.APPLE_RELEASE_PROVISIONING_PROFILE_BASE64 || '';
-  const storeDirOverride = env.PRESIGN_STORE_DIR || '';
+  const storeDirOverride = compiled ? '' : env.PRESIGN_STORE_DIR || '';
   const outputPath = env.GITHUB_OUTPUT || '';
   const envFilePath = env.GITHUB_ENV || '';
 
@@ -574,19 +707,22 @@ async function main() {
   delete env.AWS_SECRET_ACCESS_KEY;
   delete env.APPLE_RELEASE_PROVISIONING_PROFILE_BASE64;
 
-  if (mode === 'restore' && resumeFrom === 'compile') {
+  if (compiled) assert.equal(resumeFrom, 'auto');
+
+  if (mode === 'restore' && resumeFrom === 'compile' && !compiledInThisRun) {
     console.log('Pre-sign checkpoint restore skipped (resume_from=compile).');
     writeOutputs(outputPath, { restored: 'false', reason: 'forced_compile' });
     return;
   }
 
   if (!secret) {
-    if (mode === 'restore' && resumeFrom === 'sign') {
-      console.error('::error::Pre-sign checkpoint cannot resume_from=sign: CHECKPOINT_KEY is unset.');
+    if (mode === 'restore' && (resumeFrom === 'sign' || requireUniversalHandoff)) {
+      console.error('::error::Required pre-sign checkpoint cannot be restored: CHECKPOINT_KEY is unset.');
       process.exit(1);
     }
-    console.log('Pre-sign checkpoint key unavailable. Proceeding with normal release build.');
+    console.log(`No key for ${stageName} checkpoint. Proceeding with normal release build.`);
     if (mode === 'restore') writeOutputs(outputPath, { restored: 'false', reason: 'no_key' });
+    if (mode === 'probe') writeOutputs(outputPath, { hit: 'false', reason: 'no_key' });
     return;
   }
   if (!/^[a-f0-9]{64}$/i.test(secret)) throw new Error('Invalid CHECKPOINT_KEY format');
@@ -594,13 +730,23 @@ async function main() {
 
   assert.equal(env.GITHUB_REPOSITORY, 'manaflow-ai/cmux');
   assert(env.GITHUB_EVENT_NAME === 'push' || env.GITHUB_EVENT_NAME === 'workflow_dispatch');
-  assert(env.GITHUB_JOB === 'build-sign-notarize' || env.GITHUB_JOB === 'build-sign-notarize-blacksmith');
+  if (scope === 'universal-compiled') {
+    assert(
+      env.GITHUB_JOB === 'build-universal' ||
+      env.GITHUB_JOB === 'build-sign-notarize' ||
+      env.GITHUB_JOB === 'build-sign-notarize-blacksmith',
+      `Unexpected GITHUB_JOB for universal-compiled scope: ${env.GITHUB_JOB}`,
+    );
+  } else {
+    assert(env.GITHUB_JOB === 'build-sign-notarize' || env.GITHUB_JOB === 'build-sign-notarize-blacksmith');
+  }
   assert.equal(env.GITHUB_WORKFLOW_SHA, env.GITHUB_SHA);
   assert.match(env.GITHUB_RUN_ID || '', /^[1-9][0-9]*$/);
   assert.match(env.GITHUB_SHA || '', /^[0-9a-f]{40}$/);
   assert(env.GITHUB_REF && env.GITHUB_REF.startsWith('refs/'));
   assert.equal(env.GITHUB_WORKFLOW_REF, `manaflow-ai/cmux/.github/workflows/release.yml@${env.GITHUB_REF}`);
 
+  if (compiled) assert.match(env.GITHUB_RUN_ATTEMPT || '', /^[1-9][0-9]*$/);
   const attempt = Number(env.GITHUB_RUN_ATTEMPT || '1');
   assert(Number.isInteger(attempt) && attempt >= 1, `Invalid GITHUB_RUN_ATTEMPT: ${env.GITHUB_RUN_ATTEMPT}`);
   const root = env.RUNNER_TEMP;
@@ -611,8 +757,17 @@ async function main() {
 
   const sdkMajor = resolveSdkMajor(env);
   const profileSha256 = profileB64 ? shaHex(Buffer.from(profileB64, 'utf8')) : '';
-  const identityObj = {
+  const r2Ready = !compiled && Boolean(r2Endpoint && r2AccessKey && r2SecretKey && !storeDirOverride);
+
+  const universalIdent = buildUniversalCompiledIdentity(env, sdkMajor);
+  const universalArtifactDir = path.join(root, `release-presign-universal-${attempt}`);
+  const universalLocalDir = storeDirOverride
+    ? path.join(storeDirOverride, env.GITHUB_SHA, 'universal-compiled', universalIdent.inputDigest)
+    : universalArtifactDir;
+
+  const variantIdentityObj = {
     schema: SCHEMA,
+    ...(compiled ? compiledIdentity(env, variant, attempt, mode) : {}),
     repo: env.GITHUB_REPOSITORY,
     sha: env.GITHUB_SHA,
     variant,
@@ -625,14 +780,102 @@ async function main() {
     profileSha256,
     sdkMajor,
   };
-  const identity = JSON.stringify(identityObj);
-  const inputDigest = shaHex(Buffer.from(identity, 'utf8'));
-  const objectPrefix = `ci-tmp/${SCHEMA}/${env.GITHUB_SHA}/${variant}/${inputDigest}`;
-  const r2Ready = Boolean(r2Endpoint && r2AccessKey && r2SecretKey && !storeDirOverride);
-  const artifactDir = path.join(root, `release-presign-ckpt-${variant}-${attempt}`);
-  const localDir = storeDirOverride ? path.join(storeDirOverride, env.GITHUB_SHA, variant, inputDigest) : artifactDir;
+  const variantIdentity = JSON.stringify(variantIdentityObj);
+  const variantInputDigest = shaHex(Buffer.from(variantIdentity, 'utf8'));
+  const variantObjectPrefix = `ci-tmp/${SCHEMA}/${env.GITHUB_SHA}/${variant}/${variantInputDigest}`;
+  const variantArtifactDir = path.join(root, compiled
+    ? `release-compiled-${env.GITHUB_RUN_ID}-${variant}-${attempt}`
+    : `release-presign-ckpt-${variant}-${attempt}`);
+  const variantLocalDir = storeDirOverride
+    ? path.join(storeDirOverride, env.GITHUB_SHA, variant, variantInputDigest)
+    : variantArtifactDir;
+
+  if (mode === 'probe') {
+    assert.equal(scope, 'universal-compiled', 'probe mode requires PRESIGN_SCOPE=universal-compiled');
+    assert.equal(variant, 'universal', 'probe mode requires RELEASE_VARIANT=universal');
+    try {
+      let indexBuf = null;
+      let backend = null;
+      if (r2Ready) {
+        const idxRes = await withRetries(() => r2Request({
+          method: 'GET',
+          endpointUrl: r2Endpoint,
+          bucket: r2Bucket,
+          objectKey: `${universalIdent.objectPrefix}/index.bin`,
+          accessKey: r2AccessKey,
+          secretKey: r2SecretKey,
+          maxBytes: MAX_INDEX_BYTES,
+          timeoutMs: 60000,
+        }));
+        if (idxRes.status === 200 && idxRes.buffer) {
+          const headRes = await withRetries(() => r2Request({
+            method: 'HEAD',
+            endpointUrl: r2Endpoint,
+            bucket: r2Bucket,
+            objectKey: `${universalIdent.objectPrefix}/bundle.bin`,
+            accessKey: r2AccessKey,
+            secretKey: r2SecretKey,
+            timeoutMs: 60000,
+          }));
+          if (headRes.status === 200) {
+            indexBuf = idxRes.buffer;
+            backend = 'r2';
+          }
+        }
+      }
+      if (!indexBuf && existsEntry(path.join(universalLocalDir, 'index.bin')) && existsEntry(path.join(universalLocalDir, 'bundle.bin'))) {
+        indexBuf = fs.readFileSync(path.join(universalLocalDir, 'index.bin'));
+        backend = storeDirOverride ? 'local' : 'artifact';
+      }
+      if (!indexBuf) {
+        console.log(`No universal compiled checkpoint found for ${env.GITHUB_SHA.slice(0, 12)} (digest ${universalIdent.inputDigest.slice(0, 16)}); compiling universal.`);
+        writeOutputs(outputPath, {
+          hit: 'false',
+          reason: 'miss',
+          input_digest: universalIdent.inputDigest,
+        });
+        return;
+      }
+      const manifest = JSON.parse(openBuffer(key, `${universalIdent.identity}/index`, indexBuf).toString('utf8'));
+      validateManifest(manifest, {
+        schema: SCHEMA_UNIVERSAL_COMPILED,
+        sha: env.GITHUB_SHA,
+        variant: 'universal',
+        archs: VARIANT_ARCHS.universal,
+        inputDigest: universalIdent.inputDigest,
+      });
+      console.log(
+        `Verified existing universal compiled checkpoint (${backend}, digest=${universalIdent.inputDigest.slice(0, 16)}, ` +
+        `sha256=${manifest.archiveSha256.slice(0, 16)}). Skipping universal compile.`,
+      );
+      writeOutputs(outputPath, {
+        hit: 'true',
+        backend,
+        input_digest: universalIdent.inputDigest,
+        archive_sha256: manifest.archiveSha256,
+      });
+    } catch (err) {
+      const detail = err && err.message ? err.message : String(err);
+      console.warn(`::warning::Universal compiled checkpoint probe rejected (${detail}); compiling fresh universal.`);
+      writeOutputs(outputPath, {
+        hit: 'false',
+        reason: 'invalid',
+        input_digest: universalIdent.inputDigest,
+      });
+    }
+    return;
+  }
+
+  const activeSchema = scope === 'universal-compiled' ? SCHEMA_UNIVERSAL_COMPILED : SCHEMA;
+  const activeIdentity = scope === 'universal-compiled' ? universalIdent.identity : variantIdentity;
+  const activeInputDigest = scope === 'universal-compiled' ? universalIdent.inputDigest : variantInputDigest;
+  const activeObjectPrefix = scope === 'universal-compiled' ? universalIdent.objectPrefix : variantObjectPrefix;
+  const activeLocalDir = scope === 'universal-compiled' ? universalLocalDir : variantLocalDir;
 
   if (mode === 'save') {
+    if (scope === 'universal-compiled') {
+      assert.equal(variant, 'universal', 'universal-compiled save requires RELEASE_VARIANT=universal');
+    }
     const checked = await verifyUnsignedAppAndDaemons(APP_REL, DAEMON_DIR, variant);
     const work = fs.mkdtempSync(path.join(root, `presign-save-${variant}-`));
     try {
@@ -650,11 +893,11 @@ async function main() {
       assert(archiveBytes > 0 && archiveBytes <= MAX_ARCHIVE_BYTES, `Archive size out of range: ${archiveBytes}`);
 
       const manifest = {
-        schema: SCHEMA,
+        schema: activeSchema,
         sha: env.GITHUB_SHA,
         variant,
         archs: VARIANT_ARCHS[variant],
-        inputDigest,
+        inputDigest: activeInputDigest,
         archiveFormat: 'tar.gz',
         archiveSha256,
         archiveBytes,
@@ -665,9 +908,9 @@ async function main() {
         runId: env.GITHUB_RUN_ID,
         runAttempt: attempt,
       };
-      const sealedIndex = sealBuffer(key, `${identity}/index`, Buffer.from(JSON.stringify(manifest), 'utf8'));
+      const sealedIndex = sealBuffer(key, `${activeIdentity}/index`, Buffer.from(JSON.stringify(manifest), 'utf8'));
       const sealedBundlePath = path.join(work, 'bundle.bin');
-      await sealFileStream(key, `${identity}/bundle:${archiveSha256}`, tarPath, sealedBundlePath);
+      await sealFileStream(key, `${activeIdentity}/bundle:${archiveSha256}`, tarPath, sealedBundlePath);
 
       let backend;
       if (r2Ready) {
@@ -676,7 +919,7 @@ async function main() {
           method: 'PUT',
           endpointUrl: r2Endpoint,
           bucket: r2Bucket,
-          objectKey: `${objectPrefix}/bundle.bin`,
+          objectKey: `${activeObjectPrefix}/bundle.bin`,
           accessKey: r2AccessKey,
           secretKey: r2SecretKey,
           bodyFile: sealedBundlePath,
@@ -686,7 +929,7 @@ async function main() {
           method: 'PUT',
           endpointUrl: r2Endpoint,
           bucket: r2Bucket,
-          objectKey: `${objectPrefix}/index.bin`,
+          objectKey: `${activeObjectPrefix}/index.bin`,
           accessKey: r2AccessKey,
           secretKey: r2SecretKey,
           bodyBuffer: sealedIndex,
@@ -694,21 +937,21 @@ async function main() {
         }));
         backend = 'r2';
       } else {
-        rmForce(localDir);
-        fs.mkdirSync(localDir, { recursive: true, mode: 0o700 });
-        fs.writeFileSync(path.join(localDir, 'index.bin'), sealedIndex, { flag: 'wx', mode: 0o600 });
-        installDir(sealedBundlePath, path.join(localDir, 'bundle.bin'));
+        rmForce(activeLocalDir);
+        fs.mkdirSync(activeLocalDir, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(path.join(activeLocalDir, 'index.bin'), sealedIndex, { flag: 'wx', mode: 0o600 });
+        installDir(sealedBundlePath, path.join(activeLocalDir, 'bundle.bin'));
         backend = storeDirOverride ? 'local' : 'artifact';
       }
 
       console.log(
-        `Saved pre-sign unsigned release checkpoint (${variant}, backend=${backend}, ` +
-        `digest=${inputDigest.slice(0, 16)}, archive=${archiveBytes}B, sha256=${archiveSha256.slice(0, 16)}).`,
+        `Saved ${stageName} unsigned release checkpoint (${variant}, scope=${scope}, backend=${backend}, ` +
+        `digest=${activeInputDigest.slice(0, 16)}, archive=${archiveBytes}B, sha256=${archiveSha256.slice(0, 16)}).`,
       );
       writeOutputs(outputPath, {
         saved: 'true',
         backend,
-        input_digest: inputDigest,
+        input_digest: activeInputDigest,
         archive_sha256: archiveSha256,
       });
     } finally {
@@ -720,76 +963,97 @@ async function main() {
   // mode === 'restore'
   const work = fs.mkdtempSync(path.join(root, `presign-restore-${variant}-`));
   try {
-    let indexBuf = null;
-    let bundleCipherPath = null;
-    let source = null;
+    let fetched = null;
+    let restoreKind = null; // 'variant' | 'universal-compiled'
 
-    if (r2Ready) {
-      const idxRes = await withRetries(() => r2Request({
-        method: 'GET',
-        endpointUrl: r2Endpoint,
-        bucket: r2Bucket,
-        objectKey: `${objectPrefix}/index.bin`,
-        accessKey: r2AccessKey,
-        secretKey: r2SecretKey,
-        maxBytes: MAX_INDEX_BYTES,
-        timeoutMs: 60000,
-      }));
-      if (idxRes.status === 200 && idxRes.buffer) {
-        const dlPath = path.join(work, 'bundle.bin');
-        const bunRes = await withRetries(() => r2Request({
-          method: 'GET',
-          endpointUrl: r2Endpoint,
-          bucket: r2Bucket,
-          objectKey: `${objectPrefix}/bundle.bin`,
-          accessKey: r2AccessKey,
-          secretKey: r2SecretKey,
-          dstFile: dlPath,
-          maxBytes: MAX_ARCHIVE_BYTES + 64,
-          timeoutMs: 300000,
-        }));
-        if (bunRes.status === 200) {
-          indexBuf = idxRes.buffer;
-          bundleCipherPath = dlPath;
-          source = 'r2';
-        }
+    // 1. Prefer an exact per-variant checkpoint when not forced to consume this run's fresh universal compile.
+    if (!compiledInThisRun && resumeFrom !== 'compile') {
+      const exact = await fetchCheckpointObjects({
+        r2Ready,
+        r2Endpoint,
+        r2Bucket,
+        r2AccessKey,
+        r2SecretKey,
+        objectPrefix: variantObjectPrefix,
+        localDir: variantLocalDir,
+        storeDirOverride,
+        work,
+        dlName: 'bundle-variant.bin',
+      });
+      if (exact) {
+        fetched = exact;
+        restoreKind = 'variant';
       }
     }
 
-    if (!indexBuf && existsEntry(path.join(localDir, 'index.bin')) && existsEntry(path.join(localDir, 'bundle.bin'))) {
-      indexBuf = fs.readFileSync(path.join(localDir, 'index.bin'));
-      bundleCipherPath = path.join(localDir, 'bundle.bin');
-      source = storeDirOverride ? 'local' : 'artifact';
+    // 2. Otherwise restore from the compiled universal checkpoint and thin in place for arm64 / x86_64.
+    if (!fetched && !compiled) {
+      const univ = await fetchCheckpointObjects({
+        r2Ready,
+        r2Endpoint,
+        r2Bucket,
+        r2AccessKey,
+        r2SecretKey,
+        objectPrefix: universalIdent.objectPrefix,
+        localDir: universalLocalDir,
+        storeDirOverride,
+        work,
+        dlName: 'bundle-universal.bin',
+      });
+      if (univ) {
+        fetched = univ;
+        restoreKind = 'universal-compiled';
+      }
     }
 
-    if (!indexBuf || !bundleCipherPath) {
-      const msg = `No pre-sign checkpoint found for ${env.GITHUB_SHA.slice(0, 12)}/${variant} (digest ${inputDigest.slice(0, 16)})`;
-      if (resumeFrom === 'sign') {
-        console.error(`::error::${msg}; refusing to compile because resume_from=sign.`);
+    if (!fetched) {
+      const msg = `No ${stageName} checkpoint found for ${env.GITHUB_SHA.slice(0, 12)}/${variant} (digest ${variantInputDigest.slice(0, 16)})`;
+      if (resumeFrom === 'sign' || requireUniversalHandoff) {
+        console.error(`::error::${msg}; refusing to compile independently of the required checkpoint.`);
         process.exit(1);
       }
       console.log(`${msg}; compiling normally.`);
       writeOutputs(outputPath, {
         restored: 'false',
         reason: 'miss',
-        input_digest: inputDigest,
+        input_digest: variantInputDigest,
       });
       return;
     }
 
-    const manifest = JSON.parse(openBuffer(key, `${identity}/index`, indexBuf).toString('utf8'));
+    const isUniversalHandoff = restoreKind === 'universal-compiled';
+    const checkSchema = isUniversalHandoff ? SCHEMA_UNIVERSAL_COMPILED : SCHEMA;
+    const checkIdentity = isUniversalHandoff ? universalIdent.identity : variantIdentity;
+    const checkDigest = isUniversalHandoff ? universalIdent.inputDigest : variantInputDigest;
+    const checkVariant = isUniversalHandoff ? 'universal' : variant;
+    const checkArchs = VARIANT_ARCHS[checkVariant];
+
+    const manifest = JSON.parse(openBuffer(key, `${checkIdentity}/index`, fetched.indexBuf).toString('utf8'));
+    if (compiled) {
+      assert.equal(manifest.runId, env.GITHUB_RUN_ID);
+      assert.equal(manifest.runAttempt, 1);
+      assert.equal(manifest.cmuxTuiArm64Only, false);
+    }
     validateManifest(manifest, {
+      schema: checkSchema,
       sha: env.GITHUB_SHA,
-      variant,
-      archs: VARIANT_ARCHS[variant],
-      inputDigest,
+      variant: checkVariant,
+      archs: checkArchs,
+      inputDigest: checkDigest,
     });
+    if (isUniversalHandoff && expectedUniversalArchiveSha256) {
+      assert.equal(
+        manifest.archiveSha256,
+        expectedUniversalArchiveSha256,
+        'Universal checkpoint archive SHA-256 does not match build-universal output',
+      );
+    }
 
     const tarPath = path.join(work, 'bundle.tar.gz');
     const { sha256: actualSha256, bytes: actualBytes } = await openFileStream(
       key,
-      `${identity}/bundle:${manifest.archiveSha256}`,
-      bundleCipherPath,
+      `${checkIdentity}/bundle:${manifest.archiveSha256}`,
+      fetched.bundleCipherPath,
       tarPath,
     );
     assert.equal(actualSha256, manifest.archiveSha256, 'Decrypted archive SHA-256 mismatch');
@@ -804,7 +1068,27 @@ async function main() {
     const stagedDaemons = path.join(stage, DAEMON_DIR);
     verifyNoEscapingSymlinks(stagedApp, true);
     verifyNoEscapingSymlinks(stagedDaemons, false);
-    await verifyUnsignedAppAndDaemons(stagedApp, stagedDaemons, variant, manifest);
+    const verified = await verifyUnsignedAppAndDaemons(stagedApp, stagedDaemons, checkVariant, manifest);
+
+    let thinnedFrom = 'none';
+    if (isUniversalHandoff && variant !== 'universal') {
+      if (manifest.cmuxTuiArm64Only && variant === 'x86_64') {
+        throw new Error('Refusing to derive x86_64 variant from an arm64-only cmux-tui universal bundle');
+      }
+      assert(existsEntry(THIN_UNIVERSAL_SCRIPT), `Missing thinning script: ${THIN_UNIVERSAL_SCRIPT}`);
+      runTool('bash', [THIN_UNIVERSAL_SCRIPT, stagedApp, variant]);
+      // Re-verify post-thin unsigned app executable arch and absence of _CodeSignature.
+      assert(!existsEntry(path.join(stagedApp, 'Contents', '_CodeSignature')),
+        `Unexpected _CodeSignature after thinning ${stagedApp}`);
+      const lipo = resolveTool('CMUX_LIPO_TOOL', '/usr/bin/lipo');
+      const thinnedArchs = sortWords(runTool(lipo, ['-archs', path.join(stagedApp, 'Contents', 'MacOS', verified.executable)]));
+      assert.equal(
+        thinnedArchs,
+        sortWords(VARIANT_ARCHS[variant]),
+        `Post-thin arch mismatch for ${variant}: got "${thinnedArchs}"`,
+      );
+      thinnedFrom = 'universal';
+    }
 
     // Ensure build-universal is not a stale DerivedData symlink (prepare-release-app-modes.py
     // requires APP.resolve(strict=True) == APP.absolute()).
@@ -818,27 +1102,31 @@ async function main() {
       appendFileLines(envFilePath, ['CMUX_TUI_ARM64_ONLY=1']);
     }
 
+    const reportedSource = isUniversalHandoff ? `${fetched.source}-universal-compiled` : fetched.source;
+    const needsReleaseMetadata = isUniversalHandoff ? 'true' : 'false';
     console.log(
-      `Restored verified pre-sign unsigned release checkpoint (${variant}, source=${source}, ` +
-      `digest=${inputDigest.slice(0, 16)}, sha256=${actualSha256.slice(0, 16)}). Skipping compile.`,
+      `Restored verified ${stageName} unsigned release checkpoint (${variant}, source=${reportedSource}, ` +
+      `thinned_from=${thinnedFrom}, digest=${checkDigest.slice(0, 16)}, sha256=${actualSha256.slice(0, 16)}). Skipping compile.`,
     );
     writeOutputs(outputPath, {
       restored: 'true',
-      source,
-      input_digest: inputDigest,
+      source: reportedSource,
+      input_digest: checkDigest,
       archive_sha256: actualSha256,
+      thinned_from: thinnedFrom,
+      needs_release_metadata: needsReleaseMetadata,
     });
   } catch (err) {
     const detail = err && err.message ? err.message : String(err);
-    if (resumeFrom === 'sign') {
+    if (resumeFrom === 'sign' || requireUniversalHandoff) {
       console.error(`::error::Pre-sign checkpoint verification failed (${variant}): ${detail}`);
       process.exit(1);
     }
-    console.warn(`::warning::Pre-sign checkpoint rejected (${variant}): ${detail}; falling back to fresh compile.`);
+    console.warn(`::warning::${stageName} checkpoint rejected (${variant}): ${detail}; falling back to fresh compile.`);
     writeOutputs(outputPath, {
       restored: 'false',
       reason: 'invalid',
-      input_digest: inputDigest,
+      input_digest: variantInputDigest,
     });
   } finally {
     fs.rmSync(work, { recursive: true, force: true });

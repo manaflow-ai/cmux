@@ -11,7 +11,69 @@ fn has_waking_queue<'a>(queue: impl IntoIterator<Item = &'a super::Queued>) -> b
     queue.into_iter().any(super::Queued::wakes)
 }
 
+/// Retry and Continue read historic rows, so the original wake
+/// decision cannot establish pairing for a restored device.
+pub(super) fn retry_owner(
+    membership: &crate::membership::Membership,
+    summary: &cmux_conversation::Summary,
+    message: &Message,
+) -> bool {
+    membership.is_owner_message(summary, message)
+        && message.retracted_at.is_none()
+        && crate::wake::chief_wakes(
+            &cmux_chief::rules::WakeRule {
+                group: cmux_chief::rules::GroupWake::Every,
+                ..membership.rule(false)
+            },
+            summary,
+            message,
+            |_| false,
+        )
+}
+
 impl Brain {
+    /// Older hosts could stop a whole batch of unverified messages.
+    /// Read each occupied history page once, even for an unsorted batch.
+    /// A missing, changed or unpaired row keeps the entire turn restricted.
+    pub(super) fn check_owner_history(
+        &mut self,
+        messages: &[crate::state::Awaiting],
+    ) -> Result<bool, crate::daemon::OpError> {
+        let mut pending: Vec<_> = messages.iter().filter(|a| !a.sender_checked).collect();
+        if pending.is_empty() {
+            return Ok(true);
+        }
+        let (Some(daemon), Some(main), Some(summary)) =
+            (&mut self.daemon, &self.state.conversation, &self.summary)
+        else {
+            return Ok(false);
+        };
+        pending.sort_unstable_by_key(|a| a.seq);
+        while let Some(newest) = pending.last() {
+            let last = newest.seq;
+            // Cloud clamps history calls even when a local owner could
+            // return the entire range in one page.
+            let window = PAGE.min(crate::cloud::port::HISTORY_LIMIT);
+            let first = last.saturating_sub(u64::from(window) - 1);
+            let start = pending.partition_point(|a| a.seq < first);
+            let limit = (last - pending[start].seq + 1) as u32;
+            let page = daemon.history(main, last.saturating_add(1), limit)?;
+            let rows: std::collections::HashMap<_, _> = page.iter().map(|m| (m.seq, m)).collect();
+            if !pending[start..].iter().all(|a| {
+                rows.get(&a.seq).is_some_and(|m| {
+                    m.conversation == *main
+                        && m.id == a.id
+                        && m.edited_at.is_none()
+                        && retry_owner(&self.settings.membership, summary, m)
+                })
+            }) {
+                return Ok(false);
+            }
+            pending.truncate(start);
+        }
+        Ok(true)
+    }
+
     pub(super) fn owner_continue(&mut self) -> Value {
         if self.phase != Phase::Idle
             || has_waking_queue(&self.queue)
@@ -24,7 +86,12 @@ impl Brain {
             return json!({"continued": false});
         };
         let mut ids = Vec::new();
+        let requires_approval = stopped.requires_approval
+            || !self.check_owner_history(&stopped.messages).unwrap_or(false);
         for mut awaiting in stopped.messages {
+            awaiting.sender_checked |= !requires_approval;
+            awaiting.retry_requires_approval =
+                Some(requires_approval || awaiting.retry_requires_approval == Some(true));
             ids.push(awaiting.id.clone());
             awaiting.tries = 0;
             awaiting.due_ms = None;
@@ -37,7 +104,7 @@ impl Brain {
         self.save();
         self.queue(
             "[continue] The person pressed Continue after stopping you; pick up where you left off and answer the stopped messages.".into(),
-            Source::OwnerAction { requires_approval: stopped.requires_approval },
+            Source::OwnerAction { requires_approval },
         );
         json!({"continued": true})
     }
@@ -65,7 +132,7 @@ impl Brain {
         let contents =
             super::files::logged_text(&super::images::logged_text(&text, &images), &files);
         self.state.awaiting.retain(|a| a.id != id);
-        self.await_reply(&message, &text);
+        self.await_reply(&message, &text, false);
         super::turns::add_answers(&mut self.state.carry_answers, vec![id.into()]);
         self.state.stopped_reply = None;
         self.save();
@@ -89,8 +156,7 @@ impl Brain {
         loop {
             if let Some(message) = page.iter().find(|m| m.id == id) {
                 return Ok((message.conversation == conversation
-                    && message.retracted_at.is_none()
-                    && self.settings.membership.is_owner_message(&summary, message))
+                    && retry_owner(&self.settings.membership, &summary, message))
                 .then(|| message.clone()));
             }
             let Some(before) = page.iter().map(|m| m.seq).min().filter(|n| *n > 1) else {
@@ -110,6 +176,7 @@ mod tests {
 
     fn queued(source: Source) -> super::super::Queued {
         super::super::Queued {
+            arrival: 0,
             text: String::new(),
             source,
             images: Vec::new(),

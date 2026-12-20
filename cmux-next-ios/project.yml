@@ -52,7 +52,10 @@ configs:
 options:
   bundleIdPrefix: dev.cmux.mobile
   deploymentTarget:
-    iOS: "26.0"
+    # Keep the app installable on iOS 18. Newer SwiftUI surfaces are wrapped
+    # behind availability checks and retain their Liquid Glass behavior on
+    # iOS 26 and later.
+    iOS: "18.0"
 settings:
   base:
     CMUX_MOBILE_TAG: ""
@@ -216,7 +219,7 @@ settings:
       # app_review_gate.py `version --lane appstore` and asc_review_package.py
       # read this value; the review package
       # (cmux-next-ios/AppStoreReview/metadata/version/<it>) is named for it.
-      MARKETING_VERSION: 1.0.2
+      MARKETING_VERSION: 1.0.4
       CMUX_MOBILE_API_BASE: $(CMUX_MOBILE_PROD_API_BASE)
       CMUX_MOBILE_CLOUD_API_BASE: $(CMUX_MOBILE_PROD_CLOUD_API_BASE)
       CMUX_MOBILE_APP_PROFILE: cmux App Store CI
@@ -258,6 +261,22 @@ targets:
     sources:
       - App
       - path: ../AppIcon.icon
+        buildPhase: resources
+      # Settings > Appearance > App Icon's alternate icons (AppIconChoice.swift), each pinned to one
+      # look (export-app-icon.sh pinned).
+      - path: AppIcons/AppIcon-Light.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-Dark.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-Mono.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-Tinted.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-TintedDark.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-Clear.icon
+        buildPhase: resources
+      - path: AppIcons/AppIcon-ClearDark.icon
         buildPhase: resources
       # cmux's own symbols (cmux.buddy, the agent's mark): CmuxSymbol in CmuxMobileDesign.
       - path: Symbols/Symbols.xcassets
@@ -326,6 +345,9 @@ targets:
         # welcome hides "Continue with Apple" everywhere else (it could only fail).
         CMUX_MOBILE_APPLE_SIGN_IN: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The alternates actool compiles into Assets.car and lists in CFBundleAlternateIcons, in
+        # AppIconChoice's order (tests/test_app_icon_wiring.py keeps them equal).
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIcon-Light AppIcon-Dark AppIcon-Mono AppIcon-Tinted AppIcon-TintedDark AppIcon-Clear AppIcon-ClearDark
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         # The "Voice purpose strings" phase edits the built Info.plist, which a sandboxed
         # script cannot write without declaring it an output (another task's output).

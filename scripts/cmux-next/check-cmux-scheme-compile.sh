@@ -166,7 +166,7 @@ build() {
   # The Linux whole-app build's REF capture (hybrid_ref_capture.py) reads the frontend lines from the log.
   [[ "${CMUX_NEXT_EMIT_FRONTEND_COMMAND_LINES:-}" == 1 ]] && xcode_args+=(EMIT_FRONTEND_COMMAND_LINES=YES)
   if (( use_cache )); then
-    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(cmux_next_cas_settings)
+    while IFS= read -r setting; do xcode_args+=("$setting"); done < <(cmux_next_cas_settings "$derived_data")
   fi
   [[ -z "$result_bundle" ]] || xcode_args+=(-resultBundlePath "$result_bundle")
   CMUX_NEXT_SKIP_CEF="$skip_cef" CMUX_SKIP_ZIG_BUILD=1 \
@@ -213,6 +213,7 @@ if (( kept_path && ! use_cache )); then
   # Every pin resolved from the kept packages: the build fetches nothing either.
   [[ "${xcode_binary_module_guard_offline:-0}" != 1 ]] || package_update_args=(-skipPackageUpdates)
 fi
+cmux_next_record_build_start "$derived_data" "$use_cache" || echo "warning: could not record build start" >&2
 status=0
 build || status=$?
 if (( status && use_cache )) && cmux_next_cas_failed "$log"; then

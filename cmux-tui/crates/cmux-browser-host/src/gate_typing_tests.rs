@@ -132,3 +132,28 @@ fn a_session_that_publishes_no_inputs_reads_no_field() {
         .count();
     assert_eq!(probes, 0);
 }
+
+/// `locator.selectOption` moves the cursor to the select and shows what it chose
+/// (before, it published no input at all: the cursor stayed where it was).
+#[test]
+fn a_page_agent_select_is_a_type_event_at_the_select() {
+    let (gate, driver, seen) = typing_gate();
+    driver.observed.lock().unwrap().insert("describe".into(), json!("<select name=\"size\">"));
+    driver
+        .observed
+        .lock()
+        .unwrap()
+        .insert("rect".into(), json!({"x": 40, "y": 90, "width": 120, "height": 24}));
+    let args = json!(["selectOptions", "h1", [{"valueOrLabel": "Large"}]]);
+    let source = "(m, ...a) => x[m](...a)";
+    gate.driver_call(
+        "frame.evaluate",
+        json!({"targetId": "T", "world": "agent", "source": source, "args": args}),
+    )
+    .unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0]["kind"], "type");
+    assert_eq!(seen[0]["rect"], json!({"x": 40.0, "y": 90.0, "w": 120.0, "h": 24.0}));
+    assert_eq!(seen[0]["typing"], json!({"text": "Large", "replace": true}));
+}

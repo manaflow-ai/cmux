@@ -27,7 +27,9 @@ impl Brain {
             } => {
                 self.daemon = Some(port);
                 self.reconnect = Some(reconnect);
-                if self.state.conversation.as_deref() != Some(conversation.id.as_str()) {
+                let same_conversation =
+                    self.state.conversation.as_deref() == Some(conversation.id.as_str());
+                if !same_conversation {
                     if let Some(old) = self.state.conversation.take() {
                         // A new conversation (the owner's store was made
                         // again): its seqs start over, so the old counters
@@ -44,6 +46,7 @@ impl Brain {
                         ));
                         self.handled = cursor;
                         self.state.logged_seq = cursor;
+                        self.state.logged_ahead.clear();
                         // Side conversations' replies stay.
                         self.state.outbox.retain(|e| e.conversation != old);
                         // A receipt in the old conversation grants no readiness
@@ -64,6 +67,10 @@ impl Brain {
                     self.save();
                 }
                 self.summary = Some(conversation);
+                self.resolve_inbox_owner(same_conversation);
+                if self.daemon.is_none() {
+                    return;
+                }
                 self.reconcile_home_approvals();
                 self.prune_floors();
                 self.post_notices();
@@ -252,15 +259,21 @@ impl Brain {
         };
         if message.retracted_at.is_some() {
             self.queue.retain(|q| !is_it(q));
+            for pending in &mut self.steering {
+                pending.items.retain(|q| !is_it(q));
+            }
+            if let Some(turn) = &mut self.state.turn {
+                retract_main_steer(turn, &message.conversation, message.seq, &message.id);
+            }
             self.reply_not_needed(std::slice::from_ref(&message.id));
             if !self.queued_messages_of(None) {
-                self.state.logged_seq = self.handled;
+                self.state.set_logged_seq(self.handled);
                 self.save();
                 self.set_cursor(self.handled);
                 self.settle_acks();
             }
         } else if message.edited_at.is_some() {
-            if !self.queue.iter().any(is_it) {
+            if !self.unread_inputs().any(is_it) {
                 return;
             }
             let text = message_text(message);
@@ -280,9 +293,29 @@ impl Brain {
                 parent_message,
                 &text,
             );
+            // Already-sent bytes cannot be recalled. The uncommitted copy,
+            // which may still be requeued after a refusal, tracks the owner.
             for q in self.queue.iter_mut().filter(|q| is_it(q)) {
                 q.text = super::images::logged_text(&framed, &q.images);
             }
+            for pending in &mut self.steering {
+                for q in pending.items.iter_mut().filter(|q| is_it(q)) {
+                    let updated = super::images::logged_text(&framed, &q.images);
+                    if q.text != updated {
+                        pending.edited.insert(message.id.clone());
+                        q.text = updated;
+                        if let Some((_, saved)) = self
+                            .state
+                            .turn
+                            .as_mut()
+                            .and_then(|turn| turn.confirmed_steer.get_mut(&message.seq))
+                        {
+                            *saved = q.text.clone();
+                        }
+                    }
+                }
+            }
+            self.save();
         }
     }
 
@@ -378,6 +411,17 @@ impl Brain {
             return;
         }
         self.handled = message.seq;
+        if self.state.logged_ahead.get(&message.seq) == Some(&message.id) {
+            // Already logged beyond an earlier queued message (e.g. Stop).
+            // Never wake it again or advance through the earlier message.
+            if !self.queued_messages_of(None) {
+                self.state.set_logged_seq(self.handled);
+                self.save();
+                self.set_cursor(self.handled);
+                self.settle_acks();
+            }
+            return;
+        }
         self.note_main_message(&message);
         // A reply's parent first, so the log holds what the reply points at and
         // the queued user message carries the inline reply context.
@@ -404,7 +448,7 @@ impl Brain {
         let summary_cmd = summary.clone();
         if self.try_command(&summary_cmd, &message, &text, None) {
             if !self.queued_messages_of(None) {
-                self.state.logged_seq = self.handled;
+                self.state.set_logged_seq(self.handled);
                 self.save();
                 self.set_cursor(self.handled);
                 self.settle_acks();
@@ -430,7 +474,7 @@ impl Brain {
             let lifts_floor = match self.admit(&summary_now, &message, &text, owner_msg, None) {
                 super::rights_gate::Admit::Answered => {
                     if !self.queued_messages_of(None) {
-                        self.state.logged_seq = self.handled;
+                        self.state.set_logged_seq(self.handled);
                         self.save();
                         self.set_cursor(self.handled);
                         self.settle_acks();
@@ -469,13 +513,13 @@ impl Brain {
                 .filter(|id| *id != cmux_chief::rules::USER_LOCAL);
             // `from`, `images`, `files`, `remote`: content-free flags for
             // product analytics (analytics/catalog.rs).
-            let from = message_from(summary, &message);
+            let sender = self.settings.membership.agent_sender(summary, &message);
+            let from = message_from(summary, &message, sender.is_some());
             self.trace.emit(
                 "usage.message",
                 serde_json::json!({"id": message.id, "person": person, "from": from,
                     "images": has_images, "files": has_files, "remote": remote.is_some(), "side": false}),
             );
-            let sender = self.settings.membership.agent_sender(summary, &message);
             let relay = sender
                 .as_ref()
                 .filter(|s| self.chief.trusts_agent(&s.name))
@@ -521,6 +565,13 @@ impl Brain {
                 super::files::logged_text(&super::images::logged_text(&framed, &images), &files);
             self.posted
                 .insert(message.id.clone(), message.created_at.clone());
+            // A synchronous refusal or waiter-start failure can close the
+            // obligation inside queue_with_images. Register it first.
+            // A relay can intentionally end silently. The person's
+            // watchdog must never turn a report into an owner request.
+            if sender.is_none() {
+                self.await_reply(&message, &text, !owner_msg && !lifts_floor);
+            }
             self.queue_with_images(
                 logged,
                 images,
@@ -530,17 +581,14 @@ impl Brain {
                     remote,
                     // An approver's word counts as the owner's (rights.rs).
                     requires_approval: !owner_msg && !lifts_floor,
+                    report: sender.is_some(),
                     relay,
                 },
             );
-            // A waking message of the Chief conversation is a person's
-            // (other Chiefs wake it only in side conversations): it waits
-            // for a reply (reply_ledger.rs).
-            self.await_reply(&message, &text);
             return;
         }
         if !self.queued_messages_of(None) {
-            self.state.logged_seq = self.handled;
+            self.state.set_logged_seq(self.handled);
             self.save();
             self.set_cursor(self.handled);
             self.settle_acks();
@@ -685,7 +733,11 @@ impl Brain {
 pub(super) fn message_from(
     summary: &cmux_conversation::Summary,
     message: &cmux_conversation::Message,
+    agent: bool,
 ) -> &'static str {
+    if agent {
+        return "agent";
+    }
     match summary
         .participants
         .iter()
@@ -696,4 +748,35 @@ pub(super) fn message_from(
         Some(cmux_conversation::ParticipantKind::Agent) => "agent",
         _ => "other",
     }
+}
+
+// Each conversation has its own sequence space. An inbox retraction
+// must not erase the receipt for a correction in a side conversation.
+fn retract_main_steer(turn: &mut crate::state::PendingTurn, main: &str, seq: u64, id: &str) {
+    if turn.conversation.as_deref().is_some_and(|c| c != main) {
+        return;
+    }
+    let before = turn.pending_steer.len();
+    turn.pending_steer.retain(|(n, key)| *n != seq || key != id);
+    if before != turn.pending_steer.len() {
+        turn.confirmed_steer.remove(&seq);
+    }
+}
+
+#[test]
+fn retracting_main_preserves_another_conversations_receipt() {
+    let mut turn = crate::state::PendingTurn {
+        conversation: Some("side".into()),
+        pending_steer: vec![(7, "m7".into())],
+        confirmed_steer: [(7, Default::default())].into(),
+        ..Default::default()
+    };
+    retract_main_steer(&mut turn, "main", 7, "m7");
+    assert!(turn.confirmed_steer.contains_key(&7));
+    turn.conversation = Some("main".into());
+    retract_main_steer(&mut turn, "main", 7, "other");
+    assert!(turn.confirmed_steer.contains_key(&7));
+    retract_main_steer(&mut turn, "main", 7, "m7");
+    assert!(turn.pending_steer.is_empty());
+    assert!(turn.confirmed_steer.is_empty());
 }
