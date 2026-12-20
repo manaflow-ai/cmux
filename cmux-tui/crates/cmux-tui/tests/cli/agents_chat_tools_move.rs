@@ -604,3 +604,89 @@ fn a_pinned_move_missing_named_socket_never_touches_ambient_agents() {
         "{output:?}"
     );
 }
+
+#[test]
+fn a_pinned_move_keeps_the_app_that_listed_the_cloud_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let first = home.join("one.sock");
+    let other = home.join("two.sock");
+    let control = home.join("control");
+    std::os::unix::fs::symlink(&first, &control).unwrap();
+    let mut servers = Vec::new();
+    let moved = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for endpoint in [&first, &other] {
+        let listener = UnixListener::bind(endpoint).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (stop, exit) = std::sync::mpsc::channel();
+        let link = control.clone();
+        let peer = other.clone();
+        let moved = moved.clone();
+        let serve = std::thread::spawn(move || {
+            let mut calls = Vec::new();
+            loop {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                        let q: Value = serde_json::from_str(&line).unwrap();
+                        line.clear();
+                        let method = q["method"].as_str().unwrap_or("?");
+                        let action = q["params"]["action"].as_str().unwrap_or(method);
+                        calls.push(action.to_owned());
+                        let result = match method {
+                            "snapshot.get" => {
+                                if fs::read_link(&link).unwrap() != peer {
+                                    fs::remove_file(&link).unwrap();
+                                    std::os::unix::fs::symlink(&peer, &link).unwrap();
+                                }
+                                let machine = if moved.load(std::sync::atomic::Ordering::Acquire) {
+                                    "mac"
+                                } else {
+                                    "dev"
+                                };
+                                json!({"topology":{"sessions":[{"machine":"dev","transport":"cloud"}],
+                                  "workspaces":[{"machine":machine,"tabs":[{"kind":"conversation","id":"tab_1","agent_session":"owned"}]}]}})
+                            }
+                            "action.run" => {
+                                if action == "cloud bring-back" {
+                                    moved.store(true, std::sync::atomic::Ordering::Release);
+                                }
+                                json!({"loaded":true,"machines":[{"id":"dev","title":"Test"}]})
+                            }
+                            _ => json!({"pong":true}),
+                        };
+                        let response = json!({"id":q["id"],"ok":true,"result":result});
+                        if writeln!(stream, "{response}").is_err() {
+                            break;
+                        }
+                    }
+                }
+                if exit.recv_timeout(std::time::Duration::from_millis(5)).is_ok() {
+                    return calls;
+                }
+            }
+        });
+        servers.push((stop, serve));
+    }
+    let output = Command::new(bin())
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .arg("--app-socket")
+        .arg(&control)
+        .args(["--json", "move", "--all-idle", "--to", "here", "--yes"])
+        .output()
+        .unwrap();
+    let peers: Vec<_> = servers
+        .into_iter()
+        .map(|(stop, serve)| {
+            stop.send(()).unwrap();
+            serve.join().unwrap()
+        })
+        .collect();
+    assert_eq!(fs::read_link(control).unwrap(), other);
+    assert!(peers[1].is_empty(), "other app contacted: {peers:?} {output:?}");
+    assert!(output.status.success(), "{output:?} {peers:?}");
+    assert_eq!(peers[0].iter().filter(|c| *c == "cloud bring-back").count(), 1, "{peers:?}");
+}
