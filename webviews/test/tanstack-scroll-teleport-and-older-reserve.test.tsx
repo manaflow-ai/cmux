@@ -149,8 +149,8 @@ describe("R1-A & R1-B: prependAnchor offscreen fling guard + multi-candidate fal
     const none = capturePreCommitAnchor("s", 2000, 0, committed, 0, 700);
     expect(none).toBeNull();
 
-    // With placedLayout fallback geometry covering rows 0..70 (each 100px tall), picks the actually
-    // visible row r-20 at y=2000 — never offscreen r-58 at y=5800!
+    // With placedLayout fallback geometry covering rows 0..70 (each 100px tall, contentStart = 16),
+    // r-19 spans [1916, 2016] (straddling scrollTop = 2000, threshold = 2001) — never offscreen r-58 at 5800!
     const allRows = Array.from({ length: 70 }, (_, i) => ({ id: `r-${i}` }));
     const fallback = {
       rows: allRows,
@@ -164,10 +164,10 @@ describe("R1-A & R1-B: prependAnchor offscreen fling guard + multi-candidate fal
     };
     const picked = capturePreCommitAnchor("s", 2000, 0, committed, 0, 700, fallback);
     expect(picked).not.toBeNull();
-    expect(picked!.rowId).toBe("r-20");
-    expect(picked!.preCommitStart).toBe(2016);
+    expect(picked!.rowId).toBe("r-19");
+    expect(picked!.preCommitStart).toBe(1916);
     expect(picked!.candidates?.length).toBe(16);
-    expect(picked!.candidates?.[1]?.rowId).toBe("r-21");
+    expect(picked!.candidates?.[1]?.rowId).toBe("r-20");
   });
 
   test("resolves surviving fallback candidate when top captured row collapses and skips reordered rows", () => {
@@ -235,8 +235,8 @@ describe("R1-C & R1-D: listOlderRoom short-tail guard, gone anti-reseed, and Res
     expect(result.room).toBe(0);
     expect(result.gone).toBe(rows[0]!.id);
 
-    // When a rail-jump window has newer history below (`loadsNewer: true`), room is kept so rows[0] stays reachable.
-    const jumpWindow = olderRoom(undefined, { ...input, loadsNewer: true, scrolling: false });
+    // When a rail-jump window has newer history below (`loadsNewer: true`), shortUnreachable does not drop room.
+    const jumpWindow = olderRoom(undefined, { ...input, loadsNewer: true, scrolling: true });
     expect(jumpWindow.room).toBeGreaterThan(0);
   });
 

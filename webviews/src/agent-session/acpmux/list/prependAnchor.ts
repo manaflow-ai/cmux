@@ -105,9 +105,11 @@ export function capturePreCommitAnchor(
   const viewBottom = boundedView ? preCommitScrollTop + viewportHeight : Number.POSITIVE_INFINITY;
 
   let pickedIdx = -1;
+  let allAboveViewport = committedRows.length > 0;
   for (let i = 0; i < committedRows.length; i += 1) {
     const row = committedRows[i]!;
     if (row.end > threshold) {
+      allAboveViewport = false;
       if (!boundedView || row.start < viewBottom) pickedIdx = i;
       break;
     }
@@ -168,6 +170,20 @@ export function capturePreCommitAnchor(
         };
       }
     }
+  }
+
+  // Bottom rubber-band / past-end overscroll: every committed row (and fallback row) ended above
+  // `threshold`. Anchoring on the last committed row preserves exact relative deltas during prepends
+  // without ever picking an offscreen row *below* a flung viewport.
+  if (allAboveViewport && committedRows.length > 0) {
+    const last = committedRows[committedRows.length - 1]!;
+    return {
+      sessionId,
+      rowId: last.rowId,
+      preCommitStart: last.start,
+      preCommitScrollTop,
+      candidates: [{ rowId: last.rowId, preCommitStart: last.start }],
+    };
   }
 
   return null;
