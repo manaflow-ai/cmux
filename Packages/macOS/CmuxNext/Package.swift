@@ -3203,6 +3203,106 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             swiftSettings: uiSwiftSettings
         ),
         .testTarget(
+            name: "CmuxNextBridgeTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextBridge",
+                "CmuxNextCompat",
+                "CmuxNextDaemon",
+                "CmuxNextDesignTokens",
+                "CmuxNextLayout",
+                "CmuxNextSettings",
+                "CmuxNextSidebar",
+                "CmuxNextTabs",
+                "CmuxNextTestSupport",
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .testTarget(
+            name: "CmuxNextHomeTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextDesign",
+                "CmuxNextDesignTokens",
+                "CmuxNextHome",
+                "CmuxNextHomeModel",
+                "CmuxNextTestSupport",
+                .product(name: "CmuxHomeCore", package: "CmuxHomeCore"),
+                .product(name: "CmuxHomeRender", package: "CmuxHomeRender"),
+                .product(name: "CmuxTheme", package: "CmuxTheme"),
+                .product(name: "MessagesLabHome", package: "CmuxMessagesLab"),
+                .product(name: "MessagesLabSidebar", package: "CmuxMessagesLab"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .testTarget(
+            name: "CmuxNextAgentLanesTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextAgentActivity",
+                "CmuxNextAgentLanes",
+                "CmuxNextAgentPane",
+                "CmuxNextApps",
+                "CmuxNextBridge",
+                "CmuxNextDaemon",
+                "CmuxNextDesign",
+                "CmuxNextPalette",
+                "CmuxNextSidebar",
+                "CmuxNextTestSupport",
+                .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .testTarget(
+            name: "CmuxNextDaemonServiceTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextAgentPane",
+                "CmuxNextBridge",
+                "CmuxNextCloud",
+                "CmuxNextCompat",
+                "CmuxNextControl",
+                "CmuxNextDaemon",
+                "CmuxNextDaemonService",
+                "CmuxNextLayout",
+                "CmuxNextWakeups",
+                "CmuxNextWakeupsTestSupport",
+                .product(name: "CmuxUpdater", package: "CmuxUpdater"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .testTarget(
+            name: "CmuxNextOnboardingTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextAgentIntegrations",
+                "CmuxNextBrowserImport",
+                "CmuxNextDaemon",
+                "CmuxNextDesign",
+                "CmuxNextOnboarding",
+                "CmuxNextPages",
+                "CmuxNextSettings",
+                "CmuxNextTestSupport",
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .testTarget(
+            name: "CmuxNextAccountsTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextAccounts",
+                "CmuxNextAgentPane",
+                "CmuxNextBrowser",
+                "CmuxNextCloud",
+                "CmuxNextCodeRouter",
+                "CmuxNextDesign",
+                "CmuxNextHomeEngine",
+                "CmuxNextOnboarding",
+                "CmuxNextPages",
+                "CmuxNextSettings",
+                "CmuxNextTestSupport",
+                .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .testTarget(
             name: "CmuxNextAppTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
