@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50563599488",
+  "recorded_at": "2026-12-20T01:23:36Z",
+  "reason": "cmux-tui c9793849d51d changes the image's cmux-tui (pinned b97f02c2f7d3)",
+  "dry_run": false,
+  "cmux_tui": "c9793849d51d567f08f482296f76cb8f53e038c9",
+  "fixes": [
+    {
+      "sha": "c9793849d51d567f08f482296f76cb8f53e038c9",
+      "mergedAt": "2026-12-19T16:57:03-08:00",
+      "subject": "build(cmux-remote,cmux-relay): gate direct-ws axum server and drop unused pty/schema features (#87153)"
+    },
+    {
+      "sha": "8c6087829999e190a7fbc1a6009b79d4627f331f",
+      "mergedAt": "2026-12-20T00:39:53Z",
+      "subject": "fix(cmux-next): keep recoverable Claude tool errors out of desktop banners (#87122)"
+    },
+    {
+      "sha": "c1012a594b67f1a60407d574637b0911883d25c8",
+      "mergedAt": "2026-12-19T16:39:25-08:00",
+      "subject": "build(cmux-link): gate stamp and crypto modules behind default features (#87157)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T01:23:36Z",
+    "snapshot_id": "sh-bad2cb280e074020acda5b07863a850c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50563599488): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "222fdff0b22cae8574ef68cf6a80a156b5b7ca27",
+    "image": "cloud-native-auto-c9793849-50563599488-1",
+    "revision": "ci-50563599488-1",
+    "at": "2026-12-20T01:23:36Z"
+  },
+  "rolled_back": false
+}
