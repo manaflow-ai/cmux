@@ -5778,6 +5778,7 @@ def detect_predictable_tmp_path(raw_lines: list[str], rel_posix: str) -> list[in
             hits.append(index)
     return hits
 
+
 _MISSING_MODULE = re.compile(r"ModuleNotFoundError: No module named '([\w.]+)'")
 _ISOLATED_LOAD = (
     "import runpy, sys; "

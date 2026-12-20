@@ -79,6 +79,7 @@ def mask_code(text: str) -> str:
         return text
     return _MASKED.sub(_blank, text)
 
+
 PACKAGE = "Packages/macOS/CmuxNext"
 BASELINE = "scripts/cmux-next/bridge-on-main-baseline.json"
 ROW_RULE = "sync Rust bridge call in row, frame or body code"
@@ -128,6 +129,8 @@ _SEED_NEEDLES = (
     "CloudStartCore", "CloudMachineRules", "CloudMoveCore", "LaunchSnapshot",
 )
 _KNOWN_SEEDS: set[re.Pattern[str]] = {BASE_SEED}
+
+
 def _seed_spans(s: Source, cache: dict[str, tuple[list[int], list[int]]] | None = None) -> tuple[list[int], list[int]]:
     if cache is not None:
         cached = cache.get(s.path)
@@ -167,6 +170,8 @@ def extend_seed(root: str) -> None:
     SEED = BASE_SEED if not names else re.compile(
         BASE_SEED.pattern + r"|(?<![\w.])(" + "|".join(map(re.escape, names)) + r")\s*\(")
     _KNOWN_SEEDS.add(SEED)
+
+
 ALLOW = re.compile(r"//\s*bridge-ok:\s*\S")
 COMMENT_ONLY = re.compile(r"^\s*(//|\*|/\*)")
 DECL = re.compile(r"(?<![\w.])(func\s+(?P<func>[A-Za-z_]\w*)|var\s+(?P<var>[A-Za-z_]\w*)\s*:|subscript\s*(?=\())")
