@@ -63,3 +63,11 @@ fuser = { version = "=0.14.0", default-features = false, features = ["abi-7-31"]
 [dev-dependencies]
 cmux-egress = { path = "../cmux-egress", default-features = false, features = ["blocking", "capture"] }
 tempfile = "3"
+
+[[test]]
+name = "git_mount_restart"
+required-features = ["nfs"]
+
+[[test]]
+name = "s3_push"
+required-features = ["nfs"]
