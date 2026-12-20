@@ -17,6 +17,7 @@ import { activityTime, listed, normalizedSessionEntry, sessionMark, type AcpmuxS
 import { classifyNewTabInput, TERMINAL_PREFIX, type NewTabIntent } from "../newTabIntent";
 import { resumeReference } from "../resumeCommand";
 import { commandLikeness, isMultiline } from "./commandIntent";
+import { personalHistoryMatches, predictHistoryLead, promptRegime } from "./historyPredict";
 import { type Translate, translate } from "../i18n";
 import type { DeviceChat } from "./deviceChats";
 import type { HarnessIconSpec } from "../../shared/harnessIcons";
@@ -269,6 +270,8 @@ function typedRows(
           recent: context.omnibar.commands,
         })
       : "prose";
+  const search: ScreenRow[] =
+    intent.kind === "url" && intent.url.startsWith("file:") ? [] : [{ type: "search", text: query }];
   const run: ScreenRow[] = likeness === "prose" ? [] : [{ type: "run", command: query }];
   const actionID = (kind: "terminal" | "browser" | "chat") =>
     kind === "terminal" ? "newSurface" : kind === "browser" ? "openBrowser" : "palette.newAgentChat";
@@ -295,25 +298,50 @@ function typedRows(
       (row) => row.type !== "action" || !replaced.has(row.id),
     ),
   ].slice(0, MAX_ACTION_ROWS);
-  const search: ScreenRow[] =
-    intent.kind === "url" && intent.url.startsWith("file:") ? [] : [{ type: "search", text: query }];
   const open: ScreenRow[] = intent.kind === "url" ? [{ type: "open", url: intent.url, text: query }] : [];
+  const agentFound = agentRows(query, context);
+  const matched = matches(query, context.omnibar);
+  // Long or conversational prompts shed distracting history and tab suggestions while still
+  // honoring exact tab/workspace title matches, agent folder launches, palette actions, and commands.
+  const regime = intent.kind === "prompt" ? promptRegime(text, false) : "normal";
+  if (regime !== "normal" && likeness === "prose" && agentFound.launch.length === 0) {
+    const exact = exactMatch(query, matched, context.omnibar);
+    if (!exact) {
+      if (regime === "long") return actions.length ? [...ask, ...actions] : ask.length ? ask : search;
+      return [...ask, ...actions, ...search];
+    }
+  }
   const completed = completions(query, context.omnibar);
-  const found = suggestions([...open, ...completed, ...matches(query, context.omnibar)], context.omnibar);
-  // Leads above Ask: the address, the page a site's whole name or host-like word completes
-  // ("reddit", "reddit.c"; "reddi" or "app" ask), or a tab or workspace named exactly that.
-  const addressTop = open.length > 0 || namesSite(query, completed[0]);
-  const top = addressTop ? found[0] : exactMatch(query, found, context.omnibar);
+  const predicted = intent.kind === "prompt" ? predictHistoryLead(text, context.omnibar) : undefined;
+  const personal = intent.kind === "prompt" ? personalHistoryMatches(text, context.omnibar) : [];
+  const found = suggestions(
+    [
+      ...open,
+      ...(predicted ? [historyRow(predicted)] : []),
+      ...completed,
+      ...personal.map(historyRow),
+      ...matched,
+    ],
+    context.omnibar,
+  );
+  // Leads above Ask: an explicit address, an exact tab or workspace name, a personal-history
+  // short prefix ("gm" -> Gmail), or a site's whole name/host-like completion ("reddit", "reddit.c").
+  // Exact workspace/tab names keep precedence over heuristic short-prefix predictions.
+  const exact = exactMatch(query, found, context.omnibar);
+  const predictedTop = Boolean(predicted) && open.length === 0 && !exact;
+  const addressTop = open.length > 0 || predictedTop || (!exact && namesSite(query, completed[0]));
+  const top = open.length > 0 ? found[0] : (exact ?? (addressTop ? found[0] : undefined));
   const rest = found.filter((row) => row !== top);
   const cap = order === "minimal" ? MINIMAL_MATCH_ROWS : MAX_MATCH_ROWS;
   // Open tabs and workspaces, then agent starts, then visited pages, each ranked inside itself.
   // An agent named with a folder ("codex ~/fun/cmux") leads, but never over an address or exact name
   // ("claude" completing to claude.ai, a workspace named "codex").
-  const agentFound = agentRows(query, context);
   const agent = top && agentFound.named ? { ...agentFound, named: false } : agentFound;
   const named = agent.named ? agent.launch : [];
   // Order before the sections: a sure command, named starts, then the lead (address or exact name,
-  // Ask; web search with no agent). An agent's folder start and an exact tab or workspace keep Return over Run.
+  // Ask; web search with no agent). A personal-history shortcut beats a bare 1-word CLI token
+  // like `gh` (while `gh pr list` stays a shell command); an agent's folder start and an exact tab
+  // or workspace keep Return over Run.
   const searchLeads = !ask.length && !top;
   const lead = searchLeads
     ? search
@@ -324,7 +352,12 @@ function typedRows(
           ? [...ask, top]
           : [top, ...ask]
         : ask;
-  const runLeads = (likeness === "command" || likeness === "agent") && !named.length && !(top && !addressTop);
+  const bareShellCommand = likeness === "command" && !/\s/.test(query);
+  const runLeads =
+    (likeness === "command" || likeness === "agent") &&
+    !named.length &&
+    !(top && !addressTop) &&
+    !(predictedTop && bareShellCommand);
   const head = runLeads
     ? [...run, ...lead]
     : named.length
@@ -470,9 +503,11 @@ export function inlineCompletion(text: string, rows: readonly ScreenRow[]): stri
       ? row.text
       : row?.type === "history"
         ? canonicalAddress(row.url)
-        : row?.type === "launch"
-          ? row.fill
-          : undefined;
+        : row?.type === "tab" && row.url
+          ? row.url
+          : row?.type === "launch"
+            ? row.fill
+            : undefined;
   if (!query || !completion || completion.length <= query.length) return undefined;
   if (!completion.toLocaleLowerCase().startsWith(query.toLocaleLowerCase())) return undefined;
   return completion;
