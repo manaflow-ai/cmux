@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "build": "5066395162301",
+  "notes": "notes/5066395162301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87381,
+      "title": "perf(webviews): speed up githubReferences, chips/paths, replyFolders, messageMenu, and runbook risk checks (wave 51)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87380,
+      "title": "perf(tests): speed up 7 repo-owned Python test suites (Wave 38)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87378,
+      "title": "fix(ci): pass gallery colorScheme for light/dark themes and overlay trusted warm-web verifier scripts",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87257,
+      "title": "feat(webviews): add table editing actions and whole-table delete in composer",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87257/hv-e27cf2628c60-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87374,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-84dd43b4b790c3375e95b91ce0a29e2a0e124480",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87382,
+      "title": "fix(tests): drop nested ThreadPoolExecutor and preserve subTest replay in test_shell_cli_shim_private_dir",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87346,
+      "title": "Clear stale Chief model settings when switching a named profile’s harness",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    }
+  ]
+}
