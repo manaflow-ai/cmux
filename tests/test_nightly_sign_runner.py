@@ -164,11 +164,27 @@ def signer_route_failure(job: dict) -> str | None:
     return None
 
 
+_WORKFLOW_SIGNING_MATERIAL: dict[str, bool] = {}
+
+
+def _holds_signing_material(name: str, job: dict) -> bool:
+    if WORKFLOW["jobs"].get(name) is job:
+        cached = _WORKFLOW_SIGNING_MATERIAL.get(name)
+        if cached is None:
+            cached = holds_signing_material(job)
+            _WORKFLOW_SIGNING_MATERIAL[name] = cached
+        return cached
+    return holds_signing_material(job)
+
+
 def unpicked_signing_mac_jobs(jobs: dict) -> set[str]:
     """Mac jobs holding signing material that no sign picker places, whose route does not end on the signer's label
     alone, and that SIGNING_MATERIAL_UNPICKED does not name."""
-    return {name for name, job in jobs.items() if is_mac(job) and holds_signing_material(job)
-            and signer_route_failure(job) is not None} - set(signing_jobs(jobs)) - set(SIGNING_MATERIAL_UNPICKED)
+    picked = set(signing_jobs(jobs))
+    return {name for name, job in jobs.items()
+            if name not in picked and name not in SIGNING_MATERIAL_UNPICKED
+            and is_mac(job) and signer_route_failure(job) is not None
+            and _holds_signing_material(name, job)}
 
 
 ROUTING_KEY = "GLAEDA_ROUTE_APP_KEY"
@@ -214,7 +230,7 @@ def routing_key_failures(jobs: dict) -> dict[str, str]:
     failures = {}
     for name, job in jobs.items():
         if not workflow_jobs.reads_secret(job, ROUTING_KEY):
-            if "snapshot-read-token" in yaml.safe_dump(job):
+            if any("snapshot-read-token" in text for text in workflow_jobs.strings(job)):
                 failures[name] = "reads a snapshot-read-token it does not mint"
             continue
         steps = job.get("steps") or []
@@ -687,15 +703,14 @@ class Workflow(unittest.TestCase):
             ("matrix-json-notarize-fixture-nightly", {"matrix": "${{ fromJSON(needs.decide.outputs.matrix) }}"}),
         ):
             with self.subTest(job=name):
-                jobs = copy.deepcopy(WORKFLOW["jobs"])
+                jobs = {**WORKFLOW["jobs"]}
                 jobs[name] = {"runs-on": "${{ matrix.runner }}", "strategy": strategy, "needs": ["decide"],
                               "steps": [{"run": "xcrun notarytool submit"}]}
                 self.assertEqual(unpicked_signing_mac_jobs(jobs), {name})
 
     def test_a_named_matrix_mac_job_stays_green(self) -> None:
-        import copy
         from unittest import mock
-        jobs = copy.deepcopy(WORKFLOW["jobs"])
+        jobs = {**WORKFLOW["jobs"]}
         jobs["matrix-notarize-fixture-nightly"] = {
             "runs-on": "${{ matrix.runner }}", "strategy": {"matrix": {"runner": ["macos-26"]}}, "needs": ["decide"],
             "steps": [{"run": "xcrun notarytool submit"}]}
@@ -725,7 +740,7 @@ class Workflow(unittest.TestCase):
             ("verify-recovery-fixture-nightly", recovery, "find-nightly-next-recovery", [{"run": "true"}], False),
         ):
             with self.subTest(job=name):
-                jobs = copy.deepcopy(WORKFLOW["jobs"])
+                jobs = {**WORKFLOW["jobs"]}
                 jobs[name] = {"runs-on": runs_on, "needs": needs, "steps": steps}
                 self.assertIn(name, signing_jobs(jobs))
                 self.assertEqual(name in secret_jobs(jobs), secret)
@@ -733,8 +748,7 @@ class Workflow(unittest.TestCase):
 
     def test_a_new_signing_job_on_the_signer_route_stays_green(self) -> None:
         """The positive half: a bracket-secret job a sign picker places, ending on the signer's label alone."""
-        import copy
-        jobs = copy.deepcopy(WORKFLOW["jobs"])
+        jobs = {**WORKFLOW["jobs"]}
         jobs["staple-signer-fixture-nightly"] = {
             "runs-on": ("${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
                         "needs.find-nightly-next-recovery.outputs.sign_owned " + SIGNING_FALLBACK),
@@ -775,10 +789,7 @@ class DerivedFromTheWorkflow(unittest.TestCase):
 
     @staticmethod
     def with_job(name: str, job: dict) -> dict:
-        import copy
-        jobs = copy.deepcopy(WORKFLOW["jobs"])
-        jobs[name] = job
-        return jobs
+        return {**WORKFLOW["jobs"], name: job}
 
     def test_a_new_read_only_routing_mint_needs_no_test_edit(self) -> None:
         self.assertEqual(routing_key_failures(self.with_job("choose-fixture-nightly", self.keyed_fixture())), {})

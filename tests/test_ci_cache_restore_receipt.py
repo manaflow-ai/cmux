@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Exercise receipt classification and the real composite's shell wiring."""
 
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import os
@@ -12,6 +15,9 @@ import tempfile
 import unittest
 
 import yaml
+
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_SAFE_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -60,44 +66,69 @@ class CacheRestoreReceiptTests(unittest.TestCase):
 
     def test_read_only_guard_accepts_receipts_but_rejects_extra_effects(self):
         with tempfile.TemporaryDirectory() as temporary:
-            fixture = Path(temporary)
+            base = Path(temporary) / "base"
             # The guard reads every workflow (it globs .github/workflows), so
             # the fixture carries the whole tree rather than a list that drifts.
-            shutil.copytree(ROOT / ".github", fixture / ".github")
+            shutil.copytree(ROOT / ".github", base / ".github")
             guard = "tests/test_ci_pull_request_caches_are_read_only.py"
-            (fixture / guard).parent.mkdir(parents=True)
-            shutil.copyfile(ROOT / guard, fixture / guard)
+            (base / guard).parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / guard, base / guard)
             # The guard reads jobs through tests/workflow_jobs.py, which it imports from its own tree.
-            shutil.copyfile(ROOT / "tests/workflow_jobs.py", fixture / "tests/workflow_jobs.py")
+            shutil.copyfile(ROOT / "tests/workflow_jobs.py", base / "tests/workflow_jobs.py")
             # workflow_jobs finds each `${{ }}` with scripts/ci/gh_expressions.py.
-            (fixture / "scripts/ci").mkdir(parents=True)
-            shutil.copyfile(ROOT / "scripts/ci/gh_expressions.py", fixture / "scripts/ci/gh_expressions.py")
+            (base / "scripts/ci").mkdir(parents=True)
+            shutil.copyfile(ROOT / "scripts/ci/gh_expressions.py", base / "scripts/ci/gh_expressions.py")
             # The guard reads nightly.yml's decide script through tests/nightly_workflow_text.py, which puts the
             # step files back inline (cmux#73996 moved them out of nightly.yml, cmux#80506 added scripts/nightly/).
             # The fixture copies every directory that helper names in its guard-inputs line, so a new one is not missed.
             helper = ROOT / "tests/nightly_workflow_text.py"
-            shutil.copyfile(helper, fixture / "tests/nightly_workflow_text.py")
+            shutil.copyfile(helper, base / "tests/nightly_workflow_text.py")
             inputs = next(line for line in helper.read_text().splitlines() if line.startswith("# guard-inputs:"))
             for entry in inputs.split(":", 1)[1].split():
-                if entry.endswith("/") and not (fixture / entry).exists():
-                    shutil.copytree(ROOT / entry, fixture / entry)
-            action_path = fixture / ".github/actions/cache-restore/action.yml"
-            original = action_path.read_text()
-            workflow_path = fixture / ".github/workflows/cmux-tui-build-package.yml"
-            original_workflow = workflow_path.read_text()
-            for mutation, valid in (
+                if entry.endswith("/") and not (base / entry).exists():
+                    shutil.copytree(ROOT / entry, base / entry)
+            original = (base / ".github/actions/cache-restore/action.yml").read_text()
+            original_workflow = (base / ".github/workflows/cmux-tui-build-package.yml").read_text()
+            cases = (
                 (None, True), ("receipt_command", False), ("overlapping_route", False),
                 ("next_writer_or", False), ("next_writer_wrong_branch", False),
                 ("next_writer_wrong_bucket", False),
-            ):
-                action = yaml.safe_load(original)
+            )
+
+            def run_case(index: int, mutation: str | None, valid: bool):
+                fixture = Path(temporary) / f"case-{index}"
+                (fixture / "tests").mkdir(parents=True)
+                shutil.copyfile(base / guard, fixture / guard)
+                for item in (base / "tests").iterdir():
+                    if item.name != Path(guard).name:
+                        (fixture / "tests" / item.name).symlink_to(item)
+                for item in base.iterdir():
+                    if item.name not in ("tests", ".github"):
+                        (fixture / item.name).symlink_to(item)
+                (fixture / ".github/workflows").mkdir(parents=True)
+                (fixture / ".github/actions/cache-restore").mkdir(parents=True)
+                for item in (base / ".github").iterdir():
+                    if item.name not in ("workflows", "actions"):
+                        (fixture / ".github" / item.name).symlink_to(item)
+                for item in (base / ".github/actions").iterdir():
+                    if item.name != "cache-restore":
+                        (fixture / ".github/actions" / item.name).symlink_to(item)
+                for item in (base / ".github/actions/cache-restore").iterdir():
+                    if item.name != "action.yml":
+                        (fixture / ".github/actions/cache-restore" / item.name).symlink_to(item)
+                for item in (base / ".github/workflows").iterdir():
+                    if item.name != "cmux-tui-build-package.yml":
+                        (fixture / ".github/workflows" / item.name).symlink_to(item)
+                action_path = fixture / ".github/actions/cache-restore/action.yml"
+                workflow_path = fixture / ".github/workflows/cmux-tui-build-package.yml"
+                action = yaml.load(original, Loader=_SAFE_LOADER)
                 workflow_path.write_text(original_workflow)
                 if mutation == "receipt_command":
                     action["runs"]["steps"][-1]["run"] += "\necho unexpected-write"
                 elif mutation == "overlapping_route":
                     next(step for step in action["runs"]["steps"] if step.get("id") == "warp")["if"] = "always()"
                 elif mutation and mutation.startswith("next_writer_"):
-                    workflow = yaml.safe_load(original_workflow)
+                    workflow = yaml.load(original_workflow, Loader=_SAFE_LOADER)
                     job = workflow["jobs"]["cross-build-windows"]
                     environment = workflow_jobs.environment_spec(job)["name"]
                     if mutation == "next_writer_or":
@@ -107,9 +138,16 @@ class CacheRestoreReceiptTests(unittest.TestCase):
                     else:
                         changes = {"env": {**workflow_jobs.effective_env(None, job), "CI_CACHE_R2_BUCKET": "cmux-ci-cache"}}
                     workflow["jobs"]["cross-build-windows"] = workflow_jobs.copy_job(job, changes)
-                    workflow_path.write_text(yaml.safe_dump(workflow))
-                action_path.write_text(yaml.safe_dump(action))
-                result = subprocess.run(["python3", str(fixture / "tests/test_ci_pull_request_caches_are_read_only.py")], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                    workflow_path.write_text(yaml.dump(workflow, Dumper=_SAFE_DUMPER))
+                action_path.write_text(yaml.dump(action, Dumper=_SAFE_DUMPER))
+                result = subprocess.run([sys.executable, str(fixture / guard)], capture_output=True, text=True,
+                                        stdin=subprocess.DEVNULL, timeout=120)
+                return mutation, valid, result
+
+            with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+                results = list(pool.map(lambda item: run_case(*item),
+                                        ((i, m, v) for i, (m, v) in enumerate(cases))))
+            for mutation, valid, result in results:
                 with self.subTest(mutation=mutation):
                     self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
                     if mutation and mutation.startswith("next_writer_"):
@@ -146,7 +184,7 @@ class CacheRestoreReceiptTests(unittest.TestCase):
             self.assertIsNone(MODULE.receipt({"CACHE_STARTED_NS": started}, 100)["elapsed_seconds"])
 
     def test_real_composite_reports_provider_outputs_without_changing_cache_contract(self):
-        action = yaml.safe_load((ROOT / ".github/actions/cache-restore/action.yml").read_text())
+        action = yaml.load((ROOT / ".github/actions/cache-restore/action.yml").read_text(), Loader=_SAFE_LOADER)
         steps = action["runs"]["steps"]
         start = next(step for step in steps if step.get("id") == "receipt-clock")
         report = next(step for step in steps if step.get("id") == "receipt")
@@ -163,7 +201,7 @@ class CacheRestoreReceiptTests(unittest.TestCase):
             env = {**os.environ, "GITHUB_OUTPUT": str(directory / "output"),
                    "GITHUB_STEP_SUMMARY": str(directory / "summary"),
                    "GITHUB_ACTION_PATH": str(ROOT / ".github/actions/cache-restore")}
-            subprocess.run(["bash", "-e", "-c", start["run"]], env=env, check=True, stdin=subprocess.DEVNULL)
+            subprocess.run(["bash", "-e", "-c", start["run"]], env=env, check=True, stdin=subprocess.DEVNULL, timeout=60)
             timestamp = (directory / "output").read_text().strip().split("=", 1)[1]
             values = {"inputs.backend": "warp", "inputs.key": "xcode-cas-quote'\n```$never_execute",
                       "steps.receipt-clock.outputs.started_ns": timestamp}
@@ -173,7 +211,7 @@ class CacheRestoreReceiptTests(unittest.TestCase):
                 values[f"steps.{route}.outputs.cache-matched-key"] = "xcode-cas-prior" if route == "github" else ""
             for name, expression in report["env"].items():
                 env[name] = values[expression.removeprefix("${{ ").removesuffix(" }}")]
-            output = subprocess.check_output(["bash", "-e", "-c", report["run"]], env=env, text=True, stdin=subprocess.DEVNULL)
+            output = subprocess.check_output(["bash", "-e", "-c", report["run"]], env=env, text=True, stdin=subprocess.DEVNULL, timeout=60)
             record = json.loads(output.removeprefix("CMUX_CACHE_RESTORE "))
             self.assertEqual(record["action_route"], "github-cache")
             self.assertEqual(record["requested_backend"], "warp")

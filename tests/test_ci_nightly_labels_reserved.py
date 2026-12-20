@@ -38,6 +38,8 @@ from typing import Any, Iterator, Mapping
 
 import yaml
 
+_SAFE_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from fork_runner_routing import parse_expression  # noqa: E402
@@ -147,23 +149,87 @@ def _parsed(expression: str) -> tuple:
     return parse_expression(expression)
 
 
+_SCALAR_TYPES = (str, int, float, bool, type(None))
+
+
+def _collect_keys(node: tuple, out: set[str]) -> bool:
+    kind = node[0]
+    if kind == "ref":
+        out.add(node[1])
+        return True
+    if kind == "pool":
+        out.add(f"vars.RUNNER_POOLS.{node[1]}")
+        return True
+    if kind == "literal":
+        return True
+    if kind in ("or", "and"):
+        return all(_collect_keys(child, out) for child in node[1])
+    if kind in ("not", "prop"):
+        return _collect_keys(node[1], out)
+    if kind == "cmp":
+        return _collect_keys(node[2], out) and _collect_keys(node[3], out)
+    if kind == "call":
+        return all(_collect_keys(arg, out) for arg in node[2])
+    return False
+
+
+@functools.lru_cache(maxsize=None)
+def _parsed_with_keys(expression: str) -> tuple[tuple, tuple[str, ...] | None]:
+    node = _parsed(expression)
+    keys: set[str] = set()
+    return node, (tuple(sorted(keys)) if _collect_keys(node, keys) else None)
+
+
+_EVAL_CACHE: dict[tuple, Any] = {}
+
+
+def _eval_expression(expression: str, context: Mapping) -> Any:
+    node, keys = _parsed_with_keys(expression)
+    if keys is None:
+        return _value(node, context)
+    sig_parts = []
+    for k in keys:
+        v = context.get(k, "")
+        if not isinstance(v, _SCALAR_TYPES):
+            return _value(node, context)
+        sig_parts.append((type(v), v))
+    cache_key = (expression, tuple(sig_parts))
+    hit = _EVAL_CACHE.get(cache_key, _EVAL_MISS)
+    if hit is not _EVAL_MISS:
+        return hit
+    result = _value(node, context)
+    if isinstance(result, _SCALAR_TYPES):
+        if len(_EVAL_CACHE) >= 32768:
+            _EVAL_CACHE.clear()
+        _EVAL_CACHE[cache_key] = result
+    return result
+
+
+_EVAL_MISS = object()
+
+
+@functools.lru_cache(maxsize=4096)
+def _expression_spans(text: str) -> tuple[tuple[int, int], ...]:
+    return tuple(workflow_jobs.expression_spans(text))
+
+
 class Unevaluable(Exception):
     """An expression the shared evaluator cannot read (format(), toJSON(), ...)."""
 
 
 def evaluate(text: Any, context: Mapping) -> Any:
     """`text` as Actions renders it: a lone `${{ }}` keeps its value's type, anything else becomes a string."""
-    if not isinstance(text, str):
+    if not isinstance(text, str) or "${{" not in text:
         return text
-    spans = workflow_jobs.expression_spans(text)
+    spans = _expression_spans(text)
     if not spans:
         return text
     try:
-        if spans == [(0, len(text.strip()))] and text == text.strip():
-            return _value(_parsed(text[3:-2]), context)
+        if len(spans) == 1 and spans[0] == (0, len(text)) and text == text.strip():
+            return _eval_expression(text[3:-2], context)
         out, last = [], 0
         for start, end in spans:
-            value = _value(_parsed(text[start + 3:end - 2]), context)
+            value = _eval_expression(text[start + 3:end - 2], context)
             out += [text[last:start], "" if value is None else str(value)]
             last = end
         return "".join(out) + text[last:]
@@ -195,10 +261,15 @@ def names_reserved(text: str) -> bool:
 
 def contexts(caller: str, events: set[str]) -> Iterator[dict]:
     """Every github context a PR or merge-queue run of `caller` sees, with the live variables."""
+    vars_by_owned = {
+        owned: {f"vars.{name}": value for name, value in {**LIVE_VARS, "CI_PR_POOL_OWNED": owned}.items()}
+        for owned in ("1", "")
+    }
     for (owner, head), event, ref, attempt, owned in itertools.product(
             OWNERS, sorted(events), REFS, ATTEMPTS, ("1", "")):
         repository = f"{owner}/cmux"
         context: dict[str, Any] = {
+            **vars_by_owned[owned],
             "github.repository_owner": owner,
             "github.repository": repository,
             "github.event_name": event,
@@ -213,8 +284,6 @@ def contexts(caller: str, events: set[str]) -> Iterator[dict]:
             "github.event.pull_request.base.ref": "feat-cmux-next",
             "github.event.pull_request.number": 1,
         }
-        for name, value in {**LIVE_VARS, "CI_PR_POOL_OWNED": owned}.items():
-            context[f"vars.{name}"] = value
         yield context
 
 
@@ -277,8 +346,8 @@ def _producer_files(document: Mapping, producer: str, seen: set[str]) -> Iterato
         # Its runs-on and the `env:`/`with:` values that name a reserved label are evaluated under every PR
         # context by leaks_in, so an output built from them is already judged; the rest of its text (steps'
         # scripts, outputs, the files it runs) is what could print a label nothing evaluates.
-        _DUMPS[key] = (yaml.safe_dump(dict(job), sort_keys=False),
-                       yaml.safe_dump(_blank_evaluated(job), sort_keys=False))
+        _DUMPS[key] = (yaml.dump(dict(job), Dumper=_SAFE_DUMPER, sort_keys=False),
+                       yaml.dump(_blank_evaluated(job), Dumper=_SAFE_DUMPER, sort_keys=False))
     text, judged = _DUMPS[key]
     yield f"jobs.{producer}", judged
     files = set(REPO_FILE.findall(text))
@@ -327,16 +396,22 @@ def _matrix_findings(workflow: str, job_name: str, job: Mapping) -> list[str]:
     """A matrix nothing resolves leaves `matrix.*` runners as '' in leaks_in, so it may not name a reserved label."""
     if workflow_jobs.runs_on_label_cells(job) is not None:
         return []
-    matrix = yaml.safe_dump((job.get("strategy") or {}).get("matrix"))
+    raw_matrix = (job.get("strategy") or {}).get("matrix")
+    if raw_matrix is None:
+        return []
+    matrix = yaml.dump(raw_matrix, Dumper=_SAFE_DUMPER)
     return [f"{workflow} jobs.{job_name}: its runs-on reads a matrix nothing resolves, and the matrix names a "
             f"reserved label"] if names_reserved(matrix) else []
 
 
 def _output_reads(job_name: str, job: Mapping) -> str:
     """The text of a job's runner sources an output could fill: runs-on, matrix and a reusable call's `with:`."""
-    parts = [workflow_jobs.runs_on(job), yaml.safe_dump((job.get("strategy") or {}).get("matrix"))]
-    if job.get("uses"):
-        parts.append(yaml.safe_dump(job.get("with")))
+    parts = [workflow_jobs.runs_on(job)]
+    raw_matrix = (job.get("strategy") or {}).get("matrix")
+    if raw_matrix is not None and any("needs." in s for s in workflow_jobs.strings(raw_matrix)):
+        parts.append(yaml.dump(raw_matrix, Dumper=_SAFE_DUMPER))
+    if job.get("uses") and job.get("with") is not None and any("needs." in s for s in workflow_jobs.strings(job.get("with"))):
+        parts.append(yaml.dump(job.get("with"), Dumper=_SAFE_DUMPER))
     return "\n".join(parts)
 
 
@@ -350,7 +425,12 @@ def _plan(workflow: str) -> list[tuple[str, Mapping, list, list, str | None]]:
         plan = []
         for job_name, job in workflow_jobs.jobs(document).items():
             called = LOCAL_CALL.match(str(job.get("uses", "")))
-            plan.append((job_name, job, _runs_on_cells(job), list(_named_values(document, job_name, job)),
+            cells = []
+            for cell in _runs_on_cells(job):
+                kept = tuple(label for label in cell if "${{" in label or reserved_in(label) is not None)
+                if kept:
+                    cells.append(kept)
+            plan.append((job_name, job, cells, list(_named_values(document, job_name, job)),
                          called.group(1) if called else None))
         _PLANS[workflow] = plan
     return _PLANS[workflow]
@@ -396,6 +476,11 @@ def leaks_in(workflow: str, context: Mapping, inputs: Mapping[str, Any], stack: 
     return findings
 
 
+def _may_be_pr_or_reusable(name: str) -> bool:
+    raw = _text(f".github/workflows/{name}")
+    return "\\" in raw or "pull_request" in raw or "merge_group" in raw or "workflow_call" in raw
+
+
 def _reusable_callers() -> dict[str, list[str]]:
     """Each reusable workflow and the PR-triggered workflows whose runs reach it (through any depth of calls)."""
     roots: dict[str, set[str]] = {}
@@ -408,7 +493,7 @@ def _reusable_callers() -> dict[str, list[str]]:
                 walk(root, called.group(1), seen | {called.group(1)})
 
     for name in _workflow_names():
-        if pr_triggers(_document(name)):
+        if _may_be_pr_or_reusable(name) and pr_triggers(_document(name)):
             walk(name, name, frozenset({name}))
     return {name: sorted(callers) for name, callers in roots.items()}
 
@@ -417,7 +502,8 @@ def stand_in_events() -> set[str]:
     """The events a stand-in caller can run under: pull requests always, and merge_group only while a workflow
     still takes it. RFD 0217 cut row R27 deleted the dead merge queue trigger; one that comes back brings it back."""
     events = {"pull_request", "pull_request_target"}
-    if any("merge_group" in triggers(_document(name)) for name in _workflow_names()):
+    if any(("merge_group" in _text(f".github/workflows/{name}") or "\\" in _text(f".github/workflows/{name}"))
+           and "merge_group" in triggers(_document(name)) for name in _workflow_names()):
         events.add("merge_group")
     return events
 
@@ -425,7 +511,10 @@ def stand_in_events() -> set[str]:
 def all_leaks() -> list[str]:
     findings: list[str] = []
     reached = _reusable_callers()
+    default_events = stand_in_events()
     for name in _workflow_names():
+        if not _may_be_pr_or_reusable(name):
+            continue
         document = _document(name)
         events = pr_triggers(document)
         if events:
@@ -434,7 +523,7 @@ def all_leaks() -> list[str]:
         elif reusable(document) and not reached.get(name):
             # No PR-triggered workflow calls it today; a caller added tomorrow would run it on PR events.
             for caller in STAND_IN_CALLERS:
-                for context in contexts(caller, stand_in_events()):
+                for context in contexts(caller, default_events):
                     findings += leaks_in(name, context, {})
         if in_rule(document):
             for job_name, job in workflow_jobs.jobs(document).items():

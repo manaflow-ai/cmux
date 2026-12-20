@@ -2844,6 +2844,11 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
     def test_every_blacksmith_macos_job_is_behind_the_off_switch(self):
         routes = {}
         for path in sorted(WORKFLOWS.glob("*.yml")):
+            raw = path.read_text(encoding="utf-8")
+            if (path.name != WORKFLOW.name and "\\" not in raw and "blacksmith" not in raw
+                    and "RUNNER_POOLS" not in raw and "MACOS_RUNNER_" not in raw
+                    and "macos-placement" not in raw):
+                continue
             try:
                 routes.update(self.routes(path))
             except (KeyError, TypeError, ValueError) as error:

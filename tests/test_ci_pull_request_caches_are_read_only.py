@@ -35,8 +35,13 @@ _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 @lru_cache(maxsize=None)
+def workflow_text(name: str) -> str:
+    return (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=None)
 def load_workflow(name: str) -> dict:
-    return yaml.load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), Loader=_LOADER)
+    return yaml.load(workflow_text(name), Loader=_LOADER)
 
 
 def cache_steps(workflow: str) -> list[tuple[str, dict]]:
@@ -91,6 +96,9 @@ def main() -> int:
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
         if path.name in NIGHTLY_WORKFLOWS:
             continue
+        raw = workflow_text(path.name)
+        if "\\" not in raw and ".ci-source-packages" not in raw:
+            continue
         workflow = load_workflow(path.name)
         for job_name, step in cache_steps(path.name):
             key, cache_path = step["with"]["key"], step["with"]["path"]
@@ -115,7 +123,7 @@ def main() -> int:
     r2 = "inputs.backend == 'r2'"
     expected_conditions = ["${{ inputs.backend != 'r2' && !(" + warp + ") }}", "${{ " + warp + " }}", "${{ " + r2 + " }}"]
     for kind in ("restore", "save"):
-        action = yaml.safe_load((ROOT / ".github/actions" / f"cache-{kind}" / "action.yml").read_text(encoding="utf-8"))
+        action = yaml.load((ROOT / ".github/actions" / f"cache-{kind}" / "action.yml").read_text(encoding="utf-8"), Loader=_LOADER)
         steps = action["runs"]["steps"]
         if kind == "restore":
             # Measurement is not a fourth cache store. Recognize only these
@@ -181,6 +189,9 @@ def main() -> int:
     signing_secret = ("IOS_", "ASC_API_", "APPLE_")
     writers = 0
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        raw = workflow_text(path.name)
+        if "\\" not in raw and "${{" not in raw and raw.isascii() and "secrets" not in raw.lower():
+            continue
         document = load_workflow(path.name)
         for job_name, job in (document.get("jobs") or {}).items():
             if not reads_secret_prefix(job, "CI_CACHE_R2_"):
@@ -222,7 +233,7 @@ def main() -> int:
             # exact form with the same bucket checks, never a partial match.
             if environment in ({"name": next_writer}, {"name": next_push_writer}):
                 bucket = workflow_jobs.effective_env(document, job).get("CI_CACHE_R2_BUCKET")
-                if bucket == "cmux-ci-cache-next" and "vars.CI_CACHE_R2_BUCKET" not in path.read_text(encoding="utf-8"):
+                if bucket == "cmux-ci-cache-next" and "vars.CI_CACHE_R2_BUCKET" not in raw:
                     continue
                 failures.append(f"{path.name} {job_name}: a next-cache-writer job must write only the cmux-ci-cache-next bucket")
                 continue
@@ -248,7 +259,7 @@ def main() -> int:
     """.replace("SCRIPT", decision)
     result = subprocess.run(["node", "-e", harness], env={**os.environ,
         "SEED_ONLY": "true", "FORCE_BUILD": "true", "BUILD_ONLY": "true", "FAST_BUILD": "true"},
-        text=True, capture_output=True, check=True, stdin=subprocess.DEVNULL)
+        text=True, capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=60)
     outputs = json.loads(result.stdout)
     if outputs.get("should_build") != "false" or outputs.get("should_publish") != "false":
         failures.append("manual cache-only dispatch must neither build nor publish an app")

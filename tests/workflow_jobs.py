@@ -25,7 +25,7 @@ import itertools
 import json
 import re
 from collections.abc import Callable, Iterator, Mapping
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -57,6 +57,9 @@ _TOKEN = re.compile(r"\s*(?:(?P<string>'(?:[^']|'')*'|\"[^\"]*\")"
                     r"|(?P<name>[A-Za-z_][A-Za-z0-9_-]*)|(?P<op>&&|\|\||==|!=|<=|>=|[.\[\](),!<>*])|(?P<bad>\S))")
 
 
+_EXPR_STOP = re.compile(r"['\"]|\}\}")
+
+
 class Unreadable(ValueError):
     """An expression the tokenizer cannot read: an unterminated `${{` or string, or a character Actions rejects."""
 
@@ -64,24 +67,31 @@ class Unreadable(ValueError):
 def expression_spans(text: str, strict: bool = False) -> list[tuple[int, int]]:
     """(start, end) of each `${{ ... }}` in `text`, `}}` inside a string literal kept in its expression. One never
     closed raises Unreadable when `strict`; otherwise it and the text after it are no expression."""
-    spans: list[tuple[int, int]] = []
     start = text.find("${{")
+    if start == -1:
+        return []
+    spans: list[tuple[int, int]] = []
     while start != -1:
-        index, quote = start + 3, ""
-        while index < len(text):
-            if quote and text[index] == quote:
-                quote = ""  # `''` inside a literal closes and reopens it
-            elif not quote and text[index] in "'\"":
-                quote = text[index]
-            elif not quote and text.startswith("}}", index):
+        index = start + 3
+        end = -1
+        while True:
+            match = _EXPR_STOP.search(text, index)
+            if match is None:
                 break
-            index += 1
-        if index >= len(text):
+            token = match.group()
+            if token == "}}":
+                end = match.start()
+                break
+            close = text.find(token, match.end())
+            if close == -1:
+                break
+            index = close + 1
+        if end == -1:
             if strict:
                 raise Unreadable(f"unterminated expression: {text[start:]!r}")
             break
-        spans.append((start, index + 2))
-        start = text.find("${{", index + 2)
+        spans.append((start, end + 2))
+        start = text.find("${{", end + 2)
     return spans
 
 
@@ -102,20 +112,15 @@ def _token_spans(expression: str) -> list[_Token]:
     return list(_cached_token_spans(expression))
 
 
-@lru_cache(maxsize=1024)
+@lru_cache(maxsize=16384)
 def _cached_token_spans(expression: str) -> tuple[_Token, ...]:
     """Reuse successful tokenization by exact expression text; callers own their lists."""
     out: list[_Token] = []
-    position = 0
-    while position < len(expression):
-        match = _TOKEN.match(expression, position)
-        if match is None:  # only trailing whitespace is left
-            break
+    for match in _TOKEN.finditer(expression):
         kind = match.lastgroup
         if kind == "bad":
             raise Unreadable(f"unreadable character {match.group(kind)!r} in {expression!r}")
         out.append(_Token(kind, match.group(kind), match.start(kind), match.end(kind)))
-        position = match.end()
     return tuple(out)
 
 
@@ -137,7 +142,7 @@ def context_reads(expression: str, context: str) -> list[str | None]:
     (`ctx[<expression>]`, `toJSON(ctx)`) gives None. A name inside a string literal is text, not a read
     (`'inputs.runner'`, `format('inputs.x-{0}', ...)`), `github.event.inputs.x` is a property of another context,
     and `inputs.runner_count` is not `inputs.runner`. Raises Unreadable for an expression the tokenizer cannot read."""
-    stream = _token_spans(expression)
+    stream = _cached_token_spans(expression)
     found: list[str | None] = []
     for index, token in enumerate(stream):
         if token.kind != "name" or token.text.lower() != context:
@@ -244,6 +249,10 @@ def copy_job(job: Mapping[str, Any], changes: Mapping[str, Any] | None = None) -
 # A Job dumps as the mapping it is (yaml.safe_dump(job), as guards print or search a job).
 yaml.SafeDumper.add_representer(Job, yaml.representer.SafeRepresenter.represent_dict)
 yaml.Dumper.add_representer(Job, yaml.representer.SafeRepresenter.represent_dict)
+if hasattr(yaml, "CSafeDumper"):
+    yaml.CSafeDumper.add_representer(Job, yaml.representer.SafeRepresenter.represent_dict)
+if hasattr(yaml, "CDumper"):
+    yaml.CDumper.add_representer(Job, yaml.representer.SafeRepresenter.represent_dict)
 
 
 def inheriting(document: Mapping[str, Any]) -> dict[str, Any]:
@@ -384,16 +393,21 @@ def _expression_parts(text: str) -> tuple[str, list[str]]:
     return " ".join(outside), bodies
 
 
+@lru_cache(maxsize=16384)
+def _cached_expression_secrets(expression: str) -> frozenset[str]:
+    try:
+        found = context_reads(expression, "secrets")
+    except Unreadable:  # what it reads is unknown: every secret
+        return frozenset({ALL_SECRETS})
+    return frozenset(ALL_SECRETS if name is None else name.upper() for name in found)
+
+
 def expression_secrets(expression: str) -> set[str]:
     """The secrets one expression's contents read, upper-cased: `secrets.X` and `secrets['X']` name X; the object
     filter `secrets.*`, a computed index and the whole context (`toJSON(secrets)`, `format('{0}', secrets)`, any
     other use) are ALL_SECRETS. `secrets` counts only as a context, never after a `.` (`needs.a.outputs.secrets`)
     or inside a string literal. An expression the tokenizer cannot read reads every secret."""
-    try:
-        found = context_reads(expression, "secrets")
-    except Unreadable:  # what it reads is unknown: every secret
-        return {ALL_SECRETS}
-    return {ALL_SECRETS if name is None else name.upper() for name in found}
+    return set(_cached_expression_secrets(expression))
 
 
 def secret_names(value: Any) -> set[str]:
@@ -406,11 +420,16 @@ def secret_names(value: Any) -> set[str]:
     if isinstance(value, Mapping) and str(value.get("secrets", "")).strip().lower() == "inherit":
         names.add(ALL_SECRETS)
     for text in strings(value):
+        if "${{" not in text:
+            if "." in text and (not text.isascii() or "secrets" in text or "secrets" in text.lower()):
+                names.update(match.upper() for match in _SECRET_DOT.findall(text))
+            continue
         outside, bodies = _expression_parts(text)
         # Outside `${{ }}` only the dot form (an `if:`): in a run script `secrets[@]` is a shell array.
-        names.update(match.upper() for match in _SECRET_DOT.findall(outside))
+        if "." in outside and (not outside.isascii() or "secrets" in outside or "secrets" in outside.lower()):
+            names.update(match.upper() for match in _SECRET_DOT.findall(outside))
         for body in bodies:
-            names |= expression_secrets(body)
+            names |= _cached_expression_secrets(body)
     return names
 
 
@@ -576,11 +595,14 @@ def _scalar_text(value: Any) -> str:
     return value if isinstance(value, str) else ("true" if value is True else "false" if value is False else str(value))
 
 
+@lru_cache(maxsize=4096)
 def _dotted_body(body: str) -> str:
     """One expression body with each literal index after a name in dot form, by tokens: a `['x']` inside a string
     literal is text and stays as written. One the tokenizer cannot read stays as written."""
+    if "[" not in body:
+        return body
     try:
-        stream = _token_spans(body)
+        stream = _cached_token_spans(body)
     except Unreadable:
         return body
     out, at, rewritten = [], 0, set()
@@ -601,6 +623,8 @@ def dotted(text: str) -> str:
     `needs['a'].outputs['b']` is `needs.a.outputs.b`, `inputs["x"]` is `inputs.x`. Read by tokens, so text inside a
     string literal is never rewritten. An unterminated expression leaves the text unchanged;
     value resolution then refuses it."""
+    if "${{" not in text or "[" not in text:
+        return text
     try:
         spans = expression_spans(text, strict=True)
     except Unreadable:
@@ -705,6 +729,8 @@ def expand_matrix(job: Mapping[str, Any], text: str, reads: "VarReads | None" = 
     when one of them cannot be resolved. A key the matrix does not give (a `fromJSON` of a job's output) resolves
     only where every read of it is an `==` or `!=` comparison with a literal: it takes each of those literals and
     MATRIX_OTHER, which branches as every other value does. `reads` records the variables each value it takes reads."""
+    if "${{" not in text:
+        return [text]
     text = dotted(text)
     try:
         spans = expression_spans(text, strict=True)
@@ -717,14 +743,13 @@ def expand_matrix(job: Mapping[str, Any], text: str, reads: "VarReads | None" = 
     for number, (start, end) in enumerate(spans):
         body = text[start + 3:end - 2]
         try:
-            stream = tokens(body)
-            matrix_reads = context_reads(body, "matrix")
+            stream = _cached_token_spans(body)
         except Unreadable:
             return None
-        if (len(stream) == 3 and stream[0][0] == "name" and stream[0][1].lower() == "matrix"
-                and stream[1] == ("op", ".") and stream[2][0] == "name"):
-            whole[number] = stream[2][1].lower()
-        elif matrix_reads:
+        if (len(stream) == 3 and stream[0].kind == "name" and stream[0].text.lower() == "matrix"
+                and stream[1][:2] == ("op", ".") and stream[2].kind == "name"):
+            whole[number] = stream[2].text.lower()
+        elif "matrix" in body.lower() and context_reads(body, "matrix"):
             found = _embedded_matrix_reads(body)
             if found is None:
                 return None
@@ -774,7 +799,8 @@ def expand_matrix(job: Mapping[str, Any], text: str, reads: "VarReads | None" = 
     return list(dict.fromkeys(out))
 
 
-def _split_top(expression: str, operator: str) -> list[str]:
+@lru_cache(maxsize=4096)
+def _split_top_cached(expression: str, operator: str) -> tuple[str, ...]:
     """`expression` split at `operator` (`||` or `&&`) outside quotes and parentheses."""
     parts, depth, quoted, start, index = [], 0, False, 0, 0
     while index < len(expression):
@@ -792,7 +818,12 @@ def _split_top(expression: str, operator: str) -> list[str]:
             continue
         index += 1
     parts.append(expression[start:])
-    return parts
+    return tuple(parts)
+
+
+def _split_top(expression: str, operator: str) -> list[str]:
+    """`expression` split at `operator` (`||` or `&&`) outside quotes and parentheses."""
+    return list(_split_top_cached(expression, operator))
 
 
 def _wrapped(term: str) -> bool:
@@ -1411,25 +1442,95 @@ class Resolved:
     def __init__(self, job: Mapping[str, Any], job_id: str = "", workflow: str | None = None,
                  workflows: Workflows | None = None) -> None:
         self.job = job
-        self.runs_on_cells = runs_on_cells(job, workflow, workflows)
-        reads = {field: VarReads(field, workflow, job_id) for field in ("runs-on", "environment", "name", "env")}
-        self.runs_on, self.runs_on_unresolved = runs_on_values(job, workflow, workflows, reads["runs-on"])
-        self.environments, self.environments_unresolved = environment_values(job, workflow, workflows,
-                                                                             reads["environment"])
-        self.names, self.names_unresolved = name_values(job, job_id, workflow, workflows, reads["name"])
-        inherited = job.inherited_env if isinstance(job, Job) else {}
-        for scope, layer in (("", inherited), (job_id, job.get("env"))):
-            for path, text in _strings_at(layer or {}, "env"):
-                reads["env"].at(workflow, scope).note(path, text)
-        self.vars_read: frozenset[VarRead] = frozenset().union(*(r.found for r in reads.values()))
-        self.unverifiable: frozenset[Unverifiable] = frozenset().union(*(r.unverifiable for r in reads.values()))
+        self._job_id = job_id
+        self._workflow = workflow
+        self._workflows = workflows
         self.environment = environment_spec(job)
         self.env = effective_env(None, job)
-        self.secrets, self.secrets_unresolved = effective_secrets(job, workflows)
         self.inherits_secrets = str(job.get("secrets", "")).strip().lower() == "inherit"
         passed = job.get("secrets")
         self.passed_secrets = dict(passed) if isinstance(passed, Mapping) else {}
         self.matrix_audit = audited_matrix(workflow, job_id) if workflow and job_id else None
+        if workflows is not None:
+            # Cross-workflow callers (e.g. trace-budget tests) expect resolve() to run traces eagerly.
+            _ = (self.runs_on_cells, self.vars_read, self.secrets)
+
+    @cached_property
+    def runs_on_cells(self) -> list[str] | None:
+        return runs_on_cells(self.job, self._workflow, self._workflows)
+
+    @cached_property
+    def _runs_on_state(self) -> tuple[set[str], set[str], VarReads]:
+        reads = VarReads("runs-on", self._workflow, self._job_id)
+        values, unresolved = runs_on_values(self.job, self._workflow, self._workflows, reads)
+        return values, unresolved, reads
+
+    @cached_property
+    def runs_on(self) -> set[str]:
+        return self._runs_on_state[0]
+
+    @cached_property
+    def runs_on_unresolved(self) -> set[str]:
+        return self._runs_on_state[1]
+
+    @cached_property
+    def _environments_state(self) -> tuple[set[str], set[str], VarReads]:
+        reads = VarReads("environment", self._workflow, self._job_id)
+        values, unresolved = environment_values(self.job, self._workflow, self._workflows, reads)
+        return values, unresolved, reads
+
+    @cached_property
+    def environments(self) -> set[str]:
+        return self._environments_state[0]
+
+    @cached_property
+    def environments_unresolved(self) -> set[str]:
+        return self._environments_state[1]
+
+    @cached_property
+    def _names_state(self) -> tuple[set[str], set[str], VarReads]:
+        reads = VarReads("name", self._workflow, self._job_id)
+        values, unresolved = name_values(self.job, self._job_id, self._workflow, self._workflows, reads)
+        return values, unresolved, reads
+
+    @cached_property
+    def names(self) -> set[str]:
+        return self._names_state[0]
+
+    @cached_property
+    def names_unresolved(self) -> set[str]:
+        return self._names_state[1]
+
+    @cached_property
+    def _env_reads(self) -> VarReads:
+        reads = VarReads("env", self._workflow, self._job_id)
+        inherited = self.job.inherited_env if isinstance(self.job, Job) else {}
+        for scope, layer in (("", inherited), (self._job_id, self.job.get("env"))):
+            for path, text in _strings_at(layer or {}, "env"):
+                reads.at(self._workflow, scope).note(path, text)
+        return reads
+
+    @cached_property
+    def vars_read(self) -> frozenset[VarRead]:
+        all_reads = (self._runs_on_state[2], self._environments_state[2], self._names_state[2], self._env_reads)
+        return frozenset().union(*(r.found for r in all_reads))
+
+    @cached_property
+    def unverifiable(self) -> frozenset[Unverifiable]:
+        all_reads = (self._runs_on_state[2], self._environments_state[2], self._names_state[2], self._env_reads)
+        return frozenset().union(*(r.unverifiable for r in all_reads))
+
+    @cached_property
+    def _secrets_state(self) -> tuple[set[str], set[str]]:
+        return effective_secrets(self.job, self._workflows)
+
+    @cached_property
+    def secrets(self) -> set[str]:
+        return self._secrets_state[0]
+
+    @cached_property
+    def secrets_unresolved(self) -> set[str]:
+        return self._secrets_state[1]
 
     @property
     def unresolved(self) -> bool:

@@ -44,6 +44,8 @@ from pathlib import Path
 
 import yaml
 
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -199,7 +201,8 @@ def reserved_unsafe(expression: str, falls_through: bool = False) -> list[str]:
     return found
 
 
-def split_top(text: str, operator: str) -> list[str]:
+@functools.lru_cache(maxsize=4096)
+def _split_top_cached(text: str, operator: str) -> tuple[str, ...]:
     """`text` split on `operator` outside parentheses and quotes."""
     parts, depth, quoted, start, index = [], 0, False, 0, 0
     while index < len(text):
@@ -217,7 +220,12 @@ def split_top(text: str, operator: str) -> list[str]:
             continue
         index += 1
     parts.append(text[start:])
-    return parts
+    return tuple(parts)
+
+
+def split_top(text: str, operator: str) -> list[str]:
+    """`text` split on `operator` outside parentheses and quotes."""
+    return list(_split_top_cached(text, operator))
 
 
 def wrapped(text: str) -> bool:
@@ -307,6 +315,17 @@ def _parse_workflow(text: str) -> dict:
     # BaseLoader keeps `on:` a string key and every scalar a string, as GitHub reads them.
     # Prefer libyaml when available, retaining the same scalar semantics.
     return yaml.load(text, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader)) or {}
+
+
+@functools.lru_cache(maxsize=512)
+def _read_workflow_stat(path_str: str, mtime_ns: int, size: int) -> dict:
+    return _parse_workflow(Path(path_str).read_text(encoding="utf-8"))
+
+
+def _read_workflow(path: Path) -> dict:
+    # Read-only cached parse keyed by file stat; callers must not mutate the returned document.
+    st = path.stat()
+    return _read_workflow_stat(str(path), st.st_mtime_ns, st.st_size)
 
 
 def load(path: Path) -> dict:
@@ -455,7 +474,7 @@ def _main_file(path: str) -> str | None:
     """PATH as cmux main has it: this tree's copy on main, else `git show origin/main:PATH`; None when unreadable."""
     import subprocess
     shown = subprocess.run(["git", "-C", str(ROOT), "show", f"origin/main:{path}"],
-                           capture_output=True, text=True, check=False)
+                           capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30)
     return shown.stdout if shown.returncode == 0 else None
 
 
@@ -474,7 +493,7 @@ def rescued_paths() -> set[str]:
     if text is None or script is None:
         raise unittest.SkipTest(f"main's {RESCUE.name} or {owned_pool_sources.RESCUE_SCRIPT} is not readable here "
                                 "(origin/main not fetched)")
-    return (set(str(yaml.safe_load(text)["env"]["SOURCE_WORKFLOW_PATHS"]).split())
+    return (set(str(yaml.load(text, Loader=_SAFE_LOADER)["env"]["SOURCE_WORKFLOW_PATHS"]).split())
             | owned_pool_sources.watched_paths(script) | owned_pool_sources.unrescued_paths(script))
 
 
@@ -938,7 +957,7 @@ class RunsOnFallbackTests(unittest.TestCase):
     def test_no_job_falls_back_to_the_large_blacksmith_mac(self) -> None:
         failures, seen = [], set()
         for path in workflows():
-            for job_id, job in (load(path).get("jobs") or {}).items():
+            for job_id, job in (_read_workflow(path).get("jobs") or {}).items():
                 key = f"{path.name}#{job_id}"
                 hit = lands_on_large_mac(job, path.name, job_id)
                 if hit and key in LARGE_MAC_LAST_RESORT:
@@ -953,7 +972,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         failures = []
         seen: set[str] = set()
         for path in workflows():
-            for job_id, job in (load(path).get("jobs") or {}).items():
+            for job_id, job in (_read_workflow(path).get("jobs") or {}).items():
                 match = SINGLE_HOST.search(runs_on_text(job, path.name, job_id))
                 if match and f"{path.name} {job_id}" in ONE_MACHINE_BY_DESIGN:
                     seen.add(f"{path.name} {job_id}")
@@ -969,7 +988,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         # cmux#80376: attempt 1 of a protected rc/* build with an x86_64 compile names the XL builder (the M4 Pro
         # ran out of disk on it); a rerun keeps the plain route, so a queue on it never holds a second attempt.
         failures = [f"{path.name} {job_id}" for path in workflows()
-                    for job_id, job in (load(path).get("jobs") or {}).items()
+                    for job_id, job in (_read_workflow(path).get("jobs") or {}).items()
                     if builder_literal_alternatives(runs_on_text(job, path.name, job_id))]
         self.assertEqual(failures, [], "the warm nightly builder label is a pick, never a runs-on literal")
 
@@ -986,7 +1005,7 @@ class RunsOnFallbackTests(unittest.TestCase):
     def test_a_single_host_variable_always_has_a_fallback(self) -> None:
         failures = []
         for path in workflows():
-            for job_id, job in (load(path).get("jobs") or {}).items():
+            for job_id, job in (_read_workflow(path).get("jobs") or {}).items():
                 for text in runs_on_cells(job, path.name, job_id):
                     for match in SINGLE_HOST_VAR.finditer(text):
                         if not POOL_FALLBACK.search(text[match.end():]):
@@ -998,7 +1017,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         # other size as a re-run alternative (run 40489472569, 2026-10-27, waited on
         # blacksmith-6vcpu-macos-26). Nightlies never use Blacksmith (Lawrence, 2026-10-30): no job reads
         # those picks any more (tests/test_nightly_never_blacksmith.py); the owned pick rule below holds.
-        jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
+        jobs = _read_workflow(WORKFLOWS / "nightly.yml")["jobs"]
         picked = re.compile(r"needs\.(?:find-nightly-next-recovery|legacy-identity-target)"
                             r"\.outputs\.(?:runner|sign_runner|alternate|sign_alternate)\b")
         seen = sorted(job_id for job_id, job in jobs.items() if picked.search(runs_on_text(job, "nightly.yml", job_id)))
@@ -1008,7 +1027,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         # The owned-only form of the rule above. Nightlies never use Blacksmith (Lawrence, 2026-10-30, a7b6a61175c),
         # so the signing jobs read the picker's owned Mac, not a Blacksmith label with an alternate. A re-run of failed jobs keeps the old pick, so the owned read must hold only on the attempt that
         # ran the picker; a re-run then falls through to the owned slot or pool, never to the Mac that stalled.
-        jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
+        jobs = _read_workflow(WORKFLOWS / "nightly.yml")["jobs"]
         owned = re.compile(r"needs\.(find-nightly-next-recovery)\.outputs\.(?:sign_owned|owned)\b")
         failures, seen = [], set()
         for job_id, job in jobs.items():
@@ -1027,7 +1046,7 @@ class RunsOnFallbackTests(unittest.TestCase):
     def test_a_reserved_slot_always_has_a_fallback(self) -> None:
         failures, seen = [], 0
         for path in workflows():
-            for job_id, job in (load(path).get("jobs") or {}).items():
+            for job_id, job in (_read_workflow(path).get("jobs") or {}).items():
                 text = runs_on_text(job, path.name, job_id)
                 seen += len(RESERVED_OUTPUT.findall(text))
                 for expression in EXPRESSION.findall(text):
@@ -1057,7 +1076,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         self.assertEqual(reserved_unsafe(f"({r} != '' && {r} || b && 'x')"), [r])
 
     def test_the_freshness_slot_is_a_pool_label(self) -> None:
-        place = next(step for step in load(WORKFLOWS / "cmux-next.yml")["jobs"]["macos-placement"]["steps"]
+        place = next(step for step in _read_workflow(WORKFLOWS / "cmux-next.yml")["jobs"]["macos-placement"]["steps"]
                      if step.get("id") == "place")
         label = place["env"]["FRESH_LABEL"]
         self.assertRegex(label, r"'(glaeda-dev-std-xcode-[0-9.]+|mac-dev)'")
@@ -1077,7 +1096,7 @@ class RunsOnFallbackTests(unittest.TestCase):
 
         sys.path.insert(0, str(ROOT / "tests"))
         from cmux_next_step_text import step_run  # #73893 moved step scripts into scripts/ci/cmux-next-steps/
-        readers = [job_id for path in workflows() for job_id, job in (load(path).get("jobs") or {}).items()
+        readers = [job_id for path in workflows() for job_id, job in (_read_workflow(path).get("jobs") or {}).items()
                    if any("FRESH_LABEL" in (step.get("env") or {}) and "dev_landing_place.py" in step_run(step)
                           for step in job.get("steps") or [])]
         self.assertEqual(readers, ["dev-daily-place"], "the placements that hand a runs-on the reserved slot label")
@@ -1100,7 +1119,7 @@ class RunsOnFallbackTests(unittest.TestCase):
     def test_an_owned_gui_or_session_label_always_has_a_way_off(self) -> None:
         rescued, failures, seen = rescued_paths(), [], 0
         for path in workflows():
-            for job_id, job in (load(path).get("jobs") or {}).items():
+            for job_id, job in (_read_workflow(path).get("jobs") or {}).items():
                 cells = runs_on_cells(job, path.name, job_id)
                 seen += bool(OWNED_ROLE_LABEL.search("\n".join(cells)))
                 for text in cells:
@@ -1112,15 +1131,15 @@ class RunsOnFallbackTests(unittest.TestCase):
     def test_no_runs_on_chain_ends_on_the_reserved_side_label(self) -> None:
         failures = []
         for path in workflows():
-            for job_id, job in (load(path).get("jobs") or {}).items():
+            for job_id, job in (_read_workflow(path).get("jobs") or {}).items():
                 for expression in EXPRESSION.findall(runs_on_text(job, path.name, job_id)):
                     for variable in RESERVED_RUNNER_VARIABLES:
-                        if terminal_reserved(expression, variable):
+                        if variable in expression and terminal_reserved(expression, variable):
                             failures.append(f"{path.name} {job_id}: terminal {variable} has no pool fallback")
         self.assertEqual(failures, [], "a reserved runner label must never be the final runs-on value")
 
     def test_cmux_next_fast_tier_uses_the_cascade_before_deferring_to_base_queue(self) -> None:
-        fast = load(WORKFLOWS / "cmux-next.yml")["jobs"]["fast-tier"]
+        fast = _read_workflow(WORKFLOWS / "cmux-next.yml")["jobs"]["fast-tier"]
         expression = runs_on_text(fast)
         retry = expression.index("needs.macos-placement.outputs.retry_runner")
         deferred = expression.index("needs.macos-placement.outputs.deferred_runner")
@@ -1188,7 +1207,7 @@ class RunsOnFallbackTests(unittest.TestCase):
     def test_no_fixed_blacksmith_leg_comes_before_the_gui_overflow(self) -> None:
         failures, seen = [], 0
         for path in workflows():
-            document = load(path)
+            document = _read_workflow(path)
             for job_id, job in (document.get("jobs") or {}).items():
                 labels = [("runs-on", text) for text in runs_on_cells(job, path.name, job_id)]
                 runner_copy = workflow_jobs.effective_env(document, job).get("CMUX_NEXT_RUNNER")
@@ -1217,7 +1236,7 @@ class RunsOnFallbackTests(unittest.TestCase):
     def test_a_session_label_comes_only_from_a_placement_that_judged_it(self) -> None:
         failures, placed = [], 0
         for path in workflows():
-            for job_id, job in (load(path).get("jobs") or {}).items():
+            for job_id, job in (_read_workflow(path).get("jobs") or {}).items():
                 cells = runs_on_cells(job, path.name, job_id)
                 placed += any("outputs.session_runner" in text for text in cells)
                 failures += [f"{path.name} {job_id}: {why}" for text in cells for why in session_label_problems(text)]
@@ -1249,7 +1268,7 @@ class RunsOnFallbackTests(unittest.TestCase):
             "(github.run_attempt == 1 || x) && vars.CI_SESSION_LANE_RUNNER || 'blacksmith-6vcpu-macos-26' }}"), [])
 
     def test_separate_pr_cascade_does_not_preempt_push_gui_overflow(self) -> None:
-        jobs = load(WORKFLOWS / "cmux-next.yml")["jobs"]
+        jobs = _read_workflow(WORKFLOWS / "cmux-next.yml")["jobs"]
         route = runs_on_text(jobs["swift-test"])
         self.assertEqual(overflow_preempted(route), [])
         # Losing the allocation or its attempt freshness must not create an exemption.
@@ -1262,7 +1281,7 @@ class RunsOnFallbackTests(unittest.TestCase):
     def test_compile_and_fallback_routes_never_evict_another_head(self) -> None:
         failures = []
         for path in workflows():
-            doc = load(path)
+            doc = _read_workflow(path)
             for job_id, job in (doc.get("jobs") or {}).items():
                 if not COMPILE_OR_FALLBACK.search(f"{job_id} {job.get('name') or ''}"):
                     continue
