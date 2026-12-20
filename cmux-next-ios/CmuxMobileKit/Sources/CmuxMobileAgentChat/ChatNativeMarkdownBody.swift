@@ -99,8 +99,9 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
     nonisolated static func makeLayout(_ text: String, width: CGFloat, category: UIContentSizeCategory, code: Bool,
                                        wrapCode: Bool) -> Drawn {
         let styles = NativeTextStyles(category: category)
+        let lineSpacing = max(0, CmuxMobileChatPresentation.standard.proseLineHeight - styles.chatProse.lineHeight)
         guard code else {
-            let layout = NativeMarkdownLayout.make(markdown: text, width: width, styles: styles, lineSpacing: 5, pieceLength: pieceLength)
+            let layout = NativeMarkdownLayout.make(markdown: text, width: width, styles: styles, lineSpacing: lineSpacing, pieceLength: pieceLength, chat: true)
             return Drawn(parts: [.text(layout, y: 0)], height: layout.height)
         }
         var parts: [Drawn.Part] = []
@@ -113,7 +114,7 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
         }
         func flush() {
             guard !run.isEmpty else { return }
-            let layout = NativeMarkdownLayout.make(blocks: run, width: width, styles: styles, lineSpacing: 5, pieceLength: pieceLength)
+            let layout = NativeMarkdownLayout.make(blocks: run, width: width, styles: styles, lineSpacing: lineSpacing, pieceLength: pieceLength, chat: true)
             run = []
             parts.append(.text(layout, y: place(layout.height)))
         }

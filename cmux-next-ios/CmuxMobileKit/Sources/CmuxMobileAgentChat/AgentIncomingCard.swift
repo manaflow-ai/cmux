@@ -17,7 +17,9 @@ struct AgentIncomingCard: View {
     /// The transcript row it draws: keys how far its long bodies are open (`ChatLongBody`).
     var foldRowID: String? = nil
     @State private var open: Set<Int> = []
+    @State private var singleOpen = false
     @Environment(\.chatDisclosures) private var disclosures
+    @Environment(\.transcriptFoldHold) private var hold
 
     var body: some View {
         if incoming.chief != nil, let message = incoming.messages.first {
@@ -26,7 +28,80 @@ struct AgentIncomingCard: View {
             // A notice of more than one line, folded: one line; opened, the card below with Show less.
             NoticeFoldLine(summary: ChatLongFold.summary(incoming.messages[0].text), rowID: rowID, text: incoming.messages[0].text)
         } else {
+            content
+        }
+    }
+
+    /// Keep the single-message folded row and the multi-message card in a result-builder branch.
+    /// A ternary over two independently opaque `some View` properties is rejected by Swift's type
+    /// checker on the older Xcode toolchains used for the cmux-next simulator build.
+    @ViewBuilder
+    private var content: some View {
+        if incoming.messages.count == 1 {
+            singleCard
+        } else {
             card
+        }
+    }
+
+    /// A single incoming message follows the Mac's shared message-row grammar. At rest it is a
+    /// compact sender/preview line. Tapping that line opens the message body in place.
+    private var singleCard: some View {
+        let message = incoming.messages[0]
+        let expanded = singleExpanded
+        return Group {
+            if expanded {
+                card
+            } else {
+                Button {
+                    toggleSingle()
+                } label: {
+                    HStack(spacing: 8) {
+                        AgentSenderIcon(harness: harness(for: message), identity: message.toneKey,
+                                        assignedTone: message.tone, size: 16)
+                        Text(incoming.unverified && incoming.senders.isEmpty ? "Unverified sender" : incoming.senders)
+                            .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(Self.firstLine(message.text))
+                            .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        Text(at, style: .time)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.cmuxPressLine)
+                .padding(.vertical, -6)
+                .accessibilityLabel(Text("From \(incoming.senders): \(message.text)"))
+                .accessibilityHint("Shows the whole message")
+            }
+        }
+    }
+
+    private var singleExpanded: Bool {
+        guard let rowID = foldRowID, let disclosures else { return singleOpen }
+        return disclosures.isOpen(singleKey(rowID)) ?? false
+    }
+
+    private func singleKey(_ rowID: String) -> String { "incoming-\(rowID)" }
+
+    private func toggleSingle() {
+        let key = foldRowID.map(singleKey)
+        toggleDisclosure(hold, key: key, in: disclosures) {
+            if let key, let disclosures {
+                disclosures.set(key, !(disclosures.isOpen(key) ?? false))
+            } else {
+                singleOpen.toggle()
+            }
         }
     }
 
@@ -52,26 +127,26 @@ struct AgentIncomingCard: View {
                     .foregroundStyle(Color(uiColor: .systemBlue))
                     .accessibilityHidden(true)
                 Text(name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let tag = incoming.tag { AgentIncomingChip(label: tag.label) }
                 if incoming.edited { AgentIncomingChip(label: "edited") }
                 Text(at, style: .time)
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(.tertiary)
             }
             if !attachments.isEmpty {
                 SentAttachments(attachments: attachments)
             }
             Text(Self.inlineMarkdown(message.text))
-                .font(.body)
-                .lineSpacing(4)
+                .font(.system(size: CmuxMobileChatPresentation.standard.proseFontSize))
+                .lineSpacing(3)
                 .foregroundStyle(.white)
                 .tint(.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .background(Color(uiColor: .systemBlue), in: .rect(cornerRadius: 20, style: .continuous))
+                .padding(.horizontal, CmuxMobileChatPresentation.standard.userBubblePaddingHorizontal)
+                .padding(.vertical, CmuxMobileChatPresentation.standard.userBubblePaddingVertical)
+                .background(Color(uiColor: .systemBlue), in: .rect(cornerRadius: CmuxMobileChatPresentation.standard.userBubbleRadius, style: .continuous))
                 // A hold selects text; no transcript row has a long-press menu (Aziz, 2026-12-03).
                 .textSelection(.enabled)
         }
@@ -102,7 +177,7 @@ struct AgentIncomingCard: View {
                     // A long agent message draws whole, in UIKit labels (`ChatNativeMarkdownBody`).
                     ChatNativeMarkdownBody(text: incoming.messages[0].text)
                 } else {
-                    MarkdownView(markdown: incoming.messages[0].text, margin: 0)
+                    MarkdownView(markdown: incoming.messages[0].text, margin: 0, chatStyle: true)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -162,7 +237,7 @@ struct AgentIncomingCard: View {
                     Text(incoming.senders)
                 }
             }
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold))
                 .lineLimit(1)
                 .truncationMode(.middle)
             // acpmux could not verify who sent it (Leo, 2026-11-05: "why is it sending it as if it
@@ -171,7 +246,7 @@ struct AgentIncomingCard: View {
             if incoming.edited { AgentIncomingChip(label: "edited") }
             Spacer(minLength: 4)
             Text(at, style: .time)
-                .font(.caption)
+                .font(.system(size: 12))
                 .foregroundStyle(.tertiary)
             if let open {
                 Image(systemName: "chevron.right")
@@ -193,11 +268,11 @@ struct AgentIncomingCard: View {
                 HStack(spacing: 6) {
                     AgentSenderIcon(harness: harness(for: message), identity: message.toneKey, assignedTone: message.tone, size: 14)
                     Text(message.sender)
-                        .font(.footnote.weight(.semibold))
+                        .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold))
                         .lineLimit(1)
                     if !isOpen {
                         Text(Self.firstLine(message.text))
-                            .font(.footnote)
+                            .font(.system(size: CmuxMobileChatPresentation.standard.activityFontSize))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -215,7 +290,7 @@ struct AgentIncomingCard: View {
                 if ChatNativeMarkdownBody.draws(message.text) {
                     ChatNativeMarkdownBody(text: message.text)
                 } else {
-                    MarkdownView(markdown: message.text, margin: 0)
+                    MarkdownView(markdown: message.text, margin: 0, chatStyle: true)
                 }
             }
         }
@@ -224,9 +299,7 @@ struct AgentIncomingCard: View {
 
     /// The message's first line of text, its Markdown marks left out.
     static func firstLine(_ text: String) -> String {
-        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        return line.replacingOccurrences(of: #"^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+)"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"[*_`]"#, with: "", options: .regularExpression)
+        CmuxMobileChatPresentation.messagePreview(text)
     }
 }
 

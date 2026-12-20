@@ -46,8 +46,8 @@ final class ChatComposerFieldProbe {
 /// row stays hidden until it lands, then takes its place.
 @MainActor
 final class ChatSendFlightView: UIView {
-    /// The bubble's padding around its text (`UserBubble`: 16 pt across, 11 pt up and down).
-    static let padding = CGSize(width: 16, height: 11)
+    /// The bubble's padding around its text (`UserBubble`: 12 pt across, 9 pt up and down).
+    static let padding = CGSize(width: CmuxMobileChatPresentation.standard.userBubblePaddingHorizontal, height: CmuxMobileChatPresentation.standard.userBubblePaddingVertical)
     /// Prompts longer than this many lines fold (`PromptFold`) or fill the view: they are drawn
     /// where they rest, with no flight.
     static let maxLines = 12

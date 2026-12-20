@@ -11,28 +11,31 @@ public struct MarkdownView: View {
     /// Horizontal margin of the column; tables bleed past it to the screen edge.
     var margin: CGFloat
     var isStreaming: Bool
+    /// The acpmux chat look uses the Mac's 14px system-sans prose role.
+    var chatStyle: Bool
     /// false: blocks appear in place (a transcript's replayed history), with no fade in.
     var animatesBlocks: Bool
     /// Find in Chat's marks on the blocks (nil: none).
     var marks: (any MarkdownBlockMarks)?
 
     public init(_ document: MarkdownDocument, margin: CGFloat = 20, isStreaming: Bool = false, animatesBlocks: Bool = true,
-                marks: (any MarkdownBlockMarks)? = nil) {
+                marks: (any MarkdownBlockMarks)? = nil, chatStyle: Bool = false) {
         self.document = document
         self.margin = margin
         self.isStreaming = isStreaming
+        self.chatStyle = chatStyle
         self.animatesBlocks = animatesBlocks
         self.marks = marks
     }
 
-    public init(markdown: String, margin: CGFloat = 20) {
-        self.init(MarkdownDocument(parsing: markdown), margin: margin)
+    public init(markdown: String, margin: CGFloat = 20, chatStyle: Bool = false) {
+        self.init(MarkdownDocument(parsing: markdown), margin: margin, chatStyle: chatStyle)
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(document.blocks) { block in
-                MarkdownBlockView(block: block, margin: margin)
+                MarkdownBlockView(block: block, margin: margin, chatStyle: chatStyle)
                     .modifier(MarkdownBlockMarker(block: block.id, marks: marks))
                     .transition(animatesBlocks ? .opacity.animation(.easeOut(duration: 0.15).unlessReduceMotion) : .identity)
             }
@@ -80,10 +83,12 @@ struct MarkdownBlockMarker: ViewModifier {
 public struct MarkdownBlockView: View {
     let block: MarkdownBlock
     let margin: CGFloat
+    let chatStyle: Bool
 
-    public init(block: MarkdownBlock, margin: CGFloat = 20) {
+    public init(block: MarkdownBlock, margin: CGFloat = 20, chatStyle: Bool = false) {
         self.block = block
         self.margin = margin
+        self.chatStyle = chatStyle
     }
 
     public var body: some View {
@@ -98,18 +103,20 @@ public struct MarkdownBlockView: View {
             } else {
                 // No `.textSelection`: on iOS it took the long press and selected the whole
                 // paragraph. The enclosing row's context menu offers Select Text (CMUX-33).
-                InlineText(source: text)
+                InlineText(source: text, font: chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize) : .body,
+                           lineSpacing: chatStyle ? 3 : 5)
             }
         case .list(let list):
-            MarkdownListView(list: list)
+            MarkdownListView(list: list, chatStyle: chatStyle)
         case .code(let language, let code, _):
             CodeCard(language: language, code: code)
         case .table(let table):
-            MarkdownTableView(table: table, margin: margin)
+            MarkdownTableView(table: table, margin: margin, chatStyle: chatStyle)
         case .quote(let text):
             HStack(spacing: 12) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color(uiColor: .separator)).frame(width: 3)
-                InlineText(source: text).foregroundStyle(.secondary)
+                InlineText(source: text, font: chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize) : .body,
+                           lineSpacing: chatStyle ? 3 : 5).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .math(let tex):
@@ -130,6 +137,7 @@ public struct MarkdownBlockView: View {
 
 struct MarkdownListView: View {
     let list: MarkdownList
+    let chatStyle: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -137,7 +145,7 @@ struct MarkdownListView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     marker(item)
                         .frame(minWidth: 14, alignment: .trailing)
-                    InlineText(source: item.text)
+                    InlineText(source: item.text, font: chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize) : .body, lineSpacing: chatStyle ? 3 : 5)
                 }
                 .padding(.leading, CGFloat(item.depth) * 20 + 4)
             }
@@ -148,12 +156,12 @@ struct MarkdownListView: View {
     private func marker(_ item: MarkdownList.Item) -> some View {
         if let checked = item.checked {
             Image(systemName: checked ? "checkmark.square.fill" : "square")
-                .font(.subheadline)
+                .font(chatStyle ? .system(size: CmuxMobileChatPresentation.standard.activityFontSize) : .subheadline)
                 .foregroundStyle(checked ? Color.cmuxMobileSuccess : .secondary)
         } else if let ordinal = item.ordinal {
-            Text("\(ordinal).").font(.body.monospacedDigit()).foregroundStyle(.secondary)
+            Text("\(ordinal).").font(chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize).monospacedDigit() : .body.monospacedDigit()).foregroundStyle(.secondary)
         } else {
-            Text(item.depth == 0 ? "•" : "◦").font(.body).foregroundStyle(.secondary)
+            Text(item.depth == 0 ? "•" : "◦").font(chatStyle ? .system(size: CmuxMobileChatPresentation.standard.proseFontSize) : .body).foregroundStyle(.secondary)
         }
     }
 }
@@ -162,6 +170,7 @@ struct MarkdownListView: View {
 struct MarkdownTableView: View {
     let table: MarkdownTable
     let margin: CGFloat
+    let chatStyle: Bool
 
     var body: some View {
         HorizontalScroll {
@@ -195,7 +204,7 @@ struct MarkdownTableView: View {
         // and ran into the row separators. The layout reports the height at
         // the capped width instead.
         TableCellLayout(minWidth: 96 - 24, maxWidth: 260 - 24) {
-            InlineText(source: text, font: header ? .subheadline.weight(.semibold) : .subheadline)
+            InlineText(source: text, font: chatStyle ? (header ? .system(size: CmuxMobileChatPresentation.standard.activityFontSize).weight(.semibold) : .system(size: CmuxMobileChatPresentation.standard.activityFontSize)) : (header ? .subheadline.weight(.semibold) : .subheadline), lineSpacing: chatStyle ? 3 : 5)
                 .frame(maxWidth: .infinity, alignment: alignment(column))
         }
             .padding(.horizontal, 12)

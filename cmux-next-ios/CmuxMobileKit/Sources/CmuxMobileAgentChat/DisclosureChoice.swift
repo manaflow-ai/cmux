@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import Observation
 import SwiftUI
 
@@ -85,7 +86,7 @@ enum DisclosureContent {
     static func opens(group calls: [ACPToolCall]) -> Bool { !calls.isEmpty }
 
     /// A thought opens to its words.
-    static func opens(thought text: String) -> Bool { text.contains { !$0.isWhitespace } }
+    static func opens(thought text: String) -> Bool { CmuxMobileChatPresentation.thoughtOpens(text) }
 }
 
 extension DisclosureChoice {
