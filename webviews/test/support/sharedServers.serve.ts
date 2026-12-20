@@ -24,7 +24,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { SHARED_SERVERS_ENV, type SharedAddress, type ViteKey } from "./sharedServers";
 import { useSystemChrome } from "./systemChrome";
 
@@ -46,13 +46,19 @@ const idleMax = (name: string, fallback: number) => {
 };
 const VITE_IDLE_MAX = idleMax("CMUX_WEB_TEST_SHARED_VITE_IDLE", 3);
 const CHROMIUM_IDLE_MAX = idleMax("CMUX_WEB_TEST_SHARED_CHROMIUM_IDLE", 2);
+const WEBKIT_IDLE_MAX = idleMax("CMUX_WEB_TEST_SHARED_WEBKIT_IDLE", 2);
 
 const cacheRoot = process.env.CMUX_WEB_TEST_SHARED_CACHE_DIR || mkdtempSync(path.join(tmpdir(), "cmux-shared-vite-"));
 const children = new Set<ChildProcess>();
 const vitePools = new Map<string, Lent<SharedAddress>[]>();
 const browsers: Lent<{ wsEndpoint: () => string; close: () => Promise<void> }>[] = [];
+const webkitBrowsers: Lent<{ wsEndpoint: () => string; close: () => Promise<void> }>[] = [];
 const leases = new Map<string, Lent<unknown>>();
-const counts = { chromium: { asks: 0, started: 0 }, vite: {} as Record<string, { asks: number; started: number }> };
+const counts = {
+  chromium: { asks: 0, started: 0 },
+  webkit: { asks: 0, started: 0 },
+  vite: {} as Record<string, { asks: number; started: number }>,
+};
 
 function startVite(key: ViteKey, id: string, index: number): { value: Promise<SharedAddress>; stop: () => void } {
   const cache = path.join(cacheRoot, `${id}-${index}`);
@@ -93,6 +99,11 @@ function startVite(key: ViteKey, id: string, index: number): { value: Promise<Sh
 function startChromium() {
   // The same system Chrome a file's own launch gets (test/preload.ts wraps every launch the same way).
   const value = chromium.launchServer({ headless: true, host: "127.0.0.1" });
+  return { value, stop: () => void value.then((browser) => browser.close()).catch(() => {}) };
+}
+
+function startWebkit() {
+  const value = webkit.launchServer({ headless: true, host: "127.0.0.1" });
   return { value, stop: () => void value.then((browser) => browser.close()).catch(() => {}) };
 }
 useSystemChrome(chromium as unknown as Parameters<typeof useSystemChrome>[0]);
@@ -140,6 +151,7 @@ function giveBack(member: Lent<unknown>) {
   member.holder = null;
   member.lastUsed = Date.now();
   if (member.lease.startsWith("chromium")) trim([browsers as unknown as Lent<unknown>[]], CHROMIUM_IDLE_MAX);
+  else if (member.lease.startsWith("webkit")) trim([webkitBrowsers as unknown as Lent<unknown>[]], WEBKIT_IDLE_MAX);
   else trim(vitePools.values() as unknown as Iterable<Lent<unknown>[]>, VITE_IDLE_MAX);
 }
 
@@ -174,6 +186,14 @@ const server = Bun.serve({
         const lent = lend(browsers, pid, "chromium", () => {
           counts.chromium.started++;
           return startChromium();
+        });
+        return json({ wsEndpoint: (await lent.value).wsEndpoint(), lease: lent.lease });
+      }
+      if (pathname === "/webkit") {
+        counts.webkit.asks++;
+        const lent = lend(webkitBrowsers, pid, "webkit", () => {
+          counts.webkit.started++;
+          return startWebkit();
         });
         return json({ wsEndpoint: (await lent.value).wsEndpoint(), lease: lent.lease });
       }
@@ -219,7 +239,9 @@ async function stop() {
   if (stopping) return;
   stopping = true;
   for (const child of children) child.kill("SIGTERM");
-  const closing = browsers.map((member) => member.value.then((browser) => browser.close()).catch(() => {}));
+  const closing = [...browsers, ...webkitBrowsers].map((member) =>
+    member.value.then((browser) => browser.close()).catch(() => {}),
+  );
   // fixed-wait: a deadline for browsers that do not close, not a wait; closed ones end it at once.
   await Promise.race([Promise.all(closing), Bun.sleep(5_000)]);
   await server.stop(true);

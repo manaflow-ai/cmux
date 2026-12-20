@@ -8,6 +8,14 @@ import { SHARED_CONTROL, type ViteKey } from "./sharedServers";
 // (sharedServers.ts viteStandIn): POST settle waits for this server's requests and dependency optimizer to go
 // idle; both routes answer how many full-page reloads it has sent.
 let reloads = 0;
+const warmedPages = new Map<string, { count: number; limit: number; reloads: number }>();
+const warmedGallery = new Map<string, { requests: number; reloads: number }>();
+async function readJson(request: NodeJS.ReadableStream): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer));
+  const text = Buffer.concat(chunks).toString("utf8").trim();
+  return text ? (JSON.parse(text) as Record<string, unknown>) : {};
+}
 async function settle(server: ViteDevServer) {
   const client = server.environments.client;
   for (;;) {
@@ -31,16 +39,96 @@ const control: Plugin = {
       return (send as (...args: unknown[]) => void).apply(hot, args);
     }) as typeof send;
     server.middlewares.use(SHARED_CONTROL, (request, response) => {
-      const done = () => {
+      const reply = (value: unknown) => {
         response.setHeader("content-type", "application/json");
-        response.end(JSON.stringify({ reloads }));
+        response.end(JSON.stringify(value));
       };
-      if (request.url?.startsWith("/settle")) {
-        settle(server).then(done, (error: unknown) => {
-          response.statusCode = 500;
-          response.end(String(error));
-        });
-      } else done();
+      const fail = (error: unknown) => {
+        response.statusCode = 500;
+        response.end(String(error));
+      };
+      const parsed = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (parsed.pathname === "/settle") {
+        settle(server).then(() => reply({ reloads }), fail);
+        return;
+      }
+      if (parsed.pathname === "/warm-page") {
+        if (request.method === "POST") {
+          readJson(request)
+            .then(async (body) => {
+              await settle(server);
+              const page = typeof body.page === "string" ? body.page : "";
+              const count = typeof body.count === "number" ? body.count : NaN;
+              const limit = typeof body.limit === "number" ? body.limit : NaN;
+              const reloadsBefore = typeof body.reloadsBefore === "number" ? body.reloadsBefore : undefined;
+              if (
+                page &&
+                Number.isFinite(count) &&
+                Number.isFinite(limit) &&
+                (reloadsBefore === undefined || reloadsBefore === reloads)
+              ) {
+                const prev = warmedPages.get(page);
+                if (
+                  !prev ||
+                  prev.reloads !== reloads ||
+                  limit > prev.limit ||
+                  (limit === prev.limit && count > prev.count)
+                ) {
+                  warmedPages.set(page, { count, limit, reloads });
+                }
+              }
+              reply({ recorded: warmedPages.get(page)?.reloads === reloads, reloads });
+            })
+            .catch(fail);
+          return;
+        }
+        const page = parsed.searchParams.get("page") ?? "";
+        const limit = Number(parsed.searchParams.get("limit") ?? "4000");
+        const entry = warmedPages.get(page);
+        if (
+          entry &&
+          entry.reloads === reloads &&
+          Number.isFinite(limit) &&
+          (entry.limit >= limit || entry.count < entry.limit)
+        ) {
+          settle(server).then(() => {
+            if (entry.reloads === reloads) reply({ warmed: true, count: Math.min(entry.count, limit), reloads });
+            else reply({ warmed: false, reloads });
+          }, fail);
+          return;
+        }
+        reply({ warmed: false, reloads });
+        return;
+      }
+      if (parsed.pathname === "/warm-gallery") {
+        if (request.method === "POST") {
+          readJson(request)
+            .then(async (body) => {
+              await settle(server);
+              const key = typeof body.key === "string" ? body.key : "";
+              const requests = typeof body.requests === "number" ? body.requests : NaN;
+              const reloadsBefore = typeof body.reloadsBefore === "number" ? body.reloadsBefore : undefined;
+              if (key && Number.isFinite(requests) && (reloadsBefore === undefined || reloadsBefore === reloads)) {
+                warmedGallery.set(key, { requests, reloads });
+              }
+              reply({ recorded: warmedGallery.get(key)?.reloads === reloads, reloads });
+            })
+            .catch(fail);
+          return;
+        }
+        const key = parsed.searchParams.get("key") ?? "";
+        const entry = warmedGallery.get(key);
+        if (entry && entry.reloads === reloads) {
+          settle(server).then(() => {
+            if (entry.reloads === reloads) reply({ warmed: true, requests: entry.requests, reloads });
+            else reply({ warmed: false, reloads });
+          }, fail);
+          return;
+        }
+        reply({ warmed: false, reloads });
+        return;
+      }
+      reply({ reloads });
     });
   },
 };

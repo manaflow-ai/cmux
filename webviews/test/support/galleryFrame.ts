@@ -12,6 +12,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import type { ViteDevServer } from "vite";
 import { galleryFiles, SRC } from "../../scripts/gallery/entries";
+import { isSharedViteServer, sharedControlUrl } from "./sharedServers";
 
 const ids = new Map<string, string>();
 
@@ -188,6 +189,12 @@ async function withinDeadline<T>(work: Promise<T>, left: () => number, what: str
  * reload sent: a reload that came after would land on the test's page once the test had set it up
  * (new-tab-list-motion lost its rows that way, 2026-10-21).
  */
+function canonicalGalleryKey(frameUrl: string): string {
+  const parsed = new URL(frameUrl, "http://127.0.0.1");
+  parsed.searchParams.sort();
+  return `${parsed.pathname}?${parsed.searchParams}`;
+}
+
 export async function warmGalleryFrame(
   server: ViteDevServer | string,
   entries: string | readonly string[],
@@ -195,19 +202,50 @@ export async function warmGalleryFrame(
 ): Promise<number> {
   const base =
     typeof server === "string" ? server : `http://127.0.0.1:${(server.httpServer!.address() as { port: number }).port}`;
-  const own = browser ? undefined : await chromium.launch({ headless: true });
+  const control =
+    typeof server !== "string" && isSharedViteServer(server) && process.env.CMUX_WEB_TEST_SHARED_WARM_CACHE !== "0"
+      ? sharedControlUrl(server)
+      : null;
+  let own: Browser | undefined;
   // One budget for every entry of this call: the frame's own modules are cached after the first.
   const deadline = Date.now() + timeoutMs;
   const left = () => Math.max(1, deadline - Date.now());
   let requests = 0;
   try {
     for (const entry of typeof entries === "string" ? [entries] : entries) {
+      const frameUrl = galleryFrame(entry, params);
+      const key = control ? canonicalGalleryKey(frameUrl) : null;
+      let reloadsBefore: number | undefined;
+      if (control && key) {
+        try {
+          const query = new URLSearchParams({ key });
+          const reply = (await fetch(`${control}/warm-gallery?${query}`, {
+            signal: AbortSignal.timeout(left()),
+          }).then((response) => (response.ok ? response.json() : null))) as {
+            warmed?: boolean;
+            requests?: number;
+            reloads?: number;
+          } | null;
+          if (reply?.warmed && typeof reply.requests === "number") {
+            requests += reply.requests;
+            continue;
+          }
+          if (typeof reply?.reloads === "number") reloadsBefore = reply.reloads;
+        } catch {
+          // Fall through to warming normally if the control endpoint cannot be reached.
+        }
+      }
+      if (!browser && !own) own = await chromium.launch({ headless: true });
       const target = browser ?? own!;
+      let entryRequests = 0;
       // The requests that failed on the current page's load, named when its stage fails to mount.
       let failed: string[] = [];
       const open = async () => {
         const opened = await target.newPage();
-        opened.on("request", () => requests++);
+        opened.on("request", () => {
+          requests++;
+          entryRequests++;
+        });
         failed = [];
         watchFailedRequests(opened, failed);
         return opened;
@@ -223,11 +261,17 @@ export async function warmGalleryFrame(
         // connections while the optimizer bundles, and
         // a goto on that page then never commits: #26637's warm-up on a cold fleet worker waited out
         // its whole budget in one goto (85 s, 2026-10-28), where a new page loaded in about 1 s.
-        for (;;) {
+        for (let attempt = 0; ; attempt++) {
+          if (control && attempt > 0) {
+            reloadsBefore = await fetch(`${control}/reloads`, { signal: AbortSignal.timeout(left()) })
+              .then((response) => (response.ok ? (response.json() as Promise<{ reloads?: number }>) : null))
+              .then((reply) => (typeof reply?.reloads === "number" ? reply.reloads : undefined))
+              .catch(() => undefined);
+          }
           const sent = reloadsSent(server);
           let raced = false;
           try {
-            await page.goto(`${base}${galleryFrame(entry, params)}`, {
+            await page.goto(`${base}${frameUrl}`, {
               waitUntil: "commit",
               timeout: Math.min(left(), NAVIGATION_ATTEMPT_MS),
             });
@@ -258,6 +302,18 @@ export async function warmGalleryFrame(
           page = await open();
         }
         if (ready === "error") throw new Error(`warmGalleryFrame: ${entry}: ${mountFailure(message ?? "", failed)}`);
+        if (control && key) {
+          try {
+            await fetch(`${control}/warm-gallery`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ key, requests: entryRequests, reloadsBefore }),
+              signal: AbortSignal.timeout(left()),
+            });
+          } catch {
+            // Recording is best-effort; warming itself already succeeded.
+          }
+        }
       } finally {
         await page.close();
       }
