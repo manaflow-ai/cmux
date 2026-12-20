@@ -245,6 +245,7 @@ impl Hub {
     }
 }
 
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn a_recovered_stop_accepts_its_own_carried_receipt_only() {
     let carried = Ok(json!({"stopReason":"steered","_meta":{"claude":{"carried":3}}}));

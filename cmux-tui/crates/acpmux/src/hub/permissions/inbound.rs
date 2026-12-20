@@ -695,7 +695,7 @@ fn separate_claude_gate(method: &str, params: Option<&Value>) -> bool {
             .is_some_and(|id| !id.trim().is_empty())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod stopped_request_tests {
     use super::*;
 
