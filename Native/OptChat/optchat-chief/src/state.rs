@@ -603,6 +603,14 @@ pub struct Brief {
     pub sends: u32,
 }
 
+/// Completion notices received since the last autonomous turn started.
+/// They can cross the end of an earlier turn, even across a restart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskGroup {
+    pub tasks: Option<bool>,
+    pub exits: Option<bool>,
+}
+
 /// One subagent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubRecord {
@@ -826,6 +834,12 @@ pub struct SubRecord {
     /// binding through exit, since the notice may start a later turn.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub report_tasks: Vec<(String, Option<String>)>,
+    /// A later process preview or metadata refresh is not a launch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_processes: Vec<String>,
+    /// Notifications still pending at this exact event cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_group: Option<(u64, TaskGroup)>,
     /// Its last report's first words, kept after the report is logged, for
     /// `<open-items>`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -916,6 +930,8 @@ impl SubRecord {
         self.continuation_result = None;
         self.waiting_wakes.clear();
         self.report_tasks.clear();
+        self.other_processes.clear();
+        self.report_group = None;
         self.answers = assignment.answers;
         self.report_run = Some(assignment.run);
     }

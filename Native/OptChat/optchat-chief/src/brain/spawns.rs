@@ -1452,13 +1452,13 @@ impl Brain {
             .state
             .sub(id)
             .is_some_and(|(_, s)| s.report_run.is_some() || s.waiting_ms != 0);
-        let consumed = if assigned {
-            self.state
-                .sub_mut(id)
-                .and_then(|sub| super::children::assignment_events(sub, events))
-        } else {
-            None
-        };
+        let projection = self
+            .state
+            .sub_mut(id)
+            .filter(|_| assigned)
+            .map(|sub| super::children::assignment_events(sub, events))
+            .unwrap_or_default();
+        let consumed = projection.consumed;
         let events = events.as_slice();
         let (mut replies, mut last_end, cancelled) = ended_replies(events);
         let goal = super::children::has_goal(events);
@@ -1480,6 +1480,7 @@ impl Brain {
                     sub.report_floor = Some(sub.report_floor());
                 }
                 sub.floor = sub.floor.max(to);
+                projection.commit(sub, sub.floor);
                 // Preserve task state from the same records as the new cursor.
                 let prefix = &events[..events.partition_point(|e| e.seq <= to)];
                 sub.background = super::children::background_after(&sub.background, prefix);
@@ -1571,8 +1572,12 @@ impl Brain {
         if let Some(sub) = self.state.sub_mut(id) {
             sub.background = background;
             sub.waiting_wakes = if waits { wakes } else { Vec::new() };
-            if !waits {
+            if waits {
+                projection.commit(sub, last_end.max(consumed.unwrap_or(0)));
+            } else {
                 sub.report_tasks.clear();
+                sub.other_processes.clear();
+                sub.report_group = None;
             }
         }
         self.finish_report(

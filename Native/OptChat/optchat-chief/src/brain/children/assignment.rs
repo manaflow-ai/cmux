@@ -6,7 +6,7 @@ use super::{
     AcpmuxEvent, BACKGROUND_KEPT, Value, bg_ids, inbox_notice_messages, inbox_notice_threads,
     is_notice,
 };
-use crate::state::SubRecord;
+use crate::state::{SubRecord, TaskGroup as Notifications};
 use std::collections::HashMap;
 
 fn assigned_prompt(id: &str, prompt: &str) -> bool {
@@ -95,14 +95,21 @@ impl Sources<'_> {
     }
 }
 
-/// The daemon chooses a single cause for a whole group. No reply
-/// that might also address a private task can go to this assignment.
+/// A read may extend past the last report or excluded end the Chief
+/// consumes. Save the group at the cursor it actually commits.
 #[derive(Default)]
-struct Notifications {
-    tasks: Option<bool>,
-    exits: Option<bool>,
+pub(in super::super) struct Projection {
+    pub(in super::super) consumed: Option<u64>,
+    groups: HashMap<u64, Notifications>,
+}
+impl Projection {
+    pub(in super::super) fn commit(&self, sub: &mut SubRecord, seq: u64) {
+        sub.report_group = self.groups.get(&seq).copied().map(|group| (seq, group));
+    }
 }
 
+/// The daemon chooses a single cause for a whole group. No reply
+/// that might also address a private task can go to this assignment.
 impl Notifications {
     fn observe(slot: &mut Option<bool>, owned: bool) {
         *slot = Some(slot.unwrap_or(true) && owned);
@@ -134,7 +141,7 @@ impl Notifications {
 pub(in super::super) fn assignment_events(
     sub: &mut SubRecord,
     events: &mut Vec<AcpmuxEvent>,
-) -> Option<u64> {
+) -> Projection {
     let id = &sub.id;
     let ours = |p: &str| assigned_prompt(id, p);
     let mut tasks = Sources(&mut sub.report_tasks);
@@ -150,8 +157,13 @@ pub(in super::super) fn assignment_events(
     let mut next = None;
     let mut standalone = false;
     let mut active = false;
-    let mut consumed = None;
-    let mut notifications = Notifications::default();
+    let mut projection = Projection::default();
+    let mut notifications = sub
+        .report_group
+        .filter(|(seq, _)| *seq == sub.floor)
+        .map(|(_, group)| group)
+        .unwrap_or_default();
+    let mut since = None;
     let mut goal = sub.goal_held;
     let mut background = None;
     events.retain(|e| {
@@ -206,6 +218,7 @@ pub(in super::super) fn assignment_events(
                             .or(fallback)
                             .unwrap_or(false)
                     };
+                    since = e.at;
                     active = true;
                 }
                 "turn_end" | "turn_error" => {
@@ -214,7 +227,7 @@ pub(in super::super) fn assignment_events(
                     notifications = Notifications::default();
                     active = false;
                     if standalone {
-                        consumed = Some(e.seq);
+                        projection.consumed = Some(e.seq);
                         standalone = false;
                         return false;
                     }
@@ -227,8 +240,27 @@ pub(in super::super) fn assignment_events(
                         return false;
                     };
                     let running = p["state"] == "running";
+                    // Process rows repeat when a preview, command or output file
+                    // becomes known. Only its first launch can acquire ownership.
+                    let refresh = p.get("preview").is_some_and(|v| !v.is_null())
+                        || p.get("startedAt")
+                            .and_then(Value::as_u64)
+                            .zip(since)
+                            .is_some_and(|(at, start)| at < start)
+                        || sub.other_processes.iter().any(|other| other == key);
                     let owned = tasks.remembers(key)
-                        || (running && !standalone && (active || background == Some(true)));
+                        || (running
+                            && !refresh
+                            && !standalone
+                            && (active || background == Some(true)));
+                    if running && !owned && !sub.other_processes.iter().any(|other| other == key) {
+                        sub.other_processes.push(key.to_owned());
+                        let excess = sub
+                            .other_processes
+                            .len()
+                            .saturating_sub(2 * BACKGROUND_KEPT);
+                        sub.other_processes.drain(..excess);
+                    }
                     if !running {
                         Notifications::observe(&mut notifications.exits, owned);
                     }
@@ -240,11 +272,15 @@ pub(in super::super) fn assignment_events(
                 "background_turn"
                     if e.msg.get("state").and_then(Value::as_str) == Some("started") =>
                 {
+                    since = e.at;
                     background = Some(notifications.owns(&tasks, e, goal));
                 }
                 "background_turn" => {
+                    if notifications != Notifications::default() {
+                        projection.groups.insert(e.seq, notifications);
+                    }
                     if background.take() == Some(false) {
-                        consumed = Some(e.seq);
+                        projection.consumed = Some(e.seq);
                         return false;
                     }
                 }
@@ -269,5 +305,5 @@ pub(in super::super) fn assignment_events(
         }
         true
     });
-    consumed
+    projection
 }
