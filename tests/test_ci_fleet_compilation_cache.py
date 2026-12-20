@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise managed CAS settings and the nightly's emitted Xcode command."""
+import concurrent.futures
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ def nightly_expand(text: str) -> str:
     """nightly.yml with moved step scripts inline and its YAML-anchored steps written out."""
     return write_out_step_aliases(expand(text))
 
+
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / "scripts/ci/fleet-compilation-cache.sh"
 NIGHTLY_RELEASE = ROOT / "scripts/ci/nightly-steps/app-build-release.sh"
@@ -26,6 +28,49 @@ COLD_CACHE = "${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}"
 
 
 class FleetCacheTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmpl_tmp = tempfile.TemporaryDirectory(prefix="fleet-cache-tmpl-")
+        cls._tmpl_root = Path(cls._tmpl_tmp.name)
+        scripts = cls._tmpl_root / "scripts/ci"
+        scripts.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(SETTINGS, scripts / SETTINGS.name)
+        adapter = Path("lib/compile-output-cache.sh")
+        if (ROOT / "scripts/ci" / adapter).is_file():
+            (scripts / adapter.parent).mkdir(exist_ok=True)
+            shutil.copyfile(ROOT / "scripts/ci" / adapter, scripts / adapter)
+        cache_lib = cls._tmpl_root / "scripts/cmux-next/lib"
+        cache_lib.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "scripts/cmux-next/lib/compilation-cache.sh",
+                        cache_lib / "compilation-cache.sh")
+        (scripts / "nightly-steps").mkdir(exist_ok=True)
+        shutil.copyfile(ROOT / "scripts/ci/nightly-steps/app-host-build-root.sh",
+                        scripts / "nightly-steps/app-host-build-root.sh")
+        shutil.copyfile(ROOT / "scripts/ci/nightly-steps/release-build-summary.sh",
+                        scripts / "nightly-steps/release-build-summary.sh")
+        shutil.copyfile(ROOT / "scripts/ci/spm_artifact_preflight.py", scripts / "spm_artifact_preflight.py")
+        shutil.copyfile(ROOT / "scripts/ci/github-egress-direct.sh", scripts / "github-egress-direct.sh")
+        (scripts / "run-with-helper-prebuild.py").write_text(
+            "import os,sys\na=sys.argv[sys.argv.index('--')+1:]\nos.execvp(a[0],a)\n")
+        wrapper = scripts / "run-xcodebuild-with-diagnostics.sh"
+        wrapper.write_text('#!/bin/bash\nshift\nexec "$@"\n')
+        wrapper.chmod(0o755)
+        # Static env-driven xcodebuild stub pre-written on the main thread (avoids ETXTBSY under ThreadPoolExecutor)
+        cls._stub_bin = cls._tmpl_root / "stub-bin"
+        cls._stub_bin.mkdir()
+        stub_xcode = cls._stub_bin / "xcodebuild"
+        stub_xcode.write_text(
+            "#!/bin/bash\n"
+            "count=0; [[ -f \"$STUB_COUNT\" ]] && count=$(cat \"$STUB_COUNT\"); count=$((count + 1)); echo $count > \"$STUB_COUNT\"\n"
+            "printf '%s\n' --- >> \"$STUB_ARGS_LOG\"; printf '%s\n' \"$@\" >> \"$STUB_ARGS_LOG\"\n"
+            "if [[ $count -eq 1 || -n \"${STUB_FAIL_EVERY_BUILD:-}\" ]]; then printf '%s\n' \"$STUB_DIAGNOSTIC\"; exit ${STUB_BUILD_STATUS:-65}; fi\n"
+        )
+        stub_xcode.chmod(0o755)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmpl_tmp.cleanup()
+
     def setUp(self):
         # Runner TMPDIR may exceed sockaddr_un's ~100-byte pathname limit.
         self.scratch = tempfile.TemporaryDirectory(prefix="fleet-cas-", dir="/tmp")
@@ -170,30 +215,65 @@ class FleetCacheTests(unittest.TestCase):
             release,
         )
 
-    def _run_nightly_release_stub(self, diagnostic, **extra_env):
-        self._stage_nightly_release_scripts()
-        count = self.root / "build-count"
+    def _prepare_case_dir(self, case_dir: Path) -> Path:
+        # Clone staged scripts on the main thread before entering ThreadPoolExecutor so every
+        # concurrent run has an isolated cwd and no worker thread writes executable files.
+        shutil.copytree(self._tmpl_root, case_dir, dirs_exist_ok=True)
+        return case_dir
+
+    def _run_nightly_release_stub_in(self, case_dir: Path, diagnostic: str, **extra_env):
+        count = case_dir / "build-count"
         count.unlink(missing_ok=True)
-        args_log = self.root / "xcode-args"
+        args_log = case_dir / "xcode-args"
         args_log.unlink(missing_ok=True)
-        xcode = self.root / "xcodebuild"
-        xcode.write_text(
-            "#!/bin/bash\n"
-            f"count=0; [[ -f '{count}' ]] && count=$(cat '{count}'); count=$((count + 1)); echo $count > '{count}'\n"
-            f"printf '%s\\n' --- >> '{args_log}'; printf '%s\\n' \"$@\" >> '{args_log}'\n"
-            f"if [[ $count -eq 1 || -n \"${{STUB_FAIL_EVERY_BUILD:-}}\" ]]; then echo {diagnostic!r}; exit ${{STUB_BUILD_STATUS:-65}}; fi\n"
+        env = {
+            **self.env,
+            "PATH": f"{self._stub_bin}{os.pathsep}{case_dir}{os.pathsep}{self.env['PATH']}",
+            "RUNNER_TEMP": str(case_dir),
+            "CMUX_XCODEBUILD_STALL_DIR": str(case_dir / "xcode-stall"),
+            "CHANNEL_ICON_NAME": "AppIcon-Nightly",
+            "IMPORT_VARIANT": "full",
+            "SWIFT_IMPORT_FLAGS": "",
+            "EMPTY_BROWSER_SOURCES": "false",
+            "NIGHTLY_COMPILE_ARCHS": "arm64",
+            "BUILD_TRACK": "",
+            "CMUX_LIVE_CODE_BUILD": "0",
+            "CMUX_COMPILE_CACHE_HELPER": "",
+            "DECIDE_COLD_CACHE_DISABLE": "",
+            "STUB_DIAGNOSTIC": diagnostic,
+            "STUB_COUNT": str(count),
+            "STUB_ARGS_LOG": str(args_log),
+            **extra_env,
+        }
+        result = subprocess.run(
+            ["bash", str(NIGHTLY_RELEASE)], cwd=case_dir, env=env,
+            text=True, capture_output=True, timeout=60,
         )
-        xcode.chmod(0o755)
-        return self._run_nightly_release(**extra_env), count, args_log
+        return result, count, args_log
+
+    def _run_nightly_release_stub(self, diagnostic, **extra_env):
+        self._prepare_case_dir(self.root)
+        return self._run_nightly_release_stub_in(self.root, diagnostic, **extra_env)
 
     def test_nightly_release_retries_only_on_runtime_cas_diagnostic(self):
-        for diagnostic in (
+        cas_diags = (
             "error: CAS error encountered during compilation",
             "error: CAS error: No such file or directory",
             "error: remote service unavailable",
             "error: cache plugin failed",
-        ):
-            result, count, args_log = self._run_nightly_release_stub(diagnostic)
+        )
+        specs = [(d, {}) for d in cas_diags] + [
+            ("error: use of unresolved identifier 'cas'", {"DECIDE_COLD_CACHE_DISABLE": "1"})
+        ]
+        case_dirs = [self._prepare_case_dir(self.root / f"cas-{i}") for i in range(len(specs))]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(specs)) as pool:
+            outcomes = list(
+                pool.map(
+                    lambda item: self._run_nightly_release_stub_in(case_dirs[item[0]], item[1][0], **item[1][1]),
+                    enumerate(specs),
+                )
+            )
+        for result, count, args_log in outcomes[:-1]:
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(count.read_text().strip(), "2")
             attempts = args_log.read_text().split("---\n")[1:]
@@ -207,26 +287,35 @@ class FleetCacheTests(unittest.TestCase):
             self.assertNotIn("COMPILATION_CACHE_REMOTE_SERVICE_PATH=", attempts[1])
 
         # Without the fleet cache (a cold-cache run), a code error is not a cache failure: one build, red.
-        result, count, _ = self._run_nightly_release_stub("error: use of unresolved identifier 'cas'",
-                                                          DECIDE_COLD_CACHE_DISABLE="1")
+        result, count, _ = outcomes[-1]
         self.assertEqual(result.returncode, 65)
         self.assertEqual(count.read_text().strip(), "1")
 
     def test_a_fleet_cache_build_retries_once_whatever_the_error_says(self):
         """The fleet cache's failures keep changing form, so a fleet-cache build that fails for any reason
         retries once with the local cache; a real error fails the retry too, and there is no third build."""
-        for diagnostic in ("error: use of unresolved identifier 'cas'",
-                           "<unknown>:0: error: fatal error encountered during compilation; please submit a bug report",
-                           "error: some failure no one has seen yet"):
-            result, count, args_log = self._run_nightly_release_stub(diagnostic)
+        specs = [
+            ("error: use of unresolved identifier 'cas'", {}),
+            ("<unknown>:0: error: fatal error encountered during compilation; please submit a bug report", {}),
+            ("error: some failure no one has seen yet", {}),
+            ("error: use of unresolved identifier 'cas'", {"STUB_FAIL_EVERY_BUILD": "1"}),
+        ]
+        case_dirs = [self._prepare_case_dir(self.root / f"any-{i}") for i in range(len(specs))]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(specs)) as pool:
+            outcomes = list(
+                pool.map(
+                    lambda item: self._run_nightly_release_stub_in(case_dirs[item[0]], item[1][0], **item[1][1]),
+                    enumerate(specs),
+                )
+            )
+        for result, count, args_log in outcomes[:-1]:
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(count.read_text().strip(), "2")
             attempts = args_log.read_text().split("---\n")[1:]
             self.assertIn("COMPILATION_CACHE_CAS_PATH=", attempts[0])
             self.assertNotIn("COMPILATION_CACHE_CAS_PATH=", attempts[1])
             self.assertIn("failed on the managed fleet compilation cache", result.stdout + result.stderr)
-        result, count, _ = self._run_nightly_release_stub("error: use of unresolved identifier 'cas'",
-                                                          STUB_FAIL_EVERY_BUILD="1")
+        result, count, _ = outcomes[-1]
         self.assertEqual(result.returncode, 65)
         self.assertEqual(count.read_text().strip(), "2")
 
@@ -234,12 +323,23 @@ class FleetCacheTests(unittest.TestCase):
         """Status 124 is run-xcodebuild-with-diagnostics.sh ending a build that stopped (run 43673773157's
         build service deadlocked for hours). That build gets one more try, also on a cold-cache run, and
         there is no third build."""
-        result, count, _ = self._run_nightly_release_stub("", DECIDE_COLD_CACHE_DISABLE="1", STUB_BUILD_STATUS="124")
+        specs = [
+            {"DECIDE_COLD_CACHE_DISABLE": "1", "STUB_BUILD_STATUS": "124"},
+            {"DECIDE_COLD_CACHE_DISABLE": "1", "STUB_BUILD_STATUS": "124", "STUB_FAIL_EVERY_BUILD": "1"},
+        ]
+        case_dirs = [self._prepare_case_dir(self.root / f"stall-{i}") for i in range(len(specs))]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(specs)) as pool:
+            outcomes = list(
+                pool.map(
+                    lambda item: self._run_nightly_release_stub_in(case_dirs[item[0]], "", **item[1]),
+                    enumerate(specs),
+                )
+            )
+        result, count, _ = outcomes[0]
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(count.read_text().strip(), "2")
         self.assertIn("the Release build stalled", result.stdout + result.stderr)
-        result, count, _ = self._run_nightly_release_stub("", DECIDE_COLD_CACHE_DISABLE="1", STUB_BUILD_STATUS="124",
-                                                          STUB_FAIL_EVERY_BUILD="1")
+        result, count, _ = outcomes[1]
         self.assertEqual(result.returncode, 124)
         self.assertEqual(count.read_text().strip(), "2")
 
@@ -248,7 +348,19 @@ class FleetCacheTests(unittest.TestCase):
         (nightly-next run 46020152626, no compile error in its tree). That build gets one more try, also on
         a cold-cache run; a crash on the retry too ends red, and there is no third build."""
         crash = "error: unexpected service error: The Xcode build system has crashed. Build again to continue."
-        result, count, args_log = self._run_nightly_release_stub(crash, DECIDE_COLD_CACHE_DISABLE="1")
+        specs = [
+            {"DECIDE_COLD_CACHE_DISABLE": "1"},
+            {"DECIDE_COLD_CACHE_DISABLE": "1", "STUB_FAIL_EVERY_BUILD": "1"},
+        ]
+        case_dirs = [self._prepare_case_dir(self.root / f"crash-{i}") for i in range(len(specs))]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(specs)) as pool:
+            outcomes = list(
+                pool.map(
+                    lambda item: self._run_nightly_release_stub_in(case_dirs[item[0]], crash, **item[1]),
+                    enumerate(specs),
+                )
+            )
+        result, count, args_log = outcomes[0]
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(count.read_text().strip(), "2")
         self.assertIn("build service crashed", result.stdout + result.stderr)
@@ -258,8 +370,7 @@ class FleetCacheTests(unittest.TestCase):
         self.assertIn("COMPILATION_CACHE_ENABLE_CACHING=YES\n", attempts[0])
         self.assertIn("COMPILATION_CACHE_ENABLE_CACHING=NO\n", attempts[1])
         self.assertIn("without the compilation cache", result.stdout + result.stderr)
-        result, count, _ = self._run_nightly_release_stub(crash, DECIDE_COLD_CACHE_DISABLE="1",
-                                                          STUB_FAIL_EVERY_BUILD="1")
+        result, count, _ = outcomes[1]
         self.assertEqual(result.returncode, 65)
         self.assertEqual(count.read_text().strip(), "2")
 
@@ -269,7 +380,7 @@ class FleetCacheTests(unittest.TestCase):
         ran (nightly-next runs 46074261734, 46076637784, 46079235693)."""
         log = self.root / "big-release.log"
         crash = "error: unexpected service error: The Xcode build system has crashed. Build again to continue."
-        filler = "".join(f"CompileSwift normal arm64 /src/File{i}.swift\n" for i in range(200000))
+        filler = "CompileSwift normal arm64 /src/File.swift\n" * 200000
         log.write_text(filler[: len(filler) // 2] + crash + "\n" + filler + "xcodebuild exit status: 65\n")
         lib = ROOT / "scripts/cmux-next/lib/compilation-cache.sh"
         result = subprocess.run(["bash", "-euo", "pipefail", "-c",
