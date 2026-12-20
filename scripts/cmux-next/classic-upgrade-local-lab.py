@@ -1322,7 +1322,17 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
 def clear_v2_onboarding_defaults(bundle_id: str = STABLE_BUNDLE_ID) -> dict[str, bool]:
     """Read and clear cmux 2.0 onboarding completion keys so fresh-upgrade tests show v2.0 onboarding."""
     prior: dict[str, bool] = {}
-    for key in ("onboarding.v2.finished", "onboarding.immersive.demoWorkspaceIDs"):
+    for key in (
+        "onboarding.v2.finished",
+        "onboarding.v2.setupModal.finished",
+        "onboarding.v2.demo.finished",
+        "onboarding.v2.classicUpgrade",
+        "onboarding.v2.classicRestored",
+        "onboarding.v2.classicWelcomePending",
+        "onboarding.v2.lastLaunchVersion",
+        "onboarding.v2.freshInstall",
+        "onboarding.immersive.demoWorkspaceIDs",
+    ):
         res = subprocess.run(
             ["defaults", "read", bundle_id, key],
             capture_output=True,
@@ -1855,13 +1865,17 @@ def gather_status(lab_dir: Path) -> dict[str, Any]:
         except (OSError, ValueError):
             ledger_info = {"error": "unreadable"}
 
-    onboard_res = subprocess.run(
-        ["defaults", "read", STABLE_BUNDLE_ID, "onboarding.v2.finished"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    onboarding_finished = onboard_res.returncode == 0 and onboard_res.stdout.strip() in ("1", "true", "YES")
+    onboarding_finished = False
+    for key in ("onboarding.v2.finished", "onboarding.v2.setupModal.finished"):
+        onboard_res = subprocess.run(
+            ["defaults", "read", STABLE_BUNDLE_ID, key],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if onboard_res.returncode == 0 and onboard_res.stdout.strip() in ("1", "true", "YES"):
+            onboarding_finished = True
+            break
 
     running = find_running_stable_processes()
     running_app = next((p for p in running if p["kind"] == "app"), None)
