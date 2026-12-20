@@ -9,13 +9,9 @@
 
 use std::collections::BTreeMap;
 
-#[cfg(feature = "http")]
-use anyhow::Context as _;
-use anyhow::bail;
+use anyhow::{Context as _, bail};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-#[cfg(feature = "http")]
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// What a record is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
