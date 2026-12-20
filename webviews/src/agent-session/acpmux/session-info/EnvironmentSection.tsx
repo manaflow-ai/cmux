@@ -480,9 +480,7 @@ export function EnvironmentSection({
             <ul className="acpmux-session-info-list acpmux-session-info-plugins">
               {plugins.names.map((name) => (
                 <li key={name} className="acpmux-session-info-row">
-                  <bdi className="acpmux-session-info-row__name" data-tooltip={name}>
-                    {name}
-                  </bdi>
+                  <bdi>{name}</bdi>
                 </li>
               ))}
             </ul>

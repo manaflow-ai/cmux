@@ -863,6 +863,12 @@ button.acpmux-session-info-port:hover,
 .acpmux-session-info-plugins {
   padding-inline-start: calc(var(--grid-icon-box) + var(--grid-gap));
 }
+.acpmux-session-info-plugins .acpmux-session-info-row {
+  height: auto;
+  min-height: var(--grid-row);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .acpmux-session-info-row {
   display: flex;
   align-items: center;
