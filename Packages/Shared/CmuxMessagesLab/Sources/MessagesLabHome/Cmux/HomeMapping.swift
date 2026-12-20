@@ -39,7 +39,7 @@ enum HomeMapping {
 
     /// The thread roots among `items`, for `message(_:roots:)`: indexed by message id, a root's
     /// parts mapped only when a reply asks for it.
-    static func roots(in items: [TranscriptItem], aliases: [IdempotencyKey: ID], summary: ConversationSummary?,
+    static func roots(in items: [TranscriptItem], me: ParticipantID, aliases: [IdempotencyKey: ID], summary: ConversationSummary?,
                       media: @escaping Media = { _ in nil }, links: @escaping Links = { _ in nil }) -> Roots {
         let wanted = indexed(items)
         guard !wanted.isEmpty else { return { _ in nil } }
@@ -52,7 +52,7 @@ enum HomeMapping {
         let mapped = RootCache()
         return { root in
             if let hit = mapped.entries[root] { return hit }
-            let entry = found.value(for: root).map { (id($0, aliases: aliases), projectedParts($0, summary: summary, media: media, links: links).owners) }
+            let entry = found.value(for: root).map { (id($0, aliases: aliases), projectedParts($0, me: me, summary: summary, media: media, links: links).owners) }
             mapped.entries.updateValue(entry, forKey: root) // a miss (nil) is cached too
             return entry
         }
@@ -93,8 +93,7 @@ enum HomeMapping {
                         roots: Roots = { _ in nil }, videos: HomeWebVideos? = nil) -> Message {
         // An agent's message sent through my CLI or MCP tool: the agent's, without its label (HomeAgentSender).
         let agent = HomeAgentSender(item, me: me)
-        let item = agent?.unlabelled(item) ?? item
-        let (parts, owners) = projectedParts(item, summary: summary, media: media, links: links, videos: videos)
+        let (parts, owners) = projectedParts(item, me: me, summary: summary, media: media, links: links, videos: videos)
         let messageID = id(item, aliases: aliases)
         // A person's text shows as typed, and so does a part with mentions (their offsets index
         // the text as written): only an agent's text is Markdown (MessagesLab's opt-in
@@ -144,9 +143,12 @@ enum HomeMapping {
     /// line that is only a URL is a link card in its place, the other lines
     /// stay one text bubble, a URL in a sentence gets no card. So the local
     /// send and the message HomeStore stores show the same bubbles.
-    static func projectedParts(_ item: TranscriptItem, summary: ConversationSummary?, media: Media = { _ in nil },
+    static func projectedParts(_ item: TranscriptItem, me: ParticipantID? = nil, summary: ConversationSummary?, media: Media = { _ in nil },
                                links: Links = { _ in nil }, videos: HomeWebVideos? = nil) -> (parts: [Part], owners: [Int]) {
         guard !item.isRetracted else { return ([], []) }
+        // Dropping a sender line can turn the entire body into one link.
+        // Use the same parts for the bubble, reply targets and reactions.
+        let item = me.flatMap { HomeAgentSender(item, me: $0) }?.unlabelled(item) ?? item
         // A Feed row in the main Chief's transcript: one muted caption line, not a bubble from the Chief.
         if let row = item.feedRow, let caption = HomeAgentFoldRowProvider.part(feed: row) { return ([caption], [0]) }
         if let row = item.agentMessage {

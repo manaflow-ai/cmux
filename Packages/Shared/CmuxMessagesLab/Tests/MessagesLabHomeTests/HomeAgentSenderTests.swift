@@ -157,6 +157,23 @@ import Testing
         #expect(HomeAgentSender(item, me: G.me) == nil)
     }
 
+    @Test func anAgentLinkAndANonAdjacentQuoteAgreeOnTheProjectedPart() throws {
+        let link = Self.item(1, key: "agent~Spruce~result~~n1",
+            text: "[from Spruce] From another agent (Spruce, codex), not the person:\n\nhttps://example.com")
+        let root = try #require(link.messageID)
+        let reply = TranscriptItem(key: IdempotencyKey("quoted"), seq: Seq(3), author: G.me, parts: [.text("Thanks")],
+                                   createdAt: G.date(6), delivery: .committed,
+                                   replyTo: CmuxHomeCore.PartRef(message: root), threadRoot: root, messageID: MessageID("msg_3"))
+        let items = [link, Self.item(2, author: G.chief, key: "between", text: "More"), reply]
+        var core = ProjectionCore(me: G.me)
+        let (conv, _) = core.install(G.id, items: items, summary: G.summary([G.me, G.chief]))
+        let first = try #require(conv.messages.first)
+        #expect(first.parts.count == 1)
+        let quoted = try #require(conv.messages.last?.replyTo)
+        #expect(quoted.messageId == first.id)
+        #expect(quoted.partIndex == 0)
+    }
+
     @Test func theReadCursorSkipsIncomingInboxReports() {
         let mine = Self.item(1, key: "composer", text: "My question")
         let old = "[inbox] New messages from other agents in 1 thread. They need no turn of your own: read a thread whole with the inbox_read tool (its thread id), answer in it with inbox_reply, or leave it for later.\n- 1 new in Build from Lane: done (thread topic:Build)"
