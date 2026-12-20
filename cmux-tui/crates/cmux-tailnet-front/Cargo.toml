@@ -35,3 +35,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-
 [[example]]
 name = "stable_node"
 required-features = ["tsnet"]
+
+[[test]]
+name = "move_keeps_open_connections"
+required-features = ["front"]
