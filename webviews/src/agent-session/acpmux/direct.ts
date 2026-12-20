@@ -1647,6 +1647,7 @@ export class AcpmuxDirectClient {
   /// passes through the composer hat/composer area and it looks like it goes through the queue and
   /// THEN goes properly"). `queue_paused`: queued row.
   private steersOnStart = new Map<string, EventRecord>();
+  private startSteerPromptIds = new Set<string>();
   /// Unread steers by row (streaming reply stays above; next message = read).
   private waitingSteers: readonly { rowId: string; promptId?: string }[] = [];
   /// Snapshot rows of `waitingSteers`, memoized.
@@ -3407,6 +3408,7 @@ export class AcpmuxDirectClient {
     this.retryInputs.clear();
     this.queuedSends.clear();
     this.steersOnStart.clear();
+    this.startSteerPromptIds.clear();
     this.waitingSteers = [];
     this.interrupting = undefined;
     this.awaiting = undefined;
@@ -9913,14 +9915,20 @@ export class AcpmuxDirectClient {
       if (this.queuedResult(msg, event.at)) return;
       // Queued bg finish draws only once its turn takes it (`bgDoneNotice`; Lucas, 2026-11-14).
       if (bgDoneNotice(msg)) return;
+      const heldForStart = msg.steerOnStart === true || msg.afterCompaction === true;
       // A steer awaiting its turn stays put, then steers in (`steersOnStart`); so does the prompt
       // behind a running compaction (hub/queue.rs `afterCompaction`), never via the queue row (Leo,
       // 2026-11-29: "when you press enter, the stuff should just start playing").
-      if (id && (msg.steerOnStart === true || msg.afterCompaction === true) && this.optimisticPromptRows.has(id)) {
-        this.steersOnStart.set(id, event);
-        this.queueAuthors.set(id, promptAuthor(msg) ?? null);
-        this.promptAccepts.get(id)?.();
-        return;
+      if (id && heldForStart) {
+        this.startSteerPromptIds.add(id);
+        if (this.optimisticPromptRows.has(id)) {
+          this.steersOnStart.set(id, event);
+          this.queueAuthors.set(id, promptAuthor(msg) ?? null);
+          this.promptAccepts.get(id)?.();
+          return;
+        }
+      } else if (id) {
+        this.startSteerPromptIds.delete(id);
       }
       this.steersOnStart.delete(id);
       if (id) {
@@ -9964,12 +9972,16 @@ export class AcpmuxDirectClient {
       }
       // acpmux queued it: queue row shows, composer frees.
       if (id && this.optimisticPromptRows.has(id)) {
-        settleOptimisticPrompt(this.rows, this.optimisticPromptRows, msg);
+        const rowId = settleOptimisticPrompt(this.rows, this.optimisticPromptRows, msg);
+        if (rowId) this.rows.forgetSentPlace(rowId);
         this.optimisticPromptTexts.delete(id);
         this.queuedSends.add(id);
         // A `failLostPrompt` row is queue's now.
         this.setDelivery(id, { state: "delivered", acceptedAt: event.at });
         this.promptAccepts.get(id)?.();
+      } else if (id && !heldForStart) {
+        const queuedRowId = this.promptRowKeys.get(id);
+        if (queuedRowId) this.rows.forgetSentPlace(queuedRowId);
       }
     } else if (event.kind === "queue_approved") {
       // Owner-approved guest prompt: normal now.
@@ -9985,13 +9997,20 @@ export class AcpmuxDirectClient {
     ) {
       const id = String(msg.promptId ?? "");
       this.queue = this.queue.filter((entry) => entry.id !== id);
+      const wasLiveStartSteer = this.steersOnStart.delete(id);
+      const wasStartSteer = this.startSteerPromptIds.delete(id) || wasLiveStartSteer;
       // A held steer refused or withdrawn never runs: its bubble fails with Retry, or goes.
-      if (this.steersOnStart.delete(id) && event.kind !== "dequeued") {
+      if (wasLiveStartSteer && event.kind !== "dequeued") {
         if (event.kind === "prompt_refused") this.failStartSteer(id, msg.error);
         else {
-          settleOptimisticPrompt(this.rows, this.optimisticPromptRows, msg);
+          const rowId = settleOptimisticPrompt(this.rows, this.optimisticPromptRows, msg);
+          if (rowId) this.rows.forgetSentPlace(rowId);
           this.optimisticPromptTexts.delete(id);
         }
+      }
+      if (event.kind === "dequeued" && !wasStartSteer && id) {
+        const queuedRowId = this.promptRowKeys.get(id);
+        if (queuedRowId) this.rows.forgetSentPlace(queuedRowId);
       }
       this.queueAuthors.delete(id);
       this.queueEdited.delete(id);
@@ -10731,6 +10750,15 @@ export class AcpmuxDirectClient {
       // input became 500K, not 5K output). Reads stay apart in the split, for "in" and its hover.
       const timed = isCallUsage(update) ? modelCallTiming(update) : undefined;
       if (timed) this.timeModelCall(timed);
+      if (
+        (isCallUsage(update) || update?._meta?.antigravity?.turnUsage !== undefined) &&
+        this.streamingAssistant !== undefined
+      ) {
+        const row = this.rows.get(this.streamingAssistant);
+        if (row?.streaming === true) {
+          this.rows.set(row.id, { ...row, version: row.version + 1, streaming: false });
+        }
+      }
       if (this.turnTokens !== undefined && isCallUsage(update)) {
         const output = callOutputTokens(update);
         if (output !== undefined) this.turnTokens += output;

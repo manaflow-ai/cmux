@@ -45,6 +45,8 @@ extension HomeStore {
         guard pager.close(id) else { return }
         agentMessageReads.removeValue(forKey: id)?.cancel()
         agentMessageRefreshes.remove(id)
+        evidenceReads.removeValue(forKey: id)?.cancel()
+        evidenceRefreshes.remove(id)
         agentMessages[id] = nil
         mirror.endTranscript(id)
         bumpTranscript(id)
@@ -62,6 +64,36 @@ extension HomeStore {
         if mirror.prepend(older, to: id, reachedStart: older.count < Self.pageSize) {
             bumpTranscript(id)
             requestAgentMessages(id)
+        }
+    }
+
+    /// Refresh unresolved old CLI rows independently of the snapshot.
+    /// A slow history read must not own the next open's subscription.
+    func requestReplyEvidence(_ id: ConversationID) {
+        guard pager.isShown(id), !stopped else { return }
+        guard evidenceReads[id] == nil else {
+            evidenceRefreshes.insert(id)
+            return
+        }
+        guard let reads = mirror.windows[id]?.missingThreadEvidence(before: .max), !reads.isEmpty else { return }
+        let epoch = pager.epoch(id)
+        let owner = source
+        // task-owner: one history refresh per transcript, cancelled on close or stop
+        evidenceReads[id] = Task { [weak self] in
+            for read in reads {
+                guard !Task.isCancelled else { return }
+                let older = try? await owner.history(of: id, before: read.before, limit: read.limit)
+                guard let self, !Task.isCancelled, !self.stopped, self.pager.isShown(id),
+                      self.pager.epoch(id) == epoch else { return }
+                guard let older else { break }
+                if self.mirror.restoreThreadEvidence(older, in: id) {
+                    self.bumpTranscript(id)
+                    self.rebuildRows()
+                }
+            }
+            guard let self, self.pager.epoch(id) == epoch else { return }
+            self.evidenceReads[id] = nil
+            if self.evidenceRefreshes.remove(id) != nil { self.requestReplyEvidence(id) }
         }
     }
 
@@ -125,7 +157,10 @@ extension HomeStore {
                 requestLive(id)
                 requestAgentMessages(id)
             }
-            if outcome == .applied { return }
+            if outcome == .applied {
+                requestReplyEvidence(id)
+                return
+            }
             gaps += 1
         }
     }

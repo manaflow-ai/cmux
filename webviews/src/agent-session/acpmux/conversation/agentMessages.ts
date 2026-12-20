@@ -5,6 +5,7 @@
 // raw shell or JSON. A shell `acpmux send` is acpmuxSends.ts's.
 import type { AcpmuxActivity } from "../model";
 import { mcpCall } from "./mcpCalls";
+import { unwrapTruncatedJsonString } from "../subagents/subagent";
 
 /// How the message went out, for the card's quiet label.
 export type AgentMessageChannel = "coordinator" | "terminal" | "mailbox" | "agent";
@@ -443,7 +444,7 @@ function echoedText(words: readonly string[] | undefined): string | undefined {
 
 /// A message's text with line breaks kept and the surrounding blank space trimmed.
 function oneMessage(text: string): string {
-  return text.replace(/\\n/g, "\n").trim();
+  return unwrapTruncatedJsonString(text).replace(/\\n/g, "\n").trim();
 }
 
 /// A command step's words as a POSIX shell reads quotes and backslashes, and the files its

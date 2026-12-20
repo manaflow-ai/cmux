@@ -70,7 +70,17 @@ fn a_server_leaves_out_instructions_already_in_the_system_prompt() {
     let name = crate::acpmux_mcp_names::SERVER_NAME;
     assert_eq!(crate::tool_env::sync_scope(only_send, || instructions_of(name)), None);
     let all = crate::tool_env::sync_scope(Default::default(), || instructions_of(name));
-    assert!(all.is_some_and(|t| t.contains("bg_start")));
+    let all = all.unwrap();
+    assert!(all.contains(crate::github_status::STEER), "{all}");
+    assert!(!all.contains("bg_start"), "{all}");
+    let just_github = std::collections::HashMap::from([(
+        crate::agent_tools::MCP_TOOLS_ENV.to_owned(),
+        "acpmux_github_status".to_owned(),
+    )]);
+    assert_eq!(
+        crate::tool_env::sync_scope(just_github, || instructions_of(name)).as_deref(),
+        Some(crate::github_status::STEER)
+    );
 }
 
 #[test]

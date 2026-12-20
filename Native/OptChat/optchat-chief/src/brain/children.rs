@@ -567,6 +567,7 @@ impl Brain {
         match queued {
             Some(k) => {
                 self.queue[k] = super::Queued {
+                    arrival: self.queue[k].arrival,
                     text,
                     source,
                     images: Vec::new(),

@@ -24,10 +24,13 @@ Exit 0 clean, 1 with findings (each names the file).
 """
 from __future__ import annotations
 
+import multiprocessing
+import os
 import pathlib
 import re
 import subprocess
 import sys
+import threading
 
 SOURCES = "Packages/macOS/CmuxNext/Sources"
 
@@ -54,40 +57,87 @@ BAR_NAME = re.compile(r"(AddressBar|LocationBar|AddressField|URLBar|UrlBar|URLFi
 HOST_RANGE = re.compile(r"BrowserURLDisplay\s*\.\s*hostRange\s*\(")
 
 
+_OMNIBAR_NEEDLES_B = (
+    b"AddressBar", b"LocationBar", b"AddressField", b"URLBar", b"UrlBar",
+    b"URLField", b"UrlField", b"Omnibar", b"BrowserURLDisplay",
+)
+_OMNIBAR_ROOT = ""
+
+
 def tracked_swift(root: pathlib.Path) -> list[str]:
     try:
         out = subprocess.run(["git", "-C", str(root), "ls-files", "--", f"{SOURCES}/*.swift"],
-                             check=True, capture_output=True, text=True).stdout
+                             check=True, capture_output=True, text=True, timeout=60).stdout
         files = [line for line in out.splitlines() if line]
         if files:
             return files
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError):
         pass
     # Not a git checkout (the lint's own fixture test): every file on disk.
     base = root / SOURCES
     return [str(p.relative_to(root)) for p in base.rglob("*.swift")] if base.is_dir() else []
 
 
-def main() -> int:
-    root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+def _scan_omnibar_chunk(rels: list[str]) -> list[str]:
+    root_str = _OMNIBAR_ROOT
     findings: list[str] = []
-    for rel in tracked_swift(root):
-        path = root / rel
+    for rel in rels:
         try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            with open(os.path.join(root_str, rel), "rb") as handle:
+                raw = handle.read()
+        except OSError:
             continue
+        if not any(tok in raw for tok in _OMNIBAR_NEEDLES_B):
+            continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
         for match in TYPE_DECL.finditer(text):
             name = match.group(1)
             if BAR_NAME.search(name) and name not in ALLOWED_TYPES:
                 line = text.count("\n", 0, match.start(1)) + 1
                 findings.append(f"{rel}:{line}: `{name}` is a second address bar. Show `AddressBarView` "
                                 "(or `OmnibarToolbarView`) instead; a layout difference is a property of it.")
-        if rel not in HOST_RANGE_ALLOWED:
+        if rel not in HOST_RANGE_ALLOWED and "BrowserURLDisplay" in text:
             for match in HOST_RANGE.finditer(text):
                 line = text.count("\n", 0, match.start()) + 1
                 findings.append(f"{rel}:{line}: draws a URL with the omnibar's host styling outside the omnibar. "
                                 "Show `AddressBarView` instead.")
+    return findings
+
+
+def main() -> int:
+    global _OMNIBAR_ROOT
+    root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+    rels = tracked_swift(root)
+    findings: list[str] = []
+    workers = min(os.cpu_count() or 1, 8)
+    _OMNIBAR_ROOT = str(root)
+    try:
+        if (
+            len(rels) >= 256
+            and workers >= 2
+            and threading.active_count() == 1
+            and getattr(sys.modules.get(__name__), "_scan_omnibar_chunk", None) is _scan_omnibar_chunk
+        ):
+            chunk_size = max(64, (len(rels) + workers * 4 - 1) // (workers * 4))
+            chunks = [rels[i:i + chunk_size] for i in range(0, len(rels), chunk_size)]
+            try:
+                ctx = multiprocessing.get_context("fork")
+                with ctx.Pool(processes=workers) as pool:
+                    for part in pool.map(_scan_omnibar_chunk, chunks):
+                        findings.extend(part)
+                    pool.close()
+                    pool.join()
+            except (OSError, ValueError):
+                findings = _scan_omnibar_chunk(rels)
+        else:
+            findings = _scan_omnibar_chunk(rels)
+    finally:
+        _OMNIBAR_ROOT = ""
     for finding in findings:
         print(f"check-single-omnibar: {finding}", file=sys.stderr)
     if findings:
