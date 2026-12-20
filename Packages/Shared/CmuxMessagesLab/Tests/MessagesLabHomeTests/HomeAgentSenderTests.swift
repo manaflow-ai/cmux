@@ -175,6 +175,21 @@ import Testing
         #expect(HomeAgentSender(item, me: G.me)?.app == "acpmux")
         item.parts = [.text(mark + "\n\n" + envelope)]
         #expect(HomeAgentSender(item, me: G.me)?.app == "acpmux")
+        let restore = "<restored_transcript note=\"acpmux restored this conversation on a new agent session; tool state was not restored\">"
+        let team = "[team information] Team message from @alice/coordinator: Project update\nMore lines"
+        let clipped = [team, mark + "\n\n" + team, restore + "\nuser: old turn",
+                       restore + "\n<compaction_summary>\nold summary"]
+        for opening in clipped {
+            item.parts = [.attachment(file), .text(prefix + "\n" + opening + "\n```\n\nIts end:\n```\nMore lines\n```")]
+            #expect(HomeAgentSender(item, me: G.me)?.app == "acpmux")
+            var typed = Self.item(2, key: "cmk_composer", text: "")
+            typed.parts = item.parts
+            #expect(HomeAgentSender(typed, me: G.me) == nil)
+            item.parts = [.text(opening)]
+            #expect(HomeAgentSender(item, me: G.me) == nil)
+        }
+        item.parts = [.attachment(file), .text(prefix + "\n<restored_transcript note=\"my notes\">\nuser: old turn")]
+        #expect(HomeAgentSender(item, me: G.me) == nil)
         item.parts = [.attachment(file), .text(prefix + "\nOwner notes\n" + envelope)]
         #expect(HomeAgentSender(item, me: G.me) == nil)
     }

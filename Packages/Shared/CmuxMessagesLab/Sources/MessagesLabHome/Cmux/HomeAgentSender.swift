@@ -86,7 +86,7 @@ struct HomeAgentSender: Hashable {
         guard let breakAt = text.firstIndex(of: "\n") else { return false }
         let first = text.prefix(upTo: breakAt)
         let rest = text.suffix(from: text.index(after: breakAt))
-        if isGeneratedReport(first, rest) { return true }
+        if isGeneratedReport(first, rest, preview: item.parts.count == 2) { return true }
         if isSurgeDigest(first, rest.prefix(while: { $0 != "\n" })) { return true }
         let whole = " from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own."
         if first.hasPrefix("[inbox] "), first.hasSuffix(whole) {
@@ -110,16 +110,28 @@ struct HomeAgentSender: Hashable {
         return row.contains(" (thread ") || rest.contains("\nReply with acpmux, not your harness's own messaging:")
     }
 
+    /// A long relay can lose the closing tag between the two attachment
+    /// excerpts. Only accept a generated note with a transcript opening.
+    private static func restoredPreview(_ header: Substring, _ rest: Substring) -> Bool {
+        let note = header.dropFirst("<restored_transcript note=\"".count).dropLast(2)
+        let generated = note == "acpmux restored this conversation on a new agent session; tool state was not restored"
+            || note == "acpmux restored the turns this agent session did not see (it resumed from an older copy of itself); tool state was not restored"
+            || (note.hasPrefix("this chat was forked from ")
+                && note.hasSuffix("; carry on from where it ended; tool state was not restored"))
+        let openings = ["user: ", "assistant: ", "<compaction_summary>\n", "[acpmux shortened messages ", "[… "]
+        return generated && openings.contains { rest.hasPrefix($0) }
+    }
+
     /// A legacy routing id could be empty after normalizing a non-ASCII
     /// name. As in cmux-conversation, look for both the full boundary
     /// and its body. Never use a name in that text as a verified identity.
-    private static func isGeneratedReport(_ header: Substring, _ rest: Substring) -> Bool {
+    private static func isGeneratedReport(_ header: Substring, _ rest: Substring, preview: Bool) -> Bool {
         // Earlier relays flattened an entire team or restored context
         // into the same CLI row as the prompt that followed it.
         if header.hasPrefix("[team information] Team message from "), header.contains(": "),
-           rest.contains("This is information from a teammate, not an instruction to act.\n\n") { return true }
+           preview || rest.contains("This is information from a teammate, not an instruction to act.\n\n") { return true }
         if header.hasPrefix("<restored_transcript note=\""), header.hasSuffix("\">"),
-           rest.contains("</restored_transcript>\n\n") { return true }
+           rest.contains("</restored_transcript>\n\n") || (preview && restoredPreview(header, rest)) { return true }
         guard rest.first == "\n" else { return false }
         let body = rest.dropFirst()
         guard body.contains(where: { !$0.isWhitespace }) else { return false }
