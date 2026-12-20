@@ -461,7 +461,12 @@ impl WorkFold {
             && ((head.dir == "out"
                 && (head.kind == crate::protocol::SESSION_STEERING
                     || (head.kind == method::SESSION_PROMPT && head.may_contain(&STEER_KEY))))
-                || ((!work.late_steers.is_empty() || !work.steer_prompts.is_empty())
+                || (head.dir == "mux"
+                    && head.kind == "user_message"
+                    && head.may_contain(&HIDDEN_KEY))
+                || ((!work.late_steers.is_empty()
+                    || !work.steer_prompts.is_empty()
+                    || !work.private_steers.is_empty())
                     && ((head.dir == "in" && head.kind == "response")
                         || (head.dir == "mux"
                             && matches!(
@@ -645,6 +650,17 @@ impl WorkFold {
             ) if current => {
                 if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
                     work.settle_steer(prompt);
+                    if e.kind == "user_message"
+                        && e.msg.get("steer") == Some(&Value::Bool(true))
+                        && e.msg.get("hiddenContext").is_some()
+                    {
+                        let read = e
+                            .msg
+                            .get("requiresSteerRead")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(inputs.requires_steer_read);
+                        work.private_steers.insert(prompt.to_owned(), (e.seq, read));
+                    }
                 }
             }
             ("mux", "turn_result") => {
@@ -937,6 +953,8 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
 }
 
 /// An agent request's keys, each searcher built once (`crate::store::Needle`).
+static HIDDEN_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(br#""hiddenContext":"#));
 static STEER_KEY: std::sync::LazyLock<crate::store::Needle> =
     std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"steer\":"));
 static ID_KEY: std::sync::LazyLock<crate::store::Needle> =

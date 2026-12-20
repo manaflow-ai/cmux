@@ -890,6 +890,12 @@ fn a_hidden_correction_with_a_late_confirmed_receipt_keeps_it_across_restarts() 
     check_steer_receipt("prompt");
 }
 
+#[test]
+fn a_hidden_correction_injected_into_idle_opencode_is_still_uncertain() {
+    check_steer_receipt("opencode_idle");
+    check_steer_receipt("opencode_read");
+}
+
 fn check_steer_receipt(case: &str) {
     let store = PointStore::new(true);
     let (hub, s) = store.start();
@@ -928,8 +934,15 @@ fn check_steer_receipt(case: &str) {
             Some(30),
         );
     }
-    let confirmed = matches!(case, "injected" | "prompt");
-    if case == "completed" || confirmed {
+    let opencode = case.starts_with("opencode");
+    let confirmed = matches!(case, "injected" | "prompt" | "opencode_read");
+    if opencode {
+        s.meta.lock().unwrap().agent_info = Some(json!({"name":"OpenCode","version":"2.1.0"}));
+        if case == "opencode_read" {
+            hub.append(&s, "mux", "steer_read", json!({"turnId":"t1","promptId":"partial"}));
+        }
+    }
+    if case == "completed" || confirmed || opencode {
         hub.append(
             &s,
             "mux",
@@ -937,8 +950,8 @@ fn check_steer_receipt(case: &str) {
             json!({"turnId":"t1","promptId":"p1","status":"completed","stopReason":"end_turn"}),
         );
     }
-    if confirmed {
-        let result = if case == "injected" {
+    if confirmed || opencode {
+        let result = if case == "injected" || opencode {
             json!({"outcome":"injected"})
         } else {
             json!({"stopReason":"end_turn"})
@@ -989,5 +1002,58 @@ fn check_steer_receipt(case: &str) {
             assert!(!again.knows_prompt(&chat, "p1", true));
         }
         again.save_meta(&chat);
+    }
+}
+
+#[test]
+fn an_unconfirmed_correction_cannot_mask_the_next_admission_of_the_id() {
+    check_later_correction(true)
+}
+
+#[test]
+fn an_unconfirmed_correction_cannot_lose_the_next_unstarted_admission() {
+    check_later_correction(false)
+}
+
+fn check_later_correction(ran: bool) {
+    let store = PointStore::new(false);
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    hub.append(
+        &s,
+        "mux",
+        "user_message",
+        json!({"turnId":"t1","promptId":"p1","client":"acpmux","text":"old"}),
+    );
+    hub.append(&s, "mux", "turn_started", json!({"turnId":"t1","promptId":"p1"}));
+    let steer=hub.append(&s,"mux","user_message",json!({"turnId":"t1","promptId":"again","client":"acpmux","steer":true,"text":"partial","hiddenContext":true}));
+    hub.append(&s,"mux","prompt_refused",json!({"steerTurnId":"t1","promptId":"again","steerSeq":steer.seq,"errorCode":"correction_unconfirmed"}));
+    hub.append(
+        &s,
+        "mux",
+        "turn_result",
+        json!({"turnId":"t1","promptId":"p1","status":"completed","stopReason":"end_turn"}),
+    );
+    let old = hub.logged_prompt(&s, "again").unwrap().unwrap();
+    assert_eq!(old["_meta"]["acpmux"]["status"], "failed", "{old}");
+    let body = json!({"turnId":"t2","promptId":"again","client":"acpmux","control":"local","text":"whole"});
+    if ran {
+        hub.append(&s, "mux", "queued", body);
+        hub.append(&s, "mux", "turn_started", json!({"turnId":"t2","promptId":"again"}));
+        hub.append(
+            &s,
+            "mux",
+            "turn_result",
+            json!({"turnId":"t2","promptId":"again","status":"completed","stopReason":"end_turn"}),
+        );
+        let result = hub.logged_prompt(&s, "again").unwrap().unwrap();
+        assert_eq!(result["_meta"]["acpmux"]["turnId"], "t2", "{result}");
+        assert_eq!(result["_meta"]["acpmux"]["status"], "completed", "{result}");
+    } else {
+        hub.append(&s, "mux", "user_message", body);
+        hub.save_meta(&s);
+        for _ in 0..2 {
+            assert_eq!(load_prompts(&store), ["again"]);
+        }
     }
 }

@@ -45,6 +45,7 @@ impl Hub {
         prompt_id: Option<String>,
         answer: tokio::sync::oneshot::Receiver<Result<Value, RpcError>>,
         codex: bool,
+        private: Option<(u64, bool)>,
     ) -> tokio::sync::oneshot::Receiver<Result<Value, RpcError>> {
         let prompt_id = prompt_id.filter(|id| !id.is_empty());
         if !codex && prompt_id.is_none() {
@@ -57,22 +58,30 @@ impl Hub {
         // it, and the answer that comes later is in the host's log for the next daemon
         // (`steer_answered_unread`).
         self.scope.spawn_until_cancelled("unread-steer", async move {
+            let unknown=||{
+                if let (Some(id),Some((seq,_)))=(&prompt_id,private) {
+                    hub.unconfirmed_steer(&session,id,seq);
+                }
+            };
             let answer = if codex {
                 // timeout: after adoption, give the adapter the same window to confirm injection.
                 // A missing receipt cannot prove that replaying the correction would be safe.
-                let Ok(answer) = tokio::time::timeout(std::time::Duration::from_secs(15), answer).await else { return };
+                let Ok(answer) = tokio::time::timeout(std::time::Duration::from_secs(15), answer).await else { return unknown() };
                 answer
             } else {
                 answer.await
             };
-            let Ok(answer) = answer else { return };
+            let Ok(answer) = answer else { return unknown() };
+            let confirmed = private.is_none_or(|(_,read)|answer.as_ref().is_ok_and(|r|received(r,codex,read)));
             let answer = if codex { answer.and_then(super::steer_end::extension_result) } else { answer };
-            if let Some(prompt_id) = prompt_id
+            if let Some(prompt_id) = &prompt_id
                 && matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
             {
-                hub.requeue_unread_steer(&session, &prompt_id, Some(cancels), |e, id| {
+                hub.requeue_unread_steer(&session, prompt_id, Some(cancels), private.map(|p|p.0), |e, id| {
                     hub.queued_copy_of(&session, e, id)
                 });
+            } else if !confirmed {
+                unknown();
             }
             let _ = tx.send(answer);
         });
@@ -82,6 +91,7 @@ impl Hub {
     /// Recovered steer `prompt_id`, whose answer `logged` (the agent's response record) the
     /// host's log already holds: one answered `STEER_NO_TURN` goes back to the queue, as
     /// [`Hub::unread_steer_runs_next`] puts it. A second call finds it queued and does nothing.
+    #[cfg(test)]
     pub(super) fn steer_answered_unread(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -89,12 +99,30 @@ impl Hub {
         logged: &Value,
         codex: bool,
     ) {
+        self.recovered_answer(session, prompt_id, logged, codex, None);
+    }
+
+    pub(super) fn recovered_answer(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        prompt_id: Option<&str>,
+        logged: &Value,
+        codex: bool,
+        seq: Option<u64>,
+    ) {
         let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty()) else { return };
         if refused(logged, codex) {
-            self.requeue_unread_steer(session, prompt_id, None, |e, id| {
+            self.requeue_unread_steer(session, prompt_id, None, seq, |e, id| {
                 self.queued_copy_of(session, e, id)
             });
         }
+    }
+
+    /// A live host with no usable delivery receipt must not silently
+    /// turn a partial input into a new command. Leave an explicit
+    /// receipt unless another outcome already settled this sequence.
+    pub(super) fn unconfirmed_steer(&self, session: &Arc<Session>, prompt: &str, seq: u64) {
+        let _ = self.store_unread_steer(session, prompt, None, Some((seq, false)), |_, _| Ok(None));
     }
 
     fn steer_scan_boundary(&self, session: &Session) -> u64 {
@@ -110,9 +138,12 @@ impl Hub {
         session: &Arc<Session>,
         prompt_id: &str,
         cancels: Option<u64>,
+        seq: Option<u64>,
         rebuild: impl FnOnce(&EventRecord, &str) -> Result<Option<Value>, crate::rpc::RpcError>,
     ) {
-        if self.store_unread_steer(session, prompt_id, cancels, None, rebuild) == Some(true) {
+        if self.store_unread_steer(session, prompt_id, cancels, seq.map(|seq| (seq, true)), rebuild)
+            == Some(true)
+        {
             self.restore_queue_only(session, Some(prompt_id));
             if !self.hold_in_protected_folder(session) {
                 self.start_restored(session);
@@ -353,6 +384,16 @@ fn stops_steer(e: &EventRecord, prompt: &str, parent: Option<&str>) -> bool {
         || (!yielded
             && (e.msg.get("stopReason").and_then(Value::as_str) == Some("cancelled")
                 || e.msg.get("status").and_then(Value::as_str) == Some("cancelled")))
+}
+
+/// A positive response is enough only when this adapter does not
+/// require a separate read receipt. A read settles the steer itself.
+pub(super) fn received(result: &Value, extension: bool, read: bool) -> bool {
+    if extension {
+        !read && result.get("outcome").and_then(Value::as_str) == Some("injected")
+    } else {
+        result.get("stopReason").and_then(Value::as_str).is_some()
+    }
 }
 
 pub(super) fn refused(logged: &Value, codex: bool) -> bool {

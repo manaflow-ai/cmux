@@ -48,18 +48,6 @@ fn replay_stalls() -> bool {
 mod open_work;
 pub(super) use open_work::OpenWork;
 
-impl OpenWork {
-    fn can_end_replayed_host(&self) -> bool {
-        !self.receipts_unproven
-            && self.turn.is_none()
-            && self.carry_next.is_none()
-            && self.requests.is_empty()
-            && self.late_steers.is_empty()
-            && self.unwritten.is_empty()
-            && !self.compacting
-    }
-}
-
 /// What the host records say (`Hub::read_host_records`).
 pub(super) struct HostRecords {
     /// Sessions whose agent host may still run (a live or unproven record).
@@ -853,6 +841,9 @@ impl Hub {
             Self::hold_unwritten(session, hold, &record, told, &work);
         }
         let intact = adopted.acked_h <= resume_after && !work.receipts_unproven;
+        if replayed && intact {
+            work.settle_private_steers(self, session);
+        }
         let recovery_complete = claude_recovery && replayed && intact;
         // The retry checks the drained journal without rebuilding work. An intact prefix
         // can be checked again even if the work it described was still open at adoption.
@@ -896,22 +887,6 @@ impl Hub {
         // Adopted and recovered: a prompt to this chat waits for no other host (`wait_adopted`).
         self.chat_adopted(&session.id);
         Ok(())
-    }
-
-    /// The remote floor's marks of an adopted host (`open_work`).
-    pub(super) fn recover_floor(session: &Session, work: &OpenWork) {
-        session.floor.harness_grant.store(work.harness_grant, Ordering::SeqCst);
-        session.floor.unsandboxed.store(work.unsandboxed, Ordering::SeqCst);
-        session
-            .floor
-            .mark_last_turn(work.last_control == Some(Control::Web), work.last_device.clone());
-        session.floor.cloud_mobile_turn.store(work.cloud_mobile_turn, Ordering::SeqCst);
-        if let Some((_, turn_id, ..)) = &work.turn
-            && work.floor_cancelled.as_ref() == Some(turn_id)
-        {
-            *session.floor.floor_cancelled_turn.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(turn_id.clone());
-        }
     }
 
     /// Rebuild the turn and the unanswered agent requests of an adopted host.
@@ -1078,10 +1053,18 @@ impl Hub {
                     for (id, logged) in &work.steers {
                         let prompt = work.steer_prompts.get(&id.to_string()).cloned();
                         let codex = work.extension_steers.contains(&id.to_string());
+                        let receipt =
+                            prompt.as_ref().and_then(|p| work.private_steers.get(p)).copied();
                         // Answered in the host's log already: the turn ended while no daemon
                         // ran, or a shutdown cancelled the last daemon's watch of the answer.
                         if let Some(logged) = logged {
-                            self.steer_answered_unread(session, prompt.as_deref(), logged, codex);
+                            self.recovered_answer(
+                                session,
+                                prompt.as_deref(),
+                                logged,
+                                codex,
+                                receipt.map(|p| p.0),
+                            );
                             if handoff {
                                 steer_answers.push(logged_response(logged));
                             }
@@ -1096,7 +1079,8 @@ impl Hub {
                             } else {
                                 child.await_response(id.clone()).await
                             };
-                        let answer = self.unread_steer_runs_next(session, prompt, answer, codex);
+                        let answer =
+                            self.unread_steer_runs_next(session, prompt, answer, codex, receipt);
                         if rx.is_some() {
                             steer_answers.push(answer);
                         }
@@ -1223,11 +1207,18 @@ impl Hub {
             if work.steer_prompts.contains_key(&key) {
                 continue;
             }
+            let receipt = work.private_steers.get(&prompt).copied();
             if let Some(logged) = logged {
-                self.steer_answered_unread(session, Some(&prompt), &logged, !native);
+                self.recovered_answer(
+                    session,
+                    Some(&prompt),
+                    &logged,
+                    !native,
+                    receipt.map(|p| p.0),
+                );
             } else {
                 let answer = child.await_response(id).await;
-                drop(self.unread_steer_runs_next(session, Some(prompt), answer, !native));
+                drop(self.unread_steer_runs_next(session, Some(prompt), answer, !native, receipt));
             }
         }
         let epoch = session.permission_epoch.load(Ordering::SeqCst);

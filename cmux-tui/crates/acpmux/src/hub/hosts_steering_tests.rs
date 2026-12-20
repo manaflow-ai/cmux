@@ -454,3 +454,148 @@ fn a_checkpoint_rebuilds_steer_settlement_by_prompt_including_late_requests() {
     restored.settle_steer("replacement");
     assert!(restored.late_steers.is_empty());
 }
+
+fn private_log(stage: &str) -> Log {
+    let mut log = Log { records: Vec::new(), host_seq: 0 };
+    log.push("mux", "host_started", json!({"incarnation":"inc"}), false);
+    log.turn(0, 0);
+    log.push("mux","user_message",json!({"turnId":"t0","client":"acpmux","promptId":"private","steer":true,
+        "text":"missing context","hiddenContext":true,"requiresSteerRead":stage.starts_with("opencode")}),false);
+    if stage != "missing" {
+        log.push(
+            "out",
+            "_session/steering",
+            json!({"jsonrpc":"2.0","id":78,"method":"_session/steering",
+            "params":{"sessionId":"own","_meta":{"steer":true,"promptId":"private"}}}),
+            true,
+        );
+        if stage != "pending" {
+            let outcome = if stage == "bad" { "unknown" } else { "injected" };
+            log.push(
+                "in",
+                "response",
+                json!({"jsonrpc":"2.0","id":78,"result":{"outcome":outcome}}),
+                true,
+            );
+        }
+        if stage == "opencode-read" {
+            log.push("mux", "steer_read", json!({"promptId":"private","turnId":"t0"}), false);
+        }
+    }
+    log.end_turn(0);
+    log
+}
+#[tokio::test]
+async fn adoption_must_settle_unconfirmed_private_inputs_before_retiring_a_host() {
+    for (stage, can_end) in [
+        ("ack", true),
+        ("opencode-read", true),
+        ("pending", false),
+        ("missing", false),
+        ("opencode", false),
+        ("bad", false),
+    ] {
+        let log = private_log(stage);
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let work = hub.open_work(&session, "inc");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(work.can_end_replayed_host(), can_end, "{stage}: {work:?}");
+    }
+}
+
+#[tokio::test]
+async fn adoption_produces_one_uncertain_receipt_only_if_delivery_is_ambiguous() {
+    for stage in ["ack", "missing", "pending", "bad", "opencode", "opencode-read"] {
+        let log = private_log(stage);
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let work = hub.recovery_work(&session, "inc", log.host_seq);
+        work.settle_private_steers(&hub, &session);
+        work.settle_private_steers(&hub, &session);
+        let events = hub.events(&session.id, 0, 100000).unwrap();
+        assert!(!events.iter().any(|r| r.kind == "queued"));
+        let receipts: Vec<_> = events.iter().filter(|r| r.kind == "prompt_refused").collect();
+        let uncertain = matches!(stage, "missing" | "bad" | "opencode");
+        assert_eq!(receipts.len(), usize::from(uncertain), "{stage}: {receipts:?}");
+        for rec in receipts {
+            assert_eq!(rec.msg["promptId"], "private");
+            assert_eq!(rec.msg["rerunOnResend"], false);
+            assert_eq!(rec.msg["errorCode"], "correction_unconfirmed");
+        }
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[tokio::test]
+async fn a_late_private_delivery_receipt_owns_only_its_original_input() {
+    for (kind, uncertain) in [
+        ("lost", true),
+        ("malformed", true),
+        ("injected", false),
+        ("needs-read", true),
+        ("already-read", false),
+        ("reused", false),
+    ] {
+        let log = private_log("pending");
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let work = hub.recovery_work(&session, "inc", log.host_seq);
+        let (seq, _) = work.private_steers["private"];
+        let (sender, response) = tokio::sync::oneshot::channel();
+        let watch = hub.unread_steer_runs_next(
+            &session,
+            Some("private".into()),
+            response,
+            true,
+            Some((seq, matches!(kind, "needs-read" | "already-read"))),
+        );
+        match kind {
+            "lost" => drop(sender),
+            "reused" => {
+                hub.append(
+                    &session,
+                    "mux",
+                    "user_message",
+                    json!({
+                        "turnId":"next","client":"acpmux","promptId":"private","steer":true,
+                        "text":"a different correction","hiddenContext":true
+                    }),
+                );
+                sender
+                    .send(Err(crate::rpc::RpcError::invalid_params(
+                        crate::claude_stdio::STEER_NO_TURN,
+                    )))
+                    .unwrap();
+            }
+            "malformed" => sender.send(Ok(json!({"outcome":"unknown"}))).unwrap(),
+            _ => {
+                if kind == "already-read" {
+                    hub.append(
+                        &session,
+                        "mux",
+                        "steer_read",
+                        json!({"promptId":"private","turnId":"t0"}),
+                    );
+                }
+                sender.send(Ok(json!({"outcome":"injected"}))).unwrap();
+            }
+        }
+        let _ = watch.await;
+        let events = hub.events(&session.id, 0, 100000).unwrap();
+        let receipts: Vec<_> = events
+            .iter()
+            .filter(|r| matches!(r.kind.as_str(), "queued" | "prompt_refused" | "steer_withdrawn"))
+            .collect();
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(receipts.len(), usize::from(uncertain), "{kind}: {receipts:?}");
+        for receipt in receipts {
+            assert_eq!(receipt.msg["promptId"], "private");
+            assert_eq!(receipt.msg["errorCode"], "correction_unconfirmed");
+            assert_eq!(receipt.msg["rerunOnResend"], false);
+        }
+    }
+}

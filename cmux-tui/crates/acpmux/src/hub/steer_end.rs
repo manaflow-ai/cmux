@@ -403,6 +403,12 @@ impl Hub {
         let mut msg = json!({"text": text, "steer": true, "client": client, "promptId": prompt_id, "turnId": turn_id,
                              "control": control.as_str(), "cloudMobile": opts.cloud_mobile, "trustGate": trust_gate,
                              "phoneAsApp": self.phone_record(control, opts.full_access_device.as_deref())});
+        // OpenCode can answer "injected" after going idle. A future
+        // daemon may have different agent metadata, so retain this
+        // wire's receipt requirement alongside the request.
+        let requires_read =
+            session.read_meta(|m| steer_wire(m.agent_info.as_ref()) == SteerWire::OpenCode);
+        crate::no_panic::JsonExt::set(&mut msg, "requiresSteerRead", json!(requires_read));
         // Into this turn or nowhere: a restart that finds it unread does not run it next
         // (`unread_steer.rs`).
         if opts.steer_only {

@@ -548,6 +548,8 @@ impl Hub {
                         && ended.is_none()
                         && rec.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id) =>
                 {
+                    // This incarnation now owns the ID, even if it crashes before turn_started.
+                    refused_steer = None;
                     // An earlier message may be an orphan from a crash before admission.
                     // Follow this ID's later resend to the turn that actually ran it.
                     turn_id = rec.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
@@ -623,14 +625,20 @@ impl Hub {
                     if (outcome || field("errorCode") == Some("correction_unconfirmed"))
                         && field("promptId") == Some(prompt_id) =>
                 {
-                    turn_id = field("turnId")
+                    // Remember the failure independently of the parent. Keep scanning:
+                    // a later admission can reuse the id after the ledger ages out.
+                    let old = field("turnId")
                         .or_else(|| field("steerTurnId"))
                         .map(str::to_owned)
                         .or(turn_id.take());
                     let mut failure = rec.msg;
                     failure.set("status", json!("failed"));
-                    ended = Some(failure);
-                    return false;
+                    refused_steer = old.map(|id| (id, failure));
+                    started = false;
+                    steered = false;
+                    declined = false;
+                    digest = None;
+                    ended = None;
                 }
                 ("turn_stop_requested", Some(id))
                     if rec.msg.get("turnId").and_then(Value::as_str) == Some(id) =>

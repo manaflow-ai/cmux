@@ -43,7 +43,7 @@ fn queued(hub: &Hub, session: &Session) -> usize {
 async fn a_cancelled_watch_leaves_the_steer_for_the_next_daemon() {
     let (hub, session) = hub_with_a_steer();
     let (agent, answer) = tokio::sync::oneshot::channel();
-    let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, false);
+    let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, false, None);
     hub.scope.token().cancel();
     assert!(watched.await.is_err(), "the cancelled watch still passed an answer on");
     let unread = Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
@@ -75,8 +75,9 @@ async fn a_text_interrupt_requeues_a_refused_steer_once_after_recovery() {
         ] {
             let (hub, session) = hub_with_a_steer();
             let (agent, answer) = tokio::sync::oneshot::channel();
-            let watched = (!logged)
-                .then(|| hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true));
+            let watched = (!logged).then(|| {
+                hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true, None)
+            });
             if let Some(id) = stop {
                 hub.append(&session, "mux", "stopping", json!({"turnId":id}));
             }
@@ -116,7 +117,7 @@ async fn codex_recovery_does_not_end_the_turn_on_a_late_receipt() {
     for (outcome, retry) in [("promptRequired", true), ("injected", false)] {
         let (hub, session) = hub_with_a_steer();
         let (agent, answer) = tokio::sync::oneshot::channel();
-        let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true);
+        let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true, None);
         agent.send(Ok(json!({"outcome":outcome}))).unwrap();
         let result = watched.await.unwrap();
         assert_eq!(queued(&hub, &session), usize::from(retry));
@@ -132,7 +133,7 @@ async fn codex_recovery_does_not_end_the_turn_on_a_late_receipt() {
 async fn codex_recovery_never_runs_a_refused_steer_after_stop() {
     let (hub, session) = hub_with_a_steer();
     let (agent, answer) = tokio::sync::oneshot::channel();
-    let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true);
+    let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true, None);
     session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     agent.send(Ok(json!({"outcome":"promptRequired"}))).unwrap();
     assert!(watched.await.unwrap().is_err());
@@ -152,7 +153,7 @@ async fn codex_recovery_keeps_an_unread_agent_message_held_on_stop() {
             "_meta":{"provenance":{"kind":"session_message","from":"other"}}}),
         );
         let (agent, answer) = tokio::sync::oneshot::channel();
-        let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, codex);
+        let watched = hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, codex, None);
         hub.hold_agent_messages(&session, "t-1");
         session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let refusal = if codex {
@@ -257,7 +258,7 @@ async fn a_text_interrupt_honors_stop_while_ending_and_after_the_result() {
 async fn a_person_stop_while_rebuilding_an_unread_correction_wins() {
     for epoch in [Some(0), None] {
         let (hub, session) = hub_with_a_steer();
-        hub.requeue_unread_steer(&session, "p-1", epoch, |e, id| {
+        hub.requeue_unread_steer(&session, "p-1", epoch, None, |e, id| {
             let copy = hub.queued_copy_of(&session, e, id).unwrap();
             // Stop has fenced the turn after the scan, before the queued record.
             session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -275,7 +276,7 @@ async fn a_person_stop_while_rebuilding_an_unread_correction_wins() {
 #[tokio::test]
 async fn a_logged_refusal_cannot_repeat_a_live_correction_while_rebuilding() {
     let (hub, session) = hub_with_a_steer();
-    hub.requeue_unread_steer(&session, "p-1", None, |e, id| {
+    hub.requeue_unread_steer(&session, "p-1", None, None, |e, id| {
         let copy = hub.queued_copy_of(&session, e, id).unwrap();
         let log = json!({"jsonrpc":"2.0","id":7,"result":{"outcome":"promptRequired"}});
         hub.steer_answered_unread(&session, Some("p-1"), &log, true);
@@ -515,7 +516,7 @@ async fn stopping_a_subsequent_turn_during_rebuild_keeps_the_earlier_correction(
     let (hub, session) = hub_with_a_steer();
     hub.append(&session, "mux", "turn_result", json!({"turnId":"t-1","stopReason":"end_turn"}));
     hub.append(&session, "mux", "turn_started", json!({"turnId":"t-2","promptId":"other"}));
-    hub.requeue_unread_steer(&session, "p-1", Some(0), |e, id| {
+    hub.requeue_unread_steer(&session, "p-1", Some(0), None, |e, id| {
         let copy = hub.queued_copy_of(&session, e, id).unwrap();
         session.record_cancel(Some("t-2"));
         hub.append(&session, "mux", "stopping", json!({"turnId":"t-2"}));

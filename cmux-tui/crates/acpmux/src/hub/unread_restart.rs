@@ -57,6 +57,10 @@ impl Hub {
             STEERING,
             "response",
         ];
+        use super::super::steer_end::{SteerWire, steer_wire};
+        // Older records did not say whether "injected" alone was enough.
+        let requires_read =
+            session.read_meta(|m| steer_wire(m.agent_info.as_ref()) == SteerWire::OpenCode);
         let mut requests = HashMap::new();
         let mut accepted = HashMap::new();
         let mut refused = HashMap::new();
@@ -80,7 +84,12 @@ impl Hub {
                         unconfirmed.remove(id);
                         if kind == "user_message" && e.msg.get("steer") == Some(&Value::Bool(true))
                         {
-                            accepted.insert(id.to_owned(), e.seq);
+                            let read = e
+                                .msg
+                                .get("requiresSteerRead")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(requires_read);
+                            accepted.insert(id.to_owned(), (e.seq, read));
                             if e.msg.get("hiddenContext").is_some() {
                                 unconfirmed.insert(id.to_owned(), e.seq);
                             }
@@ -97,27 +106,25 @@ impl Hub {
                                     == Some(&Value::Bool(true))))
                             && let Some(prompt) =
                                 e.msg.pointer("/params/_meta/promptId").and_then(Value::as_str)
-                            && let Some(&seq) = accepted.get(prompt)
+                            && let Some(&(seq, read)) = accepted.get(prompt)
                         {
-                            requests.insert(id.clone(), (prompt.to_owned(), seq, extension));
+                            requests.insert(id.clone(), (prompt.to_owned(), seq, extension, read));
                         }
                     }
                 }
                 ("in", "response") => {
-                    if let Some((prompt, seq, extension)) =
+                    if let Some((prompt, seq, extension, read)) =
                         e.msg.get("id").and_then(|id| requests.remove(id))
-                        && accepted.get(&prompt) == Some(&seq)
+                        && accepted.get(&prompt) == Some(&(seq, read))
                     {
                         if super::refused(&e.msg, extension) {
                             unconfirmed.remove(&prompt);
                             refused.insert(prompt, seq);
-                        } else if e.msg.get("result").is_some_and(|r| {
-                            if extension {
-                                r.get("outcome").and_then(Value::as_str) == Some("injected")
-                            } else {
-                                r.get("stopReason").and_then(Value::as_str).is_some()
-                            }
-                        }) {
+                        } else if e
+                            .msg
+                            .get("result")
+                            .is_some_and(|r| super::received(r, extension, read))
+                        {
                             unconfirmed.remove(&prompt);
                             accepted.remove(&prompt);
                         } else if !unconfirmed.contains_key(&prompt) {

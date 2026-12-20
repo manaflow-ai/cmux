@@ -74,6 +74,10 @@ pub(in crate::hub) struct OpenWork {
     /// the associated turn closed. Keep the receipt through admission.
     #[serde(default, alias = "late_codex", alias = "late_extensions")]
     pub(super) late_steers: std::collections::BTreeMap<String, LateSteer>,
+    /// Hidden corrections that still need a delivery receipt. Keep
+    /// only their sequence and whether an explicit read is required.
+    #[serde(default)]
+    pub(super) private_steers: HashMap<String, (u64, bool)>,
     /// Agent requests to this host with no logged answer: (id, method,
     /// params, hostSeq).
     pub(super) requests: Vec<(Value, String, Option<Value>, Option<u64>)>,
@@ -212,10 +216,15 @@ impl OpenWork {
         if let Some(LateSteer(_, _, answer, native)) = self.late_steers.get_mut(&key) {
             if super::super::unread_steer::refused(message, !*native) {
                 *answer = Some(message.clone());
-            } else {
-                if let Some(old) = self.late_steers.remove(&key)
-                    && !self.steer_prompts.contains_key(&key)
+            } else if let Some(old) = self.late_steers.remove(&key) {
+                if let Some(&(_, read)) = self.private_steers.get(&old.1)
+                    && message
+                        .get("result")
+                        .is_some_and(|r| super::super::unread_steer::received(r, !old.3, read))
                 {
+                    self.private_steers.remove(&old.1);
+                }
+                if !self.steer_prompts.contains_key(&key) {
                     self.forget_request(&old.1, &key);
                 }
             }
@@ -243,11 +252,13 @@ impl OpenWork {
 
     pub(super) fn reset_steers(&mut self) {
         self.late_steers.clear();
+        self.private_steers.clear();
         self.steer_prompts.clear();
         self.by_prompt = None;
     }
 
     pub(super) fn settle_steer(&mut self, prompt: &str) {
+        self.private_steers.remove(prompt);
         if self.late_steers.is_empty() && self.steer_prompts.is_empty() {
             return;
         }
@@ -272,6 +283,55 @@ impl OpenWork {
                     self.steer_prompts.remove(&id);
                 }
             }
+        }
+    }
+}
+
+impl OpenWork {
+    pub(super) fn can_end_replayed_host(&self) -> bool {
+        !self.receipts_unproven
+            && self.turn.is_none()
+            && self.carry_next.is_none()
+            && self.requests.is_empty()
+            && self.late_steers.is_empty()
+            && self.private_steers.is_empty()
+            && self.unwritten.is_empty()
+            && !self.compacting
+    }
+}
+
+impl OpenWork {
+    /// Called only with a complete replay. Pending requests still have
+    /// live receivers, but a missing tap or ambiguous response has no
+    /// one to notify the sender. Never retry an incomplete message.
+    pub(super) fn settle_private_steers(&self, hub: &Hub, session: &Arc<Session>) {
+        if self.private_steers.is_empty() {
+            return;
+        }
+        let pending: std::collections::HashSet<_> =
+            self.late_steers.values().map(|v| v.1.as_str()).collect();
+        for (prompt, &(seq, _)) in &self.private_steers {
+            if !pending.contains(prompt.as_str()) {
+                hub.unconfirmed_steer(session, prompt, seq);
+            }
+        }
+    }
+}
+
+impl Hub {
+    /// The remote floor's marks of an adopted host (`open_work`).
+    pub(super) fn recover_floor(session: &Session, work: &OpenWork) {
+        session.floor.harness_grant.store(work.harness_grant, Ordering::SeqCst);
+        session.floor.unsandboxed.store(work.unsandboxed, Ordering::SeqCst);
+        session
+            .floor
+            .mark_last_turn(work.last_control == Some(Control::Web), work.last_device.clone());
+        session.floor.cloud_mobile_turn.store(work.cloud_mobile_turn, Ordering::SeqCst);
+        if let Some((_, turn_id, ..)) = &work.turn
+            && work.floor_cancelled.as_ref() == Some(turn_id)
+        {
+            *session.floor.floor_cancelled_turn.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(turn_id.clone());
         }
     }
 }
