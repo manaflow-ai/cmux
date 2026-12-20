@@ -223,6 +223,13 @@ fn serve_with_history(
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"journal failed"}}),
                             );
                         }
+                        "_acpmux/info" | "_acpmux/events"
+                            if unknown.contains(&"empty-replacement") =>
+                        {
+                            send(
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"no session matches s-1"}}),
+                            );
+                        }
                         method
                             if refused_catalog
                                 && (method == "_acpmux/info"
@@ -376,12 +383,18 @@ fn serve_with_history(
                                     "status":"idle","stateSeq":6}
                                 }}),
                             );
+                            if unknown.contains(&"drop-purge-reply") {
+                                return;
+                            }
                             if unknown.contains(&"changed-at-kill") {
                                 send(
                                     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32002,"message":"no session matches s-1"}}),
                                 );
                             } else {
                                 send(reply(json!({})));
+                                if unknown.contains(&"drop-after-ack") {
+                                    return;
+                                }
                             }
                         }
                         "initialize" if unknown.contains(&"guarded-close") => {
@@ -3985,6 +3998,16 @@ fn a_pi_result_rechecks_the_profile_through_a_successful_retirement() {
     pending_on_wire(&["changed-at-purge", "guarded-close"]);
 }
 
+#[test]
+fn a_pi_result_keeps_the_profile_when_the_link_closes_after_acknowledging_purge() {
+    pending_on_wire(&["changed-at-purge", "guarded-close", "drop-after-ack"]);
+}
+
+#[test]
+fn a_pi_result_keeps_the_profile_when_the_purge_reply_is_lost() {
+    pending_on_wire(&["changed-at-purge", "guarded-close", "drop-purge-reply"]);
+}
+
 fn pending_on_wire(scenario: &'static [&'static str]) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
@@ -4013,7 +4036,26 @@ fn pending_on_wire(scenario: &'static [&'static str]) {
         owner_stopped: false,
     };
     let adopt = || turn::adopt_orphan(&*port, &chat, &orphan, &|_| {});
-    if let Err(why) = adopt() {
+    if scenario.contains(&"drop-purge-reply") || scenario.contains(&"drop-after-ack") {
+        let first = adopt();
+        assert!(first.is_err());
+        assert_eq!(
+            chat.state("fold-pending-profile/s-1").unwrap().as_deref(),
+            Some("unknown-harness"),
+            "{first:?}"
+        );
+        let new_socket = dir.path().join("next.sock");
+        serve_with_history(
+            UnixListener::bind(&new_socket).unwrap(),
+            requests.clone(),
+            false,
+            &["empty-replacement", "guarded-close"],
+            Vec::new(),
+        );
+        let replacement = Acpmux::new(new_socket, None, Vec::new());
+        connect(&replacement);
+        turn::adopt_orphan(&*replacement, &chat, &orphan, &|_| {}).unwrap();
+    } else if let Err(why) = adopt() {
         assert!(why.contains("waiting for an adoption page"), "{why}");
         assert_eq!(
             chat.state(key).unwrap().as_deref(),

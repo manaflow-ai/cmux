@@ -468,7 +468,9 @@ fn recover(
             // Check from the start, including across saved pages and
             // daemon restarts. Nothing here may interrupt a report.
             let mut check = TurnFold::new();
-            let busy = check_work(agents, &orphan.session, &mut check, HistoryPass::Check)?;
+            let check_result = check_work(agents, &orphan.session, &mut check, HistoryPass::Check);
+            recheck()?;
+            let busy = check_result?;
             if check.seq() != revision || (busy && observed != Some(SessionStatus::Closed)) {
                 return Ok(Adoption::Running);
             }
@@ -501,7 +503,9 @@ fn recover(
             // Reconstruct foreground tools from before the durable
             // cursor as well. Ready and Idle may lag live adoption.
             let mut check = TurnFold::new();
-            let working = check_work(agents, &orphan.session, &mut check, HistoryPass::Check)?;
+            let check_result = check_work(agents, &orphan.session, &mut check, HistoryPass::Check);
+            recheck()?;
+            let working = check_result?;
             if check.seq() != revision
                 || (working
                     && (was_running
@@ -510,7 +514,9 @@ fn recover(
                 return Ok(Adoption::Running);
             }
             if was_running && check.ended().is_none() {
-                agents.interrupt_text(&orphan.session, revision)?;
+                let interrupted = agents.interrupt_text(&orphan.session, revision);
+                recheck()?;
+                interrupted?;
                 return Ok(Adoption::Running);
             }
             // The brain saves the follower and removes the foreground
@@ -525,18 +531,24 @@ fn recover(
         // Only the daemon can fence a correction against a command
         // starting after our last read. Always re-check at close.
         if was_running {
-            agents.interrupt_text(&orphan.session, revision)?;
+            let interrupted = agents.interrupt_text(&orphan.session, revision);
+            recheck()?;
+            interrupted?;
         }
         // The daemon holds the admission locks while checking both
         // revision and idleness. Status alone can be stale until a
         // live host has been adopted and all events have arrived.
-        let retained = match agents.retire_verified(
+        let retirement = agents.retire_verified(
             &orphan.session,
             revision,
             checked.as_ref().map(|profile| &profile.watch),
-        ) {
+        );
+        // A lost response can follow a completed purge. Consume the
+        // last observation on this link even on failure, before a new
+        // daemon has to recover from the durable record alone.
+        recheck()?;
+        let retained = match retirement {
             Ok(Retirement::Closed) => {
-                recheck()?;
                 return finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None));
             }
             Ok(Retirement::Busy) => return Ok(Adoption::Running),
@@ -562,9 +574,9 @@ fn recover(
             check
         } else {
             let mut check = TurnFold::new();
-            if check_work(agents, &orphan.session, &mut check, HistoryPass::Check)?
-                || check.seq() != revision
-            {
+            let check_result = check_work(agents, &orphan.session, &mut check, HistoryPass::Check);
+            recheck()?;
+            if check_result? || check.seq() != revision {
                 return Ok(Adoption::Running);
             }
             check
