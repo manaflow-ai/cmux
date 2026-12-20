@@ -1844,12 +1844,8 @@ mod security_tests {
             seqs: vec![Some(7), None],
             ..PendingTurn::default()
         };
-        assert!(
-            legacy_turn
-                .opening()
-                .iter()
-                .all(|item| !item.requires_approval)
-        );
+        let opening = legacy_turn.opening();
+        assert!(opening.iter().all(|item| !item.requires_approval));
 
         let item = Item {
             requires_approval: true,

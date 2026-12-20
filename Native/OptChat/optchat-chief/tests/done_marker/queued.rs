@@ -647,11 +647,8 @@ fn waiting_release(long: bool, custom: bool, reload: bool) {
                 .events
                 .insert("child".into(), history);
             h.brain.set_clock(clock());
-            assert!(
-                h.brain.state().sub("a1").unwrap().1.inbox[0]
-                    .text
-                    .contains("IVY")
-            );
+            let inbox = &h.brain.state().sub("a1").unwrap().1.inbox;
+            assert!(inbox[0].text.contains("IVY"));
             h.brain
                 .step(Input::from(AgentEvent::Up(vec![session("idle")])));
             h.connect_home();
@@ -1038,10 +1035,10 @@ fn natural_wake(followup: &'static str) {
         .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
     release(&mut h);
     let owner = h.owner.lock().unwrap();
+    let steps = serde_json::to_string(&owner.run_steps).unwrap();
     assert!(
-        !serde_json::to_string(&owner.run_steps)
-            .unwrap()
-            .contains("private answer for the standalone request")
+        !steps.contains("private answer for the standalone request"),
+        "{steps}"
     );
     if matches!(
         followup,
@@ -1052,18 +1049,8 @@ fn natural_wake(followup: &'static str) {
             | "private_digest"
             | "private_inbox"
     ) {
-        assert!(
-            !serde_json::to_string(&owner.run_steps)
-                .unwrap()
-                .contains("only the side")
-        );
-        assert!(
-            serde_json::to_string(&owner.run_steps)
-                .unwrap()
-                .contains("nothing woke it"),
-            "{:?}",
-            owner.run_steps
-        );
+        assert!(!steps.contains("only the side"), "{steps}");
+        assert!(steps.contains("nothing woke it"), "{steps}");
     } else {
         assert!(!owner.run_steps.iter().any(|(chat, _, step)| {
             chat == CONV
@@ -1277,11 +1264,8 @@ fn a_mixed_inbox_wake_still_retires_the_owned_daemon_task() {
     h = reload_after_wake(h);
     let sub = h.brain.state().sub("a1").unwrap().1;
     assert!(sub.background.is_empty(), "{sub:?}");
-    assert!(
-        !serde_json::to_string(&h.owner.lock().unwrap().run_steps)
-            .unwrap()
-            .contains("private answer")
-    );
+    let steps = serde_json::to_string(&h.owner.lock().unwrap().run_steps).unwrap();
+    assert!(!steps.contains("private answer"), "{steps}");
 }
 
 fn anonymous_wake(private: bool) {

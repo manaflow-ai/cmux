@@ -215,12 +215,8 @@ fn mixed_silence_acknowledges_only_the_relay_and_keeps_the_owner_watchdog() {
     h.settle();
     assert_eq!(markers(&h), vec![(vec![id], None, None)]);
     assert!(h.brain.state().relay_waiters.is_empty());
-    assert!(
-        h.brain
-            .awaiting_replies()
-            .iter()
-            .any(|a| a.id == person.id && a.due_ms.is_some())
-    );
+    let owed = h.brain.awaiting_replies();
+    assert!(owed.iter().any(|a| a.id == person.id && a.due_ms.is_some()));
 }
 
 #[test]
@@ -412,7 +408,7 @@ enum RestartCase {
 }
 
 fn side_restart(case: RestartCase) {
-    use RestartCase::*;
+    use self::RestartCase::*;
     use optchat_chief::state::{Resume, SpawnRecord, SubRecord, SubStatus};
     let dir = tempfile::tempdir().unwrap();
     let side = "conv_side";
@@ -860,17 +856,13 @@ fn overlapping_assignments(restart_running: bool, restart: bool) {
     assert_eq!(target.ops.iter().filter(|(_,op)|{
         matches!(op,Op::MessageSend{answers:ids,answers_pending,..} if ids==&answers && answers_pending.is_empty())
     }).count(),1);
-    assert!(
-        !serde_json::to_string(
-            &owner
-                .run_steps
-                .iter()
-                .filter(|(chat, _, _)| chat == side)
-                .collect::<Vec<_>>()
-        )
-        .unwrap()
-        .contains("unrelated standalone text")
-    );
+    let side_steps: Vec<_> = owner
+        .run_steps
+        .iter()
+        .filter(|(chat, _, _)| chat == side)
+        .collect();
+    let log = serde_json::to_string(&side_steps).unwrap();
+    assert!(!log.contains("unrelated standalone text"), "{log}");
     assert!(h.brain.state().open_answers.is_empty() && h.brain.state().relay_waiters.is_empty());
 }
 
@@ -917,12 +909,8 @@ fn separate_tell(paused: bool) {
     h.step_to_prompts(1);
     complete(&mut h, "first answer only in side");
     let sub = h.brain.state().sub("a1").unwrap().1;
-    assert!(
-        sub.report
-            .as_deref()
-            .unwrap()
-            .contains("first answer only in side")
-    );
+    let report = sub.report.as_deref().unwrap();
+    assert!(report.contains("first answer only in side"), "{report}");
     if !paused {
         h.brain
             .step(Input::from(AgentEvent::SessionChanged(session("running"))));
@@ -979,10 +967,11 @@ fn separate_tell(paused: bool) {
             |(_, op)| matches!(op,Op::MessageSend{answers,answers_pending,..}
             if answers.contains(&home.id) && answers_pending.is_empty())
         ));
-        assert!(
-            !owner.run_steps.iter().any(|(chat, _, step)| chat == CONV
-                && serde_json::to_string(step).unwrap().contains("a1"))
-        );
+        let home_steps = owner.run_steps.iter().filter(|(chat, _, _)| chat == CONV);
+        for (_, _, step) in home_steps {
+            let text = serde_json::to_string(step).unwrap();
+            assert!(!text.contains("a1"), "{text}");
+        }
         return;
     }
     complete(&mut h, "second answer only in Home");
@@ -1060,12 +1049,11 @@ fn tell_without_owner(running: bool) {
         queue: true,
         reply: tx,
     });
-    assert!(
-        rx.recv_timeout(std::time::Duration::from_secs(2))
-            .unwrap()
-            .unwrap()
-            .starts_with("outcome: done")
-    );
+    let outcome = rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap()
+        .unwrap();
+    assert!(outcome.starts_with("outcome: done"), "{outcome}");
     h.brain
         .step(Input::from(AgentEvent::Up(vec![session("running")])));
     h.connect_home();

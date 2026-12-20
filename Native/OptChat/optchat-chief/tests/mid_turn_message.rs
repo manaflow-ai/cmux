@@ -1240,15 +1240,10 @@ fn restart_threads_the_resumed_answer_under_the_last_confirmed_correction() {
         h.brain.state().last_answers,
         ["msg_1".to_owned(), later.id.clone()]
     );
-    assert!(
-        h.owner
-            .lock()
-            .unwrap()
-            .ops
-            .iter()
-            .any(|(_, op)| matches!(op,
-        cmux_conversation::Op::MessageSend { answers, reply_to: Some(target),.. }
+    let owner = h.owner.lock().unwrap();
+    assert!(owner.ops.iter().any(|(_, op)| {
+        matches!(op, cmux_conversation::Op::MessageSend { answers, reply_to: Some(target), .. }
             if !answers.contains(&missing.id) && answers.contains(&later.id)
-            && target.message_id == later.id))
-    );
+            && target.message_id == later.id)
+    }));
 }

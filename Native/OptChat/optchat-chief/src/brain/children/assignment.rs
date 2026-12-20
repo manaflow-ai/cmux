@@ -2,10 +2,7 @@
 //! A directly addressed turn, carry, or task notice belongs in the child
 //! conversation. Its answer must never become the parent's result.
 
-use super::{
-    AcpmuxEvent, BACKGROUND_KEPT, Value, bg_ids, inbox_notice_messages, inbox_notice_threads,
-    is_notice,
-};
+use super::{AcpmuxEvent, Value};
 use crate::state::{SubRecord, TaskGroup as Notifications};
 use std::collections::HashMap;
 
@@ -34,7 +31,7 @@ impl Sources<'_> {
             return;
         }
         self.0.push((id.to_owned(), tool.map(str::to_owned)));
-        let excess = self.0.len().saturating_sub(BACKGROUND_KEPT * 2);
+        let excess = self.0.len().saturating_sub(super::BACKGROUND_KEPT * 2);
         self.0.drain(..excess);
     }
     fn owns_prompt(&self, prompt: &str) -> bool {
@@ -59,7 +56,7 @@ impl Sources<'_> {
     // A digest can contain several unrelated completions. Accept all
     // parts or none, including inbox wakes that only carry prompt ids.
     fn notice(&self, e: &AcpmuxEvent) -> bool {
-        if !is_notice(&e.msg) {
+        if !super::is_notice(&e.msg) {
             return false;
         }
         let provenance = e.msg.get("_meta").and_then(|m| m.get("provenance"));
@@ -82,9 +79,9 @@ impl Sources<'_> {
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .chain(inbox_notice_messages(provenance))
+                .chain(super::inbox_notice_messages(provenance))
                 .all(|m| m.get("provenance").is_none_or(owns) && prompt_ok(m.get("promptId")))
-            && inbox_notice_threads(provenance)
+            && super::inbox_notice_threads(provenance)
                 .flat_map(|t| {
                     t.get("promptIds")
                         .and_then(Value::as_array)
@@ -191,7 +188,7 @@ pub(in super::super) fn assignment_events(
                     // background_after. Its reply is excluded at the
                     // matching turn_started, as for any private input.
                     return !private
-                        || (is_notice(&e.msg)
+                        || (super::is_notice(&e.msg)
                             && super::notice_task_ids(&e.msg)
                                 .iter()
                                 .any(|key| tasks.knows_task(key)));
@@ -280,7 +277,7 @@ pub(in super::super) fn assignment_events(
                         return false;
                     }
                 }
-                "inbox" if is_notice(&e.msg) => return tasks.notice(e),
+                "inbox" if super::is_notice(&e.msg) => return tasks.notice(e),
                 "inbox" | "inbox_removed" | "inbox_read" | "inbox_noticed" => return true,
                 _ => {}
             }
@@ -294,7 +291,7 @@ pub(in super::super) fn assignment_events(
         if e.dir == "in" && e.kind == "tool_call_update" {
             let text = Value::Object(e.msg.clone()).to_string();
             if text.contains("bg_start") {
-                for key in bg_ids(&text) {
+                for key in super::bg_ids(&text) {
                     tasks.remember(&key, None);
                 }
             }
