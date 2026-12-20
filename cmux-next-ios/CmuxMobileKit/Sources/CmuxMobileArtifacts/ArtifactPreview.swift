@@ -1,6 +1,7 @@
 #if os(iOS)
 import AVKit
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxSpinner
 import PDFKit
 import QuickLook
@@ -196,6 +197,9 @@ public struct ArtifactPreview: View {
 
     private var moreMenu: some View {
         Menu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("artifacts.preview.more")
+            #endif
             if !isDeadEnd, let shareItem {
                 // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
                 ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {

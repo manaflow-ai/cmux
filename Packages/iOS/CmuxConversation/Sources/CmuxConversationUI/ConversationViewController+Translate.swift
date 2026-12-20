@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import CmuxConversationCore
 import CmuxConversationTranslation
+import CmuxMobileSupport
 import SwiftUI
 import UIKit
 
@@ -158,6 +159,9 @@ extension ConversationViewController {
         indicatorView.isHidden = indicator == nil
         if let indicator {
             indicatorView.setTitle(ConversationTranslationText.indicatorTitle(indicator))
+            #if DEBUG
+            MenuBuildProbe.built("chief.translation")
+            #endif
             var actions: [UIMenuElement] = []
             if case let .waitingForDownload(source) = indicator {
                 let title = String(format: String(localized: "conversation.translate.indicator.download", defaultValue: "Download %@", bundle: .module), ConversationTranslationText.languageName(source))

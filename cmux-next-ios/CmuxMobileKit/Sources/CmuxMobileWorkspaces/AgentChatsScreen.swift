@@ -607,6 +607,10 @@ struct AgentChatsList: View {
         }
         .disabled(model.busyID != nil)
         .contextMenu {
+            #if DEBUG
+            let _ = MenuBuildProbe.built("agentChats.row")
+            let _ = MenuBuildProbe.built("agentChats.row.\(chat.id)")
+            #endif
             Button("Open in This Workspace", systemImage: "plus.square.on.square") {
                 Task { await model.run(chat) { await openHere(chat) } }
             }

@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileArtifacts
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxSpinner
@@ -348,6 +349,9 @@ struct PromptMenuButtons: View {
     var hasRows: Bool { turn.incoming == nil }
 
     var body: some View {
+        #if DEBUG
+        let _ = MenuBuildProbe.built("chat.prompt.menu")
+        #endif
         if hasRows {
             if isLast {
                 Button("Edit and Resend", systemImage: "pencil") { context.editAndResend(turnID: turn.id) }

@@ -33,6 +33,7 @@ public enum ArtifactFilter: String, CaseIterable, Identifiable, Sendable {
 
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileSupport
 import SwiftUI
 
 /// Navigation and view state of one artifacts browser (the demo driver sets it too).
@@ -96,6 +97,9 @@ public struct ArtifactsBrowser: View {
                         ForEach(shown) { artifact in
                                 NavigationLink(value: artifact) { ArtifactRow(artifact: artifact) }
                                     .contextMenu {
+                                        #if DEBUG
+                                        let _ = MenuBuildProbe.built("artifacts.row")
+                                        #endif
                                         Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
                                     }
                                     .swipeActions(edge: .trailing) {
