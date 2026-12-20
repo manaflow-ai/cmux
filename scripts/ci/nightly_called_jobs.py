@@ -73,9 +73,11 @@ def inline_moved_jobs(text: str, workflows: Path | None = None) -> str:
         head = re.match(rf"  {re.escape(job)}:[^\n]*\n", callee_text[body_span[0]:]).end()
         start, end = body_span[0] + head, body_span[1]
         edits = []
-        for token in yaml.scan(callee_text):
-            if isinstance(token, (yaml.AnchorToken, yaml.AliasToken)) and start <= token.start_mark.index < end:
-                edits.append((token.start_mark.index + 1, token.end_mark.index, "moved-" + token.value))
+        if "&" in callee_text or "*" in callee_text:
+            yaml_loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+            for token in yaml.scan(callee_text, Loader=yaml_loader):
+                if isinstance(token, (yaml.AnchorToken, yaml.AliasToken)) and start <= token.start_mark.index < end:
+                    edits.append((token.start_mark.index + 1, token.end_mark.index, "moved-" + token.value))
         body = callee_text
         for lo, hi, new in sorted(edits, reverse=True):
             body = body[:lo] + new + body[hi:]

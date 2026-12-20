@@ -8,6 +8,7 @@ Blacksmith/Namespace (2026-12-08); its tests are gone and other guards import th
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
@@ -701,6 +702,33 @@ def excludes_fork_pull_request(condition: object) -> bool:
         return False
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_ORIG_WORKFLOW_JOBS = workflow_jobs.jobs
+
+
+def _compute_fork_excluded_job_lines(text: str) -> frozenset[int]:
+    jobs = workflow_jobs.jobs(text)
+    if not any(excludes_fork_pull_request(job.get("if")) for job in jobs.values()):
+        return frozenset()
+    if "*" in text and any(isinstance(token, yaml.tokens.AliasToken) for token in yaml.scan(text, Loader=_YAML_LOADER)):
+        return frozenset()
+    document = yaml.compose(text, Loader=_YAML_LOADER)
+    excluded: set[int] = set()
+    for key, value in document.value:
+        if key.value != "jobs" or not isinstance(value, yaml.MappingNode) or value.flow_style:
+            continue
+        for job_key, job_value in value.value:
+            if (isinstance(job_value, yaml.MappingNode) and not job_value.flow_style
+                    and excludes_fork_pull_request(jobs[job_key.value].get("if"))):
+                excluded.update(range(job_key.start_mark.line + 2, job_value.end_mark.line + 1))
+    return frozenset(excluded)
+
+
+@functools.lru_cache(maxsize=512)
+def _cached_fork_excluded_job_lines(text: str) -> frozenset[int]:
+    return _compute_fork_excluded_job_lines(text)
+
+
 def fork_excluded_job_lines(text: str) -> set[int]:
     """Whole source lines belonging only to jobs proven unreachable by forks.
 
@@ -710,19 +738,9 @@ def fork_excluded_job_lines(text: str) -> set[int]:
     Inline/flow mappings likewise remain checked rather than exempting a line
     that could contain another job or workflow-level value.
     """
-    jobs = workflow_jobs.jobs(text)
-    if any(isinstance(token, yaml.tokens.AliasToken) for token in yaml.scan(text)):
-        return set()
-    document = yaml.compose(text)
-    excluded = set()
-    for key, value in document.value:
-        if key.value != "jobs" or not isinstance(value, yaml.MappingNode) or value.flow_style:
-            continue
-        for job_key, job_value in value.value:
-            if (isinstance(job_value, yaml.MappingNode) and not job_value.flow_style
-                    and excludes_fork_pull_request(jobs[job_key.value].get("if"))):
-                excluded.update(range(job_key.start_mark.line + 2, job_value.end_mark.line + 1))
-    return excluded
+    if workflow_jobs.jobs is _ORIG_WORKFLOW_JOBS:
+        return set(_cached_fork_excluded_job_lines(text))
+    return set(_compute_fork_excluded_job_lines(text))
 
 
 # Owned Macs take our own branches' jobs (Leo, 2026-11-19: "if we literally dont allow forks to run on ours

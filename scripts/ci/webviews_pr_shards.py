@@ -313,6 +313,42 @@ def fold_into_shard1(repo: Path, count: int, selected: set[str] | None, direct: 
     return {1: sorted({*mine, *extra})}
 
 
+def distribute_sampled_hits(
+    repo: Path,
+    count: int,
+    direct: set[str],
+    hits: dict[int, set[str]],
+    sample: list[int],
+    needed: list[int],
+    split: dict[int, set[str]] | None = None,
+) -> tuple[list[int], dict[int, list[str]], str]:
+    """Place touched tests from non-sampled shards (`hits`) on shard 1 up to FOLD_MAX, or spread them round-robin
+    across extra shards from `needed` so shard 1 never overflows FOLD_MAX extra tests on a wide/sampled PR.
+    """
+    if not hits:
+        return sorted({1, *sample}), with_shard1(repo, count, None, direct, {}, split=split), ""
+    all_outside = sorted({f.removeprefix(wa.WEB) for hit in hits.values() for f in hit})
+    outside = len(all_outside)
+    if outside <= FOLD_MAX or not needed:
+        return (
+            sorted({1, *sample}),
+            with_shard1(repo, count, None, direct, hits, split=split),
+            f", and {outside} touched tests in shard 1",
+        )
+    cap = max(1, FOLD_MAX)
+    k = min(len(needed), (outside + cap - 1) // cap)
+    extra = sorted((sorted(hits) + [s for s in needed if s not in hits])[:k])
+    buckets: dict[int, list[str]] = {s: [] for s in extra}
+    for idx, path in enumerate(all_outside):
+        buckets[extra[idx % k]].append(path)
+    own = {**{s: sorted(files) for s, files in buckets.items()}, **with_shard1(repo, count, None, direct, {}, split=split)}
+    return (
+        sorted({1, *sample, *extra}),
+        own,
+        f", and {outside} touched tests across {k} extra shards ({','.join(map(str, extra))})",
+    )
+
+
 def sampled_shards(head_sha: str, count: int) -> list[int]:
     """SAMPLE_COUNT shards from 2 to COUNT, the same for one head commit and different across commits."""
     rest = list(range(2, count + 1))
@@ -338,18 +374,18 @@ def pick(repo: Path, base: str, head: str, count: int,
         if direct is None:
             return everything, why, {}
         head_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", head], capture_output=True, text=True,
-                                  check=True).stdout.strip()
+                                  check=True, timeout=30).stdout.strip()
         sample = sampled_shards(head_sha, count)
         # The sampled shards run their whole split (the selection is every file for these inputs); touched tests
-        # in the other shards past 1 run in shard 1, as below.
+        # in the other shards past 1 run in shard 1 up to FOLD_MAX, or spread across extra shards past FOLD_MAX.
         needed = [shard for shard in everything[1:] if shard not in sample]
         split = all_shard_files(repo, count, None, needed) if direct else {}
         hits = {shard: split[shard] & direct for shard in needed if direct}
         hits = {shard: hit for shard, hit in hits.items() if hit}
-        outside = sum(len(hit) for hit in hits.values())
+        picked_shards, own, extra_why = distribute_sampled_hits(repo, count, direct, hits, sample, needed, split=split)
         why = (f"{', '.join(sampled_inputs)} changed: shard 1 and {SAMPLE_WHY} {','.join(map(str, sample))} of "
-               f"{count} (from head {head_sha[:12]})" + (f", and {outside} touched tests in shard 1" if hits else ""))
-        return sorted({1, *sample}), why, with_shard1(repo, count, None, direct, hits, split=split)
+               f"{count} (from head {head_sha[:12]}){extra_why}")
+        return picked_shards, why, own
     direct, why = touched(selector, files)
     if direct is None:
         return everything, why, {}
@@ -558,17 +594,17 @@ def classify(repo: Path, base: str, head: str, count: int,
             direct |= found
     if wide:
         head_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", head], capture_output=True, text=True,
-                                  check=True).stdout.strip()
+                                  check=True, timeout=30).stdout.strip()
         sample = sampled_shards(head_sha, count)
         needed = [shard for shard in everything[1:] if shard not in sample]
         split = all_shard_files(repo, count, None, needed) if direct else {}
         hits = {shard: split[shard] & direct for shard in needed if direct}
         hits = {shard: hit for shard, hit in hits.items() if hit}
-        outside = sum(len(hit) for hit in hits.values())
+        picked_shards, own, extra_why = distribute_sampled_hits(repo, count, direct, hits, sample, needed, split=split)
         more = f" (and {len(wide) - 1} more)" if len(wide) > 1 else ""
         why = (f"{wide[0]}{more}: shard 1 and {SAMPLE_WHY} {','.join(map(str, sample))} of {count} (from head "
-               f"{head_sha[:12]})" + (f", and {outside} touched tests in shard 1" if hits else ""))
-        return "sampled", sorted({1, *sample}), why, with_shard1(repo, count, None, direct, hits, split=split)
+               f"{head_sha[:12]}){extra_why}")
+        return "sampled", picked_shards, why, own
     if not direct:
         return "sampled", [1], "the change touches no webviews test: shard 1's checks, no test file", {1: []}
     selected, _ = selector.select(rest)

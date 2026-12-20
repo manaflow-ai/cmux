@@ -25,6 +25,7 @@ the gate, and the post-publish smoke (nightly-next-launch-smoke.yml) acts after 
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import importlib.util
 import json
@@ -47,6 +48,29 @@ import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly-next-launch-smoke.yml"
 NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 GATE = ROOT / "scripts" / "ci" / "nightly-steps" / "launch-smoke-gate.sh"
+
+
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=16)
+def _load_yaml_cached(path_str: str, mtime_ns: int, size: int):
+    del mtime_ns, size
+    return yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+
+
+def _load_yaml(path: Path):
+    st = path.stat()
+    return _clone_yaml(_load_yaml_cached(str(path), st.st_mtime_ns, st.st_size))
 
 
 def load(name: str, path: Path):
@@ -386,7 +410,7 @@ class DmgDigestTests(unittest.TestCase):
         self.assertEqual(smoke.pick(unsigned)[3], "")
 
     def test_the_download_step_verifies_the_bytes(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _load_yaml(WORKFLOW)["jobs"]
         self.assertEqual(jobs["pick"]["outputs"]["ed_signature"], "${{ steps.feed.outputs.ed_signature }}")
         self.assertEqual(workflow_jobs.resolve(jobs["smoke"]).env["DMG_ED_SIGNATURE"], "${{ needs.pick.outputs.ed_signature }}")
         sparse = jobs["smoke"]["steps"][0]["with"]["sparse-checkout"].split()
@@ -432,10 +456,10 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.text = WORKFLOW.read_text(encoding="utf-8")
-        cls.workflow = yaml.safe_load(cls.text)
+        cls.workflow = _load_yaml(WORKFLOW)
         cls.jobs = cls.workflow["jobs"]
         cls.nightly_text = NIGHTLY.read_text(encoding="utf-8")
-        cls.nightly = yaml.safe_load(cls.nightly_text)
+        cls.nightly = _load_yaml(NIGHTLY)
 
     def test_the_publish_job_never_needs_the_smoke(self) -> None:
         publish = self.nightly["jobs"]["publish-nightly"]
@@ -627,7 +651,7 @@ class InFlightTests(unittest.TestCase):
         self.assertEqual(smoke.in_flight(runs, lambda run: done[run], 200, own_run=8), 7)
 
     def test_a_scheduled_tick_starts_no_second_smoke(self) -> None:
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = _load_yaml(WORKFLOW)["jobs"]
         steps = {step.get("id"): step for step in jobs["pick"]["steps"]}
         self.assertIn("nightly_next_launch_smoke.py in-flight", steps["in-flight"]["run"])
         self.assertEqual(jobs["pick"]["outputs"]["in_flight"], "${{ steps.in-flight.outputs.in_flight }}")
@@ -704,7 +728,7 @@ class PrePublishGateTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))["jobs"]
+        cls.jobs = _load_yaml(NIGHTLY)["jobs"]
 
     def smoke_step(self, job: str) -> tuple[list, int]:
         steps = self.jobs[job]["steps"]
@@ -1174,7 +1198,7 @@ class PostPublishSeededHomeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.text = WORKFLOW.read_text(encoding="utf-8")
-        cls.steps = {step.get("name"): step for step in yaml.safe_load(cls.text)["jobs"]["smoke"]["steps"]}
+        cls.steps = {step.get("name"): step for step in _load_yaml(WORKFLOW)["jobs"]["smoke"]["steps"]}
 
     def test_the_smoke_asks_the_harness_for_both_homes_in_its_one_call_and_never_for_the_daemon(self) -> None:
         launch = self.steps["Launch the app from a fresh home"]["run"]
@@ -1245,7 +1269,7 @@ class RecordTheVerdictStepTests(unittest.TestCase):
 
     def run_step(self, attempts: list[tuple[int, dict]], judge: str | None = None) -> tuple[int, str, str, str]:
         """(exit, output, GITHUB_OUTPUT, summary). JUDGE: the text of another nightly_next_launch_smoke.py."""
-        step = next(s for s in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["smoke"]["steps"]
+        step = next(s for s in _load_yaml(WORKFLOW)["jobs"]["smoke"]["steps"]
                     if s.get("name") == "Record the verdict")
         self.assertNotIn("${{", step["run"])  # nothing for the runner to expand: the text below is what runs
         with tempfile.TemporaryDirectory() as tmp:

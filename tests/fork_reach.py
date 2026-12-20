@@ -9,6 +9,7 @@ tests/test_ci_fork_reachable_owned_labels.py fails on an owned label a fork's co
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
@@ -37,8 +38,14 @@ class Unknown:
 TOKEN = re.compile(r"""\s*(?:(?P<num>-?\d+(?:\.\d+)?)|(?P<str>'(?:[^']|'')*')|(?P<op>==|!=|<=|>=|&&|\|\||[!<>()\[\],.*])|(?P<id>[A-Za-z_][A-Za-z0-9_-]*))""")
 
 
-def tokenize(s: str):
-    out, i = [], 0
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_ORIG_SAFE_LOAD = yaml.safe_load
+
+
+@functools.lru_cache(maxsize=4096)
+def _tokenize_cached(s: str) -> tuple[tuple[str, str], ...]:
+    out: list[tuple[str, str]] = []
+    i = 0
     while i < len(s):
         if s[i:].strip() == "":
             break
@@ -52,7 +59,11 @@ def tokenize(s: str):
                 if k == "str":
                     v = v[1:-1].replace("''", "'")
                 out.append((k, v))
-    return out
+    return tuple(out)
+
+
+def tokenize(s: str):
+    return list(_tokenize_cached(s))
 
 
 def truthy(v):
@@ -286,7 +297,7 @@ class Parser:
 
 
 def evaluate(expr: str, resolve):
-    toks = tokenize(expr)
+    toks = _tokenize_cached(expr)
     p = Parser(toks, Ctx(resolve))
     vals = p.expr()
     if p.i != len(toks):
@@ -300,14 +311,22 @@ import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in
 EXPR = gh_expressions.EXPRESSION
 
 
+@functools.lru_cache(maxsize=4096)
+def _unwrap_expr(s: str) -> str | None:
+    if "${{" not in s:
+        return None
+    m = EXPR.fullmatch(s)
+    return m.group(1) if m else None
+
+
 def eval_value(value, resolve):
     """A YAML scalar that may hold ${{ }}: possible values."""
     if not isinstance(value, str):
         return [value]
     s = value.strip()
-    m = EXPR.fullmatch(s)
-    if m:
-        return evaluate(m.group(1), resolve)
+    inner = _unwrap_expr(s)
+    if inner is not None:
+        return evaluate(inner, resolve)
     if "${{" in s:
         parts = EXPR.split(s)
         results = [""]
@@ -329,9 +348,9 @@ def eval_if(cond, resolve):
     if isinstance(cond, bool):
         return [cond]
     s = str(cond).strip()
-    m = EXPR.fullmatch(s)
-    if m:
-        s = m.group(1)
+    inner = _unwrap_expr(s)
+    if inner is not None:
+        s = inner
     elif "${{" in s:
         return [Unknown("if-interp")]
     vals = evaluate(s, resolve)
@@ -409,13 +428,13 @@ def make_resolver(event: str, matrix: dict | None, inputs: dict | None,
         fixed.pop("github.base_ref")
     if action is not None:
         fixed["github.event.action"] = action
+    fixed_lower = {k.lower(): v for k, v in fixed.items()}
 
     def resolve(path):
         key = ".".join(path)
         lk = key.lower()
-        for k, v in fixed.items():
-            if k.lower() == lk:
-                return [v]
+        if lk in fixed_lower:
+            return [fixed_lower[lk]]
         if path[0] == "secrets":
             return [""] if event == "pull_request" else [Unknown(key)]
         if path[0] == "inputs" and inputs is None and event == "pull_request":
@@ -482,7 +501,9 @@ def audit(root: Path):
     docs = {}
     for p in sorted(wf_dir.glob("*.y*ml")):
         try:
-            docs[p.name] = yaml.safe_load(p.read_text()) or {}
+            raw = p.read_text()
+            loaded = yaml.load(raw, Loader=_YAML_LOADER) if yaml.safe_load is _ORIG_SAFE_LOAD else yaml.safe_load(raw)
+            docs[p.name] = loaded or {}
         except Exception as e:  # noqa: BLE001
             print(f"WARN {p.name}: {e}", file=sys.stderr)
     findings = []
@@ -497,29 +518,47 @@ def audit(root: Path):
             needs = job.get("needs") or []
             return {needs} if isinstance(needs, str) else set(needs) if isinstance(needs, list) else set()
 
+        deps = {job_id: dependencies(job) for job_id, job in jobs.items() if isinstance(job, dict)}
+        cached_if: dict[str, tuple[frozenset[str], list | None, Exception | None]] = {}
+
         while True:
             new = set()
             for job_id, job in jobs.items():
                 if not isinstance(job, dict) or job_id in skipped:
                     continue
-                resolve = make_resolver(event, None, inputs, action, skipped & dependencies(job))
+                rel_skipped = frozenset(skipped & deps[job_id])
+                prev = cached_if.get(job_id)
+                if prev is not None and prev[0] == rel_skipped:
+                    continue
+                resolve = make_resolver(event, None, inputs, action, rel_skipped)
                 try:
-                    if all(v is False for v in eval_if(job.get("if"), resolve)):
+                    ifv = eval_if(job.get("if"), resolve)
+                    cached_if[job_id] = (rel_skipped, ifv, None)
+                    if all(v is False for v in ifv):
                         new.add(job_id)
-                except Exception:  # noqa: BLE001
-                    pass  # fail closed: report an unparsed condition in the normal walk below
+                except Exception as exc:  # noqa: BLE001
+                    cached_if[job_id] = (rel_skipped, None, exc)
             if not new:
                 break
             skipped.update(new)
         for job_id, job in jobs.items():
             if not isinstance(job, dict):
                 continue
-            base_resolve = make_resolver(event, None, inputs, action, skipped & dependencies(job))
-            try:
-                ifv = eval_if(job.get("if"), base_resolve)
-            except Exception as e:  # noqa: BLE001
-                ifv = [None]
-                findings.append(dict(wf=name, job=job_id, event=event, via=via, kind="parse-error", detail=f"if: {e}"))
+            rel_skipped = frozenset(skipped & deps[job_id])
+            base_resolve = make_resolver(event, None, inputs, action, rel_skipped)
+            prev = cached_if.get(job_id)
+            if prev is not None and prev[0] == rel_skipped:
+                if prev[2] is not None:
+                    ifv = [None]
+                    findings.append(dict(wf=name, job=job_id, event=event, via=via, kind="parse-error", detail=f"if: {prev[2]}"))
+                else:
+                    ifv = prev[1]
+            else:
+                try:
+                    ifv = eval_if(job.get("if"), base_resolve)
+                except Exception as e:  # noqa: BLE001
+                    ifv = [None]
+                    findings.append(dict(wf=name, job=job_id, event=event, via=via, kind="parse-error", detail=f"if: {e}"))
             if all(v is False for v in ifv):
                 continue
             uses = job.get("uses")

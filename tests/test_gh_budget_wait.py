@@ -9,6 +9,7 @@ gh calls of every job on the publish path, with room in timeout-minutes for the 
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -30,6 +31,25 @@ import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "gh_budget_wait.sh"
 NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=8)
+def _parse_yaml_text(text: str):
+    import yaml  # noqa: PLC0415
+    return yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+
+def _load_yaml_text(text: str):
+    return _clone_yaml(_parse_yaml_text(text))
 
 # The fake gh: `api rate_limit` reports an exhausted core budget that reset a moment ago (so a
 # wait is the secondary-limit backoff, capped by GH_BUDGET_WAIT_MAX_SECONDS); any other call fails for
@@ -254,7 +274,10 @@ fi
         for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
             if path.name in ("nightly.yml", "nightly-build-app.yml"):
                 continue
-            jobs = yaml.safe_load(path.read_text())["jobs"]
+            raw = path.read_text(encoding="utf-8")
+            if "gh_budget_wait" not in raw and "\\" not in raw:
+                continue
+            jobs = yaml.load(raw, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["jobs"]
             for name, job in jobs.items():
                 for step in job.get("steps", []):
                     for match in install.finditer(step.get("run", "") or ""):
@@ -350,8 +373,7 @@ fi
     def test_every_nightly_next_gh_job_has_a_second_token(self) -> None:
         # Leo (c-bedbdb1917): "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES." Each job on
         # nightly-next's path whose gh calls ran on github.token alone carries the CI pools' own hours.
-        import yaml
-        jobs = yaml.safe_load(nightly_source())["jobs"]
+        jobs = _load_yaml_text(nightly_source())["jobs"]
         for name in ("resolve-nightly-cmux-tui-client", "published-build"):
             spares = jobs[name].get("env", {}).get("GH_TOKEN_SPARES", "")
             self.assertIn("secrets.CI_POOL_TOKEN_1", spares, name)
@@ -826,8 +848,7 @@ BOUNDED_WAIT_STEPS = {
 class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        import yaml
-        cls.jobs = yaml.safe_load(nightly_source())["jobs"]
+        cls.jobs = _load_yaml_text(nightly_source())["jobs"]
 
     def test_publish_path_jobs_install_the_wrapper_before_their_gh_calls(self) -> None:
         for name in PUBLISH_PATH:
@@ -882,8 +903,7 @@ class WorkflowTests(unittest.TestCase):
         job = self.jobs["close-nightly-failure-issue"]
         callee = job.get("uses", "")
         if callee.startswith("./.github/workflows/"):
-            import yaml
-            job = yaml.safe_load((ROOT / callee[2:]).read_text())["jobs"]["close-nightly-failure-issue"]
+            job = _load_yaml_text((ROOT / callee[2:]).read_text())["jobs"]["close-nightly-failure-issue"]
         scripts = [s for s in job["steps"] if "github-script" in str(s.get("uses", ""))]
         self.assertTrue(scripts)
         for step in scripts:
@@ -1001,8 +1021,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn("attest-build-provenance", str(step.get("uses", "")), step.get("name"))
         # nightly.yml runs the sign step as scripts/ci/nightly-steps/inline-11-*.sh to stay under GitHub's size
         # limit: read its commands in place.
-        import yaml
-        expanded = yaml.safe_load(nightly_text())["jobs"]["attest-nightly-remote-daemon"]["steps"]
+        expanded = _load_yaml_text(nightly_text())["jobs"]["attest-nightly-remote-daemon"]["steps"]
         sign = expanded[[s.get("name") for s in expanded].index("Sign the SSH daemon provenance offline")]
         self.assertIn("scripts/ci/attest-offline/sign.mjs", sign["run"])
         self.assertIn("remote-daemon-assets/cmuxd-remote-*", sign["run"])

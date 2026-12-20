@@ -27,6 +27,7 @@ class FastYamlSitecustomizeTest(unittest.TestCase):
             capture_output=True,
             text=True,
             check=True,
+            timeout=30,
         )
         return proc.stdout.strip()
 
@@ -46,6 +47,12 @@ class BaseSub(yaml.BaseLoader):
 assert yaml.load("on: true\\n", Loader=BaseSub) == {"on": "true"}
 node = yaml.compose("k: v\\n", Loader=yaml.SafeLoader)
 assert node is not None and node.start_mark.line == 0
+node_default = yaml.compose("k: v\\n")
+assert node_default is not None and node_default.start_mark.line == 0
+tokens = list(yaml.scan("a: &x 1\\nb: *x\\n"))
+assert any(isinstance(t, yaml.tokens.AliasToken) for t in tokens)
+events = list(yaml.parse("k: hello\\n"))
+assert any(isinstance(e, yaml.events.ScalarEvent) and e.value == "hello" for e in events)
 print("OK")
 """,
             extra_pythonpath=[str(FAST_YAML_DIR)],

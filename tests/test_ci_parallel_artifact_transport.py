@@ -6,6 +6,9 @@ provider digest, and the inner archive SHA-256 stay mandatory, and every miss
 must leave the canonical actions/download-artifact step enabled.
 """
 
+from __future__ import annotations
+
+import functools
 import hashlib
 import importlib.util
 import io
@@ -31,6 +34,27 @@ spec = importlib.util.spec_from_file_location(
 )
 transport = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(transport)
+
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=8)
+def _parse_yaml_text(text: str):
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
+def _load_yaml_text(text: str):
+    return _clone_yaml(_parse_yaml_text(text))
+
 
 WORKFLOW = (ROOT / ".github/workflows/ci-macos.yml").read_text(encoding="utf-8")
 CONSUMERS = ("cli-product-tests",)
@@ -154,7 +178,7 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("if: always()", finalize)
         self.assertIn("CMUX_NODE_PRODUCT_CACHE_LEASE: ${{ steps.node-products.outputs.lease }}", finalize)
         self.assertIn("node_product_cache.py finalize", finalize)
-        jobs = yaml.safe_load(WORKFLOW)["jobs"]
+        jobs = _load_yaml_text(WORKFLOW)["jobs"]
         # The R2 transport needs id-token to mint its token.
         self.assertEqual(jobs["cli-product-tests"]["permissions"],
                          {"contents": "read", "actions": "read", "id-token": "write"})
@@ -706,7 +730,7 @@ class LiveCodeOverlayTransportTests(IOSProductTransportTests):
 
 class LiveCodeOverlayWiringTests(unittest.TestCase):
     def test_sign_job_tries_parallel_ranges_then_the_unchanged_download(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
+        jobs = _load_yaml_text((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
         # The graft runs on the pool in prepare-live-code-variant; the signer only signs.
         build, sign = jobs["build-live-code-variant"], jobs["prepare-live-code-variant"]
         self.assertIn("upload-live-code-retry", build["outputs"]["overlay_id"])

@@ -158,6 +158,117 @@ class WebviewsPrShardsFilesOutTests(unittest.TestCase):
                 self.assertEqual(len(json.loads(stdout)), 4)
                 self.assertFalse(files_out.exists())
 
+    def test_sampled_wide_overflow_distributes_touched_tests_across_extra_shards(self) -> None:
+        """A wide/batched PR (e.g. preload.ts + gallery helper touching 676 tests) must not stuff >FOLD_MAX tests into shard 1."""
+        head = "b" * 40
+        count = 24
+        sample = wps.sampled_shards(head, count)
+        # 24 shards * 28 tests = 672 tests total (28 in shard 1, 56 in 2 sampled shards, 588 outside).
+        split_map: dict[int, set[str]] = {
+            s: {f"webviews/src/gallery/t{s:02d}_{i:02d}.test.ts" for i in range(28)}
+            for s in range(1, count + 1)
+        }
+        all_tests = {t for files in split_map.values() for t in files}
+
+        class WideOverflowSelector(FakeSelector):
+            def __init__(self, repo: Path):
+                super().__init__(repo)
+                self.graph = FakeGraph(
+                    tests=all_tests,
+                    importers={"webviews/src/galleryFrame.ts": all_tests},
+                )
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            (td_path / "webviews" / "src").mkdir(parents=True)
+            (td_path / "webviews" / "test").mkdir(parents=True)
+            (td_path / "webviews" / "test" / "preload.ts").write_text("// preload\n")
+            (td_path / "webviews" / "src" / "galleryFrame.ts").write_text("export const frame = 1;\n")
+            with mock.patch.object(wa, "Selector", WideOverflowSelector), \
+                 mock.patch.object(wa, "changed", return_value=["webviews/test/preload.ts", "webviews/src/galleryFrame.ts"]), \
+                 mock.patch.object(wps, "full_to_batch", return_value=True), \
+                 mock.patch.object(wps, "fast_why", return_value=""), \
+                 mock.patch.object(wps.subprocess, "run", return_value=mock.Mock(stdout=head)), \
+                 mock.patch.object(wps, "all_shard_files", return_value={s: set(f) for s, f in split_map.items()}):
+                cls, shards, why, own = wps.classify(td_path, "HEAD^1", head, count)
+
+        self.assertEqual(cls, "sampled")
+        # Shard 1 only runs its own 28 touched tests (never stuffed with the 588 outside tests).
+        self.assertEqual(len(own[1]), 28)
+        # Sampled shards run their full split (absent from `own`), and extra shards each hold <= FOLD_MAX tests.
+        for s in sample:
+            self.assertIn(s, shards)
+            self.assertNotIn(s, own)
+        extra = [s for s in shards if s != 1 and s not in sample]
+        self.assertEqual(len(extra), (588 + wps.FOLD_MAX - 1) // wps.FOLD_MAX)
+        for s in extra:
+            self.assertIn(s, own)
+            self.assertLessEqual(len(own[s]), wps.FOLD_MAX)
+            self.assertGreater(len(own[s]), 0)
+        # Every touched test in non-sampled shards + shard 1 is covered exactly once.
+        covered = set(own[1])
+        for s in extra:
+            self.assertTrue(covered.isdisjoint(own[s]))
+            covered |= set(own[s])
+        expected_covered = {
+            t.removeprefix(wa.WEB) for s, files in split_map.items() if s not in sample for t in files
+        }
+        self.assertEqual(covered, expected_covered)
+        self.assertIn(f"{len(extra)} extra shards", why)
+
+    def test_sampled_small_hits_stay_folded_into_shard1_and_pick_overflow_spreads(self) -> None:
+        head = "c" * 40
+        count = 12
+        sample = wps.sampled_shards(head, count)
+        needed = [s for s in range(2, count + 1) if s not in sample]
+        # 1) <= FOLD_MAX outside tests stay folded into shard 1 (exact legacy behavior).
+        small_split = {s: set() for s in range(1, count + 1)}
+        small_split[needed[0]] = {"webviews/src/x.test.ts", "webviews/src/y.test.ts"}
+
+        class SmallSelector(FakeSelector):
+            def __init__(self, repo: Path):
+                super().__init__(repo)
+                self.graph = FakeGraph(
+                    tests=small_split[needed[0]],
+                    importers={"webviews/src/x.ts": small_split[needed[0]]},
+                )
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            (td_path / "webviews" / "src").mkdir(parents=True)
+            (td_path / "webviews" / "src" / "x.ts").write_text("export const x = 1;\n")
+            (td_path / "webviews" / "src" / "big.ts").write_text("export const big = 1;\n")
+
+            with mock.patch.object(wa, "Selector", SmallSelector), \
+                 mock.patch.object(wa, "changed", return_value=[".github/workflows/ci-web.yml", "webviews/src/x.ts"]), \
+                 mock.patch.object(wps.subprocess, "run", return_value=mock.Mock(stdout=head)), \
+                 mock.patch.object(wps, "all_shard_files", return_value={s: set(f) for s, f in small_split.items()}):
+                shards, why, own = wps.pick(td_path, "HEAD^1", head, count)
+            self.assertEqual(shards, sorted({1, *sample}))
+            self.assertEqual(own, {1: ["src/x.test.ts", "src/y.test.ts"]})
+            self.assertIn("2 touched tests in shard 1", why)
+
+            # 2) > FOLD_MAX outside tests in pick() spread across extra shards without overloading shard 1.
+            big_split = {s: {f"webviews/src/t{s}_{i:02d}.test.ts" for i in range(10)} for s in range(1, count + 1)}
+            all_big = {t for files in big_split.values() for t in files}
+
+            class BigSelector(FakeSelector):
+                def __init__(self, repo: Path):
+                    super().__init__(repo)
+                    self.graph = FakeGraph(tests=all_big, importers={"webviews/src/big.ts": all_big})
+
+            with mock.patch.object(wa, "Selector", BigSelector), \
+                 mock.patch.object(wa, "changed", return_value=[".github/workflows/ci-web.yml", "webviews/src/big.ts"]), \
+                 mock.patch.object(wps.subprocess, "run", return_value=mock.Mock(stdout=head)), \
+                 mock.patch.object(wps, "all_shard_files", return_value={s: set(f) for s, f in big_split.items()}):
+                shards2, _, own2 = wps.pick(td_path, "HEAD^1", head, count)
+            self.assertEqual(len(own2[1]), 10)
+            extra2 = [s for s in shards2 if s != 1 and s not in sample]
+            # 9 needed shards * 10 tests = 90 outside tests -> ceil(90/40) = 3 extra shards.
+            self.assertEqual(len(extra2), 3)
+            for s in extra2:
+                self.assertLessEqual(len(own2[s]), wps.FOLD_MAX)
+
 
 if __name__ == "__main__":
     unittest.main()

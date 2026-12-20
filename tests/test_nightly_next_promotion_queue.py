@@ -19,6 +19,7 @@ dispatch runs carry the evaluated titles and GitHub's cancel annotations.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -178,8 +179,27 @@ console.log(JSON.stringify({ target: state.target, writes, failed, notices, warn
 """
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=8)
+def _load_yaml_cached(path_str: str, mtime_ns: int, size: int):
+    del mtime_ns, size
+    return yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+
+
 def workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    st = WORKFLOW.stat()
+    return _clone_yaml(_load_yaml_cached(str(WORKFLOW), st.st_mtime_ns, st.st_size))
 
 
 def promote_job() -> dict:

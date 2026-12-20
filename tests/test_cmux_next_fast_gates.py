@@ -19,6 +19,7 @@ Two halves:
 from __future__ import annotations
 
 import contextlib
+import functools
 import importlib.util
 import io
 import json
@@ -96,8 +97,31 @@ def load(path: Path):
     return module
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=64)
+def _load_yaml_cached(path_str: str, mtime_ns: int, size: int):
+    del mtime_ns, size
+    return yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+
+
+def _load_yaml(path: Path):
+    st = path.stat()
+    return _clone_yaml(_load_yaml_cached(str(path), st.st_mtime_ns, st.st_size))
+
+
 def workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    return _load_yaml(WORKFLOW)
 
 
 def fast_gates_source() -> str:
@@ -136,9 +160,10 @@ class WorkflowShape(unittest.TestCase):
             self.assertFalse(declared[secret].get("required", False))
         callers = []
         for path in sorted(WORKFLOW.parent.glob("*.yml")):
-            if "uses: ./.github/workflows/cmux-next-fast-gates.yml" not in path.read_text():
+            raw = path.read_text(encoding="utf-8")
+            if "uses: ./.github/workflows/cmux-next-fast-gates.yml" not in raw:
                 continue
-            for name, caller in yaml.safe_load(path.read_text())["jobs"].items():
+            for name, caller in _load_yaml(path)["jobs"].items():
                 if caller.get("uses") != "./.github/workflows/cmux-next-fast-gates.yml":
                     continue
                 callers.append((path.name, name))
@@ -1173,7 +1198,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn("--compare-base", run["run"])
         self.assertEqual(run["env"]["BASE"], "${{ needs.resolve.outputs.base }}")
         # The same build setup as cmux-tui-spec.yml's clippy job, whose cache it reads and never saves.
-        spec = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-spec.yml").read_text(encoding="utf-8"))
+        spec = _load_yaml(ROOT / ".github/workflows/cmux-tui-spec.yml")
         spec_cache = next(s for s in spec["jobs"]["clippy"]["steps"] if s.get("uses", "").startswith("Swatinem/"))
         cache = next(s for s in steps if s.get("uses", "").startswith("Swatinem/"))
         self.assertEqual(cache["uses"], spec_cache["uses"])
@@ -1382,7 +1407,7 @@ class WorkflowShape(unittest.TestCase):
         # The gate reruns what a pull request's ci-web fails on, so a check that landed after the PR's CI
         # (2026-10-21: check:fixed-waits, past which #22967, #22975 and #23094 merged) runs before the merge.
         # ci-web runs the same script, with the merge parent as the base, so both compare per error.
-        doc = yaml.safe_load(CI_WEB.read_text(encoding="utf-8"))
+        doc = _load_yaml(CI_WEB)
         steps = [s for j in doc["jobs"].values() for s in j.get("steps", []) if s.get("id") == "webviews-check"]
         self.assertEqual(len(steps), 1)
         self.assertIn("scripts/ci/fast_gate_webviews_checks.py", steps[0]["run"])
@@ -1411,7 +1436,7 @@ class WorkflowShape(unittest.TestCase):
         # check after it, the type check and the tests included, was skipped; the PR's own TS2339 in
         # test/composer-row-layout.test.ts merged unseen. Every step between the setup and the tests keeps going
         # on a red, and the last step fails the job on any of them.
-        doc = yaml.safe_load(CI_WEB.read_text(encoding="utf-8"))
+        doc = _load_yaml(CI_WEB)
         steps = doc["jobs"]["react-apps-check-shard"]["steps"]
         names = [s.get("name", "") for s in steps]
         first, last = names.index("Setup Node") + 1, names.index("Test webviews")
@@ -1476,7 +1501,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertEqual([t for t in tests if not t.startswith(roots)], [])
 
     def test_wired_into_the_guards_tooling_tests(self):
-        guards = yaml.safe_load(GUARDS.read_text(encoding="utf-8"))
+        guards = _load_yaml(GUARDS)
         runs = " ".join(s.get("run", "") for s in guards["jobs"]["tooling-tests"]["steps"])
         self.assertIn("tests/test_cmux_next_fast_gates.py", runs)
 
@@ -2460,7 +2485,7 @@ class BunInstallScript(unittest.TestCase):
         self.assertIn("registry http://127.0.0.1:9/", result.stdout)
 
     def test_web_complexity_installs_through_it_with_the_package_cache(self):
-        doc = yaml.safe_load((ROOT / ".github/workflows/web-complexity.yml").read_text(encoding="utf-8"))
+        doc = _load_yaml(ROOT / ".github/workflows/web-complexity.yml")
         steps = doc["jobs"]["complexity"]["steps"]
         self.assertEqual(step_named(steps, "Install web dependencies")["run"],
                          "bash ../scripts/ci/bun-install.sh --frozen-lockfile")
@@ -2632,7 +2657,13 @@ class CiScriptsCallPortableTimeout(unittest.TestCase):
         # it, so the next nightly never set up during notarization. A `command -v timeout` on the line guards it.
         offenders = []
         for workflow_path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
-            jobs = (yaml.safe_load(workflow_path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+            raw = workflow_path.read_text(encoding="utf-8")
+            if "\\" not in raw and (
+                "timeout" not in raw
+                or not any(tok in raw for tok in ("macos-", "MACOS_RUNNER", "RUNNER_POOLS", "CI_NIGHTLY_", "glaeda-nightly"))
+            ):
+                continue
+            jobs = (yaml.load(raw, Loader=_YAML_LOADER) or {}).get("jobs") or {}
             for job_id, job in jobs.items():
                 if not isinstance(job, dict) or not MAC_RUNS_ON.search(str(job.get("runs-on", ""))):
                     continue
@@ -3660,7 +3691,7 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(self.module.ts_route(["cmux-tui/crates/acpmux/spec/acpmux-protocol.json"]), ["webviews"])
         self.assertEqual(self.module.ts_route(["webviews/README.md"]), [])
         # A plain pull request head into feat-cmux-next (no label, not handed to land) runs the route and the typecheck.
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = workflow()["jobs"]
         context = {"github.event_name": "pull_request", "github.event.action": "synchronize",
                    "github.event.pull_request.base.ref": "feat-cmux-next", "github.event.pull_request.draft": False,
                    "github.event.pull_request.labels.*.name": [],
@@ -3869,7 +3900,7 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
             self.assertIn(f"base={base}", seen_urls[0])
 
     def test_fast_gates_and_tui_spec_keep_actions_fallback(self):
-        fg = yaml.safe_load(WORKFLOW.read_text())
+        fg = workflow()
         for job_name, phase, opt_out in [
             ("static-checks", "fast-static-checks", "CI_FAST_STATIC_CHECKS_CONTROLLER"),
             ("compile-rust", "fast-compile-rust", "CI_FAST_COMPILE_RUST_CONTROLLER"),
@@ -3914,7 +3945,7 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
         # with it the draw ratchet, frame work contracts, changed-module tests and host identity tests, which the
         # controller's clippy-changed mode (scripts/ci/feat-parity-check.sh) does not run (job 145868679609).
         # tests/test_ci_tui_clippy_skipped_stops_job.py keeps that step unconditional.
-        tui_spec = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-spec.yml").read_text())
+        tui_spec = _load_yaml(ROOT / ".github/workflows/cmux-tui-spec.yml")
         ts_steps = tui_spec["jobs"]["clippy"]["steps"]
         self.assertEqual([s for s in ts_steps if s.get("id") == "controller"], [])
 

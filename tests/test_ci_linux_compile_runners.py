@@ -34,6 +34,7 @@ the compile and test suites below. Small routing/status jobs can keep the
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
@@ -283,8 +284,31 @@ def expected_selector(workflow: str, job_id: str, where: str, label: str) -> str
     return "${{ " + prefix + trusted_fallback(label, OTHER.get((workflow, job_id)), ref) + closing + " }}"
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=64)
+def _load_yaml_cached(path_str: str, mtime_ns: int, size: int):
+    del mtime_ns, size
+    return yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+
+
+def _load_yaml(path: Path) -> dict:
+    st = path.stat()
+    return _clone_yaml(_load_yaml_cached(str(path), st.st_mtime_ns, st.st_size))
+
+
 def load(name: str) -> dict:
-    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+    return _load_yaml(WORKFLOWS / name)
 
 
 def selector(job: dict, where: str) -> str:
@@ -457,7 +481,7 @@ class LinuxCompileRunners(unittest.TestCase):
                     )
 
     def test_every_listed_label_is_known_to_actionlint(self) -> None:
-        config = yaml.safe_load((ROOT / ".github" / "actionlint.yaml").read_text(encoding="utf-8"))
+        config = _load_yaml(ROOT / ".github" / "actionlint.yaml")
         known = set(config["self-hosted-runner"]["labels"])
         self.assertLessEqual({label for _, _, _, label in EXPECTED} | set(OTHER.values()) | {"cmux-fleet-linux-x64"}, known)
 

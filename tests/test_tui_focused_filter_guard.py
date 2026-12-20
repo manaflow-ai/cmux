@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import subprocess
 import sys
 import tempfile
@@ -24,8 +25,31 @@ FOCUSED_SENTINEL_STEPS = (
 )
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _clone_yaml(value):
+    t = type(value)
+    if t is dict:
+        return {k: _clone_yaml(v) for k, v in value.items()}
+    if t is list:
+        return [_clone_yaml(v) for v in value]
+    return value
+
+
+@functools.lru_cache(maxsize=8)
+def _load_yaml_cached(path_str: str, mtime_ns: int, size: int):
+    del mtime_ns, size
+    return yaml.load(Path(path_str).read_text(encoding="utf-8"), Loader=_YAML_LOADER)
+
+
+def _load_yaml(path: Path) -> dict:
+    st = path.stat()
+    return _clone_yaml(_load_yaml_cached(str(path), st.st_mtime_ns, st.st_size))
+
+
 def _test_job() -> dict:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     return workflow["jobs"]["test"]
 
 
@@ -48,7 +72,7 @@ def test_workflow_rejects_ignored_only_filter_from_name_difference() -> None:
 
 def test_macos_job_runs_the_focused_filter() -> None:
     """cx-jcfoz: a filtered dispatch ran the filter on Linux only and reported macOS green."""
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     for job_name in ("test", "macos"):
         steps = workflow["jobs"][job_name]["steps"]
         runs = [step for step in steps if "cmux-tui-focused-test.sh" in str(step.get("run", ""))]
@@ -127,7 +151,7 @@ def test_a_host_that_compiles_none_of_the_filtered_tests_passes_when_allowed() -
     code, calls = _run_focused("", "", {"CMUX_TUI_FOCUSED_ALLOW_NONE_ON_HOST": "1"})
     assert code == 0
     assert "some_filter -- --test-threads=2" not in calls
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     for job_name, allowed in (("macos", "1"), ("test", "1")):
         step = next(
             step
@@ -154,7 +178,7 @@ def _focused_count_step(job: dict) -> dict:
 
 def _run_gate(**env_overrides: str) -> tuple[int, str]:
     """Run hosted verification's gate step with every selected job green, then ENV_OVERRIDES."""
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     gate = workflow["jobs"]["hosted-verification"]
     step = next(s for s in gate["steps"] if s.get("name") == "Require selected verification jobs")
     env = {key: "success" for key, value in workflow_jobs.effective_env(workflow, gate).items() if key.endswith("_RESULT")}
@@ -181,7 +205,7 @@ def test_a_filter_that_one_host_runs_passes_and_one_that_no_host_runs_fails() ->
     code, output = _run_gate(MODE="full", TEST_FILTER="", LINUX_FOCUSED_SELECTED="0", MACOS_FOCUSED_SELECTED="0")
     assert code == 0, output
 
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     gate_env = workflow_jobs.effective_env(workflow, workflow["jobs"]["hosted-verification"])
     for job_name, variable in (("test", "LINUX_FOCUSED_SELECTED"), ("macos", "MACOS_FOCUSED_SELECTED")):
         job = workflow["jobs"][job_name]
@@ -425,7 +449,7 @@ def test_a_failed_core_build_skips_the_core_runner_and_still_runs_the_doc_tests(
 
 
 def test_tui_status_names_remain_stable() -> None:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     assert workflow["jobs"]["test"]["name"] == "test (${{ matrix.os }})"
     assert (
         workflow["jobs"]["hosted-verification"]["name"]
@@ -434,7 +458,7 @@ def test_tui_status_names_remain_stable() -> None:
 
 
 def test_lint_is_one_required_job_and_os_matrix_only_runs_behavior_tests() -> None:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     lint = workflow["jobs"]["lint"]
     macos = workflow["jobs"]["macos"]
     test = workflow["jobs"]["test"]
@@ -481,7 +505,7 @@ def test_lint_is_one_required_job_and_os_matrix_only_runs_behavior_tests() -> No
 
 def test_lint_matrix_runs_clippy_with_each_host_cfg() -> None:
     """Model the matrix expansion and runner guards that control lint coverage."""
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     lint = workflow["jobs"]["lint"]
     steps = lint["steps"]
     matrix = lint["strategy"]["matrix"]["include"]
@@ -511,7 +535,7 @@ def test_relay_filter_runs_on_the_linux_test_job() -> None:
     The full Linux workspace test already covers chatmux-relay. Keeping a
     separate Mac-only invocation duplicated that work and spent a Mac runner.
     """
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     test_job = workflow["jobs"]["test"]
     gate = workflow["jobs"]["hosted-verification"]
     test_commands = "\n".join(str(step.get("run", "")) for step in test_job["steps"])
@@ -533,7 +557,7 @@ def test_artifacts_macos_legs_take_the_side_lane_on_attempt_one() -> None:
     selection reads its size's declared pool (fromJSON(vars.RUNNER_POOLS).macos_15,
     declared in .github/runners.json) instead of the Blacksmith literal.
     """
-    workflow = yaml.safe_load(ARTIFACTS_WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(ARTIFACTS_WORKFLOW)
     builds = [
         job for job in workflow["jobs"].values()
         if isinstance(job, dict) and "macos_runner" in (job.get("with") or {})
@@ -562,7 +586,7 @@ def test_dogfood_artifacts_never_wait_for_the_side_lane() -> None:
     the PR pool either: vars.MACOS_RUNNER_PR names the 12 vCPU macOS 26 label
     the nightly app build needs.
     """
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     build = workflow["jobs"]["build-artifacts"]["with"]
 
     for route in (build["macos_runner"], build["macos_retry_runner"]):
@@ -583,7 +607,7 @@ def test_focused_dogfood_builds_the_macos_target_on_linux() -> None:
     packages neither npm nor PyPI, and cmux-tui-build-package.yml refuses
     build_agent_plugin with it (the Linux path builds the plugin into its tree).
     """
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     build = workflow["jobs"]["build-artifacts"]["with"]
 
     assert build["darwin_builder"] == "${{ inputs.mode == 'full' && 'mac-arm64' || 'linux' }}"
@@ -599,7 +623,7 @@ def test_hosted_verification_gate_reports_every_selected_job_before_failing() ->
     """A red lint (often a base clippy red) must not hide whether the
     filtered Rust tests passed: the gate lists each selected job's result
     and fails once, at the end."""
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     gate = workflow["jobs"]["hosted-verification"]
     step = next(s for s in gate["steps"] if s.get("name") == "Require selected verification jobs")
     env = {key: "success" for key, value in workflow_jobs.effective_env(workflow, gate).items() if key.endswith("_RESULT")}
@@ -647,7 +671,7 @@ def test_the_windows_filter_runs_the_windows_job_alone() -> None:
     ran only in full mode, the whole cross-platform gate with its Mac groups, so
     they merged untested on Windows. test_filter windows runs the Windows job
     alone: no Mac runner, no Linux tests, and the gate requires only it."""
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _load_yaml(WORKFLOW)
     jobs = workflow["jobs"]
     assert jobs["test-windows"]["if"] == "inputs.mode == 'full' || inputs.test_filter == 'windows'"
     for name in ("macos", "test"):
