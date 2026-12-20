@@ -107,8 +107,8 @@ async fn adopt_handoffs_preserves_steer_prompt_ids_and_skips_logged_tap_entries(
     );
     hub.on_steer_handoff_response(&session, &json!({"stopReason": "end_turn"}));
     let reads: Vec<String> = hub
-        .store
-        .read_after("chat0", 0)
+        .events("chat0", 0, 100_000)
+        .unwrap()
         .into_iter()
         .filter(|e| e.dir == "mux" && e.kind == "steer_read")
         .filter_map(|e| e.msg.get("promptId").and_then(Value::as_str).map(str::to_owned))
@@ -126,8 +126,8 @@ async fn adopt_handoffs_preserves_steer_prompt_ids_and_skips_logged_tap_entries(
     steer2_slot.enter(true, Some("p-steer-2".to_owned()));
     hub.on_steer_handoff_response(&session, &json!({"stopReason": "end_turn"}));
     let reads2: Vec<String> = hub
-        .store
-        .read_after("chat0", 0)
+        .events("chat0", 0, 100_000)
+        .unwrap()
         .into_iter()
         .filter(|e| e.dir == "mux" && e.kind == "steer_read")
         .filter(|e| e.msg.get("turnId").and_then(Value::as_str) == Some("t-adopted-2"))
