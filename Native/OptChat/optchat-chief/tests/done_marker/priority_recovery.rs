@@ -140,3 +140,60 @@ fn a_legacy_carried_relay_cannot_inherit_the_next_owners_permission() {
         assert_eq!(policy, if relay { "ask" } else { "approve-all" });
     }
 }
+
+#[test]
+fn a_legacy_relay_already_in_a_resume_still_requires_approval() {
+    for migrated in [true, false] {
+        for waiter in [None, Some("conv_side"), Some(CONV)] {
+            let mut saved = HostState {
+                conversation: Some(CONV.into()),
+                inbox_origins_migrated: migrated,
+                resumes: vec![Resume {
+                    answers: vec!["old".into(), "owner".into()],
+                    messages: vec!["What about my own task?".into()],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            if let Some(chat) = waiter {
+                saved.relay_waiters.insert("old".into(), chat.into());
+            }
+            let mut h = restored(saved);
+            h.connect();
+            h.settle_posts();
+            let policy = h.agents.inner.lock().unwrap().specs[0].policy.clone();
+            assert_eq!(
+                policy,
+                if waiter == Some(CONV) {
+                    "ask"
+                } else {
+                    "approve-all"
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn a_legacy_replacement_interrupted_before_resume_keeps_its_relay_policy() {
+    use optchat_chief::state::{Item, PendingTurn};
+    let mut h = restored(HostState {
+        conversation: Some(CONV.into()),
+        inbox_origins_migrated: true,
+        relay_waiters: [("relay".into(), CONV.into())].into(),
+        turn: Some(PendingTurn {
+            key: "turn:optchat:owner".into(),
+            conversation: Some(CONV.into()),
+            items: vec![Item {
+                seq: Some(1),
+                ..Default::default()
+            }],
+            answers: vec!["relay".into(), "owner".into()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    h.connect();
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().specs[0].policy, "ask");
+}

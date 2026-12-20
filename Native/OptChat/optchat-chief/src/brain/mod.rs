@@ -1454,6 +1454,7 @@ impl Brain {
             settings.membership.owner != cmux_chief::rules::USER_LOCAL,
             previous_orphans,
         );
+        state.restore_relay_approval();
         let unverified = state.restricted_recovery();
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0

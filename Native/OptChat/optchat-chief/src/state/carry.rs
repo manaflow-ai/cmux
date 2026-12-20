@@ -37,6 +37,32 @@ impl HostState {
                 }))
     }
 
+    /// An older host may already have moved a carried relay into the
+    /// interrupted replacement's answer list. Its opening can name only
+    /// the owner. Reconcile both fresh recoveries and persisted resumes.
+    pub(crate) fn restore_relay_approval(&mut self) {
+        let relay = |ids: &[String], chat: Option<&String>| {
+            ids.iter().any(|id| {
+                self.relay_waiters.get(id).is_some_and(|origin| {
+                    chat.or(self.conversation.as_ref())
+                        .is_none_or(|c| c == origin)
+                })
+            })
+        };
+        for resume in &mut self.resumes {
+            if relay(&resume.answers, resume.conversation.as_ref()) {
+                resume.requires_approval = true;
+                // Confirming the author's opening never authenticates the
+                // additional relay. Do not later clear its approval floor.
+                self.inbox_owner_check.clear();
+            }
+        }
+        for (session, reply) in &mut self.orphan_replies {
+            reply.requires_approval |=
+                relay(&reply.answers, self.orphan_conversations.get(session));
+        }
+    }
+
     fn import_carry_policy(&mut self) {
         // Preserve the strict floor of legacy work before adding fresh IDs.
         if self.carry_requires_approval && self.carry_approval_ids.is_empty() {
