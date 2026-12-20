@@ -52,6 +52,7 @@ extension MacAgentPanePresenter {
         let fields = MacAgentPaneMarks.fields(item)
         switch fields.first {
         case "error": return errorCard(item, fields: fields, top: top, col: col, context: context)
+        case "received": return receivedLine(item, fields: fields, top: top, col: col, context: context)
         case "footer": return footer(fields.dropFirst(), top: top, col: col, visible: true, bottom: 0)
         case "footer-rest": return footer(fields.dropFirst(), top: top, col: col, visible: false, bottom: 0)
         // The chat's last: the room the pane keeps under its last turn (measured: the composer's band, 146 under
@@ -140,8 +141,11 @@ extension MacAgentPanePresenter {
     /// turn that ended in its work (measured at 1x): `pad` too under its opened rows (the icons 40 under a tool row's
     /// line, 32 under a Shell card), `fold` under its closed fold (40 under the fold's line), `card` under an `Edited`
     /// card (the icons' middle 30 under the card's bottom, verify 9fd0e4ac inj-diff-dark).
+    /// A row with no buttons (a turn that only took another agent's message, which React gives no footer) keeps only
+    /// the room to the next turn's fold: 48 from its line's middle to the fold's, open or closed (measured at 1x).
     private func footer(_ buttons: ArraySlice<String>, top: CGFloat, col: Column, visible: Bool, bottom: CGFloat) -> LaidBlock {
-        let rooms: [String: CGFloat] = ["pad": 19, "fold": 27, "card": 25]
+        let bare = buttons.dropFirst().allSatisfy(\.isEmpty)
+        let rooms: [String: CGFloat] = bare ? ["pad": -0.5, "fold": 8] : ["pad": 19, "fold": 27, "card": 25]
         let room = buttons.first.flatMap { rooms[$0] } ?? 0
         let top = top + room
         var icons: [PlacedIcon] = [], controls: [PlacedControl] = []

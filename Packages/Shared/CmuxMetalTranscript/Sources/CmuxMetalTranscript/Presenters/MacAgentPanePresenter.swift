@@ -504,60 +504,6 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         return finish(text, height: top + 19 + (folds && open ? 17 : 0), rects: rules, icons: icons, controls: controls)
     }
 
-    /// A finished turn's edited file (the Mac mapping's `Edited <file>` card, measured off the React pane at 2x): 64 px
-    /// across the column, 16 under the reply, fill and 1 px ring at radius 10; a 40 px icon box 12 in; the title and
-    /// the line counts beside it; Undo and a chevron at the right.
-    private func editCard(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext) -> LaidBlock {
-        // Opened, the card goes on under its head: its file row (MacAgentPaneDiff), then its lines' blocks, the last of
-        // which closes it; a file the reader folded closes under its row.
-        let open = MacAgentPaneMarks.isOpen(item), folded = Self.editFlags(item).contains("f")
-        let file = open ? editFileRow(item, top: top, col: col, context: context) : nil
-        let closes = !open || folded || context.itemLength == 0
-        let outer = CGRect(x: col.left, y: top, width: col.right - col.left, height: (file?.height ?? top + 64) - top)
-        let inner = CGRect(x: col.left + 1, y: top + 1, width: outer.width - 2, height: outer.height - (closes ? 2 : 1))
-        var rects = [PlacedRect(rect: outer, color: MacColor.editCardRing.index, radius: 10, corners: closes ? 15 : 3),
-                     PlacedRect(rect: inner, color: MacColor.editCard.index, radius: 9, corners: closes ? 15 : 3)]
-        rects += file?.rects ?? []
-        let box = CGRect(x: col.left + 11.5, y: top + 12, width: 40, height: 40)
-        rects.append(PlacedRect(rect: box, color: MacColor.editBox.index, radius: 8))
-        // The mapping's title: `Edited <file>`, then the added and removed counts, unit-separated.
-        let parts = MacAgentPaneMarks.title(item).split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)
-        var title = DisplayBuilder()
-        title.append(MacAgentPaneMarks.title(parts[0]), font: body, color: MacColor.text.index)
-        var text = TextLayoutEngine.layout(title, fonts: context.fonts, left: box.maxX + 12.5, top: top + 11.5,
-                                           width: col.right - box.maxX - 120, lineHeight: .fixed(20), wrap: false)
-        var counts = DisplayBuilder()
-        counts.append(parts.count > 1 ? parts[1] : "", font: body, color: MacColor.editAdd.index)
-        counts.append(parts.count > 2 ? " " + parts[2] : "", font: body, color: MacColor.editDelete.index)
-        let countLine = TextLayoutEngine.layout(counts, fonts: context.fonts, left: box.maxX + 12.5, top: top + 33,
-                                                width: 200, lineHeight: .fixed(20), wrap: false)
-        var undo = DisplayBuilder()
-        undo.append("Undo", font: bodyBold, color: MacColor.text.index)
-        let undoWidth = TextLayoutEngine.layout(undo, fonts: context.fonts, left: 0, top: 0, width: 200,
-                                                lineHeight: .fixed(20), wrap: false).maxLineWidth
-        let undoLine = TextLayoutEngine.layout(undo, fonts: context.fonts, left: col.right - 72.5 - undoWidth, top: top + 22,
-                                               width: 200, lineHeight: .fixed(20), wrap: false)
-        text.glyphs += countLine.glyphs + undoLine.glyphs + (file?.glyphs ?? [])
-        let icons = [
-            PlacedIcon(rect: CGRect(x: box.midX - 10, y: box.midY - 10, width: 20, height: 20), name: MacAgentPaneMarks.icon("diff.file"),
-                       color: MacColor.muted.index),
-            PlacedIcon(rect: CGRect(x: col.right - 67.5, y: top + 25, width: 14, height: 14), name: MacAgentPaneMarks.icon("action.undo"),
-                       color: MacColor.text.index),
-            PlacedIcon(rect: CGRect(x: col.right - 30.5, y: top + 24, width: 16, height: 16),
-                       name: MacAgentPaneMarks.icon(open ? "disclosure.folded" : "disclosure.expanded"), color: MacColor.muted.index),
-        ]
-        // Undo (UndoButton) and the card's disclosure (the whole header opens the diff, EditedFilesCard.tsx).
-        let controls = [
-            PlacedControl(rect: CGRect(x: col.right - 72.5 - undoWidth - 6, y: top + 18, width: undoWidth + 30, height: 28),
-                          action: "undo", label: "Undo", radius: 6, hover: MacColor.controlHover.index,
-                          pressed: MacColor.controlPressed.index),
-            PlacedControl(rect: CGRect(x: col.right - 36.5, y: top + 18, width: 28, height: 28), action: "toggle",
-                          label: parts[0], radius: 6, hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index),
-        ]
-        return finish(text, height: file?.height ?? top + 64, rects: rects, icons: icons + (file?.icons ?? []),
-                      controls: controls + (file?.controls ?? []))
-    }
-
     /// An opened tool's output (cc:5136-5152): a card, 12/18 SF Mono in the muted color, 12 px in.
     private func outputLine(_ block: Block, item: TranscriptItem, col: Column, context: BlockLayoutContext) -> LaidBlock {
         var builder = DisplayBuilder()

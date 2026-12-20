@@ -17,6 +17,9 @@ enum MacColor: UInt8, CaseIterable {
     case listMark
     /// A Shell card's ring and its command's rule (`--cv-look-card-ring`, `--ds-surface-card-line`; measured).
     case shellLine
+    /// Another agent's name chip (`--cv-chip-bg`, `--cv-chip-ink`) and the five sender tones' ink (agentTones.ts,
+    /// subagents.css `--agent-tone-ink`).
+    case agentTag, agentTagInk, tone0, tone1, tone2, tone3, tone4
 
     var index: ColorIndex { rawValue }
 }
@@ -52,6 +55,16 @@ enum MacAgentPanePalette {
             .shellLine: 0xE0E1E1,
         ]
         for (color, hex) in table { colors[Int(color.rawValue)] = RGBA(hex: hex) }
+        // `--cv-chip-bg`: the text at 7% over the page; `--cv-chip-ink`: 53% text, 47% muted. A tone's ink: the
+        // terminal colour mixed toward the text, 72% of it on dark, 58% on light.
+        colors[Int(MacColor.agentTag.rawValue)] = dark ? RGBA(hex: 0x2E2E2E) : RGBA(hex: 0xECEDED)
+        colors[Int(MacColor.agentTagInk.rawValue)] = dark ? RGBA(hex: 0xD7D7D7) : RGBA(hex: 0x2E2E2E)
+        let tones: [UInt32] = [0x3FB950, 0xA371F7, 0xD29922, 0x39C5CF, 0xDB61A2]
+        for (n, tone) in tones.enumerated() {
+            let share = dark ? 0.72 : 0.58, text = dark ? 255.0 : 0
+            let mix = { (shift: UInt32) in UInt32((Double((tone >> shift) & 0xFF) * share + text * (1 - share)).rounded()) }
+            colors[Int(MacColor.tone0.rawValue) + n] = RGBA(hex: mix(16) << 16 | mix(8) << 8 | mix(0))
+        }
         // The pane's `::selection`: the theme's colour fit to what the selection's ends sit on (MacAgentPaneSelection).
         let surfaces: [MacAgentPaneSelection.RGB] = [table[.bubble], table[.card]].map { MacAgentPaneSelection.rgb($0 ?? 0) }
         let pageRGB = MacAgentPaneSelection.RGB(r: Double(page.r), g: Double(page.g), b: Double(page.b))

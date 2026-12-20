@@ -29,7 +29,8 @@ public enum MacAgentPaneMarks {
     public static var packIcons: [String] {
         ["code", "action.copy", "text.wrap", "disclosure.collapsed", "disclosure.expanded", "disclosure.folded",
          "action.edit", "tool.shell", "tool.read", "tool.group", "diff.file", "action.undo", "action.retry",
-         "agent.fork", "action.close", "status.failure", "media.audio", "action.more", "time.waiting", "link.external"]
+         "agent.fork", "action.close", "status.failure", "media.audio", "action.more", "time.waiting", "link.external",
+         "task.ai"]
     }
 
     /// The atlas name of pack icon `name`.

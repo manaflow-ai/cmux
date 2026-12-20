@@ -25,33 +25,34 @@ extension MacAgentPanePresenter {
     /// The card's file: its title's path, else (a whole item) its patch's `---` line.
     static func editPath(_ item: TranscriptItem) -> String { editField(item, 5) ?? diffPath(item.text) }
 
-    /// The file row and its rules under an opened card's head at `top`; `height` is where the lines start.
-    func editFileRow(_ item: TranscriptItem, top: CGFloat, col: Column, context: BlockLayoutContext)
+    /// The file row and its rules under an opened card's `head` px head at `top`; `height` is where the lines start.
+    func editFileRow(_ item: TranscriptItem, top: CGFloat, head: CGFloat, col: Column, context: BlockLayoutContext)
         -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl]) {
         let flags = Self.editFlags(item), folded = flags.contains("f")
         let parts = MacAgentPaneMarks.title(item).split(separator: Character(MacAgentPaneMarks.field), omittingEmptySubsequences: false)
         let inner = col.right - col.left - 2
-        var rects = [PlacedRect(rect: CGRect(x: col.left + 1, y: top + 63, width: inner, height: 1), color: MacColor.editCardRing.index)]
+        var rects = [PlacedRect(rect: CGRect(x: col.left + 1, y: top + head - 1, width: inner, height: 1), color: MacColor.editCardRing.index)]
         if !folded {
-            rects.append(PlacedRect(rect: CGRect(x: col.left + 1, y: top + 95, width: inner, height: 1), color: MacColor.editCardRing.index))
+            rects.append(PlacedRect(rect: CGRect(x: col.left + 1, y: top + head + 31, width: inner, height: 1), color: MacColor.editCardRing.index))
         }
         let path = Self.editPath(item)
-        var name = DisplayBuilder()
-        name.append(path, font: row, color: MacColor.codeText.index)
-        var text = TextLayoutEngine.layout(name, fonts: context.fonts, left: col.left + 28, top: top + 70,
-                                           width: col.right - col.left - 140, lineHeight: .fixed(20), wrap: false)
-        text.glyphs.removeAll { CGFloat($0.x) > col.right - 150 }
         var counts = DisplayBuilder()
         counts.append(parts.count > 1 ? String(parts[1]) : "", font: row, color: MacColor.diffAddCount.index)
         counts.append("  ", font: row, color: MacColor.diffAddCount.index)
         counts.append(parts.count > 2 ? String(parts[2]) : "", font: row, color: MacColor.diffDeleteCount.index)
-        let countLine = TextLayoutEngine.layout(counts, fonts: context.fonts, left: col.left + 28 + min(text.maxLineWidth, col.right - col.left - 178) + 8,
-                                                top: top + 70, width: 120, lineHeight: .fixed(20), wrap: false)
-        let mid = top + 80
+        var countLine = TextLayoutEngine.layout(counts, fonts: context.fonts, left: 0, top: top + head + 6, width: 120,
+                                                lineHeight: .fixed(20), wrap: false)
+        // The path gives way to the counts and the buttons (`.acpmux-edited-path`, `text-overflow: ellipsis`): it
+        // ends 136 in from the card's right, or 8 before the counts, which end 8 before Wrap's button.
+        let room = min(col.right - col.left - 164, col.right - 92.5 - countLine.maxLineWidth - 8 - (col.left + 28))
+        let text = ellipsized(path, font: row, color: MacColor.codeText.index, left: col.left + 28, top: top + head + 6,
+                              width: max(0, room), context: context)
+        countLine.offset(dx: col.left + 28 + text.maxLineWidth + 8, dy: 0)
+        let mid = top + head + 16
         var icons = [PlacedIcon(rect: CGRect(x: col.left + 12, y: mid - 6, width: 12, height: 12),
                                 name: MacAgentPaneMarks.icon(folded ? "disclosure.collapsed" : "disclosure.expanded"),
                                 color: MacColor.muted.index)]
-        var controls = [PlacedControl(rect: CGRect(x: col.left + 8, y: top + 66, width: text.maxLineWidth + 24, height: 28),
+        var controls = [PlacedControl(rect: CGRect(x: col.left + 8, y: top + head + 2, width: text.maxLineWidth + 24, height: 28),
                                       action: "toggle-file", label: path, radius: 6)]
         // `cornerAction()` buttons, 26 px around each glyph: Wrap lines (on: the glyph at full ink), Copy diff, Open in
         // Changes (`link.external` at 14).
@@ -67,7 +68,7 @@ extension MacAgentPanePresenter {
                                           label: button.label, radius: 6, hover: MacColor.controlHover.index,
                                           pressed: MacColor.controlPressed.index))
         }
-        return (top + 96, text.glyphs + countLine.glyphs, rects, icons, controls)
+        return (top + head + 32, text.glyphs + countLine.glyphs, rects, icons, controls)
     }
 
     /// One line of an opened card's file.
