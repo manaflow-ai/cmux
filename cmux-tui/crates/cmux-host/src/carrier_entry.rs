@@ -161,6 +161,7 @@ pub fn parse_section(section: &Value) -> Result<CarrierRoute, String> {
 
 /// [`CARRIER_FILE`]'s text (`None` when absent): `Ok(None)` without a file,
 /// or why it is refused.
+#[cfg(feature = "daemon")]
 pub fn parse_file(text: Option<&str>) -> Result<Option<CarrierFile>, String> {
     let Some(text) = text else { return Ok(None) };
     let root: Value =
@@ -192,6 +193,7 @@ pub fn parse_file(text: Option<&str>) -> Result<Option<CarrierFile>, String> {
 /// watch then rewrites [`GRANT_CONFIG_FILE`] from it, and the session
 /// host's verifier re-reads that at the rotated key's first grant. The
 /// route is unchanged, so the session host keeps running.
+#[cfg(feature = "daemon")]
 pub fn with_keyset(text: Option<&str>, issuer: &str, keyset: &Value) -> Option<String> {
     let mut file = parse_file(text).ok().flatten()?;
     if file.issuer != issuer || file.keyset == *keyset {
@@ -280,6 +282,6 @@ pub fn valid_slot(slot: &str) -> bool {
         && slot.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "daemon"))]
 #[path = "carrier_entry_tests.rs"]
 mod tests;
