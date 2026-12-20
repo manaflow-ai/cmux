@@ -135,11 +135,27 @@ impl Brain {
         let Some(session) = session else {
             return false;
         };
+        // A relay waiting for an ask-policy turn must not block the
+        // owner's correction. Only skip restricted messages of this same
+        // conversation. The read cursor stays behind the gap and log_items
+        // records the delivered IDs in logged_ahead until it closes.
+        let skip = if self.turn_ask {
+            0
+        } else {
+            self.queue
+                .iter()
+                .take_while(|q| q.conversation == side && q.requires_approval())
+                .count()
+        };
         let (mut bytes, mut images) = (0usize, 0usize);
         let take = self
             .queue
             .iter()
+            .skip(skip)
             .take_while(|q| q.conversation == side)
+            .take_while(|q| {
+                self.turn_ask || (!q.requires_approval() && (skip == 0 || q.is_owner_message()))
+            })
             .take_while(|q| {
                 bytes += q.text.len();
                 images += q.images.len();
@@ -149,15 +165,7 @@ impl Brain {
         if take == 0 {
             return false;
         }
-        let items: Vec<Queued> = self.queue.drain(..take).collect();
-        // Never feed a non-owner's text into an approve-all session. It waits
-        // for the current turn to end, then starts its own ask-policy turn.
-        if !self.turn_ask && items.iter().any(Queued::requires_approval) {
-            for item in items.into_iter().rev() {
-                self.queue.push_front(item);
-            }
-            return false;
-        }
+        let items: Vec<Queued> = self.queue.drain(skip..skip + take).collect();
         let mut blocks: Vec<serde_json::Value> = items
             .iter()
             .flat_map(|i| i.images.iter())
@@ -179,7 +187,7 @@ impl Brain {
                     turn.pending_steer.truncate(previous);
                 }
                 for q in items.into_iter().rev() {
-                    self.queue.push_front(q);
+                    self.queue.insert(skip, q);
                 }
                 (self.log)(&format!("saving the pending correction failed: {e}"));
                 self.interrupt_for_person("could not save the pending correction");

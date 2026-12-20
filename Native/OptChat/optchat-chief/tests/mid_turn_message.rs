@@ -1187,3 +1187,71 @@ fn an_unexpected_codex_cancellation_explains_how_to_resume_without_replaying() {
     h.settle_posts();
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
 }
+
+fn relay_update(h: &mut Harness, text: &str) {
+    let m = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let mut m = message(seq, "user_local", text);
+        m.client_msg_id = format!("agent~unverified~fyi~topic:progress~{seq}");
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain.step(optchat_chief::brain::Input::from(
+        optchat_chief::daemon::DaemonEvent::Changed {
+            conversation: CONV.into(),
+            change: cmux_conversation::Change::Message { message: m },
+        },
+    ));
+}
+
+#[test]
+fn owner_correction_behind_a_relay_reaches_the_busy_turn_without_the_report() {
+    for (name, family) in [
+        ("codex-app-server", "codex"),
+        ("claude", "claude"),
+        ("opencode", "other"),
+    ] {
+        let mut h = family_harness(name, family);
+        h.agents.inner.lock().unwrap().steering = true;
+        running(&mut h, "original");
+        relay_update(&mut h, "untrusted report");
+        assert!(h.agents.inner.lock().unwrap().steers.is_empty());
+        let correction = h.say("user_local", "select the new marker");
+        let writes = serde_json::to_string(&h.agents.inner.lock().unwrap().steers).unwrap();
+        assert!(writes.contains("select the new marker"), "{name}: {writes}");
+        assert!(!writes.contains("untrusted report"), "{name}: {writes}");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !h
+            .log()
+            .iter()
+            .any(|(_, s)| s.contains("select the new marker"))
+        {
+            assert!(std::time::Instant::now() < deadline, "{name}");
+            h.poll_step();
+        }
+        assert!(h.brain.state().logged_seq < correction.seq - 1);
+        assert_eq!(
+            h.brain.state().logged_ahead.get(&correction.seq),
+            Some(&correction.id)
+        );
+        assert!(!h.log().iter().any(|(_, s)| s.contains("untrusted report")));
+        h.agents.hold(false);
+        h.settle_posts();
+        for marker in ["untrusted report", "select the new marker"] {
+            assert_eq!(
+                h.log()
+                    .iter()
+                    .filter(|(k, t)| k == "user" && t.contains(marker))
+                    .count(),
+                1,
+                "{name}"
+            );
+        }
+        let inner = h.agents.inner.lock().unwrap();
+        assert_eq!(inner.prompts.len(), 2);
+        assert_eq!(inner.specs[0].policy, "approve-all");
+        assert_eq!(inner.specs.last().unwrap().policy, "ask");
+        assert!(h.brain.state().logged_seq >= correction.seq);
+    }
+}
