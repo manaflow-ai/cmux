@@ -883,6 +883,25 @@ fn build_harness_command(
         names.dedup();
         cmd.env(crate::codex_pool::THREAD_ENV, names.join(","));
     }
+    // References, login environment, chat secrets and exclusions all
+    // affect which remote-settings.json Claude reads. Recheck the
+    // effective locations before returning a command with the app helper.
+    if chief.is_some_and(|p| p.env.contains_key(crate::config::chief_builtins::cloud::OWNER_MODEL))
+    {
+        let locations = command_env_with(&cmd, !remote_environment)
+            .into_iter()
+            .filter(|(key, _)| matches!(key.as_str(), "HOME" | "USER" | "CLAUDE_CONFIG_DIR"))
+            .collect();
+        if crate::claude_cloud_auth::managed_model_override(
+            std::path::Path::new("/"),
+            &locations,
+            cwd,
+        ) {
+            return Err(anyhow!(
+                "Chief cannot use the app's model credentials with managed Claude provider settings"
+            ));
+        }
+    }
     Ok((cmd, codex))
 }
 

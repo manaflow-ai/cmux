@@ -1212,6 +1212,7 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
             .env("CMUX_AGENT_TOOLS_BIN_DIR", home)
             .env("USER", "chief-account")
             .env("CLAUDE_CONFIG_DIR", home.join("other-claude"))
+            .env("QA_LATE_CLAUDE", home.join("late-claude"))
             .env("HOME", home)
             .env_remove("XDG_CONFIG_HOME")
             .output()
@@ -1332,6 +1333,29 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
         }
         crate::chat_secrets::clear(&meta.id);
     }
+    // Launch-time environment references and chat secrets come after
+    // profile selection. Neither may move managed policy out of sight.
+    let late = home.join("late-claude");
+    std::fs::create_dir_all(&late).unwrap();
+    let file = late.join("remote-settings.json");
+    std::fs::write(&file, json!({"env":{"ANTHROPIC_BASE_URL":"fixture-override"}}).to_string())
+        .unwrap();
+    let mut with_ref = launch.clone();
+    with_ref.env.insert("CLAUDE_CONFIG_DIR".into(), "${env:QA_LATE_CLAUDE}".into());
+    let check = || {
+        crate::agent::harness_command(harness, &with_ref, &home, None, Some((&meta.id, &meta.name)))
+    };
+    if !check().is_err_and(|e| e.to_string().contains("managed")) {
+        mixed.push("profile CLAUDE_CONFIG_DIR");
+    }
+    let value = zeroize::Zeroizing::new(late.display().to_string());
+    crate::chat_secrets::set(&meta.id, vec![("CLAUDE_CONFIG_DIR".into(), value)], None).unwrap();
+    if !build().is_err_and(|e| e.to_string().contains("managed")) {
+        mixed.push("chat CLAUDE_CONFIG_DIR");
+    }
+    crate::chat_secrets::clear(&meta.id);
+    std::fs::remove_file(file).unwrap();
+    assert!(check().is_ok(), "a clean alternate config remains usable");
     let value = zeroize::Zeroizing::new(String::from("ordinary-fixture"));
     assert!(crate::chat_secrets::set(&meta.id, vec![("QA_ALLOWED".into(), value)], None).is_ok());
     let cmd = build().unwrap();
