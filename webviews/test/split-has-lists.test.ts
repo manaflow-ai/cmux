@@ -11,6 +11,7 @@ import { Glob } from "bun";
 import { transform } from "lightningcss";
 import postcss from "postcss";
 import focusRingGate from "../scripts/postcss/focusRingGate.mjs";
+import { gateCssSync } from "../scripts/postcss/cssBlocks.mjs";
 import splitHasLists, { hasListParts } from "../scripts/postcss/splitHasLists.mjs";
 
 const webviews = path.resolve(import.meta.dir, "..");
@@ -31,7 +32,7 @@ export function isWrappedHasList(selector: string): boolean {
 }
 
 function minified(css: string, from: string): string {
-  const gated = postcss([focusRingGate(), splitHasLists()]).process(css, { from }).css;
+  const gated = gateCssSync(css, [focusRingGate(), splitHasLists()], from);
   return transform({
     code: Buffer.from(gated),
     filename: from,
@@ -42,6 +43,7 @@ function minified(css: string, from: string): string {
 }
 
 function wrappedRules(css: string): string[] {
+  if (!css.includes(":has(") || !css.includes(":is(")) return [];
   const out: string[] = [];
   postcss.parse(css).walkRules((rule) => {
     if (isWrappedHasList(rule.selector)) out.push(rule.selector);
@@ -78,8 +80,9 @@ describe("split-has-lists", () => {
     const found: string[] = [];
     for (const file of new Glob("src/**/*.css").scanSync({ cwd: webviews })) {
       const from = path.join(webviews, file);
-      for (const selector of wrappedRules(minified(readFileSync(from, "utf8"), from)))
-        found.push(`${file}: ${selector.slice(0, 160)}`);
+      const raw = readFileSync(from, "utf8");
+      if (!raw.includes(":has(")) continue;
+      for (const selector of wrappedRules(minified(raw, from))) found.push(`${file}: ${selector.slice(0, 160)}`);
     }
     expect(found).toEqual([]);
   });
