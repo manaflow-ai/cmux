@@ -1854,9 +1854,10 @@ pub(crate) fn uses_shared_home() -> bool {
     is_shared_home(&home())
 }
 
-/// Whether `home` is the shared daemon's home (`~/.acpmux`).
+/// Whether `home` is the shared daemon's home (`~/.acpmux`): never when `HOME` itself lies in
+/// the temporary folder ([`crate::daemon_parts::is_shared_home_of`]).
 pub(crate) fn is_shared_home(home: &std::path::Path) -> bool {
-    dirs::home_dir().map(|h| h.join(".acpmux")).as_deref() == Some(home)
+    crate::daemon_parts::is_shared_home_of(home, dirs::home_dir().as_deref(), &std::env::temp_dir())
 }
 
 mod account_home;
