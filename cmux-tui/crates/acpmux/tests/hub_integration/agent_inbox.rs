@@ -608,7 +608,7 @@ async fn threads_are_read_whole_and_answered_into_the_senders_inbox() {
     );
     assert_eq!(rows[0]["from"], json!(["lane-a"]));
     assert_eq!(rows[0]["unread"], 1);
-    assert!(rows.iter().all(|row| row["class"] == "result"), "{threads}");
+    assert!(rows.iter().all(|row| row["class"] == "action"), "{threads}");
     assert_eq!(rows[0]["newestPreview"], "starting the next piece");
 
     // Another session's agent reads no other chat's inbox.
@@ -620,6 +620,7 @@ async fn threads_are_read_whole_and_answered_into_the_senders_inbox() {
     let read = json!({"sessionId": id, "threadId": "pr:27133", "markRead": true});
     let thread = coord_agent.request(method::MUX_INBOX_THREAD, read).await.unwrap();
     assert_eq!(thread["messages"][0]["text"], signed(&hub, &lane, "landed"), "{thread}");
+    assert_eq!(thread["messages"][0]["class"], "result", "{thread}");
     let threads = c.request(method::MUX_INBOX_THREADS, json!({"sessionId": id})).await.unwrap();
     assert_eq!(threads["threads"][2]["unread"], 0, "{threads}");
     let reply = json!({"sessionId": id, "threadId": "pr:27133", "text": "thanks, merging"});
