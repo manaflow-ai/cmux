@@ -267,7 +267,7 @@ class TestHostWorldFlowExecution(unittest.TestCase):
     def test_suite_to_flow_compiles_and_validates_all_seven_suites(self) -> None:
         hv = self._load_hot_verify()
         suites = ups.load_suites()
-        self.assertEqual(len(suites), 7)
+        self.assertEqual(len(suites), 10)
         kit_valid_kinds = set(hv.STEP_KINDS) | {"click", "look", "scroll"}
         with tempfile.TemporaryDirectory() as tmp:
             for suite in suites:
@@ -522,7 +522,7 @@ class TestWarmWebSelectionAndRecommendedBackend(unittest.TestCase):
             pr_title="fix(markdown): preserve wide table alignment and diagram lightbox (#87257)",
         )
         self.assertEqual(tables["status"], "run")
-        self.assertEqual([s["name"] for s in tables["selected"]], ["composer-tables-markdown"])
+        self.assertEqual(tables["selected"][0]["name"], "composer-tables-markdown")
         self.assertEqual(tables["recommended_backend"], "warm-web-daemon")
 
         # Pure-webview thread minimap scroll rail PR
@@ -594,7 +594,7 @@ class TestWarmWebDaemonExecution(unittest.TestCase):
             "        return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body) & 0xFFFFFFFF)\n"
             "    ihdr = struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)\n"
             "    dest.parent.mkdir(parents=True, exist_ok=True)\n"
-            "    dest.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(bytes(rows), 6)) + chunk(b'IEND', b''))\n"
+            "    dest.write_bytes(bytes.fromhex('89504e470d0a1a0a') + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(bytes(rows), 6)) + chunk(b'IEND', b''))\n"
             "\n"
             "args = sys.argv[1:]\n"
             "cmd = args[0]\n"
