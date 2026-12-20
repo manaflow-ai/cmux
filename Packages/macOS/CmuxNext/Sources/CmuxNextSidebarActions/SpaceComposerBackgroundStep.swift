@@ -1,5 +1,6 @@
 public import CmuxNextDesign
 public import CmuxNextPalette
+import CmuxNextSidebar
 
 /// The Create a Space page's Set Space Background step (Lucas 2026-12-08, after the palette's Set Space Theme step):
 /// Same as App, None and Desktop Wallpaper, then every still picture the app's Background setting lists under its
@@ -20,8 +21,8 @@ public struct SpaceComposerBackgroundStep {
                             choose: @escaping @MainActor (String?) -> Void,
                             preview: @escaping @MainActor (_ value: String??) -> Void) -> PalettePageSpec {
         PaletteImageChoicePage.make(
-            id: "spaceComposer.background", title: Strings.spaceComposerSetBackground,
-            placeholder: Strings.spaceComposerChooseBackground, symbol: "photo",
+            id: "spaceComposer.background", title: SpaceComposerView.setBackgroundTitle,
+            placeholder: SpaceComposerView.chooseBackgroundTitle, symbol: "photo",
             choices: choices(catalog), current: current ?? inheritValue,
             choose: { value in choose(value == inheritValue ? nil : value) },
             preview: { value in preview(value.map { $0 == inheritValue ? nil : $0 }) })
@@ -30,15 +31,15 @@ public struct SpaceComposerBackgroundStep {
     /// What the Background row shows for the space's own `value`: nil for none of its own ("Same as App").
     public static func title(_ value: String?) -> String? {
         guard let value else { return nil }
-        if value == noneValue { return Strings.spaceComposerBackgroundNone }
+        if value == noneValue { return SpaceComposerView.backgroundNoneTitle }
         return BackdropSelection(id: value)?.title ?? value
     }
 
     static func choices(_ catalog: [BackdropSelection]) -> [PaletteImageChoice] {
-        let first = PaletteSection(id: "background", title: Strings.spaceComposerBackground, order: 0)
+        let first = PaletteSection(id: "background", title: SpaceComposerView.backgroundTitle, order: 0)
         var rows = [
-            PaletteImageChoice(id: inheritValue, title: Strings.spaceComposerSameAsApp, section: first, symbol: "macwindow"),
-            PaletteImageChoice(id: noneValue, title: Strings.spaceComposerBackgroundNone, section: first, symbol: "circle.slash"),
+            PaletteImageChoice(id: inheritValue, title: SpaceComposerView.sameAsAppTitle, section: first, symbol: "macwindow"),
+            PaletteImageChoice(id: noneValue, title: SpaceComposerView.backgroundNoneTitle, section: first, symbol: "circle.slash"),
             PaletteImageChoice(id: BackdropSelection.desktopID, title: BackdropSelection.desktop.title, section: first, symbol: "menubar.dock.rectangle"),
         ]
         var sections: [String: PaletteSection] = [:]

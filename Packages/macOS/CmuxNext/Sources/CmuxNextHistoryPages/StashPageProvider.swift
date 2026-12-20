@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDaemonService
 import CmuxNextDesign
 public import CmuxNextPages
 public import CmuxNextSettings
@@ -29,6 +28,7 @@ public final class StashPageProvider: PageProvider {
     private let commitDelete: @MainActor (String, [String]?) async throws -> Void
     private let importEngine: @MainActor () -> String
     private let relay: any PageProvider
+    private let personOnlyMessage: () -> String, describeError: (any Error) -> String
     /// The gesture (its event's uptime) the last restore, delete or import spent.
     private var spentGesture: TimeInterval?
     /// The Undo toasts up now; the page's close keeps every one's stash.
@@ -36,24 +36,22 @@ public final class StashPageProvider: PageProvider {
     /// The page view whose window shows the Undo toast.
     public var anchor: () -> NSView? = { nil }
     var presentUndo: PresentUndo
-
-    /// The Stashed Tabs top page's title.
     public static var title: String { StashPageStrings.title }
 
-    public convenience init(stash: StashService, relay: any PageProvider) {
-        self.init(restore: { id, members, newWorkspace in try await stash.restore(id, members: members, inNewWorkspace: newWorkspace) },
-                  delete: { id, members in try await stash.delete(id, members: members) },
-                  importEngine: { stash.importEngine }, relay: relay)
+    public convenience init(stash: StashService, relay: any PageProvider,
+                            personOnlyMessage: @escaping () -> String = { "Only you can start this, with a click or key in the page." },
+                            describeError: @escaping (any Error) -> String = { String(describing: $0) }) {
+        self.init(restore: { try await stash.restore($0, members: $1, inNewWorkspace: $2) }, delete: { try await stash.delete($0, members: $1) },
+                  importEngine: { stash.importEngine }, relay: relay, personOnlyMessage: personOnlyMessage, describeError: describeError)
     }
 
     init(restore: @escaping @MainActor (String, [String]?, Bool) async throws -> Void,
          delete: @escaping @MainActor (String, [String]?) async throws -> Void,
-         importEngine: @escaping @MainActor () -> String, relay: any PageProvider) {
-        self.restore = restore
-        commitDelete = delete
-        self.importEngine = importEngine
-        self.relay = relay
-        presentUndo = { _, _ in nil }
+         importEngine: @escaping @MainActor () -> String, relay: any PageProvider,
+         personOnlyMessage: @escaping () -> String = { "Only you can start this, with a click or key in the page." },
+         describeError: @escaping (any Error) -> String = { String(describing: $0) }) {
+        (self.restore, commitDelete, self.importEngine, self.relay) = (restore, delete, importEngine, relay)
+        (self.personOnlyMessage, self.describeError, presentUndo) = (personOnlyMessage, describeError, { _, _ in nil })
         presentUndo = { [weak self] toast, ended in
             guard let window = self?.anchor()?.window else { return nil }
             let handle = CmuxToastCenter.shared.show(toast, in: window)
@@ -94,7 +92,7 @@ public final class StashPageProvider: PageProvider {
     /// script cannot change stashes on its own, and a second call off the same gesture is refused.
     private func spendGesture(_ context: PageCallContext) throws {
         guard context.userGesture, let event = context.gestureEvent, event != spentGesture else {
-            throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage)
+            throw PageError(code: PageNativeOp.userOnlyCode, message: personOnlyMessage())
         }
         spentGesture = event
     }
@@ -133,7 +131,7 @@ public final class StashPageProvider: PageProvider {
 
     /// Runs one stash op; its failure reaches the page as the reason it shows.
     private func run(_ op: @escaping @MainActor () async throws -> Void) async throws {
-        do { try await op() } catch { throw PageError.unavailable(RefusalStrings.describe(error)) }
+        do { try await op() } catch { throw PageError.unavailable(describeError(error)) }
     }
 
     private static func stashID(_ params: CmuxNextSettings.JSONValue) throws -> String {
