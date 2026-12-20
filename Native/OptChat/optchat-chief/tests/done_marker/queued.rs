@@ -1235,3 +1235,109 @@ fn the_chiefs_own_direct_restart_can_answer_a_waiting_chat() {
     );
     assert!(owner.ops.iter().any(|(_,op)|matches!(op,Op::MessageSend{answers,answers_pending,..} if answers.contains(&first)&&answers_pending.is_empty())));
 }
+
+fn started_waiting(on_daemon: bool) -> Harness {
+    let (mut h, _, _) = assignment(true, false);
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("running")])));
+    h.connect_home();
+    let work = if on_daemon {
+        update(
+            "tool_call_update",
+            json!({"toolCallId":"t1","status":"completed",
+        "content":[{"type":"text","text":"acpmux_bg_start bg-0123456789ab"}]}),
+        )
+    } else {
+        let mut p = process("running");
+        p["msg"]["process"]["toolCallId"] = json!("callA");
+        p
+    };
+    h.agents.append_events("child",vec![
+        json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"optchat-sub:a1:1"}}),
+        work,
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"Red and green are still running on the fleet; I report when they end."}})),
+        json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}})
+    ]);
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert!(sub.waiting(), "{sub:?}");
+    h
+}
+
+#[test]
+fn a_mixed_inbox_wake_still_retires_the_owned_daemon_task() {
+    let mut h = started_waiting(true);
+    h.agents.append_events("child",vec![
+        json!({"dir":"mux","kind":"user_message","msg":{"promptId":"inbox-notice-1","_meta":{"provenance":{
+            "kind":"inbox_notice","threads":[{"promptIds":["bg-done-bg-0123456789ab","bg-done-codex-private"],
+            "messages":[{"promptId":"bg-done-bg-0123456789ab","notice":{}},{"promptId":"bg-done-codex-private","notice":{}}]}]}}}}),
+    ]);
+    direct_answer(&mut h);
+    h = reload_after_wake(h);
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert!(sub.background.is_empty(), "{sub:?}");
+    assert!(
+        !serde_json::to_string(&h.owner.lock().unwrap().run_steps)
+            .unwrap()
+            .contains("private answer")
+    );
+}
+
+fn anonymous_wake(private: bool) {
+    let mut h = started_waiting(false);
+    let task = if private { "secret" } else { "bwait1" };
+    if private {
+        direct_prompt(&mut h);
+        h.agents.append_events("child",vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{"promptId":"standalone"}}),
+            json!({"dir":"mux","kind":"process_update","msg":{"process":{"id":"child/secret","taskId":"secret","toolCallId":"callB","state":"running"}}}),
+            json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}})
+        ]);
+    }
+    h.agents.append_events("child",vec![
+        json!({"dir":"in","kind":"claude.system.task_notification","msg":{"task_id":task,"status":"completed"}}),
+        json!({"dir":"mux","kind":"process_update","msg":{"process":{"id":format!("child/{task}"),"taskId":task,"state":"exited"}}}),
+        json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-8","trigger":"task_notification","state":"started","cause":{"kind":"shell","status":"completed"}}}),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"task only report"}})),
+        json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-8","state":"ended","reason":"result"}}),
+    ]);
+    h = reload_after_wake(h);
+    release(&mut h);
+    let text = serde_json::to_string(&h.owner.lock().unwrap().run_steps).unwrap();
+    assert_eq!(text.contains("task only report"), !private, "{text}");
+}
+#[test]
+fn a_private_task_only_notification_does_not_wake_the_parent() {
+    anonymous_wake(true)
+}
+#[test]
+fn an_owned_task_only_notification_still_wakes_the_parent() {
+    anonymous_wake(false)
+}
+
+#[test]
+fn an_owned_claude_wake_can_launch_the_next_pending_process() {
+    let mut h = started_waiting(false);
+    h.agents.append_events("child",vec![
+        process("exited"),
+        json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-8","trigger":"task_notification","state":"started","cause":{"kind":"shell","origin":"callA","status":"completed"}}}),
+        json!({"dir":"mux","kind":"process_update","msg":{"process":{"id":"child/next","taskId":"next","toolCallId":"callB","state":"running"}}}),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"Red and green are still running on the fleet; I report when they end."}})),
+        json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-8","state":"ended","reason":"result"}}),
+    ]);
+    h = reload_after_wake(h);
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert!(sub.waiting(), "{sub:?}");
+    assert_eq!(sub.background, ["child/next"]);
+    h.agents.append_events("child",vec![
+        json!({"dir":"mux","kind":"process_update","msg":{"process":{"id":"child/next","taskId":"next","toolCallId":"callB","state":"exited"}}}),
+        json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-9","trigger":"task_notification","state":"started","cause":{"kind":"shell","origin":"callB","status":"completed"}}}),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"final second process result"}})),
+        json!({"dir":"mux","kind":"background_turn","msg":{"id":"bg-9","state":"ended","reason":"result"}}),
+    ]);
+    h = reload_after_wake(h);
+    release(&mut h);
+    let text = serde_json::to_string(&h.owner.lock().unwrap().run_steps).unwrap();
+    assert!(text.contains("final second process result"), "{text}");
+}

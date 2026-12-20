@@ -2442,7 +2442,7 @@ impl Brain {
             fold.apply(e);
             if e.dir == "mux" && e.kind == "user_message" {
                 let prompt_id = e.msg.get("promptId").and_then(Value::as_str).unwrap_or("");
-                if !prompt_id.starts_with(PROMPT_PREFIX) {
+                if !prompt_id.starts_with(PROMPT_PREFIX) && !super::children::is_notice(&e.msg) {
                     let text = user_text(&e.msg);
                     self.trace.emit(
                         "subagent.input",

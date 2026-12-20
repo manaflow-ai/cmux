@@ -48,6 +48,14 @@ impl Sources<'_> {
                 })
         })
     }
+    fn knows_call(&self, call: &str) -> bool {
+        self.0.iter().any(|(_, id)| id.as_deref() == Some(call))
+    }
+    fn knows_task(&self, task: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(id, _)| id == task || id.rsplit_once('/').is_some_and(|(_, end)| end == task))
+    }
     // A digest can contain several unrelated completions. Accept all
     // parts or none, including inbox wakes that only carry prompt ids.
     fn notice(&self, e: &AcpmuxEvent) -> bool {
@@ -87,6 +95,35 @@ impl Sources<'_> {
     }
 }
 
+/// The daemon chooses a single cause for a whole group. No reply
+/// that might also address a private task can go to this assignment.
+#[derive(Default)]
+struct Notifications {
+    tasks: Option<bool>,
+    exits: Option<bool>,
+}
+
+impl Notifications {
+    fn observe(slot: &mut Option<bool>, owned: bool) {
+        *slot = Some(slot.unwrap_or(true) && owned);
+    }
+    fn owns(&mut self, sources: &Sources<'_>, event: &AcpmuxEvent) -> bool {
+        let group = std::mem::take(self);
+        if event.msg.get("trigger").and_then(Value::as_str) != Some("task_notification") {
+            return true;
+        }
+        let origin = event
+            .msg
+            .get("cause")
+            .and_then(|c| c.get("origin"))
+            .and_then(Value::as_str);
+        if let Some(call) = origin {
+            return sources.knows_call(call) && group.tasks != Some(false);
+        }
+        group.tasks.or(group.exits) == Some(true)
+    }
+}
+
 /// Project the replies and advance past any excluded turn ends. A
 /// queued prompt may precede the previous end. Do not change ownership
 /// until turn_started names it. A carry can omit a fresh user_message.
@@ -110,8 +147,18 @@ pub(in super::super) fn assignment_events(
     let mut standalone = false;
     let mut active = false;
     let mut consumed = None;
-    let mut foreign_background = false;
+    let mut notifications = Notifications::default();
+    let mut background = None;
     events.retain(|e| {
+        if e.dir == "in" && e.kind == "claude.system.task_notification" {
+            let known = e.msg.get("task_id").and_then(Value::as_str);
+            let call = e.msg.get("tool_use_id").and_then(Value::as_str);
+            let owned = known
+                .map(|id| tasks.knows_task(id))
+                .unwrap_or_else(|| call.is_some_and(|id| tasks.knows_call(id)));
+            Notifications::observe(&mut notifications.tasks, owned);
+            return owned;
+        }
         if e.dir == "mux" {
             let prompt = e.msg.get("promptId").and_then(Value::as_str);
             match e.kind.as_str() {
@@ -123,9 +170,18 @@ pub(in super::super) fn assignment_events(
                     if e.msg.get("steer") != Some(&Value::Bool(true)) {
                         next = Some(private);
                     }
-                    return !private;
+                    // A mixed notice still settles daemon task IDs in
+                    // background_after. Its reply is excluded at the
+                    // matching turn_started, as for any private input.
+                    return !private
+                        || (is_notice(&e.msg)
+                            && super::notice_task_ids(&e.msg)
+                                .iter()
+                                .any(|key| tasks.knows_task(key)));
                 }
                 "turn_started" => {
+                    notifications = Notifications::default();
+                    background = None;
                     let fallback = next.take();
                     let private = |p: &str| !ours(p) && !tasks.owns_prompt(p);
                     let carried = e
@@ -162,39 +218,34 @@ pub(in super::super) fn assignment_events(
                     let Some(key) = p["id"].as_str() else {
                         return false;
                     };
-                    if !tasks.remembers(key) && !(active && !standalone && p["state"] == "running")
-                    {
-                        return false;
+                    let running = p["state"] == "running";
+                    let owned = tasks.remembers(key)
+                        || (running && !standalone && (active || background == Some(true)));
+                    if !running {
+                        Notifications::observe(&mut notifications.exits, owned);
                     }
-                    tasks.remember(key, p["toolCallId"].as_str());
-                    return true;
+                    if owned {
+                        tasks.remember(key, p["toolCallId"].as_str());
+                    }
+                    return owned;
                 }
                 "background_turn"
                     if e.msg.get("state").and_then(Value::as_str) == Some("started") =>
                 {
-                    foreign_background = e
-                        .msg
-                        .get("cause")
-                        .and_then(|c| c.get("origin"))
-                        .and_then(Value::as_str)
-                        .is_some_and(|tool| {
-                            !tasks
-                                .0
-                                .iter()
-                                .any(|(_, call)| call.as_deref() == Some(tool))
-                        });
+                    background = Some(notifications.owns(&tasks, e));
                 }
-                "background_turn" if foreign_background => {
-                    foreign_background = false;
-                    consumed = Some(e.seq);
-                    return false;
+                "background_turn" => {
+                    if background.take() == Some(false) {
+                        consumed = Some(e.seq);
+                        return false;
+                    }
                 }
                 "inbox" if is_notice(&e.msg) => return tasks.notice(e),
                 "inbox" | "inbox_removed" | "inbox_read" | "inbox_noticed" => return true,
                 _ => {}
             }
         }
-        if standalone || foreign_background {
+        if standalone || background == Some(false) {
             return false;
         }
         if e.dir == "in" && e.kind == "tool_call_update" {
