@@ -634,9 +634,7 @@ fn unwrap_truncated_json_string(s: &str) -> Option<String> {
     }
 
     if let Some(marker) = marker {
-        if out.is_empty() {
-            out.push_str(marker);
-        } else if out.ends_with("\n\n") {
+        if out.is_empty() || out.ends_with("\n\n") {
             out.push_str(marker);
         } else if out.ends_with('\n') {
             out.push('\n');
