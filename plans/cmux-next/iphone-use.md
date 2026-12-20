@@ -151,6 +151,21 @@ and `Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Bluetooth/` (Swift gl
   `permission` and the pane and screenshots use stills. No row in the checklist shows it yet (open work: a
   read-only status and a person-pressed Allow button in the same flow as Allow Bluetooth).
 
+## cable driver: paste and the app switcher (2026-12-20, iOS 27.2 iPhone 16 Plus)
+
+- **Paste**: text no key types, or longer than 200 characters, goes on the phone's pasteboard (`devicectl device
+  pasteboard copy`), then Command-V (`cable.rs` plans it, `CableIPhoneDriver.paste` runs it). The pasteboard keeps
+  the pasted text: unless the app is set to Paste from Other Apps > Allow, iOS asks "Allow Paste" first and pastes
+  only once someone taps Allow, after any restore the driver could time, so restoring the old text pasted that
+  instead. One devicectl call per paste.
+- **App switcher** (`app-switch`): a 250 ms flick from the bottom edge to y 0.45 that rested 600 ms went Home 6 of 6.
+  A slow drag to y 0.6 held still (one move, then nothing for 700 ms) opened the switcher as the helper process's
+  first gesture but went Home about 4 times in 5 once that process had sent any other drag (the app keeps one helper
+  and session). The plan: down at the bottom edge's middle, 16 moves 20 ms apart up to y 0.6, then the hold as 11
+  moves 60 ms apart that wobble by 0.002 of the height (a finger's tremor), then the lift at y 0.6 (29 events,
+  996 ms, every event `edge: bottom`). After a scroll in the same helper it opened the switcher 9 of 9 (with a drift
+  up or down instead of the wobble as well). Home stays the Home button.
+
 ## Driver registration and helper routing
 
 `IPhoneDriverWiring.register` (`CmuxNextPhoneActions/IPhoneDriverWiring.swift`) registers all three drivers on the

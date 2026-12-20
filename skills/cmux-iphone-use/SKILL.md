@@ -93,9 +93,11 @@ Camera; never open that pane or answer a prompt yourself.
    Over Cable, long text or text no key types is pasted instead: cmux puts it
    on the phone's clipboard and presses Command-V. iOS may then ask "<App>
    would like to paste from dtpasteboardd" (Allow Paste, Don't Allow Paste):
-   look at the screen after a paste and tap Allow Paste. The person can stop
-   the question for that app in Settings > Apps > <App> > Paste from Other
-   Apps > Allow.
+   look at the screen after a paste and tap Allow Paste; the text is still on
+   the clipboard then, so Allow pastes it. The phone's clipboard keeps the
+   pasted text afterwards (cmux does not put the old clipboard back), so tell
+   the person if what was on it mattered. The person can stop the question
+   for that app in Settings > Apps > <App> > Paste from Other Apps > Allow.
 5. Check the screen. Called directly, an acting call returns a screenshot
    taken a moment after it (`observe: false` skips it). `ip_wait` waits up
    to 10 s.

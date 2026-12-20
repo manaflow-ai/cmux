@@ -150,6 +150,36 @@ final class FixedCableScreen: IPhoneCableScreen, Sendable {
         #expect(steps[3]["touch"] == nil, "a key step carries no touch")
     }
 
+    /// A paste puts the text on the phone's pasteboard once, presses Command-V through the helper, and never restores the
+    /// old text: iOS's "Allow Paste" question can hold the paste until the agent taps Allow, after any restore, and the
+    /// old text was pasted instead. One devicectl call, no read of the old pasteboard, no second copy.
+    @Test func aPasteLeavesThePastedTextOnThePhonesPasteboard() async throws {
+        let helper = FakeCableHelper(["run": ["ok": true, "sent": 4]])
+        let runner = FakePhoneRunner()
+        runner.answer(["devicectl", "device", "pasteboard", "paste"], PhoneCommandResult(status: 0, stdout: Data("old".utf8)))
+        let commandV = [(227, true), (25, true), (25, false), (227, false)].map {
+            CableIPhoneDriver.Plan.Step(key: .init(usage: $0.0, down: $0.1), afterMS: 8)
+        }
+        try await Self.driver(helper, runner: runner).paste("ok 👍", then: commandV, on: Self.udid)
+        let pasteboard = runner.runs.filter { $0.contains("pasteboard") }
+        #expect(pasteboard == [["devicectl", "device", "pasteboard", "copy", "--device", Self.udid, "--quiet"]])
+        #expect(runner.stdins == [Data("ok 👍".utf8)])
+        #expect(helper.ops == ["run"])
+        let steps = try #require(helper.requests.first?["steps"] as? [[String: Any]])
+        #expect(steps.count == 4)
+    }
+
+    @Test func aFailedPasteboardCopyPressesNothing() async throws {
+        let helper = FakeCableHelper(["run": ["ok": true]])
+        let runner = FakePhoneRunner()
+        runner.answer(["devicectl", "device", "pasteboard", "copy"], PhoneCommandResult(status: 1, stderr: "no tunnel"))
+        let step = CableIPhoneDriver.Plan.Step(key: .init(usage: 25, down: true), afterMS: 0)
+        await #expect(throws: PhoneError.self) {
+            try await Self.driver(helper, runner: runner).paste("ok 👍", then: [step], on: Self.udid)
+        }
+        #expect(helper.ops.isEmpty)
+    }
+
     @Test func aFailedRunSaysToReconnect() async throws {
         let helper = FakeCableHelper(["run": ["ok": false, "step": 0, "error": "tunnel closed"]])
         let step = CableIPhoneDriver.Plan.Step(key: .init(usage: 4, down: true), afterMS: 0)

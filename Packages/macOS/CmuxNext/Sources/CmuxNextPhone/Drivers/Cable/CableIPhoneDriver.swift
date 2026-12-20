@@ -175,20 +175,16 @@ public final class CableIPhoneDriver: IPhoneDeviceDriver, Sendable {
         }
     }
 
-    /// Text no key types, or long text: on the phone's pasteboard, Command-V (`steps`), then the pasteboard's text as it
-    /// was (when it had text).
-    private func paste(_ text: String, then steps: [Plan.Step], on udid: String) async throws {
-        let saved = try? await runner.run(["devicectl", "device", "pasteboard", "paste", "--device", udid, "--quiet"],
-                                          stdin: nil, deadline: .seconds(20))
+    /// Text no key types, or long text: on the phone's pasteboard, then Command-V (`steps`). The pasteboard keeps the
+    /// text: iOS may hold the paste behind its "Allow Paste" question until someone taps Allow, after any restore the
+    /// driver could time, so restoring the old text would paste that instead (2026-12-20, the 16 Plus on iOS 27.2).
+    func paste(_ text: String, then steps: [Plan.Step], on udid: String) async throws {
         let copy = ["devicectl", "device", "pasteboard", "copy", "--device", udid, "--quiet"]
         let result = try await runner.run(copy, stdin: Data(text.utf8), deadline: .seconds(20))
         guard result.status == 0 else {
             throw PhoneError.commandFailed(command: "devicectl pasteboard copy", status: result.status, stderr: result.stderr)
         }
         try await run(steps, on: udid)
-        if let saved, saved.status == 0, !saved.stdout.isEmpty {
-            _ = try? await runner.run(copy, stdin: saved.stdout, deadline: .seconds(20))
-        }
     }
 
     private func lockdown(_ udid: String) async -> LockdownValues? {
