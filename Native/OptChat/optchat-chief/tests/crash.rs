@@ -871,6 +871,10 @@ fn a_second_handoff_preserves_stop_and_continue_without_a_watchdog_prompt() {
 }
 
 fn pi_failure_handoff(error: bool, rejects: usize) -> Harness {
+    pi_failure_events(error, rejects, true)
+}
+
+fn pi_failure_events(error: bool, rejects: usize, retried: bool) -> Harness {
     let work = tempfile::tempdir().unwrap();
     let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
     assert!(aborted);
@@ -881,6 +885,9 @@ fn pi_failure_handoff(error: bool, rejects: usize) -> Harness {
         old.session_status.insert("s1".into(), "idle".into());
     }
     let mut events = pi_receipts();
+    if !retried {
+        events.drain(3..5);
+    }
     if error {
         events.pop();
         events.push(json!({"dir":"mux","kind":"turn_error","msg":{"error":"quota exhausted, reset in 10 minutes"}}));
@@ -1324,90 +1331,5 @@ fn pi_start_page_crash_child() {
     crash_in_pi(1);
 }
 
-#[test]
-fn a_pi_progress_line_before_a_tool_cannot_become_its_answer_or_replay_the_tool() {
-    let h = pi_tool_recovery(false);
-    let owner = h.owner.lock().unwrap();
-    let sends = owner.sends();
-    assert_eq!(sends.len(), 1, "{sends:?}");
-    assert!(
-        sends[0].1.contains("Check any work already done"),
-        "{sends:?}"
-    );
-    assert!(!sends[0].1.contains("Checking now."));
-}
-
-#[test]
-fn a_pi_tool_on_a_previous_page_cannot_be_replayed_after_an_empty_clean_end() {
-    let work = tempfile::tempdir().unwrap();
-    let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
-    assert!(aborted);
-    let mut h = restart(&home, default_script(), &["hello"]);
-    {
-        let mut old = h.agents.inner.lock().unwrap();
-        old.specs.push(Default::default());
-        old.session_status.insert("s1".into(), "idle".into());
-    }
-    let mut events = pi_receipts();
-    events.drain(3..5);
-    h.agents.set_events("s1", events);
-    h.connect();
-    h.settle_posts();
-    assert!(h.agents.inner.lock().unwrap().prompt_sessions.is_empty());
-    let sends = h.owner.lock().unwrap().sends();
-    assert_eq!(sends.len(), 1, "{sends:?}");
-    assert!(
-        sends[0].1.contains("Check any work already done"),
-        "{sends:?}"
-    );
-    assert!(h.brain.state().resumes.is_empty());
-}
-
-#[test]
-fn a_pi_answer_after_a_sent_progress_report_reaches_the_person_once() {
-    let h = pi_tool_recovery(true);
-    let owner = h.owner.lock().unwrap();
-    let sends = owner.sends();
-    assert_eq!(sends.len(), 1, "{sends:?}");
-    assert_eq!(sends[0].1, "Published ticket 216");
-}
-
-fn pi_tool_recovery(sent: bool) -> Harness {
-    let work = tempfile::tempdir().unwrap();
-    let (aborted, home) = crash_child("pi_start_page_crash_child", "turn:after-fold", work.path());
-    assert!(aborted);
-    if sent {
-        // A separate send during the turn has settled the watchdog.
-        let file = StateFile::new(&home.join("host.json")).attach(open_chat(&home.join("chat")));
-        let mut state = file.load();
-        assert_eq!(state.turn.as_ref().unwrap().answers, ["msg_1"]);
-        state.awaiting.clear();
-        assert!(state.open_answers.is_empty());
-        file.save(&state).unwrap();
-    }
-    let mut h = restart(&home, default_script(), &["hello"]);
-    {
-        let mut old = h.agents.inner.lock().unwrap();
-        old.specs.push(Default::default());
-        old.session_status.insert("s1".into(), "idle".into());
-    }
-    let mut events = pi_receipts();
-    let talk = |text: &str| {
-        update(
-            "agent_message_chunk",
-            json!({"content":{"type":"text","text":text}}),
-        )
-    };
-    events.drain(3..5);
-    events.insert(1, talk("Checking now."));
-    if sent {
-        events.insert(4, talk("Published ticket 216"));
-    }
-    h.agents.set_events("s1", events);
-    h.connect();
-    h.settle_posts();
-    assert!(h.agents.inner.lock().unwrap().prompt_sessions.is_empty());
-    assert!(h.brain.state().resumes.is_empty());
-    assert!(h.brain.awaiting_replies().is_empty());
-    h
-}
+#[path = "crash/pi_after_send.rs"]
+mod pi_after_send;

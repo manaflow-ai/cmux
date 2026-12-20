@@ -166,6 +166,11 @@ fn turn_tools_send_posts_a_top_level_message_now_and_a_repeat_is_a_noop() {
     assert_eq!(posted.len(), 1, "{posted:?}");
     assert_eq!(posted[0].2, None, "top level: {posted:?}");
     assert_eq!(posted[0].3, None, "top level: {posted:?}");
+    let state = h.brain.state();
+    let turn = state.turn.as_ref().unwrap();
+    assert!(!turn.answers.is_empty());
+    assert_eq!(turn.sent_progress, turn.answers);
+    assert!(state.awaiting.is_empty());
     let sp = spawner(&h);
     let again = run(&mut h, move || sp.send(send("The build is green."))).expect("send answers");
     assert!(again.starts_with("outcome: noop"), "{again}");

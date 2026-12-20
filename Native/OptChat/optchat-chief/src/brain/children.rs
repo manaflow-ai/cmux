@@ -838,12 +838,16 @@ impl Brain {
             }
             _ => {
                 let Some(failed) = failed else { return false };
+                if self.state.orphan_conversations.get(session) != self.state.conversation.as_ref()
+                {
+                    return false;
+                }
                 let mut answers = failed.answers;
                 let deliver_note = !silent && note_only && answers.is_empty();
                 // A posted progress reply already satisfied the watchdog
                 // but its CLI caller is still waiting for the last child.
                 answers.retain(|id| {
-                    unfinished.contains(id)
+                    (unfinished.contains(id) && failed.sent_progress.contains(id))
                         || self.state.open_answers.contains(id)
                         || (!silent && self.state.awaiting.iter().any(|a| a.id == *id))
                 });

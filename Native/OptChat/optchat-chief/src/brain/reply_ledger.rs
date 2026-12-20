@@ -117,9 +117,7 @@ impl Brain {
         done: Option<&str>,
     ) {
         for id in answers {
-            if self.state.open_answers.contains(id)
-                && !self.state.awaiting.iter().any(|a| &a.id == id)
-            {
+            if !self.state.awaiting.iter().any(|a| &a.id == id) {
                 self.state.awaiting.push(Awaiting {
                     id: id.clone(),
                     since_ms: now_ms(),
@@ -204,6 +202,7 @@ impl Brain {
         }
         let before = self.state.awaiting.len();
         let awaiting = std::mem::take(&mut self.state.awaiting);
+        let mut settled = Vec::new();
         self.state.awaiting = awaiting
             .into_iter()
             .filter(|a| {
@@ -219,10 +218,21 @@ impl Brain {
                 {
                     return true;
                 }
-                !(named.contains(&a.id)
-                    || (chief_post && a.final_notice.is_none() && !self.reply_queued(&a.id)))
+                let answered = named.contains(&a.id)
+                    || (chief_post && a.final_notice.is_none() && !self.reply_queued(&a.id));
+                if answered && key.starts_with("send-") {
+                    settled.push(a.id.clone());
+                }
+                !answered
             })
             .collect();
+        if let Some(turn) = &mut self.state.turn
+            && !settled.is_empty()
+            && key.starts_with(&format!("send-{conversation}-{}-", turn.key))
+        {
+            settled.retain(|id| turn.answers.contains(id));
+            super::turns::add_answers(&mut turn.sent_progress, settled);
+        }
         if self.state.awaiting.len() != before {
             self.save();
         }
@@ -256,7 +266,24 @@ impl Brain {
         self.state.awaiting.retain(|a| !ids.contains(&a.id));
         // Nor does a turn carry it on (a start that stalled carried it).
         self.state.carry_answers.retain(|id| !ids.contains(id));
-        if self.state.awaiting.len() != before {
+        let mut changed = false;
+        for sent in self
+            .state
+            .turn
+            .iter_mut()
+            .map(|t| &mut t.sent_progress)
+            .chain(
+                self.state
+                    .orphan_replies
+                    .values_mut()
+                    .map(|r| &mut r.sent_progress),
+            )
+        {
+            let n = sent.len();
+            sent.retain(|id| !ids.contains(id));
+            changed |= n != sent.len();
+        }
+        if changed || self.state.awaiting.len() != before {
             self.save();
         }
     }

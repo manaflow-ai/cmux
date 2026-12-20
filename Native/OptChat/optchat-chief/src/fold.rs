@@ -867,6 +867,7 @@ impl TurnFold {
             ("mux", kind @ ("turn_end" | "turn_error")) => {
                 if let Some(pi) = &mut self.pi {
                     pi.sealed = pi.after.take().is_some()
+                        || (kind == "turn_error" && pi.tool_after.is_some())
                         || (kind == "turn_end"
                             && event.msg.get("stopReason").and_then(Value::as_str)
                                 == Some("end_turn"));

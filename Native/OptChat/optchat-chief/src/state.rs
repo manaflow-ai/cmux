@@ -966,6 +966,10 @@ pub struct PendingTurn {
     /// its own position.
     #[serde(default)]
     pub mid: Vec<Batch>,
+    /// Watchdog entries actually settled by this turn's send tool.
+    /// A retraction or a Home replacement is not proof of delivery.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent_progress: Vec<String>,
     /// E22: the ids of the messages the reply answers: the turn's own and
     /// the steered ones, and for a subagent's report the messages of the
     /// turn that spawned it.
@@ -1773,6 +1777,8 @@ pub struct StoppedReply {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdoptedReply {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent_progress: Vec<String>,
     pub answers: Vec<String>,
     pub requires_approval: bool,
 }
