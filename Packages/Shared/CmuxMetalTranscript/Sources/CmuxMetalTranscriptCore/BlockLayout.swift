@@ -219,6 +219,9 @@ enum BlockLayout {
         if carded && last { bottomPad += pad }
 
         switch block.kind {
+        case .paragraph where block.flags.contains(.literal):
+            builder.append(bytes: bytes, range, font: fonts.body, role: baseRole)
+            bottomPad += last ? 0 : metrics.blockGap
         case .paragraph:
             InlineMarkdown.append(bytes, range, fonts: fonts, base: item.kind == .thought ? fonts.italic : nil,
                                   role: baseRole, into: &builder)

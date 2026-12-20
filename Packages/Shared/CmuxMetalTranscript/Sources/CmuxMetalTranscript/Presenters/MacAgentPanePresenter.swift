@@ -317,7 +317,12 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         var builder = DisplayBuilder()
         item.text.withUnsafeBufferPointer { bytes in
             let range = Int(block.start)..<min(Int(block.end), bytes.count)
-            InlineMarkdown.append(bytes, range, style: markdownStyle, color: MacColor.text.index, into: &builder)
+            // A prompt not written in Markdown is the text as typed (PromptText.tsx `cv-user__typed`).
+            if block.flags.contains(.literal) {
+                builder.append(bytes: bytes, range, font: body, color: MacColor.text.index)
+            } else {
+                InlineMarkdown.append(bytes, range, style: markdownStyle, color: MacColor.text.index, into: &builder)
+            }
         }
         let text = TextLayoutEngine.layout(builder, fonts: context.fonts, left: bubbleLeft + 16, top: top + padTop,
                                            width: textWidth + 1, lineHeight: prose, inlineCode: inlineCodeStyle)

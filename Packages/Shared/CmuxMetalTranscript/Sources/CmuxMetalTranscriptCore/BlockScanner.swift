@@ -23,6 +23,9 @@ public struct BlockFlags: OptionSet, Sendable {
     public static let ordered = BlockFlags(rawValue: 16)
     /// A list item a deeper list item follows directly: the nested list sits inside it (no gap between them).
     public static let opensList = BlockFlags(rawValue: 32)
+    /// A prompt not written in Markdown (``PromptMarkdown``): its text as typed, one block, line breaks kept and no
+    /// inline syntax read, as the web pane's `cv-user__typed` span draws it.
+    public static let literal = BlockFlags(rawValue: 64)
 }
 
 /// One block: a byte range of its item's text and how to draw it. 24 bytes, so a million blocks are 24 MB.
@@ -83,6 +86,11 @@ enum BlockScanner {
         case .tool, .diff:
             scanLines(item: item, itemIndex: itemIndex, foldLines: item.kind == .tool ? foldLines : Int.max,
                       into: &blocks)
+            return
+        case .text where item.role == .user && !PromptMarkdown.isMarkdown(item.text):
+            var end = item.text.count
+            while end > 0, [9, 10, 13, 32].contains(item.text[end - 1]) { end -= 1 }
+            if end > 0 { blocks.append(Block(item: itemIndex, kind: .paragraph, flags: .literal, start: 0, end: Int32(end))) }
             return
         case .text, .thought:
             break

@@ -75,12 +75,14 @@ extension TranscriptSelection {
         return true
     }
 
-    /// What a browser's own copy writes between two blocks (its text iterator, seen on the web pane): one newline
-    /// at a block boundary, a blank line after a paragraph or heading that keeps a bottom margin (one followed by
-    /// more of its message: a message's last paragraph has none) and before a code card.
-    static func pageBreak(after previous: BlockKind, sameItem: Bool, before next: Block) -> String {
+    /// What a browser's own copy writes between two blocks (Chromium's text iterator, seen on the web pane): one
+    /// newline at a block boundary; a blank line on leaving a `<p>` or heading, whatever rows the copy leaves out
+    /// after it, and before a code card. A prompt drawn as typed (`.literal`, a span) and tool output (a `<pre>`)
+    /// end with one newline (verifier on 9fd0e4a: a Markdown prompt, then a "Worked for" row, then a reply copied
+    /// with a blank line; a typed prompt or a Shell card's output with one newline).
+    static func pageBreak(after previous: Block, before next: Block) -> String {
         if next.kind == .codeLine, next.flags.contains(.firstInGroup) { return "\n\n" }
-        if sameItem, previous == .paragraph || previous == .heading { return "\n\n" }
+        if previous.kind == .paragraph || previous.kind == .heading, !previous.flags.contains(.literal) { return "\n\n" }
         return "\n"
     }
 
@@ -88,8 +90,7 @@ extension TranscriptSelection {
     /// call's header, its "more" row), with HTML that keeps code, tool output and diffs monospaced.
     private func pageCopy(_ document: TranscriptDocument, last: Int) -> TranscriptClipboard {
         var plain = "", html = ""
-        var previousItem: Int32?
-        var previousKind: BlockKind?
+        var previous: Block?
         // Rich HTML needs each block laid out: wide selections (Select All on a long chat) keep it plain.
         let richHTML = last - lower.block < 400
         for block in lower.block...last {
@@ -101,12 +102,8 @@ extension TranscriptSelection {
             let from = block == lower.block ? min(lower.index, text.length) : 0
             let to = block == last ? min(upper.index, text.length) : text.length
             let item = document.blocks[block].item
-            if let previousItem, let previousKind {
-                plain += Self.pageBreak(after: previousKind, sameItem: previousItem == item,
-                                        before: document.blocks[block])
-            }
-            previousItem = item
-            previousKind = kind
+            if let previous { plain += Self.pageBreak(after: previous, before: document.blocks[block]) }
+            previous = document.blocks[block]
             var piece = to > from ? text.substring(with: NSRange(location: from, length: to - from)) : ""
             if block != lower.block, let prefix = document.presenter.pageCopyPrefix(document.blocks[block],
                                                                          item: document.items[Int(item)]) {
