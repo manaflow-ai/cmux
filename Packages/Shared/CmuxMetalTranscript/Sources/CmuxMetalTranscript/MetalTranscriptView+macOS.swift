@@ -28,6 +28,13 @@ public final class MetalTranscriptNSView: NSView {
         layerContentsRedrawPolicy = .never
         surface.configure(metalLayer)
         surface.onFrame = { [weak self] in self?.accessibilityCache = [] }
+        // Background layout can land after the link paused (idle) and move the viewport (following the bottom,
+        // keeping the anchor): wake the link to draw it, as the phone view does.
+        let landed = surface.viewport.onBackgroundLayout
+        surface.viewport.onBackgroundLayout = { [weak self] in
+            landed?()
+            self?.startLink()
+        }
         updatePalette()
     }
 
