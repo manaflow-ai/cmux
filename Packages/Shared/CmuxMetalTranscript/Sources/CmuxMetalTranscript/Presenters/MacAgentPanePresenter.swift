@@ -436,7 +436,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         var glyphs: [PlacedGlyph] = []
         if let shell, opened(item) {
             let card = shellCard(command: shell.command, rowBottom: height, hasOutput: context.itemLength > 0,
-                                 wraps: Self.outputWraps(item.text) != shell.flipped, col: col, context: context)
+                                 col: col, context: context)
             height = card.height
             glyphs = card.glyphs
             rects += card.rects

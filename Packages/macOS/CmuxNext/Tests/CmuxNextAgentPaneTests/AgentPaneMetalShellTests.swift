@@ -25,7 +25,7 @@ struct AgentPaneMetalShellTests {
         return (0..<document.blockCount).map { document.laidBlock($0).block }
     }
 
-    /// Wrap lines sits on the opened card beside Copy; prose output wraps, and Wrap lines flips it (kept across a
+    /// Wrap lines sits on the opened card beside Copy, its glyph hidden at rest; prose output wraps, and Wrap lines flips it (kept across a
     /// rebuild of the chat's records).
     @Test func wrapLinesFlipsTheShellOutput() throws {
         let long = String(repeating: "warning: unused variable in the transcript layout ", count: 12)
@@ -33,6 +33,8 @@ struct AgentPaneMetalShellTests {
         func outputLines() throws -> Int {
             let blocks = Self.laid(try #require(records.items.first { $0.id == "crun-1" }))
             #expect(blocks.first?.controls.contains { $0.action == "wrap" && $0.label == "Wrap lines" } == true)
+            // Undrawn at rest: React reveals it only on hover.
+            #expect(blocks.first?.icons.contains { $0.name == MacAgentPaneMarks.icon("text.wrap") } == false)
             return try #require(blocks.dropFirst().first).lines.count
         }
         #expect(try outputLines() > 1)

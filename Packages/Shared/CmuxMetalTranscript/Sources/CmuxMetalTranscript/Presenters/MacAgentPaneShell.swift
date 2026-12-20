@@ -9,10 +9,10 @@ import Foundation
 /// program blue and flags purple (ShellCommand); a 1 px rule 9 under the command; the output 8 under the rule, 12/18
 /// muted, 12 above the card's bottom. The row's header block draws the card down to the output; each output line is
 /// one slice of it (``shellOutputLine``). Wrap lines (`WrapButton kind="output"`) sits left of Copy, as on a code
-/// card: the output wraps unless it is a table (blockWrap.ts `outputWraps`), and the button flips that.
+/// card, undrawn at rest (React shows it on hover): the output wraps unless it is a table (blockWrap.ts `outputWraps`), and the button flips that.
 extension MacAgentPanePresenter {
     /// The card's top part under a row ending at `rowBottom`: the header block's height and its drawing.
-    func shellCard(command: String, rowBottom: CGFloat, hasOutput: Bool, wraps: Bool, col: Column, context: BlockLayoutContext)
+    func shellCard(command: String, rowBottom: CGFloat, hasOutput: Bool, col: Column, context: BlockLayoutContext)
         -> (height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon], controls: [PlacedControl]) {
         let cardTop = rowBottom + 8, left = col.left + 12, width = col.right - col.left - 24
         var header = DisplayBuilder()
@@ -33,9 +33,8 @@ extension MacAgentPanePresenter {
             icons.append(PlacedIcon(rect: copy, name: MacAgentPaneMarks.icon("action.copy"), color: MacColor.codeActions.index))
             controls.append(PlacedControl(rect: copy.insetBy(dx: -5, dy: -5), action: "copy-shell", label: "Copy", radius: 6,
                                           hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
-            // On: the glyph at full ink (`aria-pressed`), as the code card's.
-            icons.append(PlacedIcon(rect: wrap, name: MacAgentPaneMarks.icon("text.wrap"),
-                                    color: wraps ? MacColor.text.index : MacColor.codeActions.index))
+            // React reveals Wrap lines only while the card is hovered; this view draws no hover reveal, so at rest
+            // only its hit region stays (a click flips it, as React's revealed button).
             controls.append(PlacedControl(rect: wrap.insetBy(dx: -5, dy: -5), action: "wrap", label: "Wrap lines", radius: 6,
                                           hover: MacColor.controlHover.index, pressed: MacColor.controlPressed.index))
         }
