@@ -53,7 +53,7 @@ final class FakeCaptureHost: BluetoothHosting, Sendable {
         #expect(request["device_name"] as? String == Self.name)
         #expect(request["path"] as? String == file.path)
         #expect(request["points"] as? [Double] == [430, 932])
-        #expect(request["wait_ms"] as? Int == 2500)
+        #expect(request["wait_ms"] as? Int == 5000)
         #expect(!helper.ops.contains("screenshot"), "the session takes no still")
         #expect(devicectl.stills == 0)
     }
