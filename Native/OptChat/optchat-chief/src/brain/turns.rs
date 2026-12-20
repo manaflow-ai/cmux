@@ -2080,20 +2080,7 @@ impl Brain {
                 (self.log)(&format!(
                     "turn {key} said nothing; it closes its messages with a done marker"
                 ));
-                // The marker stays out of the thread of the message it
-                // closes: the daemon counts every message of a thread as a
-                // reply, so a threaded marker gave the person's message a
-                // reply that opens to nothing, and Home quoted that message
-                // above it (cmux#23810). Its `answers` close the work alone.
-                let mut entry = answer_entry(conversation, key, "", answers, pending);
-                if let cmux_conversation::Op::MessageSend { parts, .. } = &mut entry.op {
-                    *parts = vec![cmux_conversation::Part::Work {
-                        session,
-                        host: None,
-                        status: cmux_conversation::WorkStatus::Done,
-                        preview: None,
-                    }];
-                }
+                let entry = done_entry(conversation, key, answers, pending, session);
                 self.state.outbox.push(entry);
             }
             Some(_) => {}
@@ -3371,4 +3358,28 @@ impl Brain {
             self.kept = Some(turn);
         }
     }
+}
+
+pub(super) fn done_entry(
+    conversation: String,
+    key: &str,
+    answers: Vec<String>,
+    pending: Vec<String>,
+    session: String,
+) -> crate::state::OutboxEntry {
+    // The marker stays out of the thread of the message it
+    // closes: the daemon counts every message of a thread as a
+    // reply, so a threaded marker gave the person's message a
+    // reply that opens to nothing, and Home quoted that message
+    // above it (cmux#23810). Its `answers` close the work alone.
+    let mut entry = answer_entry(conversation, key, "", answers, pending);
+    if let cmux_conversation::Op::MessageSend { parts, .. } = &mut entry.op {
+        *parts = vec![cmux_conversation::Part::Work {
+            session,
+            host: None,
+            status: cmux_conversation::WorkStatus::Done,
+            preview: None,
+        }];
+    }
+    entry
 }

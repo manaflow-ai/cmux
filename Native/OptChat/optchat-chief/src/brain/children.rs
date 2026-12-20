@@ -814,11 +814,7 @@ impl Brain {
             });
         }
         let failed = self.state.orphan_replies.remove(session);
-        // A deliberate NO_REPLY ends the original execution. The normal
-        // person-only reply ledger still applies, including its deadline.
-        if diagnostic == "silent" {
-            return false;
-        }
+        let silent = diagnostic == "silent";
         // A note-only automation has no person ids. Only deliver it while
         // its own resume is outstanding. Already answered people stay closed.
         let note_only = resume
@@ -834,15 +830,22 @@ impl Brain {
             _ => {
                 let Some(failed) = failed else { return false };
                 let mut answers = failed.answers;
-                let deliver_note = note_only && answers.is_empty();
+                let deliver_note = !silent && note_only && answers.is_empty();
+                // A posted progress reply already satisfied the watchdog
+                // but its CLI caller is still waiting for the last child.
+                answers.retain(|id| {
+                    self.state.open_answers.contains(id)
+                        || (!silent && self.state.awaiting.iter().any(|a| a.id == *id))
+                });
                 self.state.carry_answers.retain(|id| !answers.contains(id));
-                answers.retain(|id| self.state.awaiting.iter().any(|a| a.id == *id));
                 if answers.is_empty() && !deliver_note {
                     return false;
                 }
                 // Keep a delivery obligation through owner refusal. A
                 // watchdog may post this notice, never run the work again.
-                self.retain_notice(&answers, notice, &result_key);
+                if !silent {
+                    self.retain_notice(&answers, notice, &result_key);
+                }
                 (self.state.conversation.clone(), answers)
             }
         };
@@ -868,14 +871,28 @@ impl Brain {
         if had_ids && answers.is_empty() {
             return false;
         }
+        if silent {
+            answers.retain(|id| self.state.open_answers.contains(id));
+            if answers
+                .iter()
+                .all(|id| self.state.spawns.values().any(|s| s.working_for(id)))
+            {
+                return false;
+            }
+        }
         let pending = self.recovered_pending(&answers);
-        self.state.outbox.push(super::answer_entry(
-            conversation,
-            &result_key,
-            notice,
-            answers,
-            pending,
-        ));
+        let entry = if silent {
+            super::turns::done_entry(
+                conversation,
+                &result_key,
+                answers,
+                pending,
+                session.to_owned(),
+            )
+        } else {
+            super::answer_entry(conversation, &result_key, notice, answers, pending)
+        };
+        self.state.outbox.push(entry);
         true
     }
 

@@ -1121,3 +1121,90 @@ fn a_recovered_pi_post_leaves_the_working_child_pending() {
     assert_eq!(pending, &["msg_1"]);
     assert_eq!(h.brain.state().open_answers, ["msg_1"]);
 }
+
+fn pi_final_child_result(text: &str) {
+    use cmux_conversation::{Op, Part, WorkStatus};
+    use optchat_chief::state::{SpawnRecord, SubRecord, SubStatus};
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    {
+        let file = StateFile::new(&home.join("host.json")).attach(open_chat(&home.join("chat")));
+        let mut state = file.load();
+        assert_eq!(state.turn.as_ref().unwrap().answers, ["msg_1"]);
+        state.awaiting.clear();
+        state.open_answers = vec!["msg_1".into()];
+        state.spawns.insert(
+            "task".into(),
+            SpawnRecord {
+                answers: vec!["msg_1".into()],
+                subs: vec![SubRecord {
+                    id: "a1".into(),
+                    status: SubStatus::Reported,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        file.save(&state).unwrap();
+    }
+    let mut h = restart(&home, default_script(), &["hello"]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+    }
+    let mut events = pi_receipts();
+    events.insert(
+        events.len() - 1,
+        update(
+            "agent_message_chunk",
+            json!({"content":{"type":"text","text":text}}),
+        ),
+    );
+    h.agents.set_events("s1", events);
+    h.connect();
+    h.settle_posts();
+    let owner = h.owner.lock().unwrap();
+    let posts: Vec<_> = owner
+        .ops
+        .iter()
+        .filter_map(|(_, op)| match op {
+            Op::MessageSend {
+                answers,
+                answers_pending,
+                parts,
+                reply_to,
+                ..
+            } if answers.iter().any(|a| a == "msg_1") => {
+                assert!(answers_pending.is_empty());
+                assert!(reply_to.is_none());
+                Some(parts)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    if text == "NO_REPLY" {
+        assert!(matches!(
+            posts[0].as_slice(),
+            [Part::Work {
+                status: WorkStatus::Done,
+                ..
+            }]
+        ));
+    } else {
+        assert!(matches!(posts[0].as_slice(),[Part::Text{text:t,..}] if t==text));
+    }
+    assert!(h.agents.inner.lock().unwrap().prompt_sessions.is_empty());
+    assert!(h.brain.state().open_answers.is_empty());
+    assert!(h.brain.state().resumes.is_empty());
+}
+#[test]
+fn a_final_pi_child_report_can_close_an_answer_silently() {
+    pi_final_child_result("NO_REPLY");
+}
+#[test]
+fn a_final_pi_child_report_can_close_an_answer_with_text() {
+    pi_final_child_result("Completed task");
+}
