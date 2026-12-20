@@ -250,12 +250,15 @@ function subsequence(code: string, query: string): boolean {
   for (let i = 0; i < qLen; i += 1) {
     const ch = query.charCodeAt(i);
     if (ch >= 0xd800 && ch <= 0xdbff && i + 1 < qLen) {
-      const pair = query.slice(i, i + 2);
-      const found = code.indexOf(pair, at);
-      if (found < 0) return false;
-      at = found + 1;
-      i += 1;
-      continue;
+      const low = query.charCodeAt(i + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        const pair = query.slice(i, i + 2);
+        const found = code.indexOf(pair, at);
+        if (found < 0) return false;
+        at = found + 1;
+        i += 1;
+        continue;
+      }
     }
     const found = code.indexOf(query[i]!, at);
     if (found < 0) return false;

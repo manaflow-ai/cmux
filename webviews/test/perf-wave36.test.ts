@@ -283,6 +283,7 @@ describe("perf-wave36: emojiMatches lazy StartIndex parity", () => {
       "e-mail",
       "😀",
       "😀ab",
+      "\ud800ab",
       "café",
       "\nface",
     ];
@@ -602,6 +603,58 @@ describe("perf-wave36: cloud keptMachines & visibleRows differential parity", ()
     const keptEdge = keptMachines(edgePrev, edgeNext);
     expect(keptEdge[0]).toBe(edgePrev[0]); // JSON-identical -> keep previous reference
     expect(keptEdge[1]).toBe(edgeNext[1]); // null vs omitted undefined -> NOT equal -> take next
+
+    // Regression: Date vs ISO string, boxed primitives vs primitives, toJSON() => undefined, and
+    // self-returning/recursive toJSON() (ECMAScript SerializeJSONProperty invokes toJSON once).
+    const recursiveToJson = {
+      v: 1,
+      toJSON() {
+        return { v: this.v, toJSON: this.toJSON };
+      },
+    };
+    const keyAware = {
+      toJSON(key: string) {
+        return `k:${key}`;
+      },
+    };
+    const serializePrev = [
+      {
+        id: "ser-1",
+        status: "running",
+        when: new Date("2026-01-01T00:00:00.000Z"),
+        num: new Number(7),
+        str: new String("abc"),
+        bool: new Boolean(true),
+        dropped: { toJSON: () => undefined },
+        rec: recursiveToJson,
+        keyed: keyAware,
+      },
+      {
+        id: "ser-2",
+        status: "running",
+        dropped: { toJSON: () => undefined },
+      },
+    ] as unknown as CloudMachine[];
+    const serializeNext = [
+      {
+        id: "ser-1",
+        status: "running",
+        when: "2026-01-01T00:00:00.000Z",
+        num: 7,
+        str: "abc",
+        bool: true,
+        rec: { v: 1 },
+        keyed: "k:keyed",
+      },
+      {
+        id: "ser-2",
+        status: "running",
+        dropped: null,
+      },
+    ] as unknown as CloudMachine[];
+    const keptSer = keptMachines(serializePrev, serializeNext);
+    expect(keptSer[0]).toBe(serializePrev[0]); // JSON.stringify-equal across Date/boxed/toJSON
+    expect(keptSer[1]).toBe(serializeNext[1]); // toJSON()=>undefined omitted vs explicit null
   });
 
   test("visibleRows matches reference across 100 randomized pending intent logs including empty machine ids", () => {

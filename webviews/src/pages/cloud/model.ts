@@ -140,22 +140,40 @@ function isOmittedObjectValue(value: unknown): boolean {
   return value === undefined || typeof value === "function" || typeof value === "symbol";
 }
 
-function unboxJsonPrimitive(value: object): unknown {
-  if (value instanceof Number) return Number(value);
-  if (value instanceof String) return String(value);
-  if (value instanceof Boolean) return value.valueOf();
-  return value;
+// Mirrors ECMAScript SerializeJSONProperty: invokes toJSON(key) at most once, then unboxes
+// boxed Number/String/Boolean primitives.
+function normalizeJsonValue(value: unknown, key: string): unknown {
+  let current = value;
+  if (current !== null && (typeof current === "object" || typeof current === "bigint")) {
+    const toJson = (current as { toJSON?: unknown }).toJSON;
+    if (typeof toJson === "function") {
+      current = toJson.call(current, key);
+    }
+  }
+  if (current !== null && typeof current === "object") {
+    const proto = Object.getPrototypeOf(current);
+    if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) {
+      if (current instanceof Number) return Number(current);
+      if (current instanceof String) return String(current);
+      if (current instanceof Boolean) return current.valueOf();
+    }
+  }
+  return current;
 }
 
 // Structural JSON equality matching JSON.stringify semantics for undefined/function/symbol
-// omission, NaN/Infinity -> null, array slots, boxed primitives, and custom toJSON methods
+// omission, NaN/Infinity -> null, array slots, boxed primitives, and single-step toJSON(key)
 // without allocating serialized strings.
-function sameJsonValue(a: unknown, b: unknown): boolean {
+function sameJsonValue(a: unknown, b: unknown, key = ""): boolean {
+  return sameNormalizedJsonValue(normalizeJsonValue(a, key), normalizeJsonValue(b, key));
+}
+
+function sameNormalizedJsonValue(a: unknown, b: unknown): boolean {
+  if (typeof a === "bigint" || typeof b === "bigint") {
+    throw new TypeError("Do not know how to serialize a BigInt");
+  }
   if (a === b) return true;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
-    if (typeof a === "bigint" || typeof b === "bigint") {
-      throw new TypeError("Do not know how to serialize a BigInt");
-    }
     const aNullish =
       a === null ||
       a === undefined ||
@@ -170,16 +188,6 @@ function sameJsonValue(a: unknown, b: unknown): boolean {
       (typeof b === "number" && !Number.isFinite(b));
     return aNullish && bNullish;
   }
-  const aToJson = (a as { toJSON?: unknown }).toJSON;
-  const bToJson = (b as { toJSON?: unknown }).toJSON;
-  if (typeof aToJson === "function" || typeof bToJson === "function") {
-    const nextA = typeof aToJson === "function" ? aToJson.call(a) : a;
-    const nextB = typeof bToJson === "function" ? bToJson.call(b) : b;
-    if (nextA !== a || nextB !== b) return sameJsonValue(nextA, nextB);
-  }
-  const unboxedA = unboxJsonPrimitive(a);
-  const unboxedB = unboxJsonPrimitive(b);
-  if (unboxedA !== a || unboxedB !== b) return sameJsonValue(unboxedA, unboxedB);
   const aArr = Array.isArray(a);
   if (aArr !== Array.isArray(b)) return false;
   if (aArr) {
@@ -187,7 +195,7 @@ function sameJsonValue(a: unknown, b: unknown): boolean {
     const right = b as readonly unknown[];
     if (left.length !== right.length) return false;
     for (let i = 0; i < left.length; i += 1) {
-      if (!sameJsonValue(left[i], right[i])) return false;
+      if (!sameJsonValue(left[i], right[i], String(i))) return false;
     }
     return true;
   }
@@ -196,16 +204,17 @@ function sameJsonValue(a: unknown, b: unknown): boolean {
   let leftDefined = 0;
   for (const key in left) {
     if (!Object.prototype.hasOwnProperty.call(left, key)) continue;
-    const lv = left[key];
+    const lv = normalizeJsonValue(left[key], key);
     if (isOmittedObjectValue(lv)) continue;
     leftDefined += 1;
     if (!Object.prototype.hasOwnProperty.call(right, key)) return false;
-    const rv = right[key];
-    if (isOmittedObjectValue(rv) || !sameJsonValue(lv, rv)) return false;
+    const rv = normalizeJsonValue(right[key], key);
+    if (isOmittedObjectValue(rv) || !sameNormalizedJsonValue(lv, rv)) return false;
   }
   let rightDefined = 0;
   for (const key in right) {
-    if (Object.prototype.hasOwnProperty.call(right, key) && !isOmittedObjectValue(right[key])) {
+    if (!Object.prototype.hasOwnProperty.call(right, key)) continue;
+    if (!isOmittedObjectValue(normalizeJsonValue(right[key], key))) {
       rightDefined += 1;
     }
   }
