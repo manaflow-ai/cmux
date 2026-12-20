@@ -14,7 +14,7 @@ public import CmuxNextSettings
 /// `bench` (`fixtures`, comma separated; `out`, the JSON path), `close`, `live` (`enabled`: the Metal transcript beside
 /// every agent chat pane), `inject` (`fixture`, default `mixed-40`; `kinds`, `count`: only those; `session`: a fixture's items as acpmux records into
 /// a live pane's chat, so the page and the Metal side draw the same records), `scroll` (`kind`, `nth` or `offset`),
-/// `state`.
+/// `select` (`from`, `to`: [block, index] on every Metal view; omitted clears), `state`.
 @MainActor
 public struct AgentPaneMetalDebug {
     private static var stream: (bytes: [UInt8], at: Int)?
@@ -84,6 +84,17 @@ public struct AgentPaneMetalDebug {
         case "live":
             AgentPaneMetalSide.setEnabled(params["enabled"]?.boolValue ?? !AgentPaneMetalSide.enabled)
             return state()
+        case "select":
+            // `from`, `to`: [block, UTF-16 index] (omitted: clears), on every live side and the debug window.
+            let ends = [params["from"], params["to"]].map { $0?.arrayValue?.compactMap(\.intValue) ?? [] }
+            let selection = ends.allSatisfy({ $0.count == 2 })
+                ? TranscriptSelection(anchor: TranscriptPosition(block: ends[0][0], index: ends[0][1]),
+                                      focus: TranscriptPosition(block: ends[1][0], index: ends[1][1]))
+                : nil
+            let views = AgentPaneMetalSide.views + [MetalTranscriptDebugWindow.shared?.view].compactMap { $0 }
+            for view in views { view.surface.selection = selection }
+            return .object(["views": .number(Double(views.count)),
+                            "text": .array(views.map { .string($0.surface.selectedText ?? "") })])
         default:
             return state()
         }

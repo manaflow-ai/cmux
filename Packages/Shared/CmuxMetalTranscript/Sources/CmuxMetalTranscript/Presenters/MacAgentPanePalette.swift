@@ -17,7 +17,10 @@ enum MacAgentPanePalette {
         let page = dark ? RGBA(hex: 0x1E1E1E) : RGBA(hex: 0xFEFFFF)
         var colors = [RGBA](repeating: RGBA(1, 0, 1), count: Int(MacColor.editDelete.rawValue) + 1)
         colors[Int(ColorRole.background.rawValue)] = page
-        colors[Int(ColorRole.selection.rawValue)] = RGBA(hex: 0x0869CB, alpha: 0.3)
+        // The pane's `::selection` (desktop.css: the theme's selection colour) as it lands on the page, measured off a
+        // React selection in a snapshot: opaque, under the glyphs, the text keeping its colour. Same when the window
+        // is inactive (no `:window-inactive` rule; the measured window was not key).
+        colors[Int(ColorRole.selection.rawValue)] = dark ? RGBA(hex: 0x3E6289) : RGBA(hex: 0xACD9FF)
         colors[Int(ColorRole.scrollIndicator.rawValue)] = dark ? RGBA(1, 1, 1, 0.38) : RGBA(0, 0, 0, 0.38)
         colors[Int(ColorRole.imageFill.rawValue)] = dark ? RGBA(hex: 0x272727) : RGBA(hex: 0xF4F5F5)
         let table: [MacColor: UInt32] = dark ? [

@@ -80,6 +80,8 @@ final class AgentPaneMetalSide {
         return (id, records.frames.count)
     }
 
+    /// Every live side's view (DEBUG automation: `debug.metal_transcript` `select`).
+    static var views: [MetalTranscriptNSView] { panes.allObjects.compactMap { side(of: $0, create: false)?.view } }
     static var paneCount: Int { panes.allObjects.filter { side(of: $0, create: false) != nil }.count }
 
     private func apply(_ change: AgentPaneMetalFeed.Change) {
