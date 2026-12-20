@@ -198,6 +198,7 @@ fn serve_with_history(
                 let mut resumed = false;
                 let mut page_ready_at = None;
                 let mut carried_page_lost = false;
+                let mut refused_catalog = false;
                 let mut send = |v: Value| writeln!(out, "{v}").unwrap();
                 for line in BufReader::new(&conn).lines() {
                     let Ok(line) = line else { return };
@@ -222,9 +223,26 @@ fn serve_with_history(
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"journal failed"}}),
                             );
                         }
+                        method
+                            if refused_catalog
+                                && (method == "_acpmux/info"
+                                    || (method == "_acpmux/events"
+                                        && unknown.contains(&"lost-history"))) =>
+                        {
+                            send(
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"no session matches s-1"}}),
+                            );
+                        }
                         "_acpmux/info" if unknown.contains(&"slow-catalog") => {
                             send(reply(
                                 json!({"sessionId":"s-1","name":"x","harness":"pi","status":"idle"}),
+                            ));
+                        }
+                        "_acpmux/harnesses" if unknown.contains(&"late-refusal") => {
+                            refused_catalog = true;
+                            std::thread::sleep(Duration::from_millis(850));
+                            send(reply(
+                                json!({"harnesses":{"pi":{"argv":["claude"],"family":"claude","kind":"acp"}}}),
                             ));
                         }
                         "_acpmux/harnesses" if unknown.contains(&"slow-catalog") => {
@@ -3828,4 +3846,66 @@ fn slow_catalog(placed: bool) {
             "{method}: {calls:?}"
         );
     }
+}
+
+#[test]
+fn a_pi_warning_late_refusal_after_session_loss_keeps_the_gate() {
+    delayed_refusal(&["slow-catalog", "late-refusal", "guarded-close"]);
+}
+
+#[test]
+fn a_pi_warning_late_refusal_after_journal_loss_keeps_the_gate() {
+    delayed_refusal(&[
+        "slow-catalog",
+        "late-refusal",
+        "guarded-close",
+        "lost-history",
+    ]);
+}
+
+fn delayed_refusal(scenario: &'static [&'static str]) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with_history(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        scenario,
+        Vec::new(),
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let key = "fold-pi-failure/s-1";
+    chat.put_state(&[(key.into(), Some("answer:unverified words".into()))])
+        .unwrap();
+    let orphan = turn::Orphan {
+        session: "s-1".into(),
+        after: 0,
+        owner_stopped: false,
+    };
+    let adopt = || turn::adopt_orphan(&*port, &chat, &orphan, &|_| {});
+    assert!(adopt().is_err());
+    assert_eq!(
+        chat.state(key).unwrap().as_deref(),
+        Some("answer:unverified words")
+    );
+    std::thread::sleep(Duration::from_millis(900));
+    let result = adopt();
+    assert!(result.is_ok(), "{result:?}");
+    let body = chat.state(key).unwrap().unwrap();
+    assert!(
+        body.starts_with("refused: ") && !body.contains("unverified words"),
+        "{body}"
+    );
+    assert_eq!(
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|q| q["method"] == "_acpmux/harnesses")
+            .count(),
+        1
+    );
 }

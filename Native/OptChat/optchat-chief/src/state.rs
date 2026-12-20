@@ -99,11 +99,18 @@ pub(crate) fn pi_failed_key(session: &str) -> String {
     format!("fold-pi-failure/{session}")
 }
 
-pub(crate) fn forget_fold(session: &str) -> [StateWrite; 12] {
+/// An observed profile awaiting admission. The session can vanish
+/// between two slices of the same lookup, or the host can restart.
+pub(crate) fn pending_profile_key(session: &str) -> String {
+    format!("fold-pending-profile/{session}")
+}
+
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 13] {
     [
         (fold_key(session), None),
         (pi_key(session), None),
         (pi_failed_key(session), None),
+        (pending_profile_key(session), None),
         (terminal_key(session), None),
         (active_key(session), None),
         (observed_work_key(session), None),

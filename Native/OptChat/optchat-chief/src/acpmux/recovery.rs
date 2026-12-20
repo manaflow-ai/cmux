@@ -86,9 +86,9 @@ impl Reads {
         let link = Arc::downgrade(client);
         let saved = {
             let mut pending = self.pending_catalog();
-            pending.retain(|id, r| {
-                r.link.ptr_eq(&link) && (id == session || r.sent.elapsed() < CONTROL_DEADLINE)
-            });
+            // Only the owning session may consume its response or time
+            // out its request. Another adoption cannot reset this clock.
+            pending.retain(|_, r| r.link.ptr_eq(&link));
             pending.remove(session).filter(|r| r.harness == harness)
         };
         let read = saved.unwrap_or_else(|| {
@@ -246,6 +246,33 @@ impl Reads {
 mod tests {
     use super::*;
     use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn catalog_poll_cannot_restart_a_peers_expired_deadline() {
+        let (side, _peer) = UnixStream::pair().unwrap();
+        let rpc = RpcClient::over(side, |_| {}).unwrap();
+        let reads = Reads::default();
+        for session in ["a", "b"] {
+            let (id, result) = rpc.send("_acpmux/harnesses", json!({}));
+            reads.pending_catalog().insert(
+                session.to_owned(),
+                PendingCatalog {
+                    harness: "pi".into(),
+                    link: Arc::downgrade(&rpc),
+                    id,
+                    result,
+                    sent: Instant::now() - CONTROL_DEADLINE,
+                },
+            );
+        }
+        for session in ["a", "b"] {
+            assert_eq!(
+                reads.catalog(&rpc, session, "pi"),
+                Err("harnesses: adoption lookup timed out".into()),
+                "{session}"
+            );
+        }
+    }
 
     #[test]
     fn a_deadline_between_dispatches_reports_the_actual_timeout() {

@@ -260,6 +260,9 @@ pub(crate) fn adopt_with_reports(
                 || e == "events: unknown session")
                 && chat.status().fatal.is_none() =>
         {
+            if !orphan.owner_stopped {
+                verify_profile(agents, chat, &orphan.session, None, log).map_err(|e| (e, None))?;
+            }
             finish_orphan(chat, &orphan.session)
                 .map(|_| Adoption::Done(None))
                 .map_err(|e| (e, None))
@@ -311,21 +314,39 @@ fn verify_saved_answer(
     {
         return Ok(());
     }
-    let Some(summary) = agents.recovery_session(session)? else {
-        // The last verified session may already have been retired.
+    let observed = agents.recovery_session(session)?.map(|s| s.harness);
+    verify_profile(agents, chat, session, observed, log)
+}
+
+/// A missing journal and a missing info row are both compatible with a
+/// still pending catalog answer. Never treat either one as an admission.
+fn verify_profile(
+    agents: &dyn AgentPort,
+    chat: &OptChat,
+    session: &str,
+    observed: Option<String>,
+    log: &dyn Fn(&str),
+) -> Result<(), String> {
+    let key = crate::state::pending_profile_key(session);
+    let pending = chat.state(&key).map_err(|e| e.to_string())?;
+    let Some(profile) = observed
+        .filter(|s| !s.is_empty())
+        .or_else(|| pending.clone())
+    else {
         return Ok(());
     };
-    if summary.harness.is_empty() {
-        return Ok(());
-    }
-    let catalog = agents.recovery_catalog(session, &summary.harness)?;
-    if let Err(reason) = crate::harness_gate::admit_profile(&catalog, &summary.harness) {
-        log(&format!("adopted turn {session}: {reason}"));
-        let notice = crate::harness_gate::refusal(&reason);
-        chat.put_state(&[(key, Some(notice))])
+    if pending.as_ref() != Some(&profile) {
+        chat.put_state(&[(key.clone(), Some(profile.clone()))])
             .map_err(|e| e.to_string())?;
     }
-    Ok(())
+    let catalog = agents.recovery_catalog(session, &profile)?;
+    let mut writes = vec![(key, None)];
+    if let Err(reason) = crate::harness_gate::admit_profile(&catalog, &profile) {
+        log(&format!("adopted turn {session}: {reason}"));
+        let notice = crate::harness_gate::refusal(&reason);
+        writes.push((crate::state::pi_failed_key(session), Some(notice)));
+    }
+    chat.put_state(&writes).map_err(|e| e.to_string())
 }
 
 fn recover(
