@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50586130221",
+  "recorded_at": "2026-12-20T05:38:27Z",
+  "reason": "cmux-tui 0254efbfc683 changes the image's cmux-tui (pinned 953fdf1a71c5)",
+  "dry_run": false,
+  "cmux_tui": "0254efbfc683b0dbbfa94ce70742aee13e25f662",
+  "fixes": [
+    {
+      "sha": "0254efbfc683b0dbbfa94ce70742aee13e25f662",
+      "mergedAt": "2026-12-19T21:07:41-08:00",
+      "subject": "fix(github-refs): keep bare #1/#2 plain text without a relevant GitHub target (#87176)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-20T05:38:27Z",
+    "snapshot_id": "sh-967b839f248245bd98c819d436ccb7c8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50586130221): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7f96f87705a82da8e0834a6d3f8b99d8856d698c",
+    "image": "cloud-native-auto-0254efbf-50586130221-1",
+    "revision": "ci-50586130221-1",
+    "at": "2026-12-20T05:38:27Z"
+  },
+  "rolled_back": false
+}
