@@ -161,6 +161,9 @@ public struct BlockLayoutContext {
     public var previous: (role: TranscriptItem.Role, kind: TranscriptItem.Kind)?
     /// A user item's whole text when it is short (a bubble's width spans its blocks); nil otherwise.
     public var itemText: [UInt8]?
+    /// The block's item's whole text length in bytes. A tool header is laid out without the output (snapshot), so
+    /// a presenter reads this to know whether the call has output to open.
+    public var itemLength = 0
 
     public init(width: CGFloat, metrics: TranscriptMetrics, fonts: TranscriptFonts) {
         self.width = width; self.metrics = metrics; self.fonts = fonts

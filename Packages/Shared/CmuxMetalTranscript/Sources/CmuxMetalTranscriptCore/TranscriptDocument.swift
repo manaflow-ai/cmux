@@ -21,6 +21,8 @@ public final class TranscriptDocument {
     public let presenter: TranscriptPresenter
     private let queue = DispatchQueue(label: "dev.cmux.metal-transcript.layout", qos: .userInitiated)
     private var prefetchToken: UInt64 = 0
+    /// Bumped each time an item is replaced in place (a prefetch of its old text must not land).
+    private var revisions: [Int32: UInt32] = [:]
 
     /// Counters a bench reads.
     public private(set) var stats = Stats()
@@ -52,6 +54,7 @@ public final class TranscriptDocument {
         itemStarts.reserveCapacity(newItems.count)
         for index in newItems.indices { scanItem(index, from: 0, fence: nil) }
         stats.scanMs = (CFAbsoluteTimeGetCurrent() - started) * 1000
+        revisions = [:]
         resetLayout()
     }
 
@@ -91,7 +94,8 @@ public final class TranscriptDocument {
         var scanned: [Block] = []
         BlockScanner.scan(item: item, itemIndex: Int32(index), from: 0, fence: nil,
                           foldLines: presenter.toolFoldLines, into: &scanned)
-        markItemEdges(&scanned)
+        markItemEdges(&scanned, item: index)
+        revisions[Int32(index), default: 0] &+= 1
         blocks.replaceSubrange(start..<end, with: scanned)
         let delta = scanned.count - (end - start)
         if delta != 0 { for later in (index + 1)..<itemStarts.count { itemStarts[later] += delta } }
@@ -161,9 +165,9 @@ public final class TranscriptDocument {
         blocks[blocks.count - 1].flags.insert(.lastInItem)
     }
 
-    private func markItemEdges(_ list: inout [Block]) {
-        if list.isEmpty, let item = items.indices.last { list.append(Block(item: Int32(item), kind: .paragraph, start: 0, end: 0)) }
-        guard !list.isEmpty else { return }
+    private func markItemEdges(_ list: inout [Block], item: Int) {
+        // An empty item still takes a block, so it has a place.
+        if list.isEmpty { list.append(Block(item: Int32(item), kind: .paragraph, start: 0, end: 0)) }
         list[0].flags.insert(.firstInItem)
         list[list.count - 1].flags.insert(.lastInItem)
     }
@@ -219,7 +223,11 @@ public final class TranscriptDocument {
 
     /// Lays out `indices` (those not yet laid out) on the background queue, then calls `apply` on the main thread
     /// with each landed block's index and height change. A newer prefetch supersedes an older one.
-    public func prefetch(_ indices: [Int], apply: @escaping ([(Int, Double)]) -> Void) {
+    /// `anchor` is read on the main thread just before the landed heights are written, and handed to `apply`
+    /// with them, so the viewport compensates against the block the reader saw (not one picked from the new
+    /// heights).
+    public func prefetch(_ indices: [Int], anchor: @escaping () -> Int,
+                         apply: @escaping ([(Int, Double)], Int) -> Void) {
         // Results land on the main queue and write `cache` and `heights` there: a caller on another thread would
         // race them (a parallel test did, 2026-12-19).
         dispatchPrecondition(condition: .onQueue(.main))
@@ -236,6 +244,7 @@ public final class TranscriptDocument {
             return (index, block, item, context(for: blocks[index]))
         }
         let originals = wanted.map { blocks[$0] }
+        let revisionsAtStart = wanted.map { revisions[blocks[$0].item] ?? 0 }
         queue.async { [weak self] in
             var results: [(Int, LaidBlock)] = []
             results.reserveCapacity(jobs.count)
@@ -246,16 +255,20 @@ public final class TranscriptDocument {
             }
             DispatchQueue.main.async {
                 guard let self, self.epoch == epoch else { return }
+                let anchorBefore = anchor()
                 var landed: [(Int, Double)] = []
                 for (offset, (index, laid)) in results.enumerated() {
+                    // An item replaced in place (a status, an opened row) can keep its block geometry: its
+                    // revision tells a layout of the old item apart.
                     guard index < self.blocks.count, self.cache[index] == nil,
-                          Self.same(self.blocks[index], originals[offset]) else { continue }
+                          Self.same(self.blocks[index], originals[offset]),
+                          (self.revisions[self.blocks[index].item] ?? 0) == revisionsAtStart[offset] else { continue }
                     self.cache[index] = laid
                     self.exact[index] = true
                     self.stats.backgroundLayouts += 1
                     landed.append((index, self.heights.set(index, Double(laid.height))))
                 }
-                if !landed.isEmpty { apply(landed) }
+                if !landed.isEmpty { apply(landed, anchorBefore) }
             }
         }
     }
@@ -287,6 +300,7 @@ public final class TranscriptDocument {
         var context = context
         let index = Int(block.item)
         if index > 0 { context.previous = (items[index - 1].role, items[index - 1].kind) }
+        context.itemLength = items[index].text.count
         if items[index].role == .user, items[index].text.count <= 65_536 { context.itemText = items[index].text }
         return context
     }

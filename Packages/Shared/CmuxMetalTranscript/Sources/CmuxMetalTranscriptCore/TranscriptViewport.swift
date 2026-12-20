@@ -147,9 +147,8 @@ public final class TranscriptViewport {
             if below < wide.upperBound { order.append(below); below += 1 }
             if above >= wide.lowerBound { order.append(above); above -= 1 }
         }
-        document.prefetch(order) { [weak self] landed in
+        document.prefetch(order, anchor: { [weak self] in self?.anchorBlock ?? 0 }) { [weak self] landed, anchor in
             guard let self else { return }
-            let anchor = self.anchorBlock
             for (index, delta) in landed { self.applyHeightChange(block: index, delta: delta, anchor: anchor) }
             self.lastPrefetch = nil
             self.onBackgroundLayout?()
@@ -214,8 +213,9 @@ public struct TranscriptAccessibilityItem {
                 label: "\(who): \(what)\(current.text.joined(separator: "\n"))",
                 links: current.links))
         }
-        for visible in blocks {
+        for visible in blocks where visible.index < document.blockCount {
             let item = Int(document.blocks[visible.index].item)
+            guard item < document.items.count else { continue }
             if current?.item != item {
                 flush()
                 current = (item, visible.y, visible.y, [], [])

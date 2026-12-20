@@ -92,6 +92,30 @@ struct MetalTranscriptTests {
         #expect(abs((document.top(of: anchor) - viewport.offset) - screenY) < 0.5)
     }
 
+    /// The same through the real background path: the prefetch around the viewport lands its exact heights above
+    /// the reader, and the text on screen stays put (the review of cfda91f: the anchor was read after the landed
+    /// heights were written, so a block above could count as below and the text moved).
+    @MainActor @Test func readerKeepsTheirPlaceWhenBackgroundLayoutLands() async {
+        let document = TranscriptDocument(metrics: .mac, width: 700)
+        document.setItems(TranscriptFixtures.items(.mixed(count: 400)))
+        let viewport = TranscriptViewport(document: document)
+        viewport.setHeight(800)
+        viewport.setOffset(document.totalHeight / 2, byReader: true)
+        _ = viewport.frame()
+        let anchor = viewport.anchorBlock
+        let screenY = document.top(of: anchor) - viewport.offset
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            var resumed = false
+            viewport.onBackgroundLayout = {
+                guard !resumed else { return }
+                resumed = true
+                done.resume()
+            }
+        }
+        #expect(document.stats.backgroundLayouts > 0)
+        #expect(abs((document.top(of: anchor) - viewport.offset) - screenY) < 0.5)
+    }
+
     /// Selection as a web page does it: a double-click drag extends by whole words, forward across messages and
     /// backward from the pressed word; a triple click on a code line takes that line; copy writes the rendered
     /// text (no markdown markers, a blank line between messages); an edit above keeps the selection on its text.

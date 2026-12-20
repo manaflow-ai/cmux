@@ -34,6 +34,11 @@ final class TranscriptRenderer {
     private let textureLoader: MTKTextureLoader
     private var imageTextures: [String: MTLTexture] = [:]
 
+    /// Frees the textures of images no longer in the transcript.
+    func pruneImages(keeping ids: Set<String>) {
+        imageTextures = imageTextures.filter { ids.contains($0.key) }
+    }
+
     var palette = TranscriptPalette.light
     let stats = FrameStats()
 

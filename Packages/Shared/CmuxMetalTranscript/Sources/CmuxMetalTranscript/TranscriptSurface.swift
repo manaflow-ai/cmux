@@ -53,6 +53,9 @@ public final class TranscriptSurface {
         hoveredControl = nil
         controlPressed = false
         selection = nil
+        drag = nil
+        renderer.pruneImages(keeping: Set(items.map(\.id)))
+        visibleChanged()
         viewport.scrollToBottom()
         needsDraw = true
     }
@@ -69,6 +72,10 @@ public final class TranscriptSurface {
         if let current = selection, current.upper.block >= document.blockCount {
             selection = current.clamped(blockCount: document.blockCount)
         }
+        if let current = drag, max(current.anchorLower.block, current.anchorUpper.block) >= document.blockCount {
+            drag = current.clamped(blockCount: document.blockCount)
+        }
+        visibleChanged()
         viewport.contentChanged()
         needsDraw = true
     }
@@ -85,9 +92,18 @@ public final class TranscriptSurface {
         if let current = selection {
             selection = current.replacingBlocks(oldBlocks, with: document.itemRange(ofItem: index).count)
         }
+        drag = drag?.replacingBlocks(oldBlocks, with: document.itemRange(ofItem: index).count)
+        visibleChanged()
         if firstBlock < anchor { viewport.applyHeightChange(block: firstBlock, delta: document.totalHeight - before, anchor: anchor) }
         viewport.contentChanged()
         needsDraw = true
+    }
+
+    /// The last frame's blocks no longer match the document (indices moved or went away): accessibility and the
+    /// host's per-frame state are rebuilt from the next frame, not from stale indices.
+    private func visibleChanged() {
+        lastVisible = []
+        onFrame?()
     }
 
     public func setImage(_ image: CGImage?, forItemID id: String) {

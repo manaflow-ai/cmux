@@ -146,6 +146,26 @@ public struct TranscriptSelectionDrag: Sendable {
         anchorUpper = selection.anchor
     }
 
+    private init(_ granularity: TranscriptSelectionGranularity, _ lower: TranscriptPosition, _ upper: TranscriptPosition) {
+        self.granularity = granularity
+        anchorLower = lower
+        anchorUpper = upper
+    }
+
+    /// The drag after the document replaced blocks `old` with `count` new ones; nil when its anchor went away.
+    public func replacingBlocks(_ old: Range<Int>, with count: Int) -> TranscriptSelectionDrag? {
+        guard let moved = TranscriptSelection(anchor: anchorLower, focus: anchorUpper).replacingBlocks(old, with: count)
+        else { return nil }
+        return TranscriptSelectionDrag(granularity, moved.lower, moved.upper)
+    }
+
+    /// The drag with its anchor inside a document of `blockCount` blocks (a tail rescan can end shorter).
+    public func clamped(blockCount: Int) -> TranscriptSelectionDrag? {
+        guard blockCount > 0 else { return nil }
+        let moved = TranscriptSelection(anchor: anchorLower, focus: anchorUpper).clamped(blockCount: blockCount)
+        return TranscriptSelectionDrag(granularity, moved.lower, moved.upper)
+    }
+
     /// The selection with the pointer at `position`.
     public func selection(to position: TranscriptPosition, in document: TranscriptDocument) -> TranscriptSelection {
         let unit = document.unit(at: position, granularity)
