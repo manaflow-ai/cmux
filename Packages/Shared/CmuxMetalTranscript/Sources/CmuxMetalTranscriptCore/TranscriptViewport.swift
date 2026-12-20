@@ -72,6 +72,57 @@ public final class TranscriptViewport {
     /// The block at the top of the viewport (the reading anchor).
     public var anchorBlock: Int { document.heights.block(at: offset).index }
 
+    /// Where the reader is, by item id rather than offset or block number, so it survives `setItems` with items
+    /// added above (history paged in), removed (the working line at a turn's end) or rebuilt.
+    public struct ReadingAnchor {
+        public let followsBottom: Bool
+        /// Nearest first: the item at the top of the viewport, the others on screen below it, then those above.
+        /// Each with a block of the item and the distance from that block's top to the viewport's top.
+        let marks: [(id: String, block: Int, within: Double)]
+    }
+
+    public var readingAnchor: ReadingAnchor {
+        guard !followsBottom, document.blockCount > 0 else { return ReadingAnchor(followsBottom: followsBottom, marks: []) }
+        let items = document.items
+        let top = document.heights.block(at: offset)
+        let topItem = Int(document.blocks[top.index].item)
+        var marks: [(id: String, block: Int, within: Double)] = [
+            (items[topItem].id, top.index - document.firstBlock(ofItem: topItem), top.within),
+        ]
+        var below = topItem + 1
+        while below < items.count, marks.count < 8 {
+            let start = document.firstBlock(ofItem: below)
+            guard start < document.blockCount, document.top(of: start) < offset + height else { break }
+            marks.append((items[below].id, 0, offset - document.top(of: start)))
+            below += 1
+        }
+        for above in stride(from: topItem - 1, through: max(0, topItem - 8), by: -1) {
+            marks.append((items[above].id, 0, offset - document.top(of: document.firstBlock(ofItem: above))))
+        }
+        return ReadingAnchor(followsBottom: false, marks: marks)
+    }
+
+    /// Puts the reader back after `document.setItems`: at the bottom if they followed it, else on the first of
+    /// their marks still there, at the same distance into it (not following the bottom).
+    public func restore(_ anchor: ReadingAnchor) {
+        guard !anchor.followsBottom else { scrollToBottom(); return }
+        followsBottom = false
+        let wanted = Set(anchor.marks.map(\.id))
+        var found: [String: Int] = [:]
+        for (index, item) in document.items.enumerated() where wanted.contains(item.id) && found[item.id] == nil {
+            found[item.id] = index
+        }
+        for mark in anchor.marks {
+            guard let item = found[mark.id] else { continue }
+            let blocks = document.itemRange(ofItem: item)
+            guard !blocks.isEmpty else { continue }
+            let block = min(blocks.upperBound - 1, blocks.lowerBound + mark.block)
+            offset = min(max(0, document.top(of: block) + mark.within), maxOffset)
+            return
+        }
+        offset = min(offset, maxOffset)
+    }
+
     /// A new width keeps the block at the top of the viewport, and how far into it the reader was (as a fraction).
     public func setWidth(_ width: CGFloat) {
         guard abs(width - document.context.width) > 0.5 else { return }
