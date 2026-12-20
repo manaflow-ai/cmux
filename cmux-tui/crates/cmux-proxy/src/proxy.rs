@@ -419,7 +419,7 @@ mod net_lookup {
         #[cfg(target_vendor = "apple")]
         {
             let scheme = if secure { "https" } else { "http" };
-            super::apple::hops_for_url(&format!("{scheme}://{}/", authority(host, port)))
+            crate::apple::hops_for_url(&format!("{scheme}://{}/", authority(host, port)))
         }
         #[cfg(not(target_vendor = "apple"))]
         {
