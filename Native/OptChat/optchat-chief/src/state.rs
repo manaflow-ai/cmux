@@ -480,6 +480,13 @@ impl SpawnRecord {
         self.subs.iter().any(|s| s.still_works())
     }
 
+    /// Assignment answers stay available for replying to the old report.
+    /// A standalone run has no new assignment, even when its session
+    /// resumed before Chief saw the previous result. A tell binds anew.
+    pub(crate) fn assigned(&self, sub: &SubRecord) -> bool {
+        !self.delivered || self.conversation.is_none() || sub.report_run.is_some()
+    }
+
     /// A subagent still works for user message `id`: its own `answers` (a
     /// tell) name it, or it has none and the spawn's do.
     pub fn working_for(&self, id: &str) -> bool {
@@ -489,7 +496,7 @@ impl SpawnRecord {
             } else {
                 s.answers.iter().any(|a| a == id)
             };
-            for_it && s.still_works()
+            for_it && self.assigned(s) && s.still_works()
         })
     }
 }
@@ -1072,15 +1079,14 @@ impl HostState {
                     && sub.stopped == r.quiet
                 {
                     sub.replace_report(None);
-                    // The child can already be working again when its
-                    // previous words are read. Keep that run and route.
-                    if sub.status == SubStatus::Running {
-                        continue;
+                    // An independent run can start before Chief reads the
+                    // previous final result. Release that assignment without
+                    // stopping the new run. A wait update still owes a result,
+                    // even while its follow-up is running.
+                    if sub.status == SubStatus::Done {
+                        sub.status = SubStatus::Reported;
                     }
-                    sub.status = SubStatus::Reported;
-                    // Logging a quiet wait update consumes only that update.
-                    // The child's final result still owes the same assignment.
-                    if !sub.waiting() {
+                    if sub.waiting_ms == 0 {
                         sub.report_run = None;
                         sub.stopped = false;
                     }

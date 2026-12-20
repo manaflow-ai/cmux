@@ -606,7 +606,10 @@ fn empty_child_turn_preserves_the_queued_report_receipt() {
             early.spawn_logged(&receipt);
             let sub = early.sub("a1").unwrap().1;
             assert_eq!(sub.status, SubStatus::Running);
-            assert_eq!(sub.report_run, route);
+            assert!(
+                sub.report_run.is_none(),
+                "new standalone run inherited a route"
+            );
             assert!(sub.report.is_none(), "still queued after being logged");
         }
     }
@@ -622,4 +625,112 @@ fn empty_child_turn_preserves_the_queued_report_receipt() {
     assert_eq!(after.status, SubStatus::Reported);
     assert!(after.report.is_none() && after.report_run.is_none());
     assert_eq!(after.floor, cursor);
+}
+
+#[test]
+fn standalone_child_activity_cannot_keep_a_consumed_side_assignment_open() {
+    use optchat_chief::acpmux::AgentEvent;
+    use optchat_chief::brain::Input;
+    use optchat_chief::state::{SpawnRecord, SubRecord, SubStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let side = "conv_side";
+    let id = "side-assignment".to_owned();
+    let answers = vec![id.clone()];
+    let mut saved = HostState {
+        conversation: Some(CONV.to_owned()),
+        open_answers: answers.clone(),
+        relay_waiters: [(id.clone(), side.to_owned())].into(),
+        ..Default::default()
+    };
+    saved.spawns.insert(
+        "batch".into(),
+        SpawnRecord {
+            conversation: Some(side.into()),
+            turn: Some("side-run".to_owned()),
+            answers: answers.clone(),
+            subs: vec![SubRecord {
+                id: "a1".into(),
+                status: SubStatus::Done,
+                session_id: Some("child".into()),
+                answers: answers.clone(),
+                report: Some("result owed to side".into()),
+                report_run: Some((side.into(), "side-run".into())),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    StateFile::new(&dir.path().join("host.json"))
+        .save(&saved)
+        .unwrap();
+    let owner = std::sync::Arc::new(std::sync::Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Default::default()
+    }));
+    let mut h = Harness::in_dir(dir, no_reply(), owner);
+    h.add_side(side, "user_local");
+    let session = |status: &str| {
+        serde_json::from_value(
+            json!({"sessionId":"child","status":status,"name":"a1","harness":"claude"}),
+        )
+        .unwrap()
+    };
+    // A new standalone run starts between queuing and logging the saved
+    // final result. It has no new assignment from Chief.
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("running"))));
+    h.brain
+        .step(Input::from(AgentEvent::Up(vec![session("running")])));
+    h.connect_home();
+    h.settle_posts();
+    let sub = h.brain.state().sub("a1").unwrap().1;
+    assert_eq!(sub.status, SubStatus::Running);
+    assert!(sub.report.is_none());
+    h.agents.append_events(
+        "child",
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+        ],
+    );
+    h.brain
+        .step(Input::from(AgentEvent::SessionChanged(session("idle"))));
+    h.settle_posts();
+    let file = StateFile::new(&h.dir.path().join("host.json")).attach(h.chat.clone());
+    let state = file.load();
+    let sub = state.sub("a1").unwrap().1;
+    assert_eq!(sub.status, SubStatus::Reported);
+    assert!(
+        sub.report_run.is_none(),
+        "a later standalone result could leak to the old channel"
+    );
+    assert!(state.open_answers.is_empty() && state.relay_waiters.is_empty());
+    let completions = |h: &Harness| {
+        h.owner.lock().unwrap().stores[side]
+            .ops
+            .iter()
+            .filter(|(_, op)| {
+                matches!(op, Op::MessageSend { answers: ids, answers_pending, .. }
+                if ids == &answers && answers_pending.is_empty())
+            })
+            .count()
+    };
+    assert_eq!(completions(&h), 1);
+    assert!(markers(&h).is_empty());
+    // After restart, a later run with no new assignment has no route
+    // back to the previous channel.
+    drop(file);
+    let owner = h.owner.clone();
+    let dir = std::mem::replace(&mut h.dir, tempfile::tempdir().unwrap());
+    drop(h);
+    let mut h = Harness::in_dir(dir, no_reply(), owner);
+    h.connect();
+    let sent = h.owner.lock().unwrap().stores[side].ops.len();
+    h.brain.step(Input::SubagentFailed {
+        id: "a1".into(),
+        error: "unrelated standalone".into(),
+    });
+    h.settle_posts();
+    assert_eq!(h.owner.lock().unwrap().stores[side].ops.len(), sent);
+    assert_eq!(completions(&h), 1);
 }

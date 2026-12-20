@@ -2653,6 +2653,7 @@ impl Brain {
                         let mut spawn_wide = r.subs.is_empty();
                         for (sub, _) in &r.subs {
                             match record.subs.iter().find(|s| &s.id == sub) {
+                                Some(s) if !record.assigned(s) => {}
                                 Some(s) if !s.answers.is_empty() => {
                                     add_answers(&mut answers, s.answers.clone())
                                 }
