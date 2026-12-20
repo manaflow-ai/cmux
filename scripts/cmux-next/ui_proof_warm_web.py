@@ -18,6 +18,7 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -303,11 +304,16 @@ def _start_gallery_vite(
     env["CMUX_GALLERY_DEV_PORT"] = str(port)
     env["CMUX_GALLERY_BASE"] = "/gallery/"
     vp_bin = webviews_dir / "node_modules" / ".bin" / "vp"
-    cmd = (
-        [str(vp_bin), "dev", "--config", "vite.config.gallery-dev.ts"]
-        if vp_bin.is_file()
-        else [bun_bin, "x", "vp", "dev", "--config", "vite.config.gallery-dev.ts"]
-    )
+    vp_global = shutil.which("vp")
+    vite_bin = webviews_dir / "node_modules" / ".bin" / "vite"
+    if vp_bin.is_file():
+        cmd = [str(vp_bin), "dev", "--config", "vite.config.gallery-dev.ts"]
+    elif vp_global:
+        cmd = [vp_global, "dev", "--config", "vite.config.gallery-dev.ts"]
+    elif vite_bin.is_file():
+        cmd = [str(vite_bin), "--config", "vite.config.gallery-dev.ts"]
+    else:
+        cmd = [bun_bin, "x", "vite", "--config", "vite.config.gallery-dev.ts"]
     proc = subprocess.Popen(
         cmd,
         cwd=str(webviews_dir),
@@ -1223,6 +1229,70 @@ def run_capture(
                 run_codegen=run_codegen,
             )
             log_handles.append(blog)
+
+        # Pre-warm newly started cold Vite dev servers (dependency optimizer + initial ESM graph)
+        # before taking measured before/after proof shots so shot 1 runs against a warm server and
+        # avoids cold 4000ms gallery stillness-debounce races or Vite optimizeDeps 404/reload noise.
+        first_gallery_shot: dict[str, Any] | None = None
+        for item in selected:
+            s_obj = by_name[str(item["name"])]
+            for ws in s_obj.get("web_shots") or []:
+                if isinstance(ws, dict) and ws.get("gallery"):
+                    first_gallery_shot = ws
+                    break
+            if first_gallery_shot is not None:
+                break
+
+        if first_gallery_shot is not None and (head_proc is not None or base_proc is not None):
+            warmup_dir = work_dir / ".warmup"
+            warmup_dir.mkdir(parents=True, exist_ok=True)
+            warmup_spec = {
+                "name": "vite-warmup",
+                "gallery": first_gallery_shot["gallery"],
+                "theme": "dark",
+                "viewport": first_gallery_shot.get("viewport") or {"width": 1280, "height": 800},
+                "telemetry": False,
+                "check_overflow": False,
+                "check_clipped_text": False,
+                "check_contrast": False,
+                "check_runtime_hygiene": False,
+                "timeout_ms": 90000,
+            }
+            warmup_targets: list[tuple[str, str, Path, Path, bool]] = []
+            if head_proc is not None and resolved_head_vite:
+                warmup_targets.append(("head", resolved_head_vite, head_socket, head_state, False))
+            if base_proc is not None and resolved_base_vite:
+                warmup_targets.append(
+                    ("base", resolved_base_vite, warmup_dir / "base-warmup.sock", warmup_dir / "base-warmup.json", True)
+                )
+
+            def _run_warmup(entry: tuple[str, str, Path, Path, bool]) -> None:
+                label, url, sock, state_p, stop_after = entry
+                cmd = ui_proof_exec.build_warm_web_shot_command(
+                    warmup_spec,
+                    warmup_dir / f"{label}.png",
+                    daemon_script=daemon_script,
+                    bun_bin=bun_bin,
+                    vite_url=url,
+                    daemon_socket=sock,
+                    state_file=state_p,
+                    theme="dark",
+                    auto_start=True,
+                    warm_gallery=False,
+                    fail_on_violation=False,
+                )
+                subprocess.run(cmd, capture_output=True, text=True, check=False)
+                if stop_after and sock.exists():
+                    subprocess.run(
+                        [bun_bin, str(daemon_script), "stop", "--socket", str(sock), "--state-file", str(state_p), "--json"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+
+            with ThreadPoolExecutor(max_workers=max(1, len(warmup_targets))) as pool:
+                list(pool.map(_run_warmup, warmup_targets))
+
         vite_s = round(time.monotonic() - t_vite_start, 2)
 
         t_cap = time.monotonic()
@@ -1265,7 +1335,38 @@ def run_capture(
             },
             run_ocr=run_ocr,
         )
-        if out_tar is not None:
+        captured_pngs = 0
+        for run in suite_runs:
+            proof_path = run.get("warm_web_proof")
+            if proof_path and Path(str(proof_path)).is_file():
+                try:
+                    summary = json.loads(Path(str(proof_path)).read_text(encoding="utf-8"))
+                    for s in summary.get("shots") or []:
+                        if isinstance(s, dict) and s.get("png_path") and Path(str(s["png_path"])).is_file():
+                            captured_pngs += 1
+                except (OSError, ValueError):
+                    pass
+
+        if captured_pngs == 0:
+            # Infra/startup failure (zero rendered PNGs, as opposed to a real visual/invariant failure on captured
+            # shots): skip out.tar so `publish` automatically dispatches the force_display=true macOS fallback instead
+            # of posting a broken 0-shot failing record.
+            for log_name in ("vite-base.log", "vite-head.log"):
+                lp = work_dir / log_name
+                if lp.is_file():
+                    tail = lp.read_text(encoding="utf-8", errors="replace").strip()[-1200:]
+                    if tail:
+                        sys.stderr.write(f"--- {log_name} (tail) ---\n{tail}\n")
+            receipt["infra_fallback"] = True
+            fallback_msg = (
+                "warm-web-daemon captured 0 screenshots (infra/startup failure; skipping out.tar "
+                "to trigger force_display=true macOS fallback)"
+            )
+            receipt.setdefault("errors", []).append(fallback_msg)
+            (out_dir / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+            if out_tar is not None and Path(out_tar).exists():
+                Path(out_tar).unlink()
+        elif out_tar is not None:
             pack_out_tar(out_dir, out_tar)
         return {"receipt": receipt, "runs": suite_runs}
     finally:
@@ -1408,10 +1509,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             hw = res["receipt"].get("host_world") or {}
             inv = hw.get("invariants") or {}
+            fallback_note = " [infra_fallback -> force_display]" if res["receipt"].get("infra_fallback") else ""
             print(
                 f"warm-web-daemon capture: {inv.get('passed_shots', 0)}/{inv.get('shot_count', 0)} shots ok, "
-                f"{inv.get('violations_count', 0)} violation(s), errors={len(res['receipt'].get('errors') or [])}"
+                f"{inv.get('violations_count', 0)} violation(s), errors={len(res['receipt'].get('errors') or [])}{fallback_note}"
             )
+        if res["receipt"].get("infra_fallback"):
+            return 2
         return 0 if not (res["receipt"].get("errors")) else 1
 
     if args.cmd == "assemble":
