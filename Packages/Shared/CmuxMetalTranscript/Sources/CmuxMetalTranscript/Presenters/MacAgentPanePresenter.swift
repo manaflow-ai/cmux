@@ -124,7 +124,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
         switch block.kind {
         case .toolHeader where MacAgentPaneMarks.isHidden(item): return Self.empty
         case .toolHeader where MacAgentPaneMarks.isCard(item): return cardBlock(item, top: top, col: col, context: context)
-        case .toolHeader where item.text.isEmpty && MacAgentPaneMarks.isFold(item):
+        case .toolHeader where context.itemLength == 0 && MacAgentPaneMarks.isFold(item):
             return foldRow(item, top: top, col: col, context: context)
         case .toolHeader where item.kind == .diff && detail == .normal && item.title.hasPrefix("Edited "):
             return editCard(item, top: top, col: col, context: context)
@@ -404,7 +404,7 @@ public final class MacAgentPanePresenter: TranscriptPresenter, Sendable {
                                 name: MacAgentPaneMarks.icon(icon), color: MacColor.activity.index)]
         // A row with output opens and closes on a press (ToolRow.tsx: the row is its disclosure button).
         var controls: [PlacedControl] = []
-        if !item.text.isEmpty, detail == .normal {
+        if context.itemLength > 0, detail == .normal {
             let open = MacAgentPaneMarks.isOpen(item)
             icons.append(PlacedIcon(rect: CGRect(x: col.proseLeft + 24 + text.maxLineWidth + 6, y: rowTop + 11, width: 10, height: 10),
                                     name: MacAgentPaneMarks.icon(open ? "disclosure.expanded" : "disclosure.collapsed"),
