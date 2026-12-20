@@ -335,8 +335,9 @@ impl Hub {
         }
         // A relay posts the head's identity to another conversation.
         // Never let the other senders inherit its name or authority.
+        let relay = session.read_meta(super::inbox::chief_relay);
         if inbox_digest::is_digest(head.provenance.as_ref())
-            || session.read_meta(super::inbox::chief_relay)
+            || (relay && (head.agent.is_some() || head.provenance.is_some()))
         {
             return Vec::new();
         }
@@ -380,6 +381,11 @@ impl Hub {
                 let q = &queue[i];
                 let size = blocks_bytes(&q.run.blocks);
                 let provenance = q.run.provenance.as_ref();
+                // Joining a guest or a restored notice to a held owner prompt
+                // would apply its owner's authority to both.
+                if relay && (q.run.agent.is_some() || provenance.is_some()) {
+                    break;
+                }
                 let next = queue_fold::Next {
                     mode: queue_fold::Mode::of(queue_fold::Flags {
                         held: q.held,

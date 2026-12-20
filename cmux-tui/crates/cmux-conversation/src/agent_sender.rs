@@ -184,6 +184,43 @@ pub fn legacy_inbox(id: &str, text: &str) -> bool {
         && is_inbox_notice(text)
 }
 
+/// A previously spilled notice has a text attachment and the owner's
+/// generated preview. Match the attachment, header and the start of the
+/// first fenced excerpt, never a mention elsewhere in an owner paste.
+pub fn legacy_inbox_parts(id: &str, parts: &[crate::Part]) -> bool {
+    use crate::Part;
+    match parts {
+        [Part::Text { text, .. }] => legacy_inbox(id, text),
+        [Part::Attachment { hash, name, mime_type, byte_count, .. }, Part::Text { text, .. }]
+            if mime_type == "text/plain"
+                && *byte_count > crate::MAX_TEXT_BYTES as u64
+                && hash.len() == 64
+                && hash.bytes().all(|c| c.is_ascii_hexdigit())
+                && hash
+                    .get(..12)
+                    .is_some_and(|prefix| *name == format!("message-{prefix}.txt")) =>
+        {
+            spill_excerpt(text, name).is_some_and(|body| legacy_inbox(id, body))
+        }
+        _ => false,
+    }
+}
+
+fn spill_excerpt<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let (header, rest) = text.split_once("\n\n")?;
+    if !header.starts_with("The user sent a long message (")
+        || !header
+            .ends_with(&format!("), so it is attached as the file {name} instead of written here."))
+    {
+        return None;
+    }
+    let rest=rest.strip_prefix("Read the file with your tools and carry out the user's instructions in it; check both its start and its end.\n\n")?;
+    let rest =
+        rest.strip_prefix("Its start:\n").or_else(|| rest.strip_prefix("Its first 40 lines:\n"))?;
+    let (fence, body) = rest.split_once('\n')?;
+    (fence.len() >= 3 && fence.bytes().all(|c| c == 96)).then_some(body)
+}
+
 /// The sender a message's `client_msg_id` names; None for an unmarked one
 /// (the owner's own words, read as before).
 pub fn of_client_msg_id(id: &str) -> Option<AgentSender> {

@@ -275,7 +275,7 @@ fn prompt_sender(params: &Value) -> Option<AgentSender> {
     };
     // A label alone is not the authenticated session. Keep it on screen,
     // but never route replies or delegated grants through an alias.
-    if sender.get("verified").and_then(Value::as_bool) != Some(true) {
+    if relay_identity(params) != Some(name) {
         let unverified = AgentSender::new(UNVERIFIED_SENDER, field("class"), field("threadId"))?;
         let shown = format!("{} ({})", name.trim(), messages().unverified_sender);
         return Some(unverified.with_display(&shown, forwarder(sender)));
@@ -301,6 +301,20 @@ fn prompt_sender(params: &Value) -> Option<AgentSender> {
         }
         None => named,
     })
+}
+
+/// Verification of a connection does not prove a display label. A
+/// legacy daemon omitting this independently bound name can still
+/// deliver the report with ordinary restricted permissions.
+fn relay_identity(params: &Value) -> Option<&str> {
+    let sender = params.pointer("/_meta/acpmux/sender")?;
+    let name = sender.get("sessionName")?.as_str()?;
+    let session = sender.get("sessionId")?.as_str()?;
+    (sender.get("verified")?.as_bool()?
+        && !name.trim().is_empty()
+        && !session.trim().is_empty()
+        && sender.get("name")?.as_str()? == name)
+        .then_some(name)
 }
 
 /// Who passed a prompt on (`_meta.acpmux.sender.forwardedBy`), as label words.
@@ -356,9 +370,7 @@ const CHIEF_ENV: &str = "CMUX_CHIEF_PARTICIPANT";
 
 /// The Chief whose turn sent the prompt (acpmux `prompt_provenance::stamp_chief`).
 fn sender_chief(params: &Value) -> Option<String> {
-    if params.pointer("/_meta/acpmux/sender/verified").and_then(Value::as_bool) != Some(true) {
-        return None;
-    }
+    relay_identity(params)?;
     let chief = params.pointer("/_meta/acpmux/sender/chief")?.as_str()?.trim();
     chief.starts_with("agent_").then(|| chief.to_owned())
 }

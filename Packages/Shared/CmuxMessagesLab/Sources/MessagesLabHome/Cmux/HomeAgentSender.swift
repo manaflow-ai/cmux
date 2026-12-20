@@ -81,7 +81,7 @@ struct HomeAgentSender: Hashable {
         let key = item.key.rawValue
         guard key.hasPrefix("cli-"), key.utf8.count == 36,
               key.dropFirst(4).allSatisfy({ $0.isASCII && $0.isHexDigit }),
-              item.parts.count == 1, let text = firstText(item) else { return false }
+              let text = legacyText(item) else { return false }
         guard let breakAt = text.firstIndex(of: "\n") else { return false }
         let first = text.prefix(upTo: breakAt)
         let rest = text.suffix(from: text.index(after: breakAt))
@@ -103,6 +103,31 @@ struct HomeAgentSender: Hashable {
         guard let split = row.range(of: " new in "), digits(row.prefix(upTo: split.lowerBound)),
               row.suffix(from: split.upperBound).contains(" from ") else { return false }
         return row.contains(" (thread ") || rest.contains("\nReply with acpmux, not your harness's own messaging:")
+    }
+
+    /// Match the exact attachment and opening preview that older clients
+    /// produced for a large report. A quoted notice later in a file is inert.
+    private static func legacyText(_ item: TranscriptItem) -> String? {
+        if item.parts.count == 1 { return firstText(item) }
+        guard item.parts.count == 2,
+              case let .attachment(file)? = item.parts.first, case let .text(text, _)? = item.parts.last,
+              file.mimeType == "text/plain", file.byteCount > 64 * 1024,
+              file.hash.utf8.count == 64, file.hash.allSatisfy({ $0.isASCII && $0.isHexDigit }),
+              file.name == "message-\(file.hash.prefix(12)).txt",
+              text.hasPrefix("The user sent a long message ("),
+              let split = text.range(of: "\n\n"),
+              text.prefix(upTo: split.lowerBound).hasSuffix("), so it is attached as the file \(file.name) instead of written here.")
+        else { return nil }
+        let instruction = "Read the file with your tools and carry out the user's instructions in it; check both its start and its end.\n\n"
+        let rest = text.suffix(from: split.upperBound)
+        guard rest.hasPrefix(instruction) else { return nil }
+        let start = rest.dropFirst(instruction.count)
+        let label = start.hasPrefix("Its start:\n") ? "Its start:\n" : "Its first 40 lines:\n"
+        guard start.hasPrefix(label) else { return nil }
+        let excerpt = start.dropFirst(label.count)
+        let fence = excerpt.prefix(while: { $0 != "\n" })
+        guard fence.utf8.count >= 3, fence.utf8.allSatisfy({ $0 == 96 }) else { return nil }
+        return String(excerpt.dropFirst(fence.count + 1))
     }
 
     private static func digits(_ count: Substring) -> Bool {

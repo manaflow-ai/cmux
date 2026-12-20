@@ -91,8 +91,8 @@ impl Hub {
         let control = opts.control;
         let trust_gate = opts.trust_gate;
         let no_queue = opts.no_queue;
-        super::inbox::bind_relay_thread(session, &mut opts);
-        // Give a deliberate session hold priority over surge handling.
+        // A held chat keeps what is not the person's in its inbox, with no turn
+        // (`session_hold.rs`); else the surge may hold it.
         let held = match self.hold_for_session_hold(session, &prompt_id, client, &blocks, &opts)? {
             Some(receipt) => Some(receipt),
             None => self.hold_surge_message(session, &prompt_id, client, &blocks, &opts)?,

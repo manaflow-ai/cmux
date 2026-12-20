@@ -247,3 +247,36 @@ fn a_held_message_keeps_its_class_across_its_record() {
     old.as_object_mut().unwrap().remove("class");
     assert_eq!(Held::from_record("b", &old).unwrap().class, None);
 }
+
+#[tokio::test]
+async fn a_topic_binds_before_a_paused_pair_records_a_chief_delivery() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/unused")).unwrap();
+    let hub = Arc::new(Hub::new(cfg, store));
+    let make = |id: &str, profile: &str| {
+        hub.insert_test_session(serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":id,"name":id,"harness":profile,"cwd":"/tmp","status":"idle","createdAt":1,"updatedAt":1})).unwrap())
+    };
+    let session = make("chief-delivery", "chief");
+    let peer = make("peer-a", "fake");
+    hub.append(&session, "mux", "agent_pair_paused", json!({"peer":peer.id,"reason":"cap"}));
+    hub.load_session_log(&session);
+    let mut opts = PromptOptions {
+        prompt_id: Some("msg-topic".into()),
+        thread: Some("topic:release".into()),
+        agent: Some("peer-a".into()),
+        provenance: Some(crate::prompt_provenance::session_message(
+            &peer.id,
+            "peer-a",
+            &session.id,
+        )),
+        ..Default::default()
+    };
+    let blocks = [json!({"type":"text","text":"retry"})];
+    hub.agent_pair_check(&session, &blocks, "test", false, &mut opts).expect_err("pair must hold");
+    let entries = hub.events(&session.id, 0, 1000).unwrap();
+    let record = entries.iter().find(|r| r.kind == "agent_pair_held").unwrap();
+    let held = Held::from_record(&session.id, &record.msg).unwrap();
+    assert_eq!(held.provenance["threadId"], "topic:release");
+    hub.shutdown_all().await;
+}

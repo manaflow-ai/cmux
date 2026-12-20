@@ -159,3 +159,30 @@ fn a_large_agent_report_keeps_its_sender_and_never_becomes_a_user_instruction() 
     assert!(!body.contains("The user sent a long message"));
     assert!(!body.contains("carry out the user's instructions"));
 }
+
+#[test]
+fn a_spilled_legacy_inbox_notice_is_still_agent_work_on_replay() {
+    let (mut store, conversation) = setup();
+    let key = "cli-1234567890abcdef1234567890abcdef";
+    let text = format!(
+        "[inbox] 1 new message from other agents, each whole (this chat's agent has no inbox tools). They need no turn of your own.\n\n--- From Review (result, thread from:Review):\n{}",
+        paste()
+    );
+    store.apply_op(&conversation, key, LOCAL_USER, &send(&text, key)).unwrap();
+    let message = last(&mut store, &conversation);
+    assert_eq!(message.parts.len(), 2);
+    let [Part::Attachment { name, .. }, Part::Text { text: preview, .. }] =
+        message.parts.as_slice()
+    else {
+        panic!("wrong spill shape")
+    };
+    assert!(preview.contains(name));
+    assert!(preview.contains("[inbox] 1 new message from other agents"));
+    assert!(cmux_conversation::agent_sender::legacy_inbox_parts(key, &message.parts));
+    assert!(!cmux_conversation::agent_sender::legacy_inbox_parts("composer", &message.parts));
+    let mut forged = message.parts;
+    if let Part::Attachment { name, .. } = &mut forged[0] {
+        *name = "my-notes.txt".into();
+    }
+    assert!(!cmux_conversation::agent_sender::legacy_inbox_parts(key, &forged));
+}

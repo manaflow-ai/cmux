@@ -41,7 +41,7 @@ fn the_agent_learns_who_the_daemon_knows_sent_it_apart_from_its_name() {
     let params = prompt_params("s", json!([]), Some("lane-a"), None, Some(&session));
     assert_eq!(
         params["_meta"]["acpmux"]["sender"],
-        json!({"name": "lane-a", "verified": true, "transport": "unix", "sessionId": "s-a"})
+        json!({"name": "lane-a", "verified": true, "transport": "unix", "sessionId": "s-a","sessionName":"lane-a"})
     );
     let named = crate::prompt_provenance::observed(
         crate::prompt_provenance::named_sender("codex@box", "s-b"),
@@ -140,5 +140,52 @@ fn an_alias_cannot_replace_a_proven_session_on_a_prompt_or_a_steer() {
         let sender = &params["_meta"]["acpmux"]["sender"];
         assert_eq!(sender["name"], "Basil");
         assert_eq!(sender["verified"], true);
+    }
+}
+
+#[test]
+fn only_bound_session_names_can_enable_named_permissions() {
+    let session = crate::prompt_provenance::session_message("s-worker", "basil", "owner");
+    let unknown = json!({"kind":"some_new_delivery"});
+    let teammate = json!({"kind":"person_message","from":"guest:123","fromName":"Guest Cedar"});
+    for (p, alias) in [
+        (serde_json::Value::Null, None),
+        (session, Some("ops-lead")),
+        (
+            json!({"kind":"notice","fromName":"ops-lead","fromSessionId":"s-worker","verified":true}),
+            Some("ops-lead"),
+        ),
+        (
+            json!({"kind":"agent_message","from":"acp:s-worker","fromName":"ops-lead","fromSessionId":"s-worker","verified":true}),
+            Some("ops-lead"),
+        ),
+        (
+            crate::sender_token::label(
+                crate::prompt_provenance::named_sender("ops-lead", "owner"),
+                true,
+            ),
+            Some("ops-lead"),
+        ),
+        (teammate, None),
+        (unknown, None),
+    ] {
+        let provenance = (!p.is_null()).then_some(&p);
+        let plain = prompt_params("owner", json!([]), alias, None, provenance);
+        let mut steer = json!({"_meta":{"steer":true}});
+        add_steer_sender(&mut steer, alias, None, provenance);
+        for out in [plain, steer] {
+            let sender = out.pointer("/_meta/acpmux/sender");
+            assert_eq!(sender.is_some(), !p.is_null(), "{p}");
+            if let Some(sender) = sender {
+                assert_eq!(
+                    sender["sessionName"].as_str(),
+                    (p["kind"] == "session_message").then_some("basil"),
+                    "{p}"
+                );
+                if p["kind"] == "person_message" {
+                    assert_eq!(sender["name"], "Guest Cedar");
+                }
+            }
+        }
     }
 }

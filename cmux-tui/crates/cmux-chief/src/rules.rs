@@ -113,10 +113,7 @@ pub fn agent_sender_as(
 ) -> Option<cmux_conversation::agent_sender::AgentSender> {
     use cmux_conversation::agent_sender::{self, AgentSender};
     let sender = agent_sender::of_client_msg_id(&message.client_msg_id).or_else(|| {
-        let [Part::Text { text, .. }] = message.parts.as_slice() else {
-            return None;
-        };
-        if !agent_sender::legacy_inbox(&message.client_msg_id, text) {
+        if !agent_sender::legacy_inbox_parts(&message.client_msg_id, &message.parts) {
             return None;
         }
         AgentSender::new("acpmux", None, None)

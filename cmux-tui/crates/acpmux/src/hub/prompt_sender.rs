@@ -131,12 +131,13 @@ fn sender_meta(
     // them. Neither an internal prompt nor a digest authorizes acting
     // as the person. Keep that property at the ACP boundary, including
     // steers, even when there is no single originating agent.
-    use super::queue_origin::{self, QueueOrigin};
     let unverified = crate::prompt_provenance::is_unverified(provenance);
-    let internal = !unverified
-        && (!super::inbox::persons_prompt(None, provenance)
-            || crate::prompt_provenance::is_trigger(provenance)
-            || queue_origin::of(provenance, None) != QueueOrigin::Person);
+    // Only the person's own prompt has no provenance. A teammate
+    // (person_message) or an unfamiliar daemon-generated delivery
+    // must never become an owner message just because it lacks an agent.
+    let internal = !unverified && provenance.is_some();
+    let teammate = crate::author::of_provenance(provenance)
+        .map(|id| provenance.and_then(|p| p.get("fromName")).and_then(Value::as_str).unwrap_or(id));
     // The sender flag is a display preference. A proven session's own
     // name, never an alias supplied with --from, is its relay identity.
     let bound = provenance
@@ -144,6 +145,7 @@ fn sender_meta(
         .and_then(|p| p.get("fromName"))
         .and_then(Value::as_str);
     let name = bound
+        .or(teammate)
         .or(agent)
         .filter(|n| !n.is_empty())
         .or(named.as_deref())
@@ -156,6 +158,12 @@ fn sender_meta(
         sender.insert("name".into(), json!(name));
     }
     origin_fields(&mut sender, provenance);
+    // A verified caller, relay or host token may still attach a
+    // display-only label. Only session_message was constructed by the
+    // daemon from the sending session, without a caller-supplied name.
+    if let Some(bound) = bound.filter(|n| !n.is_empty()) {
+        sender.insert("sessionName".into(), json!(bound));
+    }
     if let Some(class) = class {
         sender.insert("class".into(), json!(class));
     }
