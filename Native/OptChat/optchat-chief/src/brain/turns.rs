@@ -1855,6 +1855,10 @@ impl Brain {
                     .find_map(|id| self.state.awaiting.iter().find(|a| &a.id == id))
             })
             .map(|a| a.preview.clone());
+        let terminal_notice =
+            (outcome.no_replay && !superseded && !owner_stopped && self.turn_side().is_none())
+                .then(|| outcome.error.as_deref().map(crate::turn::recovery_notice))
+                .flatten();
         let text = if ((stalled && !held) || hung_after_run) && !(quiet || tool_stopped) {
             UNSTARTED_TEXT.to_owned()
         } else {
@@ -2021,6 +2025,9 @@ impl Brain {
         match conversation {
             Some(conversation) if !text.is_empty() => {
                 // Every mention of a subagent is its link (Lawrence 2026-10-10).
+                if let Some(notice) = terminal_notice.as_deref() {
+                    self.retain_notice(&answers, notice);
+                }
                 let text = self.link_subagents(&text);
                 let mut entry = answer_entry(conversation, key, &text, answers, pending);
                 in_thread(&mut entry, thread);
@@ -2511,7 +2518,7 @@ fn source_name(source: &Source) -> &'static str {
         Source::Message { .. } => "human",
         Source::Child { .. } => "child",
         Source::Spawn(_) => "subagents",
-        Source::Note => "note",
+        Source::Note | Source::ReplyCheck { .. } => "note",
         Source::Peer { .. } => "peer_chief",
         Source::OwnerAction { .. } => "owner_action",
         Source::Resume { .. } => "resume",
@@ -2571,6 +2578,14 @@ pub(super) fn item(queued: &Queued) -> Item {
             requires_approval: *requires_approval,
             resume: true,
             cut: vec![queued.text.clone()],
+            ..Item::default()
+        },
+        Source::ReplyCheck {
+            requires_approval, ..
+        } => Item {
+            images,
+            note: true,
+            requires_approval: *requires_approval,
             ..Item::default()
         },
         Source::Note => Item {
@@ -2639,7 +2654,8 @@ impl Brain {
         let mut answers = Vec::new();
         for queued in items {
             match &queued.source {
-                Source::Resume { answers: prior, .. } => add_answers(&mut answers, prior.clone()),
+                Source::ReplyCheck { answers: prior, .. }
+                | Source::Resume { answers: prior, .. } => add_answers(&mut answers, prior.clone()),
                 Source::Message { id, .. } if !id.is_empty() => {
                     add_answers(&mut answers, vec![id.clone()]);
                 }

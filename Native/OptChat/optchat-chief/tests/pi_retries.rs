@@ -34,6 +34,23 @@ fn pi_retries_follow_the_session_profile_in_both_directions() {
 }
 
 fn resolved(exe: &str, actual: &str, events: Vec<Value>) -> (String, String) {
+    let mut h = ready(exe, actual, events);
+    h.say("user_local", "Check the report.");
+    h.step_to_prompts(1);
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    let memory = h
+        .log()
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect::<Vec<_>>()
+        .join("\n");
+    (posts[0].1.clone(), memory)
+}
+
+fn ready(exe: &str, actual: &str, events: Vec<Value>) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let owner = Arc::new(Mutex::new(Owner {
         summary: Some(summary()),
@@ -64,19 +81,7 @@ fn resolved(exe: &str, actual: &str, events: Vec<Value>) -> (String, String) {
     h.agents.inner.lock().unwrap().catalog = Some(profiles);
     h.agents.inner.lock().unwrap().session_harness = Some("preferred".into());
     h.connect();
-    h.say("user_local", "Check the report.");
-    h.step_to_prompts(1);
-    h.settle_posts();
-    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
-    let posts = h.owner.lock().unwrap().sends();
-    assert_eq!(posts.len(), 1, "{posts:?}");
-    let memory = h
-        .log()
-        .into_iter()
-        .map(|(_, t)| t)
-        .collect::<Vec<_>>()
-        .join("\n");
-    (posts[0].1.clone(), memory)
+    h
 }
 
 fn exhausted() -> Vec<Value> {
@@ -316,4 +321,39 @@ fn pi_queue_and_ui_progress_cannot_hide_retry_exhaustion() {
     let (post, memory) = drive("pi-acp", events);
     assert!(post.contains("no answer"), "{post}");
     assert!(!memory.contains("Starting queued message"), "{memory}");
+}
+
+#[test]
+fn a_refused_live_pi_failure_after_a_tool_cannot_launch_another_prompt() {
+    let mut events = vec![
+        update(
+            "tool_call",
+            json!({"toolCallId":"x","status":"in_progress","title":"Bash","rawInput":{"command":"publish-ticket"}}),
+        ),
+        update(
+            "tool_call_update",
+            json!({"toolCallId":"x","status":"completed","rawOutput":{"exit_code":0}}),
+        ),
+    ];
+    events.extend(exhausted());
+    let mut h = ready("pi-acp", "pi-acp", events);
+    h.owner
+        .lock()
+        .unwrap()
+        .rejects
+        .push_back(Some("agent_budget".into()));
+    h.say("user_local", "Publish ticket once.");
+    h.step_to_prompts(1);
+    h.settle();
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle();
+    assert_eq!(
+        h.agents.inner.lock().unwrap().prompts.len(),
+        1,
+        "replayed live Pi work"
+    );
+    let owner = h.owner.lock().unwrap();
+    assert_eq!(owner.messages.len(), 2, "{:?}", owner.sends());
+    assert!(owner.sends().last().unwrap().1.contains("no answer"));
+    assert!(h.brain.awaiting_replies().is_empty());
 }

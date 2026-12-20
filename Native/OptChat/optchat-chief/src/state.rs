@@ -1725,6 +1725,13 @@ pub struct Awaiting {
     /// require another notice, but never another execution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_notice: Option<String>,
+    /// One delivery retry is allowed before waiting for new owner
+    /// activity. A rejected notice cannot become a new prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub notice_retried: bool,
+    /// Absent on older ledgers. A retry may never assume permission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_requires_approval: Option<bool>,
     /// Retry turns started for it so far.
     #[serde(default)]
     pub tries: u32,

@@ -561,7 +561,7 @@ impl Brain {
                 .insert(message.id.clone(), message.created_at.clone());
             // A synchronous refusal or waiter-start failure can close the
             // obligation inside queue_with_images. Register it first.
-            self.await_reply(&message, &text);
+            self.await_reply(&message, &text, !owner_msg && !lifts_floor);
             self.queue_with_images(
                 logged,
                 images,

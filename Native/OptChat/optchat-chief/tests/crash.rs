@@ -848,3 +848,86 @@ fn a_second_handoff_preserves_stop_and_continue_without_a_watchdog_prompt() {
     assert!(agents.prompt_sessions.is_empty());
     assert_eq!(agents.cancels, ["s2"]);
 }
+
+fn pi_failure_handoff(error: bool, rejects: usize) -> Harness {
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("pi_prior_page_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&home, default_script(), &["hello"]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+    }
+    let mut events = pi_receipts();
+    if error {
+        events.pop();
+        events.push(json!({"dir":"mux","kind":"turn_error","msg":{"error":"quota exhausted, reset in 10 minutes"}}));
+    }
+    h.agents.set_events("s1", events);
+    for _ in 0..rejects {
+        h.owner
+            .lock()
+            .unwrap()
+            .rejects
+            .push_back(Some("agent_budget".into()));
+    }
+    h.connect();
+    h.settle();
+    h
+}
+
+#[test]
+fn a_pi_terminal_failure_preserves_the_provider_diagnostic() {
+    let h = pi_failure_handoff(true, 0);
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1);
+    assert!(
+        posts[0].1.contains("quota exhausted, reset in 10 minutes"),
+        "{posts:?}"
+    );
+    assert!(h.agents.inner.lock().unwrap().prompt_sessions.is_empty());
+}
+
+#[test]
+fn a_pi_terminal_failure_survives_another_refusal_and_an_unrelated_reply() {
+    for rejections in [1, 2] {
+        let mut h = pi_failure_handoff(false, rejections);
+        if rejections == 2 {
+            h.brain.fire_reply_checks_at(u64::MAX / 3);
+            h.settle();
+        }
+        assert_eq!(h.owner.lock().unwrap().messages.len(), 1);
+        h.say("user_local", "A new unrelated question.");
+        h.settle();
+        assert_eq!(
+            h.brain.awaiting_replies().len(),
+            1,
+            "lost earlier notice after {rejections} refusals"
+        );
+        h.brain.fire_reply_checks_at(u64::MAX / 2);
+        h.settle_posts();
+        assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions.len(), 1);
+        let owner = h.owner.lock().unwrap();
+        let attempts = owner.sends();
+        // Two owner requests, one answer to the new question and
+        // one accepted failure notice for the interrupted request.
+        assert_eq!(owner.messages.len(), 4, "{attempts:?}");
+        assert_eq!(
+            owner
+                .messages
+                .iter()
+                .filter(|m| m.client_msg_id == "no-reply-msg_1")
+                .count(),
+            1
+        );
+        assert_eq!(
+            attempts
+                .iter()
+                .filter(|(_, t)| t.contains("no answer"))
+                .count(),
+            rejections + 1
+        );
+        assert!(h.brain.awaiting_replies().is_empty());
+    }
+}

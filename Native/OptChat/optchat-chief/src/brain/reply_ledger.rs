@@ -51,11 +51,26 @@ pub(super) const WHY_UNSTARTED: &str = "its agent could not start";
 impl Brain {
     /// Person message `message` of the Chief conversation is queued for a
     /// turn: it waits for a reply from now on.
-    pub(super) fn await_reply(&mut self, message: &Message, text: &str) {
+    pub(super) fn await_reply(&mut self, message: &Message, text: &str, requires_approval: bool) {
         if message.id.is_empty() || self.state.awaiting.iter().any(|a| a.id == message.id) {
             return;
         }
+        for a in &mut self.state.awaiting {
+            if a.notice_retried {
+                a.notice_retried = false;
+                a.due_ms = Some(
+                    now_ms().saturating_add(
+                        self.reply_waits
+                            .first()
+                            .copied()
+                            .unwrap_or_default()
+                            .as_millis() as u64,
+                    ),
+                );
+            }
+        }
         self.state.awaiting.push(Awaiting {
+            retry_requires_approval: Some(requires_approval),
             id: message.id.clone(),
             seq: message.seq,
             since_ms: now_ms(),
@@ -72,6 +87,17 @@ impl Brain {
                 && !q.logged
                 && matches!(&q.source, Source::Message { id: m, .. } if m == id)
         })
+    }
+
+    /// Record a terminal diagnostic separately from execution retries.
+    /// Posting can be refused after the originating session was dropped.
+    pub(super) fn retain_notice(&mut self, answers: &[String], notice: &str) {
+        for a in &mut self.state.awaiting {
+            if answers.contains(&a.id) && a.final_notice.is_none() {
+                a.final_notice = Some(notice.to_owned());
+            }
+        }
+        self.rearm_reply_checks();
     }
 
     /// The owner took `op` under `key` in `conversation`: the messages it
@@ -114,7 +140,8 @@ impl Brain {
             .filter(|a| {
                 // Kept unless the post names it, or it is the Chief's own
                 // post and a turn has seen the message.
-                !(named.contains(&a.id) || (chief_post && !self.reply_queued(&a.id)))
+                !(named.contains(&a.id)
+                    || (chief_post && a.final_notice.is_none() && !self.reply_queued(&a.id)))
             })
             .collect();
         if self.state.awaiting.len() != before {
@@ -139,7 +166,7 @@ impl Brain {
         self.state
             .awaiting
             .iter()
-            .filter(|a| !self.reply_queued(&a.id))
+            .filter(|a| a.final_notice.is_none() && !self.reply_queued(&a.id))
             .collect()
     }
 
@@ -171,7 +198,7 @@ impl Brain {
             .map(|a| self.reply_queued(&a.id))
             .collect();
         for (a, queued) in self.state.awaiting.iter_mut().zip(queued) {
-            if queued {
+            if queued || a.notice_retried {
                 continue;
             }
             a.due_ms = Some(now + wait_of(&waits, a.tries).as_millis() as u64);
@@ -190,7 +217,7 @@ impl Brain {
             .state
             .awaiting
             .iter_mut()
-            .filter(|a| a.due_ms.is_none())
+            .filter(|a| a.due_ms.is_none() && !a.notice_retried)
         {
             a.due_ms = Some(now + long.as_millis() as u64);
         }
@@ -269,6 +296,12 @@ impl Brain {
                 continue;
             }
             if a.final_notice.is_some() || a.tries >= MAX_REPLY_TRIES {
+                // Save a final notice until the owner actually accepts
+                // it. A second refusal parks it until new input.
+                if a.final_notice.is_some() {
+                    a.notice_retried = true;
+                    a.due_ms = None;
+                }
                 failed.push(a.clone());
                 continue;
             }
@@ -277,7 +310,11 @@ impl Brain {
             a.due_ms = Some(now + wait_of(&waits, a.tries).as_millis() as u64);
             retry.push(a.clone());
         }
-        let failed_ids: Vec<String> = failed.iter().map(|a| a.id.clone()).collect();
+        let failed_ids: Vec<String> = failed
+            .iter()
+            .filter(|a| a.final_notice.is_none())
+            .map(|a| a.id.clone())
+            .collect();
         self.state.awaiting.retain(|a| !failed_ids.contains(&a.id));
         for a in &failed {
             self.post_reply_failure(a);
@@ -296,7 +333,17 @@ impl Brain {
             // One retry note waits at a time; a newer one replaces it.
             self.queue.retain(|q| !is_nudge(q));
             self.save();
-            self.queue(text, Source::Note);
+            let requires_approval = retry
+                .iter()
+                .any(|a| a.retry_requires_approval.unwrap_or(true));
+            let answers = retry.into_iter().map(|a| a.id).collect();
+            self.queue(
+                text,
+                Source::ReplyCheck {
+                    answers,
+                    requires_approval,
+                },
+            );
         } else {
             self.save();
         }
@@ -361,8 +408,13 @@ impl Brain {
             });
         }
         self.state.outbox.push(entry);
+        // A retained diagnostic already has its own execution record.
+        // Delivery can still be refused. Do not invent another turn.
+        if a.final_notice.is_some() {
+            return;
+        }
         let note = format!(
-            "the host posted a failure note for message {}: no turn answered it after {} retries ({why}); answer it only if the user asks again",
+            "the host queued a failure note for message {}: no turn answered it after {} retries ({why}); answer it only if the user asks again",
             a.id, a.tries
         );
         if let Err(e) = self.chat.append(Kind::Note, &note) {
@@ -381,7 +433,7 @@ pub fn failure_text(preview: &str, why: &str, tries: u32) -> String {
 
 /// Whether `q` is a retry turn's note.
 pub(super) fn is_nudge(q: &super::Queued) -> bool {
-    matches!(q.source, Source::Note) && q.text.starts_with(NO_REPLY_TAG)
+    matches!(q.source, Source::ReplyCheck { .. })
 }
 
 /// Whether a post shows the person something: text, or an attachment.

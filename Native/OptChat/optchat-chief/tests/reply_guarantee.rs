@@ -217,3 +217,27 @@ fn a_host_notice_is_no_reply() {
         "still waiting for a reply"
     );
 }
+
+#[test]
+fn stop_of_a_watchdog_turn_covers_the_message_being_retried() {
+    let mut h = Harness::new(says(vec!["NO_REPLY", "later"]));
+    h.connect();
+    h.say("user_local", "Run once.");
+    h.settle_posts();
+    h.agents.hold(true);
+    h.brain.fire_reply_checks_at(u64::MAX / 3);
+    h.step_to_prompts(2);
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(optchat_chief::brain::Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle();
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
+    h.settle();
+    assert_eq!(prompts(&h).len(), 2, "watchdog restarted a stopped retry");
+    assert!(h.brain.awaiting_replies().is_empty());
+    let kept = &h.brain.state().stopped_reply.as_ref().unwrap().messages;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].id, "msg_1");
+}

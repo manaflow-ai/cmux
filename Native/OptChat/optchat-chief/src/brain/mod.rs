@@ -896,6 +896,9 @@ impl Queued {
             Source::Message {
                 requires_approval: true,
                 ..
+            } | Source::ReplyCheck {
+                requires_approval: true,
+                ..
             } | Source::OwnerAction {
                 requires_approval: true
             } | Source::Resume {
@@ -928,6 +931,12 @@ enum Source {
     },
     /// A child's report; its record turns `Reported` with this floor when logged.
     Child { session_id: String, floor: u64 },
+    /// A reply check is still work for the same messages, including
+    /// their original permission floor.
+    ReplyCheck {
+        answers: Vec<String>,
+        requires_approval: bool,
+    },
     /// Anything else (a child's permission request).
     Note,
     /// Another person's Chief's message through the agent hub

@@ -631,12 +631,13 @@ impl Brain {
             {
                 let key = crate::state::pi_failed_key(&orphan.session);
                 match self.chat.state(&key) {
-                    Ok(Some(_)) => {
+                    Ok(Some(diagnostic)) => {
                         // The terminal page can commit immediately before
                         // host replacement, or arrive during adoption.
                         failed_reply |= self.finish_pi_failure(
                             &orphan.session,
                             current_conversation && latest.as_ref() == Some(&orphan.session),
+                            &diagnostic,
                         );
                         gone.push((key, None));
                     }
@@ -788,7 +789,12 @@ impl Brain {
         }
     }
 
-    fn finish_pi_failure(&mut self, session: &str, latest: bool) -> bool {
+    fn finish_pi_failure(&mut self, session: &str, latest: bool, diagnostic: &str) -> bool {
+        let notice = if diagnostic == "1" {
+            NOTICE
+        } else {
+            diagnostic
+        };
         const NOTICE: &str = "Pi retried the request but returned no answer. Check any work already done before retrying.";
         // The execution is over even when a prior send already answered
         // the person. A failure in another chat must leave Home alone.
@@ -809,7 +815,12 @@ impl Brain {
         }
         let failed = self.state.orphan_replies.remove(session);
         let (conversation, mut answers) = match resume {
-            Some(cut) if cut.conversation.is_some() => (cut.conversation, cut.answers),
+            Some(cut) if cut.conversation.is_some() => {
+                self.state
+                    .carry_answers
+                    .retain(|id| !cut.answers.contains(id));
+                (cut.conversation, cut.answers)
+            }
             _ => {
                 let Some(failed) = failed else { return false };
                 let mut answers = failed.answers;
@@ -820,12 +831,7 @@ impl Brain {
                 }
                 // Keep a delivery obligation through owner refusal. A
                 // watchdog may post this notice, never run the work again.
-                for a in &mut self.state.awaiting {
-                    if answers.contains(&a.id) {
-                        a.final_notice = Some(NOTICE.to_owned());
-                    }
-                }
-                self.rearm_reply_checks();
+                self.retain_notice(&answers, notice);
                 (self.state.conversation.clone(), answers)
             }
         };
@@ -854,7 +860,7 @@ impl Brain {
         self.state.outbox.push(super::answer_entry(
             conversation,
             &format!("pi-retry-failed-{session}"),
-            NOTICE,
+            notice,
             answers,
             Vec::new(),
         ));

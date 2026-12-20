@@ -65,7 +65,7 @@ impl Brain {
         let contents =
             super::files::logged_text(&super::images::logged_text(&text, &images), &files);
         self.state.awaiting.retain(|a| a.id != id);
-        self.await_reply(&message, &text);
+        self.await_reply(&message, &text, false);
         super::turns::add_answers(&mut self.state.carry_answers, vec![id.into()]);
         self.state.stopped_reply = None;
         self.save();

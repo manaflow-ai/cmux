@@ -597,6 +597,19 @@ pub fn error_head(error: &str) -> &str {
     error.split("; its agent process").next().unwrap_or(error)
 }
 
+/// Keep the actual cause from the terminal event, without process
+/// details or the full in-progress transcript.
+pub(crate) fn recovery_notice(error: &str) -> String {
+    let reason: String = error_head(error)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(400)
+        .collect();
+    format!("{reason} Check any work already done before retrying.")
+}
+
 /// Whether a turn's `session/new` error is worth a new try.
 pub fn is_transient_session_failure(error: &str) -> bool {
     let error = error_head(error);
