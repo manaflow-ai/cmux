@@ -115,6 +115,7 @@ impl Hub {
             && super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref())
                 .is_none();
         if persons
+            && !(opts.steer_only && opts.interrupt_turn.is_some())
             && session.has_pending_permissions()
             && let Some(answered) = self.prompt_answers_question(session, &blocks, control).await
         {
@@ -1081,6 +1082,7 @@ impl Hub {
                 json!({"prompt": short_text(&text, 200), "promptLine": if line == shown.0 { std::mem::take(&mut shown.1) } else { super::auto_resume::shown_line(&line) }, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "trustGate": trust_gate, "persons": persons, "trigger": trigger, "cloudMobile": run.cloud_mobile, "device": self.recorded_device(control, device.as_deref())}),
             )
             .seq;
+        session.publish_started_prompt(&turn_id, turn_seq, resumed);
         crate::gauges::prompt_leg(|l| &l.to_turn_started);
         // The chat's page before the turn changes it (`turn_shots.rs`), off the turn's path.
         super::turn_shots::turn_began(session, &turn_id);
@@ -1094,10 +1096,7 @@ impl Hub {
         let stopped = session.cancels.load(Ordering::SeqCst) != cancels
             || session.stops.load(Ordering::SeqCst) != stops;
         let control = {
-            let mut turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(t) = turn.as_mut() {
-                t.turn_seq = turn_seq;
-            }
+            let turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
             turn.as_ref().map_or(control, |t| t.control)
         };
         let wire = match wire {

@@ -76,7 +76,7 @@ pub(crate) const PERSON_STOP_FEATURE: &str = "personStop";
 
 #[path = "cancel_text.rs"]
 mod text;
-pub(crate) use text::{PROMPT_FEATURE, TEXT_FEATURE, conditional};
+pub(crate) use text::{PROMPT_FEATURE, STEER_FEATURE, TEXT_FEATURE, conditional};
 
 /// How long a cancelled turn waits for its agent's answer before acpmux ends it.
 const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(10);

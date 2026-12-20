@@ -181,24 +181,47 @@ impl Hub {
         turn_id: &str,
         result: &Result<Value, RpcError>,
     ) -> Option<Box<NextTurn>> {
+        self.next_carried_as(session, turn_id, result, None)
+    }
+
+    /// Recovery may already have a durable steer naming the successor
+    /// before the predecessor's turn_result made the handoff durable.
+    pub(super) fn next_carried_as(
+        &self,
+        session: &Session,
+        turn_id: &str,
+        result: &Result<Value, RpcError>,
+        successor: Option<String>,
+    ) -> Option<Box<NextTurn>> {
         let carried = carried(result)?;
         // Also while the daemon stops: the turn's end names the next one, which the next daemon
         // runs on (`recover_carried`).
         let running = session.turn().filter(|t| t.turn_id == turn_id)?;
-        let (next, continues) = self.carried_turn(session, Some(&running), &carried);
+        let (next, continues) = self.carried_turn_as(session, Some(&running), &carried, successor);
         Some(Box::new(NextTurn { carried, next, continues }))
     }
 
     /// The turn after `from` (the session's turn still) for what `carried` names: a new turn id,
     /// the first carried steer as its prompt, and a Web turn if any of them, or `from`, was one.
     /// The new turn is named for the carry before `from` ends (`carried_into`).
+    #[cfg(all(test, acpmux_tests_hub))]
     pub(super) fn carried_turn(
         &self,
         session: &Session,
         from: Option<&TurnInfo>,
         carried: &Carried,
     ) -> (TurnInfo, Continues) {
-        let turn_id = uuid::Uuid::now_v7().to_string();
+        self.carried_turn_as(session, from, carried, None)
+    }
+
+    fn carried_turn_as(
+        &self,
+        session: &Session,
+        from: Option<&TurnInfo>,
+        carried: &Carried,
+        successor: Option<String>,
+    ) -> (TurnInfo, Continues) {
+        let turn_id = successor.unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
         let mut now = session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let first = carried.prompt_ids.first();
         let sent = first.and_then(|p| now.sent.get(p)).cloned();

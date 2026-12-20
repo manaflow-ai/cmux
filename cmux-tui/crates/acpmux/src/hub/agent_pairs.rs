@@ -766,6 +766,18 @@ impl Hub {
         // A prompt that waits for the owner queues: never steered in, never stopping the turn.
         // Any other prompt keeps its own interrupt and steer-now, which need no `steer`.
         let held = crate::author::awaits_owner(opts.provenance.as_ref());
+        if opts.steer_only
+            && opts.interrupt_turn.is_some()
+            && (!steer
+                || held
+                || self.agent_message_sender(opts.provenance.as_ref()).is_some()
+                || super::digest::agent_sender(opts.provenance.as_ref(), opts.agent.as_deref())
+                    .is_some()
+                || super::inbox::is_notice(opts.provenance.as_ref()))
+        {
+            // Approval and agent-pair queues outlive the targeted turn.
+            return Err(super::turn_cap::steer_unavailable(false));
+        }
         let steer = steer && !held;
         (opts.interrupt, opts.steer_now) = (opts.interrupt && !held, opts.steer_now && !held);
         self.agent_pair_check(session, &blocks, client, steer, &mut opts)?;

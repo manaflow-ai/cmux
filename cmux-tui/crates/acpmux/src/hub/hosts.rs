@@ -903,7 +903,7 @@ impl Hub {
         let mut unclaimed = std::mem::take(&mut work.late_steers);
         session.compacting.store(work.compacting, Ordering::SeqCst);
         self.recover_processes(session, work.processes.take());
-        if self.recover_unwritten_carry(session, child, &work) {
+        if self.recover_unwritten_carry(session, child, &mut work) {
             drop(self.recover_turn_steers(session, child, &work, &mut unclaimed, false).await);
         } else if let Some((turn_seq, turn_id, prompt_id, prompt, client, control)) =
             work.turn.clone()
@@ -921,17 +921,16 @@ impl Hub {
                 })
             };
             match (work.prompt_request.clone(), answer) {
-                // The prompt never reached this host (or another host ran
-                // it): nothing can answer it any more.
-                (None, _) if work.exact_stop_active() => {
+                // A missing wire entry alone can also mean late replay.
+                (None, _) if work.stopped_before_send() => {
                     self.settle_unwritten_stop(session, &work);
                 }
-                (None, _) => {
+                (None, _) if !work.exact_stop_active() => {
                     let error = "the agent host never received this turn's prompt";
                     self.fail_unheard_turn(session, child, json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "error": error, "errorText": error, "trigger": work.turn_trigger})).await;
                     self.save_meta(session);
                 }
-                (Some(request_id), answer) => {
+                (request_id, answer) => {
                     let outcome = super::prompt_ledger::recover(session, &prompt_id);
                     // A cut `/compact` is resent as itself (`auto_resume::resent_command`).
                     let slash = super::auto_resume::resent_command(&prompt).map(str::to_owned);
@@ -1012,17 +1011,17 @@ impl Hub {
                     self.arm_turn_cap(session, &turn_id);
                     // The answer is either logged already, or still to come
                     // (`await_response` also takes one that arrived first).
-                    let rx = match answer {
-                        Some(_) => None,
-                        None => match &work.prompt_response {
-                            Some(logged) => Some(logged_response(logged)),
-                            None => Some(child.await_prompt_response(request_id).await),
-                        },
+                    let rx = match (answer.as_ref(), work.prompt_response.as_ref(), request_id) {
+                        (Some(_), ..) => None,
+                        (_, Some(logged), _) => Some(logged_response(logged)),
+                        (_, _, Some(id)) => Some(child.await_prompt_response(id).await),
+                        _ => None,
                     };
                     let steer_answers = self
                         .recover_turn_steers(session, child, &work, &mut unclaimed, handoff)
                         .await;
                     let hub = self.clone();
+                    let mut early = work.take_successor(&mut unclaimed);
                     let next_raised = work.next_raised;
                     let s = session.clone();
                     let c = child.clone();
@@ -1035,11 +1034,25 @@ impl Hub {
                             (None, Some(rx)) => {
                                 turn_answer(rx, steer_answers, ended, &turn_id, slots).await
                             }
-                            (None, None) => Err(RpcError::internal("agent answer lost")),
+                            (None, None) => {
+                                Ok(self::turn_answer::forced_stop(ended, &turn_id).await)
+                            }
                         };
                         // Its agent ended it and runs on with steers it read after: the next turn
                         // starts as this one ends (`carried_turn.rs`).
-                        let mut carried = hub.next_carried(&s, &turn_id, &result);
+                        let mut carried = hub.recovered_next(&s, &turn_id, &result, &mut early);
+                        if let Some((_, work)) = early {
+                            drop(
+                                hub.recover_turn_steers(
+                                    &s,
+                                    &c,
+                                    &work,
+                                    &mut Default::default(),
+                                    false,
+                                )
+                                .await,
+                            );
+                        }
                         // A Web steer raised the turn it carried into before the restart.
                         let raised = next_raised && carried.is_some();
                         if let Some(c) = carried.as_mut().filter(|_| next_raised) {

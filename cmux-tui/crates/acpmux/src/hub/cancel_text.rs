@@ -6,6 +6,7 @@ use super::*;
 /// feature on its connection. Older daemons ignore the condition.
 pub(crate) const TEXT_FEATURE: &str = "cancelTextAtRevision";
 pub(crate) const PROMPT_FEATURE: &str = "cancelRunningPrompt";
+pub(crate) const STEER_FEATURE: &str = "steerRunningPrompt";
 const TEXT_CONDITION: &str = "/_meta/acpmux/ifTextAtRevision";
 const PROMPT_CONDITION: &str = "/_meta/acpmux/ifRunningPromptId";
 
@@ -151,6 +152,58 @@ impl Session {
         done
     }
 
+    // Freeze the matching turn id before prompt preparation can yield.
+    // correction_target and the input handoff recheck this same turn.
+    pub(crate) fn guarded_steer(&self, params: &Value) -> Result<Option<String>, RpcError> {
+        let Some(value) = params.pointer(PROMPT_CONDITION) else { return Ok(None) };
+        let id = value
+            .as_str()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| RpcError::invalid_params("ifRunningPromptId needs a prompt id"))?;
+        self.turn()
+            .filter(|t| t.prompt_id == id && self.steer_can_reach_prompt(&t.turn_id, None))
+            .map(|t| Some(t.turn_id))
+            .ok_or_else(|| super::super::turn_cap::steer_unavailable(false))
+    }
+
+    // Recheck at the writer as well as admission. An early steer
+    // cannot take the opening prompt's place, or address the agent
+    // after its attention has moved to a previous correction.
+    pub(in crate::hub) fn steer_can_reach_prompt(&self, turn: &str, own: Option<&str>) -> bool {
+        if self
+            .unwritten_prompt
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|(id, _)| id == turn)
+            || self.marked_stopping(turn)
+            || self.has_pending_permissions()
+            || super::super::steer_end::handed_over(self, turn)
+        {
+            return false;
+        }
+        let now = self.steer_now.lock().unwrap_or_else(|e| e.into_inner());
+        !now.adopted_steer.as_ref().is_some_and(|(owner, ids)| owner == turn && !ids.is_empty())
+            && !now.successors.iter().any(|(from, _)| from == turn)
+            && now.sent.keys().chain(now.waiting.keys()).all(|p| Some(p.as_str()) == own)
+    }
+
+    // Publish after appending turn_started. A resumed Claude is
+    // executing the turn already, before the synthetic prompt.
+    pub(in crate::hub) fn publish_started_prompt(&self, id: &str, seq: u64, resumed: bool) {
+        let mut current = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(turn) = current.as_mut().filter(|t| t.turn_id == id) {
+            if resumed {
+                let mut pending = self.unwritten_prompt.lock().unwrap_or_else(|e| e.into_inner());
+                if pending.as_ref().is_some_and(|(t, _)| t == id) {
+                    *pending = None;
+                    self.queue_moved.notify_waiters();
+                }
+            }
+            turn.turn_seq = seq;
+        }
+    }
+
     pub(in crate::hub) fn marked_stopping(&self, turn: &str) -> bool {
         self.recovered_stop(turn)
             || self.stopping.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(turn)
@@ -236,6 +289,17 @@ impl Hub {
         {
             return Err(busy());
         }
+        let before_send = session
+            .unwritten_prompt
+            .try_lock()
+            .map_err(|_| busy())?
+            .as_ref()
+            .is_some_and(|(t, _)| t == &turn.turn_id);
+        if before_send && turn.turn_seq == 0 {
+            // Even on a warm agent, a prompt can be accepted before
+            // its start is durable. No orphan stop before that start.
+            return Err(busy());
+        }
         let main_only = Self::may_stop_main_only(session);
         // Do not drain the whole session: it can include background
         // work. A pending card or an unscoped write needs to finish first.
@@ -277,7 +341,7 @@ impl Hub {
             stop_cause::note_locked(session, &turn.turn_id, StopCause::Requested);
             *recovered = Some(ExactStop::new(&turn.turn_id, main_only));
         }
-        if let Err(error) = self.persist_prompt_stop(session, &turn, main_only) {
+        if let Err(error) = self.persist_prompt_stop(session, &turn, main_only, before_send) {
             let mut recovered =
                 session.cancel_scopes.recovered.lock().unwrap_or_else(|e| e.into_inner());
             if recovered.as_ref().is_some_and(|stop| stop.turn == turn.turn_id) {
@@ -358,6 +422,7 @@ impl Hub {
         session: &Session,
         turn: &TurnInfo,
         main_only: bool,
+        before_send: bool,
     ) -> Result<(), RpcError> {
         self.stop_prompt_retry(session, &turn.prompt_id)?;
         {
@@ -373,7 +438,7 @@ impl Hub {
             }
             let receipt = json!({
                 "turnId":turn.turn_id, "promptId":turn.prompt_id,
-                "promptScoped":true, "mainOnly":main_only
+                "promptScoped":true, "mainOnly":main_only,"fencedBeforeSend":before_send
             });
             if !self.append_at_locked(session, "mux", "stopping", receipt, None, None, true, true).1
             {

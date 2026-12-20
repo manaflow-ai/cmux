@@ -11,6 +11,7 @@ mod brief_start;
 mod briefs;
 pub(super) mod cancel_refused;
 mod composer;
+mod conditional;
 mod context;
 mod create_marks;
 mod events;
@@ -1061,24 +1062,8 @@ async fn prepare_request<'m>(
     (&'m str, Value, Option<Arc<crate::hub::Session>>, crate::hub::person::PersonVerdict),
     RpcError,
 > {
-    // A bare name or prefix on this machine's socket names the one live session here or on a
-    // peer; every check below reads the route it found (`hub/key_route.rs`).
-    // The revision belongs to an exact id, never to a recyclable alias
-    // or prefix. Leave the original key for the local ownership checks
-    // and exact-id check below. Never ignore a misplaced guard on kill.
-    if crate::hub::cancel::conditional(&params) {
-        if m != method::SESSION_CANCEL || !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
-            return Err(RpcError::invalid_params(
-                "conditional cancel requires local session/cancel",
-            ));
-        }
-        // The VM boundary can rewrite aliases even for a local device.
-        // A revision belongs to the caller's original, exact session id.
-        let key = session_key(&params)?;
-        if hub.resolve(key)?.id != key {
-            return Err(RpcError::invalid_params("conditional cancel requires an exact id"));
-        }
-    } else if conn.origin == Origin::Local {
+    // A conditional operation requires the exact key before any routing.
+    if !conditional::check(hub, conn, m, &params)? && conn.origin == Origin::Local {
         route_bare_key(hub, m, &mut params)?;
     }
     // The app's pane answers as `LocalApp`; a Web or peer connection never reaches a child so.
@@ -1390,19 +1375,13 @@ async fn dispatch_request_with_identity(
         }
         return hub.search_history(&params, conn.origin != Origin::Peer).await;
     }
-    // After the usual request and ownership checks, before any peer or
-    // mesh forward. An older peer could treat this as plain Stop.
-    if m == method::SESSION_CANCEL && crate::hub::cancel::conditional(&params) {
-        let key = session_key(&params)?;
-        if !matches!(conn.origin, Origin::Local | Origin::LocalApp)
-            || hub.moved_forward(key).is_some()
-        {
-            return Err(RpcError::invalid_params("conditional cancel requires a local session"));
+    // Local guards have passed the ownership checks. Never wake,
+    // relocate or forward them to a daemon that may ignore the guard.
+    if conditional::check(hub, conn, m, &params)? {
+        if m == method::SESSION_PROMPT {
+            return heap(|| dispatch_method(hub, conn, m, params, resolved, received)).await;
         }
-        let session = hub.resolve(key)?;
-        if session.id != key {
-            return Err(RpcError::invalid_params("conditional cancel requires an exact id"));
-        }
+        let session = hub.resolve(session_key(&params)?)?;
         heap(|| hub.conditional_cancel(&session, &params)).await?;
         return Ok(json!({"accepted":true}));
     }
@@ -2182,7 +2161,7 @@ async fn dispatch_method(
                 steer_only: flag("steerOnly") == Some(true),
                 interrupt: steer && flag("interrupt") == Some(true),
                 steer_now: steer && flag("steerNow") == Some(true),
-                interrupt_turn: None,
+                interrupt_turn: s.guarded_steer(&params)?,
                 provenance,
                 // The peer's word only on a peer daemon's own link (`person_admitted`): a paired
                 // machine's client link is served as Peer too; its flag proves nothing.

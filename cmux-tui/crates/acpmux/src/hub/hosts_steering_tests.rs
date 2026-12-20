@@ -986,25 +986,128 @@ async fn a_recovered_stop_reserves_steers_even_before_the_carried_prompt_is_writ
 
 #[tokio::test]
 async fn a_recovered_stop_before_the_wire_is_final_even_without_an_answer() {
+    for fenced in [false, true] {
+        let mut log = Log { records: Vec::new(), host_seq: 0 };
+        log.push("mux", "host_started", json!({"incarnation":"inc"}), false);
+        log.push(
+            "mux",
+            "turn_started",
+            json!({"turnId":"t","promptId":"p","prompt":"work","client":"cli"}),
+            false,
+        );
+        log.push(
+            "mux",
+            "stopping",
+            json!({"turnId":"t","promptId":"p","promptScoped":true,"fencedBeforeSend":fenced}),
+            false,
+        );
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let work = hub.open_work(&session, "inc");
+        assert!(work.exact_stop_active() && work.prompt_request.is_none());
+        assert_eq!(work.stopped_before_send(), fenced);
+        if fenced {
+            hub.settle_unwritten_stop(&session, &work);
+            let events = hub.events("chat0", 0, 100).unwrap();
+            let end = events.iter().find(|e| e.kind == "turn_result").unwrap();
+            assert_eq!(end.msg["status"], "cancelled");
+            assert_eq!(end.msg["promptId"], "p");
+            assert!(hub.open_work(&session, "inc").turn.is_none());
+        }
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[tokio::test]
+async fn a_recovered_stop_reserves_steers_in_the_carry_publication_gap() {
+    for when in 0..=2 {
+        let mut log = hosted_log_of(0, 0);
+        for stage in 0..=2 {
+            if stage == when {
+                log.push(
+                    "mux",
+                    "user_message",
+                    json!({"turnId":"b","promptId":"c","text":"correction","steer":true}),
+                    false,
+                );
+                log.push("out","session/prompt",json!({"id":94,"method":"session/prompt","params":{"sessionId":"own","_meta":{"steer":true,"promptId":"c"}}}),true);
+            }
+            if stage == 0 {
+                log.push(
+                    "mux",
+                    "turn_result",
+                    json!({"turnId":"t0","carriedTo":{"turnId":"b","promptId":"next","seq":3}}),
+                    false,
+                );
+            }
+            if stage == 1 {
+                log.push("mux","turn_started",json!({"turnId":"b","promptId":"next","carried":{"fromTurnId":"t0","promptIds":["next"]}}),false);
+            }
+        }
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let work = hub.open_work(&session, "inc");
+        assert_eq!(work.steers, vec![(json!(94), None)], "stage {when}");
+        assert_eq!(work.steer_prompts["94"], "c");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[tokio::test]
+async fn a_recovered_stop_does_not_discard_a_correction_before_the_resumed_prompt() {
     let mut log = Log { records: Vec::new(), host_seq: 0 };
     log.push("mux", "host_started", json!({"incarnation":"inc"}), false);
+    log.push("mux", "turn_started", json!({"turnId":"t","promptId":"p"}), false);
     log.push(
         "mux",
-        "turn_started",
-        json!({"turnId":"t","promptId":"p","prompt":"work","client":"cli"}),
+        "user_message",
+        json!({"turnId":"t","promptId":"c","text":"correction","steer":true}),
         false,
     );
-    log.push("mux", "stopping", json!({"turnId":"t","promptId":"p","promptScoped":true}), false);
+    log.push("out","session/prompt",json!({"id":94,"method":"session/prompt","params":{"sessionId":"own","_meta":{"steer":true,"promptId":"c"}}}),true);
+    log.push("out","session/prompt",json!({"id":95,"method":"session/prompt","params":{"sessionId":"own","_meta":{"carried":true}}}),true);
     let (hub, root) = hub_with(1, &log).await;
     let session = hub.resolve("chat0").unwrap();
     let work = hub.open_work(&session, "inc");
-    assert!(work.exact_stop_active() && work.prompt_request.is_none());
-    hub.settle_unwritten_stop(&session, &work);
-    let events = hub.events("chat0", 0, 100).unwrap();
-    let end = events.iter().find(|e| e.kind == "turn_result").unwrap();
-    assert_eq!(end.msg["status"], "cancelled");
-    assert_eq!(end.msg["promptId"], "p");
-    assert!(hub.open_work(&session, "inc").turn.is_none());
+    assert_eq!(work.steers, vec![(json!(94), None)]);
+    assert_eq!(work.prompt_request, Some(json!(95)));
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_recovered_stop_reserves_a_successor_before_the_previous_result_is_durable() {
+    let mut log = hosted_log_of(0, 0);
+    log.push("in","response",json!({"id":0,"result":{"stopReason":"end_turn","_meta":{"claude":{"carried":{"seq":3,"promptIds":["next"]}}}}}),true);
+    log.push(
+        "mux",
+        "user_message",
+        json!({"turnId":"b","promptId":"c","text":"correction","steer":true}),
+        false,
+    );
+    log.push("out","session/prompt",json!({"id":94,"method":"session/prompt","params":{"sessionId":"own","_meta":{"steer":true,"promptId":"c"}}}),true);
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let mut work = hub.open_work(&session, "inc");
+    let result = response_result(work.prompt_response.as_ref().unwrap());
+    *session.turn.lock().unwrap() =
+        Some(crate::hub::TurnInfo::prompted("cli", "go", "t0", "p0", Control::Local));
+    let mut unclaimed = std::mem::take(&mut work.late_steers);
+    let mut early = work.take_successor(&mut unclaimed);
+    let next = hub.recovered_next(&session, "t0", &result, &mut early).unwrap();
+    assert!(!unclaimed.contains_key("94"));
+    let (_, carried) = early.unwrap();
+    assert_eq!(carried.steer_prompts["94"], "c");
+    assert_eq!(carried.carry_next.unwrap().1["seq"], 3);
+    hub.take_turn(&session, "t0", Some(next.next.clone()));
+    assert_eq!(next.next.turn_id, "b");
+    assert_eq!(next.next.prompt_id, "next");
+    assert_eq!(
+        session.steer_now.lock().unwrap().adopted_steer.clone(),
+        Some(("b".to_owned(), std::collections::HashSet::from(["94".to_string()])))
+    );
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -442,7 +442,7 @@ impl WorkFold {
                     || (head.kind == method::SESSION_PROMPT && head.may_contain(&STEER_KEY))))
                 || (head.dir == "mux"
                     && head.kind == "user_message"
-                    && head.may_contain(&HIDDEN_KEY))
+                    && (head.may_contain(&HIDDEN_KEY) || head.may_contain(&STEER_KEY)))
                 || ((!work.late_steers.is_empty()
                     || !work.steer_prompts.is_empty()
                     || !work.private_steers.is_empty())
@@ -613,6 +613,7 @@ impl WorkFold {
                 work.steers.clear();
                 work.clear_current_steers();
                 work.extension_steers.clear();
+                work.promote_steers(&field("turnId"));
                 work.doing = Default::default();
             }
             ("mux", "turn_control") => {
@@ -641,6 +642,12 @@ impl WorkFold {
                 if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
                     work.settle_steer(prompt);
                     if e.kind == "user_message"
+                        && e.msg["steer"] == true
+                        && let Some(owner) = e.msg["turnId"].as_str()
+                    {
+                        work.note_steer_owner(prompt, owner);
+                    }
+                    if e.kind == "user_message"
                         && e.msg.get("steer") == Some(&Value::Bool(true))
                         && e.msg.get("hiddenContext").is_some()
                     {
@@ -662,6 +669,7 @@ impl WorkFold {
                         .or_else(|| e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned));
                     (from.unwrap_or_default(), c.clone(), e.at)
                 });
+                work.ended_steers();
                 work.turn = None;
                 work.turn_device = None;
                 work.turn_line = None;

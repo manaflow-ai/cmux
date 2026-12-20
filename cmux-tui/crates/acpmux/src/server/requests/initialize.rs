@@ -346,6 +346,7 @@ pub(super) fn initialize(
     {
         features.push(json!(crate::hub::cancel::TEXT_FEATURE));
         features.push(json!(crate::hub::cancel::PROMPT_FEATURE));
+        features.push(json!(crate::hub::cancel::STEER_FEATURE));
     }
     if conn.list_stream
         && let Some(features) =

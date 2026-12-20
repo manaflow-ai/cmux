@@ -384,6 +384,11 @@ async fn antigravity_restart_after_steer_handoff_keeps_turn_open() {
 
     // Wait for steer-one's work tool so the turn is in its steerable tool phase before steer-two.
     daemon.wait_event(&session, "steer-one working", |e| work_tool(e, "work-2"));
+    let stale=control.reply("session/prompt",json!({
+          "sessionId":session,"prompt":[{"type":"text","text":"do not deliver me"}],
+          "_meta":{"acpmux":{"steer":true,"steerOnly":true,"promptId":"stale","ifRunningPromptId":"p-opening"}}
+    })).await;
+    assert_eq!(stale["error"]["data"]["reason"], "steer.unavailable", "{stale}");
     // Send a finishing steer: fake_agy resolves steer-one and streams the final reply on steer-two.
     let mut steer2 = daemon.rpc().await;
     steer2

@@ -21,7 +21,7 @@ pub(super) use wire::{
 
 mod handoff;
 use handoff::HandoffOutcome;
-pub(super) use handoff::{HandoffSlot, adopt_handoffs, adopted_handoff_answer};
+pub(super) use handoff::{HandoffSlot, adopt_handoffs, adopted_handoff_answer, handed_over};
 pub(in crate::hub) use handoff::{clear_handoffs_for_handoff, mark_handoffs_for_handoff};
 
 /// Records `init_supports_steering(init)` on `session` and wakes queued `steer_on_start`
@@ -563,7 +563,8 @@ impl Hub {
         // A fence no writer took is cut (review 86 of #23322).
         let _unsent = crate::agent::CutOnDrop(fence.as_ref());
         // The turn cap's notice goes into the turn it names or nowhere (`turn_cap.rs`).
-        let bound = super::turn_cap::is_notice(opts.provenance.as_ref());
+        let bound = super::turn_cap::is_notice(opts.provenance.as_ref())
+            || (opts.steer_only && opts.interrupt_turn.is_some());
         // An inbox notice (`inbox.rs`): only while no prompt waits and the turn is under its cap,
         // and in once the agent's writer took it.
         let inbox_notice = super::inbox::is_notice(opts.provenance.as_ref());
@@ -593,6 +594,12 @@ impl Hub {
             // Recheck at the input handoff, after waiting for the writer.
             // The refusal below propagates any error reading the Stop.
             if self.prompt_is_stopped(session, &prompt_id).unwrap_or(true) {
+                return true;
+            }
+            if opts.steer_only
+                && opts.interrupt_turn.is_some()
+                && !session.steer_can_reach_prompt(turn_id, Some(&prompt_id))
+            {
                 return true;
             }
             if session.recovered_stop(turn_id)

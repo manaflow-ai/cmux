@@ -56,6 +56,16 @@ pub(in crate::hub) struct OpenWork {
     /// An exact Stop must be rearmed on the same turn and prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exact_stop: Option<(String, String, bool)>,
+    // Positive evidence from the writer, never inferred from a missing
+    // event. A replay can stall while the host already runs a prompt.
+    #[serde(default)]
+    fenced_before_send: bool,
+    // Claude can receive a steer for its successor before that turn's
+    // durable start. Keep the logged owner through the handoff.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    future_prompts: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    early_writes: Vec<EarlyWrite>,
     /// The `session/prompt` request id written to this host for that turn,
     /// and its answer when it is already logged.
     pub(super) prompt_request: Option<Value>,
@@ -159,7 +169,62 @@ pub(super) struct LateSteer(
     #[serde(default)] pub(super) bool,
 );
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct EarlyWrite {
+    id: Value,
+    prompt: String,
+    owner: String,
+    extension: bool,
+    answer: Option<Value>,
+}
+
 impl OpenWork {
+    pub(super) fn note_steer_owner(&mut self, prompt: &str, turn: &str) {
+        if self.turn.as_ref().is_none_or(|current| current.1 != turn) {
+            self.future_prompts.insert(prompt.into(), turn.into());
+        }
+    }
+
+    pub(super) fn promote_steers(&mut self, owner: &str) {
+        self.future_prompts.clear();
+        for write in self.early_writes.drain(..).filter(|w| w.owner == owner) {
+            let key = write.id.to_string();
+            if write.extension {
+                self.extension_steers.insert(key.clone());
+            }
+            self.steer_prompts.insert(key, write.prompt);
+            self.steers.push((write.id, write.answer));
+        }
+    }
+
+    /// finish_turn publishes the next turn before the previous result
+    /// reaches disk. Transfer its already-written steers to exactly one
+    /// receiver, retaining even refusals with pending private receipts.
+    pub(super) fn take_successor(
+        &mut self,
+        unclaimed: &mut std::collections::BTreeMap<String, LateSteer>,
+    ) -> Option<(String, Box<Self>)> {
+        let owner = self.early_writes.first()?.owner.clone();
+        let mut next = Box::new(Self {
+            early_writes: std::mem::take(&mut self.early_writes),
+            ..Default::default()
+        });
+        next.promote_steers(&owner);
+        for (id, prompt) in &next.steer_prompts {
+            unclaimed.remove(id);
+            if let Some(receipt) = self.private_steers.get(prompt) {
+                next.private_steers.insert(prompt.clone(), *receipt);
+            }
+        }
+        Some((owner, next))
+    }
+
+    pub(super) fn ended_steers(&mut self) {
+        let to = self.carry_next.as_ref().and_then(|(_, n, _)| n["turnId"].as_str());
+        self.future_prompts.retain(|_, t| Some(t.as_str()) == to);
+        self.early_writes.retain(|w| Some(w.owner.as_str()) == to);
+    }
+
     /// Older daemons also recorded the parent turn for a client
     /// cancelling just one steer. Only its own prompt can stop it.
     pub(super) fn stops_turn(&self, e: &crate::store::EventRecord) -> bool {
@@ -185,6 +250,16 @@ impl OpenWork {
             let prompt = e.msg.pointer("/params/_meta/promptId").and_then(Value::as_str);
             if let (Some(id), Some(prompt)) = (&id, prompt) {
                 self.pending_steer(id, prompt, !extension);
+                if let Some(owner) = self.future_prompts.remove(prompt) {
+                    self.early_writes.push(EarlyWrite {
+                        id: id.clone(),
+                        owner,
+                        prompt: prompt.into(),
+                        extension,
+                        answer: None,
+                    });
+                    return;
+                }
             }
             if self.turn.is_some()
                 && let Some(id) = id
@@ -200,7 +275,9 @@ impl OpenWork {
         } else if self.turn.is_some() {
             self.prompt_request = id;
             // A carried turn's steers may go in before its prompt.
-            if !self.turn_carried {
+            if !self.turn_carried
+                && e.msg.pointer("/params/_meta/carried").and_then(Value::as_bool) != Some(true)
+            {
                 self.steers.clear();
                 self.clear_current_steers();
                 self.extension_steers.clear();
@@ -224,6 +301,9 @@ impl OpenWork {
             return;
         };
         let key = id.to_string();
+        if let Some(write) = self.early_writes.iter_mut().find(|w| &w.id == id) {
+            write.answer = Some(message.clone());
+        }
         if let Some(LateSteer(_, _, answer, native)) = self.late_steers.get_mut(&key) {
             if super::super::unread_steer::refused(message, !*native) {
                 *answer = Some(message.clone());
@@ -262,6 +342,8 @@ impl OpenWork {
     }
 
     pub(super) fn reset_steers(&mut self) {
+        self.early_writes.clear();
+        self.future_prompts.clear();
         self.late_steers.clear();
         self.private_steers.clear();
         self.steer_prompts.clear();
@@ -270,6 +352,8 @@ impl OpenWork {
 
     pub(super) fn settle_steer(&mut self, prompt: &str) {
         self.private_steers.remove(prompt);
+        self.future_prompts.remove(prompt);
+        self.early_writes.retain(|w| w.prompt != prompt);
         if self.late_steers.is_empty() && self.steer_prompts.is_empty() {
             return;
         }
@@ -379,6 +463,7 @@ impl OpenWork {
             && e.msg["promptId"].as_str() == Some(prompt.as_str())
         {
             self.main_delivered = false;
+            self.fenced_before_send = e.msg["fencedBeforeSend"] == true;
             self.exact_stop = Some((turn.clone(), prompt.clone(), e.msg["mainOnly"] == true));
         }
     }
@@ -391,6 +476,10 @@ impl OpenWork {
         {
             self.main_delivered = true;
         }
+    }
+
+    pub(super) fn stopped_before_send(&self) -> bool {
+        self.exact_stop_active() && self.fenced_before_send
     }
 
     pub(super) fn exact_stop_active(&self) -> bool {
@@ -432,12 +521,13 @@ impl Hub {
         self: &Arc<Self>,
         session: &Arc<Session>,
         child: &Arc<ChildAgent>,
-        work: &OpenWork,
+        work: &mut OpenWork,
     ) -> bool {
         // A carried turn the restart cut before its prompt went out (or before it started):
         // the agent runs it still, and it goes on (`carried_turn.rs`).
         if let Some((turn_seq, turn_id, prompt_id, prompt, client, control)) = work.turn.clone()
             && work.turn_carried
+            && !work.exact_stop_active()
             && work.prompt_request.is_none()
         {
             let mut turn = match &work.turn_line {
@@ -466,6 +556,8 @@ impl Hub {
         {
             let crate::hub::carried_turn::NextTurn { carried, next, continues } = next;
             let begin = Some((from.clone(), carried));
+            work.promote_steers(&next.turn_id);
+            super::turn_answer::restore_steers(session, &next.turn_id, work, false);
             self.recover_carried(session, child, next, begin, continues, work);
         } else {
             return false;

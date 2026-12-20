@@ -501,3 +501,50 @@ async fn a_recovered_stop_waits_for_the_carried_turn_to_be_durable() {
     hub.conditional_cancel(&s, &params).await.unwrap();
     assert!(hub.prompt_is_stopped(&s, "next").unwrap());
 }
+
+#[tokio::test]
+async fn a_recovered_stop_waits_for_the_ordinary_turn_to_be_durable() {
+    let (hub, s) = chat().await;
+    *s.unwritten_prompt.lock().unwrap() = Some(("t".into(), false));
+    *s.turn.lock().unwrap() = Some(TurnInfo::prompted("test", "work", "t", "p", Control::Local));
+    let params = json!({"_meta":{"acpmux":{"ifRunningPromptId":"p"}}});
+    assert_eq!(hub.conditional_cancel(&s, &params).await.unwrap_err().code, -32030);
+    assert!(!s.marked_stopping("t"));
+    assert!(!hub.prompt_is_stopped(&s, "p").unwrap());
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_cannot_settle_a_resumed_claude_before_the_synthetic_prompt() {
+    let (hub, s) = chat().await;
+    *s.unwritten_prompt.lock().unwrap() = Some(("t".into(), false));
+    *s.turn.lock().unwrap() = Some(TurnInfo::prompted("test", "work", "t", "p", Control::Local));
+    let seq = hub.append(&s, "mux", "turn_started", json!({"turnId":"t","promptId":"p"})).seq;
+    s.publish_started_prompt("t", seq, true);
+    hub.conditional_cancel(&s, &json!({"_meta":{"acpmux":{"ifRunningPromptId":"p"}}}))
+        .await
+        .unwrap();
+    let records = hub.events(&s.id, 0, 200).unwrap();
+    let stop = records.iter().find(|e| e.kind == "stopping").unwrap();
+    assert_eq!(stop.msg["fencedBeforeSend"], false);
+    assert!(s.unwritten_prompt.lock().unwrap().is_none());
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_recovered_stop_does_not_let_a_targeted_steer_pass_the_first_prompt() {
+    let (hub, s) = chat().await;
+    let mut turn = TurnInfo::prompted("test", "work", "t", "p", Control::Local);
+    turn.turn_seq = 3;
+    *s.unwritten_prompt.lock().unwrap() = Some(("t".into(), false));
+    *s.turn.lock().unwrap() = Some(turn);
+    let params =
+        json!({"_meta":{"acpmux":{"ifRunningPromptId":"p","steer":true,"steerOnly":true}}});
+    assert!(s.guarded_steer(&params).is_err());
+    *s.unwritten_prompt.lock().unwrap() = None;
+    assert_eq!(s.guarded_steer(&params).unwrap().as_deref(), Some("t"));
+    s.steer_now.lock().unwrap().adopted_steer =
+        Some(("t".into(), std::collections::HashSet::from(["1".to_string()])));
+    assert!(s.guarded_steer(&params).is_err());
+    hub.shutdown_all().await;
+}
